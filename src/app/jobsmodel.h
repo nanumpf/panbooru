@@ -1,0 +1,81 @@
+#pragma once
+
+#include <QAbstractListModel>
+#include <QQmlEngine>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include "tasklogic.h"
+
+/// Original-download jobs plus the aggregate task state, kept current without polling: while
+/// `active`, every `Backend::changed("jobs" | "imports")` triggers one `GET /api/library/jobs`
+/// (requests that arrive meanwhile coalesce into one follow-up).
+///
+/// Rows (roles): jobId, state ("queued" | "leased" | "failed" | ...), progress (0..1), error
+/// (raw text, "" when none), itemId.
+/// `tasks` is the TaskLogic view of the whole snapshot (jobs, transfer and imports; see
+/// tasklogic.h); `tasksUpdated` fires after each new snapshot. Imports themselves are exposed by
+/// `ImportsController` (set its `source` to this model).
+///
+///   JobsModel { id: jobs; active: true }
+///   jobs.retry(id); jobs.dismiss(id); jobs.cancel(id); jobs.pauseAll(); jobs.resumeAll()
+class JobsModel : public QAbstractListModel
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
+    Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+    Q_PROPERTY(bool paused READ paused NOTIFY pausedChanged)
+    Q_PROPERTY(QVariantMap tasks READ tasks NOTIFY tasksChanged)
+public:
+    enum Role { IdRole = Qt::UserRole + 1, StateRole, ProgressRole, ErrorRole, ItemIdRole };
+
+    explicit JobsModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = {}) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    bool active() const { return m_active; }
+    void setActive(bool active);
+    bool paused() const { return m_paused; }
+    QVariantMap tasks() const { return m_tasks; }
+    TaskLogic *logic() { return &m_logic; }
+
+    /// Fetch a fresh snapshot now (no-op while inactive).
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE void retry(const QString &id) { act(id, QStringLiteral("retry")); }
+    Q_INVOKABLE void dismiss(const QString &id) { act(id, QStringLiteral("dismiss")); }
+    /// Also tells the task logic that the disappearance is not a completion.
+    Q_INVOKABLE void cancel(const QString &id);
+    /// `action` is "retry" or "dismiss"; applies to every failed original download.
+    Q_INVOKABLE void actOnFailed(const QString &action);
+    Q_INVOKABLE void pauseAll() { post(QStringLiteral("/api/library/jobs/pause-all")); }
+    Q_INVOKABLE void resumeAll() { post(QStringLiteral("/api/library/jobs/resume-all")); }
+
+signals:
+    void activeChanged();
+    void countChanged();
+    void pausedChanged();
+    void tasksChanged();
+    /// A new snapshot was applied (`tasks` is current).
+    void tasksUpdated(const QVariantMap &tasks);
+
+private:
+    struct Job {
+        QString id, state, error, itemId;
+        double progress = 0;
+    };
+    void act(const QString &id, const QString &action);
+    void post(const QString &path);
+    void apply(const QJsonValue &data);
+
+    bool m_active = false;
+    bool m_inflight = false;
+    bool m_dirty = false;
+    bool m_paused = false;
+    QList<Job> m_jobs;
+    QVariantMap m_tasks;
+    TaskLogic m_logic;
+    QMetaObject::Connection m_changedConnection;
+};

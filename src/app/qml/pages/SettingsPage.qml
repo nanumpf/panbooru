@@ -448,64 +448,58 @@ Item {
     }
 
     // ---------- state and actions ----------
-    property bool credConfigured: false
     property string credStatus: ""
     property bool credStatusError: false
-    property bool validating: false
-    property bool importing: false
     property string importError: ""
+    readonly property bool credConfigured: settings.configured
+    readonly property bool validating: settings.validating
+    readonly property bool importing: settings.importing
     readonly property var favoriteTasks: (Library.tasks.imports || []).filter(t => t.source === "gelbooru-favorites")
     readonly property bool favoriteRunning: favoriteTasks.some(t => t.state === "queued" || t.state === "leased" || t.state === "paused")
+
+    // Credentials only go to the backend; the stored ones never come back here.
+    SettingsController {
+        id: settings
+        onStateChanged: {
+            if (unavailable) {
+                page.credStatus = qsTr("Master key is unavailable");
+                page.credStatusError = true;
+            } else if (configured && page.credStatus === "") {
+                page.credStatus = qsTr("Credentials saved");
+                page.credStatusError = false;
+            }
+        }
+        onCredentialsValidated: {
+            userIdField.text = "";
+            apiKeyField.text = "";
+            page.credStatus = qsTr("Credentials saved");
+            page.credStatusError = false;
+        }
+        onValidationFailed: message => {
+            page.credStatus = message || qsTr("Validation failed");
+            page.credStatusError = true;
+        }
+        onImportStarted: Library.refreshJobs()
+        onImportFailed: message => page.importError = message || qsTr("The import could not be started.")
+    }
 
     onParamsChanged: if (params && params.section) Qt.callLater(function () { page.jumpTo(page.params.section); })
 
     Component.onCompleted: {
-        Api.callQuiet("GET", "/api/settings/gelbooru", undefined, function (r) {
-            if (!r.ok || !r.data) return;
-            page.credConfigured = !!r.data.configured;
-            if (r.data.unavailable) {
-                page.credStatus = qsTr("Master key is unavailable");
-                page.credStatusError = true;
-            } else if (page.credConfigured) {
-                page.credStatus = qsTr("Credentials saved");
-            }
-        });
+        settings.refresh();
         Library.refreshJobs();
     }
 
     function validate(userField, keyField) {
         if (validating) return;
-        validating = true;
         credStatus = "";
-        // Never log the body: it carries the user id and API key.
-        Api.call("POST", "/api/settings/gelbooru/validate",
-                 { userId: userField.text.trim(), apiKey: keyField.text }, function (r) {
-            page.validating = false;
-            if (!r.ok) {
-                page.credStatus = r.message || qsTr("Validation failed");
-                page.credStatusError = true;
-                return;
-            }
-            keyField.text = "";
-            userField.text = "";
-            page.credConfigured = true;
-            page.credStatus = qsTr("Credentials saved");
-            page.credStatusError = false;
-        });
+        settings.validate(userField.text.trim(), keyField.text);
     }
 
     function importFavorites(accountId) {
         // Only ever called from the Import button.
-        importing = true;
         importError = "";
-        Api.call("POST", "/api/library/gelbooru-favorite-imports", { userId: accountId }, function (r) {
-            page.importing = false;
-            if (!r.ok) {
-                page.importError = r.message || qsTr("The import could not be started.");
-                return;
-            }
-            Library.refreshJobs();
-        });
+        settings.importFavorites(accountId);
     }
 
     // ---------- inline controls ----------

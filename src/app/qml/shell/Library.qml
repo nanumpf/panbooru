@@ -14,7 +14,7 @@ import Panbooru
 //   signal libraryChanged(): background work that was running changed (job finished, import
 //       progressed state); also emitted after a drop into a collection or an undo.
 //
-// Library.start() begins polling (called by AppShell once signed in); stop() ends it.
+// Library.start() begins following background work (called by AppShell once signed in); stop() ends it.
 QtObject {
     id: root
 
@@ -158,12 +158,22 @@ QtObject {
             removalId = layout.removalId || "";
     }
 
+    property var _removalWaiters: []
+    readonly property SettingsController _settings: SettingsController {
+        onRemovalIdLoaded: (ok, id) => {
+            if (ok)
+                root.removalId = id;
+            const waiters = root._removalWaiters;
+            root._removalWaiters = [];
+            for (const waiter of waiters)
+                waiter(root.removalId);
+        }
+    }
+
     function refreshRemoval(cb) {
-        Api.pageData("/settings", "", function (r) {
-            if (r.ok && r.data && r.data.layout)
-                root.noteLayout(r.data.layout);
-            if (cb) cb(root.removalId);
-        });
+        if (cb)
+            _removalWaiters.push(cb);
+        _settings.loadRemovalId();
     }
 
     function undoRemoval(cb) {
@@ -192,22 +202,20 @@ QtObject {
     }
 
     // ---- background tasks ----
-    property var tasks: ({})
+    // JobsModel/ImportsController refresh themselves on Backend::changed("jobs"|"imports") while
+    // `polling` (start()..stop()); there are no timers except the one-shot "done" hold below.
+    readonly property bool polling: jobs.active
     property string taskTone: "running"      // running | failed | done
     property bool taskVisible: false
-    property var finishedImports: []
-    property bool polling: false
-
-    readonly property TaskLogic _logic: TaskLogic {}
     property bool _sawActivity: false
 
-    readonly property Timer _poll: Timer {
-        interval: Qt.application.state === Qt.ApplicationActive ? 2000 : 10000
-        repeat: true
-        running: root.polling
-        triggeredOnStart: true
-        onTriggered: root.refreshJobs()
+    readonly property JobsModel jobs: JobsModel {
+        onTasksUpdated: t => root._applyTasks(t)
     }
+    readonly property ImportsController imports: ImportsController { source: root.jobs }
+    readonly property var tasks: jobs.tasks
+    readonly property var finishedImports: imports.finished
+
     readonly property Timer _doneTimer: Timer {
         interval: 2600
         onTriggered: {
@@ -218,94 +226,47 @@ QtObject {
         }
     }
 
-    function start() { polling = true; refresh(); }
+    function start() { jobs.active = true; refresh(); }
     function stop() {
-        polling = false;
+        jobs.active = false;
         taskVisible = false;
-        tasks = ({});
-        _logic.reset();
+        _doneTimer.stop();
+        _sawActivity = false;
     }
 
-    function refreshJobs() {
-        Api.callQuiet("GET", "/api/library/jobs", undefined, function (r) {
-            if (!r.ok || !root.polling)
-                return;
-            const t = root._logic.update(r.data);
-            root.tasks = t;
-            if (t.finished.length) {
-                const list = root.finishedImports.concat(t.finished);
-                root.finishedImports = list;
-                for (const f of t.finished) {
-                    Api.callQuiet("GET", "/api/library/imports/" + Api.encode(f.id), undefined, function (fr) {
-                        if (fr.ok && fr.data && fr.data.import) {
-                            const fin = root._logic.importView(fr.data.import);
-                            root.finishedImports = root.finishedImports.map(e => e.id === fin.id ? fin : e);
-                        }
-                    });
-                }
-                const ids = t.finished.map(f => f.id);
-                finishTimer.createObject(root, { ids: ids });
-            }
-            if (t.reload) {
-                root.refreshAlbums();
-                root.libraryChanged();
-            }
-            if (t.failed || t.active) {
-                root._doneTimer.stop();
-                root.taskVisible = true;
-                root.taskTone = t.failed ? "failed" : "running";
-                root._sawActivity = true;
-                return;
-            }
-            if (root._sawActivity && t.completed) {
-                root.taskTone = "done";
-                root.taskVisible = true;
-                root._doneTimer.restart();
-            } else if (root.taskTone !== "done") {
-                root.taskVisible = false;
-            }
-            root._sawActivity = false;
-        });
-    }
+    function refreshJobs() { jobs.refresh(); }
 
-    readonly property Component finishTimer: Component {
-        Timer {
-            property var ids: []
-            interval: 2600
-            running: true
-            onTriggered: {
-                root.finishedImports = root.finishedImports.filter(e => ids.indexOf(e.id) < 0);
-                destroy();
-            }
+    function _applyTasks(t) {
+        if (t.reload) {
+            root.refreshAlbums();
+            root.libraryChanged();
         }
+        if (t.failed || t.active) {
+            root._doneTimer.stop();
+            root.taskVisible = true;
+            root.taskTone = t.failed ? "failed" : "running";
+            root._sawActivity = true;
+            return;
+        }
+        if (root._sawActivity && t.completed) {
+            root.taskTone = "done";
+            root.taskVisible = true;
+            root._doneTimer.restart();
+        } else if (root.taskTone !== "done") {
+            root.taskVisible = false;
+        }
+        root._sawActivity = false;
     }
 
-    function _jobAction(id, action, cb) {
-        Api.call("POST", "/api/library/jobs/" + Api.encode(id) + "/" + action, undefined, function (r) {
-            if (r.ok) root.refreshJobs();
-            if (cb) cb(r.ok);
-        });
-    }
     function jobAction(id, action) {
-        if (action === "cancel") _logic.noteJobCancelled();
-        _jobAction(id, action);
+        if (action === "cancel") jobs.cancel(id);
+        else if (action === "retry") jobs.retry(id);
+        else if (action === "dismiss") jobs.dismiss(id);
     }
-    function allFailedJobs(action) {
-        const ids = tasks.failedJobIds || [];
-        let left = ids.length;
-        if (left === 0) return;
-        for (const id of ids)
-            _jobAction(id, action, function () { if (--left === 0) root.refreshJobs(); });
-    }
-    function importAction(id, action) {
-        if (action === "cancel") _logic.noteCancelled(id);
-        Api.call("POST", "/api/library/imports/" + Api.encode(id) + "/" + action, undefined, function (r) {
-            if (r.ok) root.refreshJobs();
-        });
-    }
+    function allFailedJobs(action) { jobs.actOnFailed(action); }
+    function importAction(id, action) { imports.act(id, action); }
     function allImports(action) {
-        Api.call("POST", "/api/library/imports/" + action, undefined, function (r) {
-            if (r.ok) root.refreshJobs();
-        });
+        if (action === "pause-all") imports.pauseAll();
+        else imports.resumeAll();
     }
 }

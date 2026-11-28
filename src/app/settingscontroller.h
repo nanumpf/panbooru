@@ -1,0 +1,66 @@
+#pragma once
+
+#include <QJsonValue>
+#include <QObject>
+#include <QQmlEngine>
+
+/// Gelbooru connection settings and the Gelbooru favorites import. Credentials only flow
+/// QML -> backend: the stored user id and API key are never exposed here (only whether they are
+/// configured / validated), and nothing is logged.
+///
+///   SettingsController { id: settings; onCredentialsValidated: ...; onValidationFailed: m => ... }
+///   settings.refresh(); settings.validate(userId, apiKey); settings.clear()
+class SettingsController : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(bool configured READ configured NOTIFY stateChanged)
+    Q_PROPERTY(bool validated READ validated NOTIFY stateChanged)
+    /// The OS key store cannot be used.
+    Q_PROPERTY(bool unavailable READ unavailable NOTIFY stateChanged)
+    Q_PROPERTY(bool validating READ validating NOTIFY validatingChanged)
+    Q_PROPERTY(bool importing READ importing NOTIFY importingChanged)
+public:
+    explicit SettingsController(QObject *parent = nullptr) : QObject(parent) {}
+
+    bool configured() const { return m_configured; }
+    bool validated() const { return m_validated; }
+    bool unavailable() const { return m_unavailable; }
+    bool validating() const { return m_validating; }
+    bool importing() const { return m_importing; }
+
+    /// Reads the stored status (no secrets).
+    Q_INVOKABLE void refresh();
+    /// Checks the credentials with Gelbooru and stores them when they work.
+    Q_INVOKABLE void validate(const QString &userId, const QString &apiKey);
+    /// Stores credentials without checking them.
+    Q_INVOKABLE void save(const QString &userId, const QString &apiKey);
+    Q_INVOKABLE void clear();
+    /// Starts the background import of the favorites of Gelbooru account `userId`.
+    Q_INVOKABLE void importFavorites(const QString &userId);
+    /// Looks up the removal the global Undo can still restore (emits `removalIdLoaded`; the id is "" when none).
+    Q_INVOKABLE void loadRemovalId();
+
+signals:
+    void stateChanged();
+    void validatingChanged();
+    void importingChanged();
+    void credentialsValidated();
+    void validationFailed(const QString &message);
+    void saved();
+    void saveFailed(const QString &message);
+    void cleared();
+    void importStarted();
+    void importFailed(const QString &message);
+    void removalIdLoaded(bool ok, const QString &removalId);
+
+private:
+    void applyStatus(const QJsonValue &data);
+    void post(const QString &path, const QString &userId, const QString &apiKey, bool validate);
+
+    bool m_configured = false;
+    bool m_validated = false;
+    bool m_unavailable = false;
+    bool m_validating = false;
+    bool m_importing = false;
+};
