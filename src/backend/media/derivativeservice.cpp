@@ -1,0 +1,580 @@
+#include "derivativeservice.h"
+
+#include "backend/jobs/originalstore.h"
+#include "backend/net/safefetcher.h"
+
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QMimeDatabase>
+#include <QSqlQuery>
+#include <QUrl>
+#include <QUuid>
+#include <algorithm>
+
+namespace panbooru::backend
+{
+
+struct DerivativeService::Plan {
+    Recipe recipe = Recipe::None;
+    QString ref;
+    bool failed = false;
+    QString code;
+    QString error;
+    bool retryable = false;
+    QString identity;
+    QString localPath;
+    QString mime;
+    QUrl remoteUrl;
+    QUrl fallbackUrl; ///< preview to use when the local original is too large to decode
+    bool cachedHit = false;
+    QString cachedPath;
+    int width = 0;
+    int height = 0;
+    QString label;
+    // Filled by the render step.
+    QString outRelative;
+    QString outFormat;
+    qint64 outBytes = 0;
+};
+
+namespace
+{
+using Result = DerivativeService::Result;
+
+Result failure(const QString &code, const QString &message, bool retryable = false)
+{
+    Result r;
+    r.code = code;
+    r.error = message;
+    r.retryable = retryable;
+    return r;
+}
+
+QString identityOf(const QUrl &url)
+{
+    return url.toString(QUrl::RemoveQuery | QUrl::RemoveFragment);
+}
+
+Result fromFetch(const FetchResult &f)
+{
+    if (f.errorCode == QLatin1String("POLICY_REJECTED"))
+        return failure(QStringLiteral("POLICY_REJECTED"), QStringLiteral("Blocked by download policy"));
+    if (f.status == 404 || f.status == 410)
+        return failure(QStringLiteral("NOT_FOUND"), QStringLiteral("Not available upstream"));
+    if (f.errorCode == QLatin1String("ABORTED"))
+        return failure(QStringLiteral("CANCELLED"), QStringLiteral("Cancelled"));
+    return failure(QStringLiteral("NETWORK"), QStringLiteral("Download failed"), true);
+}
+
+void lookupDerivative(QSqlDatabase &conn, const QString &root, DerivativeService::Plan &plan);
+} // namespace
+
+namespace
+{
+void fillPlan(DerivativeService::Plan &plan, const OriginalInfo &info, Recipe recipe)
+{
+    plan.recipe = recipe;
+    if (!info.found) {
+        plan.failed = true;
+        plan.code = QStringLiteral("NOT_FOUND");
+        plan.error = QStringLiteral("Item was not found");
+        return;
+    }
+    const bool video = OriginalStore::isVideoPath(info.fileUrl) || info.mime.startsWith(QLatin1String("video/"));
+    const bool animated = OriginalStore::isAnimatedPath(info.fileUrl);
+    const QUrl file(info.fileUrl);
+    const QUrl preview(info.previewUrl);
+    const bool hasFile = !info.fileUrl.isEmpty() && file.isValid();
+    const bool hasPreview = !info.previewUrl.isEmpty() && preview.isValid();
+    const QString fileIdentity = hasFile ? identityOf(file) : QStringLiteral("item:") + info.itemId;
+    auto useLocal = [&] {
+        plan.localPath = info.absolutePath;
+        plan.identity = fileIdentity;
+        plan.mime = info.mime;
+        if (hasPreview)
+            plan.fallbackUrl = preview;
+    };
+    auto usePreview = [&] {
+        plan.remoteUrl = preview;
+        plan.identity = identityOf(preview);
+    };
+    auto useFile = [&] {
+        plan.remoteUrl = file;
+        plan.identity = fileIdentity;
+    };
+    auto unsupported = [&](const QString &why) {
+        plan.failed = true;
+        plan.code = QStringLiteral("UNSUPPORTED");
+        plan.error = why;
+    };
+    if (recipe == Recipe::None) {
+        if (info.ready)
+            useLocal();
+        else if (hasFile)
+            useFile();
+        else
+            unsupported(QStringLiteral("No file for this item"));
+        return;
+    }
+    if (video) { // posters come from the upstream thumbnail only
+        if (hasPreview)
+            usePreview();
+        else
+            unsupported(QStringLiteral("No poster for this video"));
+        return;
+    }
+    if (recipe == Recipe::Backdrop && hasPreview) {
+        usePreview();
+    } else if (info.ready) {
+        useLocal();
+    } else if (recipe == Recipe::Thumb && hasPreview) {
+        usePreview();
+    } else if (animated && hasPreview) { // never fetch a whole animation for a still
+        usePreview();
+    } else if (hasFile) {
+        useFile();
+    } else if (hasPreview) {
+        usePreview();
+    } else {
+        unsupported(QStringLiteral("No source for this item"));
+    }
+}
+
+void lookupDerivative(QSqlDatabase &conn, const QString &root, DerivativeService::Plan &plan)
+{
+    if (plan.failed || plan.recipe == Recipe::None || plan.identity.isEmpty())
+        return;
+    QSqlQuery q(conn);
+    q.prepare(QStringLiteral("select width, height, relative_path, label from derivatives "
+                             "where source_identity = ? and recipe = ?"));
+    q.addBindValue(plan.identity);
+    q.addBindValue(recipeName(plan.recipe));
+    if (!q.exec() || !q.next())
+        return;
+    const QString relative = q.value(2).toString();
+    if (relative.isEmpty() || relative.contains(QLatin1String("..")))
+        return;
+    const QString path = root + QLatin1Char('/') + relative;
+    if (!QFileInfo::exists(path))
+        return;
+    plan.cachedHit = true;
+    plan.cachedPath = path;
+    plan.width = q.value(0).toInt();
+    plan.height = q.value(1).toInt();
+    plan.label = q.value(3).toString();
+}
+
+QString mimeForFormat(const QString &format)
+{
+    if (format == QLatin1String("webp"))
+        return QStringLiteral("image/webp");
+    if (format == QLatin1String("png"))
+        return QStringLiteral("image/png");
+    return QStringLiteral("image/jpeg");
+}
+} // namespace
+
+DerivativeService::DerivativeService(Backend &backend) : Service(backend), m_hits(4096)
+{
+    m_pool.setMaxThreadCount(std::clamp(QThread::idealThreadCount() - 1, 2, 4));
+    // A new original (or any item change) can make a better source available: drop remembered hits.
+    connect(&backend, &Backend::changed, this, [this](const QString &kind) {
+        if (kind == QLatin1String("items"))
+            m_hits.clear();
+    });
+}
+
+DerivativeService::~DerivativeService() = default;
+
+void DerivativeService::start()
+{
+    QDir().mkpath(cacheDir());
+    pruneCache();
+}
+
+void DerivativeService::stop()
+{
+    m_stopping = true;
+    for (auto &flag : m_abort)
+        flag->store(true);
+    m_pool.waitForDone(3000);
+}
+
+QString DerivativeService::cacheDir() const
+{
+    return backend().paths().cache + QStringLiteral("/media");
+}
+
+void DerivativeService::pruneCache()
+{
+    const QString dir = cacheDir();
+    const qint64 limit = m_maxCacheBytes;
+    m_pool.start([dir, limit] {
+        QFileInfoList files = QDir(dir).entryInfoList(QDir::Files);
+        qint64 total = 0;
+        for (const QFileInfo &f : files)
+            total += f.size();
+        if (total <= limit)
+            return;
+        std::sort(files.begin(), files.end(), [](const QFileInfo &a, const QFileInfo &b) {
+            return a.lastModified() < b.lastModified();
+        });
+        for (const QFileInfo &f : files) {
+            if (total <= limit * 8 / 10)
+                break;
+            total -= f.size();
+            QFile::remove(f.absoluteFilePath());
+        }
+    });
+}
+
+void DerivativeService::deliver(const Waiter &waiter, const Result &result)
+{
+    if (!waiter.context)
+        return;
+    QMetaObject::invokeMethod(waiter.context.data(), [done = waiter.done, result] { done(result); },
+                              Qt::QueuedConnection);
+}
+
+quint64 DerivativeService::request(const Request &req, QObject *context, Done done)
+{
+    const quint64 id = ++m_next;
+    m_waiters.insert(id, {QPointer<QObject>(context), std::move(done)});
+    const QString hitKey = req.ref + QLatin1Char('|') + recipeName(req.recipe);
+    if (const Result *hit = m_hits.object(hitKey)) {
+        if (QFileInfo::exists(hit->path)) {
+            const Result copy = *hit;
+            QMetaObject::invokeMethod(
+                this,
+                [this, id, copy] {
+                    if (m_waiters.contains(id))
+                        deliver(m_waiters.take(id), copy);
+                },
+                Qt::QueuedConnection);
+            return id;
+        }
+        m_hits.remove(hitKey);
+    }
+    QMetaObject::invokeMethod(this, [this, id, req] { begin(id, req); }, Qt::QueuedConnection);
+    return id;
+}
+
+void DerivativeService::cancel(quint64 id)
+{
+    if (!m_waiters.contains(id))
+        return;
+    deliver(m_waiters.take(id), failure(QStringLiteral("CANCELLED"), QStringLiteral("Cancelled")));
+    for (auto it = m_flights.begin(); it != m_flights.end(); ++it) {
+        if (it->removeAll(id) > 0 && it->isEmpty()) {
+            if (auto flag = m_abort.value(it.key()))
+                flag->store(true); // nobody waits: stop a raw download
+            break;
+        }
+    }
+}
+
+void DerivativeService::begin(quint64 id, const Request &req)
+{
+    if (!m_waiters.contains(id))
+        return;
+    const MediaRef ref = MediaRef::parse(req.ref);
+    if (ref.kind == MediaRef::Kind::Invalid) {
+        deliver(m_waiters.take(id), failure(QStringLiteral("BAD_REQUEST"), QStringLiteral("Invalid media reference")));
+        return;
+    }
+    auto plan = std::make_shared<Plan>();
+    plan->ref = req.ref;
+    plan->recipe = req.recipe;
+    const QString root = backend().paths().root;
+    const Recipe recipe = req.recipe;
+    const auto progress = req.progress;
+    backend().db().run(
+        [=](QSqlDatabase &conn) {
+            if (ref.kind == MediaRef::Kind::Item) {
+                fillPlan(*plan, OriginalStore::readInfo(conn, root, ref.itemId), recipe);
+            } else {
+                plan->recipe = recipe;
+                if (recipe != Recipe::None && OriginalStore::isVideoPath(ref.url.path())) {
+                    plan->failed = true;
+                    plan->code = QStringLiteral("UNSUPPORTED");
+                    plan->error = QStringLiteral("No still image for a video file");
+                } else {
+                    plan->remoteUrl = ref.url;
+                    plan->identity = identityOf(ref.url);
+                }
+            }
+            lookupDerivative(conn, root, *plan);
+        },
+        this, [this, id, plan, progress] {
+            if (!m_waiters.contains(id))
+                return;
+            if (plan->failed) {
+                deliver(m_waiters.take(id), failure(plan->code, plan->error));
+                return;
+            }
+            const QString key = recipeName(plan->recipe) + QLatin1Char('|') + plan->identity +
+                                (plan->recipe == Recipe::None ? QStringLiteral("|raw") : QString());
+            const bool running = m_flights.contains(key) && !m_flights.value(key).isEmpty();
+            m_flights[key].append(id);
+            if (running)
+                return;
+            m_abort[key] = std::make_shared<std::atomic_bool>(false);
+            m_progress[key] = progress;
+            execute(plan, key);
+        });
+}
+
+void DerivativeService::finishFlight(const QString &key, const Result &result)
+{
+    const QList<quint64> ids = m_flights.take(key);
+    m_abort.remove(key);
+    m_progress.remove(key);
+    for (quint64 id : ids) {
+        if (!m_waiters.contains(id))
+            continue;
+        const Waiter w = m_waiters.take(id);
+        deliver(w, result);
+    }
+}
+
+void DerivativeService::execute(const std::shared_ptr<Plan> &plan, const QString &key)
+{
+    if (m_stopping) {
+        finishFlight(key, failure(QStringLiteral("CANCELLED"), QStringLiteral("Shutting down")));
+        return;
+    }
+    if (plan->cachedHit) {
+        Result r;
+        r.ok = true;
+        r.path = plan->cachedPath;
+        r.width = plan->width;
+        r.height = plan->height;
+        r.label = plan->label;
+        r.derived = true;
+        r.mime = mimeForFormat(QFileInfo(r.path).suffix());
+        m_hits.insert(plan->ref + QLatin1Char('|') + recipeName(plan->recipe), new Result(r));
+        finishFlight(key, r);
+        return;
+    }
+    if (plan->recipe == Recipe::None && !plan->localPath.isEmpty()) {
+        Result r;
+        r.ok = true;
+        r.path = plan->localPath;
+        r.mime = plan->mime;
+        m_hits.insert(plan->ref + QLatin1Char('|') + recipeName(plan->recipe), new Result(r));
+        finishFlight(key, r);
+        return;
+    }
+    if (!plan->localPath.isEmpty()) {
+        renderLocal(plan, key);
+        return;
+    }
+    SafeFetcher *fetcher = backend().fetcher();
+    if (!fetcher) {
+        finishFlight(key, failure(QStringLiteral("NETWORK"), QStringLiteral("Network is not available"), true));
+        return;
+    }
+    if (plan->recipe == Recipe::None) {
+        QDir().mkpath(cacheDir());
+        const QString hash = QString::fromLatin1(
+            QCryptographicHash::hash(plan->identity.toUtf8(), QCryptographicHash::Sha1).toHex());
+        const QString ext = QFileInfo(plan->remoteUrl.path()).suffix().toLower();
+        const QString file = cacheDir() + QLatin1Char('/') + hash + (ext.isEmpty() ? QString() : QLatin1Char('.') + ext);
+        if (QFileInfo::exists(file)) {
+            QFile(file).setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime);
+            Result r;
+            r.ok = true;
+            r.path = file;
+            r.mime = OriginalStore::sniffMediaMime(file);
+            finishFlight(key, r);
+            return;
+        }
+        const QString part = file + QStringLiteral(".part");
+        auto abort = m_abort.value(key);
+        auto progress = m_progress.value(key);
+        fetcher->download(
+            plan->remoteUrl, FetchKind::Media, part, this,
+            [progress](qint64 got, qint64 total) {
+                if (progress)
+                    progress(got, total);
+            },
+            [this, key, file, part](const FetchResult &f) {
+                if (!f.ok()) {
+                    QFile::remove(part);
+                    finishFlight(key, fromFetch(f));
+                    return;
+                }
+                QFile::remove(file);
+                if (!QFile::rename(part, file)) {
+                    QFile::remove(part);
+                    finishFlight(key, failure(QStringLiteral("IO"), QStringLiteral("Cannot cache the file")));
+                    return;
+                }
+                Result r;
+                r.ok = true;
+                r.path = file;
+                r.mime = OriginalStore::sniffMediaMime(file);
+                finishFlight(key, r);
+            },
+            [abort] { return abort && abort->load(); });
+        return;
+    }
+    fetcher->fetch(
+        plan->remoteUrl, FetchKind::Media, this,
+        [this, plan, key](const FetchResult &f) {
+            if (!f.ok()) {
+                finishFlight(key, fromFetch(f));
+                return;
+            }
+            renderBytes(plan, key, f.body);
+        },
+        kMaxSourceBytes);
+}
+
+namespace
+{
+/// Pool step: render, then write the derivative file. Returns the encoded result (bytes cleared).
+RenderResult renderAndWrite(const std::shared_ptr<DerivativeService::Plan> &plan, const QString &root,
+                            const QString &tmpDir, const std::function<RenderResult()> &produce)
+{
+    RenderResult r = produce();
+    if (!r.ok)
+        return r;
+    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString hex = QString(id).remove(QLatin1Char('-'));
+    const QString relative = QStringLiteral("derivatives/%1/%2/%3/%4.%5")
+                                 .arg(recipeName(plan->recipe), hex.left(2), hex.mid(2, 2), id, r.format);
+    const QString finalPath = root + QLatin1Char('/') + relative;
+    QDir().mkpath(tmpDir);
+    QDir().mkpath(QFileInfo(finalPath).absolutePath());
+    const QString tmp = tmpDir + QStringLiteral("/derivative-") + id;
+    QFile out(tmp);
+    if (!out.open(QIODevice::WriteOnly) || out.write(r.bytes) != r.bytes.size() || !(out.close(), true) ||
+        !QFile::rename(tmp, finalPath)) {
+        QFile::remove(tmp);
+        RenderResult bad;
+        bad.errorCode = QStringLiteral("IO");
+        bad.error = QStringLiteral("Cannot store the derivative");
+        return bad;
+    }
+    plan->outRelative = relative;
+    plan->outFormat = r.format;
+    plan->outBytes = r.bytes.size();
+    r.bytes.clear();
+    return r;
+}
+} // namespace
+
+void DerivativeService::renderLocal(const std::shared_ptr<Plan> &plan, const QString &key)
+{
+    const QString root = backend().paths().root;
+    const QString tmp = backend().paths().tmp();
+    const int priority = 0;
+    auto out = std::make_shared<RenderResult>();
+    m_pool.start(
+        [=] {
+            *out = renderAndWrite(plan, root, tmp, [&] {
+                QFile file(plan->localPath);
+                if (!file.open(QIODevice::ReadOnly)) {
+                    RenderResult bad;
+                    bad.errorCode = QStringLiteral("NOT_FOUND");
+                    bad.error = QStringLiteral("Original is missing");
+                    return bad;
+                }
+                return renderDerivative(&file, file.size(), plan->recipe);
+            });
+            QMetaObject::invokeMethod(
+                this,
+                [=] {
+                    if (!out->ok && plan->fallbackUrl.isValid() &&
+                        (out->errorCode == QLatin1String("TOO_LARGE") ||
+                         out->errorCode == QLatin1String("DECODE_FAILED"))) {
+                        // Too big (or undecodable) to derive locally: use the upstream thumbnail.
+                        plan->localPath.clear();
+                        plan->remoteUrl = plan->fallbackUrl;
+                        plan->fallbackUrl.clear();
+                        plan->identity = identityOf(plan->remoteUrl);
+                        execute(plan, key);
+                        return;
+                    }
+                    persist(plan, key, *out);
+                },
+                Qt::QueuedConnection);
+        },
+        priority);
+}
+
+void DerivativeService::renderBytes(const std::shared_ptr<Plan> &plan, const QString &key,
+                                    const QByteArray &bytes)
+{
+    const QString root = backend().paths().root;
+    const QString tmp = backend().paths().tmp();
+    auto out = std::make_shared<RenderResult>();
+    m_pool.start([=] {
+        *out = renderAndWrite(plan, root, tmp, [&] {
+            QBuffer buffer;
+            buffer.setData(bytes);
+            buffer.open(QIODevice::ReadOnly);
+            return renderDerivative(&buffer, bytes.size(), plan->recipe);
+        });
+        QMetaObject::invokeMethod(this, [=] { persist(plan, key, *out); }, Qt::QueuedConnection);
+    });
+}
+
+void DerivativeService::persist(const std::shared_ptr<Plan> &plan, const QString &key,
+                                const RenderResult &rendered)
+{
+    if (!rendered.ok) {
+        const bool transient = rendered.errorCode == QLatin1String("IO");
+        finishFlight(key, failure(rendered.errorCode.isEmpty() ? QStringLiteral("DECODE_FAILED") : rendered.errorCode,
+                                  rendered.error, transient));
+        return;
+    }
+    Result r;
+    r.ok = true;
+    r.derived = true;
+    r.path = backend().paths().root + QLatin1Char('/') + plan->outRelative;
+    r.width = rendered.width;
+    r.height = rendered.height;
+    r.label = rendered.label;
+    r.mime = mimeForFormat(rendered.format);
+    m_hits.insert(plan->ref + QLatin1Char('|') + recipeName(plan->recipe), new Result(r));
+    const QString root = backend().paths().root;
+    // Record the row (replacing a stale one); deliver once it is durable.
+    backend().db().run(
+        [=](QSqlDatabase &conn) {
+            QSqlQuery old(conn);
+            old.prepare(QStringLiteral("select relative_path from derivatives where source_identity = ? and recipe = ?"));
+            old.addBindValue(plan->identity);
+            old.addBindValue(recipeName(plan->recipe));
+            QString stale;
+            if (old.exec() && old.next())
+                stale = old.value(0).toString();
+            QSqlQuery q(conn);
+            q.prepare(QStringLiteral(
+                "insert into derivatives (id, source_identity, recipe, width, height, format, relative_path, "
+                "byte_size, label) values (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "on conflict (source_identity, recipe) do update set width = excluded.width, "
+                "height = excluded.height, format = excluded.format, relative_path = excluded.relative_path, "
+                "byte_size = excluded.byte_size, label = excluded.label"));
+            q.addBindValue(QUuid::createUuid().toString(QUuid::WithoutBraces));
+            q.addBindValue(plan->identity);
+            q.addBindValue(recipeName(plan->recipe));
+            q.addBindValue(rendered.width);
+            q.addBindValue(rendered.height);
+            q.addBindValue(rendered.format);
+            q.addBindValue(plan->outRelative);
+            q.addBindValue(plan->outBytes);
+            q.addBindValue(rendered.label.isEmpty() ? QVariant() : QVariant(rendered.label));
+            q.exec();
+            if (!stale.isEmpty() && stale != plan->outRelative && !stale.contains(QLatin1String("..")))
+                QFile::remove(root + QLatin1Char('/') + stale);
+        },
+        this, [this, key, r] { finishFlight(key, r); });
+}
+
+} // namespace panbooru::backend

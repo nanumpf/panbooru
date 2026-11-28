@@ -1,19 +1,18 @@
 #include "net/downloader.h"
 
-#include "net/apiclient.h"
-#include "backend/log.h"
-#include "net/streamproxy.h"
+#include "backend/backend.h"
+#include "backend/jobs/exportservice.h"
+#include "backend/media/derivativeservice.h"
+#include "backend/media/mediaref.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
-#include <QJsonArray>
-#include <QJsonDocument>
 #include <QJsonObject>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QThreadPool>
 #include <QUrl>
 
 namespace panbooru::net
@@ -21,8 +20,19 @@ namespace panbooru::net
 
 namespace
 {
-constexpr qint64 kReadBuffer = 1024 * 1024;
+constexpr qint64 kChunk = 1024 * 1024;
+
+int statusFor(const QString &code)
+{
+    if (code == QLatin1String("NOT_FOUND"))
+        return 404;
+    if (code == QLatin1String("POLICY_REJECTED"))
+        return 403;
+    if (code == QLatin1String("NETWORK"))
+        return 502;
+    return 500;
 }
+} // namespace
 
 double Download::progress() const
 {
@@ -33,16 +43,30 @@ double Download::progress() const
     return qBound(0.0, double(m_received) / double(m_total), 1.0);
 }
 
+void Download::settle(State state, const QString &code, const QString &message, int status)
+{
+    if (m_state != State::Running)
+        return;
+    m_state = state;
+    m_errorCode = code;
+    m_error = message;
+    m_httpStatus = status;
+    emit changed();
+    emit finished(state == State::Finished);
+}
+
 void Download::cancel()
 {
     if (m_state != State::Running)
         return;
-    m_cancelRequested = true;
-    if (m_reply)
-        m_reply->abort(); // `finished` runs synchronously and settles the state
+    m_abort->store(true);
+    if (m_onCancel)
+        m_onCancel();
+    settle(State::Cancelled, QStringLiteral("CANCELLED"), QStringLiteral("Cancelled"));
 }
 
-Downloader::Downloader(ApiClient *client, QObject *parent) : QObject(parent), m_client(client)
+Downloader::Downloader(panbooru::backend::Backend *backend, QObject *parent)
+    : QObject(parent), m_backend(backend)
 {
     const QString override = qEnvironmentVariable("PANBOORU_DOWNLOAD_DIR");
     m_directory = !override.isEmpty()
@@ -50,18 +74,6 @@ Downloader::Downloader(ApiClient *client, QObject *parent) : QObject(parent), m_
                       : QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     if (m_directory.isEmpty())
         m_directory = QDir::homePath();
-}
-
-Download *Downloader::get(const QString &pathAndQuery, const QString &suggestedName)
-{
-    if (!StreamProxy::isAllowedPath(pathAndQuery))
-        return nullptr;
-    return start("GET", pathAndQuery, QJsonValue::Undefined, suggestedName);
-}
-
-Download *Downloader::exportItems(const QJsonValue &body, const QString &suggestedName)
-{
-    return start("POST", QStringLiteral("/api/library/exports"), body, suggestedName);
 }
 
 Download *Downloader::find(quint64 id) const
@@ -72,201 +84,173 @@ Download *Downloader::find(quint64 id) const
     return nullptr;
 }
 
-Download *Downloader::start(const QByteArray &method, const QString &pathAndQuery,
-                            const QJsonValue &body, const QString &suggestedName)
+Download *Downloader::create(const QString &suggestedName)
 {
     auto *d = new Download(m_nextId++, this);
     d->m_directory = m_directory;
     d->m_suggested = sanitizeFileName(suggestedName);
-    if (d->m_suggested.isEmpty())
-        d->m_suggested = QStringLiteral("download");
-    d->m_name = d->m_suggested;
+    d->m_name = d->m_suggested.isEmpty() ? QStringLiteral("download") : d->m_suggested;
     m_downloads.append(d);
     emit downloadAdded(d);
-
-    QNetworkRequest req = m_client->buildRequest(pathAndQuery, 60000);
-    req.setRawHeader("Accept", "*/*");
-    req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
-    req.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
-    QByteArray payload;
-    if (method != "GET" && method != "HEAD") {
-        req.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
-        if (body.isObject())
-            payload = QJsonDocument(body.toObject()).toJson(QJsonDocument::Compact);
-        else if (body.isArray())
-            payload = QJsonDocument(body.toArray()).toJson(QJsonDocument::Compact);
-    }
-    qCDebug(lcApi).noquote() << "download" << method << redact(pathAndQuery);
-    d->m_reply = method == "GET" ? m_client->network()->get(req)
-                                 : m_client->network()->sendCustomRequest(req, method, payload);
-    d->m_reply->setReadBufferSize(kReadBuffer);
-    connect(d->m_reply, &QNetworkReply::readyRead, this, [this, d]() { onReadyRead(d); });
-    connect(d->m_reply, &QNetworkReply::downloadProgress, this, [d](qint64 received, qint64 total) {
-        Q_UNUSED(received)
-        if (d->m_httpStatus >= 200 && d->m_httpStatus < 300 && total > 0 && d->m_total != total) {
-            d->m_total = total;
-            emit d->changed();
-        }
-    });
-    connect(d->m_reply, &QNetworkReply::finished, this, [this, d]() { onFinished(d); });
     return d;
 }
 
-void Downloader::onReadyRead(Download *d)
+Download *Downloader::get(const QString &pathAndQuery, const QString &suggestedName)
 {
-    QNetworkReply *reply = d->m_reply;
-    if (!reply || d->m_state != Download::State::Running)
-        return;
-    if (!d->m_headersSeen) {
-        d->m_headersSeen = true;
-        d->m_httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (d->m_httpStatus < 200 || d->m_httpStatus >= 300)
-            return; // error body: collected in onFinished
-        const QByteArray length = reply->rawHeader("Content-Length");
-        if (!length.isEmpty())
-            d->m_total = length.toLongLong();
-        const QString fromHeader =
-            Downloader::fileNameFromDisposition(reply->rawHeader("Content-Disposition"));
-        if (!fromHeader.isEmpty())
-            d->m_name = fromHeader;
-        bool ok = false;
-        const int omitted = reply->rawHeader("X-Panbooru-Export-Omitted").toInt(&ok);
-        if (ok)
-            d->m_omitted = omitted;
-        const int included = reply->rawHeader("X-Panbooru-Export-Included").toInt(&ok);
-        if (ok)
-            d->m_included = included;
-        QDir().mkpath(d->m_directory);
-        d->m_path = QDir(d->m_directory).filePath(d->m_name + QStringLiteral(".part"));
-        // A concurrent download with the same name must not share a part file.
-        int n = 1;
-        while (QFileInfo::exists(d->m_path))
-            d->m_path =
-                QDir(d->m_directory).filePath(d->m_name + QStringLiteral(".%1.part").arg(n++));
-        d->m_file.setFileName(d->m_path);
-        if (!d->m_file.open(QIODevice::WriteOnly)) {
-            fail(d, QStringLiteral("DISK"),
-                 QStringLiteral("Could not write to the download folder"));
+    using panbooru::backend::DerivativeService;
+    using panbooru::backend::MediaRef;
+    const int q = pathAndQuery.indexOf(QLatin1Char('?'));
+    const QString path = q < 0 ? pathAndQuery : pathAndQuery.left(q);
+    QString ref;
+    if (path.startsWith(QLatin1String("/api/media/")) && path.size() > 11)
+        ref = QUrl::fromPercentEncoding(path.mid(11).toUtf8());
+    else if (path.startsWith(QLatin1String("/api/library/originals/")) && path.size() > 23)
+        ref = MediaRef::item(QUrl::fromPercentEncoding(path.mid(23).toUtf8()));
+    if (ref.isEmpty() || ref.contains(QLatin1String("..")))
+        return nullptr;
+    auto *svc = m_backend->service<DerivativeService>();
+    if (!svc)
+        return nullptr;
+
+    Download *d = create(suggestedName);
+    QPointer<Download> guard(d);
+    DerivativeService::Request req;
+    req.ref = ref;
+    req.progress = [guard](qint64 got, qint64 total) {
+        if (!guard || !guard->isActive())
+            return;
+        guard->m_received = got;
+        guard->m_total = total;
+        emit guard->changed();
+    };
+    d->m_onCancel = [svc, guard] {
+        if (guard && guard->m_request)
+            svc->cancel(guard->m_request);
+    };
+    d->m_request = svc->request(req, d, [this, guard](const DerivativeService::Result &r) {
+        if (!guard || !guard->isActive())
+            return;
+        guard->m_request = 0;
+        if (!r.ok) {
+            guard->settle(Download::State::Failed, r.code, r.error, statusFor(r.code));
             return;
         }
-        d->m_file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-        emit d->changed();
-    }
-    if (d->m_httpStatus < 200 || d->m_httpStatus >= 300)
-        return;
-    while (reply->bytesAvailable() > 0) {
-        const QByteArray chunk = reply->read(256 * 1024);
-        if (chunk.isEmpty())
-            break;
-        if (d->m_file.write(chunk) != chunk.size()) {
-            fail(d, QStringLiteral("DISK"),
-                 QStringLiteral("The download folder is full or not writable"));
-            return;
-        }
-        d->m_received += chunk.size();
-    }
-    emit d->changed();
+        copyFile(guard, r.path);
+    });
+    return d;
 }
 
-void Downloader::fail(Download *d, const QString &code, const QString &message)
+void Downloader::copyFile(Download *d, const QString &source)
 {
-    if (d->m_state != Download::State::Running)
-        return;
-    d->m_state = Download::State::Failed;
-    d->m_errorCode = code;
-    d->m_error = message;
-    if (d->m_reply) {
-        d->m_reply->disconnect(this);
-        d->m_reply->abort();
-        d->m_reply->deleteLater();
-    }
-    if (d->m_file.isOpen())
-        d->m_file.close();
-    if (!d->m_path.isEmpty())
-        QFile::remove(d->m_path);
+    QPointer<Download> guard(d);
+    const QString suffix = QFileInfo(source).suffix();
+    QString name = d->m_suggested.isEmpty() ? QFileInfo(source).fileName() : d->m_suggested;
+    if (QFileInfo(name).suffix().isEmpty() && !suffix.isEmpty())
+        name += QLatin1Char('.') + suffix;
+    const QString directory = d->m_directory;
+    const auto abort = d->m_abort;
+    d->m_name = name;
+    d->m_received = 0;
+    d->m_total = QFileInfo(source).size();
     emit d->changed();
-    emit d->finished(false);
+    QThreadPool::globalInstance()->start([=] {
+        QDir().mkpath(directory);
+        const QString target = uniquePath(directory, name);
+        const QString part = target + QStringLiteral(".part");
+        QString failure;
+        QFile in(source);
+        QFile out(part);
+        if (!in.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly)) {
+            failure = QStringLiteral("Cannot write the download");
+        } else {
+            QByteArray buffer(kChunk, Qt::Uninitialized);
+            qint64 done = 0;
+            while (!in.atEnd() && !abort->load()) {
+                const qint64 n = in.read(buffer.data(), buffer.size());
+                if (n <= 0 || out.write(buffer.constData(), n) != n) {
+                    failure = QStringLiteral("Cannot write the download");
+                    break;
+                }
+                done += n;
+                if (guard)
+                    QMetaObject::invokeMethod(
+                        guard.data(),
+                        [guard, done] {
+                            if (guard && guard->isActive()) {
+                                guard->m_received = done;
+                                emit guard->changed();
+                            }
+                        },
+                        Qt::QueuedConnection);
+            }
+            out.close();
+        }
+        if (abort->load() || !failure.isEmpty()) {
+            QFile::remove(part);
+        } else if (!QFile::rename(part, target)) {
+            QFile::remove(part);
+            failure = QStringLiteral("Cannot finish the download");
+        }
+        if (!guard)
+            return;
+        QMetaObject::invokeMethod(
+            guard.data(),
+            [=] {
+                if (!guard || !guard->isActive())
+                    return;
+                if (!failure.isEmpty()) {
+                    guard->settle(Download::State::Failed, QStringLiteral("IO"), failure, 500);
+                    return;
+                }
+                guard->m_path = target;
+                guard->m_name = QFileInfo(target).fileName();
+                guard->m_received = guard->m_total;
+                guard->settle(Download::State::Finished);
+            },
+            Qt::QueuedConnection);
+    });
 }
 
-void Downloader::onFinished(Download *d)
+Download *Downloader::exportItems(const QJsonValue &body, const QString &suggestedName)
 {
-    QNetworkReply *reply = d->m_reply;
-    if (!reply || d->m_state != Download::State::Running)
-        return;
-    reply->deleteLater();
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    d->m_httpStatus = status;
-
-    if (d->m_cancelRequested) {
-        d->m_state = Download::State::Cancelled;
-        if (d->m_file.isOpen())
-            d->m_file.close();
-        if (!d->m_path.isEmpty())
-            QFile::remove(d->m_path);
-        d->m_path.clear();
-        emit d->changed();
-        emit d->finished(false);
-        return;
-    }
-    if (status < 200 || status >= 300) {
-        const ApiResult result =
-            ApiClient::parse(status, reply->readAll(), reply->error(), reply->errorString());
-        if (status == 401)
-            m_client->notifyUnauthorized();
-        fail(d, result.code, result.message);
-        return;
-    }
-    if (reply->error() != QNetworkReply::NoError) {
-        fail(d, QStringLiteral("NETWORK"), redact(reply->errorString()));
-        return;
-    }
-    // Drain what the last readyRead left behind (small bodies can finish without one).
-    if (!d->m_headersSeen)
-        onReadyRead(d);
-    else if (reply->bytesAvailable() > 0)
-        onReadyRead(d);
-    if (d->m_state != Download::State::Running)
-        return;
-    if (!d->m_file.isOpen()) { // empty 2xx body: still produce an (empty) file
-        d->m_path = QDir(d->m_directory).filePath(d->m_name + QStringLiteral(".part"));
-        d->m_file.setFileName(d->m_path);
-        QDir().mkpath(d->m_directory);
-        if (!d->m_file.open(QIODevice::WriteOnly)) {
-            fail(d, QStringLiteral("DISK"),
-                 QStringLiteral("Could not write to the download folder"));
-            return;
-        }
-    }
-    if (d->m_total >= 0 && d->m_received != d->m_total) {
-        fail(d, QStringLiteral("TRUNCATED"), QStringLiteral("The download ended early"));
-        return;
-    }
-    d->m_file.flush();
-    d->m_file.close();
-    // Claim the first free name; QFile::rename never overwrites, so two finishing downloads
-    // cannot clobber each other or a file the user already has.
-    const QFileInfo base(d->m_name);
-    for (int n = 0; n < 1000; ++n) {
-        const QString fileName =
-            n == 0
-                ? d->m_name
-                : QStringLiteral("%1 (%2)%3")
-                      .arg(base.completeBaseName())
-                      .arg(n)
-                      .arg(base.suffix().isEmpty() ? QString() : QLatin1Char('.') + base.suffix());
-        const QString target = QDir(d->m_directory).filePath(fileName);
-        if (QFileInfo::exists(target))
-            continue;
-        if (QFile::rename(d->m_path, target)) {
-            d->m_path = target;
-            d->m_name = fileName;
-            d->m_state = Download::State::Finished;
-            emit d->changed();
-            emit d->finished(true);
-            return;
-        }
-    }
-    fail(d, QStringLiteral("DISK"), QStringLiteral("Could not save the file"));
+    using panbooru::backend::ExportOutcome;
+    using panbooru::backend::ExportService;
+    auto *svc = m_backend->service<ExportService>();
+    if (!svc || !body.isObject())
+        return nullptr;
+    Download *d = create(suggestedName.isEmpty() ? QStringLiteral("panbooru.zip") : suggestedName);
+    if (QFileInfo(d->m_name).suffix().isEmpty())
+        d->m_name += QStringLiteral(".zip");
+    d->m_omitted = 0;
+    QDir().mkpath(d->m_directory);
+    const QString dest = uniquePath(d->m_directory, d->m_name);
+    d->m_name = QFileInfo(dest).fileName();
+    QPointer<Download> guard(d);
+    const auto abort = d->m_abort;
+    svc->run(
+        body.toObject(), dest, d,
+        [guard](qint64 got, qint64 total) {
+            if (!guard || !guard->isActive())
+                return;
+            guard->m_received = got;
+            guard->m_total = total;
+            emit guard->changed();
+        },
+        [guard](const ExportOutcome &o) {
+            if (!guard || !guard->isActive())
+                return;
+            guard->m_omitted = int(o.omitted.size());
+            guard->m_included = o.included;
+            if (!o.ok) {
+                guard->settle(Download::State::Failed, o.code, o.message, o.status);
+                return;
+            }
+            guard->m_path = o.path;
+            guard->m_received = guard->m_total = o.bytes;
+            guard->settle(Download::State::Finished);
+        },
+        [abort] { return abort->load(); });
+    return d;
 }
 
 void Downloader::clearFinished()

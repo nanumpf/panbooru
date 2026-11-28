@@ -2,21 +2,26 @@
 
 #include <QQuickAsyncImageProvider>
 
-namespace panbooru::net
+namespace panbooru::backend
 {
-class ApiClient;
+class Backend;
 }
 
-/// Serves `image://api/<path>` by fetching `/api/<path>` through the ApiClient (session cookie,
-/// no Origin). Only `media/` and `library/originals/` paths are allowed. Decoding runs on the
-/// thread pool and honors `sourceSize` so a full-size original cannot exhaust memory.
+/// Serves `image://api/<path>` from the in-process backend: `media/<ref>?recipe=thumb|sample|
+/// display|backdrop` and `library/originals/<itemId>`. Files come from `DerivativeService`
+/// (derivative cache, stored originals, or a policy-checked fetch); decoding runs on a private
+/// pool, newest request first, honoring `sourceSize`. A memory LRU sits in front for recipe
+/// images. Requests QML no longer wants are cancelled; transient failures retry once after 1 s.
 class MediaImageProvider : public QQuickAsyncImageProvider
 {
 public:
-    explicit MediaImageProvider(panbooru::net::ApiClient *client);
+    explicit MediaImageProvider(panbooru::backend::Backend *backend);
+    ~MediaImageProvider() override;
     QQuickImageResponse *requestImageResponse(const QString &id,
                                               const QSize &requestedSize) override;
 
 private:
-    panbooru::net::ApiClient *m_client;
+    class Hub;
+    panbooru::backend::Backend *m_backend;
+    Hub *m_hub;
 };

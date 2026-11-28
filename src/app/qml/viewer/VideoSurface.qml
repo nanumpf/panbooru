@@ -2,7 +2,7 @@ import QtQuick
 import QtMultimedia
 import Panbooru
 
-// Plays one video post through the loopback stream proxy. Autoplays on first open (paused at the
+// Plays one video post from a local file (the stored original, or the remote file cached first). Autoplays on first open (paused at the
 // remembered position on a revisit), loops, and remembers volume/mute in MediaLogic.
 Item {
     id: root
@@ -18,11 +18,12 @@ Item {
     readonly property bool ready: player.mediaStatus === MediaPlayer.LoadedMedia
         || player.mediaStatus === MediaPlayer.BufferedMedia
         || player.mediaStatus === MediaPlayer.EndOfMedia
-    readonly property bool failed: player.error !== MediaPlayer.NoError
+    readonly property bool failed: player.error !== MediaPlayer.NoError || _resolveFailed
     readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
     property real volume: 1
     property bool muted: false
     property bool _started: false
+    property bool _resolveFailed: false
 
     function togglePlayback() {
         if (player.playbackState === MediaPlayer.PlayingState)
@@ -52,7 +53,15 @@ Item {
         const pref = MediaLogic.readPlaybackPreference();
         volume = pref.volume;
         muted = pref.muted;
-        player.source = Api.streamUrl(root.mediaBase);
+        const base = root.mediaBase;
+        Api.resolveFile(base, function (url) {
+            if (root.mediaBase !== base)
+                return;
+            if (url)
+                player.source = url;
+            else
+                root._resolveFailed = true;
+        });
     }
     Component.onDestruction: {
         remember();

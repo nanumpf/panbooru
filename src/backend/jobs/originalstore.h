@@ -1,0 +1,68 @@
+#pragma once
+
+#include "backend/backend.h"
+
+#include <QSqlDatabase>
+#include <functional>
+
+namespace panbooru::backend
+{
+
+/// What the library knows about one saved item's media (read on the DB thread).
+struct OriginalInfo {
+    bool found = false;      ///< The item exists.
+    bool ready = false;      ///< The original is on disk and verified.
+    QString itemId;
+    QString source;
+    QString remoteId;
+    QString absolutePath;    ///< Only set when `ready`. Never reaches QML.
+    QString contentHash;
+    QString mime;
+    qint64 byteSize = 0;
+    QString fileUrl;         ///< Canonical upstream file URL from the snapshot (backend only).
+    QString previewUrl;      ///< Upstream thumbnail URL from the snapshot, if any.
+    QString snapshot;        ///< Raw snapshot JSON.
+    qint64 savedAt = 0;
+};
+
+/// Originals on disk: `originals/ab/cd/<sha256>.<ext>` under the data root, with `media_objects`
+/// rows (`relative_path` is relative to the root). Owns the layout, the atomic promote of a
+/// verified temp file, and `GET /api/library/originals/:id` (metadata only: bytes are read from
+/// disk by the app, never over a route).
+class OriginalStore : public Service
+{
+    Q_OBJECT
+public:
+    explicit OriginalStore(Backend &backend);
+    void registerRoutes(Router &router) override;
+
+    /// "originals/ab/cd/<sha>.<ext>" (lower-case hex, extension without a dot, may be empty).
+    /// The importer must use this layout when it hard-links legacy files.
+    static QString relativePathFor(const QString &sha256, const QString &extension);
+    /// Extension (no dot, lower case) for a file URL and mime; "bin" when neither says.
+    static QString extensionFor(const QString &fileUrl, const QString &mime);
+    /// Content-sniffed mime of a file ("image/..." or "video/..."), empty for anything else.
+    static QString sniffMediaMime(const QString &path);
+    static bool isVideoPath(const QString &fileUrlOrPath);
+    static bool isAnimatedPath(const QString &fileUrlOrPath);
+
+    /// Moves a verified temp file to its final place (a no-op delete when that file exists).
+    /// Returns the relative path, or an empty string and `error`.
+    QString promoteFile(const QString &tmpPath, const QString &sha256, const QString &extension,
+                        QString *error = nullptr) const;
+    /// Records a promoted original: upserts `media_objects` by content hash and points the item at
+    /// it. Runs on the DB thread (`conn` from `DbThread::run`). False if the item does not exist.
+    static bool recordOriginal(QSqlDatabase &conn, const QString &itemId, const QString &sha256,
+                               const QString &relativePath, const QString &mime, qint64 size,
+                               QString *error = nullptr);
+    /// Reads one item (DB thread).
+    static OriginalInfo readInfo(QSqlDatabase &conn, const QString &root, const QString &itemId);
+
+    /// Async lookup; `done` runs on `context`'s thread.
+    void resolve(const QString &itemId, QObject *context,
+                 std::function<void(const OriginalInfo &)> done);
+
+    QString absolutePath(const QString &relativePath) const;
+};
+
+} // namespace panbooru::backend

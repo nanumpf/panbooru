@@ -1,0 +1,93 @@
+#pragma once
+
+#include "backend/backend.h"
+#include "backend/media/derivativerender.h"
+#include "backend/media/mediaref.h"
+
+#include <QCache>
+#include <QHash>
+#include <QPointer>
+#include <QThreadPool>
+#include <atomic>
+#include <functional>
+#include <memory>
+
+namespace panbooru::backend
+{
+
+/// Resolves a `MediaRef` (+ recipe) to a local file (docs/NATIVE-PLAN.md section 5).
+///
+/// - Recipe `Thumb|Display|Backdrop`: a derivative under `derivatives/<recipe>/ab/cd/<id>.<ext>`
+///   with a row in `derivatives`; generated on a decode pool from the saved original when the
+///   item has one, else from the upstream preview/file fetched through `Backend::fetcher()`.
+/// - Recipe `None`: the file itself: the stored original, or the remote file downloaded into
+///   `<cache>/media/` (viewer, video playback, downloads).
+/// Output is WebP (q75, backdrop q40) when the Qt WebP plugin can write, else PNG/JPEG
+/// (`webpWritable()`). Animated sources use their first frame with label `static-preview`.
+/// Paths in `Result` are for C++ callers only and never reach QML.
+class DerivativeService : public Service
+{
+    Q_OBJECT
+public:
+    struct Request {
+        QString ref;                 ///< "i:<itemId>" or "r:<base64url url>"
+        Recipe recipe = Recipe::None;
+        int priority = 0;            ///< higher runs first
+        std::function<void(qint64, qint64)> progress; ///< raw remote downloads only
+    };
+    struct Result {
+        bool ok = false;
+        QString path;
+        QString mime;
+        int width = 0;
+        int height = 0;
+        QString label;        ///< "static-preview" for animated sources
+        bool derived = false; ///< path is a derivative (else the file itself)
+        QString error;
+        QString code;         ///< BAD_REQUEST, NOT_FOUND, UNSUPPORTED, TOO_LARGE, NETWORK, CANCELLED...
+        bool retryable = false;
+    };
+    using Done = std::function<void(const Result &)>;
+    struct Plan; ///< internal (resolution outcome); public only for the file-local helpers
+
+    explicit DerivativeService(Backend &backend);
+    ~DerivativeService() override;
+    void registerRoutes(Router &) override {}
+    void start() override;
+    void stop() override;
+
+    /// `done` runs on `context`'s thread, exactly once (code CANCELLED after `cancel`).
+    quint64 request(const Request &request, QObject *context, Done done);
+    void cancel(quint64 id);
+
+    /// Remote raw files are cached under `<cache>/media/`; pruned at startup to this size.
+    void setMaxCacheBytes(qint64 bytes) { m_maxCacheBytes = bytes; }
+    QThreadPool &pool() { return m_pool; }
+
+private:
+    struct Waiter {
+        QPointer<QObject> context;
+        Done done;
+    };
+    void begin(quint64 id, const Request &req);
+    void execute(const std::shared_ptr<Plan> &plan, const QString &key);
+    void renderLocal(const std::shared_ptr<Plan> &plan, const QString &key);
+    void renderBytes(const std::shared_ptr<Plan> &plan, const QString &key, const QByteArray &bytes);
+    void persist(const std::shared_ptr<Plan> &plan, const QString &key, const RenderResult &rendered);
+    void finishFlight(const QString &key, const Result &result);
+    void deliver(const Waiter &waiter, const Result &result);
+    QString cacheDir() const;
+    void pruneCache();
+
+    QHash<quint64, Waiter> m_waiters;
+    QHash<QString, QList<quint64>> m_flights; ///< flight key -> waiter ids
+    QHash<QString, std::shared_ptr<std::atomic_bool>> m_abort;
+    QHash<QString, std::function<void(qint64, qint64)>> m_progress;
+    QCache<QString, Result> m_hits;           ///< ref|recipe -> last good result
+    QThreadPool m_pool;
+    quint64 m_next = 0;
+    qint64 m_maxCacheBytes = 1024LL * 1024 * 1024;
+    bool m_stopping = false;
+};
+
+} // namespace panbooru::backend
