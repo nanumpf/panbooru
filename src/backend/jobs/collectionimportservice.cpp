@@ -6,6 +6,7 @@
 #include "backend/library/sqlutil.h"
 #include "backend/source/gelboorunormalize.h"
 #include "backend/source/sourceservice.h"
+#include "jobservice.h"
 #include "core/posteddate.h"
 
 #include <QDateTime>
@@ -148,6 +149,14 @@ GelbooruClient *CollectionImportService::client() const
 
 void CollectionImportService::start()
 {
+    // GET /api/library/jobs embeds the import list.
+    if (auto *jobs = backend().service<JobService>()) {
+        jobs->setImportsProvider([this](QObject *context, std::function<void(QJsonArray)> done) {
+            auto out = std::make_shared<QJsonArray>();
+            backend().db().run([out](QSqlDatabase &db) { *out = listImports(db); }, context,
+                               [out, done = std::move(done)] { done(*out); });
+        });
+    }
     // Rows a crash left leased are ours to take again: nothing else holds them.
     backend().db().runBlocking([](QSqlDatabase &db) {
         recoverLeased(db);

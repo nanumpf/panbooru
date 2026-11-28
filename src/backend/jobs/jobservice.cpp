@@ -58,6 +58,11 @@ JobService::JobService(Backend &backend) : Service(backend)
             kind == QLatin1String("saved") || kind == QLatin1String("items"))
             kick();
     });
+    // Backup/restore holds a write lock: no new downloads until it is released.
+    connect(&backend, &Backend::maintenanceChanged, this, [this](bool on) {
+        if (!on)
+            kick();
+    });
 }
 
 JobService::~JobService()
@@ -179,7 +184,7 @@ void JobService::pump()
         m_pumpAgain = true; // a claim is in flight; it may have missed a job enqueued meanwhile
         return;
     }
-    if (m_stopping || m_paused || m_active.size() >= kConcurrency)
+    if (m_stopping || m_paused || backend().inMaintenance() || m_active.size() >= kConcurrency)
         return;
     if (!backend().fetcher()) {
         m_wake.start(500); // the source service installs the fetcher; look again shortly
