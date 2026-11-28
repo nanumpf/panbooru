@@ -238,6 +238,10 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target)
     request.setRawHeader("User-Agent", "Panbooru/0.1");
     request.setRawHeader("Accept", job->kind == FetchKind::Api ? "application/json, */*;q=0.1"
                                                                 : "*/*");
+    // Gelbooru'"'"'s image hosts refuse requests without a gelbooru.com referrer. A fixed Referer is
+    // sent for media only; the URL itself is never echoed.
+    if (job->kind == FetchKind::Media)
+        request.setRawHeader("Referer", "https://gelbooru.com/");
     // Deliberately no Origin, Cookie or Authorization header.
 
     QNetworkReply *reply = m_nam.get(request);

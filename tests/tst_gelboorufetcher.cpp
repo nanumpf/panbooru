@@ -99,6 +99,20 @@ private slots:
         QCOMPARE(req.header("host"), QByteArray("127.0.0.1:%1").replace("%1", QByteArray::number(server.port())));
     }
 
+    void mediaRequestsCarryGelbooruReferer()
+    {
+        FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(200, "x"); });
+        GelbooruFetcher f;
+        f.setTestHostOverride("img3.gelbooru.com", QUrl(server.baseUrl()));
+        const FetchResult r = run(f, kMedia, FetchKind::Media);
+        QVERIFY2(r.ok(), qPrintable(r.error));
+        QCOMPARE(server.requests().size(), 1);
+        const FakeRequest &req = server.requests().first();
+        QCOMPARE(req.header("referer"), QByteArray("https://gelbooru.com/"));
+        QVERIFY(!req.has("origin"));
+        QVERIFY(!req.has("cookie"));
+    }
+
     void redirectsAreRefused()
     {
         FakeHttpServer server([](const FakeRequest &) {
