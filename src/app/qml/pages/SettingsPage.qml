@@ -16,7 +16,6 @@ Item {
         { id: "playback", label: qsTr("Playback") },
         { id: "downloads", label: qsTr("Downloads") },
         { id: "shortcuts", label: qsTr("Keyboard shortcuts") },
-        { id: "account", label: qsTr("Account") },
         { id: "gelbooru", label: qsTr("Gelbooru connection") }
     ]
     property string activeSection: "appearance"
@@ -334,64 +333,6 @@ Item {
             }
 
             Section {
-                sectionId: "account"
-                title: qsTr("Account")
-                SettingRow {
-                    label: qsTr("Server")
-                    hint: qsTr("Address of the Panbooru server")
-                    RowLayout {
-                        spacing: 8
-                        PbTextField {
-                            id: serverField
-                            Layout.preferredWidth: 240
-                            text: Api.serverUrl
-                            Accessible.name: qsTr("Server URL")
-                            onAccepted: applyServer.clicked()
-                        }
-                        PbButton {
-                            id: applyServer
-                            text: qsTr("Apply")
-                            enabled: serverField.text.trim() !== "" && serverField.text.trim() !== Api.serverUrl
-                            onClicked: Api.serverUrl = serverField.text.trim()
-                        }
-                    }
-                }
-                Text {
-                    Layout.topMargin: 8
-                    text: qsTr("Change password")
-                    color: Theme.text
-                    font.weight: Font.Medium
-                }
-                ColumnLayout {
-                    spacing: 8
-                    PbTextField { id: curPw; Layout.preferredWidth: 280; echoMode: TextInput.Password; placeholderText: qsTr("Current password"); Accessible.name: placeholderText }
-                    PbTextField { id: newPw; Layout.preferredWidth: 280; echoMode: TextInput.Password; placeholderText: qsTr("New password (12+ characters)"); Accessible.name: placeholderText }
-                    PbTextField { id: confPw; Layout.preferredWidth: 280; echoMode: TextInput.Password; placeholderText: qsTr("Confirm new password"); Accessible.name: placeholderText
-                        onAccepted: changePw.clicked() }
-                    RowLayout {
-                        spacing: 12
-                        PbButton {
-                            id: changePw
-                            text: qsTr("Change password")
-                            enabled: curPw.text.length > 0 && newPw.text.length > 0
-                            onClicked: page.changePassword(curPw, newPw, confPw)
-                        }
-                        Text {
-                            text: page.passwordError !== "" ? page.passwordError : page.passwordSaved ? qsTr("Password changed") : ""
-                            color: page.passwordError !== "" ? Theme.red : Theme.green
-                            font.pixelSize: 12
-                            Accessible.role: Accessible.AlertMessage
-                        }
-                    }
-                }
-                SettingRow {
-                    label: qsTr("Sign out")
-                    hint: qsTr("Releases this workspace and returns to the sign-in page")
-                    PbButton { text: qsTr("Sign out"); onClicked: page.signOut() }
-                }
-            }
-
-            Section {
                 sectionId: "gelbooru"
                 title: qsTr("Gelbooru connection")
                 Text {
@@ -451,7 +392,7 @@ Item {
                     color: Theme.text
                     font.weight: Font.Medium
                 }
-                Note { text: qsTr("Adds every favorite of a Gelbooru account to Favorites. It runs on the server as a background task.") }
+                Note { text: qsTr("Adds every favorite of a Gelbooru account to Favorites. It runs as a background task.") }
                 RowLayout {
                     spacing: 8
                     PbTextField {
@@ -513,8 +454,6 @@ Item {
     property bool validating: false
     property bool importing: false
     property string importError: ""
-    property string passwordError: ""
-    property bool passwordSaved: false
     readonly property var favoriteTasks: (Library.tasks.imports || []).filter(t => t.source === "gelbooru-favorites")
     readonly property bool favoriteRunning: favoriteTasks.some(t => t.state === "queued" || t.state === "leased" || t.state === "paused")
 
@@ -567,53 +506,6 @@ Item {
             }
             Library.refreshJobs();
         });
-    }
-
-    function changePassword(cur, next, conf) {
-        passwordError = "";
-        passwordSaved = false;
-        if (next.text.length < 12) { passwordError = qsTr("Password must be at least 12 characters"); return; }
-        if (next.text !== conf.text) { passwordError = qsTr("New passwords do not match"); return; }
-        Api.call("POST", "/api/auth/password", { currentPassword: cur.text, newPassword: next.text }, function (r) {
-            if (!r.ok) { page.passwordError = r.message || qsTr("Could not change password"); return; }
-            cur.text = ""; next.text = ""; conf.text = "";
-            page.passwordSaved = true;
-        });
-    }
-
-    function signOut() {
-        const finish = function () {
-            Api.call("POST", "/api/auth/logout", undefined, function () {
-                Api.clearSession();
-                Router.reset("login");
-            });
-        };
-        if (Workspace.phase === "ready") {
-            // Release the workspace lease while the session is still valid.
-            Workspace.switchWorkspace();
-            signOutTimer.start();
-        } else {
-            finish();
-        }
-    }
-    Timer {
-        id: signOutTimer
-        interval: 1500
-        onTriggered: {
-            Api.call("POST", "/api/auth/logout", undefined, function () {
-                Api.clearSession();
-                Router.reset("login");
-            });
-        }
-    }
-    Connections {
-        target: Workspace
-        function onPhaseChanged() {
-            if (signOutTimer.running && Workspace.phase === "picker") {
-                signOutTimer.stop();
-                signOutTimer.triggered();
-            }
-        }
     }
 
     // ---------- inline controls ----------

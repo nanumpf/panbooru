@@ -3,7 +3,6 @@
 #include <QAbstractListModel>
 #include <QHash>
 #include <QJsonObject>
-#include <QLockFile>
 #include <QObject>
 #include <QQmlEngine>
 #include <QSet>
@@ -16,7 +15,7 @@
 
 #include "core/navigation.h"
 #include "core/workspace.h"
-#include "net/apiclient.h"
+#include "backend/backend.h"
 
 /// Sidebar model of the open views (see `WorkspaceController::views`).
 class WorkspaceViewsModel : public QAbstractListModel
@@ -163,7 +162,7 @@ class WorkspaceController : public QObject
     Q_PROPERTY(int closedCount READ closedCount NOTIFY closedChanged)
 
 public:
-    explicit WorkspaceController(panbooru::net::ApiClient *client, QObject *parent = nullptr);
+    explicit WorkspaceController(panbooru::backend::Backend *backend, QObject *parent = nullptr);
     ~WorkspaceController() override;
 
     static WorkspaceController *create(QQmlEngine *, QJSEngine *);
@@ -275,7 +274,7 @@ signals:
     void workspaceLeft();
 
 private:
-    using Reply = panbooru::net::ApiResult;
+    using Reply = panbooru::backend::Result;
     using ReplyHandler = std::function<void(const Reply &)>;
 
     // session
@@ -291,7 +290,6 @@ private:
     void claim(const QString &id, bool takeover, std::function<void(bool)> done);
     void enter(const QJsonObject &workspace);
     void releaseHold();
-    void heartbeat();
     void lose();
     void scheduleWrite(int delayMs = kCheckpointDebounceMs);
     void send(std::function<void()> done = {});
@@ -314,7 +312,7 @@ private:
                     const std::function<void(panbooru::core::ExplorationView &)> &change);
     static QJsonObject postToJson(const QVariant &post);
 
-    panbooru::net::ApiClient *m_client;
+    panbooru::backend::Backend *m_backend;
     WorkspaceViewsModel m_model;
     panbooru::core::NavigationState m_nav = panbooru::core::createNavigation();
     QVariantMap m_activeMap;
@@ -330,7 +328,6 @@ private:
     bool m_started = false;
 
     QString m_instance;
-    std::unique_ptr<QLockFile> m_lock;
     std::optional<panbooru::core::WorkspaceCheckpoint> m_memory;
     qint64 m_seenAt = 0;
     qint64 m_dirtyAt = 0;
@@ -341,7 +338,6 @@ private:
     bool m_applyingShared = false;
     quint64 m_epoch = 0; ///< bumps on every enter/release so late replies are ignored
     QTimer m_writeTimer;
-    QTimer m_beatTimer;
     bool m_released = false;
     QList<std::function<void()>> m_waiters;
 
