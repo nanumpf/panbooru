@@ -44,9 +44,9 @@ Result albumLookup(QSqlDatabase &db, const QString &albumId, const QStringList &
 /// Member item ids in membership order (added_at, id).
 QStringList albumMemberIds(QSqlDatabase &db, const QString &albumId);
 
-/// The data every page-data reply carries as `layout`:
-/// `{authenticated, removalId, albums, albumSidebar, savedSearches}`. The shared layout provider
-/// (`library/layout.h`) should call this; until it exists the album/saved page-data routes embed it.
-QJsonObject collectionLayoutParts(QSqlDatabase &db, const DataPaths &paths, qint64 now);
+/// The layout keys the collections own: `{albums, albumSidebar, savedSearches}`. AlbumService
+/// registers them as a layout provider (`library/layout.h`); `authenticated` and `removalId` come
+/// from the shared layout and the item service.
+QJsonObject collectionLayoutParts(QSqlDatabase &db, const DataPaths &paths);
 
 } // namespace panbooru::backend::collection

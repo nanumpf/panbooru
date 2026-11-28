@@ -392,13 +392,10 @@ QStringList albumMemberIds(QSqlDatabase &db, const QString &albumId)
     return ids;
 }
 
-QJsonObject collectionLayoutParts(QSqlDatabase &db, const DataPaths &paths, qint64 now)
+QJsonObject collectionLayoutParts(QSqlDatabase &db, const DataPaths &paths)
 {
     const QJsonObject albums = listAlbumCollection(db, paths);
-    const QString removal = currentRemovalId(db, now);
-    return {{"authenticated", true},
-            {"removalId", removal.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(removal)},
-            {"albums", albums.value("albums")},
+    return {{"albums", albums.value("albums")},
             {"albumSidebar", albums.value("albumSidebar")},
             {"savedSearches", listSavedSearches(db, paths)}};
 }

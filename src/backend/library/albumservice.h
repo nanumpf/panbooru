@@ -17,6 +17,7 @@ class AlbumService : public Service
     Q_OBJECT
 public:
     explicit AlbumService(Backend &backend);
+    ~AlbumService() override;
 
     void registerRoutes(Router &router) override;
 
@@ -32,6 +33,8 @@ public:
     qint64 now() const { return m_clock(); }
 
 private:
+    /// Wraps a page reply into `{layout, page}` using the shared layout providers.
+    static Reply withLayout(Reply reply);
     /// Runs `work` on the DbThread, then replies on this thread. A successful result emits
     /// `Backend::changed` for each of `kinds`.
     void runDb(Reply reply, std::function<Result(QSqlDatabase &)> work,
