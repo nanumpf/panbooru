@@ -15,7 +15,7 @@
 ///   ViewerSupport.ensureTags(names)   fetches missing names; `tagsChanged()` fires when rows land
 ///   ViewerSupport.panelOpen(viewKey) / setPanelOpen(viewKey, open)   (default closed)
 ///   ViewerSupport.panelWidth(viewKey) / setPanelWidth(viewKey, px)   (default 310)
-///   ViewerSupport.probeSize(path, cb)  HEAD through the ApiClient; cb(bytes) or cb(-1)
+///   ViewerSupport.probeSize(path, cb)  size of a stored original; cb(bytes) or cb(-1)
 class ViewerSupport : public QObject
 {
     Q_OBJECT

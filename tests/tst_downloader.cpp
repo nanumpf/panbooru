@@ -1,9 +1,9 @@
 #include "mediatestutil.h"
 
 #include "backend/jobs/zipwriter.h"
-#include "net/downloader.h"
+#include "backend/downloader.h"
 
-using namespace panbooru::net;
+using namespace panbooru::backend;
 using namespace mt;
 
 class TstDownloader : public QObject

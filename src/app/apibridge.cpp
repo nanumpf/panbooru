@@ -1,7 +1,6 @@
 #include "apibridge.h"
 
-#include "net/apiclient.h"
-#include "net/downloader.h"
+#include "backend/downloader.h"
 #include "backend/media/derivativeservice.h"
 #include "backend/media/mediaref.h"
 
@@ -14,9 +13,8 @@ namespace
 ApiBridge *s_instance = nullptr;
 }
 
-ApiBridge::ApiBridge(panbooru::net::ApiClient *client, panbooru::backend::Backend *backend,
-                     QObject *parent)
-    : QObject(parent), m_client(client), m_backend(backend)
+ApiBridge::ApiBridge(panbooru::backend::Backend *backend, QObject *parent)
+    : QObject(parent), m_backend(backend)
 {
 }
 
@@ -116,10 +114,10 @@ QString ApiBridge::encode(const QString &value) const
     return QString::fromLatin1(QUrl::toPercentEncoding(value));
 }
 
-panbooru::net::Downloader *ApiBridge::downloader()
+panbooru::backend::Downloader *ApiBridge::downloader()
 {
     if (!m_downloader)
-        m_downloader = new panbooru::net::Downloader(m_backend, this);
+        m_downloader = new panbooru::backend::Downloader(m_backend, this);
     return m_downloader;
 }
 
@@ -147,12 +145,16 @@ QUrl ApiBridge::streamUrl(const QString &path)
 void ApiBridge::resolveFile(const QString &path, const QJSValue &callback)
 {
     QJSValue cb = callback;
-    const QString ref = refForPath(path);
-    auto *svc = m_backend->service<panbooru::backend::DerivativeService>();
-    auto reply = [cb](const QString &url) mutable {
+    resolveFile(path, [cb](const QString &url) mutable {
         if (cb.isCallable())
             cb.call({url});
-    };
+    });
+}
+
+void ApiBridge::resolveFile(const QString &path, std::function<void(const QString &)> reply)
+{
+    const QString ref = refForPath(path);
+    auto *svc = m_backend->service<panbooru::backend::DerivativeService>();
     if (ref.isEmpty() || !svc) {
         reply(QString());
         return;
@@ -174,13 +176,13 @@ void ApiBridge::resolveFile(const QString &path, const QJSValue &callback)
     });
 }
 
-double ApiBridge::finishWith(panbooru::net::Download *download, const QJSValue &callback)
+double ApiBridge::finishWith(panbooru::backend::Download *download, const QJSValue &callback)
 {
     if (!download)
         return 0;
     if (callback.isCallable()) {
         QJSValue cb = callback;
-        connect(download, &panbooru::net::Download::finished, this,
+        connect(download, &panbooru::backend::Download::finished, this,
                 [this, download, cb](bool ok) mutable {
                     QJSEngine *engine = qjsEngine(this);
                     if (!engine)
@@ -194,7 +196,7 @@ double ApiBridge::finishWith(panbooru::net::Download *download, const QJSValue &
                     out.setProperty(QStringLiteral("status"), download->httpStatus());
                     out.setProperty(QStringLiteral("omitted"), download->omitted());
                     out.setProperty(QStringLiteral("cancelled"),
-                                    download->state() == panbooru::net::Download::State::Cancelled);
+                                    download->state() == panbooru::backend::Download::State::Cancelled);
                     const QJSValue result = cb.call({out});
                     if (result.isError())
                         qWarning().noquote() << "Api download callback error:" << result.toString();

@@ -4,11 +4,11 @@
 #include <QQmlEngine>
 #include <QUrl>
 
-namespace panbooru::net
+namespace panbooru::backend
 {
 class Download;
 class Downloader;
-} // namespace panbooru::net
+} // namespace panbooru::backend
 
 /// List model of downloads (newest first; finished ones stay until cleared) for the task bar and
 /// popovers. Starting a download happens through `Api.download(...)` or `Api.exportItems(...)`;
@@ -44,7 +44,7 @@ public:
     };
     Q_ENUM(Role)
 
-    explicit Downloads(panbooru::net::Downloader *downloader, QObject *parent = nullptr);
+    explicit Downloads(panbooru::backend::Downloader *downloader, QObject *parent = nullptr);
     static Downloads *create(QQmlEngine *, QJSEngine *);
 
     int rowCount(const QModelIndex &parent = {}) const override;
@@ -76,10 +76,10 @@ signals:
 
 private:
     int rowOf(quint64 id) const;
-    void watch(panbooru::net::Download *download);
+    void watch(panbooru::backend::Download *download);
     void touch();
-    panbooru::net::Downloader *m_downloader;
-    QList<panbooru::net::Download *> m_items; ///< newest first
+    panbooru::backend::Downloader *m_downloader;
+    QList<panbooru::backend::Download *> m_items; ///< newest first
     int m_lastActive = 0;
     double m_lastProgress = -2;
 };

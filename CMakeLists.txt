@@ -11,7 +11,6 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS
 qt_standard_project_setup(REQUIRES 6.8)
 
 add_subdirectory(src/core)
-add_subdirectory(src/net)
 add_subdirectory(src/store)
 add_subdirectory(src/backend)
 add_subdirectory(src/app)

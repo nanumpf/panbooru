@@ -17,9 +17,3 @@ QString redact(const QString &text);
 void installRedactingMessageHandler();
 
 } // namespace panbooru::backend
-
-// Transitional: legacy src/net code (deleted at cutover) still names these as panbooru::net::*.
-namespace panbooru::net
-{
-using namespace panbooru::backend;
-}

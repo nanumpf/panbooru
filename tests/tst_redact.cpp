@@ -6,7 +6,7 @@
 
 #include <unistd.h>
 
-using panbooru::net::redact;
+using panbooru::backend::redact;
 
 namespace
 {
@@ -106,7 +106,7 @@ private slots:
         QVERIFY(saved >= 0);
         QVERIFY(dup2(file.handle(), fileno(stderr)) >= 0);
         const QtMessageHandler previous = qInstallMessageHandler(nullptr);
-        panbooru::net::installRedactingMessageHandler();
+        panbooru::backend::installRedactingMessageHandler();
         qWarning().noquote() << "Cookie: panbooru_session=" + kSession << "password=hunter2hunter2"
                              << "/api/media/" + kRef << "api_key=ABCDEF0123456789";
         fflush(stderr);

@@ -1,7 +1,6 @@
 #include "viewersupport.h"
 
 #include "apibridge.h"
-#include "net/apiclient.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -9,8 +8,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
+#include <QFileInfo>
 #include <QPointer>
 #include <QSaveFile>
 #include <QSettings>
@@ -39,26 +37,34 @@ QVariantMap ViewerSupport::tagMeta(const QStringList &names) const
 
 void ViewerSupport::ensureTags(const QStringList &names)
 {
-    auto *client = ApiBridge::create(nullptr, nullptr)->client();
+    auto *bridge = ApiBridge::create(nullptr, nullptr);
     const auto batches = m_cache.planFetch(names);
     for (const QStringList &batch : batches) {
         const QJsonValue json = QJsonValue::fromVariant(QVariantMap{{"names", QVariant(batch)}});
-        client->request("POST", QStringLiteral("/api/source/gelbooru/tags"), json, this,
-                        [this, batch](const panbooru::net::ApiResult &r) {
-                            if (r.ok) {
-                                QList<TagRow> rows;
-                                const auto tags = r.data.toObject().value("tags").toArray();
-                                for (const auto &t : tags) {
-                                    const auto o = t.toObject();
-                                    rows.append({o.value("name").toString(),
-                                                 o.value("category").toString(),
-                                                 o.value("count").toDouble()});
-                                }
-                                m_cache.write(rows);
-                            }
-                            m_cache.finishBatch(batch);
-                            emit tagsChanged();
-                        });
+        QPointer<ViewerSupport> self(this);
+        bridge->backend()->router().dispatch(
+            QStringLiteral("POST"), QStringLiteral("/api/source/gelbooru/tags"), json,
+            [self, batch](const panbooru::backend::Result &r) {
+                // Replies may come from any thread; the cache is touched on the GUI thread only.
+                if (!self)
+                    return;
+                QMetaObject::invokeMethod(self.data(), [self, batch, r]() {
+                    if (!self)
+                        return;
+                    if (r.ok) {
+                        QList<TagRow> rows;
+                        const auto tags = r.data.toObject().value("tags").toArray();
+                        for (const auto &t : tags) {
+                            const auto o = t.toObject();
+                            rows.append({o.value("name").toString(), o.value("category").toString(),
+                                         o.value("count").toDouble()});
+                        }
+                        self->m_cache.write(rows);
+                    }
+                    self->m_cache.finishBatch(batch);
+                    emit self->tagsChanged();
+                });
+            });
     }
 }
 
@@ -84,39 +90,24 @@ void ViewerSupport::setPanelWidth(const QString &viewKey, int width)
 
 void ViewerSupport::probeSize(const QString &path, const QJSValue &callback)
 {
-    auto *client = ApiBridge::create(nullptr, nullptr)->client();
-    QNetworkReply *reply = client->network()->head(client->buildRequest(path, 15000));
+    // Only stored originals have a known size without fetching; anything else is unknown.
     QJSValue cb = callback;
+    if (!path.contains(QLatin1String("/api/library/originals/"))) {
+        if (cb.isCallable())
+            cb.call({-1});
+        return;
+    }
     QPointer<ViewerSupport> self(this);
-    connect(reply, &QNetworkReply::finished, this, [reply, cb, self]() mutable {
-        reply->deleteLater();
-        double bytes = -1;
-        if (reply->error() == QNetworkReply::NoError) {
-            bool ok = false;
-            const double v = reply->header(QNetworkRequest::ContentLengthHeader).toDouble(&ok);
-            if (ok)
-                bytes = v;
-        }
+    ApiBridge::create(nullptr, nullptr)->resolveFile(path, [cb, self](const QString &url) mutable {
+        const QFileInfo info(QUrl(url).toLocalFile());
         if (self && cb.isCallable())
-            cb.call({bytes});
+            cb.call({info.exists() ? double(info.size()) : -1.0});
     });
 }
 
-void ViewerSupport::warm(const QVariantList &requests)
+void ViewerSupport::warm(const QVariantList &)
 {
-    auto *client = ApiBridge::create(nullptr, nullptr)->client();
-    for (const QVariant &entry : requests) {
-        const QVariantMap request = entry.toMap();
-        const QString url = request.value("url").toString();
-        if (url.isEmpty())
-            continue;
-        QNetworkRequest req = client->buildRequest(url, 60000);
-        req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
-        QNetworkReply *reply = request.value("method").toString() == QLatin1String("HEAD")
-                                   ? client->network()->head(req)
-                                   : client->network()->get(req);
-        connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
-    }
+    // Cache warming went with the HTTP layer; media is served from the local store.
 }
 
 void ViewerSupport::fetchToFile(const QString &path, const QJSValue &callback)

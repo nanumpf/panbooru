@@ -1,4 +1,4 @@
-#include "net/downloader.h"
+#include "backend/downloader.h"
 
 #include "backend/backend.h"
 #include "backend/jobs/exportservice.h"
@@ -15,7 +15,7 @@
 #include <QThreadPool>
 #include <QUrl>
 
-namespace panbooru::net
+namespace panbooru::backend
 {
 
 namespace
@@ -333,4 +333,4 @@ QString Downloader::uniquePath(const QString &directory, const QString &fileName
     }
 }
 
-} // namespace panbooru::net
+} // namespace panbooru::backend

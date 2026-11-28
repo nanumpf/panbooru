@@ -13,7 +13,7 @@ namespace panbooru::backend
 class Backend;
 }
 
-namespace panbooru::net
+namespace panbooru::backend
 {
 
 /// One user download into the Downloads folder: an original copied from the library (or, for an
@@ -114,7 +114,7 @@ public:
     static QString uniquePath(const QString &directory, const QString &fileName);
 
 signals:
-    void downloadAdded(panbooru::net::Download *download);
+    void downloadAdded(panbooru::backend::Download *download);
     void downloadRemoved(quint64 id);
 
 private:
@@ -126,4 +126,4 @@ private:
     quint64 m_nextId = 1;
 };
 
-} // namespace panbooru::net
+} // namespace panbooru::backend

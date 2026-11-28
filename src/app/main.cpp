@@ -2,14 +2,11 @@
 #include "mediaimageprovider.h"
 
 #include "backend/backend.h"
-#include "net/apiclient.h"
 #include "backend/log.h"
 
 #include <QDir>
 #include <QGuiApplication>
 #include <QLockFile>
-#include <QNetworkAccessManager>
-#include <QNetworkDiskCache>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -19,7 +16,7 @@
 
 int main(int argc, char *argv[])
 {
-    panbooru::net::installRedactingMessageHandler();
+    panbooru::backend::installRedactingMessageHandler();
 
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName("Panbooru");
@@ -31,15 +28,6 @@ int main(int argc, char *argv[])
 
     const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QDir().mkpath(dataDir);
-    // Still used by the media code until it moves to the backend; no cookie file, no server URL.
-    panbooru::net::ApiClient client;
-
-    auto *cache = new QNetworkDiskCache(&client);
-    cache->setCacheDirectory(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) +
-                             "/media");
-    cache->setMaximumCacheSize(qint64(1024) * 1024 * 1024);
-    client.network()->setCache(cache);
-
     panbooru::backend::DataPaths paths;
     paths.root = qEnvironmentVariableIsSet("PANBOORU_DATA_DIR")
                      ? qEnvironmentVariable("PANBOORU_DATA_DIR")
@@ -72,7 +60,7 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    ApiBridge bridge(&client, &backend);
+    ApiBridge bridge(&backend);
     ApiBridge::setInstance(&bridge);
 
     QQmlApplicationEngine engine;

@@ -1,22 +1,22 @@
 #include "downloads.h"
 
 #include "apibridge.h"
-#include "net/downloader.h"
+#include "backend/downloader.h"
 
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QProcess>
 
-using panbooru::net::Download;
+using panbooru::backend::Download;
 
-Downloads::Downloads(panbooru::net::Downloader *downloader, QObject *parent)
+Downloads::Downloads(panbooru::backend::Downloader *downloader, QObject *parent)
     : QAbstractListModel(parent), m_downloader(downloader)
 {
     for (Download *d : m_downloader->downloads()) {
         m_items.prepend(d);
         watch(d);
     }
-    connect(m_downloader, &panbooru::net::Downloader::downloadAdded, this, [this](Download *d) {
+    connect(m_downloader, &panbooru::backend::Downloader::downloadAdded, this, [this](Download *d) {
         beginInsertRows({}, 0, 0); // newest first
         m_items.prepend(d);
         watch(d);
@@ -24,7 +24,7 @@ Downloads::Downloads(panbooru::net::Downloader *downloader, QObject *parent)
         emit countChanged();
         touch();
     });
-    connect(m_downloader, &panbooru::net::Downloader::downloadRemoved, this, [this](quint64 id) {
+    connect(m_downloader, &panbooru::backend::Downloader::downloadRemoved, this, [this](quint64 id) {
         const int row = rowOf(id);
         if (row < 0)
             return;

@@ -7,15 +7,9 @@
 #include <QUrl>
 
 #include "backend/backend.h"
-#include "net/apiclient.h"
+#include "backend/downloader.h"
 
-namespace panbooru::net
-{
-class Download;
-class Downloader;
-} // namespace panbooru::net
-
-/// QML face of the ApiClient, available as the `Api` singleton in the Panbooru module.
+/// QML face of the in-process backend router, available as the `Api` singleton in the Panbooru module.
 ///
 ///   Api.call("POST", "/api/library/albums", { name: "x" }, function (r) {
 ///       if (r.ok) use(r.data); else show(r.message, r.code, r.status, r.retryable)
@@ -29,13 +23,11 @@ class ApiBridge : public QObject
     QML_NAMED_ELEMENT(Api)
     QML_SINGLETON
 public:
-    explicit ApiBridge(panbooru::net::ApiClient *client, panbooru::backend::Backend *backend,
-                       QObject *parent = nullptr);
+    explicit ApiBridge(panbooru::backend::Backend *backend, QObject *parent = nullptr);
 
     static ApiBridge *create(QQmlEngine *, QJSEngine *);
     static void setInstance(ApiBridge *bridge);
 
-    panbooru::net::ApiClient *client() const { return m_client; }
     panbooru::backend::Backend *backend() const { return m_backend; }
 
     /// JSON call; `callback(result)` gets {ok, status, data, code, message, retryable, requestId}.
@@ -67,6 +59,7 @@ public:
     /// failure. QML never sees the path itself, only the opaque file URL.
     ///   Api.resolveFile("/api/library/originals/" + id, function (url) { player.source = url; })
     Q_INVOKABLE void resolveFile(const QString &path, const QJSValue &callback);
+    void resolveFile(const QString &path, std::function<void(const QString &)> callback);
 
     /// Streams `GET path` (e.g. `/api/media/<ref>?download=1`,
     /// `/api/library/originals/<id>?download=1`) into the Downloads folder. Returns the download id
@@ -81,16 +74,15 @@ public:
                                    const QString &suggestedName = QStringLiteral("panbooru.zip"),
                                    const QJSValue &callback = QJSValue());
 
-    panbooru::net::Downloader *downloader();
+    panbooru::backend::Downloader *downloader();
 
 private:
     std::function<void(const panbooru::backend::Result &)> deliverTo(const QJSValue &callback);
     double send(const QString &method, const QString &path, const QJSValue &body,
                 const QJSValue &callback, bool quiet);
-    double finishWith(panbooru::net::Download *download, const QJSValue &callback);
-    panbooru::net::ApiClient *m_client;
+    double finishWith(panbooru::backend::Download *download, const QJSValue &callback);
     panbooru::backend::Backend *m_backend;
     quint64 m_nextCall = 1;
-    panbooru::net::Downloader *m_downloader = nullptr;
+    panbooru::backend::Downloader *m_downloader = nullptr;
     QHash<QString, QUrl> m_resolved;
 };
