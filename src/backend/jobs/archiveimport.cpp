@@ -1,0 +1,428 @@
+#include "archiveimport.h"
+
+#include "backend/library/albumservice.h"
+#include "backend/library/sqlutil.h"
+
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPointer>
+#include <QRegularExpression>
+#include <QUrl>
+#include <QUuid>
+#include <cmath>
+#include <memory>
+
+namespace panbooru::backend::jobs
+{
+
+using library::exists;
+using library::run;
+using library::scalar;
+
+namespace
+{
+const QRegularExpression &shaPattern()
+{
+    static const QRegularExpression re(QStringLiteral("^[a-f0-9]{64}$"));
+    return re;
+}
+
+QString newId()
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+bool bad(QString *error, const QString &message)
+{
+    if (error)
+        *error = message;
+    return false;
+}
+
+std::optional<ArchiveItem> parseItem(const QJsonValue &value)
+{
+    if (!value.isObject())
+        return std::nullopt;
+    const QJsonObject o = value.toObject();
+    ArchiveItem item;
+    const auto text = [&](const char *key, QString *out) {
+        const QJsonValue v = o.value(QLatin1String(key));
+        if (!v.isString())
+            return false;
+        *out = v.toString();
+        return true;
+    };
+    const auto number = [&](const char *key, double *out) {
+        const QJsonValue v = o.value(QLatin1String(key));
+        if (!v.isDouble() || !std::isfinite(v.toDouble()))
+            return false;
+        *out = v.toDouble();
+        return true;
+    };
+    if (!text("source", &item.source) || item.source.isEmpty() || !text("remoteId", &item.remoteId) ||
+        item.remoteId.isEmpty() || !text("rating", &item.rating))
+        return std::nullopt;
+    if (!number("width", &item.width) || !number("height", &item.height) ||
+        !number("byteSize", &item.byteSize) || !number("savedAt", &item.savedAt))
+        return std::nullopt;
+    if (!o.value(QLatin1String("favorite")).isBool())
+        return std::nullopt;
+    item.favorite = o.value(QLatin1String("favorite")).toBool();
+    if (!o.value(QLatin1String("tags")).isArray() || !o.value(QLatin1String("albums")).isArray())
+        return std::nullopt;
+    for (const QJsonValue &t : o.value(QLatin1String("tags")).toArray()) {
+        if (!t.isString())
+            return std::nullopt;
+        item.tags.append(t.toString());
+    }
+    for (const QJsonValue &a : o.value(QLatin1String("albums")).toArray()) {
+        if (!a.isString() || a.toString().trimmed().isEmpty())
+            return std::nullopt;
+        item.albums.append(a.toString());
+    }
+    const QJsonValue sha = o.value(QLatin1String("originalSha256"));
+    if (sha.isString()) {
+        if (!shaPattern().match(sha.toString()).hasMatch())
+            return std::nullopt;
+        item.originalSha256 = sha.toString();
+    } else if (!sha.isNull()) {
+        return std::nullopt; // must be a hash or null
+    }
+    return item;
+}
+
+bool isImportItem(const ArchiveItem &item)
+{
+    return item.favorite || !item.albums.isEmpty();
+}
+
+/// Whether the same post is saved under other metadata only.
+bool conflicts(QSqlDatabase &db, const ArchiveItem &item)
+{
+    const QString hash = library::metadataHash(archiveMetadata(item));
+    QSqlQuery q(db);
+    run(db, QStringLiteral("select metadata_hash from saved_items where source = ? and remote_id = ?"),
+        {item.source, item.remoteId}, &q);
+    bool any = false;
+    while (q.next()) {
+        any = true;
+        if (q.value(0).toString() == hash)
+            return false;
+    }
+    return any;
+}
+
+QString ensureAlbum(QSqlDatabase &db, const QString &name, qint64 now, bool *created)
+{
+    const QString existing = scalar(db, QStringLiteral("select id from albums where name = ?"), {name}).toString();
+    if (!existing.isEmpty())
+        return existing;
+    const QString id = newId();
+    run(db, QStringLiteral("insert into albums (id, name, created_at, updated_at) values (?, ?, ?, ?)"),
+        {id, name, now, now});
+    *created = true;
+    return id;
+}
+} // namespace
+
+QString importFileUrl(const QString &source, const QString &remoteId)
+{
+    // encodeURIComponent leaves A-Z a-z 0-9 - _ . ! ~ * ' ( ) alone.
+    const auto enc = [](const QString &s) {
+        return QString::fromLatin1(QUrl::toPercentEncoding(s, "!*'()"));
+    };
+    return QStringLiteral("https://import.panbooru.invalid/") + enc(source) + QLatin1Char('/') + enc(remoteId);
+}
+
+library::PostMetadata archiveMetadata(const ArchiveItem &item)
+{
+    library::PostMetadata m;
+    m.source = item.source;
+    m.remoteId = item.remoteId;
+    m.tags = item.tags;
+    m.width = item.width;
+    m.height = item.height;
+    m.fileUrl = importFileUrl(item.source, item.remoteId);
+    m.rating = item.rating;
+    return m;
+}
+
+std::optional<ArchiveManifest> parseManifest(const QJsonValue &value, QString *error)
+{
+    const auto refuse = [&](const QString &message) {
+        bad(error, message);
+        return std::optional<ArchiveManifest>();
+    };
+    if (!value.isObject())
+        return refuse(QStringLiteral("Archive manifest is invalid"));
+    const QJsonObject o = value.toObject();
+    if (o.contains(QStringLiteral("credentials")) || o.contains(QStringLiteral("sessions")))
+        return refuse(QStringLiteral("Archive manifest is invalid"));
+    if (o.value(QStringLiteral("format")).toString() != QLatin1String(kArchiveFormat))
+        return refuse(QStringLiteral("Archive manifest is invalid"));
+    if (!o.value(QStringLiteral("items")).isArray() || !o.value(QStringLiteral("files")).isArray())
+        return refuse(QStringLiteral("Archive manifest is invalid"));
+    ArchiveManifest manifest;
+    for (const QJsonValue &v : o.value(QStringLiteral("items")).toArray()) {
+        const auto item = parseItem(v);
+        if (!item)
+            return refuse(QStringLiteral("Archive manifest is invalid"));
+        manifest.items.append(*item);
+    }
+    for (const QJsonValue &v : o.value(QStringLiteral("files")).toArray()) {
+        if (!v.isObject())
+            return refuse(QStringLiteral("Archive manifest is invalid"));
+        const QString path = v.toObject().value(QStringLiteral("path")).toString();
+        const QString sha = v.toObject().value(QStringLiteral("sha256")).toString();
+        if (path.split(u'/').contains(QStringLiteral("..")) || path.startsWith(u'/') ||
+            path != QStringLiteral("files/") + sha || !shaPattern().match(sha).hasMatch())
+            return refuse(QStringLiteral("Archive manifest is invalid"));
+        manifest.files.append(sha);
+    }
+    return manifest;
+}
+
+std::optional<ArchiveManifest> readManifest(ZipReader &zip, QString *error)
+{
+    const ZipEntry *entry = zip.find(QStringLiteral("manifest.json"));
+    if (!entry) {
+        bad(error, QStringLiteral("Archive manifest is invalid"));
+        return std::nullopt;
+    }
+    QByteArray bytes;
+    QString readError;
+    if (!zip.readAll(*entry, &bytes, 64 * 1024 * 1024, &readError)) {
+        bad(error, readError);
+        return std::nullopt;
+    }
+    QJsonParseError parse;
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &parse);
+    if (parse.error != QJsonParseError::NoError) {
+        bad(error, QStringLiteral("Archive manifest is invalid"));
+        return std::nullopt;
+    }
+    return parseManifest(doc.object().isEmpty() ? QJsonValue() : QJsonValue(doc.object()), error);
+}
+
+ArchiveReport previewArchive(QSqlDatabase &db, const ArchiveManifest &manifest, const QSet<QString> &present)
+{
+    ArchiveReport report;
+    const QSet<QString> declared(manifest.files.cbegin(), manifest.files.cend());
+    for (const ArchiveItem &item : manifest.items) {
+        if (conflicts(db, item))
+            report.conflicts.append({item.source, item.remoteId, {}});
+        const bool bytes = !item.originalSha256.isEmpty() && declared.contains(item.originalSha256) &&
+                           present.contains(item.originalSha256);
+        if (!bytes || !isImportItem(item))
+            report.missing.append({item.source, item.remoteId, item.originalSha256});
+    }
+    return report;
+}
+
+ArchiveApplied applyArchiveItem(QSqlDatabase &db, const ArchiveItem &item, bool attachOriginal)
+{
+    ArchiveApplied out;
+    if (conflicts(db, item))
+        return out;
+    const library::PostMetadata metadata = archiveMetadata(item);
+    const qint64 savedAt = qint64(item.savedAt);
+    library::Transaction tx(db);
+    out.existed = exists(db, QStringLiteral("select 1 from saved_items where metadata_hash = ?"),
+                         {library::metadataHash(metadata)});
+    QString itemId;
+    if (item.favorite) {
+        const library::SaveResult r = library::saveFavorite(db, metadata, savedAt);
+        if (!r.ok)
+            return out;
+        itemId = r.itemId;
+    }
+    for (const QString &name : item.albums) {
+        bool created = false;
+        const QString albumId = ensureAlbum(db, name, savedAt, &created);
+        const library::SaveResult r = library::saveAlbumMembership(db, metadata, albumId, savedAt);
+        if (!r.ok)
+            return out;
+        itemId = r.itemId;
+        if (r.added || created)
+            out.albumIds.append(albumId);
+    }
+    if (itemId.isEmpty())
+        return out;
+    if (attachOriginal && !item.originalSha256.isEmpty()) {
+        const QString mediaState = scalar(db,
+                                          QStringLiteral("select media_objects.state from saved_items join "
+                                                         "media_objects on media_objects.id = saved_items.media_id "
+                                                         "where saved_items.id = ?"),
+                                          {itemId})
+                                       .toString();
+        if (mediaState != QLatin1String("ready")) {
+            const QString mediaId = scalar(db, QStringLiteral("select id from media_objects where content_hash = ?"),
+                                           {item.originalSha256})
+                                        .toString();
+            const QString relative = QStringLiteral("originals/") + item.originalSha256;
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            QString id = mediaId;
+            if (mediaId.isEmpty()) {
+                id = newId();
+                run(db,
+                    QStringLiteral("insert into media_objects (id, content_hash, relative_path, mime, "
+                                   "byte_size, verified_at, state) values (?, ?, ?, ?, ?, ?, 'ready')"),
+                    {id, item.originalSha256, relative, QStringLiteral("application/octet-stream"),
+                     qint64(item.byteSize), now});
+            } else {
+                run(db,
+                    QStringLiteral("update media_objects set relative_path = ?, mime = ?, byte_size = ?, "
+                                   "verified_at = ?, state = 'ready' where id = ?"),
+                    {relative, QStringLiteral("application/octet-stream"), qint64(item.byteSize), now, id});
+            }
+            run(db, QStringLiteral("update saved_items set media_id = ? where id = ?"), {id, itemId});
+            // The original is stored: its download job (which could never succeed for the synthetic
+            // import URL) is finished.
+            run(db,
+                QStringLiteral("update jobs set state = 'succeeded', progress = 1, error = null, "
+                               "lease_until = null where item_id = ? and kind = 'original'"),
+                {itemId});
+            out.attached = true;
+        }
+    }
+    out.ok = tx.commit();
+    return out;
+}
+
+ArchiveImportService::ArchiveImportService(Backend &backend) : Service(backend)
+{
+    m_pool.setMaxThreadCount(1);
+}
+
+ArchiveImportService::~ArchiveImportService()
+{
+    m_cancel = true;
+    m_pool.waitForDone();
+}
+
+void ArchiveImportService::stop()
+{
+    m_cancel = true;
+    m_pool.waitForDone();
+}
+
+void ArchiveImportService::importArchive(const QString &zipPath, bool dryRun, QObject *context,
+                                         std::function<void(const ArchiveImportResult &)> done)
+{
+    m_cancel = false;
+    m_pool.start([this, zipPath, dryRun, context = QPointer<QObject>(context), done = std::move(done)] {
+        auto result = std::make_shared<ArchiveImportResult>(run(zipPath, dryRun));
+        QObject *target = context ? context.data() : static_cast<QObject *>(this);
+        QMetaObject::invokeMethod(
+            target,
+            [this, result, done] {
+                if (result->imported + result->existing > 0) {
+                    for (const char *kind : {"favorites", "albums", "items", "jobs"})
+                        emit backend().changed(QLatin1String(kind));
+                }
+                if (auto *albums = backend().service<AlbumService>())
+                    for (const QString &id : result->touchedAlbums)
+                        albums->refreshAutomaticCover(id);
+                done(*result);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+ArchiveImportResult ArchiveImportService::run(const QString &zipPath, bool dryRun)
+{
+    ArchiveImportResult result;
+    result.dryRun = dryRun;
+    ZipReader zip;
+    QString error;
+    if (!zip.open(zipPath, &error)) {
+        result.status = 400;
+        result.error = error;
+        return result;
+    }
+    const auto manifest = readManifest(zip, &error);
+    if (!manifest) {
+        result.status = 400;
+        result.error = error.isEmpty() ? QStringLiteral("Archive manifest is invalid") : error;
+        return result;
+    }
+    QSet<QString> present;
+    for (const QString &sha : manifest->files)
+        if (const ZipEntry *e = zip.find(QStringLiteral("files/") + sha); e && !e->directory)
+            present.insert(sha);
+
+    ArchiveReport report;
+    backend().db().runBlocking([&](QSqlDatabase &db) { report = previewArchive(db, *manifest, present); });
+    result.conflicts = report.conflicts;
+    result.missing = report.missing;
+    result.ok = true;
+    if (dryRun)
+        return result;
+
+    QSet<QString> skip;
+    for (const ArchiveKey &k : report.conflicts + report.missing)
+        skip.insert(k.source + QLatin1Char('\n') + k.remoteId);
+    const QDir originals(backend().paths().originals());
+    originals.mkpath(QStringLiteral("."));
+    QDir(backend().paths().tmp()).mkpath(QStringLiteral("."));
+
+    for (const ArchiveItem &item : manifest->items) {
+        if (m_cancel)
+            break;
+        if (skip.contains(item.source + QLatin1Char('\n') + item.remoteId))
+            continue;
+        // Bytes first: the original must sit in `originals/<sha256>`, verified, before the item
+        // points at it.
+        const QString finalPath = originals.filePath(item.originalSha256);
+        bool bytesOk = QFileInfo(finalPath).size() == qint64(item.byteSize) && QFileInfo::exists(finalPath);
+        if (!bytesOk) {
+            const ZipEntry *entry = zip.find(QStringLiteral("files/") + item.originalSha256);
+            const QString temp = backend().paths().tmp() + QStringLiteral("/archive-") + newId();
+            QFile out(temp);
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            qint64 written = 0;
+            if (entry && out.open(QIODevice::WriteOnly)) {
+                const bool extracted = zip.extract(*entry, [&](const char *data, qint64 size) {
+                    hash.addData(QByteArrayView(data, size));
+                    written += size;
+                    return out.write(data, size) == size && !m_cancel;
+                });
+                out.close();
+                if (extracted && written == qint64(item.byteSize) &&
+                    QString::fromLatin1(hash.result().toHex()) == item.originalSha256) {
+                    if (QFile::exists(finalPath))
+                        QFile::remove(finalPath);
+                    bytesOk = QFile::rename(temp, finalPath);
+                }
+            }
+            if (!bytesOk) {
+                QFile::remove(temp);
+                result.missing.append({item.source, item.remoteId, item.originalSha256});
+                continue;
+            }
+            ++result.originals;
+        }
+        ArchiveApplied applied;
+        backend().db().runBlocking([&](QSqlDatabase &db) { applied = applyArchiveItem(db, item, true); });
+        if (!applied.ok) {
+            result.conflicts.append({item.source, item.remoteId, {}});
+            continue;
+        }
+        for (const QString &id : applied.albumIds)
+            if (!result.touchedAlbums.contains(id))
+                result.touchedAlbums.append(id);
+        if (applied.existed)
+            ++result.existing;
+        else
+            ++result.imported;
+    }
+    return result;
+}
+
+} // namespace panbooru::backend::jobs

@@ -84,6 +84,18 @@ public:
         return s;
     }
 
+    /// True while a backup or restore runs: library writes are refused (router gate) and job
+    /// queues must not start new work. Services watch `maintenanceChanged`.
+    bool inMaintenance() const { return m_maintenance; }
+    void setMaintenance(bool on)
+    {
+        if (m_maintenance == on)
+            return;
+        m_maintenance = on;
+        emit maintenanceChanged(on);
+    }
+    Q_SIGNAL void maintenanceChanged(bool on);
+
     /// Emitted by services when library data changed; QML refreshes without polling.
     /// `kind`: "favorites", "albums", "saved", "jobs", "imports", "workspaces", "items".
     Q_SIGNAL void changed(const QString &kind);
@@ -95,6 +107,7 @@ private:
     std::unique_ptr<SecretStore> m_secrets;
     std::unique_ptr<SafeFetcher> m_fetcher;
     QList<Service *> m_services;
+    bool m_maintenance = false;
 };
 
 /// Constructs every service. Defined in services.cpp.

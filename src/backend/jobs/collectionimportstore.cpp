@@ -1,0 +1,764 @@
+#include "collectionimportstore.h"
+
+#include "backend/library/sqlutil.h"
+#include "backend/source/gelboorunormalize.h"
+#include "core/postedwindow.h"
+
+#include <QJsonDocument>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QUuid>
+#include <cmath>
+
+namespace panbooru::backend::jobs
+{
+
+using library::run;
+using library::scalar;
+using library::Transaction;
+
+namespace
+{
+const char *const kSelect =
+    "select id, operation, destination_kind, destination_album_id, source_kind, source_album_id, "
+    "query, rating, media, sort, posted_from, posted_to, from_id, to_id, random_seed, excluded_ids, "
+    "page_cursor, added_count, examined_count, total, state, phase, error from collection_imports";
+
+ImportRow rowFrom(QSqlQuery &q)
+{
+    ImportRow r;
+    int i = 0;
+    r.id = q.value(i++).toString();
+    r.operation = q.value(i++).toString();
+    r.destinationKind = q.value(i++).toString();
+    r.destinationAlbumId = q.value(i++).toString();
+    r.sourceKind = q.value(i++).toString();
+    r.sourceAlbumId = q.value(i++).toString();
+    r.query = q.value(i++).toString();
+    r.rating = q.value(i++).toString();
+    r.media = q.value(i++).toString();
+    r.sort = q.value(i++).toString();
+    r.postedFrom = q.value(i++).toString();
+    r.postedTo = q.value(i++).toString();
+    if (!q.value(i).isNull())
+        r.fromId = q.value(i).toLongLong();
+    ++i;
+    if (!q.value(i).isNull())
+        r.toId = q.value(i).toLongLong();
+    ++i;
+    r.randomSeed = q.value(i++).toLongLong();
+    r.excludedIds = q.value(i++).toString();
+    r.pageCursor = q.value(i++).toInt();
+    r.addedCount = q.value(i++).toInt();
+    r.examinedCount = q.value(i++).toInt();
+    if (!q.value(i).isNull())
+        r.total = q.value(i).toLongLong();
+    ++i;
+    r.state = q.value(i++).toString();
+    r.phase = q.value(i++).toString();
+    r.error = q.value(i++).toString();
+    return r;
+}
+
+QVariant nullable(const QString &s)
+{
+    return s.isEmpty() ? QVariant(QMetaType(QMetaType::QString)) : QVariant(s);
+}
+
+QString nonNull(const QString &s)
+{
+    return s.isNull() ? QStringLiteral("") : s;
+}
+
+QString newId()
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+CreateResult reject(int status, const QString &message)
+{
+    CreateResult r;
+    r.status = status;
+    r.message = message;
+    return r;
+}
+
+QString jsonText(const QStringList &list)
+{
+    QJsonArray a;
+    for (const QString &s : list)
+        a.append(s);
+    return QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact));
+}
+
+QStringList parseStringList(const QString &text, bool *ok = nullptr)
+{
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8(), &err);
+    if (ok)
+        *ok = err.error == QJsonParseError::NoError && doc.isArray();
+    QStringList out;
+    for (const QJsonValue &v : doc.array())
+        if (v.isString())
+            out.append(v.toString());
+    return out;
+}
+
+bool albumExists(QSqlDatabase &db, const QString &id)
+{
+    return library::exists(db, QStringLiteral("select 1 from albums where id = ?"), {id});
+}
+
+QString destinationName(QSqlDatabase &db, const ImportRow &row)
+{
+    if (row.gelbooruFavorites())
+        return QStringLiteral("Gelbooru favorites");
+    if (row.destinationKind == QLatin1String("favorite"))
+        return QStringLiteral("Favorites");
+    const QString name = scalar(db, QStringLiteral("select name from albums where id = ?"),
+                                {row.destinationAlbumId})
+                             .toString();
+    return name.isEmpty() ? QStringLiteral("Album") : name;
+}
+
+QString readId(const QJsonValue &v)
+{
+    if (!v.isString())
+        return {};
+    const QString id = v.toString().trimmed();
+    return id.isEmpty() || id.size() > 200 ? QString() : id;
+}
+
+QString mediaTag(const QStringList &selected)
+{
+    const bool images = selected.contains(QStringLiteral("Images"));
+    const bool animated = selected.contains(QStringLiteral("Animated images"));
+    const bool videos = selected.contains(QStringLiteral("Videos"));
+    if ((images && animated && videos) || (!images && !animated && !videos))
+        return {};
+    if (videos && !images && !animated)
+        return QStringLiteral("video");
+    if (animated && !images && !videos)
+        return QStringLiteral("animated");
+    if (!images)
+        return {};
+    QStringList parts;
+    if (!videos)
+        parts << QStringLiteral("-video");
+    if (!animated)
+        parts << QStringLiteral("-animated");
+    return parts.join(u' ');
+}
+
+QString sortTag(const QString &sort, qint64 seed)
+{
+    if (sort == QLatin1String("Oldest"))
+        return QStringLiteral("sort:id:asc");
+    if (sort == QLatin1String("Highest score"))
+        return QStringLiteral("sort:score");
+    if (sort == QLatin1String("Random"))
+        return QStringLiteral("sort:random:%1").arg(seed);
+    return {};
+}
+
+bool memberExists(QSqlDatabase &db, const library::PostMetadata &metadata, const ImportRow &row)
+{
+    const QString item = scalar(db, QStringLiteral("select id from saved_items where metadata_hash = ?"),
+                                {library::metadataHash(metadata)})
+                             .toString();
+    if (item.isEmpty())
+        return false;
+    if (row.destinationKind == QLatin1String("favorite"))
+        return library::exists(db, QStringLiteral("select 1 from favorites where item_id = ?"), {item});
+    return library::exists(db, QStringLiteral("select 1 from album_items where album_id = ? and item_id = ?"),
+                           {row.destinationAlbumId, item});
+}
+
+void dropSuperseded(QSqlDatabase &db)
+{
+    dropEntries(db);
+    run(db, QStringLiteral("delete from collection_imports where state = 'failed' and exists ("
+                           "select 1 from collection_imports as newer "
+                           "where newer.source_kind = collection_imports.source_kind "
+                           "and newer.query = collection_imports.query "
+                           "and newer.destination_kind = collection_imports.destination_kind "
+                           "and ifnull(newer.destination_album_id, '') = ifnull(collection_imports.destination_album_id, '') "
+                           "and newer.created_at > collection_imports.created_at "
+                           "and newer.state in ('queued', 'leased', 'paused', 'succeeded'))"));
+}
+
+int changes(QSqlQuery &q)
+{
+    return q.numRowsAffected();
+}
+
+int update(QSqlDatabase &db, const QString &sql, const QVariantList &args)
+{
+    QSqlQuery q(db);
+    run(db, sql, args, &q);
+    return changes(q);
+}
+} // namespace
+
+std::optional<ImportRow> readImport(QSqlDatabase &db, const QString &id)
+{
+    QSqlQuery q(db);
+    if (!run(db, QString::fromLatin1(kSelect) + QStringLiteral(" where id = ?"), {id}, &q) || !q.next())
+        return std::nullopt;
+    return rowFrom(q);
+}
+
+QJsonObject importView(QSqlDatabase &db, const ImportRow &row)
+{
+    QJsonObject o;
+    o.insert(QStringLiteral("id"), row.id);
+    o.insert(QStringLiteral("state"), row.state);
+    o.insert(QStringLiteral("operation"), row.operation);
+    o.insert(QStringLiteral("source"),
+             row.gelbooruFavorites() ? QStringLiteral("gelbooru-favorites") : QStringLiteral("query"));
+    o.insert(QStringLiteral("destinationName"), destinationName(db, row));
+    o.insert(QStringLiteral("addedCount"), row.addedCount);
+    if (row.gelbooruFavorites())
+        o.insert(QStringLiteral("examined"),
+                 row.total ? qint64(std::min<qint64>(row.examinedCount, *row.total))
+                           : qint64(row.examinedCount));
+    else
+        o.insert(QStringLiteral("examined"), QJsonValue::Null);
+    o.insert(QStringLiteral("total"), row.total ? QJsonValue(*row.total) : QJsonValue::Null);
+    if (!row.gelbooruFavorites())
+        o.insert(QStringLiteral("stage"), QJsonValue::Null);
+    else
+        o.insert(QStringLiteral("stage"), row.phase == QLatin1String("save")
+                                              ? QStringLiteral("saving")
+                                              : (row.phase == QLatin1String("info") ? QStringLiteral("details")
+                                                                                    : QStringLiteral("listing")));
+    o.insert(QStringLiteral("error"), row.error.isEmpty() ? QJsonValue::Null : QJsonValue(row.error));
+    return o;
+}
+
+std::optional<QJsonObject> readImportView(QSqlDatabase &db, const QString &id)
+{
+    const auto row = readImport(db, id);
+    if (!row)
+        return std::nullopt;
+    return importView(db, *row);
+}
+
+QJsonArray listImports(QSqlDatabase &db)
+{
+    dropSuperseded(db);
+    QSqlQuery q(db);
+    QList<ImportRow> rows;
+    if (run(db,
+            QString::fromLatin1(kSelect) +
+                QStringLiteral(" where state in ('queued', 'leased', 'paused', 'failed') order by created_at, id"),
+            {}, &q))
+        while (q.next())
+            rows.append(rowFrom(q));
+    q.finish();
+    QJsonArray out;
+    for (const ImportRow &r : rows)
+        out.append(importView(db, r));
+    return out;
+}
+
+CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optional<qint64> fromId,
+                          std::optional<qint64> toId, qint64 now)
+{
+    QString operation = QStringLiteral("add");
+    if (draft.contains(QStringLiteral("operation"))) {
+        const QJsonValue v = draft.value(QStringLiteral("operation"));
+        if (v.isString() && v.toString() == QLatin1String("remove"))
+            operation = QStringLiteral("remove");
+        else if (!(v.isString() && v.toString() == QLatin1String("add")))
+            return reject(400, QStringLiteral("Import operation is invalid"));
+    }
+    const QString destination = draft.value(QStringLiteral("destination")).toString();
+    if (destination != QLatin1String("favorite") && destination != QLatin1String("album"))
+        return reject(400, QStringLiteral("Import destination is invalid"));
+    const QString source = draft.value(QStringLiteral("source")).toString();
+    static const QStringList sources{"gelbooru", "favorites", "album", "saved-search"};
+    if (!sources.contains(source))
+        return reject(400, QStringLiteral("Import source is invalid"));
+    const bool dateAdded = draft.value(QStringLiteral("sort")).toString() == QLatin1String("Date added");
+    if (dateAdded && source != QLatin1String("favorites") && source != QLatin1String("album"))
+        return reject(400, QStringLiteral("Sort is invalid"));
+
+    QJsonObject appliedBody;
+    appliedBody.insert(QStringLiteral("query"),
+                       draft.contains(QStringLiteral("query")) ? draft.value(QStringLiteral("query"))
+                                                               : QJsonValue(QString()));
+    if (draft.contains(QStringLiteral("rating")))
+        appliedBody.insert(QStringLiteral("rating"), draft.value(QStringLiteral("rating")));
+    if (draft.contains(QStringLiteral("media")))
+        appliedBody.insert(QStringLiteral("media"), draft.value(QStringLiteral("media")));
+    if (dateAdded)
+        appliedBody.insert(QStringLiteral("sort"), QStringLiteral("Newest"));
+    else if (draft.contains(QStringLiteral("sort")))
+        appliedBody.insert(QStringLiteral("sort"), draft.value(QStringLiteral("sort")));
+    if (draft.contains(QStringLiteral("postedFrom")))
+        appliedBody.insert(QStringLiteral("postedFrom"), draft.value(QStringLiteral("postedFrom")));
+    if (draft.contains(QStringLiteral("postedTo")))
+        appliedBody.insert(QStringLiteral("postedTo"), draft.value(QStringLiteral("postedTo")));
+    const collection::AppliedParse applied = collection::readAppliedSearch(appliedBody);
+    if (!applied.ok)
+        return reject(400, applied.message);
+
+    QStringList excluded;
+    const QJsonValue excludedValue = draft.value(QStringLiteral("excludedIds"));
+    if (!excludedValue.isUndefined()) {
+        if (!excludedValue.isArray())
+            return reject(400, QStringLiteral("Excluded posts are invalid"));
+        for (const QJsonValue &v : excludedValue.toArray()) {
+            const QString id = readId(v);
+            if (id.isEmpty())
+                return reject(400, QStringLiteral("Excluded posts are invalid"));
+            if (!excluded.contains(id))
+                excluded.append(id);
+        }
+        if (excluded.size() > 10'000)
+            return reject(400, QStringLiteral("Excluded posts are invalid"));
+    }
+
+    QString albumId;
+    if (destination == QLatin1String("album")) {
+        albumId = readId(draft.value(QStringLiteral("albumId")));
+        if (albumId.isEmpty())
+            return reject(400, QStringLiteral("Album is invalid"));
+        if (!albumExists(db, albumId))
+            return reject(404, QStringLiteral("Album was not found"));
+    }
+    QString sourceAlbumId;
+    if (source == QLatin1String("album")) {
+        sourceAlbumId = readId(draft.value(QStringLiteral("sourceAlbumId")));
+        if (sourceAlbumId.isEmpty())
+            return reject(400, QStringLiteral("Source album is invalid"));
+        if (!albumExists(db, sourceAlbumId))
+            return reject(404, QStringLiteral("Album was not found"));
+    }
+
+    qint64 seed = 0;
+    if (applied.applied.sort == QLatin1String("Random")) {
+        const QJsonValue s = draft.value(QStringLiteral("seed"));
+        if (s.isDouble() && s.toDouble() == std::floor(s.toDouble()) && s.toDouble() >= 0 &&
+            s.toDouble() <= 1'000'000)
+            seed = qint64(s.toDouble());
+        else
+            seed = QRandomGenerator::global()->bounded(10'001);
+    }
+
+    const QString id = newId();
+    QSqlQuery insertQuery(db);
+    const bool ok = run(
+        db,
+        QStringLiteral(
+            "insert into collection_imports (id, operation, destination_kind, destination_album_id, "
+            "source_kind, source_album_id, query, rating, media, sort, posted_from, posted_to, from_id, "
+            "to_id, random_seed, excluded_ids, page_cursor, added_count, total, state, error, lease_until, "
+            "created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, null, "
+            "'queued', null, null, ?, ?)"),
+        {id, operation, destination, nullable(albumId), source, nullable(sourceAlbumId),
+         applied.applied.query, jsonText(applied.applied.rating), jsonText(applied.applied.media),
+         dateAdded ? QStringLiteral("Date added") : applied.applied.sort, nonNull(applied.applied.postedFrom),
+         nonNull(applied.applied.postedTo), fromId ? QVariant(*fromId) : QVariant(QMetaType(QMetaType::LongLong)),
+         toId ? QVariant(*toId) : QVariant(QMetaType(QMetaType::LongLong)), seed, jsonText(excluded), now,
+         now},
+        &insertQuery);
+    if (!ok)
+        return reject(400, QStringLiteral("Import could not be stored ") + insertQuery.lastError().text());
+    CreateResult r;
+    r.ok = true;
+    r.id = id;
+    r.view = readImportView(db, id).value_or(QJsonObject());
+    return r;
+}
+
+CreateResult createGelbooruFavoriteImport(QSqlDatabase &db, const QJsonValue &userValue, qint64 now)
+{
+    const QString userId = userValue.isString() ? userValue.toString().trimmed() : QString();
+    static const QRegularExpression digits(QStringLiteral("^\\d{1,20}$"));
+    if (!digits.match(userId).hasMatch())
+        return reject(400, QStringLiteral("Gelbooru user id is invalid"));
+    if (library::exists(db,
+                        QStringLiteral("select 1 from collection_imports where source_kind = "
+                                       "'gelbooru-favorites' and query = ? and state in ('queued', "
+                                       "'leased', 'paused') limit 1"),
+                        {userId}))
+        return reject(409, QStringLiteral("A favorites import for this account is already running"));
+    const QString id = newId();
+    if (!run(db,
+             QStringLiteral(
+                 "insert into collection_imports (id, operation, destination_kind, destination_album_id, "
+                 "source_kind, source_album_id, query, rating, media, sort, posted_from, posted_to, "
+                 "from_id, to_id, random_seed, excluded_ids, page_cursor, added_count, total, state, "
+                 "error, lease_until, created_at, updated_at) values (?, 'add', 'favorite', null, "
+                 "'gelbooru-favorites', null, ?, '[]', '[]', 'Newest', '', '', null, null, 0, '[]', 0, 0, "
+                 "null, 'queued', null, null, ?, ?)"),
+             {id, userId, now, now}))
+        return reject(400, QStringLiteral("Import could not be stored"));
+    CreateResult r;
+    r.ok = true;
+    r.id = id;
+    r.view = readImportView(db, id).value_or(QJsonObject());
+    return r;
+}
+
+bool pauseImport(QSqlDatabase &db, const QString &id, qint64 now)
+{
+    return update(db,
+                  QStringLiteral("update collection_imports set state = 'paused', lease_until = null, "
+                                 "updated_at = ? where id = ? and state in ('queued', 'leased')"),
+                  {now, id}) > 0;
+}
+
+int pauseAllImports(QSqlDatabase &db, qint64 now)
+{
+    return update(db,
+                  QStringLiteral("update collection_imports set state = 'paused', lease_until = null, "
+                                 "updated_at = ? where state in ('queued', 'leased')"),
+                  {now});
+}
+
+bool resumeImport(QSqlDatabase &db, const QString &id, qint64 now)
+{
+    return update(db,
+                  QStringLiteral("update collection_imports set state = 'queued', lease_until = null, "
+                                 "updated_at = ? where id = ? and state = 'paused'"),
+                  {now, id}) > 0;
+}
+
+int resumeAllImports(QSqlDatabase &db, qint64 now)
+{
+    return update(db,
+                  QStringLiteral("update collection_imports set state = 'queued', lease_until = null, "
+                                 "updated_at = ? where state = 'paused'"),
+                  {now});
+}
+
+bool cancelImport(QSqlDatabase &db, const QString &id, qint64 now)
+{
+    const int n = update(db,
+                         QStringLiteral("update collection_imports set state = 'cancelled', lease_until = "
+                                        "null, updated_at = ? where id = ? and state in ('queued', "
+                                        "'leased', 'paused')"),
+                         {now, id});
+    dropEntries(db);
+    return n > 0;
+}
+
+int cancelGelbooruFavoriteImports(QSqlDatabase &db, qint64 now)
+{
+    const int n = update(db,
+                         QStringLiteral("update collection_imports set state = 'cancelled', lease_until = "
+                                        "null, updated_at = ? where source_kind = 'gelbooru-favorites' and "
+                                        "state in ('queued', 'leased', 'paused')"),
+                         {now});
+    dropEntries(db);
+    return n;
+}
+
+bool retryImport(QSqlDatabase &db, const QString &id, qint64 now)
+{
+    return update(db,
+                  QStringLiteral("update collection_imports set state = 'queued', error = null, "
+                                 "lease_until = null, updated_at = ? where id = ? and state = 'failed'"),
+                  {now, id}) > 0;
+}
+
+bool dismissImport(QSqlDatabase &db, const QString &id)
+{
+    return update(db,
+                  QStringLiteral("delete from collection_imports where id = ? and state in ('failed', "
+                                 "'cancelled')"),
+                  {id}) > 0;
+}
+
+int recoverLeased(QSqlDatabase &db)
+{
+    return update(db,
+                  QStringLiteral("update collection_imports set state = 'queued', lease_until = null "
+                                 "where state = 'leased'"),
+                  {});
+}
+
+bool hasQueued(QSqlDatabase &db)
+{
+    return library::exists(db, QStringLiteral("select 1 from collection_imports where state = 'queued' limit 1"));
+}
+
+QString importState(QSqlDatabase &db, const QString &id)
+{
+    return scalar(db, QStringLiteral("select state from collection_imports where id = ?"), {id}).toString();
+}
+
+bool markFailed(QSqlDatabase &db, const QString &id, const QString &error, qint64 now)
+{
+    return update(db,
+                  QStringLiteral("update collection_imports set state = 'failed', error = ?, lease_until "
+                                 "= null, updated_at = ? where id = ? and state = 'leased'"),
+                  {error, now, id}) > 0;
+}
+
+std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now)
+{
+    for (;;) {
+        const QString id = scalar(db,
+                                  QStringLiteral("select id from collection_imports where state = 'queued' "
+                                                 "order by created_at, id limit 1"))
+                               .toString();
+        if (id.isEmpty())
+            return std::nullopt;
+        if (update(db,
+                   QStringLiteral("update collection_imports set state = 'leased', lease_until = ?, "
+                                  "updated_at = ? where id = ? and state = 'queued'"),
+                   {now + kImportLeaseMs, now, id}) != 1)
+            continue;
+        auto row = readImport(db, id);
+        if (!row)
+            continue;
+        if ((row->destinationKind == QLatin1String("album") && !albumExists(db, row->destinationAlbumId)) ||
+            (row->sourceKind == QLatin1String("album") && !albumExists(db, row->sourceAlbumId))) {
+            markFailed(db, id, QStringLiteral("album was not found"), now);
+            continue;
+        }
+        return row;
+    }
+}
+
+std::optional<collection::AppliedSearch> storedApplied(const ImportRow &row)
+{
+    bool okRating = false;
+    bool okMedia = false;
+    QJsonArray rating;
+    QJsonArray media;
+    for (const QString &s : parseStringList(row.rating, &okRating))
+        rating.append(s);
+    for (const QString &s : parseStringList(row.media, &okMedia))
+        media.append(s);
+    if (!okRating || !okMedia)
+        return std::nullopt;
+    QJsonObject body{{"query", row.query},
+                     {"rating", rating},
+                     {"media", media},
+                     {"sort", row.sort == QLatin1String("Date added") ? QStringLiteral("Newest") : row.sort},
+                     {"postedFrom", row.postedFrom},
+                     {"postedTo", row.postedTo}};
+    const collection::AppliedParse parsed = collection::readAppliedSearch(body);
+    if (!parsed.ok)
+        return std::nullopt;
+    return parsed.applied;
+}
+
+QSet<QString> excludedSet(const ImportRow &row)
+{
+    const QStringList ids = parseStringList(row.excludedIds);
+    return QSet<QString>(ids.cbegin(), ids.cend());
+}
+
+QString upstreamTags(const ImportRow &row, const collection::AppliedSearch &applied)
+{
+    QStringList lower;
+    for (const QString &r : applied.rating)
+        lower.append(r.toLower());
+    core::PostedWindow window;
+    window.fromId = row.fromId;
+    window.toId = row.toId;
+    QStringList parts{applied.query, gelbooru::compileRatingTags(lower)};
+    parts += core::postedWindowTags(window);
+    parts << sortTag(applied.sort, row.randomSeed) << mediaTag(applied.media);
+    parts.removeAll(QString());
+    return parts.join(u' ').trimmed();
+}
+
+int applyPost(QSqlDatabase &db, const ImportRow &row, const library::PostMetadata &metadata,
+              const QString &itemId, qint64 now, std::optional<qint64> favoritedAt, PageEffects *effects)
+{
+    if (row.operation == QLatin1String("remove")) {
+        QStringList ids;
+        if (!itemId.isEmpty()) {
+            ids << itemId;
+        } else {
+            QSqlQuery q(db);
+            run(db, QStringLiteral("select id from saved_items where source = ? and remote_id = ?"),
+                {metadata.source, metadata.remoteId}, &q);
+            while (q.next())
+                ids << q.value(0).toString();
+        }
+        int removed = 0;
+        for (const QString &id : ids) {
+            QStringList paths;
+            const library::MembershipRemoval removal{
+                id, row.destinationKind == QLatin1String("favorite") ? QStringLiteral("favorite")
+                                                                     : QStringLiteral("album"),
+                row.destinationAlbumId};
+            if (library::removeMemberships(db, {removal}, now, &paths))
+                ++removed;
+            effects->releasedPaths += paths;
+        }
+        effects->added += removed;
+        return removed;
+    }
+    const bool existed = memberExists(db, metadata, row);
+    library::SaveResult saved;
+    if (row.destinationKind == QLatin1String("favorite"))
+        saved = library::saveFavorite(db, metadata, now, favoritedAt.value_or(now), row.gelbooruFavorites());
+    else
+        saved = library::saveAlbumMembership(db, metadata, row.destinationAlbumId, now);
+    const int n = (!existed && saved.ok) ? 1 : 0;
+    effects->added += n;
+    return n;
+}
+
+bool canApply(QSqlDatabase &db, const ImportRow &row)
+{
+    return library::exists(db,
+                           QStringLiteral("select 1 from collection_imports where id = ? and page_cursor = ? "
+                                          "and state in ('leased', 'paused')"),
+                           {row.id, row.pageCursor});
+}
+
+bool commitPage(QSqlDatabase &db, const ImportRow &row, const PageCommit &c, qint64 now)
+{
+    const QVariant total = c.total ? QVariant(*c.total) : QVariant(QMetaType(QMetaType::LongLong));
+    const QVariant phase = c.phase.isEmpty() ? QVariant(QMetaType(QMetaType::QString)) : QVariant(c.phase);
+    return update(db,
+                  QStringLiteral(
+                      "update collection_imports set page_cursor = page_cursor + ?, added_count = ?, "
+                      "examined_count = ?, total = coalesce(?, total), phase = coalesce(?, phase), "
+                      "state = case when state = 'paused' then 'paused' when ? = 1 then 'succeeded' else "
+                      "'queued' end, error = null, lease_until = null, updated_at = ? where id = ? and "
+                      "page_cursor = ? and state in ('leased', 'paused')"),
+                  {c.bump ? 1 : 0, row.addedCount + c.added, c.examined, total, phase, c.done ? 1 : 0, now,
+                   row.id, row.pageCursor}) > 0;
+}
+
+void putEntries(QSqlDatabase &db, const QString &importId, int firstPosition,
+                const QList<ListEntry> &entries)
+{
+    int position = firstPosition;
+    for (const ListEntry &e : entries) {
+        run(db,
+            QStringLiteral("insert or replace into favorite_import_entries (import_id, position, post_id, "
+                           "added_at, metadata, saved) values (?, ?, ?, ?, null, 0)"),
+            {importId, position++, e.postId,
+             e.addedAt ? QVariant(*e.addedAt) : QVariant(QMetaType(QMetaType::LongLong))});
+    }
+}
+
+int entryCount(QSqlDatabase &db, const QString &importId, const QString &where)
+{
+    return scalar(db,
+                  QStringLiteral("select count(*) from favorite_import_entries where import_id = ? ") + where,
+                  {importId})
+        .toInt();
+}
+
+namespace
+{
+QList<ListEntry> readEntries(QSqlDatabase &db, const QString &where, const QString &importId, int limit)
+{
+    QSqlQuery q(db);
+    QList<ListEntry> out;
+    if (!run(db,
+             QStringLiteral("select position, post_id, added_at, metadata from favorite_import_entries "
+                            "where import_id = ? and ") +
+                 where + QStringLiteral(" order by position limit ?"),
+             {importId, limit}, &q))
+        return out;
+    while (q.next()) {
+        ListEntry e;
+        e.position = q.value(0).toInt();
+        e.postId = q.value(1).toString();
+        if (!q.value(2).isNull())
+            e.addedAt = q.value(2).toLongLong();
+        e.fetched = !q.value(3).isNull();
+        e.metadata = q.value(3).toString();
+        out.append(e);
+    }
+    return out;
+}
+} // namespace
+
+QList<ListEntry> pendingDetails(QSqlDatabase &db, const QString &importId, int limit)
+{
+    return readEntries(db, QStringLiteral("metadata is null"), importId, limit);
+}
+
+QList<ListEntry> unsavedEntries(QSqlDatabase &db, const QString &importId, int limit,
+                                bool withMetadata)
+{
+    return readEntries(db,
+                       withMetadata ? QStringLiteral("saved = 0 and metadata is not null and metadata <> ''")
+                                    : QStringLiteral("saved = 0"),
+                       importId, limit);
+}
+
+void storeEntryMetadata(QSqlDatabase &db, const QString &importId, int position, const QString &metadata)
+{
+    run(db,
+        QStringLiteral("update favorite_import_entries set metadata = ? where import_id = ? and position = ?"),
+        {nonNull(metadata), importId, position});
+}
+
+void markEntrySaved(QSqlDatabase &db, const QString &importId, int position)
+{
+    run(db, QStringLiteral("update favorite_import_entries set saved = 1 where import_id = ? and position = ?"),
+        {importId, position});
+}
+
+void dropEntries(QSqlDatabase &db)
+{
+    run(db,
+        QStringLiteral("delete from favorite_import_entries where import_id not in (select id from "
+                       "collection_imports where state in ('queued', 'leased', 'paused', 'failed'))"));
+}
+
+std::optional<library::PostMetadata> metadataFromJson(const QString &text)
+{
+    const QJsonObject s = QJsonDocument::fromJson(text.toUtf8()).object();
+    if (!s.value(QLatin1String("remoteId")).isString() || !s.value(QLatin1String("fileUrl")).isString())
+        return std::nullopt;
+    library::PostMetadata m;
+    m.source = s.value(QLatin1String("source")).isString() ? s.value(QLatin1String("source")).toString()
+                                                            : QStringLiteral("gelbooru");
+    m.remoteId = s.value(QLatin1String("remoteId")).toString();
+    for (const QJsonValue &t : s.value(QLatin1String("tags")).toArray())
+        if (t.isString())
+            m.tags.append(t.toString());
+    m.width = s.value(QLatin1String("width")).toDouble(std::nan(""));
+    m.height = s.value(QLatin1String("height")).toDouble(std::nan(""));
+    m.fileUrl = s.value(QLatin1String("fileUrl")).toString();
+    m.previewUrl = s.value(QLatin1String("previewUrl")).toString();
+    m.rating = s.value(QLatin1String("rating")).toString();
+    const auto number = [&](const char *key) -> std::optional<double> {
+        const QJsonValue v = s.value(QLatin1String(key));
+        if (v.isDouble() && std::isfinite(v.toDouble()))
+            return v.toDouble();
+        return std::nullopt;
+    };
+    m.score = number("score");
+    m.fileSize = number("fileSize");
+    m.postedAt = number("postedAt");
+    if (!std::isfinite(m.width) || !std::isfinite(m.height))
+        return std::nullopt;
+    return m;
+}
+
+RemovedFavorites removeImportedFavorites(QSqlDatabase &db, qint64 now)
+{
+    RemovedFavorites out;
+    out.cancelled = cancelGelbooruFavoriteImports(db, now);
+    QSqlQuery q(db);
+    QList<library::MembershipRemoval> removals;
+    if (run(db, QStringLiteral("select item_id from favorites where imported = 1"), {}, &q))
+        while (q.next())
+            removals.append({q.value(0).toString(), QStringLiteral("favorite"), {}});
+    q.finish();
+    if (!removals.isEmpty()) {
+        library::removeMemberships(db, removals, now, &out.releasedPaths);
+        out.removed = int(removals.size());
+    }
+    return out;
+}
+
+} // namespace panbooru::backend::jobs

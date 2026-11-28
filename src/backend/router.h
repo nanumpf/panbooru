@@ -60,6 +60,10 @@ class Router
 public:
     void add(const QString &method, const QString &pattern, Handler handler);
 
+    /// While `blocked()` is true, every mutation under /api/library/ (anything but GET/HEAD and
+    /// PAGEDATA) replies 503 UNAVAILABLE "Library is in maintenance" (backup and restore).
+    void setMutationGate(std::function<bool()> blocked) { m_gate = std::move(blocked); }
+
     /// `pathAndQuery` like "/api/library/albums?x=1". Calls `reply` exactly once.
     void dispatch(const QString &method, const QString &pathAndQuery, const QJsonValue &body,
                   Reply reply) const;
@@ -75,6 +79,7 @@ private:
         Handler handler;
     };
     std::vector<Route> m_routes;
+    std::function<bool()> m_gate;
 };
 
 } // namespace panbooru::backend

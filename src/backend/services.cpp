@@ -1,4 +1,7 @@
 #include "backend.h"
+#include "jobs/archiveimport.h"
+#include "jobs/backup.h"
+#include "jobs/collectionimportservice.h"
 #include "library/albumservice.h"
 #include "library/itemservice.h"
 #include "media/mediaservices.h"
@@ -17,6 +20,9 @@ void installServices(Backend &backend)
     backend.addService<SourceService>();
     backend.addService<library::ItemService>();
     backend.addService<AlbumService>();
+    backend.addService<CollectionImportService>();
+    backend.addService<jobs::ArchiveImportService>();
+    backend.addService<jobs::BackupService>();
     backend.addService<WorkspaceService>();
     installMediaServices(backend);
 }

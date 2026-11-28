@@ -2,6 +2,7 @@
 
 // Small helpers shared by the library item sources. Internal to src/backend/library.
 
+#include <QHash>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -41,28 +42,57 @@ inline bool exists(QSqlDatabase &db, const QString &sql, const QVariantList &arg
     return scalar(db, sql, args).isValid();
 }
 
-/// Rolls back unless `commit()` succeeded.
+/// Rolls back unless `commit()` succeeded. Nests: inside an open `Transaction` on the same
+/// connection (and thread) it becomes a SAVEPOINT, so a service can apply several library writes
+/// atomically (collection imports commit a page and its cursor together).
 class Transaction
 {
 public:
-    explicit Transaction(QSqlDatabase &db) : m_db(db), m_open(db.transaction()) {}
+    explicit Transaction(QSqlDatabase &db) : m_db(db)
+    {
+        int &depth = depthOf(db);
+        if (depth == 0) {
+            m_open = db.transaction();
+        } else {
+            m_savepoint = QStringLiteral("pb_sp_%1").arg(depth);
+            m_open = QSqlQuery(db).exec(QStringLiteral("savepoint ") + m_savepoint);
+        }
+        if (m_open)
+            ++depth;
+    }
     ~Transaction()
     {
-        if (m_open)
+        if (!m_open)
+            return;
+        --depthOf(m_db);
+        if (m_savepoint.isEmpty()) {
             m_db.rollback();
+        } else {
+            QSqlQuery(m_db).exec(QStringLiteral("rollback to ") + m_savepoint);
+            QSqlQuery(m_db).exec(QStringLiteral("release ") + m_savepoint);
+        }
     }
     bool commit()
     {
         if (!m_open)
             return false;
         m_open = false;
-        return m_db.commit();
+        --depthOf(m_db);
+        if (m_savepoint.isEmpty())
+            return m_db.commit();
+        return QSqlQuery(m_db).exec(QStringLiteral("release ") + m_savepoint);
     }
     bool started() const { return m_open; }
 
 private:
+    static int &depthOf(const QSqlDatabase &db)
+    {
+        thread_local QHash<QString, int> depths;
+        return depths[db.connectionName()];
+    }
     QSqlDatabase &m_db;
-    bool m_open;
+    QString m_savepoint;
+    bool m_open = false;
 };
 
 } // namespace panbooru::backend::library

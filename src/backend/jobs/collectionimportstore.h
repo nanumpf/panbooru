@@ -1,0 +1,167 @@
+#pragma once
+
+#include "backend/library/collectioninput.h"
+#include "backend/library/itemstore.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QList>
+#include <QSet>
+#include <QSqlDatabase>
+#include <QString>
+#include <QStringList>
+#include <optional>
+
+/// Persistence half of the collection-import queue (port of `collection-import.ts`). Everything
+/// here runs on the DbThread connection and mirrors the legacy SQL; the service
+/// (`collectionimportservice.h`) drives it. Native change: a lease is no longer what keeps a row
+/// safe. The service claims one row at a time in memory, and a startup recovery step puts rows left
+/// `leased` by a crash back to `queued`; `lease_until` is still written so the row means the same
+/// thing as before.
+namespace panbooru::backend::jobs
+{
+
+constexpr int kImportPageLimit = 20;
+constexpr qint64 kImportLeaseMs = 60'000;
+
+struct ImportRow {
+    QString id;
+    QString operation;       ///< "add" | "remove"
+    QString destinationKind; ///< "favorite" | "album"
+    QString destinationAlbumId;
+    QString sourceKind; ///< gelbooru | favorites | album | saved-search | gelbooru-favorites
+    QString sourceAlbumId;
+    QString query;
+    QString rating; ///< JSON array text
+    QString media;  ///< JSON array text
+    QString sort;
+    QString postedFrom;
+    QString postedTo;
+    std::optional<qint64> fromId;
+    std::optional<qint64> toId;
+    qint64 randomSeed = 0;
+    QString excludedIds; ///< JSON array text
+    int pageCursor = 0;
+    int addedCount = 0;
+    int examinedCount = 0;
+    std::optional<qint64> total;
+    QString state;
+    QString phase;
+    QString error;
+
+    bool remoteSource() const
+    {
+        return sourceKind == QLatin1String("gelbooru") || sourceKind == QLatin1String("saved-search");
+    }
+    bool gelbooruFavorites() const { return sourceKind == QLatin1String("gelbooru-favorites"); }
+};
+
+struct CreateResult {
+    bool ok = false;
+    int status = 400;
+    QString message;
+    QJsonObject view;
+    QString id;
+};
+
+/// Draft fields come from the request body; `fromId`/`toId` are resolved by the route from the
+/// posted dates (never read from a request body).
+CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optional<qint64> fromId,
+                          std::optional<qint64> toId, qint64 now);
+CreateResult createGelbooruFavoriteImport(QSqlDatabase &db, const QJsonValue &userId, qint64 now);
+
+std::optional<ImportRow> readImport(QSqlDatabase &db, const QString &id);
+QJsonObject importView(QSqlDatabase &db, const ImportRow &row);
+/// The `{import}` payload of a stored row, or nullopt.
+std::optional<QJsonObject> readImportView(QSqlDatabase &db, const QString &id);
+/// Open imports (queued, leased, paused, failed) for `GET /api/library/jobs` `imports`. Also
+/// drops failures superseded by a newer attempt, as the legacy listing did.
+QJsonArray listImports(QSqlDatabase &db);
+
+bool pauseImport(QSqlDatabase &db, const QString &id, qint64 now);
+int pauseAllImports(QSqlDatabase &db, qint64 now);
+bool resumeImport(QSqlDatabase &db, const QString &id, qint64 now);
+int resumeAllImports(QSqlDatabase &db, qint64 now);
+bool cancelImport(QSqlDatabase &db, const QString &id, qint64 now);
+int cancelGelbooruFavoriteImports(QSqlDatabase &db, qint64 now);
+bool retryImport(QSqlDatabase &db, const QString &id, qint64 now);
+bool dismissImport(QSqlDatabase &db, const QString &id);
+
+/// Startup recovery: rows a crash left `leased` go back to `queued`. Returns how many.
+int recoverLeased(QSqlDatabase &db);
+
+/// Claims the oldest queued import (leased, lease persisted). Rows whose album vanished are
+/// failed on the way. Nullopt when nothing is queued.
+std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now);
+bool hasQueued(QSqlDatabase &db);
+
+QString importState(QSqlDatabase &db, const QString &id);
+bool markFailed(QSqlDatabase &db, const QString &id, const QString &error, qint64 now);
+
+/// The applied search stored on a row (nullopt when unreadable).
+std::optional<collection::AppliedSearch> storedApplied(const ImportRow &row);
+QSet<QString> excludedSet(const ImportRow &row);
+/// Upstream `tags` for a remote page: query, rating, window, sort and media tags.
+QString upstreamTags(const ImportRow &row, const collection::AppliedSearch &applied);
+
+/// What applying a page did, for events and file cleanup after the commit.
+struct PageEffects {
+    int added = 0; ///< Memberships added or removed (per operation) by this page.
+    QStringList releasedPaths;
+};
+
+/// Adds or removes one post for the import's destination. Returns 1 when something changed.
+/// `itemId` is set for local sources; remote posts are matched by `(source, remoteId)`.
+int applyPost(QSqlDatabase &db, const ImportRow &row, const library::PostMetadata &metadata,
+              const QString &itemId, qint64 now, std::optional<qint64> favoritedAt,
+              PageEffects *effects);
+
+struct PageCommit {
+    int added = 0;
+    int examined = 0;
+    std::optional<qint64> total; ///< Unset keeps the stored total.
+    bool done = false;
+    QString phase;    ///< Empty keeps the stored phase.
+    bool bump = true; ///< Advance `page_cursor`.
+};
+/// Records a processed page when the row can still take it (state leased or paused, cursor
+/// unchanged). A paused row stays paused. False when nothing was written.
+bool commitPage(QSqlDatabase &db, const ImportRow &row, const PageCommit &commit, qint64 now);
+
+/// Whether a page may be applied: the row is leased or paused and still at `row.pageCursor`.
+bool canApply(QSqlDatabase &db, const ImportRow &row);
+
+struct ListEntry {
+    int position = 0;
+    QString postId;
+    std::optional<qint64> addedAt;
+    QString metadata; ///< JSON text; an empty string marks a post that is gone
+    bool fetched = false;
+};
+
+void putEntries(QSqlDatabase &db, const QString &importId, int firstPosition,
+                const QList<ListEntry> &entries);
+int entryCount(QSqlDatabase &db, const QString &importId, const QString &where = {});
+QList<ListEntry> pendingDetails(QSqlDatabase &db, const QString &importId, int limit);
+/// `withMetadata`: only entries whose post details were fetched (Gelbooru favorites); otherwise any.
+QList<ListEntry> unsavedEntries(QSqlDatabase &db, const QString &importId, int limit,
+                                bool withMetadata);
+void storeEntryMetadata(QSqlDatabase &db, const QString &importId, int position,
+                        const QString &metadata);
+void markEntrySaved(QSqlDatabase &db, const QString &importId, int position);
+/// Forgets the post lists of imports that are gone or finished.
+void dropEntries(QSqlDatabase &db);
+
+/// Parses a stored snapshot (or `PostMetadata` JSON) back into metadata.
+std::optional<library::PostMetadata> metadataFromJson(const QString &json);
+
+/// Stops a running Gelbooru favorites import and removes the favorites it added.
+struct RemovedFavorites {
+    int removed = 0;
+    int cancelled = 0;
+    QStringList releasedPaths;
+};
+RemovedFavorites removeImportedFavorites(QSqlDatabase &db, qint64 now);
+
+} // namespace panbooru::backend::jobs

@@ -45,6 +45,13 @@ void Router::dispatch(const QString &method, const QString &pathAndQuery, const 
     if (q >= 0)
         req.query = QUrlQuery(pathAndQuery.mid(q + 1));
     req.body = body;
+    if (m_gate && req.method != QLatin1String("GET") && req.method != QLatin1String("HEAD") &&
+        req.method != QLatin1String("PAGEDATA") && req.path.startsWith(QLatin1String("/api/library/")) &&
+        m_gate()) {
+        reply(Result::failure(503, QStringLiteral("UNAVAILABLE"),
+                              QStringLiteral("Library is in maintenance"), true));
+        return;
+    }
     const QStringList parts = req.path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
     for (const Route &route : m_routes) {
         if (route.method != req.method || route.segments.size() != parts.size())

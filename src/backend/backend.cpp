@@ -16,6 +16,7 @@ Backend::Backend(const DataPaths &paths, std::unique_ptr<SecretStore> secrets, Q
 {
     if (!m_secrets)
         m_secrets = makeDefaultSecretStore(paths.root);
+    m_router.setMutationGate([this] { return m_maintenance; });
 }
 
 Backend::~Backend()
