@@ -1,0 +1,105 @@
+#pragma once
+
+#include <QJSValue>
+#include <QObject>
+#include <QQmlEngine>
+#include <QSet>
+#include <QStringList>
+#include <QTimer>
+#include <QVariant>
+#include <QVariantList>
+#include <QVariantMap>
+
+class QJsonObject;
+
+/// Typed face of the Gelbooru source routes (search, autocomplete, date bounds, tags, post by id,
+/// rate-limit status) plus the saved-search probe the explore page needs for its bookmark button.
+/// Singleton `SourceController`. Everything is asynchronous; nothing blocks the GUI thread.
+///
+/// Requests return an integer token and answer with a signal carrying that token. A caller that
+/// started a newer request ignores replies whose token is older, or calls `cancel(token)` which
+/// guarantees the signal for that token is never emitted. `suggest` and `matchSaved` supersede
+/// themselves: only the latest call ever answers.
+///
+///   search(query, page, ratings)        -> token; searchFinished(token, ok, posts, total, message)
+///       `ratings`: array of rating names ("General", ...) to restrict to, or undefined for all.
+///       Transient failures (status 0 or >= 500) are retried twice (600 ms, 1500 ms) before
+///       `ok` is false. Posts are the backend post objects (id, tags, width, height, rating, ...).
+///   suggest(value)                      -> token; suggestionsReady(token, suggestions)
+///       Completes the last whitespace-separated token of `value` (leading "-" ignored, at least 2
+///       characters, otherwise an empty list is emitted at once). Suggestions: {name, category, count}.
+///   dateBounds(from, to)                -> token; dateBoundsFinished(token, ok, bounds)
+///       `bounds` holds `fromId` / `toId` (numbers) when resolved.
+///   lookupTags(names)                   -> token; tagsFinished(token, ok, tags)  ({name, category, count})
+///   tagCategories(names, callback)      callback({ok, status, categories: {name: category}, tags,
+///                                       data: {tags}}) on the GUI thread; returns the token.
+///   post(id)                            -> token; postFinished(token, ok, status, post)
+///   cancel(token)
+///
+/// Rate limit: `rateLimited`, `retryAfterMs`, `consecutiveFailures` mirror GET
+/// /api/source/gelbooru/status; `refreshStatus()` re-reads it (also done after failed searches) and
+/// while limited it is polled every second. `rateLimitChanged` fires on any change.
+///
+/// Saved-search probe of the applied query (the Library controllers own the full CRUD):
+///   matchSaved(payload) -> token; savedMatchFinished(token, ok, matched, id, bookmarkLabel)
+///   saveSearch(payload) -> saveSearchFinished(ok, status, conflict, id, bookmarkLabel)
+///   deleteSavedSearch(id) -> deleteSavedFinished(id, ok)
+class SourceController : public QObject
+{
+    Q_OBJECT
+    QML_NAMED_ELEMENT(SourceController)
+    QML_SINGLETON
+    Q_PROPERTY(bool rateLimited READ rateLimited NOTIFY rateLimitChanged)
+    Q_PROPERTY(int retryAfterMs READ retryAfterMs NOTIFY rateLimitChanged)
+    Q_PROPERTY(int consecutiveFailures READ consecutiveFailures NOTIFY rateLimitChanged)
+
+public:
+    explicit SourceController(QObject *parent = nullptr);
+
+    bool rateLimited() const { return m_limited; }
+    int retryAfterMs() const { return m_retryAfterMs; }
+    int consecutiveFailures() const { return m_failures; }
+
+    Q_INVOKABLE int search(const QString &query, int page, const QVariant &ratings = QVariant());
+    Q_INVOKABLE int suggest(const QString &value);
+    Q_INVOKABLE int dateBounds(const QString &from, const QString &to);
+    Q_INVOKABLE int lookupTags(const QStringList &names);
+    Q_INVOKABLE int tagCategories(const QStringList &names, const QJSValue &callback);
+    Q_INVOKABLE int post(const QString &id);
+    Q_INVOKABLE void cancel(int token);
+    Q_INVOKABLE void refreshStatus();
+
+    Q_INVOKABLE int matchSaved(const QVariantMap &payload);
+    Q_INVOKABLE void saveSearch(const QVariantMap &payload);
+    Q_INVOKABLE void deleteSavedSearch(const QString &id);
+
+signals:
+    void searchFinished(int token, bool ok, const QVariantList &posts, double total,
+                        const QString &message);
+    void suggestionsReady(int token, const QVariantList &suggestions);
+    void dateBoundsFinished(int token, bool ok, const QVariantMap &bounds);
+    void tagsFinished(int token, bool ok, const QVariantList &tags);
+    void postFinished(int token, bool ok, int status, const QVariantMap &post);
+    void rateLimitChanged();
+    void savedMatchFinished(int token, bool ok, bool matched, const QString &id,
+                            const QString &bookmarkLabel);
+    void saveSearchFinished(bool ok, int status, bool conflict, const QString &id,
+                            const QString &bookmarkLabel);
+    void deleteSavedFinished(const QString &id, bool ok);
+
+private:
+    int begin();
+    bool finish(int token) { return m_active.remove(token); }
+    void sendSearch(int token, const QJsonObject &body, int attempt);
+    void applyStatus(bool limited, int retryAfterMs, int failures);
+
+    int m_nextToken = 0;
+    QSet<int> m_active;
+    int m_suggestToken = 0;
+    int m_matchToken = 0;
+    bool m_limited = false;
+    int m_retryAfterMs = 0;
+    int m_failures = 0;
+    bool m_statusInFlight = false;
+    QTimer m_statusTimer;
+};

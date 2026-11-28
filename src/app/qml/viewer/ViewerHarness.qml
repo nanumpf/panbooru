@@ -1,34 +1,28 @@
 import QtQuick
 import Panbooru
 
-// Dev harness (PANBOORU_VIEWER_TEST=<query>): signs in when needed, loads Gelbooru search results
-// through the server and shows the viewer over them.
+// Dev harness (PANBOORU_VIEWER_TEST=<query>): loads Gelbooru search results
+// through the backend and shows the viewer over them.
 Item {
     id: root
     property var posts: []
     property int idx: panbooruViewerTest.index
     property string status: qsTr("Loading…")
 
-    function search() {
-        Api.call("POST", "/api/source/gelbooru/search", { query: panbooruViewerTest.query, page: 0 }, function (r) {
-            if (r.ok) {
-                root.posts = r.data.posts;
+    Connections {
+        target: SourceController
+        function onSearchFinished(token, ok, posts, total, message) {
+            if (token !== root.token) return;
+            if (ok) {
+                root.posts = posts;
                 root.status = "";
             } else {
-                root.status = r.message || "search failed";
+                root.status = message || "search failed";
             }
-        });
+        }
     }
-    Component.onCompleted: {
-        Api.callQuiet("GET", "/api/auth/session", undefined, function (s) {
-            if (s.ok && s.data && s.data.authenticated)
-                root.search();
-            else
-                Api.callQuiet("POST", "/api/auth/login", { password: panbooruViewerTest.password }, function (l) {
-                    if (l.ok) root.search(); else root.status = l.message || "login failed";
-                });
-        });
-    }
+    property int token: -1
+    Component.onCompleted: token = SourceController.search(panbooruViewerTest.query, 0)
 
     Rectangle { anchors.fill: parent; color: Theme.background; visible: root.posts.length === 0 }
     Text { anchors.centerIn: parent; text: root.status; color: Theme.text; visible: root.posts.length === 0 }
