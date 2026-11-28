@@ -1,0 +1,184 @@
+#include "search.h"
+
+#include "core/collectionsort.h"
+#include "query.h"
+#include "sqlutil.h"
+
+#include <QCollator>
+#include <QHash>
+#include <QLocale>
+#include <QSet>
+#include <algorithm>
+
+namespace panbooru::backend::library
+{
+namespace
+{
+using Scope = SearchSpec::Scope;
+
+QString fromClause(Scope scope)
+{
+    const QString members = scope == Scope::Favorites ? QStringLiteral("favorites") : QStringLiteral("album_items");
+    const QString key = scope == Scope::Favorites ? QStringLiteral("favorites.item_id")
+                                                  : QStringLiteral("album_items.item_id");
+    return QStringLiteral("%1 join saved_items on saved_items.id = %2 "
+                          "join post_snapshots on post_snapshots.id = saved_items.snapshot_id %3")
+        .arg(members, key, savedItemJoins()) +
+           (scope == Scope::Album ? QStringLiteral(" where album_items.album_id = ?") : QString());
+}
+
+QString timeColumn(Scope scope)
+{
+    return scope == Scope::Favorites ? QStringLiteral("favorites.favorited_at")
+                                     : QStringLiteral("album_items.added_at");
+}
+
+bool allowsMedia(const QStringList &selected, const QString &fileUrl)
+{
+    static const QStringList all = {QStringLiteral("Images"), QStringLiteral("Animated images"),
+                                    QStringLiteral("Videos")};
+    int chosen = 0;
+    for (const QString &m : all)
+        chosen += selected.contains(m) ? 1 : 0;
+    if (selected.isEmpty() || chosen == all.size())
+        return true;
+    if (isVideoFile(fileUrl))
+        return selected.contains(QStringLiteral("Videos"));
+    if (isAnimatedFile(fileUrl))
+        return selected.contains(QStringLiteral("Animated images"));
+    return selected.contains(QStringLiteral("Images"));
+}
+
+QList<SavedRow> loadRows(QSqlDatabase &db, Scope scope, const QString &albumId, const QString &sort,
+                         qint64 seed)
+{
+    const QString order = core::collectionOrder(core::collectionSort(sort), timeColumn(scope), double(seed));
+    QSqlQuery q(db);
+    q.setForwardOnly(true);
+    q.prepare(QStringLiteral("select %1 from %2 order by %3")
+                  .arg(savedItemSelect(timeColumn(scope)), fromClause(scope), order));
+    if (scope == Scope::Album)
+        q.addBindValue(albumId);
+    QList<SavedRow> rows;
+    if (!q.exec())
+        return rows;
+    while (q.next())
+        rows.append(savedRowFromQuery(q));
+    return rows;
+}
+
+QStringList tagsOf(const SavedRow &row)
+{
+    QStringList names;
+    for (const QJsonValue &tag : row.snapshot.value(QLatin1String("tags")).toArray())
+        if (tag.isString())
+            names.append(tag.toString());
+    return names;
+}
+
+QString ratingOf(const SavedRow &row)
+{
+    const QJsonValue v = row.snapshot.value(QLatin1String("rating"));
+    return v.isString() ? v.toString() : QString();
+}
+} // namespace
+
+SearchResult searchItems(QSqlDatabase &db, const SearchSpec &spec)
+{
+    SearchResult result;
+    const QList<SavedRow> rows = loadRows(db, spec.scope, spec.albumId, spec.sort, spec.seed);
+    QList<MatchCandidate> candidates;
+    candidates.reserve(rows.size());
+    for (const SavedRow &row : rows)
+        candidates.append({tagsOf(row), ratingOf(row)});
+    const MatchOutcome matched = matchSavedPosts(candidates, spec.query, spec.ratings);
+    result.explanation = matched.explanation;
+
+    const QSet<QString> excluded(spec.excludeIds.cbegin(), spec.excludeIds.cend());
+    QList<SavedRow> kept;
+    for (int index : matched.indexes) {
+        const SavedRow &row = rows.at(index);
+        if (excluded.contains(row.id))
+            continue;
+        if (!allowsMedia(spec.media, row.snapshot.value(QLatin1String("fileUrl")).toString()))
+            continue;
+        if (spec.postedFromMs || spec.postedToMs) {
+            const QJsonValue posted = row.snapshot.value(QLatin1String("postedAt"));
+            if (!posted.isDouble())
+                continue;
+            const double at = posted.toDouble();
+            if (spec.postedFromMs && at < double(*spec.postedFromMs))
+                continue;
+            if (spec.postedToMs && at >= double(*spec.postedToMs))
+                continue;
+        }
+        kept.append(row);
+    }
+    result.total = int(kept.size());
+    const int from = std::clamp(spec.offset, 0, result.total);
+    const int count = spec.limit < 0 ? result.total - from : std::min(spec.limit, result.total - from);
+    result.rows = kept.mid(from, count);
+    return result;
+}
+
+QJsonArray presentItems(QSqlDatabase &db, const QList<SavedRow> &rows)
+{
+    ItemJsonContext context(db);
+    QJsonArray out;
+    for (const SavedRow &row : rows)
+        out.append(itemToJson(row, context));
+    return out;
+}
+
+int countItems(QSqlDatabase &db, SearchSpec::Scope scope, const QString &albumId)
+{
+    if (scope == Scope::Favorites)
+        return scalar(db, QStringLiteral("select count(*) from favorites")).toInt();
+    return scalar(db, QStringLiteral("select count(*) from album_items where album_id = ?"), {albumId})
+        .toInt();
+}
+
+QList<TagSuggestion> suggestTags(QSqlDatabase &db, SearchSpec::Scope scope, const QString &albumId,
+                                 const QString &pattern)
+{
+    QString prefix = pattern.trimmed().toLower();
+    if (prefix.isEmpty())
+        return {};
+    QSqlQuery q(db);
+    q.setForwardOnly(true);
+    q.prepare(QStringLiteral("select post_snapshots.snapshot from %1")
+                  .arg(scope == Scope::Favorites
+                           ? QStringLiteral("favorites join saved_items on saved_items.id = favorites.item_id "
+                                            "join post_snapshots on post_snapshots.id = saved_items.snapshot_id")
+                           : QStringLiteral("album_items join saved_items on saved_items.id = album_items.item_id "
+                                            "join post_snapshots on post_snapshots.id = saved_items.snapshot_id "
+                                            "where album_items.album_id = ?")));
+    if (scope == Scope::Album)
+        q.addBindValue(albumId);
+    QHash<QString, int> counts;
+    if (q.exec()) {
+        while (q.next()) {
+            const QJsonObject snap = QJsonDocument::fromJson(q.value(0).toString().toUtf8()).object();
+            QSet<QString> unique;
+            for (const QJsonValue &tag : snap.value(QLatin1String("tags")).toArray())
+                if (tag.isString())
+                    unique.insert(tag.toString());
+            for (const QString &name : unique)
+                if (name.toLower().startsWith(prefix))
+                    counts[name] += 1;
+        }
+    }
+    QList<TagSuggestion> out;
+    for (auto it = counts.cbegin(); it != counts.cend(); ++it)
+        out.append({it.key(), it.value()});
+    QCollator collator(QLocale(QStringLiteral("en_US")));
+    std::sort(out.begin(), out.end(), [&](const TagSuggestion &a, const TagSuggestion &b) {
+        if (a.count != b.count)
+            return a.count > b.count;
+        const int c = collator.compare(a.name, b.name);
+        return c != 0 ? c < 0 : a.name < b.name;
+    });
+    return out;
+}
+
+} // namespace panbooru::backend::library

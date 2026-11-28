@@ -1,0 +1,88 @@
+#pragma once
+
+#include <QList>
+#include <QSqlDatabase>
+#include <QString>
+#include <QStringList>
+#include <optional>
+
+namespace panbooru::backend::library
+{
+
+/// A post as it is saved: the normalized post plus the file URL the original is fetched from.
+/// `fileUrl`/`previewUrl` are upstream URLs: they are stored in the snapshot and read only by the
+/// backend (original downloads); they never reach QML.
+struct PostMetadata {
+    QString source = QStringLiteral("gelbooru");
+    QString remoteId;
+    QStringList tags;
+    double width = 0;
+    double height = 0;
+    QString fileUrl;
+    QString previewUrl;
+    QString rating;
+    std::optional<double> score;
+    std::optional<double> fileSize; ///< Original size in bytes.
+    std::optional<double> postedAt; ///< Unix milliseconds.
+};
+
+/// Result of a save. Same wire shape as the legacy `{itemId, membership, original}`.
+struct SaveResult {
+    QString itemId;
+    QString membership; ///< "favorite" | "album"
+    QString original;   ///< "queued" | "ready"
+    bool added = false; ///< Album saves: the membership row was new (cover refresh trigger).
+    bool ok = true;
+    QString error;
+};
+
+/// Hash version stored in `saved_items.hash_version`.
+constexpr int kHashVersion = 1;
+
+/// WHATWG-serialized URL without query, fragment and userinfo, or an empty string when
+/// `fileUrl` is not an absolute http(s) URL. Matches `new URL(x)` + clearing those parts.
+QString canonicalFileUrl(const QString &fileUrl);
+
+/// sha256 hex over JSON.stringify([source, remoteId, sortedTags, width, height, canonicalUrl]),
+/// byte-identical with the legacy server so imported libraries dedupe against new saves.
+QString metadataHash(const PostMetadata &metadata);
+
+/// The snapshot JSON text stored in `post_snapshots.snapshot` (key order and number formatting as
+/// the legacy `JSON.stringify` wrote it).
+QString snapshotJson(const PostMetadata &metadata);
+
+/// Whether a post carries enough to be saved (non-empty id, parseable http(s) file URL, finite size).
+bool validMetadata(const PostMetadata &metadata);
+
+/// Reads the metadata back out of a stored snapshot of item `itemId`; false when the item or its
+/// snapshot is unusable. Used to re-save a library item into another collection by id.
+bool metadataFromItem(QSqlDatabase &db, const QString &itemId, PostMetadata *out);
+
+/// Save as favorite: ensures the item (dedupe by metadata hash, enriching an older snapshot),
+/// inserts the favorite (ignored when present) and queues the original download job. Runs in its
+/// own transaction. Call on the DB thread.
+SaveResult saveFavorite(QSqlDatabase &db, const PostMetadata &metadata, qint64 now,
+                        std::optional<qint64> favoritedAt = std::nullopt, bool imported = false);
+
+/// Save into an album (membership + `albums.updated_at` when new). The album must exist.
+/// Collections owns the cover refresh: when `added`, call its automatic cover update.
+SaveResult saveAlbumMembership(QSqlDatabase &db, const PostMetadata &metadata, const QString &albumId,
+                               qint64 now);
+
+/// Ensures the item row and the original job without adding any membership (importers).
+SaveResult ensureSavedItem(QSqlDatabase &db, const PostMetadata &metadata, qint64 now);
+
+struct MembershipRemoval {
+    QString itemId;
+    QString kind; ///< "favorite" | "album"
+    QString albumId;
+};
+
+/// Removes memberships and records them as the single undoable removal (replacing the previous
+/// one). Items left in no favorite/album are purged and their now-unreferenced media rows deleted;
+/// the relative paths of the files to delete are returned in `releasedPaths` (relative to
+/// DataPaths::root; pass them to `releaseFiles`). Returns false when nothing matched.
+bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removals, qint64 now,
+                       QStringList *releasedPaths);
+
+} // namespace panbooru::backend::library

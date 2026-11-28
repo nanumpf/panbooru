@@ -1,0 +1,57 @@
+#pragma once
+
+#include <QList>
+#include <QSqlDatabase>
+#include <QString>
+#include <QStringList>
+
+namespace panbooru::backend::library
+{
+
+/// Undoable removals (favorite or album membership). At most one removal is open at a time: a new
+/// one replaces the previous, and its items that no longer belong anywhere are purged then.
+/// `removal_memberships` rows (kind "favorite" | "album", album_id) are the shared record: the
+/// collections service writes the same rows when it deletes an album or removes an album item
+/// (via `recordHold`), and `undoRemoval` restores both kinds directly in SQL.
+///
+/// None of these open a transaction: wrap the calls in one (`Transaction`) where atomicity matters.
+/// Paths returned are `media_objects.relative_path` values (relative to DataPaths::root); hand them
+/// to `releaseFiles` after the transaction committed.
+
+constexpr qint64 kRemovalHoldMs = 60'000;
+
+struct HeldMembership {
+    QString itemId;
+    QString kind;    ///< "favorite" | "album"
+    QString albumId; ///< empty for favorites
+    qint64 addedAt = 0;
+    int imported = 0;
+};
+
+/// The open removal's id, or an empty string.
+QString openRemoval(QSqlDatabase &db);
+
+/// Drops removals whose hold ended and purges items nothing references any more.
+QStringList expireRemovals(QSqlDatabase &db, qint64 now);
+
+/// Records `entries` as THE open removal (replacing the previous one). Returns files to release.
+QStringList recordHold(QSqlDatabase &db, const QList<HeldMembership> &entries, qint64 now);
+
+struct UndoResult {
+    bool restored = false;
+    QStringList itemIds;    ///< Items whose memberships were put back.
+    QStringList releasedPaths; ///< Files freed while expiring other removals.
+};
+
+/// Puts the memberships of removal `actionId` back. Fails (restored=false) when the removal is
+/// unknown or expired. Memberships whose item was purged or whose album is gone are skipped.
+UndoResult undoRemoval(QSqlDatabase &db, const QString &actionId, qint64 now);
+
+/// Purges items that are in no favorite and no album: jobs, snapshot and item rows, and the media
+/// row when nothing else uses it. Returns the media files to delete.
+QStringList unretainedPaths(QSqlDatabase &db, const QStringList &itemIds);
+
+/// Deletes the files (relative paths; absolute or `..` paths are ignored) under `root`.
+void releaseFiles(const QString &root, const QStringList &relativePaths);
+
+} // namespace panbooru::backend::library
