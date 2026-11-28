@@ -123,6 +123,7 @@ private:
     QHash<QString, Active *> m_active;
     bool m_paused = false;
     bool m_stopping = false;
+    bool m_pumpAgain = false;
     bool m_claiming = false;
     int m_graceMs = 3000;
     qint64 m_backoffMs = 1000;

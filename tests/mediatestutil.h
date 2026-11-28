@@ -34,6 +34,7 @@ class FakeFetcher : public SafeFetcher
 {
 public:
     QHash<QString, QByteArray> files;
+    bool stallAll = false;   ///< every download stalls (an "offline" backend)
     QSet<QString> stall;     ///< write half, then wait for cancellation
     QSet<QString> rejected;  ///< POLICY_REJECTED
     QHash<QString, int> status; ///< forced HTTP status
@@ -79,7 +80,7 @@ public:
             return;
         }
         const QByteArray bytes = files.value(key);
-        if (stall.contains(key)) {
+        if (stallAll || stall.contains(key)) {
             QFile f(destFile);
             f.open(QIODevice::WriteOnly);
             f.write(bytes.left(bytes.size() / 2));
@@ -146,14 +147,16 @@ struct Env {
     {
         DataPaths p{dir + "/data", dir + "/cache"};
         backend = std::make_unique<Backend>(p);
+        { // before open(): the source service only installs one if none is set
+            auto f = std::make_unique<FakeFetcher>();
+            f->stallAll = !serveFetcher; // stays idle and never touches the network
+            if (serveFetcher)
+                fetcher = f.get();
+            backend->setFetcher(std::move(f));
+        }
         QString err;
         if (!backend->open(&err))
             qFatal("open failed: %s", qPrintable(err));
-        if (serveFetcher) {
-            auto f = std::make_unique<FakeFetcher>();
-            fetcher = f.get();
-            backend->setFetcher(std::move(f));
-        }
     }
     template <class T> T *svc() { return backend->service<T>(); }
 

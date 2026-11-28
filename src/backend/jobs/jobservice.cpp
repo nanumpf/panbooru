@@ -1,5 +1,7 @@
 #include "jobservice.h"
 
+#include <utility>
+
 #include "backend/jobs/originalstore.h"
 #include "backend/net/safefetcher.h"
 
@@ -173,7 +175,11 @@ void JobService::emitChanged(bool throttled)
 
 void JobService::pump()
 {
-    if (m_stopping || m_paused || m_claiming || m_active.size() >= kConcurrency)
+    if (m_claiming) {
+        m_pumpAgain = true; // a claim is in flight; it may have missed a job enqueued meanwhile
+        return;
+    }
+    if (m_stopping || m_paused || m_active.size() >= kConcurrency)
         return;
     if (!backend().fetcher()) {
         m_wake.start(500); // the source service installs the fetcher; look again shortly
@@ -214,6 +220,7 @@ void JobService::pump()
         },
         this, [this, claim] {
             m_claiming = false;
+            const bool again = std::exchange(m_pumpAgain, false);
             if (m_stopping) {
                 if (claim->found)
                     settle(claim->id, QStringLiteral("queued"), {}, 0, true);
@@ -221,6 +228,10 @@ void JobService::pump()
             }
             if (claim->found) {
                 startJob(*claim);
+                pump();
+                return;
+            }
+            if (again) {
                 pump();
                 return;
             }
