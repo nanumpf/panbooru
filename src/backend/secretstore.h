@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <memory>
 
 namespace panbooru::backend
 {
@@ -29,5 +30,14 @@ public:
 private:
     QString m_path;
 };
+
+/// The platform store with automatic fallback: macOS Keychain (Security.framework), Linux
+/// `secret-tool` when installed and working, otherwise the 0600 file `<dataRoot>/secrets.json`.
+/// `PANBOORU_SECRET_BACKEND=file` forces the file; data roots under the system temp dir (tests)
+/// always use the file so tests never touch the user's keychain.
+std::unique_ptr<SecretStore> makeDefaultSecretStore(const QString &dataRoot);
+
+/// The OS keychain store alone, or null when unavailable (probed with a write/read/delete).
+std::unique_ptr<SecretStore> makePlatformSecretStore();
 
 } // namespace panbooru::backend

@@ -1,0 +1,357 @@
+#include "gelboorufetcher.h"
+
+#include "backend/log.h"
+
+#include <QDateTime>
+#include <QFile>
+#include <QHostInfo>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QThread>
+#include <memory>
+
+namespace panbooru::backend
+{
+
+namespace
+{
+
+qint64 nowMs()
+{
+    return QDateTime::currentMSecsSinceEpoch();
+}
+
+/// Retry-After as delay seconds or an HTTP date. 0 when absent or unreadable; capped at 1 hour.
+qint64 parseRetryAfter(const QByteArray &value)
+{
+    if (value.isEmpty())
+        return 0;
+    bool ok = false;
+    const qint64 seconds = value.trimmed().toLongLong(&ok);
+    qint64 ms = 0;
+    if (ok) {
+        ms = seconds * 1000;
+    } else {
+        const QDateTime when = QDateTime::fromString(QString::fromLatin1(value.trimmed()),
+                                                     Qt::RFC2822Date);
+        if (when.isValid())
+            ms = when.toMSecsSinceEpoch() - nowMs();
+    }
+    return qBound<qint64>(0, ms, qint64(3600) * 1000);
+}
+
+void deliver(const QPointer<QObject> &context, bool hasContext, std::function<void()> fn)
+{
+    if (!hasContext) {
+        fn();
+        return;
+    }
+    if (!context)
+        return; // the requester is gone
+    if (context->thread() == QThread::currentThread()) {
+        fn();
+        return;
+    }
+    QMetaObject::invokeMethod(context.data(), std::move(fn), Qt::QueuedConnection);
+}
+
+} // namespace
+
+GelbooruFetcher::GelbooruFetcher(QObject *parent) : SafeFetcher(), m_nam(this)
+{
+    setParent(parent);
+    m_nam.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy);
+    // No cookies, ever (docs/NATIVE-PLAN.md N3).
+    m_nam.setCookieJar(nullptr);
+}
+
+void GelbooruFetcher::setBackoff(qint64 baseMs, qint64 capMs)
+{
+    m_backoffBaseMs = baseMs;
+    m_backoffCapMs = capMs;
+}
+
+void GelbooruFetcher::setTestHostOverride(const QString &host, const QUrl &target)
+{
+    m_overrideHost = host.toLower();
+    m_overrideTarget = target;
+    qWarning() << "GelbooruFetcher: test host override active for" << host;
+}
+
+void GelbooruFetcher::setTestResolver(std::function<QList<QHostAddress>(const QString &)> resolver)
+{
+    m_resolver = std::move(resolver);
+}
+
+GelbooruFetcher::RateLimit GelbooruFetcher::rateLimit(FetchKind kind) const
+{
+    const State &s = state(kind);
+    RateLimit r;
+    r.consecutiveFailures = s.failures;
+    const qint64 remaining = s.nextAllowedMs - nowMs();
+    r.limited = remaining > 0;
+    r.retryAfterMs = qMax<qint64>(0, remaining);
+    return r;
+}
+
+void GelbooruFetcher::recordFailure(FetchKind kind, qint64 retryAfterMs)
+{
+    State &s = state(kind);
+    s.failures = qMin(s.failures + 1, 30);
+    qint64 backoff = m_backoffBaseMs;
+    for (int i = 1; i < s.failures && backoff < m_backoffCapMs; ++i)
+        backoff *= 2;
+    backoff = qMin(backoff, m_backoffCapMs);
+    s.nextAllowedMs = nowMs() + qMax(backoff, retryAfterMs);
+    Q_EMIT rateLimitChanged(kind);
+}
+
+void GelbooruFetcher::recordSuccess(FetchKind kind)
+{
+    State &s = state(kind);
+    if (s.failures == 0 && s.nextAllowedMs == 0)
+        return;
+    s.failures = 0;
+    s.nextAllowedMs = 0;
+    Q_EMIT rateLimitChanged(kind);
+}
+
+void GelbooruFetcher::fetch(const QUrl &url, FetchKind kind, QObject *context, Done done,
+                            qint64 maxBytes)
+{
+    auto job = std::make_shared<Job>();
+    job->url = url;
+    job->kind = kind;
+    job->context = context;
+    job->hasContext = context != nullptr;
+    job->done = std::move(done);
+    job->maxBytes = maxBytes;
+    QMetaObject::invokeMethod(this, [this, job] { begin(job); }, Qt::QueuedConnection);
+}
+
+void GelbooruFetcher::download(const QUrl &url, FetchKind kind, const QString &destFile,
+                               QObject *context, Progress progress, Done done,
+                               std::function<bool()> shouldCancel)
+{
+    auto job = std::make_shared<Job>();
+    job->url = url;
+    job->kind = kind;
+    job->context = context;
+    job->hasContext = context != nullptr;
+    job->done = std::move(done);
+    job->progress = std::move(progress);
+    job->destFile = destFile;
+    job->maxBytes = kMaxDownloadBytes;
+    job->shouldCancel = std::move(shouldCancel);
+    QMetaObject::invokeMethod(this, [this, job] { begin(job); }, Qt::QueuedConnection);
+}
+
+void GelbooruFetcher::finish(const std::shared_ptr<Job> &job, FetchResult result)
+{
+    if (!job->done)
+        return;
+    Done done = std::move(job->done);
+    job->done = nullptr;
+    deliver(job->context, job->hasContext, [done = std::move(done), result = std::move(result)] {
+        done(result);
+    });
+}
+
+void GelbooruFetcher::fail(const std::shared_ptr<Job> &job, const QString &code,
+                           const QString &message)
+{
+    FetchResult r;
+    r.errorCode = code;
+    r.error = message; // never contains the URL: it may carry credentials
+    finish(job, r);
+}
+
+void GelbooruFetcher::begin(std::shared_ptr<Job> job)
+{
+    if (job->shouldCancel && job->shouldCancel()) {
+        fail(job, QStringLiteral("ABORTED"), QStringLiteral("Cancelled"));
+        return;
+    }
+    const Verdict verdict = checkUrl(job->url, job->kind, m_options);
+    if (!verdict.ok) {
+        qCDebug(lcApi) << "fetch rejected by policy:" << verdict.reason;
+        fail(job, QStringLiteral("POLICY_REJECTED"),
+             QStringLiteral("Destination rejected (%1)").arg(verdict.reason));
+        return;
+    }
+    const RateLimit limit = rateLimit(job->kind);
+    if (limit.limited) {
+        FetchResult r;
+        r.errorCode = QStringLiteral("RATE_LIMITED");
+        r.error = QStringLiteral("Rate limited, retry later");
+        r.status = 429;
+        r.retryAfterMs = limit.retryAfterMs;
+        finish(job, r);
+        return;
+    }
+    const QString host = job->url.host();
+    if (!m_overrideHost.isEmpty() && host == m_overrideHost) {
+        QUrl target = job->url;
+        target.setScheme(m_overrideTarget.scheme());
+        target.setHost(m_overrideTarget.host());
+        target.setPort(m_overrideTarget.port());
+        send(job, target);
+        return;
+    }
+    auto resolved = [this, job](const QList<QHostAddress> &answers) {
+        const Verdict dns = checkAddresses(answers);
+        if (!dns.ok) {
+            qCDebug(lcApi) << "fetch rejected by DNS check:" << dns.reason;
+            fail(job, QStringLiteral("POLICY_REJECTED"),
+                 QStringLiteral("Destination rejected (%1)").arg(dns.reason));
+            return;
+        }
+        send(job, job->url);
+    };
+    if (m_resolver) {
+        resolved(m_resolver(host));
+        return;
+    }
+    QHostInfo::lookupHost(host, this, [resolved](const QHostInfo &info) {
+        resolved(info.error() == QHostInfo::NoError ? info.addresses() : QList<QHostAddress>{});
+    });
+}
+
+void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target)
+{
+    auto file = std::make_shared<QFile>();
+    if (!job->destFile.isEmpty()) {
+        file->setFileName(job->destFile);
+        if (!file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            fail(job, QStringLiteral("IO"), QStringLiteral("Cannot write the destination file"));
+            return;
+        }
+    }
+    QNetworkRequest request(target);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::ManualRedirectPolicy);
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute,
+                         QNetworkRequest::AlwaysNetwork);
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    request.setTransferTimeout(m_timeoutMs);
+    request.setRawHeader("User-Agent", "Panbooru/0.1");
+    request.setRawHeader("Accept", job->kind == FetchKind::Api ? "application/json, */*;q=0.1"
+                                                                : "*/*");
+    // Deliberately no Origin, Cookie or Authorization header.
+
+    QNetworkReply *reply = m_nam.get(request);
+    auto body = std::make_shared<QByteArray>();
+    auto received = std::make_shared<qint64>(0);
+    auto aborted = std::make_shared<QString>(); // error code when we aborted on purpose
+
+    auto drain = [=] {
+        if (!reply->isOpen())
+            return;
+        const QByteArray chunk = reply->readAll();
+        if (chunk.isEmpty())
+            return;
+        *received += chunk.size();
+        if (*received > job->maxBytes) {
+            if (aborted->isEmpty()) {
+                *aborted = QStringLiteral("TOO_LARGE");
+                reply->abort();
+            }
+            return;
+        }
+        if (file->isOpen()) {
+            if (file->write(chunk) != chunk.size() && aborted->isEmpty()) {
+                *aborted = QStringLiteral("IO");
+                reply->abort();
+            }
+        } else {
+            body->append(chunk);
+        }
+    };
+    connect(reply, &QNetworkReply::readyRead, this, drain);
+    connect(reply, &QNetworkReply::downloadProgress, this, [=](qint64 got, qint64 total) {
+        if (total > job->maxBytes && aborted->isEmpty()) {
+            *aborted = QStringLiteral("TOO_LARGE");
+            reply->abort();
+            return;
+        }
+        if (job->shouldCancel && job->shouldCancel() && aborted->isEmpty()) {
+            *aborted = QStringLiteral("ABORTED");
+            reply->abort();
+            return;
+        }
+        if (job->progress)
+            deliver(job->context, job->hasContext, [job, got, total] { job->progress(got, total); });
+    });
+    connect(reply, &QNetworkReply::finished, this, [=] {
+        drain();
+        reply->deleteLater();
+        if (file->isOpen())
+            file->close();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        auto discardPartial = [&] {
+            if (!job->destFile.isEmpty())
+                QFile::remove(job->destFile);
+        };
+        FetchResult r;
+        r.status = status;
+        if (!aborted->isEmpty()) {
+            discardPartial();
+            r.status = 0;
+            r.errorCode = *aborted;
+            r.error = *aborted == QLatin1String("TOO_LARGE") ? QStringLiteral("Response too large")
+                                                             : QStringLiteral("Aborted");
+            finish(job, r);
+            return;
+        }
+        if (!checkRedirect(status).ok) {
+            discardPartial();
+            r.errorCode = QStringLiteral("POLICY_REJECTED");
+            r.error = QStringLiteral("Destination rejected (redirect)");
+            finish(job, r);
+            return;
+        }
+        if (status == 429 || (status >= 500 && status < 600)) {
+            discardPartial();
+            const qint64 retryAfter =
+                parseRetryAfter(reply->rawHeader("Retry-After"));
+            recordFailure(job->kind, retryAfter);
+            r.retryAfterMs = rateLimit(job->kind).retryAfterMs;
+            r.errorCode = QStringLiteral("RATE_LIMITED");
+            r.error = QStringLiteral("Upstream busy (HTTP %1)").arg(status);
+            finish(job, r);
+            return;
+        }
+        if (status == 0) {
+            discardPartial();
+            const bool timeout = reply->error() == QNetworkReply::OperationCanceledError ||
+                                 reply->error() == QNetworkReply::TimeoutError;
+            r.errorCode = timeout ? QStringLiteral("TIMEOUT") : QStringLiteral("NETWORK");
+            r.error = timeout ? QStringLiteral("Request timed out")
+                              : QStringLiteral("Network error");
+            finish(job, r);
+            return;
+        }
+        if (status < 200 || status >= 300) {
+            discardPartial();
+            r.body = *body;
+            r.errorCode = QStringLiteral("HTTP_%1").arg(status);
+            r.error = QStringLiteral("HTTP %1").arg(status);
+            finish(job, r);
+            return;
+        }
+        if (reply->error() != QNetworkReply::NoError) { // truncated body etc.
+            discardPartial();
+            r.errorCode = QStringLiteral("NETWORK");
+            r.error = QStringLiteral("Network error");
+            finish(job, r);
+            return;
+        }
+        recordSuccess(job->kind);
+        if (job->destFile.isEmpty())
+            r.body = *body;
+        finish(job, r);
+    });
+}
+
+} // namespace panbooru::backend

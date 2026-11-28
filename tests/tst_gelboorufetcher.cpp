@@ -1,0 +1,332 @@
+#include "backend/net/gelboorufetcher.h"
+#include "fakehttpserver.h"
+
+#include <QEventLoop>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QtTest>
+
+using namespace panbooru::backend;
+
+namespace
+{
+const QUrl kApi(QStringLiteral("https://gelbooru.com/index.php?page=dapi&json=1"));
+const QUrl kMedia(QStringLiteral("https://img3.gelbooru.com/images/0a/1b/x.jpg"));
+
+FetchResult run(GelbooruFetcher &f, const QUrl &url, FetchKind kind = FetchKind::Api,
+                qint64 max = 1 << 20)
+{
+    QEventLoop loop;
+    FetchResult out;
+    bool done = false;
+    f.fetch(url, kind, &loop, [&](const FetchResult &r) {
+        out = r;
+        done = true;
+        loop.quit();
+    }, max);
+    if (!done)
+        QTimer::singleShot(10000, &loop, &QEventLoop::quit), loop.exec();
+    return out;
+}
+} // namespace
+
+class TstGelbooruFetcher : public QObject
+{
+    Q_OBJECT
+private slots:
+    void policyRejectionsNeverTouchTheNetwork()
+    {
+        FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(200, "{}"); });
+        QVERIFY(server.ok());
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        f.setTestHostOverride("img3.gelbooru.com", QUrl(server.baseUrl()));
+        const QStringList bad{"http://gelbooru.com/index.php",
+                              "https://u:p@gelbooru.com/index.php",
+                              "https://gelbooru.com:8443/index.php",
+                              "https://127.0.0.1/index.php",
+                              "https://evil.test/index.php",
+                              "https://gelbooru.com/etc.php"};
+        for (const QString &u : bad) {
+            const FetchResult r = run(f, QUrl(u));
+            QCOMPARE(r.errorCode, QString("POLICY_REJECTED"));
+            QCOMPARE(r.status, 0);
+            QVERIFY(!r.ok());
+        }
+        QCOMPARE(run(f, QUrl("https://img3.gelbooru.com/images/0a/1b/x.jpg?x=1"), FetchKind::Media)
+                     .errorCode,
+                 QString("POLICY_REJECTED"));
+        QCOMPARE(server.requests().size(), 0);
+    }
+
+    void dnsAnswersAreChecked()
+    {
+        GelbooruFetcher f;
+        QStringList asked;
+        f.setTestResolver([&](const QString &host) {
+            asked << host;
+            return QList<QHostAddress>{QHostAddress("93.184.216.34"), QHostAddress("10.0.0.7")};
+        });
+        const FetchResult r = run(f, kApi);
+        QCOMPARE(r.errorCode, QString("POLICY_REJECTED"));
+        QVERIFY(r.error.contains("address"));
+        QCOMPARE(asked, QStringList{"gelbooru.com"});
+
+        f.setTestResolver([](const QString &) { return QList<QHostAddress>{QHostAddress("::1")}; });
+        QCOMPARE(run(f, kApi).errorCode, QString("POLICY_REJECTED"));
+        f.setTestResolver([](const QString &) { return QList<QHostAddress>{}; });
+        QVERIFY(run(f, kApi).error.contains("dns"));
+    }
+
+    void okRequestHasNoOriginOrCookies()
+    {
+        FakeHttpServer server([](const FakeRequest &) {
+            return FakeResponse::json(200, R"({"post":[]})");
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        const FetchResult r = run(f, kApi);
+        QVERIFY2(r.ok(), qPrintable(r.error));
+        QCOMPARE(r.body, QByteArray(R"({"post":[]})"));
+        QCOMPARE(server.requests().size(), 1);
+        const FakeRequest &req = server.requests().first();
+        QCOMPARE(req.method, QByteArray("GET"));
+        QVERIFY(req.target.startsWith("/index.php?page=dapi&json=1"));
+        QVERIFY(!req.has("origin"));
+        QVERIFY(!req.has("cookie"));
+        QVERIFY(!req.has("authorization"));
+        QVERIFY(!req.has("referer"));
+        QCOMPARE(req.header("host"), QByteArray("127.0.0.1:%1").replace("%1", QByteArray::number(server.port())));
+    }
+
+    void redirectsAreRefused()
+    {
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse r;
+            r.status = 302;
+            r.add("Location", "http://127.0.0.1:1/secret");
+            return r;
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        const FetchResult r = run(f, kApi);
+        QCOMPARE(r.errorCode, QString("POLICY_REJECTED"));
+        QVERIFY(r.error.contains("redirect"));
+        QCOMPARE(server.requests().size(), 1); // never followed
+    }
+
+    void sizeCap()
+    {
+        FakeHttpServer server([](const FakeRequest &) {
+            return FakeResponse::json(200, QByteArray(5000, 'a'));
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        const FetchResult r = run(f, kApi, FetchKind::Api, 1000);
+        QCOMPARE(r.errorCode, QString("TOO_LARGE"));
+        QVERIFY(r.body.isEmpty());
+        QVERIFY(run(f, kApi, FetchKind::Api, 10000).ok());
+    }
+
+    void timeout()
+    {
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse r;
+            r.hang = true;
+            return r;
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        f.setTransferTimeoutMs(300);
+        const FetchResult r = run(f, kApi);
+        QCOMPARE(r.errorCode, QString("TIMEOUT"));
+        // A timeout is not a rate limit.
+        QVERIFY(!f.rateLimit(FetchKind::Api).limited);
+    }
+
+    void networkError()
+    {
+        quint16 port;
+        {
+            FakeHttpServer gone([](const FakeRequest &) { return FakeResponse(); });
+            port = gone.port();
+        }
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(QString("http://127.0.0.1:%1").arg(port)));
+        QCOMPARE(run(f, kApi).errorCode, QString("NETWORK"));
+    }
+
+    void httpErrorKeepsStatus()
+    {
+        FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(404, "{}"); });
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        const FetchResult r = run(f, kApi);
+        QCOMPARE(r.status, 404);
+        QCOMPARE(r.errorCode, QString("HTTP_404"));
+        QVERIFY(!f.rateLimit(FetchKind::Api).limited);
+    }
+
+    void rateLimitBacksOffAndRecovers()
+    {
+        int mode = 429;
+        FakeHttpServer server([&](const FakeRequest &) {
+            if (mode == 200)
+                return FakeResponse::json(200, "{}");
+            FakeResponse r;
+            r.status = mode;
+            if (mode == 429)
+                r.add("Retry-After", "30");
+            return r;
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        f.setBackoff(50, 400);
+
+        FetchResult r = run(f, kApi);
+        QCOMPARE(r.errorCode, QString("RATE_LIMITED"));
+        QVERIFY(r.retryAfterMs > 25000 && r.retryAfterMs <= 30000);
+        QCOMPARE(server.requests().size(), 1);
+        QVERIFY(f.rateLimit(FetchKind::Api).limited);
+        QVERIFY(!f.rateLimit(FetchKind::Media).limited); // independent per kind
+
+        // While limited the fetcher answers locally; nothing reaches the server (no loop).
+        for (int i = 0; i < 3; ++i) {
+            r = run(f, kApi);
+            QCOMPARE(r.errorCode, QString("RATE_LIMITED"));
+            QCOMPARE(r.status, 429);
+            QVERIFY(r.retryAfterMs > 0);
+        }
+        QCOMPARE(server.requests().size(), 1);
+    }
+
+    void fiveHundredBacksOffExponentially()
+    {
+        FakeHttpServer server([&](const FakeRequest &) {
+            FakeResponse r;
+            r.status = 503;
+            return r;
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        f.setBackoff(40, 160);
+        QCOMPARE(run(f, kApi).errorCode, QString("RATE_LIMITED"));
+        QCOMPARE(f.rateLimit(FetchKind::Api).consecutiveFailures, 1);
+        QTest::qWait(60);
+        QVERIFY(!f.rateLimit(FetchKind::Api).limited);
+        QCOMPARE(run(f, kApi).errorCode, QString("RATE_LIMITED"));
+        QCOMPARE(f.rateLimit(FetchKind::Api).consecutiveFailures, 2);
+        const qint64 second = f.rateLimit(FetchKind::Api).retryAfterMs;
+        QVERIFY2(second > 40 && second <= 80, qPrintable(QString::number(second)));
+        QTest::qWait(100);
+        run(f, kApi);
+        run(f, kApi); // limited locally or failing again: never above the cap
+        QVERIFY(f.rateLimit(FetchKind::Api).retryAfterMs <= 160);
+    }
+
+    void successClearsState()
+    {
+        int mode = 503;
+        FakeHttpServer server([&](const FakeRequest &) {
+            if (mode == 200)
+                return FakeResponse::json(200, "{}");
+            FakeResponse r;
+            r.status = mode;
+            return r;
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        f.setBackoff(30, 30);
+        QSignalSpy spy(&f, &GelbooruFetcher::rateLimitChanged);
+        QCOMPARE(run(f, kApi).errorCode, QString("RATE_LIMITED"));
+        QTest::qWait(50);
+        mode = 200;
+        QVERIFY(run(f, kApi).ok());
+        QCOMPARE(f.rateLimit(FetchKind::Api).consecutiveFailures, 0);
+        QVERIFY(!f.rateLimit(FetchKind::Api).limited);
+        QCOMPARE(spy.size(), 2); // limited, then cleared
+    }
+
+    void downloadWritesFileAndReportsProgress()
+    {
+        const QByteArray payload(70000, 'x');
+        FakeHttpServer server([&](const FakeRequest &) {
+            FakeResponse r;
+            r.add("Content-Type", "image/jpeg");
+            r.body = payload;
+            return r;
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("img3.gelbooru.com", QUrl(server.baseUrl()));
+        QTemporaryDir dir;
+        const QString dest = dir.filePath("out.bin");
+        QEventLoop loop;
+        FetchResult res;
+        qint64 lastReceived = 0;
+        f.download(kMedia, FetchKind::Media, dest, &loop,
+                   [&](qint64 got, qint64) { lastReceived = got; },
+                   [&](const FetchResult &r) {
+                       res = r;
+                       loop.quit();
+                   });
+        QTimer::singleShot(10000, &loop, &QEventLoop::quit);
+        loop.exec();
+        QVERIFY2(res.ok(), qPrintable(res.error));
+        QVERIFY(res.body.isEmpty());
+        QFile file(dest);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), payload);
+        QCOMPARE(lastReceived, qint64(payload.size()));
+    }
+
+    void downloadCancelAndFailureLeaveNoFile()
+    {
+        FakeHttpServer server([&](const FakeRequest &) {
+            FakeResponse r;
+            r.status = 404;
+            return r;
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("img3.gelbooru.com", QUrl(server.baseUrl()));
+        QTemporaryDir dir;
+        const QString dest = dir.filePath("out.bin");
+        QEventLoop loop;
+        FetchResult res;
+        f.download(kMedia, FetchKind::Media, dest, &loop, {}, [&](const FetchResult &r) {
+            res = r;
+            loop.quit();
+        });
+        QTimer::singleShot(10000, &loop, &QEventLoop::quit);
+        loop.exec();
+        QCOMPARE(res.status, 404);
+        QVERIFY(!QFile::exists(dest));
+
+        // Cancelled before it starts: nothing hits the network.
+        const int before = server.requests().size();
+        QEventLoop loop2;
+        f.download(kMedia, FetchKind::Media, dest, &loop2, {}, [&](const FetchResult &r) {
+            res = r;
+            loop2.quit();
+        }, [] { return true; });
+        QTimer::singleShot(10000, &loop2, &QEventLoop::quit);
+        loop2.exec();
+        QCOMPARE(res.errorCode, QString("ABORTED"));
+        QCOMPARE(server.requests().size(), before);
+    }
+
+    void callbackSkippedWhenContextDies()
+    {
+        FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(200, "{}"); });
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        bool called = false;
+        auto *ctx = new QObject;
+        f.fetch(kApi, FetchKind::Api, ctx, [&](const FetchResult &) { called = true; });
+        delete ctx;
+        QTest::qWait(300);
+        QVERIFY(!called);
+    }
+};
+
+QTEST_MAIN(TstGelbooruFetcher)
+#include "tst_gelboorufetcher.moc"

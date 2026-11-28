@@ -15,7 +15,7 @@ Backend::Backend(const DataPaths &paths, std::unique_ptr<SecretStore> secrets, Q
     : QObject(parent), m_paths(paths), m_db(this), m_secrets(std::move(secrets))
 {
     if (!m_secrets)
-        m_secrets = std::make_unique<FileSecretStore>(paths.root + "/secrets.json");
+        m_secrets = makeDefaultSecretStore(paths.root);
 }
 
 Backend::~Backend()

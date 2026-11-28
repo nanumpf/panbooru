@@ -1,0 +1,7 @@
+{
+	"@attributes": { "limit": 100, "offset": 0, "count": 2 },
+	"tag": [
+		{ "id": 152532, "name": "1girl", "count": 10036886, "type": 0, "ambiguous": 0 },
+		{ "id": 268, "name": "video", "count": 109172, "type": 5, "ambiguous": 0 }
+	]
+}

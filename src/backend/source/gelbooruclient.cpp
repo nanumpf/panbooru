@@ -1,0 +1,93 @@
+#include "gelbooruclient.h"
+
+#include "backend/backend.h"
+#include "backend/log.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRegularExpression>
+
+namespace panbooru::backend
+{
+
+GelbooruClient::GelbooruClient(Backend &backend, QObject *parent)
+    : QObject(parent), m_backend(backend)
+{
+}
+
+Credentials GelbooruClient::storedCredentials() const
+{
+    Credentials c;
+    c.userId = m_backend.secrets().get(gelbooru_keys::userId);
+    c.apiKey = m_backend.secrets().get(gelbooru_keys::apiKey);
+    return c;
+}
+
+void GelbooruClient::appendCredentials(Params &params, const Credentials &credentials)
+{
+    if (!credentials.isComplete())
+        return;
+    params.append({QStringLiteral("user_id"), credentials.userId});
+    params.append({QStringLiteral("api_key"), credentials.apiKey});
+}
+
+QUrl GelbooruClient::buildUrl(const Params &params)
+{
+    QUrl url(QStringLiteral("https://gelbooru.com/index.php"));
+    QStringList parts{QStringLiteral("page=dapi"), QStringLiteral("json=1")};
+    for (const auto &p : params)
+        parts << QString::fromLatin1(QUrl::toPercentEncoding(p.first)) + QLatin1Char('=') +
+                     QString::fromLatin1(QUrl::toPercentEncoding(p.second));
+    url.setQuery(parts.join(QLatin1Char('&')), QUrl::StrictMode);
+    return url;
+}
+
+QString GelbooruClient::redactedUrl(const QUrl &url)
+{
+    return redact(url.toString(QUrl::FullyEncoded));
+}
+
+void GelbooruClient::request(const Params &params, QObject *context,
+                             std::function<void(UpstreamResult)> done,
+                             const Credentials *override)
+{
+    SafeFetcher *fetcher = m_backend.fetcher();
+    if (!fetcher) {
+        UpstreamResult r;
+        r.reason = UpstreamResult::Reason::Unavailable;
+        done(r);
+        return;
+    }
+    Params all = params;
+    appendCredentials(all, override ? *override : storedCredentials());
+    const QUrl url = buildUrl(all);
+    qCDebug(lcApi) << "gelbooru request" << redactedUrl(url);
+
+    fetcher->fetch(url, FetchKind::Api, context, [done = std::move(done)](const FetchResult &fr) {
+        UpstreamResult r;
+        using Reason = UpstreamResult::Reason;
+        if (fr.errorCode == QLatin1String("RATE_LIMITED")) {
+            r.reason = Reason::RateLimited;
+            r.retryAfterMs = fr.retryAfterMs;
+        } else if (fr.status == 401 || fr.status == 403) {
+            r.reason = Reason::Auth;
+        } else if (!fr.errorCode.isEmpty() && fr.status == 0) {
+            r.reason = Reason::Unavailable;
+        } else if (!fr.ok()) {
+            r.reason = Reason::Invalid;
+        } else {
+            const QByteArray trimmed = fr.body.trimmed();
+            QJsonParseError err;
+            const QJsonDocument doc = QJsonDocument::fromJson(trimmed, &err);
+            if (trimmed.startsWith('<') || err.error != QJsonParseError::NoError) {
+                r.reason = Reason::Invalid;
+            } else {
+                r.ok = true;
+                r.json = doc.isObject() ? QJsonValue(doc.object()) : QJsonValue(doc.array());
+            }
+        }
+        done(r);
+    });
+}
+
+} // namespace panbooru::backend

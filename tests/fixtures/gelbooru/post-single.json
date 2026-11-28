@@ -1,0 +1,17 @@
+{
+	"@attributes": { "limit": 1, "offset": 0, "count": 1 },
+	"post": {
+		"id": 15358368,
+		"created_at": "Sat Nov 28 04:01:06 -0600 2026",
+		"score": 1,
+		"width": 854,
+		"height": 480,
+		"md5": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+		"rating": "general",
+		"tags": "animated video link",
+		"file_url": "https://img3.gelbooru.com/images/0a/1b/0a1b2c3d4e5f60718293a4b5c6d7e8f9.mp4",
+		"preview_url": "https://img3.gelbooru.com/thumbnails/0a/1b/thumbnail_0a1b2c3d4e5f60718293a4b5c6d7e8f9.jpg",
+		"sample_url": "https://img3.gelbooru.com/images/0a/1b/0a1b2c3d4e5f60718293a4b5c6d7e8f9.mp4",
+		"status": "active"
+	}
+}

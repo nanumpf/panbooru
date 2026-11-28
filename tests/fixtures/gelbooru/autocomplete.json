@@ -1,0 +1,8 @@
+{
+	"@attributes": { "limit": 10, "offset": 0, "count": 3 },
+	"tag": [
+		{ "id": 1, "name": "hat", "count": 1737201, "type": 0, "ambiguous": 0 },
+		{ "id": 2, "name": "hatsune_miku", "count": 156281, "type": 4, "ambiguous": 0 },
+		{ "id": 3, "name": "hat_only", "count": 942783, "type": 2, "ambiguous": 0 }
+	]
+}
