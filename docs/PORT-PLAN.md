@@ -1,5 +1,8 @@
 # Panbooru — Qt 6 client port plan
 
+> **Partly superseded.** [`NATIVE-PLAN.md`](NATIVE-PLAN.md) replaces decision D3, section 2 (API contract), section 5.1 (cookies) and section 5.3 (video proxy). The app no longer talks to the Node server. The rest (UI behavior, core ports, view model) still applies.
+
+
 Drafted 28 November 2026. Scope: replace the SvelteKit browser client with a native Qt 6 desktop client for macOS and Linux. **The Node server (`panbooru/src/lib/server/`, `dispatch()`) stays unchanged** and remains the only owner of the database, media, jobs and Gelbooru credentials.
 
 **Authority:** product behavior comes from [`Panbooru-UI-Decisions.md`](Panbooru-UI-Decisions.md) (authoritative for UI), then [`Panbooru-Specification.md`](Panbooru-Specification.md) and [`Panbooru-Album-Fan-Specification.md`](Panbooru-Album-Fan-Specification.md). This plan does not change product behavior. Where the spec says "browser" it is read as "client".

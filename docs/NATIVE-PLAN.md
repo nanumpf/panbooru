@@ -264,3 +264,20 @@ Also update `README.md` (build and run without a server), `docs/spec/SOURCE.md` 
 3. **libvips:** only if Phase 0 shows Qt is not good enough.
 4. **Linux:** the plan keeps Linux in scope; it has not been run there yet.
 5. **Sync between devices** is explicitly out of scope. Without a server there is no multi-device story; export and backup are the only portability.
+
+---
+
+## 17. Status
+
+Updated 28 November 2026 from the git history and the test suites in `tests/`. "Implemented" means code and
+Qt Test coverage exist; it does not mean hand-driven in the app unless said so.
+
+| Phase | Implemented | Remaining |
+|---|---|---|
+| 0. Spike | Nothing separate; the pieces were built directly in later phases. | Performance measurements (thumbnail decode, 10k-item scroll budget, cold start, cache-hit latency). Image-quality gate against the Node server's output (section 5). |
+| 1. Foundation | `src/store` (SQLite, migrations, `DbThread`), `Backend` facade, in-process router, `SecretStore` (Keychain / secret-tool / 0600 file), redacting logger, single-instance lock. Login and Setup pages removed. Tests: `tst_store`, `tst_secretstore`, `tst_redact`. | Typed controllers and models replacing the `Api.call` shim (phases B and C of section 3); the router and shim are still in use. |
+| 2. Source | `GelbooruFetcher` and destination policy, Gelbooru client, settings routes. Tests: `tst_source`, `tst_gelboorufetcher`, `tst_destinationpolicy`. | Query-descriptor export for search sources; streaming date-bounds; DNS pinning (the policy checks resolved addresses but does not pin the connection to them). Not run against live Gelbooru in this status. |
+| 3. Library | Items (save, dedupe, favorites, local search, removals and undo), albums, saved searches, covers (golden vectors), workspaces. Tests: `tst_libraryitems`, `tst_albums`, `tst_cover`, `tst_workspaceservice`, `tst_libraryvectors`, others. | Album delete undo needs a schema addition. Typed models (see phase 1). |
+| 4. Media and jobs | Derivatives, in-process image provider, originals store, job queue, collection imports, archive import, ZIP export, backup and restore. Tests: `tst_media`, `tst_jobs`, `tst_collectionimport`, `tst_archiveimport`, `tst_backup`. | Quality gate and the libvips decision (open decision 3). Crash-and-resume test of both queues is not confirmed. Backup and restore have no UI. |
+| 5. Importer | `tools/import-legacy` with `--verify-only`, `--copy` and a verification report. Test: `tst_importlegacy`. | A run against a copy of the real library, with counts checked against the legacy server, is not recorded here. |
+| 6. Cutover | Docs, AGENTS.md and README updated for the no-server model. | Deleting `src/net`, `tools/server`, `docs/API.md`, the `tests/contract` placeholder and `core/devalue` is in progress outside this change; the `Api.call` shim and router remain. Packaging and signing. Linux has not been run. |
