@@ -9,10 +9,9 @@
 #include <QStringList>
 #include <functional>
 
-/// What the album and saved-search services need from the rest of the library. Everything here is
-/// declared once and implemented in `albumdeps.cpp` as a small SQL fallback, so the services are
-/// testable alone. The integrator rewires the bodies (or the hooks) to the shared item JSON,
-/// local search, removal and retention code. All functions run on the DbThread connection.
+/// What the album and saved-search services need from the rest of the library, implemented in
+/// `albumdeps.cpp` over the shared item JSON (itemjson.h), local search (search.h), removals
+/// (removal.h) and saves (itemservice.h / itemstore.h). All functions run on the DbThread connection.
 namespace panbooru::backend::collection
 {
 
@@ -31,9 +30,6 @@ QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId);
 
 /// `[{name, count}]`: tags of the album's posts starting with `pattern`, by count then name.
 QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QString &pattern);
-
-/// The last removal that can still be undone (`removal_actions` not yet expired), or null.
-QString currentRemovalId(QSqlDatabase &db, qint64 now);
 
 /// Removes one album membership as an undoable action: replaces the open `removal_actions` row,
 /// holds the membership in `removal_memberships`, releases items nothing retains any more.
@@ -55,9 +51,8 @@ struct AlbumSave {
     bool added = false; ///< True when the membership row was new.
 };
 
-/// Saves post metadata (the request body) as an item and adds it to `albumId`. The default only
-/// accepts `{itemId}` of an item that is already saved; the library-items service installs the real
-/// one (`ensureItem` + original job). Runs on the DbThread connection.
+/// Saves post metadata (the request body, any shape `parseSaveRequest` accepts) as an item and adds
+/// it to `albumId` (queues the original download). `setAlbumItemSaver` replaces the default (tests).
 using AlbumItemSaver = std::function<AlbumSave(QSqlDatabase &, const QJsonObject &body,
                                                const QString &albumId, qint64 now)>;
 void setAlbumItemSaver(AlbumItemSaver saver);

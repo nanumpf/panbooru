@@ -1,11 +1,13 @@
 #include "itemservice.h"
 
+#include "backend/library/albumservice.h"
 #include "backend/media/mediaref.h"
 #include "itemjson.h"
 #include "layout.h"
 #include "removal.h"
 #include "search.h"
 #include "sqlutil.h"
+#include "tagrefresh.h"
 
 #include "core/collectionsort.h"
 
@@ -273,6 +275,7 @@ void ItemService::registerRoutes(Router &router)
                        UndoResult undo;
                        QJsonArray previews;
                        bool albums = false;
+                       QStringList albumIds; ///< Albums that got memberships back.
                    };
                    auto out = std::make_shared<Out>();
                    backend().db().run(
@@ -285,7 +288,20 @@ void ItemService::registerRoutes(Router &router)
                                {actionId}, &q);
                            out->albums = q.next();
                            q.finish();
+                           QStringList albumIds;
+                           if (out->albums) {
+                               run(db,
+                                   QStringLiteral("select distinct album_id from removal_memberships "
+                                                  "where action_id = ? and kind = 'album' and "
+                                                  "album_id is not null"),
+                                   {actionId}, &q);
+                               while (q.next())
+                                   albumIds.append(q.value(0).toString());
+                               q.finish();
+                           }
                            out->undo = undoRemoval(db, actionId, QDateTime::currentMSecsSinceEpoch());
+                           if (out->undo.restored)
+                               out->albumIds = albumIds;
                            for (const QString &id : out->undo.itemIds) {
                                SavedRow row;
                                if (loadSavedRow(db, id, &row) && row.mediaState == QLatin1String("ready"))
@@ -300,8 +316,13 @@ void ItemService::registerRoutes(Router &router)
                                return;
                            }
                            emit backend().changed(QStringLiteral("favorites"));
-                           if (out->albums)
+                           if (out->albums) {
                                emit backend().changed(QStringLiteral("albums"));
+                               // Restored members can change an automatic cover (no-op otherwise).
+                               if (auto *albums = backend().service<AlbumService>())
+                                   for (const QString &id : out->albumIds)
+                                       albums->refreshAutomaticCover(id);
+                           }
                            emit backend().changed(QStringLiteral("items"));
                            reply(Result::success(QJsonObject{{QStringLiteral("restored"), true},
                                                              {QStringLiteral("previews"), out->previews}}));
@@ -315,6 +336,7 @@ void ItemService::registerRoutes(Router &router)
                    const QString sort =
                        core::collectionSort(req.query.queryItemValue(QStringLiteral("sort"), QUrl::FullyDecoded));
                    auto page = std::make_shared<QJsonObject>();
+                   refreshSavedTags(backend()); // non-blocking; shows on the next load
                    backend().db().run(
                        [q, sort, searched, page](QSqlDatabase &db) {
                            SearchSpec spec;

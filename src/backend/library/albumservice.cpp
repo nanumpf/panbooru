@@ -3,7 +3,9 @@
 #include "backend/library/album.h"
 #include "backend/library/albumdeps.h"
 #include "backend/library/collectioninput.h"
+#include "backend/library/layout.h"
 #include "backend/library/saved.h"
+#include "backend/library/tagrefresh.h"
 #include "core/collectionsort.h"
 
 #include <QDateTime>
@@ -67,6 +69,37 @@ AlbumService::AlbumService(Backend &backend)
 {
     connect(&m_covers, &CoverWorker::coverChanged, this,
             [this](const QString &kind) { emit this->backend().changed(kind); });
+    // `albums`, `albumSidebar` and `savedSearches` of every PAGEDATA layout.
+    registerLayoutProvider(
+        QStringLiteral("collections"),
+        [this](std::function<void(QJsonObject)> done) {
+            auto out = std::make_shared<QJsonObject>();
+            const DataPaths paths = this->backend().paths();
+            this->backend().db().run(
+                [out, paths](QSqlDatabase &db) { *out = collectionLayoutParts(db, paths); }, this,
+                [out, done = std::move(done)] { done(*out); });
+        },
+        this);
+}
+
+AlbumService::~AlbumService()
+{
+    unregisterLayoutProviders(this);
+}
+
+Reply AlbumService::withLayout(Reply reply)
+{
+    return [reply = std::move(reply)](const Result &result) {
+        if (!result.ok) {
+            reply(result);
+            return;
+        }
+        collectLayout([reply, result](QJsonObject layout) {
+            Result wrapped = result;
+            wrapped.data = QJsonObject{{"layout", layout}, {"page", result.data}};
+            reply(wrapped);
+        });
+    };
 }
 
 void AlbumService::runDb(Reply reply, std::function<Result(QSqlDatabase &)> work,
@@ -212,7 +245,7 @@ void AlbumService::registerRoutes(Router &router)
                 *added = saved.added;
                 return saved.result;
             },
-            {"albums", "items"},
+            {"albums", "items", "jobs"},
             [=, this](const Result &result) {
                 if (result.ok && *added)
                     m_covers.refreshAlbum(id);
@@ -345,7 +378,7 @@ void AlbumService::registerRoutes(Router &router)
 
     // ---- page data (replaces SvelteKit __data.json): {layout, page} ----
     router.add("PAGEDATA", "/albums", [=, this](const Request &, Reply reply) {
-        runDb(std::move(reply), [=, this](QSqlDatabase &db) {
+        runDb(withLayout(std::move(reply)), [=](QSqlDatabase &db) {
             const QJsonObject collectionData = listAlbumCollection(db, paths);
             QJsonObject albumPosts;
             for (const QJsonValue &album : collectionData.value("albums").toArray()) {
@@ -354,8 +387,7 @@ void AlbumService::registerRoutes(Router &router)
             }
             QJsonObject page = collectionData;
             page.insert("albumPosts", albumPosts);
-            return Result::success(QJsonObject{
-                {"layout", collectionLayoutParts(db, paths, now())}, {"page", page}});
+            return Result::success(page);
         });
     });
     router.add("PAGEDATA", "/albums/:id", [=, this](const Request &request, Reply reply) {
@@ -363,26 +395,23 @@ void AlbumService::registerRoutes(Router &router)
         const bool searched = request.query.hasQueryItem("q");
         const QString query = queryValue(request, "q");
         const QString sort = core::collectionSort(queryValue(request, "sort"));
-        runDb(std::move(reply), [=, this](QSqlDatabase &db) {
+        library::refreshSavedTags(backend()); // non-blocking; shows on the next load
+        runDb(withLayout(std::move(reply)), [=](QSqlDatabase &db) {
             const auto album = readAlbum(db, paths, id);
             if (!album)
                 return Result::notFound(QStringLiteral("Album was not found"));
             const SearchedPosts found = searchAlbumPosts(db, id, query, sort);
-            return Result::success(QJsonObject{
-                {"layout", collectionLayoutParts(db, paths, now())},
-                {"page", QJsonObject{{"album", *album},
-                                     {"posts", found.posts},
-                                     {"query", query},
-                                     {"searched", searched},
-                                     {"explanation", found.explanation},
-                                     {"sort", sort}}}});
+            return Result::success(QJsonObject{{"album", *album},
+                                               {"posts", found.posts},
+                                               {"query", query},
+                                               {"searched", searched},
+                                               {"explanation", found.explanation},
+                                               {"sort", sort}});
         });
     });
     router.add("PAGEDATA", "/saved", [=, this](const Request &, Reply reply) {
-        runDb(std::move(reply), [=, this](QSqlDatabase &db) {
-            return Result::success(QJsonObject{
-                {"layout", collectionLayoutParts(db, paths, now())},
-                {"page", QJsonObject{{"savedSearches", listSavedSearches(db, paths)}}}});
+        runDb(withLayout(std::move(reply)), [=](QSqlDatabase &db) {
+            return Result::success(QJsonObject{{"savedSearches", listSavedSearches(db, paths)}});
         });
     });
 }

@@ -59,10 +59,10 @@ class TstAlbums : public QObject
             {id, "mh-" + id, "snap-" + id, remoteId,
              media.isEmpty() ? QVariant(QMetaType::fromType<QString>()) : QVariant(media)});
         const QString snapshot =
-            QStringLiteral("{\"tags\":[\"%1\"],\"width\":10,\"height\":20,"
+            QStringLiteral("{\"remoteId\":\"%3\",\"tags\":[\"%1\"],\"width\":10,\"height\":20,"
                            "\"fileUrl\":\"https://img.example/a/%2.jpg\",\"rating\":\"general\","
                            "\"score\":3}")
-                .arg(tags.split(' ').join("\",\""), id);
+                .arg(tags.split(' ').join("\",\""), id, remoteId);
         sql(t, "insert into post_snapshots (id, item_id, snapshot, source, remote_id, fetched_at) "
                "values (?, ?, ?, 'gelbooru', ?, 1)",
             {"snap-" + id, id, snapshot, remoteId});
