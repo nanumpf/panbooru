@@ -76,7 +76,7 @@ int main(int argc, char *argv[])
     ApiBridge::setInstance(&bridge);
 
     QQmlApplicationEngine engine;
-    engine.addImageProvider("api", new MediaImageProvider(&client));
+    engine.addImageProvider("api", new MediaImageProvider(&backend));
     QObject::connect(
         &engine, &QQmlApplicationEngine::objectCreationFailed, &app,
         []() { QCoreApplication::exit(1); }, Qt::QueuedConnection);

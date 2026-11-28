@@ -10,8 +10,6 @@
 
 #include "net/apiclient.h"
 #include "net/cookiejar.h"
-#include "net/downloader.h"
-#include "net/streamproxy.h"
 
 #include <QDir>
 #include <QJsonArray>
@@ -394,65 +392,6 @@ private slots:
         const Raw first =
             rawGet(*m_client, "/api/media/" + m_mediaRef, "GET", {{"Range", "bytes=0-9"}});
         QVERIFY(first.headers.value("cache-control").contains("no-store"));
-    }
-
-    void proxyForwardsRangeToRealServer()
-    {
-        if (m_mediaRef.isEmpty())
-            QSKIP("no media ref");
-        StreamProxy proxy(m_client);
-        const QUrl url = proxy.urlFor("/api/media/" + m_mediaRef);
-        QVERIFY(url.isValid());
-        auto request = [&](const QByteArray &range) {
-            QTcpSocket socket;
-            socket.connectToHost(url.host(), quint16(url.port()));
-            Raw out;
-            if (!socket.waitForConnected(2000))
-                return out;
-            socket.write("GET " + url.toEncoded(QUrl::RemoveScheme | QUrl::RemoveAuthority) +
-                         " HTTP/1.1\r\nHost: x\r\nRange: " + range + "\r\n\r\n");
-            QByteArray all;
-            QElapsedTimer timer;
-            timer.start();
-            while (timer.elapsed() < 20000 && socket.state() == QAbstractSocket::ConnectedState) {
-                QTest::qWait(5);
-                all += socket.readAll();
-            }
-            all += socket.readAll();
-            const qsizetype end = all.indexOf("\r\n\r\n");
-            out.status = all.mid(9, 3).toInt();
-            for (const QByteArray &line : all.left(end).split('\n')) {
-                const qsizetype colon = line.indexOf(':');
-                if (colon > 0)
-                    out.headers.insert(line.left(colon).toLower(), line.mid(colon + 1).trimmed());
-            }
-            out.body = all.mid(end + 4);
-            return out;
-        };
-        const Raw part = request("bytes=0-1023");
-        QCOMPARE(part.status, 206);
-        QCOMPARE(part.body.size(), 1024);
-        QVERIFY(part.headers.value("content-range").startsWith("bytes 0-1023/"));
-        const Raw bad = request("bytes=99999999999-");
-        QCOMPARE(bad.status, 416);
-    }
-
-    void downloaderStreamsRealMedia()
-    {
-        if (m_mediaRef.isEmpty())
-            QSKIP("no media ref");
-        QTemporaryDir out;
-        Downloader downloader(m_client);
-        downloader.setDirectory(out.path());
-        Download *d = downloader.get("/api/media/" + m_mediaRef + "?recipe=thumb", "thumb.webp");
-        QVERIFY(d);
-        QElapsedTimer timer;
-        timer.start();
-        while (d->isActive() && timer.elapsed() < 30000)
-            QTest::qWait(5);
-        QCOMPARE(d->state(), Download::State::Finished);
-        QVERIFY(QFileInfo(d->path()).size() > 100);
-        QCOMPARE(QFileInfo(d->path()).size(), d->received());
     }
 
     void exportIsAZipStream()

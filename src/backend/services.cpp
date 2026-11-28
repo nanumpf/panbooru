@@ -1,6 +1,7 @@
 #include "backend.h"
 #include "library/albumservice.h"
 #include "library/itemservice.h"
+#include "media/mediaservices.h"
 #include "source/sourceservice.h"
 #include "workspaces/workspaceservice.h"
 
@@ -17,6 +18,7 @@ void installServices(Backend &backend)
     backend.addService<library::ItemService>();
     backend.addService<AlbumService>();
     backend.addService<WorkspaceService>();
+    installMediaServices(backend);
 }
 
 } // namespace panbooru::backend

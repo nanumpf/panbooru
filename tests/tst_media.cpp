@@ -1,0 +1,319 @@
+#include "mediatestutil.h"
+
+#include "backend/jobs/exportservice.h"
+#include "backend/jobs/zipwriter.h"
+#include "backend/media/derivativeservice.h"
+
+#include <QProcess>
+#include <QStandardPaths>
+
+using namespace mt;
+using Svc = panbooru::backend::DerivativeService;
+
+class TstMedia : public QObject
+{
+    Q_OBJECT
+    QTemporaryDir m_dir;
+
+    QString newDir() { return m_dir.path() + "/" + QUuid::createUuid().toString(QUuid::WithoutBraces); }
+
+    static Svc::Result derive(Env &env, const QString &ref, Recipe recipe)
+    {
+        Svc::Result out;
+        bool done = false;
+        Svc::Request req;
+        req.ref = ref;
+        req.recipe = recipe;
+        env.svc<Svc>()->request(req, env.backend.get(), [&](const Svc::Result &r) {
+            out = r;
+            done = true;
+        });
+        waitFor([&] { return done; });
+        return out;
+    }
+    static QSize sizeOf(const QString &path) { return QImage(path).size(); }
+
+private slots:
+    void formatIsReported()
+    {
+        qInfo() << "WebP writable:" << webpWritable()
+                << "formats:" << QImageWriter::supportedImageFormats();
+        QVERIFY(true);
+    }
+
+    void thumbFitsInsideAndIsCached()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/big.png";
+        env.fetcher->files[url] = encode(gradient(1000, 500), "png");
+        const QString ref = MediaRef::remote(QUrl(url));
+        const auto r = derive(env, ref, Recipe::Thumb);
+        QVERIFY2(r.ok, qPrintable(r.code + r.error));
+        QCOMPARE(sizeOf(r.path), QSize(320, 160));
+        QCOMPARE(QSize(r.width, r.height), QSize(320, 160));
+        QVERIFY(r.path.contains("/derivatives/thumb-v1/"));
+        QVERIFY(r.path.endsWith(webpWritable() ? ".webp" : ".jpg"));
+        int rows = 0;
+        env.backend->db().runBlocking([&](QSqlDatabase &c) {
+            QSqlQuery q(c);
+            q.exec("select count(*) from derivatives where recipe = 'thumb-v1'");
+            q.next();
+            rows = q.value(0).toInt();
+        });
+        QCOMPARE(rows, 1);
+        const auto again = derive(env, ref, Recipe::Thumb);
+        QVERIFY(again.ok);
+        QCOMPARE(again.path, r.path);
+        QCOMPARE(env.fetcher->fetches, 1);
+        // A fresh backend over the same data reads the row, not the network.
+        Env second(env.dir.isEmpty() ? newDir() : env.dir);
+        const auto cached = derive(second, ref, Recipe::Thumb);
+        QVERIFY(cached.ok);
+        QCOMPARE(second.fetcher->fetches, 0);
+    }
+
+    void neverUpscales()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/small.png";
+        env.fetcher->files[url] = encode(gradient(100, 50), "png");
+        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::Display);
+        QVERIFY(r.ok);
+        QCOMPARE(sizeOf(r.path), QSize(100, 50));
+    }
+
+    void displayFitsHd()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/wide.png";
+        env.fetcher->files[url] = encode(gradient(3840, 1080), "png");
+        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::Display);
+        QVERIFY(r.ok);
+        QCOMPARE(sizeOf(r.path), QSize(1920, 540));
+    }
+
+    void exifOrientationIsApplied()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/rot.jpg";
+        // Stored 400x200 with EXIF "rotate 90": displays as 200x400, fits to 160x320.
+        env.fetcher->files[url] =
+            encode(gradient(400, 200), "jpg", int(QImageIOHandler::TransformationRotate90));
+        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::Thumb);
+        QVERIFY2(r.ok, qPrintable(r.code + r.error));
+        QCOMPARE(sizeOf(r.path), QSize(160, 320));
+    }
+
+    void backdropIsTinyAndBlurred()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/bd.png";
+        QImage checker(200, 200, QImage::Format_RGB32);
+        for (int y = 0; y < 200; ++y)
+            for (int x = 0; x < 200; ++x)
+                checker.setPixel(x, y, ((x / 10 + y / 10) % 2) ? qRgb(255, 255, 255) : qRgb(0, 0, 0));
+        env.fetcher->files[url] = encode(checker, "png");
+        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::Backdrop);
+        QVERIFY(r.ok);
+        QCOMPARE(sizeOf(r.path), QSize(48, 48));
+        const QImage out(r.path);
+        int low = 255, high = 0;
+        for (int y = 0; y < 48; ++y)
+            for (int x = 0; x < 48; ++x) {
+                low = std::min(low, qGray(out.pixel(x, y)));
+                high = std::max(high, qGray(out.pixel(x, y)));
+            }
+        QVERIFY2(high - low < 120, "blur should flatten the checkerboard");
+    }
+
+    void oversizedSourceIsRefused()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/huge.png";
+        QImage huge(4100, 4100, QImage::Format_Grayscale8); // 16.8 MP, compresses to almost nothing
+        huge.fill(7);
+        env.fetcher->files[url] = encode(huge, "png");
+        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::Thumb);
+        QVERIFY(!r.ok);
+        QCOMPARE(r.code, QString("TOO_LARGE"));
+    }
+
+    void animatedPngIsDetected()
+    {
+        QByteArray png("\x89PNG\r\n\x1a\n", 8);
+        auto chunk = [](const char *type, int len) {
+            QByteArray c;
+            c.append(char(0)).append(char(0)).append(char(0)).append(char(len));
+            c.append(type, 4);
+            c.append(QByteArray(len + 4, 0));
+            return c;
+        };
+        QVERIFY(isAnimatedPng(png + chunk("IHDR", 13) + chunk("acTL", 8) + chunk("IDAT", 1)));
+        QVERIFY(!isAnimatedPng(png + chunk("IHDR", 13) + chunk("IDAT", 1) + chunk("acTL", 8)));
+    }
+
+    void savedItemUsesOriginalThenPreview()
+    {
+        Env env(newDir());
+        const QString file = "https://img.example/images/aa/bb/orig.png";
+        const QString preview = "https://img.example/thumbnails/aa/bb/thumbnail_orig.jpg";
+        env.fetcher->files[preview] = encode(gradient(250, 125), "jpg");
+        const QString item = env.seedItem(file, preview);
+        // No original yet: the thumb comes from the upstream preview.
+        auto r = derive(env, MediaRef::item(item), Recipe::Thumb);
+        QVERIFY(r.ok);
+        QCOMPARE(sizeOf(r.path), QSize(250, 125));
+        QCOMPARE(env.fetcher->fetches, 1);
+        // With the original stored, the thumb is rendered locally, no network.
+        env.storeOriginal(item, encode(gradient(900, 300), "png"), "png");
+        emit env.backend->changed("items"); // what the job queue emits when an original lands
+        r = derive(env, MediaRef::item(item), Recipe::Thumb);
+        QVERIFY(r.ok);
+        QCOMPARE(sizeOf(r.path), QSize(320, 107));
+        QCOMPARE(env.fetcher->fetches, 1);
+        // Raw access returns the stored original itself.
+        const auto raw = derive(env, MediaRef::item(item), Recipe::None);
+        QVERIFY(raw.ok);
+        QVERIFY(raw.path.contains("/originals/"));
+        QVERIFY(!raw.derived);
+        QCOMPARE(derive(env, "i:missing", Recipe::Thumb).code, QString("NOT_FOUND"));
+        QCOMPARE(derive(env, "garbage", Recipe::Thumb).code, QString("BAD_REQUEST"));
+    }
+
+    void remoteRawIsCachedOnDisk()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/clip.mp4";
+        env.fetcher->files[url] = QByteArray(2048, 'x');
+        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::None);
+        QVERIFY2(r.ok, qPrintable(r.code));
+        QVERIFY(r.path.startsWith(env.backend->paths().cache + "/media/"));
+        QCOMPARE(QFileInfo(r.path).size(), 2048);
+        QCOMPARE(derive(env, MediaRef::remote(QUrl(url)), Recipe::Thumb).code, QString("UNSUPPORTED"));
+        derive(env, MediaRef::remote(QUrl(url)), Recipe::None);
+        QCOMPARE(env.fetcher->downloads, 1);
+    }
+
+    void policyRejectionSurfaces()
+    {
+        Env env(newDir());
+        const QString url = "https://evil.example/images/aa/bb/x.png";
+        env.fetcher->rejected.insert(url);
+        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::Thumb);
+        QVERIFY(!r.ok);
+        QCOMPARE(r.code, QString("POLICY_REJECTED"));
+        QVERIFY(!r.retryable);
+    }
+
+    void zipIsValid()
+    {
+        Env env(newDir());
+        const QByteArray a = encode(gradient(40, 40), "png");
+        const QByteArray b = encode(gradient(30, 60), "png");
+        const QString i1 = env.seedItem("https://img.example/images/aa/bb/same.png", {}, true, "111");
+        const QString i2 = env.seedItem("https://img.example/images/cc/dd/same.png", {}, false, "222");
+        const QString i3 = env.seedItem("https://img.example/images/ee/ff/none.png", {}, false, "333");
+        env.storeOriginal(i1, a, "png");
+        env.storeOriginal(i2, b, "png");
+        const QString dest = env.dir + "/out/export.zip";
+        ExportOutcome outcome;
+        bool done = false;
+        qint64 lastProgress = -1;
+        env.svc<ExportService>()->run(
+            QJsonObject{{"itemIds", QJsonArray{i1, i2, i3, "unknown-id"}}}, dest, this,
+            [&](qint64 got, qint64) { lastProgress = got; },
+            [&](const ExportOutcome &o) {
+                outcome = o;
+                done = true;
+            });
+        QVERIFY(waitFor([&] { return done; }));
+        QVERIFY2(outcome.ok, qPrintable(outcome.code));
+        QCOMPARE(outcome.included, 2);
+        QCOMPARE(outcome.omitted.size(), 2);
+        QVERIFY(lastProgress > 0);
+        QVERIFY(!QFileInfo::exists(dest + ".part"));
+
+        ZipReader zip;
+        QVERIFY(zip.open(dest));
+        QCOMPARE(zip.entries().size(), 2);
+        bool ok = false;
+        QCOMPARE(zip.readByName("same.png", &ok), a);
+        QVERIFY(ok);
+        QCOMPARE(zip.readByName("same-2.png", &ok), b);
+        QVERIFY(ok);
+
+        const QString unzip = QStandardPaths::findExecutable("unzip");
+        if (!unzip.isEmpty()) {
+            QProcess p;
+            p.start(unzip, {"-t", dest});
+            QVERIFY(p.waitForFinished(10000));
+            QVERIFY2(p.exitCode() == 0, p.readAllStandardOutput());
+        }
+    }
+
+    void archiveLayoutHasManifest()
+    {
+        Env env(newDir());
+        const QByteArray a = encode(gradient(40, 40), "png");
+        const QString i1 = env.seedItem("https://img.example/images/aa/bb/x.png", {}, true, "111");
+        const QString i2 = env.seedItem("https://img.example/images/aa/bb/y.png", {}, false, "222");
+        env.storeOriginal(i1, a, "png");
+        const QString dest = env.dir + "/archive.zip";
+        ExportOutcome outcome;
+        bool done = false;
+        env.svc<ExportService>()->run(
+            QJsonObject{{"itemIds", QJsonArray{i1, i2}}, {"archive", true}}, dest, this, [](qint64, qint64) {},
+            [&](const ExportOutcome &o) {
+                outcome = o;
+                done = true;
+            });
+        QVERIFY(waitFor([&] { return done; }));
+        QVERIFY(outcome.ok);
+        ZipReader zip;
+        QVERIFY(zip.open(dest));
+        bool ok = false;
+        const QJsonObject manifest = QJsonDocument::fromJson(zip.readByName("manifest.json", &ok)).object();
+        QVERIFY(ok);
+        QCOMPARE(manifest.value("format").toString(), QString("panbooru-archive-1"));
+        QCOMPARE(manifest.value("items").toArray().size(), 2);
+        QCOMPARE(manifest.value("files").toArray().size(), 1);
+        const QString sha = sha256(a);
+        QCOMPARE(manifest.value("files").toArray().at(0).toObject().value("path").toString(), "files/" + sha);
+        QCOMPARE(zip.readByName("files/" + sha, &ok), a);
+        const QJsonObject item = manifest.value("items").toArray().at(0).toObject();
+        QCOMPARE(item.value("originalSha256").toString(), sha);
+        QVERIFY(item.value("favorite").toBool());
+    }
+
+    void exportValidatesSelection()
+    {
+        Env env(newDir());
+        auto run = [&](const QJsonObject &body) {
+            ExportOutcome o;
+            bool done = false;
+            env.svc<ExportService>()->run(body, env.dir + "/x.zip", this, [](qint64, qint64) {},
+                                          [&](const ExportOutcome &r) {
+                                              o = r;
+                                              done = true;
+                                          });
+            waitFor([&] { return done; });
+            return o;
+        };
+        QCOMPARE(run(QJsonObject{{"itemIds", QJsonArray()}}).status, 400);
+        QCOMPARE(run(QJsonObject{{"source", "gelbooru"}, {"query", "cat"}}).status, 501);
+        QJsonArray many;
+        for (int i = 0; i < 501; ++i)
+            many.append(QString::number(i));
+        QCOMPARE(run(QJsonObject{{"itemIds", many}}).status, 413);
+    }
+
+    void zipRejectsUnsafeNames()
+    {
+        QVERIFY(!ZipWriter::safeName("../x"));
+        QVERIFY(!ZipWriter::safeName("/x"));
+        QVERIFY(ZipWriter::safeName("files/abc"));
+    }
+};
+
+QTEST_MAIN(TstMedia)
+#include "tst_media.moc"

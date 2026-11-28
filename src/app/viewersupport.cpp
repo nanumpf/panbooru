@@ -121,30 +121,6 @@ void ViewerSupport::warm(const QVariantList &requests)
 
 void ViewerSupport::fetchToFile(const QString &path, const QJSValue &callback)
 {
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) +
-                        QStringLiteral("/animated");
-    QDir().mkpath(dir);
-    const QString hash = QString::fromLatin1(
-        QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha1).toHex());
-    const QString file = dir + QLatin1Char('/') + hash;
-    QJSValue cb = callback;
-    if (QFile::exists(file)) {
-        if (cb.isCallable())
-            cb.call({QUrl::fromLocalFile(file).toString()});
-        return;
-    }
-    auto *client = ApiBridge::create(nullptr, nullptr)->client();
-    QNetworkReply *reply = client->network()->get(client->buildRequest(path, 120000));
-    QPointer<ViewerSupport> self(this);
-    connect(reply, &QNetworkReply::finished, this, [reply, cb, self, file]() mutable {
-        reply->deleteLater();
-        QString url;
-        if (reply->error() == QNetworkReply::NoError) {
-            QSaveFile out(file);
-            if (out.open(QIODevice::WriteOnly) && out.write(reply->readAll()) >= 0 && out.commit())
-                url = QUrl::fromLocalFile(file).toString();
-        }
-        if (self && cb.isCallable())
-            cb.call({url});
-    });
+    // The original is a local file (stored, or cached after a policy-checked fetch).
+    ApiBridge::create(nullptr, nullptr)->resolveFile(path, callback);
 }

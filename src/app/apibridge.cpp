@@ -2,8 +2,10 @@
 
 #include "net/apiclient.h"
 #include "net/downloader.h"
-#include "net/streamproxy.h"
+#include "backend/media/derivativeservice.h"
+#include "backend/media/mediaref.h"
 
+#include <QFile>
 #include <QJsonDocument>
 #include <QUrl>
 
@@ -117,20 +119,59 @@ QString ApiBridge::encode(const QString &value) const
 panbooru::net::Downloader *ApiBridge::downloader()
 {
     if (!m_downloader)
-        m_downloader = new panbooru::net::Downloader(m_client, this);
+        m_downloader = new panbooru::net::Downloader(m_backend, this);
     return m_downloader;
 }
 
-panbooru::net::StreamProxy *ApiBridge::streamProxy()
+namespace
 {
-    if (!m_proxy)
-        m_proxy = new panbooru::net::StreamProxy(m_client, this);
-    return m_proxy;
+/// `/api/media/<ref>` or `/api/library/originals/<id>` -> MediaRef string; empty if not allowed.
+QString refForPath(const QString &path)
+{
+    const int q = path.indexOf(QLatin1Char('?'));
+    const QString p = q < 0 ? path : path.left(q);
+    QString ref;
+    if (p.startsWith(QLatin1String("/api/media/")))
+        ref = QUrl::fromPercentEncoding(p.mid(11).toUtf8());
+    else if (p.startsWith(QLatin1String("/api/library/originals/")))
+        ref = panbooru::backend::MediaRef::item(QUrl::fromPercentEncoding(p.mid(23).toUtf8()));
+    return ref.contains(QLatin1String("..")) ? QString() : ref;
 }
+} // namespace
 
 QUrl ApiBridge::streamUrl(const QString &path)
 {
-    return streamProxy()->urlFor(path);
+    return m_resolved.value(refForPath(path));
+}
+
+void ApiBridge::resolveFile(const QString &path, const QJSValue &callback)
+{
+    QJSValue cb = callback;
+    const QString ref = refForPath(path);
+    auto *svc = m_backend->service<panbooru::backend::DerivativeService>();
+    auto reply = [cb](const QString &url) mutable {
+        if (cb.isCallable())
+            cb.call({url});
+    };
+    if (ref.isEmpty() || !svc) {
+        reply(QString());
+        return;
+    }
+    if (m_resolved.contains(ref) && QFile::exists(m_resolved.value(ref).toLocalFile())) {
+        reply(m_resolved.value(ref).toString());
+        return;
+    }
+    panbooru::backend::DerivativeService::Request req;
+    req.ref = ref;
+    svc->request(req, this, [this, ref, reply](const panbooru::backend::DerivativeService::Result &r) mutable {
+        if (!r.ok) {
+            reply(QString());
+            return;
+        }
+        const QUrl url = QUrl::fromLocalFile(r.path);
+        m_resolved.insert(ref, url);
+        reply(url.toString());
+    });
 }
 
 double ApiBridge::finishWith(panbooru::net::Download *download, const QJSValue &callback)

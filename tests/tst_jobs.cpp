@@ -1,0 +1,187 @@
+#include "mediatestutil.h"
+
+#include <QSignalSpy>
+
+using namespace mt;
+
+class TstJobs : public QObject
+{
+    Q_OBJECT
+    QTemporaryDir m_dir;
+
+    QString newDir() { return m_dir.path() + "/" + QUuid::createUuid().toString(QUuid::WithoutBraces); }
+    static QByteArray png() { return encode(gradient(64, 32), "png"); }
+
+private slots:
+    void downloadsVerifiesAndPromotes()
+    {
+        Env env(newDir());
+        const QByteArray bytes = png();
+        const QString url = "https://img.example/images/aa/bb/one.png";
+        env.fetcher->files[url] = bytes;
+        const QString item = env.seedItem(url);
+        QSignalSpy changed(env.backend.get(), &Backend::changed);
+        env.enqueue(item, url, sha256(bytes));
+        env.svc<JobService>()->kick();
+        QVERIFY(waitFor([&] { return env.jobState(item) == "done"; }));
+        const QString sha = sha256(bytes);
+        const QString expected = env.backend->paths().root + "/" +
+                                 OriginalStore::relativePathFor(sha, "png");
+        QVERIFY(QFileInfo::exists(expected));
+        QVERIFY(expected.contains("/originals/" + sha.left(2) + "/" + sha.mid(2, 2) + "/"));
+        QVERIFY(QDir(env.backend->paths().tmp()).entryList({"original-*"}, QDir::Files).isEmpty());
+        const Result r = env.backend->router().call("GET", "/api/library/originals/" + item);
+        QVERIFY(r.ok);
+        QCOMPARE(r.data.toObject().value("original").toString(), QString("ready"));
+        QVERIFY(waitFor([&] {
+            for (const auto &args : changed)
+                if (args.value(0).toString() == "jobs")
+                    return true;
+            return false;
+        }));
+        // Finished jobs leave the list.
+        const Result list = env.backend->router().call("GET", "/api/library/jobs");
+        QVERIFY(list.ok);
+        QCOMPARE(list.data.toObject().value("jobs").toArray().size(), 0);
+        QVERIFY(list.data.toObject().value("transfer").isNull());
+    }
+
+    void hashMismatchRetriesThenFails()
+    {
+        Env env(newDir());
+        env.svc<JobService>()->setBackoffMs(5);
+        const QString url = "https://img.example/images/aa/bb/two.png";
+        env.fetcher->files[url] = png();
+        const QString item = env.seedItem(url);
+        env.enqueue(item, url, QString(64, 'a'));
+        env.svc<JobService>()->kick();
+        QVERIFY(waitFor([&] { return env.jobState(item) == "failed"; }));
+        QCOMPARE(env.jobError(item), QString("hash mismatch"));
+        QCOMPARE(env.fetcher->downloads, int(JobService::kMaxAttempts));
+        QVERIFY(!QDir(env.backend->paths().root + "/originals").entryList(QDir::Dirs | QDir::NoDotAndDotDot).size());
+        // Failed jobs show up, can be dismissed, and retried after being dismissed.
+        const Result list = env.backend->router().call("GET", "/api/library/jobs");
+        QCOMPARE(list.data.toObject().value("jobs").toArray().size(), 1);
+        const QString id = list.data.toObject().value("jobs").toArray().at(0).toObject().value("id").toString();
+        QVERIFY(env.backend->router().call("POST", "/api/library/jobs/" + id + "/dismiss").ok);
+        QCOMPARE(env.backend->router().call("GET", "/api/library/jobs").data.toObject().value("jobs").toArray().size(), 0);
+        env.fetcher->files[url] = png();
+        env.backend->db().runBlocking([&](QSqlDatabase &c) {
+            QSqlQuery q(c);
+            q.exec("update jobs set expected_hash = null");
+        });
+        QVERIFY(env.backend->router().call("POST", "/api/library/jobs/" + id + "/retry").ok);
+        QVERIFY(waitFor([&] { return env.jobState(item) == "done"; }));
+    }
+
+    void policyRejectedUrlFailsImmediately()
+    {
+        Env env(newDir());
+        const QString url = "https://evil.example/images/aa/bb/x.png";
+        env.fetcher->rejected.insert(url);
+        const QString item = env.seedItem(url);
+        env.enqueue(item, url);
+        env.svc<JobService>()->kick();
+        QVERIFY(waitFor([&] { return env.jobState(item) == "failed"; }));
+        QCOMPARE(env.fetcher->downloads, 1);
+        QVERIFY(env.jobError(item).contains("policy"));
+    }
+
+    void unavailableFileFailsWithoutRetry()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/gone.png";
+        const QString item = env.seedItem(url);
+        env.enqueue(item, url); // fetcher answers 404
+        env.svc<JobService>()->kick();
+        QVERIFY(waitFor([&] { return env.jobState(item) == "failed"; }));
+        QCOMPARE(env.jobError(item), QString("unavailable"));
+        QCOMPARE(env.fetcher->downloads, 1);
+    }
+
+    void resumesAfterRestartAndCrash()
+    {
+        const QString dir = newDir();
+        const QByteArray bytes = png();
+        const QString url = "https://img.example/images/aa/bb/slow.png";
+        QString item;
+        {
+            Env env(dir);
+            env.fetcher->files[url] = bytes;
+            env.fetcher->stall.insert(url);
+            item = env.seedItem(url);
+            env.enqueue(item, url, sha256(bytes));
+            env.svc<JobService>()->setGraceMs(0);
+            env.svc<JobService>()->kick();
+            QVERIFY(waitFor([&] { return env.jobState(item) == "leased"; }));
+            QVERIFY(waitFor([&] { return env.svc<JobService>()->activeCount() == 1; }));
+            // Backend destroyed mid-transfer: stop() aborts the transfer and persists the job.
+        }
+        {
+            Env env(dir, false); // graceful quit left the job queued, not leased
+            QCOMPARE(env.jobState(item), QString("queued"));
+            // Simulate a hard kill instead: leased row, stale temp file, nothing in memory.
+            env.backend->db().runBlocking([&](QSqlDatabase &c) {
+                QSqlQuery q(c);
+                q.exec("update jobs set state = 'leased', lease_until = 1, attempts = 2");
+            });
+            QFile stale(env.backend->paths().tmp() + "/original-stale.part");
+            QVERIFY(stale.open(QIODevice::WriteOnly));
+            stale.write("partial");
+            stale.close();
+        }
+        {
+            Env env(dir); // recovery on start()
+            QVERIFY(!QFileInfo::exists(env.backend->paths().tmp() + "/original-stale.part"));
+            env.fetcher->files[url] = bytes;
+            env.svc<JobService>()->kick();
+            QVERIFY(waitFor([&] { return env.jobState(item) == "done"; }));
+            // Exactly once: one stored original, one media row.
+            int media = 0;
+            env.backend->db().runBlocking([&](QSqlDatabase &c) {
+                QSqlQuery q(c);
+                q.exec("select count(*) from media_objects");
+                q.next();
+                media = q.value(0).toInt();
+            });
+            QCOMPARE(media, 1);
+            QVERIFY(QFileInfo::exists(env.backend->paths().root + "/" +
+                                      OriginalStore::relativePathFor(sha256(bytes), "png")));
+        }
+    }
+
+    void cancelPauseAndResume()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/c.png";
+        env.fetcher->files[url] = png();
+        env.fetcher->stall.insert(url);
+        env.svc<JobService>()->setGraceMs(0);
+        const QString item = env.seedItem(url);
+        env.enqueue(item, url);
+        env.svc<JobService>()->kick();
+        QVERIFY(waitFor([&] { return env.svc<JobService>()->activeCount() == 1; }));
+        const Result list = env.backend->router().call("GET", "/api/library/jobs");
+        const QJsonObject job = list.data.toObject().value("jobs").toArray().at(0).toObject();
+        QCOMPARE(job.value("state").toString(), QString("leased"));
+        QVERIFY(list.data.toObject().value("transfer").isObject());
+        QVERIFY(env.backend->router().call("POST", "/api/library/jobs/" + job.value("id").toString() + "/cancel").ok);
+        QVERIFY(waitFor([&] { return env.jobState(item) == "dismissed"; }));
+        QCOMPARE(env.backend->router().call("POST", "/api/library/jobs/nope/cancel").status, 404);
+        // Pause stops claiming; resume continues.
+        env.fetcher->stall.clear();
+        const QString url2 = "https://img.example/images/aa/bb/d.png";
+        env.fetcher->files[url2] = encode(gradient(20, 20), "png");
+        const QString item2 = env.seedItem(url2);
+        QVERIFY(env.backend->router().call("POST", "/api/library/jobs/pause-all").ok);
+        env.enqueue(item2, url2);
+        env.svc<JobService>()->kick();
+        QTest::qWait(150);
+        QCOMPARE(env.jobState(item2), QString("queued"));
+        QVERIFY(env.backend->router().call("POST", "/api/library/jobs/resume-all").ok);
+        QVERIFY(waitFor([&] { return env.jobState(item2) == "done"; }));
+    }
+};
+
+QTEST_MAIN(TstJobs)
+#include "tst_jobs.moc"

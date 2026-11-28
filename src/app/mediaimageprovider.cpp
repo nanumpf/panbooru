@@ -1,28 +1,30 @@
 #include "mediaimageprovider.h"
 
-#include "net/apiclient.h"
-#include "backend/log.h"
+#include "backend/backend.h"
+#include "backend/media/derivativeservice.h"
+#include "backend/media/mediaref.h"
 
-#include <QBuffer>
 #include <QCache>
 #include <QImageReader>
 #include <QMutex>
 #include <QMutexLocker>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
 #include <QPointer>
 #include <QQuickTextureFactory>
-#include <QRunnable>
 #include <QThreadPool>
 #include <QTimer>
+#include <QUrl>
+#include <atomic>
+#include <memory>
+
+using panbooru::backend::DerivativeService;
+using panbooru::backend::MediaRef;
+using panbooru::backend::Recipe;
 
 namespace
 {
-
 constexpr int kMaxDecodedSide = 8192;
 
-/// Decoded images by (path, bound), so scrolling back does not re-decode. Cost is KiB; thumbnails
-/// only (originals are large and rarely revisited).
+/// Decoded recipe images by (id, bound), so scrolling back does not decode again.
 class DecodedCache
 {
 public:
@@ -31,12 +33,6 @@ public:
         static DecodedCache cache;
         return cache;
     }
-    static QString key(const QString &id, const QSize &size)
-    {
-        return id + QLatin1Char('|') + QString::number(size.width()) + QLatin1Char('x') +
-               QString::number(size.height());
-    }
-    static bool cacheable(const QString &id) { return id.contains(QLatin1String("recipe=thumb")); }
     QImage get(const QString &k)
     {
         QMutexLocker lock(&m_mutex);
@@ -50,29 +46,77 @@ public:
     }
 
 private:
-    DecodedCache() : m_cache(96 * 1024) {} // 96 MiB
+    DecodedCache() : m_cache(128 * 1024) {} // 128 MiB
     QMutex m_mutex;
     QCache<QString, QImage> m_cache;
 };
 
+struct Parsed {
+    QString ref;
+    Recipe recipe = Recipe::None;
+    bool ok = false;
+};
+
+Parsed parse(const QString &id)
+{
+    Parsed p;
+    const int q = id.indexOf(QLatin1Char('?'));
+    const QString path = QUrl::fromPercentEncoding((q < 0 ? id : id.left(q)).toUtf8());
+    const QString query = q < 0 ? QString() : id.mid(q + 1);
+    if (path.startsWith(QLatin1String("media/"))) {
+        p.ref = path.mid(6);
+        p.ok = !p.ref.isEmpty();
+    } else if (path.startsWith(QLatin1String("library/originals/"))) {
+        p.ref = MediaRef::item(path.mid(18));
+        p.ok = path.size() > 18;
+    }
+    for (const QString &part : query.split(QLatin1Char('&'), Qt::SkipEmptyParts))
+        if (part.startsWith(QLatin1String("recipe=")))
+            p.recipe = panbooru::backend::recipeFromQuery(part.mid(7));
+    return p;
+}
+
+QString sizeKey(const QString &id, const QSize &s)
+{
+    return id + QLatin1Char('|') + QString::number(s.width()) + QLatin1Char('x') +
+           QString::number(s.height());
+}
+} // namespace
+
+/// Lives as long as the provider; carries results from pool threads back to the GUI thread.
+class MediaImageProvider::Hub : public QObject
+{
+public:
+    QThreadPool pool;
+    std::atomic<int> sequence{0};
+    Hub() { pool.setMaxThreadCount(std::max(2, QThread::idealThreadCount() - 1)); }
+};
+
+namespace
+{
 class MediaResponse : public QQuickImageResponse
 {
 public:
-    MediaResponse(panbooru::net::ApiClient *client, QString id, QSize requested)
-        : m_id(std::move(id)), m_requested(requested)
+    MediaResponse(panbooru::backend::Backend *backend, QObject *hub, QThreadPool *pool,
+                  std::atomic<int> *sequence, QString id, QSize requested)
+        : m_backend(backend), m_hub(hub), m_pool(pool), m_sequence(sequence), m_id(std::move(id)),
+          m_requested(requested), m_parsed(parse(m_id))
     {
-        // Network objects live on the client's (GUI) thread.
-        if (DecodedCache::cacheable(m_id)) {
-            const QImage hit = DecodedCache::instance().get(DecodedCache::key(m_id, m_requested));
+        // The service and QML live on the backend (GUI) thread; the reader may call us elsewhere.
+        moveToThread(m_backend->thread());
+        if (!m_parsed.ok) {
+            fail(QStringLiteral("path not allowed"));
+            return;
+        }
+        if (m_parsed.recipe != Recipe::None) {
+            const QImage hit = DecodedCache::instance().get(sizeKey(m_id, m_requested));
             if (!hit.isNull()) {
                 m_image = hit;
-                QMetaObject::invokeMethod(
-                    this, [this]() { emit finished(); }, Qt::QueuedConnection);
+                QMetaObject::invokeMethod(this, [this] { finish(); }, Qt::QueuedConnection);
                 return;
             }
         }
-        QMetaObject::invokeMethod(
-            client, [this, client]() { start(client, 0); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this] { start(0); }, Qt::QueuedConnection);
     }
 
     QQuickTextureFactory *textureFactory() const override
@@ -83,102 +127,138 @@ public:
 
     void cancel() override
     {
-        m_cancelled = true;
-        if (m_reply)
-            QMetaObject::invokeMethod(m_reply.data(), &QNetworkReply::abort, Qt::QueuedConnection);
+        m_flag->store(true);
+        if (m_request)
+            if (auto *svc = m_backend->service<DerivativeService>())
+                svc->cancel(m_request);
+        QMetaObject::invokeMethod(this, [this] { fail(QStringLiteral("cancelled")); },
+                                  Qt::QueuedConnection);
     }
 
 private:
-    void start(panbooru::net::ApiClient *client, int attempt)
+    void start(int attempt)
     {
-        if (m_cancelled) {
-            fail(QStringLiteral("cancelled"));
+        if (m_flag->load() || m_finished)
+            return;
+        auto *svc = m_backend->service<DerivativeService>();
+        if (!svc) {
+            fail(QStringLiteral("media service unavailable"));
             return;
         }
-        if (!(m_id.startsWith(QLatin1String("media/")) ||
-              m_id.startsWith(QLatin1String("library/originals/")))) {
-            fail(QStringLiteral("path not allowed"));
-            return;
-        }
-        QNetworkRequest req = client->buildRequest(QStringLiteral("/api/") + m_id, 60000);
-        req.setRawHeader("Accept", "image/*,*/*");
-        req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
-        m_reply = client->network()->get(req);
-        QObject::connect(m_reply, &QNetworkReply::finished, m_reply, [this, client, attempt]() {
-            QNetworkReply *reply = m_reply;
-            reply->deleteLater();
-            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            if (m_cancelled) {
-                fail(QStringLiteral("cancelled"));
+        DerivativeService::Request req;
+        req.ref = m_parsed.ref;
+        req.recipe = m_parsed.recipe;
+        m_request = svc->request(req, this, [this, attempt](const DerivativeService::Result &r) {
+            m_request = 0;
+            if (m_flag->load() || m_finished)
+                return;
+            if (r.ok) {
+                decode(r.path);
                 return;
             }
-            if (status == 200 || status == 206) {
-                decode(reply->readAll());
+            // Retry once after 1 s on transient failures (spec), then report the failure.
+            if (r.retryable && attempt == 0) {
+                QTimer::singleShot(1000, this, [this] { start(1); });
                 return;
             }
-            // Retry once after 1 s on transient failures (spec: retry once, then retry state).
-            const bool transient = status == 0 || status >= 500 || status == 429;
-            if (transient && attempt == 0) {
-                QTimer::singleShot(1000, client, [this, client]() { start(client, 1); });
-                return;
-            }
-            fail(QStringLiteral("HTTP %1").arg(status));
+            fail(r.code + QLatin1String(": ") + r.error);
         });
     }
 
-    void decode(QByteArray bytes)
+    void decode(const QString &path)
     {
-        QThreadPool::globalInstance()->start([this, bytes = std::move(bytes)]() mutable {
-            QBuffer buffer(&bytes);
-            buffer.open(QIODevice::ReadOnly);
-            QImageReader reader(&buffer);
-            reader.setAutoTransform(true);
-            QSize size = reader.size();
-            if (size.isValid()) {
-                QSize target = size;
-                if (m_requested.width() > 0 || m_requested.height() > 0) {
-                    QSize bound(m_requested.width() > 0 ? m_requested.width() : size.width(),
-                                m_requested.height() > 0 ? m_requested.height() : size.height());
-                    if (size.width() > bound.width() || size.height() > bound.height())
-                        target = size.scaled(bound, Qt::KeepAspectRatio);
+        QPointer<MediaResponse> self(this);
+        const auto flag = m_flag;
+        const QSize requested = m_requested;
+        const bool cache = m_parsed.recipe != Recipe::None;
+        const QString key = sizeKey(m_id, m_requested);
+        // Newest request first: the tile that just scrolled in is the one on screen.
+        const int priority = m_sequence->fetch_add(1);
+        QObject *hub = m_hub;
+        m_pool->start(
+            [self, flag, hub, path, requested, cache, key] {
+                if (flag->load())
+                    return;
+                QImageReader reader(path);
+                reader.setAutoTransform(true);
+                QSize size = reader.size();
+                if (size.isValid()) {
+                    QSize target = size;
+                    if (requested.width() > 0 || requested.height() > 0) {
+                        const QSize bound(requested.width() > 0 ? requested.width() : size.width(),
+                                          requested.height() > 0 ? requested.height() : size.height());
+                        if (size.width() > bound.width() || size.height() > bound.height())
+                            target = size.scaled(bound, Qt::KeepAspectRatio);
+                    }
+                    if (target.width() > kMaxDecodedSide || target.height() > kMaxDecodedSide)
+                        target = target.scaled(kMaxDecodedSide, kMaxDecodedSide, Qt::KeepAspectRatio);
+                    if (target != size)
+                        reader.setScaledSize(target);
                 }
-                if (target.width() > kMaxDecodedSide || target.height() > kMaxDecodedSide)
-                    target = target.scaled(kMaxDecodedSide, kMaxDecodedSide, Qt::KeepAspectRatio);
-                if (target != size)
-                    reader.setScaledSize(target);
-            }
-            QImage image = reader.read();
-            if (image.isNull()) {
-                fail(QStringLiteral("decode failed: %1").arg(reader.errorString()));
-                return;
-            }
-            if (DecodedCache::cacheable(m_id))
-                DecodedCache::instance().put(DecodedCache::key(m_id, m_requested), image);
-            m_image = std::move(image);
-            emit finished();
-        });
+                QImage image = reader.read();
+                const QString error = image.isNull()
+                                          ? QStringLiteral("decode failed: %1").arg(reader.errorString())
+                                          : QString();
+                if (!image.isNull() && cache)
+                    DecodedCache::instance().put(key, image);
+                QMetaObject::invokeMethod(
+                    hub,
+                    [self, image, error] {
+                        if (!self || self->m_finished)
+                            return;
+                        self->m_image = image;
+                        if (!error.isEmpty())
+                            self->m_error = error;
+                        self->finish();
+                    },
+                    Qt::QueuedConnection);
+            },
+            priority);
     }
 
     void fail(const QString &message)
     {
+        if (m_finished)
+            return;
         m_error = message;
+        finish();
+    }
+    void finish()
+    {
+        if (m_finished)
+            return;
+        m_finished = true;
         emit finished();
     }
 
+    panbooru::backend::Backend *m_backend;
+    QObject *m_hub;
+    QThreadPool *m_pool;
+    std::atomic<int> *m_sequence;
     QString m_id;
     QSize m_requested;
+    Parsed m_parsed;
     QImage m_image;
     QString m_error;
-    QPointer<QNetworkReply> m_reply;
-    std::atomic_bool m_cancelled{false};
+    quint64 m_request = 0;
+    std::shared_ptr<std::atomic_bool> m_flag = std::make_shared<std::atomic_bool>(false);
+    bool m_finished = false;
 };
-
 } // namespace
 
-MediaImageProvider::MediaImageProvider(panbooru::net::ApiClient *client) : m_client(client) {}
+MediaImageProvider::MediaImageProvider(panbooru::backend::Backend *backend)
+    : m_backend(backend), m_hub(new Hub)
+{
+}
+
+MediaImageProvider::~MediaImageProvider()
+{
+    m_hub->pool.waitForDone(2000);
+    delete m_hub;
+}
 
 QQuickImageResponse *MediaImageProvider::requestImageResponse(const QString &id,
                                                               const QSize &requestedSize)
 {
-    return new MediaResponse(m_client, id, requestedSize);
+    return new MediaResponse(m_backend, m_hub, &m_hub->pool, &m_hub->sequence, id, requestedSize);
 }

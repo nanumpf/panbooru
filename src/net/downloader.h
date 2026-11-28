@@ -1,22 +1,24 @@
 #pragma once
 
-#include <QByteArray>
-#include <QFile>
 #include <QJsonValue>
 #include <QList>
 #include <QObject>
-#include <QPointer>
 #include <QString>
+#include <atomic>
+#include <functional>
+#include <memory>
 
-class QNetworkReply;
+namespace panbooru::backend
+{
+class Backend;
+}
 
 namespace panbooru::net
 {
 
-class ApiClient;
-
-/// One streamed download. Bytes go straight from the socket to `<target>.part`; nothing is held in
-/// memory beyond the network read buffer. On success the part file is renamed to a unique name.
+/// One user download into the Downloads folder: an original copied from the library (or, for an
+/// unsaved post, fetched through the backend's policy-checked fetcher first), or a ZIP export.
+/// Bytes go to `<target>.part` and are renamed to a unique name on success.
 class Download : public QObject
 {
     Q_OBJECT
@@ -29,17 +31,18 @@ public:
     bool isActive() const { return m_state == State::Running; }
     /// Name shown to the user: the final file name once known, else the suggested one.
     QString name() const { return m_name; }
-    /// Final path once finished; the part file while running.
+    /// Final path once finished.
     QString path() const { return m_path; }
     qint64 received() const { return m_received; }
-    /// -1 when the server did not announce a length.
+    /// -1 when unknown.
     qint64 total() const { return m_total; }
     /// 0..1, or -1 when the total is unknown.
     double progress() const;
     QString error() const { return m_error; }
     QString errorCode() const { return m_errorCode; }
+    /// HTTP-style status of a failure (404, 413, 500, ...), 0 when none.
     int httpStatus() const { return m_httpStatus; }
-    /// Exports: items the server left out (`X-Panbooru-Export-Omitted`); -1 when not an export.
+    /// Exports: items left out because they have no stored original; -1 when not an export.
     int omitted() const { return m_omitted; }
     int included() const { return m_included; }
 
@@ -53,6 +56,7 @@ signals:
 private:
     friend class Downloader;
     explicit Download(quint64 id, QObject *parent) : QObject(parent), m_id(id) {}
+    void settle(State state, const QString &code = {}, const QString &message = {}, int status = 0);
 
     quint64 m_id;
     State m_state = State::Running;
@@ -65,26 +69,25 @@ private:
     int m_httpStatus = 0;
     int m_omitted = -1;
     int m_included = -1;
-    QPointer<QNetworkReply> m_reply;
-    QFile m_file;
     QString m_directory;
     QString m_suggested;
-    bool m_headersSeen = false;
-    bool m_cancelRequested = false;
+    quint64 m_request = 0; ///< pending DerivativeService request, if any
+    std::function<void()> m_onCancel;
+    std::shared_ptr<std::atomic_bool> m_abort = std::make_shared<std::atomic_bool>(false);
 };
 
-/// Starts downloads through the ApiClient's network manager (session cookie, no Origin).
+/// Starts downloads in-process:
 ///
-///   dl = downloader.get("/api/media/<ref>?download=1", "original");
-///   dl = downloader.exportItems({{"itemIds", ids}});   // POST /api/library/exports -> ZIP
+///   dl = downloader.get("/api/library/originals/<itemId>?download=1", "name");
+///   dl = downloader.get("/api/media/<ref>?download=1", "name");   // unsaved post: fetched first
+///   dl = downloader.exportItems({{"itemIds", ids}});              // ZIP of stored originals
 ///
-/// `POST /api/library/exports` answers with the ZIP itself (verified against the server: no job,
-/// no polling), so an export is simply a streamed POST.
+/// Paths keep the legacy shape so QML call sites did not change; nothing touches HTTP.
 class Downloader : public QObject
 {
     Q_OBJECT
 public:
-    explicit Downloader(ApiClient *client, QObject *parent = nullptr);
+    explicit Downloader(panbooru::backend::Backend *backend, QObject *parent = nullptr);
 
     /// Target directory. Defaults to the user's Downloads folder; `PANBOORU_DOWNLOAD_DIR`
     /// overrides it (tests, CI).
@@ -93,12 +96,9 @@ public:
 
     /// Only `/api/media/` and `/api/library/originals/` paths are accepted (null otherwise).
     Download *get(const QString &pathAndQuery, const QString &suggestedName);
-    /// POST /api/library/exports with `body` (`{itemIds}` or a query descriptor).
+    /// Export of `{itemIds}` (optionally `archive: true`) or a favorites/album descriptor.
     Download *exportItems(const QJsonValue &body,
                           const QString &suggestedName = QStringLiteral("panbooru.zip"));
-    /// Generic streamed request (tests).
-    Download *start(const QByteArray &method, const QString &pathAndQuery, const QJsonValue &body,
-                    const QString &suggestedName);
 
     QList<Download *> downloads() const { return m_downloads; }
     Download *find(quint64 id) const;
@@ -118,10 +118,9 @@ signals:
     void downloadRemoved(quint64 id);
 
 private:
-    void onReadyRead(Download *d);
-    void onFinished(Download *d);
-    void fail(Download *d, const QString &code, const QString &message);
-    ApiClient *m_client;
+    Download *create(const QString &suggestedName);
+    void copyFile(Download *d, const QString &source);
+    panbooru::backend::Backend *m_backend;
     QString m_directory;
     QList<Download *> m_downloads;
     quint64 m_nextId = 1;

@@ -2,7 +2,9 @@
 
 #include <QJSValue>
 #include <QObject>
+#include <QHash>
 #include <QQmlEngine>
+#include <QUrl>
 
 #include "backend/backend.h"
 #include "net/apiclient.h"
@@ -11,7 +13,6 @@ namespace panbooru::net
 {
 class Download;
 class Downloader;
-class StreamProxy;
 } // namespace panbooru::net
 
 /// QML face of the ApiClient, available as the `Api` singleton in the Panbooru module.
@@ -57,11 +58,15 @@ public:
     /// Percent-encodes one path segment or query value (encodeURIComponent).
     Q_INVOKABLE QString encode(const QString &value) const;
 
-    /// A URL QMediaPlayer can play for `/api/media/<ref>` or `/api/library/originals/<id>`:
-    /// a loopback proxy URL that adds the session cookie and forwards `Range`. Empty (invalid)
-    /// for any other path.
-    ///   player.source = Api.streamUrl("/api/library/originals/" + itemId)
+    /// `file://` URL of the media behind `/api/media/<ref>` or `/api/library/originals/<id>` if
+    /// it was resolved before (see `resolveFile`); an invalid URL otherwise.
     Q_INVOKABLE QUrl streamUrl(const QString &path);
+    /// Resolves the media behind `path` to a local file URL for QMediaPlayer / AnimatedImage:
+    /// the stored original for saved items, else the remote file downloaded (through the
+    /// backend's policy-checked fetcher) into the cache. Async: `callback(fileUrl)` gets "" on
+    /// failure. QML never sees the path itself, only the opaque file URL.
+    ///   Api.resolveFile("/api/library/originals/" + id, function (url) { player.source = url; })
+    Q_INVOKABLE void resolveFile(const QString &path, const QJSValue &callback);
 
     /// Streams `GET path` (e.g. `/api/media/<ref>?download=1`,
     /// `/api/library/originals/<id>?download=1`) into the Downloads folder. Returns the download id
@@ -77,7 +82,6 @@ public:
                                    const QJSValue &callback = QJSValue());
 
     panbooru::net::Downloader *downloader();
-    panbooru::net::StreamProxy *streamProxy();
 
 private:
     std::function<void(const panbooru::backend::Result &)> deliverTo(const QJSValue &callback);
@@ -88,5 +92,5 @@ private:
     panbooru::backend::Backend *m_backend;
     quint64 m_nextCall = 1;
     panbooru::net::Downloader *m_downloader = nullptr;
-    panbooru::net::StreamProxy *m_proxy = nullptr;
+    QHash<QString, QUrl> m_resolved;
 };
