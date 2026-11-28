@@ -3,7 +3,7 @@
 #include <QLoggingCategory>
 #include <QString>
 
-namespace panbooru::net
+namespace panbooru::backend
 {
 
 Q_DECLARE_LOGGING_CATEGORY(lcApi)
@@ -16,4 +16,10 @@ QString redact(const QString &text);
 /// All logging in the app goes through Qt's logging, so this is the one redacting logger.
 void installRedactingMessageHandler();
 
-} // namespace panbooru::net
+} // namespace panbooru::backend
+
+// Transitional: legacy src/net code (deleted at cutover) still names these as panbooru::net::*.
+namespace panbooru::net
+{
+using namespace panbooru::backend;
+}

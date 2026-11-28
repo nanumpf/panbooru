@@ -44,6 +44,9 @@ qt_add_qml_module(panbooru-qt
 target_link_libraries(panbooru-qt PRIVATE
     panbooru_core
     panbooru_net
+    panbooru_store
+    panbooru_backend
+    Qt6::Sql
     Qt6::Gui
     Qt6::Qml
     Qt6::Quick

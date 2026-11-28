@@ -1,7 +1,7 @@
 #include "net/streamproxy.h"
 
 #include "net/apiclient.h"
-#include "net/log.h"
+#include "backend/log.h"
 
 #include <QHostAddress>
 #include <QNetworkAccessManager>

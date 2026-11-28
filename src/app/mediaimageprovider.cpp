@@ -1,7 +1,7 @@
 #include "mediaimageprovider.h"
 
 #include "net/apiclient.h"
-#include "net/log.h"
+#include "backend/log.h"
 
 #include <QBuffer>
 #include <QCache>

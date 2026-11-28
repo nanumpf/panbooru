@@ -1,7 +1,7 @@
 // Plays a video through StreamProxy with QMediaPlayer, seeks, and prints what happened.
 #include "net/apiclient.h"
 #include "net/cookiejar.h"
-#include "net/log.h"
+#include "backend/log.h"
 #include "net/streamproxy.h"
 
 #include <QAudioOutput>

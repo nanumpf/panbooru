@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QQmlEngine>
 
+#include "backend/backend.h"
 #include "net/apiclient.h"
 
 namespace panbooru::net
@@ -28,12 +29,14 @@ class ApiBridge : public QObject
     QML_SINGLETON
     Q_PROPERTY(QString serverUrl READ serverUrl WRITE setServerUrl NOTIFY serverUrlChanged)
 public:
-    explicit ApiBridge(panbooru::net::ApiClient *client, QObject *parent = nullptr);
+    explicit ApiBridge(panbooru::net::ApiClient *client, panbooru::backend::Backend *backend,
+                       QObject *parent = nullptr);
 
     static ApiBridge *create(QQmlEngine *, QJSEngine *);
     static void setInstance(ApiBridge *bridge);
 
     panbooru::net::ApiClient *client() const { return m_client; }
+    panbooru::backend::Backend *backend() const { return m_backend; }
 
     QString serverUrl() const;
     void setServerUrl(const QString &url);
@@ -89,11 +92,13 @@ signals:
     void unauthorized();
 
 private:
-    panbooru::net::ApiClient::Callback deliverTo(const QJSValue &callback);
+    std::function<void(const panbooru::backend::Result &)> deliverTo(const QJSValue &callback);
     double send(const QString &method, const QString &path, const QJSValue &body,
                 const QJSValue &callback, bool quiet);
     double finishWith(panbooru::net::Download *download, const QJSValue &callback);
     panbooru::net::ApiClient *m_client;
+    panbooru::backend::Backend *m_backend;
+    quint64 m_nextCall = 1;
     panbooru::net::Downloader *m_downloader = nullptr;
     panbooru::net::StreamProxy *m_proxy = nullptr;
 };

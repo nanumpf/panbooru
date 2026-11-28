@@ -1,8 +1,9 @@
 #include "apibridge.h"
 #include "mediaimageprovider.h"
 
+#include "backend/backend.h"
 #include "net/apiclient.h"
-#include "net/log.h"
+#include "backend/log.h"
 
 #include <QDir>
 #include <QGuiApplication>
@@ -51,7 +52,19 @@ int main(int argc, char *argv[])
     cache->setMaximumCacheSize(qint64(1024) * 1024 * 1024);
     client.network()->setCache(cache);
 
-    ApiBridge bridge(&client);
+    panbooru::backend::DataPaths paths;
+    paths.root = qEnvironmentVariableIsSet("PANBOORU_DATA_DIR")
+                     ? qEnvironmentVariable("PANBOORU_DATA_DIR")
+                     : dataDir;
+    paths.cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    panbooru::backend::Backend backend(paths);
+    QString backendError;
+    if (!backend.open(&backendError)) {
+        qCritical().noquote() << "Cannot open library:" << backendError;
+        return 1;
+    }
+
+    ApiBridge bridge(&client, &backend);
     ApiBridge::setInstance(&bridge);
 
     QQmlApplicationEngine engine;

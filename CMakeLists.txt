@@ -7,11 +7,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS
-    Core Gui Qml Quick QuickControls2 Network Multimedia Svg ShaderTools Test)
+    Core Gui Qml Quick QuickControls2 Network Multimedia Svg ShaderTools Sql Test)
 qt_standard_project_setup(REQUIRES 6.8)
 
 add_subdirectory(src/core)
 add_subdirectory(src/net)
+add_subdirectory(src/store)
+add_subdirectory(src/backend)
 add_subdirectory(src/app)
 
 enable_testing()

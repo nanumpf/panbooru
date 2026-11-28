@@ -1,9 +1,9 @@
-#include "net/log.h"
+#include "backend/log.h"
 
 #include <QRegularExpression>
 #include <cstdio>
 
-namespace panbooru::net
+namespace panbooru::backend
 {
 
 Q_LOGGING_CATEGORY(lcApi, "panbooru.api")
@@ -73,4 +73,4 @@ void installRedactingMessageHandler()
     qInstallMessageHandler(handler);
 }
 
-} // namespace panbooru::net
+} // namespace panbooru::backend

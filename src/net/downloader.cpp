@@ -1,7 +1,7 @@
 #include "net/downloader.h"
 
 #include "net/apiclient.h"
-#include "net/log.h"
+#include "backend/log.h"
 #include "net/streamproxy.h"
 
 #include <QDir>

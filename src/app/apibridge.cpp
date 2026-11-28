@@ -14,8 +14,9 @@ namespace
 ApiBridge *s_instance = nullptr;
 }
 
-ApiBridge::ApiBridge(panbooru::net::ApiClient *client, QObject *parent)
-    : QObject(parent), m_client(client)
+ApiBridge::ApiBridge(panbooru::net::ApiClient *client, panbooru::backend::Backend *backend,
+                     QObject *parent)
+    : QObject(parent), m_client(client), m_backend(backend)
 {
     connect(m_client, &panbooru::net::ApiClient::serverUrlChanged, this,
             &ApiBridge::serverUrlChanged);
@@ -60,49 +61,58 @@ double ApiBridge::callQuiet(const QString &method, const QString &path, const QJ
 double ApiBridge::send(const QString &method, const QString &path, const QJSValue &body,
                        const QJSValue &callback, bool quiet)
 {
+    Q_UNUSED(quiet) // no sessions in-process: nothing to log out of
     QJsonValue json = QJsonValue::Undefined;
     if (!body.isUndefined() && !body.isNull())
         json = QJsonValue::fromVariant(body.toVariant(QJSValue::ConvertJSObjects));
-    panbooru::net::ApiClient::Options options;
-    options.quietUnauthorized = quiet;
-    const quint64 id = m_client->request(method.toUpper().toLatin1(), path, json, this,
-                                         deliverTo(callback), options);
-    return double(id);
+    m_backend->router().dispatch(method, path, json, deliverTo(callback));
+    return double(m_nextCall++);
 }
 
 double ApiBridge::pageData(const QString &route, const QString &query, const QJSValue &callback)
 {
-    return double(m_client->pageData(route, query, this, deliverTo(callback)));
+    m_backend->router().dispatch(QStringLiteral("PAGEDATA"),
+                                 query.isEmpty() ? route : route + QLatin1Char('?') + query,
+                                 QJsonValue::Undefined, deliverTo(callback));
+    return double(m_nextCall++);
 }
 
-panbooru::net::ApiClient::Callback ApiBridge::deliverTo(const QJSValue &callback)
+std::function<void(const panbooru::backend::Result &)> ApiBridge::deliverTo(const QJSValue &callback)
 {
+    // Replies may arrive from any thread; always hop to this (GUI) thread before touching JS.
     QJSValue cb = callback;
-    return [this, cb](const panbooru::net::ApiResult &r) mutable {
-        if (!cb.isCallable())
-            return;
-        QJSEngine *engine = qjsEngine(this);
-        if (!engine)
-            return;
-        QJSValue out = engine->newObject();
-        out.setProperty(QStringLiteral("ok"), r.ok);
-        out.setProperty(QStringLiteral("status"), r.status);
-        out.setProperty(QStringLiteral("data"), engine->toScriptValue(r.data.toVariant()));
-        out.setProperty(QStringLiteral("code"), r.code);
-        out.setProperty(QStringLiteral("message"), r.message);
-        out.setProperty(QStringLiteral("retryable"), r.retryable);
-        out.setProperty(QStringLiteral("requestId"), r.requestId);
-        out.setProperty(QStringLiteral("aborted"), r.code == QLatin1String("ABORTED"));
-        const QJSValue result = cb.call({out});
-        if (result.isError())
-            qWarning().noquote() << "Api callback error:" << result.toString()
-                                 << result.property(QStringLiteral("lineNumber")).toInt();
+    return [this, cb](const panbooru::backend::Result &r) mutable {
+        QMetaObject::invokeMethod(
+            this,
+            [this, cb, r]() mutable {
+                if (!cb.isCallable())
+                    return;
+                QJSEngine *engine = qjsEngine(this);
+                if (!engine)
+                    return;
+                QJSValue out = engine->newObject();
+                out.setProperty(QStringLiteral("ok"), r.ok);
+                out.setProperty(QStringLiteral("status"), r.status);
+                out.setProperty(QStringLiteral("data"), engine->toScriptValue(r.data.toVariant()));
+                out.setProperty(QStringLiteral("code"), r.code);
+                out.setProperty(QStringLiteral("message"), r.message);
+                out.setProperty(QStringLiteral("retryable"), r.retryable);
+                out.setProperty(QStringLiteral("requestId"), r.requestId);
+                out.setProperty(QStringLiteral("aborted"), false);
+                for (auto it = r.extra.begin(); it != r.extra.end(); ++it)
+                    out.setProperty(it.key(), engine->toScriptValue(it.value().toVariant()));
+                const QJSValue result = cb.call({out});
+                if (result.isError())
+                    qWarning().noquote() << "Api callback error:" << result.toString()
+                                         << result.property(QStringLiteral("lineNumber")).toInt();
+            },
+            Qt::QueuedConnection);
     };
 }
 
-void ApiBridge::cancel(double id)
+void ApiBridge::cancel(double)
 {
-    m_client->cancel(quint64(id));
+    // In-process calls are not cancellable; replies for stale callers are ignored by QML.
 }
 
 QString ApiBridge::image(const QString &path) const
