@@ -1,0 +1,277 @@
+#include "backend/jobs/backup.h"
+#include "jobsfakes.h"
+
+#include <QFile>
+#include <QtTest>
+
+using namespace panbooru::backend;
+using namespace panbooru::backend::jobs;
+using namespace jobstest;
+
+namespace
+{
+void writeFile(const QString &path, const QByteArray &bytes)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly))
+        qFatal("cannot write %s", qPrintable(path));
+    f.write(bytes);
+}
+
+QByteArray readFile(const QString &path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+BackupResult runBackup(Backend &b, const QString &destination)
+{
+    BackupResult out;
+    bool finished = false;
+    b.service<BackupService>()->backup(destination, &b, [&](const BackupResult &r) {
+        out = r;
+        finished = true;
+    });
+    if (!QTest::qWaitFor([&] { return finished; }, 15000))
+        qFatal("backup did not finish");
+    return out;
+}
+} // namespace
+
+class TstBackup : public QObject
+{
+    Q_OBJECT
+
+    /// A library with items, an album, a saved search, and original files of several sizes.
+    static void populate(Backend &b)
+    {
+        for (int i = 0; i < 5; ++i) {
+            const QJsonObject post{{"remoteId", QString::number(100 + i)},
+                                   {"tags", QJsonArray{"cat"}},
+                                   {"width", 1},
+                                   {"height", 1},
+                                   {"fileUrl", QString("https://img3.gelbooru.com/images/aa/bb/%1.jpg").arg(100 + i)}};
+            QVERIFY(b.router().call("POST", "/api/library/favorites", post).ok);
+        }
+        const Result album = b.router().call("POST", "/api/library/albums", QJsonObject{{"name", "Keep"}});
+        QVERIFY(album.ok);
+        exec(b, "insert into album_items (album_id, item_id, added_at) select '" +
+                    album.data.toObject().value("id").toString() + "', id, 7 from saved_items limit 2");
+        for (int i = 0; i < 4; ++i) {
+            const QString hash = QString("%1").arg(i, 64, 10, QChar('a'));
+            writeFile(b.paths().originals() + "/" + hash, QByteArray(1000 * (i + 1) + 17, char('a' + i)));
+            exec(b, QString("insert into media_objects (id, content_hash, relative_path, mime, byte_size, state) "
+                            "values ('m%1', '%2', 'originals/%2', 'image/png', %3, 'ready')")
+                        .arg(i)
+                        .arg(hash)
+                        .arg(1000 * (i + 1) + 17));
+        }
+        writeFile(b.paths().originals() + "/nested/deeper/file.bin", "nested");
+        exec(b, "insert into derivatives (id, source_identity, recipe, width, height, format, relative_path, "
+                "byte_size) values ('d1', 'x', 'thumb', 1, 1, 'webp', 'derivatives/x', 1)");
+    }
+
+private slots:
+    void backupThenRestoreIntoAnEmptyFolder()
+    {
+        DataDir source;
+        QString backupFolder;
+        int items = 0;
+        {
+            auto backend = source.open();
+            populate(*backend);
+            QTemporaryDir target;
+            QSignalSpy progress(backend->service<BackupService>(), &BackupService::progress);
+
+            const BackupResult r = runBackup(*backend, target.path() + "/chosen");
+            QVERIFY2(r.ok, qPrintable(r.error));
+            QVERIFY(!backend->inMaintenance());
+            QCOMPARE(r.originals, 5);
+            QVERIFY(r.folder.startsWith(target.path() + "/chosen/Panbooru-backup-"));
+            QVERIFY(QFileInfo::exists(r.folder + "/library.sqlite"));
+            QCOMPARE(readFile(r.folder + "/originals/nested/deeper/file.bin"), QByteArray("nested"));
+            QCOMPARE(progress.size(), 5);
+            const QJsonObject manifest = QJsonDocument::fromJson(readFile(r.folder + "/backup.json")).object();
+            QCOMPARE(manifest.value("format").toString(), QString("panbooru-backup-1"));
+            QCOMPARE(manifest.value("originals").toInt(), 5);
+            items = scalar(*backend, "select count(*) from saved_items").toInt();
+            QCOMPARE(items, 5);
+
+            // The backup must outlive the temporary folder of this test: move it.
+            backupFolder = source.dir.path() + "/kept-backup";
+            QVERIFY(QDir().rename(r.folder, backupFolder));
+        }
+
+        // Restore into an empty data dir, before any Backend opens it.
+        DataDir fresh;
+        const DataPaths paths = fresh.paths();
+        const BackupResult restored = restoreBackup(backupFolder, paths);
+        QVERIFY2(restored.ok, qPrintable(restored.error));
+        QCOMPARE(restored.originals, 5);
+        auto backend = fresh.open();
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items").toInt(), items);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 5);
+        QCOMPARE(scalar(*backend, "select count(*) from album_items").toInt(), 2);
+        QCOMPARE(scalar(*backend, "select count(*) from albums").toInt(), 1);
+        QCOMPARE(scalar(*backend, "select count(*) from derivatives").toInt(), 0);
+        const QString hash2 = QString("%1").arg(2, 64, 10, QChar('a'));
+        QCOMPARE(readFile(paths.originals() + "/" + hash2), QByteArray(3017, 'c'));
+        QCOMPARE(readFile(paths.originals() + "/nested/deeper/file.bin"), QByteArray("nested"));
+        QVERIFY(backend->router().call("GET", "/api/library/favorites/suggestions?pattern=ca").ok);
+    }
+
+    void restoreRefusesANonEmptyLibrary()
+    {
+        DataDir source;
+        QString backupFolder;
+        {
+            auto backend = source.open();
+            populate(*backend);
+            QTemporaryDir target;
+            const BackupResult r = runBackup(*backend, target.path());
+            QVERIFY(r.ok);
+            backupFolder = source.dir.path() + "/kept";
+            QVERIFY(QDir().rename(r.folder, backupFolder));
+        }
+        DataDir other;
+        {
+            auto backend = other.open();
+            QVERIFY(backend->router().call("POST", "/api/library/albums", QJsonObject{{"name", "Mine"}}).ok);
+        }
+        const BackupResult r = restoreBackup(backupFolder, other.paths());
+        QVERIFY(!r.ok);
+        QVERIFY2(r.error.contains("empty"), qPrintable(r.error));
+        // Nothing was touched.
+        auto backend = other.open();
+        QCOMPARE(scalar(*backend, "select count(*) from albums").toInt(), 1);
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items").toInt(), 0);
+
+        // Restoring over the library it was made from is refused too.
+        backend.reset();
+        QVERIFY(!restoreBackup(backupFolder, source.paths()).ok);
+        // An empty library that was merely opened and closed is fine.
+        DataDir opened;
+        opened.open().reset();
+        QVERIFY(restoreBackup(backupFolder, opened.paths()).ok);
+    }
+
+    void restoreRefusesNewerSchemasAndDamage()
+    {
+        DataDir source;
+        QString backupFolder;
+        {
+            auto backend = source.open();
+            populate(*backend);
+            QTemporaryDir target;
+            const BackupResult r = runBackup(*backend, target.path());
+            QVERIFY(r.ok);
+            backupFolder = source.dir.path() + "/kept";
+            QVERIFY(QDir().rename(r.folder, backupFolder));
+        }
+        QVERIFY(!restoreBackup(source.dir.path() + "/nothing", DataDir().paths()).ok);
+
+        // Newer schema: described in backup.json.
+        QJsonObject manifest = QJsonDocument::fromJson(readFile(backupFolder + "/backup.json")).object();
+        QJsonObject newer = manifest;
+        newer.insert("schemaVersion", 999);
+        writeFile(backupFolder + "/backup.json", QJsonDocument(newer).toJson());
+        DataDir a;
+        const BackupResult tooNew = restoreBackup(backupFolder, a.paths());
+        QVERIFY(!tooNew.ok);
+        QVERIFY2(tooNew.error.contains("newer"), qPrintable(tooNew.error));
+        QVERIFY(!QFileInfo::exists(a.paths().database()));
+
+        // Newer schema inside the database itself.
+        writeFile(backupFolder + "/backup.json", QJsonDocument(manifest).toJson());
+        {
+            const QString db = backupFolder + "/library.sqlite";
+            QSqlDatabase conn = QSqlDatabase::addDatabase("QSQLITE", "tamper");
+            conn.setDatabaseName(db);
+            QVERIFY(conn.open());
+            QSqlQuery(conn).exec("insert into schema_migrations (version, applied_at, checksum) values (999, 1, 'x')");
+            conn.close();
+        }
+        QSqlDatabase::removeDatabase("tamper");
+        DataDir b;
+        const BackupResult dbNew = restoreBackup(backupFolder, b.paths());
+        QVERIFY(!dbNew.ok);
+        QVERIFY2(dbNew.error.contains("newer"), qPrintable(dbNew.error));
+
+        // No database at all.
+        QFile::remove(backupFolder + "/library.sqlite");
+        QVERIFY(!restoreBackup(backupFolder, DataDir().paths()).ok);
+    }
+
+    void restoreNeedsEveryOriginal()
+    {
+        DataDir source;
+        QString backupFolder;
+        {
+            auto backend = source.open();
+            populate(*backend);
+            QTemporaryDir target;
+            const BackupResult r = runBackup(*backend, target.path());
+            QVERIFY(r.ok);
+            backupFolder = source.dir.path() + "/kept";
+            QVERIFY(QDir().rename(r.folder, backupFolder));
+        }
+        QVERIFY(QFile::remove(backupFolder + "/originals/nested/deeper/file.bin"));
+        DataDir fresh;
+        const BackupResult r = restoreBackup(backupFolder, fresh.paths());
+        QVERIFY(!r.ok);
+        QVERIFY2(r.error.contains("incomplete"), qPrintable(r.error));
+        QVERIFY(!QFileInfo::exists(fresh.paths().database())); // the library only appears when complete
+    }
+
+    void writesAreBlockedWhileItRuns()
+    {
+        DataDir source;
+        auto backend = source.open();
+        populate(*backend);
+        QTemporaryDir target;
+        BackupResult out;
+        bool finished = false;
+        backend->service<BackupService>()->backup(target.path(), backend.get(), [&](const BackupResult &r) {
+            out = r;
+            finished = true;
+        });
+        QVERIFY(backend->inMaintenance());
+        // A mutation answers at once with 503; reads still work.
+        Result blocked;
+        backend->router().dispatch("POST", "/api/library/albums", QJsonObject{{"name", "Late"}},
+                                   [&](const Result &r) { blocked = r; });
+        QCOMPARE(blocked.status, 503);
+        QCOMPARE(blocked.code, QString("UNAVAILABLE"));
+        // A second backup is refused while the first runs.
+        BackupResult second;
+        bool secondDone = false;
+        backend->service<BackupService>()->backup(target.path(), backend.get(), [&](const BackupResult &r) {
+            second = r;
+            secondDone = true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(secondDone, 5000);
+        QVERIFY(!second.ok);
+        QTRY_VERIFY_WITH_TIMEOUT(finished, 15000);
+        QVERIFY(out.ok);
+        QVERIFY(!backend->inMaintenance());
+        QVERIFY(backend->router().call("POST", "/api/library/albums", QJsonObject{{"name", "After"}}).ok);
+        QCOMPARE(scalar(*backend, "select count(*) from albums where name = 'Late'").toInt(), 0);
+    }
+
+    void failedBackupLeavesNothingBehindAndReleasesTheLock()
+    {
+        DataDir source;
+        auto backend = source.open();
+        populate(*backend);
+        // The destination is a file, not a folder.
+        QTemporaryDir target;
+        writeFile(target.path() + "/file", "x");
+        const BackupResult r = runBackup(*backend, target.path() + "/file");
+        QVERIFY(!r.ok);
+        QVERIFY(!backend->inMaintenance());
+    }
+};
+
+QTEST_MAIN(TstBackup)
+#include "tst_backup.moc"

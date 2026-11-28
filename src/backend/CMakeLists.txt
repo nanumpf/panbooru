@@ -9,3 +9,6 @@ target_link_libraries(panbooru_backend PUBLIC panbooru_core panbooru_store Qt6::
 if(APPLE)
     target_link_libraries(panbooru_backend PUBLIC "-framework Security" "-framework CoreFoundation")
 endif()
+# zlib: archive import (ZIP reader) and, in the media service, the ZIP exporter.
+find_package(ZLIB REQUIRED)
+target_link_libraries(panbooru_backend PUBLIC ZLIB::ZLIB)

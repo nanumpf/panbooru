@@ -1,0 +1,318 @@
+#include "backup.h"
+
+#include "store/dbthread.h"
+#include "store/migrations.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPointer>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QTimer>
+#include <QUuid>
+#include <memory>
+
+namespace panbooru::backend::jobs
+{
+namespace
+{
+BackupResult failure(const QString &message)
+{
+    BackupResult r;
+    r.error = message;
+    return r;
+}
+
+QString sqlQuote(const QString &s)
+{
+    QString out = s;
+    out.replace(QLatin1Char('\''), QStringLiteral("''"));
+    return QLatin1Char('\'') + out + QLatin1Char('\'');
+}
+
+struct FileCopy {
+    QString relative;
+    qint64 size = 0;
+};
+
+QList<FileCopy> listFiles(const QString &root)
+{
+    QList<FileCopy> out;
+    const QDir base(root);
+    QDirIterator it(root, QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        it.next();
+        out.append({base.relativeFilePath(it.filePath()), it.fileInfo().size()});
+    }
+    return out;
+}
+
+/// Copies one file next to its final name, then renames: a crash never leaves a short file under
+/// the real name. A file that is already there with the same size is kept.
+bool copyFile(const QString &from, const QString &to, qint64 size, QString *error)
+{
+    if (QFileInfo::exists(to) && QFileInfo(to).size() == size)
+        return true;
+    QDir().mkpath(QFileInfo(to).absolutePath());
+    const QString part = to + QStringLiteral(".part");
+    QFile::remove(part);
+    if (!QFile::copy(from, part)) {
+        *error = QStringLiteral("Could not copy %1").arg(QFileInfo(from).fileName());
+        return false;
+    }
+    if (QFileInfo(part).size() != size) {
+        QFile::remove(part);
+        *error = QStringLiteral("%1 changed while it was copied").arg(QFileInfo(from).fileName());
+        return false;
+    }
+    QFile::remove(to);
+    if (!QFile::rename(part, to)) {
+        *error = QStringLiteral("Could not store %1").arg(QFileInfo(to).fileName());
+        return false;
+    }
+    return true;
+}
+
+/// Runs `work` on a short-lived connection to `path`.
+template <class Fn> bool withConnection(const QString &path, bool readOnly, Fn work)
+{
+    const QString name = QStringLiteral("panbooru-backup-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    bool ok = false;
+    {
+        QSqlDatabase db = store::openConnection(path, name, readOnly);
+        if (db.isOpen())
+            ok = work(db);
+        db.close();
+    }
+    QSqlDatabase::removeDatabase(name);
+    return ok;
+}
+
+int schemaVersionOf(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    if (q.exec(QStringLiteral("select coalesce(max(version), 0) from schema_migrations")) && q.next())
+        return q.value(0).toInt();
+    return -1;
+}
+} // namespace
+
+BackupService::BackupService(Backend &backend) : Service(backend)
+{
+    m_pool.setMaxThreadCount(1);
+}
+
+BackupService::~BackupService()
+{
+    m_cancel = true;
+    m_pool.waitForDone();
+}
+
+void BackupService::stop()
+{
+    m_cancel = true;
+    m_pool.waitForDone();
+}
+
+void BackupService::backup(const QString &destination, QObject *context,
+                           std::function<void(const BackupResult &)> done)
+{
+    auto reply = [this, context = QPointer<QObject>(context), done = std::move(done)](BackupResult r) {
+        QTimer::singleShot(0, context ? context.data() : static_cast<QObject *>(this),
+                           [r = std::move(r), done] { done(r); });
+    };
+    if (m_running || backend().inMaintenance()) {
+        reply(failure(QStringLiteral("A backup or restore is already running")));
+        return;
+    }
+    if (destination.isEmpty() || (!QDir(destination).exists() && !QDir().mkpath(destination))) {
+        reply(failure(QStringLiteral("The backup folder could not be created")));
+        return;
+    }
+    QDir parent(destination);
+    QString name = QStringLiteral("Panbooru-backup-") +
+                   QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    QString folder = parent.filePath(name);
+    for (int n = 2; QFileInfo::exists(folder); ++n)
+        folder = parent.filePath(name + QStringLiteral("-%1").arg(n));
+    if (!QDir().mkpath(folder)) {
+        reply(failure(QStringLiteral("The backup folder could not be created")));
+        return;
+    }
+
+    m_running = true;
+    m_cancel = false;
+    backend().setMaintenance(true); // writes are refused from here on
+
+    auto finish = [this, folder, reply](BackupResult r) {
+        r.folder = folder;
+        if (!r.ok)
+            QDir(folder).removeRecursively();
+        backend().setMaintenance(false);
+        m_running = false;
+        reply(std::move(r));
+    };
+
+    auto snapshotError = std::make_shared<QString>();
+    backend().db().run(
+        [target = folder + QStringLiteral("/library.sqlite"), snapshotError](QSqlDatabase &db) {
+            // A consistent copy of the live database, WAL included, without stopping the DB thread.
+            QSqlQuery q(db);
+            if (!q.exec(QStringLiteral("vacuum into ") + sqlQuote(target)))
+                *snapshotError = q.lastError().text();
+        },
+        this, [this, folder, snapshotError, finish] {
+            if (!snapshotError->isEmpty()) {
+                finish(failure(QStringLiteral("The library database could not be copied")));
+                return;
+            }
+            const DataPaths paths = backend().paths();
+            m_pool.start([this, folder, paths, finish] {
+                auto result = std::make_shared<BackupResult>();
+                const QList<FileCopy> files = listFiles(paths.originals());
+                qint64 bytes = 0;
+                int copied = 0;
+                QString error;
+                bool ok = true;
+                for (const FileCopy &f : files) {
+                    if (m_cancel) {
+                        error = QStringLiteral("Backup was cancelled");
+                        ok = false;
+                        break;
+                    }
+                    if (!copyFile(paths.originals() + QLatin1Char('/') + f.relative,
+                                  folder + QStringLiteral("/originals/") + f.relative, f.size, &error)) {
+                        ok = false;
+                        break;
+                    }
+                    bytes += f.size;
+                    ++copied;
+                    const int total = int(files.size());
+                    QMetaObject::invokeMethod(this, [this, copied, total] { emit progress(copied, total); },
+                                              Qt::QueuedConnection);
+                }
+                if (ok) {
+                    QJsonObject manifest{{"format", QLatin1String(kBackupFormat)},
+                                         {"schemaVersion", store::latestVersion()},
+                                         {"createdAt", QDateTime::currentMSecsSinceEpoch()},
+                                         {"originals", copied},
+                                         {"bytes", double(bytes)}};
+                    QFile out(folder + QStringLiteral("/backup.json"));
+                    if (!out.open(QIODevice::WriteOnly) ||
+                        out.write(QJsonDocument(manifest).toJson()) < 0) {
+                        error = QStringLiteral("The backup description could not be written");
+                        ok = false;
+                    }
+                }
+                result->ok = ok;
+                result->error = error;
+                result->originals = copied;
+                result->bytes = bytes;
+                result->schemaVersion = store::latestVersion();
+                QMetaObject::invokeMethod(this, [finish, result] { finish(*result); }, Qt::QueuedConnection);
+            });
+        });
+}
+
+BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths)
+{
+    const QDir folder(backupFolder);
+    QFile manifestFile(folder.filePath(QStringLiteral("backup.json")));
+    if (!manifestFile.open(QIODevice::ReadOnly))
+        return failure(QStringLiteral("This folder is not a Panbooru backup"));
+    const QJsonObject manifest = QJsonDocument::fromJson(manifestFile.readAll()).object();
+    if (manifest.value(QStringLiteral("format")).toString() != QLatin1String(kBackupFormat))
+        return failure(QStringLiteral("This folder is not a Panbooru backup"));
+    const int version = manifest.value(QStringLiteral("schemaVersion")).toInt(-1);
+    if (version < 0)
+        return failure(QStringLiteral("This folder is not a Panbooru backup"));
+    if (version > store::latestVersion())
+        return failure(QStringLiteral("This backup was made by a newer Panbooru (library version %1, this "
+                                      "build knows %2). Update Panbooru to restore it.")
+                           .arg(version)
+                           .arg(store::latestVersion()));
+    const QString source = folder.filePath(QStringLiteral("library.sqlite"));
+    if (!QFileInfo::exists(source))
+        return failure(QStringLiteral("The backup has no library database"));
+
+    // The database inside must agree with its description, and be intact.
+    int actual = -1;
+    bool intact = false;
+    withConnection(source, true, [&](QSqlDatabase &db) {
+        actual = schemaVersionOf(db);
+        QSqlQuery q(db);
+        intact = q.exec(QStringLiteral("pragma quick_check")) && q.next() &&
+                 q.value(0).toString() == QLatin1String("ok");
+        return true;
+    });
+    if (actual > store::latestVersion())
+        return failure(QStringLiteral("This backup was made by a newer Panbooru (library version %1, this "
+                                      "build knows %2). Update Panbooru to restore it.")
+                           .arg(actual)
+                           .arg(store::latestVersion()));
+    if (actual < 0 || !intact)
+        return failure(QStringLiteral("The backup's database is damaged"));
+
+    // Only an empty library may be replaced.
+    if (QFileInfo::exists(paths.database())) {
+        bool empty = true;
+        const bool opened = withConnection(paths.database(), true, [&](QSqlDatabase &db) {
+            for (const char *table : {"saved_items", "albums", "favorites", "saved_searches", "workspaces"}) {
+                QSqlQuery q(db);
+                if (q.exec(QStringLiteral("select count(*) from ") + QLatin1String(table)) && q.next() &&
+                    q.value(0).toInt() > 0)
+                    empty = false;
+            }
+            return true;
+        });
+        if (opened && !empty)
+            return failure(QStringLiteral("The data folder already holds a library. Restore needs an empty one."));
+    }
+    if (!listFiles(paths.originals()).isEmpty())
+        return failure(QStringLiteral("The data folder already holds originals. Restore needs an empty one."));
+
+    // Originals first (they are the large, slow part), the database last: the library becomes
+    // visible only when everything it points at is in place.
+    BackupResult result;
+    const QString sourceOriginals = folder.filePath(QStringLiteral("originals"));
+    QString error;
+    for (const FileCopy &f : listFiles(sourceOriginals)) {
+        if (!copyFile(sourceOriginals + QLatin1Char('/') + f.relative,
+                      paths.originals() + QLatin1Char('/') + f.relative, f.size, &error))
+            return failure(error);
+        result.bytes += f.size;
+        ++result.originals;
+    }
+    const int expected = manifest.value(QStringLiteral("originals")).toInt(-1);
+    if (expected >= 0 && expected != result.originals)
+        return failure(QStringLiteral("The backup is incomplete: %1 of %2 originals found")
+                           .arg(result.originals)
+                           .arg(expected));
+
+    QDir().mkpath(paths.root);
+    for (const QString &suffix : {QString(), QStringLiteral("-wal"), QStringLiteral("-shm")})
+        QFile::remove(paths.database() + suffix);
+    const QString part = paths.database() + QStringLiteral(".restore");
+    QFile::remove(part);
+    if (!QFile::copy(source, part) || !QFile::rename(part, paths.database()))
+        return failure(QStringLiteral("The library database could not be restored"));
+
+    // Derivatives and cover previews are not in a backup; forget their rows so they regenerate.
+    const bool cleaned = withConnection(paths.database(), false, [](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        return q.exec(QStringLiteral("delete from derivatives"));
+    });
+    if (!cleaned)
+        return failure(QStringLiteral("The restored library could not be opened"));
+    result.ok = true;
+    result.folder = backupFolder;
+    result.schemaVersion = actual;
+    return result;
+}
+
+} // namespace panbooru::backend::jobs
