@@ -1,4 +1,5 @@
 #include "archiveimport.h"
+#include "originalstore.h"
 
 #include "backend/library/albumservice.h"
 #include "backend/library/sqlutil.h"
@@ -254,7 +255,7 @@ ArchiveApplied applyArchiveItem(QSqlDatabase &db, const ArchiveItem &item, bool 
     }
     if (itemId.isEmpty())
         return out;
-    if (attachOriginal && !item.originalSha256.isEmpty()) {
+    if (attachOriginal && !item.originalSha256.isEmpty() && !item.relativePath.isEmpty()) {
         const QString mediaState = scalar(db,
                                           QStringLiteral("select media_objects.state from saved_items join "
                                                          "media_objects on media_objects.id = saved_items.media_id "
@@ -265,7 +266,7 @@ ArchiveApplied applyArchiveItem(QSqlDatabase &db, const ArchiveItem &item, bool 
             const QString mediaId = scalar(db, QStringLiteral("select id from media_objects where content_hash = ?"),
                                            {item.originalSha256})
                                         .toString();
-            const QString relative = QStringLiteral("originals/") + item.originalSha256;
+            const QString relative = item.relativePath;
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
             QString id = mediaId;
             if (mediaId.isEmpty()) {
@@ -273,13 +274,13 @@ ArchiveApplied applyArchiveItem(QSqlDatabase &db, const ArchiveItem &item, bool 
                 run(db,
                     QStringLiteral("insert into media_objects (id, content_hash, relative_path, mime, "
                                    "byte_size, verified_at, state) values (?, ?, ?, ?, ?, ?, 'ready')"),
-                    {id, item.originalSha256, relative, QStringLiteral("application/octet-stream"),
+                    {id, item.originalSha256, relative, item.mime,
                      qint64(item.byteSize), now});
             } else {
                 run(db,
                     QStringLiteral("update media_objects set relative_path = ?, mime = ?, byte_size = ?, "
                                    "verified_at = ?, state = 'ready' where id = ?"),
-                    {relative, QStringLiteral("application/octet-stream"), qint64(item.byteSize), now, id});
+                    {relative, item.mime, qint64(item.byteSize), now, id});
             }
             run(db, QStringLiteral("update saved_items set media_id = ? where id = ?"), {id, itemId});
             // The original is stored: its download job (which could never succeed for the synthetic
@@ -377,11 +378,27 @@ ArchiveImportResult ArchiveImportService::run(const QString &zipPath, bool dryRu
             break;
         if (skip.contains(item.source + QLatin1Char('\n') + item.remoteId))
             continue;
-        // Bytes first: the original must sit in `originals/<sha256>`, verified, before the item
+        // Bytes first: the original must sit in the OriginalStore layout, verified, before the item
         // points at it.
-        const QString finalPath = originals.filePath(item.originalSha256);
-        bool bytesOk = QFileInfo(finalPath).size() == qint64(item.byteSize) && QFileInfo::exists(finalPath);
-        if (!bytesOk) {
+        ArchiveItem stored = item;
+        bool bytesOk = false;
+        if (!item.originalSha256.isEmpty()) {
+            backend().db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                q.prepare(QStringLiteral("select relative_path, mime from media_objects where content_hash = ? "
+                                         "and state = 'ready'"));
+                q.addBindValue(item.originalSha256);
+                if (q.exec() && q.next()) {
+                    const QString rel = q.value(0).toString();
+                    if (QFileInfo(backend().paths().root + QLatin1Char('/') + rel).size() == qint64(item.byteSize)) {
+                        stored.relativePath = rel;
+                        stored.mime = q.value(1).toString();
+                        bytesOk = true;
+                    }
+                }
+            });
+        }
+        if (!bytesOk && !item.originalSha256.isEmpty()) {
             const ZipEntry *entry = zip.find(QStringLiteral("files/") + item.originalSha256);
             const QString temp = backend().paths().tmp() + QStringLiteral("/archive-") + newId();
             QFile out(temp);
@@ -396,9 +413,13 @@ ArchiveImportResult ArchiveImportService::run(const QString &zipPath, bool dryRu
                 out.close();
                 if (extracted && written == qint64(item.byteSize) &&
                     QString::fromLatin1(hash.result().toHex()) == item.originalSha256) {
-                    if (QFile::exists(finalPath))
-                        QFile::remove(finalPath);
-                    bytesOk = QFile::rename(temp, finalPath);
+                    stored.mime = OriginalStore::sniffMediaMime(temp);
+                    if (stored.mime.isEmpty())
+                        stored.mime = QStringLiteral("application/octet-stream");
+                    const QString ext = OriginalStore::extensionFor(QString(), stored.mime);
+                    if (auto *store = backend().service<OriginalStore>())
+                        stored.relativePath = store->promoteFile(temp, item.originalSha256, ext);
+                    bytesOk = !stored.relativePath.isEmpty();
                 }
             }
             if (!bytesOk) {
@@ -409,7 +430,7 @@ ArchiveImportResult ArchiveImportService::run(const QString &zipPath, bool dryRu
             ++result.originals;
         }
         ArchiveApplied applied;
-        backend().db().runBlocking([&](QSqlDatabase &db) { applied = applyArchiveItem(db, item, true); });
+        backend().db().runBlocking([&](QSqlDatabase &db) { applied = applyArchiveItem(db, stored, true); });
         if (!applied.ok) {
             result.conflicts.append({item.source, item.remoteId, {}});
             continue;

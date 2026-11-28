@@ -267,12 +267,14 @@ private slots:
         QCOMPARE(scalar(b, "select count(*) from media_objects where state = 'ready'").toInt(), 2);
         QCOMPARE(scalar(b, "select count(*) from saved_items where media_id is not null").toInt(), 3);
         QCOMPARE(scalar(b, "select count(*) from jobs where state = 'succeeded' and kind = 'original'").toInt(), 3);
-        QCOMPARE(scalar(b, "select relative_path from media_objects where content_hash = '" + sha(f2) + "'").toString(),
-                 QString("originals/") + sha(f2));
-        QFile stored(b.paths().originals() + "/" + sha(f2));
+        const QString rel =
+            scalar(b, "select relative_path from media_objects where content_hash = '" + sha(f2) + "'").toString();
+        // Same layout as OriginalStore: originals/ab/cd/<sha256>.<ext>
+        QVERIFY(rel.startsWith("originals/" + sha(f2).left(2) + "/" + sha(f2).mid(2, 2) + "/" + sha(f2)));
+        QFile stored(b.paths().root + "/" + rel);
         QVERIFY(stored.open(QIODevice::ReadOnly));
         QCOMPARE(stored.readAll(), f2);
-        QVERIFY(!QFileInfo::exists(b.paths().originals() + "/" + sha(f3))); // the corrupt file was not kept
+        QCOMPARE(scalar(b, "select count(*) from media_objects where content_hash = '" + sha(f3) + "'").toInt(), 0); // the corrupt file was not kept
         QCOMPARE(QDir(b.paths().tmp()).entryList(QDir::Files).size(), 0);   // no temp files left
         bool favorites = false;
         bool albums = false;

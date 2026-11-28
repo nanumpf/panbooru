@@ -43,6 +43,8 @@ struct ArchiveItem {
     bool favorite = false;
     QStringList albums;
     QString originalSha256; ///< Empty: the archive carries no bytes for this item.
+    QString relativePath;   ///< Set by the importer once the original is stored (OriginalStore layout).
+    QString mime;
 };
 
 struct ArchiveManifest {
