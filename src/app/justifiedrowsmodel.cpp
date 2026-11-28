@@ -1,0 +1,210 @@
+#include "justifiedrowsmodel.h"
+
+#include <cmath>
+
+using panbooru::core::GalleryPost;
+using panbooru::core::GalleryRow;
+
+JustifiedRowsModel::JustifiedRowsModel(QObject *parent) : QAbstractListModel(parent) {}
+
+int JustifiedRowsModel::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : m_rowCount;
+}
+
+QHash<int, QByteArray> JustifiedRowsModel::roleNames() const
+{
+    return {
+        {RowIndexRole, "rowIndex"},     {RowYRole, "rowY"},   {RowHeightRole, "rowHeight"},
+        {FirstIndexRole, "firstIndex"}, {TilesRole, "tiles"},
+    };
+}
+
+QVariant JustifiedRowsModel::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_layout.rowCount())
+        return {};
+    const GalleryRow &row = m_layout.rows()[index.row()];
+    switch (role) {
+    case RowIndexRole:
+        return index.row();
+    case RowYRole:
+        return row.y;
+    case RowHeightRole:
+        return row.height;
+    case FirstIndexRole:
+        return row.firstIndex;
+    case TilesRole: {
+        QVariantList tiles;
+        tiles.reserve(row.tiles.size());
+        for (const auto &tile : row.tiles) {
+            tiles.append(QVariantMap{{"index", tile.index},
+                                     {"id", tile.id},
+                                     {"x", tile.x},
+                                     {"width", tile.width},
+                                     {"height", tile.height}});
+        }
+        return tiles;
+    }
+    default:
+        return {};
+    }
+}
+
+QList<GalleryPost> JustifiedRowsModel::convert(const QVariantList &posts)
+{
+    QList<GalleryPost> out;
+    out.reserve(posts.size());
+    for (const QVariant &value : posts) {
+        const QVariantMap post = value.toMap();
+        out.append({post.value("id").toString(), post.value("width").toDouble(),
+                    post.value("height").toDouble()});
+    }
+    return out;
+}
+
+void JustifiedRowsModel::relayout(const std::function<bool()> &change)
+{
+    const double heightBefore = m_layout.totalHeight();
+    const int rowsBefore = m_rowCount;
+    beginResetModel();
+    const bool changed = change();
+    m_rowCount = int(m_layout.rowCount());
+    endResetModel();
+    if (!changed)
+        return;
+    if (rowsBefore != m_rowCount)
+        emit countChanged();
+    if (heightBefore != m_layout.totalHeight())
+        emit totalHeightChanged();
+}
+
+void JustifiedRowsModel::setPosts(const QVariantList &posts)
+{
+    relayout([&] {
+        m_posts = posts;
+        m_layout.setPosts(convert(posts));
+        return true;
+    });
+    emit postsChanged();
+}
+
+void JustifiedRowsModel::clear()
+{
+    if (m_posts.isEmpty())
+        return;
+    relayout([&] {
+        m_posts.clear();
+        m_layout.clear();
+        return true;
+    });
+    emit postsChanged();
+}
+
+void JustifiedRowsModel::setContainerWidth(double width)
+{
+    const double before = m_layout.containerWidth();
+    // The reset only happens when the clamped width actually differs.
+    if (std::max(width, panbooru::core::GalleryLayout::minContainerWidth) == before)
+        return;
+    relayout([&] { return m_layout.setContainerWidth(width); });
+    emit containerWidthChanged();
+}
+
+void JustifiedRowsModel::setTargetHeight(double height)
+{
+    if (height == m_layout.targetHeight())
+        return;
+    relayout([&] { return m_layout.setTargetHeight(height); });
+    emit targetHeightChanged();
+}
+
+void JustifiedRowsModel::setGeometry(double width, double targetHeight)
+{
+    const bool widthChanges =
+        std::max(width, panbooru::core::GalleryLayout::minContainerWidth) != containerWidth();
+    const bool heightChanges = targetHeight != m_layout.targetHeight();
+    if (!widthChanges && !heightChanges)
+        return;
+    relayout([&] {
+        // Both setters relayout; the model is already inside one reset.
+        const bool a = m_layout.setContainerWidth(width);
+        const bool b = m_layout.setTargetHeight(targetHeight);
+        return a || b;
+    });
+    if (widthChanges)
+        emit containerWidthChanged();
+    if (heightChanges)
+        emit targetHeightChanged();
+}
+
+void JustifiedRowsModel::setAnchorInset(double inset)
+{
+    if (inset == m_anchorInset)
+        return;
+    m_anchorInset = inset;
+    emit anchorInsetChanged();
+}
+
+void JustifiedRowsModel::appendPosts(const QVariantList &posts)
+{
+    if (posts.isEmpty())
+        return;
+    const int rowsBefore = m_rowCount;
+    const double heightBefore = m_layout.totalHeight();
+    m_posts.append(posts);
+    const int firstChanged = m_layout.append(convert(posts));
+    const int rowsAfter = int(m_layout.rowCount());
+    if (rowsAfter > rowsBefore) {
+        beginInsertRows({}, rowsBefore, rowsAfter - 1);
+        m_rowCount = rowsAfter;
+        endInsertRows();
+    }
+    // The previous last row may have absorbed new tiles; earlier rows are untouched.
+    if (firstChanged < rowsBefore)
+        emit dataChanged(index(firstChanged), index(rowsBefore - 1));
+    if (rowsAfter != rowsBefore)
+        emit countChanged();
+    if (heightBefore != m_layout.totalHeight())
+        emit totalHeightChanged();
+    emit postsChanged();
+}
+
+QVariantMap JustifiedRowsModel::postAt(int index) const
+{
+    if (index < 0 || index >= m_posts.size())
+        return {};
+    return m_posts[index].toMap();
+}
+
+int JustifiedRowsModel::indexOfId(const QString &id) const
+{
+    return m_layout.indexOfId(id);
+}
+
+int JustifiedRowsModel::rowForIndex(int index) const
+{
+    return m_layout.rowForIndex(index);
+}
+
+int JustifiedRowsModel::indexAt(double x, double y) const
+{
+    return m_layout.indexAt(x, y);
+}
+
+QVariantMap JustifiedRowsModel::anchorFor(double contentY) const
+{
+    const auto anchor = m_layout.anchorFor(contentY, m_anchorInset);
+    return {{"id", anchor.id}, {"offset", anchor.offset}};
+}
+
+double JustifiedRowsModel::contentYForAnchor(const QString &id, double offset) const
+{
+    return m_layout.contentYForAnchor(id, offset, m_anchorInset).value_or(qQNaN());
+}
+
+double JustifiedRowsModel::centeredContentY(const QString &id, double contentY, double viewHeight,
+                                            double topInset) const
+{
+    return m_layout.centeredContentY(id, contentY, viewHeight, topInset).value_or(qQNaN());
+}

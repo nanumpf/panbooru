@@ -1,0 +1,21 @@
+{
+	"request": {
+		"method": "POST",
+		"path": "/api/library/albums",
+		"body": {
+			"name": "zz-origin"
+		}
+	},
+	"status": 403,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "131"
+	},
+	"response": {
+		"code": "FORBIDDEN",
+		"message": "Cross-origin request rejected",
+		"retryable": false,
+		"requestId": "<requestId>"
+	}
+}

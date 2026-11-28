@@ -1,0 +1,1271 @@
+{
+	"generatedFrom": "panbooru/src/lib/progress.ts",
+	"sourceCommit": "4131e4d78cae4c0d1e49d8682014903c44234bfd",
+	"cases": [
+		{
+			"name": "viewer-on-third",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": "c",
+				"mode": "viewer"
+			},
+			"position": 3,
+			"advanced": 3,
+			"furthestPost": null,
+			"progress": null,
+			"text": null
+		},
+		{
+			"name": "gallery-never-counts",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": "c",
+				"mode": "gallery"
+			},
+			"position": 0,
+			"advanced": 0,
+			"furthestPost": null,
+			"progress": null,
+			"text": null
+		},
+		{
+			"name": "unknown-post",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": "zzz",
+				"mode": "viewer"
+			},
+			"position": 0,
+			"advanced": 0,
+			"furthestPost": null,
+			"progress": null,
+			"text": null
+		},
+		{
+			"name": "no-post-id",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": null,
+				"mode": "viewer"
+			},
+			"position": 0,
+			"advanced": 0,
+			"furthestPost": null,
+			"progress": null,
+			"text": null
+		},
+		{
+			"name": "empty-post-id",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": "",
+				"mode": "viewer"
+			},
+			"position": 0,
+			"advanced": 0,
+			"furthestPost": null,
+			"progress": null,
+			"text": null
+		},
+		{
+			"name": "furthest-ahead-of-viewer",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": "a",
+				"mode": "viewer",
+				"furthest": 3
+			},
+			"position": 1,
+			"advanced": 3,
+			"furthestPost": {
+				"id": "c",
+				"width": 1,
+				"height": 1,
+				"tags": [],
+				"mediaRef": "c"
+			},
+			"progress": {
+				"furthest": 3,
+				"total": 4,
+				"known": false,
+				"percent": 75
+			},
+			"text": {
+				"count": "3",
+				"total": null,
+				"title": "3 viewed"
+			}
+		},
+		{
+			"name": "viewer-ahead-of-furthest",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": "d",
+				"mode": "viewer",
+				"furthest": 3
+			},
+			"position": 4,
+			"advanced": 4,
+			"furthestPost": {
+				"id": "c",
+				"width": 1,
+				"height": 1,
+				"tags": [],
+				"mediaRef": "c"
+			},
+			"progress": {
+				"furthest": 3,
+				"total": 4,
+				"known": false,
+				"percent": 75
+			},
+			"text": {
+				"count": "3",
+				"total": null,
+				"title": "3 viewed"
+			}
+		},
+		{
+			"name": "gallery-keeps-furthest",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": "d",
+				"mode": "gallery",
+				"furthest": 3
+			},
+			"position": 0,
+			"advanced": 3,
+			"furthestPost": {
+				"id": "c",
+				"width": 1,
+				"height": 1,
+				"tags": [],
+				"mediaRef": "c"
+			},
+			"progress": {
+				"furthest": 3,
+				"total": 4,
+				"known": false,
+				"percent": 75
+			},
+			"text": {
+				"count": "3",
+				"total": null,
+				"title": "3 viewed"
+			}
+		},
+		{
+			"name": "furthest-loaded",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": null,
+				"mode": "gallery",
+				"furthest": 2
+			},
+			"position": 0,
+			"advanced": 2,
+			"furthestPost": {
+				"id": "b",
+				"width": 1,
+				"height": 1,
+				"tags": [],
+				"mediaRef": "b"
+			},
+			"progress": {
+				"furthest": 2,
+				"total": 4,
+				"known": false,
+				"percent": 50
+			},
+			"text": {
+				"count": "2",
+				"total": null,
+				"title": "2 viewed"
+			}
+		},
+		{
+			"name": "furthest-not-loaded",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": null,
+				"mode": "gallery",
+				"furthest": 9
+			},
+			"position": 0,
+			"advanced": 9,
+			"furthestPost": null,
+			"progress": {
+				"furthest": 9,
+				"total": 9,
+				"known": false,
+				"percent": 100
+			},
+			"text": {
+				"count": "9",
+				"total": null,
+				"title": "9 viewed"
+			}
+		},
+		{
+			"name": "no-progress",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": null,
+				"mode": "gallery"
+			},
+			"position": 0,
+			"advanced": 0,
+			"furthestPost": null,
+			"progress": null,
+			"text": null
+		},
+		{
+			"name": "zero-furthest",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": null,
+				"mode": "gallery",
+				"furthest": 0
+			},
+			"position": 0,
+			"advanced": 0,
+			"furthestPost": null,
+			"progress": null,
+			"text": null
+		},
+		{
+			"name": "known-total",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": null,
+				"mode": "gallery",
+				"furthest": 1240,
+				"total": 18302
+			},
+			"position": 0,
+			"advanced": 1240,
+			"furthestPost": null,
+			"progress": {
+				"furthest": 1240,
+				"total": 18302,
+				"known": true,
+				"percent": 6
+			},
+			"text": {
+				"count": "1,240",
+				"total": "18,302",
+				"title": "6% · 1,240 of 18,302 viewed"
+			}
+		},
+		{
+			"name": "total-equals-furthest",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": null,
+				"mode": "gallery",
+				"furthest": 50,
+				"total": 50
+			},
+			"position": 0,
+			"advanced": 50,
+			"furthestPost": null,
+			"progress": {
+				"furthest": 50,
+				"total": 50,
+				"known": true,
+				"percent": 100
+			},
+			"text": {
+				"count": "50",
+				"total": "50",
+				"title": "100% · 50 of 50 viewed"
+			}
+		},
+		{
+			"name": "total-below-furthest",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": null,
+				"mode": "gallery",
+				"furthest": 50,
+				"total": 20
+			},
+			"position": 0,
+			"advanced": 50,
+			"furthestPost": null,
+			"progress": {
+				"furthest": 50,
+				"total": 50,
+				"known": false,
+				"percent": 100
+			},
+			"text": {
+				"count": "50",
+				"total": null,
+				"title": "50 viewed"
+			}
+		},
+		{
+			"name": "unknown-total-uses-loaded",
+			"view": {
+				"posts": [
+					{
+						"id": "p0",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p0"
+					},
+					{
+						"id": "p1",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p1"
+					},
+					{
+						"id": "p2",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p2"
+					},
+					{
+						"id": "p3",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p3"
+					},
+					{
+						"id": "p4",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p4"
+					},
+					{
+						"id": "p5",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p5"
+					},
+					{
+						"id": "p6",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p6"
+					},
+					{
+						"id": "p7",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p7"
+					},
+					{
+						"id": "p8",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p8"
+					},
+					{
+						"id": "p9",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p9"
+					},
+					{
+						"id": "p10",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p10"
+					},
+					{
+						"id": "p11",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p11"
+					},
+					{
+						"id": "p12",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p12"
+					},
+					{
+						"id": "p13",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p13"
+					},
+					{
+						"id": "p14",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p14"
+					},
+					{
+						"id": "p15",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p15"
+					},
+					{
+						"id": "p16",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p16"
+					},
+					{
+						"id": "p17",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p17"
+					},
+					{
+						"id": "p18",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p18"
+					},
+					{
+						"id": "p19",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p19"
+					},
+					{
+						"id": "p20",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p20"
+					},
+					{
+						"id": "p21",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p21"
+					},
+					{
+						"id": "p22",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p22"
+					},
+					{
+						"id": "p23",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p23"
+					},
+					{
+						"id": "p24",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p24"
+					},
+					{
+						"id": "p25",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p25"
+					},
+					{
+						"id": "p26",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p26"
+					},
+					{
+						"id": "p27",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p27"
+					},
+					{
+						"id": "p28",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p28"
+					},
+					{
+						"id": "p29",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p29"
+					},
+					{
+						"id": "p30",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p30"
+					},
+					{
+						"id": "p31",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p31"
+					},
+					{
+						"id": "p32",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p32"
+					},
+					{
+						"id": "p33",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p33"
+					},
+					{
+						"id": "p34",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p34"
+					},
+					{
+						"id": "p35",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p35"
+					},
+					{
+						"id": "p36",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p36"
+					},
+					{
+						"id": "p37",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p37"
+					},
+					{
+						"id": "p38",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p38"
+					},
+					{
+						"id": "p39",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "p39"
+					}
+				],
+				"postId": null,
+				"mode": "gallery",
+				"furthest": 3
+			},
+			"position": 0,
+			"advanced": 3,
+			"furthestPost": {
+				"id": "p2",
+				"width": 1,
+				"height": 1,
+				"tags": [],
+				"mediaRef": "p2"
+			},
+			"progress": {
+				"furthest": 3,
+				"total": 40,
+				"known": false,
+				"percent": 7
+			},
+			"text": {
+				"count": "3",
+				"total": null,
+				"title": "3 viewed"
+			}
+		},
+		{
+			"name": "unknown-total-furthest-beyond-loaded",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": null,
+				"mode": "gallery",
+				"furthest": 30
+			},
+			"position": 0,
+			"advanced": 30,
+			"furthestPost": null,
+			"progress": {
+				"furthest": 30,
+				"total": 30,
+				"known": false,
+				"percent": 100
+			},
+			"text": {
+				"count": "30",
+				"total": null,
+				"title": "30 viewed"
+			}
+		},
+		{
+			"name": "percent-rounds-down",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": null,
+				"mode": "gallery",
+				"furthest": 2,
+				"total": 3
+			},
+			"position": 0,
+			"advanced": 2,
+			"furthestPost": {
+				"id": "b",
+				"width": 1,
+				"height": 1,
+				"tags": [],
+				"mediaRef": "b"
+			},
+			"progress": {
+				"furthest": 2,
+				"total": 3,
+				"known": true,
+				"percent": 66
+			},
+			"text": {
+				"count": "2",
+				"total": "3",
+				"title": "66% · 2 of 3 viewed"
+			}
+		},
+		{
+			"name": "full",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": null,
+				"mode": "gallery",
+				"furthest": 7,
+				"total": 7
+			},
+			"position": 0,
+			"advanced": 7,
+			"furthestPost": null,
+			"progress": {
+				"furthest": 7,
+				"total": 7,
+				"known": true,
+				"percent": 100
+			},
+			"text": {
+				"count": "7",
+				"total": "7",
+				"title": "100% · 7 of 7 viewed"
+			}
+		},
+		{
+			"name": "thousand-separators",
+			"view": {
+				"posts": [
+					{
+						"id": "a",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "a"
+					},
+					{
+						"id": "b",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "b"
+					},
+					{
+						"id": "c",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "c"
+					},
+					{
+						"id": "d",
+						"width": 1,
+						"height": 1,
+						"tags": [],
+						"mediaRef": "d"
+					}
+				],
+				"postId": null,
+				"mode": "gallery",
+				"furthest": 1234567,
+				"total": 98765432
+			},
+			"position": 0,
+			"advanced": 1234567,
+			"furthestPost": null,
+			"progress": {
+				"furthest": 1234567,
+				"total": 98765432,
+				"known": true,
+				"percent": 1
+			},
+			"text": {
+				"count": "1,234,567",
+				"total": "98,765,432",
+				"title": "1% · 1,234,567 of 98,765,432 viewed"
+			}
+		}
+	]
+}

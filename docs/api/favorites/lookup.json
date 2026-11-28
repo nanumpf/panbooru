@@ -1,0 +1,24 @@
+{
+	"request": {
+		"method": "GET",
+		"path": "/api/library/favorites/lookup?remoteId=15358368",
+		"body": null
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "147"
+	},
+	"response": {
+		"data": {
+			"favorites": [
+				{
+					"remoteId": "15358368",
+					"itemId": "2de844c4-1e2f-4d8c-ade3-5e1d623e90c0"
+				}
+			]
+		},
+		"requestId": "<requestId>"
+	}
+}

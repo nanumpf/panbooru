@@ -1,0 +1,174 @@
+#include <QtTest>
+
+#include "core/workspace.h"
+#include "vectorutil.h"
+
+using namespace panbooru::core;
+
+namespace
+{
+
+QJsonObject jsonOf(const WorkspaceCheckpoint &checkpoint)
+{
+    return checkpointToJson(checkpoint);
+}
+
+QJsonValue jsonOf(const std::optional<WorkspaceCheckpoint> &checkpoint)
+{
+    return checkpoint ? QJsonValue(checkpointToJson(*checkpoint)) : QJsonValue();
+}
+
+std::optional<WorkspaceCheckpoint> storedFrom(const QJsonValue &draft)
+{
+    if (draft.isNull() || draft.isUndefined())
+        return std::nullopt;
+    return sanitizeCheckpoint(draft.toObject());
+}
+
+QJsonArray viewsJson(const QList<ExplorationView> &views)
+{
+    QJsonArray array;
+    for (const ExplorationView &view : views)
+        array.append(viewToJson(view));
+    return array;
+}
+
+} // namespace
+
+class TstWorkspace : public QObject
+{
+    Q_OBJECT
+
+    static QJsonObject vec() { return vectors::load("workspace"); }
+
+    static void rows(const char *group)
+    {
+        QTest::addColumn<QJsonObject>("testCase");
+        const QJsonArray cases = vec().value(group).toArray();
+        QVERIFY(!cases.isEmpty());
+        for (const QJsonValue &item : cases)
+            QTest::newRow(qPrintable(item.toObject().value("name").toString())) << item.toObject();
+    }
+
+private slots:
+    void emptyCheckpointMatches() { VERIFY_SAME(jsonOf(emptyCheckpoint()), vec().value("empty")); }
+
+    void sanitize_data() { rows("drafts"); }
+    void sanitize()
+    {
+        QFETCH(QJsonObject, testCase);
+        const WorkspaceCheckpoint saved = sanitizeCheckpoint(testCase.value("draft").toObject());
+        VERIFY_SAME(jsonOf(saved), testCase.value("expected"));
+        // Sanitizing a sanitized checkpoint changes nothing.
+        VERIFY_SAME(jsonOf(sanitizeCheckpoint(jsonOf(saved))), testCase.value("expected"));
+    }
+
+    void parse_data() { rows("parseInputs"); }
+    void parse()
+    {
+        QFETCH(QJsonObject, testCase);
+        VERIFY_SAME(jsonOf(parseCheckpoint(testCase.value("value"))), testCase.value("parsed"));
+        VERIFY_SAME(jsonOf(readCheckpoint(testCase.value("value"))), testCase.value("read"));
+    }
+
+    void fromLiveViews_data() { rows("liveCases"); }
+    void fromLiveViews()
+    {
+        QFETCH(QJsonObject, testCase);
+        QList<ExplorationView> views;
+        for (const QJsonValue &item : testCase.value("views").toArray())
+            views.append(viewFromJson(item.toObject()));
+        const QString activeId = testCase.value("activeId").toString();
+        const WorkspaceCheckpoint saved = sanitizeCheckpoint(checkpointFromViews(views, activeId));
+        VERIFY_SAME(jsonOf(saved), testCase.value("checkpoint"));
+        const QList<ExplorationView> restoredViews = explorationViews(saved.views);
+        VERIFY_SAME(viewsJson(restoredViews), testCase.value("explorationViews"));
+        const NavigationState nav = restoreNavigation(restoredViews, saved.activeId);
+        VERIFY_SAME(navigationToJson(nav), testCase.value("restored"));
+    }
+
+    void patch_data() { rows("patches"); }
+    void patch()
+    {
+        QFETCH(QJsonObject, testCase);
+        QJsonObject patch = testCase.value("patch").toObject();
+        const WorkspaceCheckpoint result =
+            patchCheckpoint(storedFrom(testCase.value("initial")), patch);
+        VERIFY_SAME(jsonOf(result), testCase.value("expected"));
+    }
+
+    void retain_data() { rows("retains"); }
+    void retain()
+    {
+        QFETCH(QJsonObject, testCase);
+        const WorkspaceCheckpoint result = retainTemporaryAlbums(
+            storedFrom(testCase.value("initial")), vectors::strings(testCase.value("ids")));
+        VERIFY_SAME(jsonOf(result), testCase.value("expected"));
+    }
+
+    void temporaryAlbumLookup_data() { rows("lookups"); }
+    void temporaryAlbumLookup()
+    {
+        QFETCH(QJsonObject, testCase);
+        const auto album =
+            temporaryAlbum(storedFrom(testCase.value("initial")), testCase.value("id").toString());
+        const QJsonValue actual = album ? QJsonValue(temporaryAlbumToJson(*album)) : QJsonValue();
+        VERIFY_SAME(actual, testCase.value("expected"));
+    }
+
+    void closedLimitIsThirty()
+    {
+        QJsonArray closed;
+        for (int i = 0; i < 45; ++i)
+            closed.append(QJsonObject{{"kind", "album"}, {"id", QString::number(i)}});
+        const auto checkpoint = sanitizeCheckpoint({{"closed", closed}});
+        QCOMPARE(checkpoint.closed.size(), kClosedLimit);
+        QCOMPARE(checkpoint.closed.first().album.id, QString("0"));
+    }
+
+    void backAndForwardStayOnRestoredEntry()
+    {
+        const QJsonObject draft{
+            {"views", QJsonArray{QJsonObject{{"id", "f"}, {"query", "forest"}}}},
+            {"activeId", "f"}};
+        const auto saved = sanitizeCheckpoint(draft);
+        const NavigationState restored =
+            restoreNavigation(explorationViews(saved.views), saved.activeId);
+        QCOMPARE(back(restored), restored);
+        QCOMPARE(forward(restored), restored);
+        const NavigationState changed = replaceTag(restored, "night");
+        QCOMPARE(activeView(changed).query, QString("night"));
+        QCOMPARE(activeView(back(changed)).query, QString("forest"));
+        QCOMPARE(activeView(forward(back(changed))).query, QString("night"));
+    }
+
+    void checkpointKeepsNoNavigationHistoryOrViewerState()
+    {
+        const auto saved = sanitizeCheckpoint(
+            {{"views", QJsonArray{QJsonObject{
+                           {"id", "f"}, {"query", "q"}, {"zoom", 2}, {"past", QJsonArray{1}}}}},
+             {"activeId", "f"}});
+        const QString text = QString::fromUtf8(QJsonDocument(jsonOf(saved)).toJson());
+        for (const char *key : {"zoom", "pan", "videoPosition", "currentTime", "past", "future"})
+            QVERIFY2(!text.contains(QString("\"%1\"").arg(key)), key);
+    }
+
+    void names()
+    {
+        QCOMPARE(defaultWorkspaceName({}), QString("Workspace"));
+        QCOMPARE(defaultWorkspaceName({"workspace"}), QString("Workspace 2"));
+        QCOMPARE(defaultWorkspaceName({"Workspace", "WORKSPACE 2", "x"}), QString("Workspace 3"));
+        QCOMPARE(defaultWorkspaceName({"Workspace", "Workspace 3"}), QString("Workspace 2"));
+
+        auto checkpoint = sanitizeCheckpoint(
+            {{"views", QJsonArray{QJsonObject{{"id", "a"}, {"query", "  raw  "}}}},
+             {"activeId", "a"}});
+        QCOMPARE(workspaceNameFor(checkpoint), QString("raw"));
+        checkpoint.views[0].applied = AppliedView{QString(200, 'x'), {}, {}, "Newest"};
+        QCOMPARE(workspaceNameFor(checkpoint).size(), 80);
+        QCOMPARE(workspaceNameFor(emptyCheckpoint()), QString("Workspace"));
+    }
+};
+
+QTEST_APPLESS_MAIN(TstWorkspace)
+#include "tst_workspace.moc"

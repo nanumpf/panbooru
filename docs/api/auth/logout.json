@@ -1,0 +1,19 @@
+{
+	"request": {
+		"method": "POST",
+		"path": "/api/auth/logout",
+		"body": null
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "83"
+	},
+	"response": {
+		"data": {
+			"authenticated": false
+		},
+		"requestId": "<requestId>"
+	}
+}

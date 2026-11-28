@@ -1,0 +1,16 @@
+{
+	"request": {
+		"method": "POST",
+		"path": "/api/library/removals/c3b08c2b-9111-482f-87ee-87dbcb61739a/undo",
+		"body": null
+	},
+	"status": 500,
+	"headers": {
+		"content-type": "application/json",
+		"content-length": "41"
+	},
+	"response": {
+		"status": 500,
+		"message": "Internal Error"
+	}
+}

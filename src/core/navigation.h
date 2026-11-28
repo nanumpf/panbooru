@@ -1,0 +1,113 @@
+#pragma once
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QList>
+#include <QString>
+#include <QStringList>
+#include <functional>
+#include <optional>
+
+namespace panbooru::core
+{
+
+/// Port of `navigation.ts`: the exploration views, active view and back/forward history.
+/// Every function takes a state and returns the next one; nothing is mutated in place.
+///
+/// Posts (`ExplorationPost` in TypeScript) stay plain JSON objects (`QJsonObject`) with the
+/// fields `id, remoteId?, addedAt?, width, height, tags[], mediaRef, rating?, score?, fileSize?,
+/// postedAt?, kind?, mediaType?`. Only `id` matters to navigation and progress logic.
+
+enum class ViewMode { Gallery, Viewer };
+
+QString viewModeName(ViewMode mode);
+ViewMode viewModeFromName(const QString &name);
+
+struct AppliedView {
+    QString query;
+    QStringList rating;
+    QStringList media;
+    QString sort;
+    std::optional<double> seed;
+    /// Local `YYYY-MM-DD` days. Empty means no bound.
+    QString postedFrom;
+    QString postedTo;
+    std::optional<qint64> fromId;
+    std::optional<qint64> toId;
+
+    bool operator==(const AppliedView &) const = default;
+};
+
+/// Item id plus offset inside that item.
+struct ScrollAnchor {
+    QString id;
+    double offset = 0;
+
+    bool operator==(const ScrollAnchor &) const = default;
+};
+
+struct ExplorationView {
+    QString id;
+    QString query;
+    QJsonArray posts;
+    std::optional<QString> postId;
+    ViewMode mode = ViewMode::Gallery;
+    double scroll = 0;
+    std::optional<ScrollAnchor> scrollAnchor;
+    /// Furthest 1-based result position reached.
+    std::optional<qint64> furthest;
+    /// Gelbooru's total match count when it reported one.
+    std::optional<qint64> total;
+    std::optional<AppliedView> applied;
+
+    bool operator==(const ExplorationView &) const = default;
+};
+
+struct HistoryEntry {
+    QString id;
+    QString query;
+
+    bool operator==(const HistoryEntry &) const = default;
+};
+
+struct NavigationState {
+    QList<ExplorationView> views;
+    QString activeId;
+    QList<HistoryEntry> past;
+    QList<HistoryEntry> future;
+    int side = 246;
+
+    bool operator==(const NavigationState &) const = default;
+};
+
+/// Source of new view ids (a random UUID without braces by default). Tests install a counter.
+void setViewIdGenerator(std::function<QString()> generator);
+QString newViewId();
+
+AppliedView cloneApplied(const AppliedView &applied);
+
+NavigationState createNavigation();
+NavigationState newView(const NavigationState &state, const QString &query,
+                        bool background = false);
+NavigationState closeView(const NavigationState &state, const QString &id);
+NavigationState replaceTag(const NavigationState &state, const QString &tag);
+NavigationState appendTag(const NavigationState &state, const QString &tag);
+NavigationState back(const NavigationState &state);
+NavigationState forward(const NavigationState &state);
+NavigationState openPost(const NavigationState &state, const QString &postId);
+NavigationState closeViewer(const NavigationState &state);
+/// Current workspace only. History stacks stay empty.
+NavigationState restoreNavigation(const QList<ExplorationView> &views, const QString &activeId);
+
+/// The active view, or the first one when `activeId` matches nothing. The list must not be empty.
+const ExplorationView &activeView(const NavigationState &state);
+int indexOfView(const NavigationState &state, const QString &id);
+
+// JSON forms (the shapes used in checkpoints and by the test vectors).
+QJsonObject appliedToJson(const AppliedView &applied);
+std::optional<AppliedView> appliedFromJson(const QJsonValue &value);
+QJsonObject viewToJson(const ExplorationView &view);
+ExplorationView viewFromJson(const QJsonObject &object);
+QJsonObject navigationToJson(const NavigationState &state);
+
+} // namespace panbooru::core

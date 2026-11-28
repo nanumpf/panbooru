@@ -1,0 +1,986 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import Panbooru
+
+// Exploration page (UI Decisions sections 2-6, 16, 27): search row, justified gallery of the
+// active view's results, the viewer overlay and the floating progress/target pill.
+//
+// Searches run through POST /api/source/gelbooru/search (body {query, page, ratings?}); results,
+// paging and progress are stored per view in the `Workspace` singleton so switching views,
+// returning from the viewer and restarting restore them. Tag actions from the viewer arrive as
+// tagActivated(tag, "replace" | "append" | "branch").
+Item {
+    id: page
+
+    property var params: ({})
+
+    readonly property int pageSize: 20
+    readonly property var ratingChoices: ["General", "Sensitive", "Questionable", "Explicit"]
+    readonly property var mediaChoices: ["Images", "Animated images", "Videos"]
+    readonly property bool ready: Workspace.phase === "ready"
+    readonly property string viewId: Workspace.activeId
+    readonly property string viewMode: Workspace.activeView.mode || "gallery"
+    readonly property string viewPostId: Workspace.activeView.postId || ""
+    readonly property bool viewing: viewMode === "viewer"
+
+    property var posts: []
+    property bool loading: false
+    property bool paging: false
+    property string error: ""
+    property string batchError: ""
+    property bool exhausted: false
+    property var progress: ({})
+    property bool searchHidden: false
+    property bool floating: false
+    property bool resolvingDates: false
+    property string resolvingLabel: ""
+    // Saved search state of the applied query.
+    property bool savedMatch: false
+    property string savedId: ""
+    property string savedLabel: ""
+    property string tagCategory: ""
+    property var suggestions: []
+
+    property string handledId: ""
+    property string handledQuery: ""
+    property int requestId: 0
+    property bool acceptScroll: false
+    property real lastTop: 0
+    property var pending: null          // filters for the next query change, consumed by sync()
+    property double lastPageAt: 0
+    property var idSet: ({})
+    property var windowCache: ({})
+    property int suggestRequest: 0
+    property double suggestCall: 0
+    property double savedCall: 0
+    property string settledKey: ""
+
+    readonly property var viewerComponent: Qt.createComponent("Panbooru", "Viewer")
+    readonly property bool viewerAvailable: viewerComponent && viewerComponent.status === Component.Ready
+    readonly property int viewerIndex: {
+        if (!viewing)
+            return -1;
+        for (let i = 0; i < posts.length; ++i) {
+            if (posts[i].id === viewPostId)
+                return i;
+        }
+        return -1;
+    }
+    readonly property int furthest: progress && progress.furthest ? progress.furthest : 0
+    readonly property var stopPost: furthest > 0 && furthest <= posts.length ? posts[furthest - 1] : null
+    readonly property var quickTarget: (Selection.quickRevision, Selection.quickTarget(viewId))
+    readonly property bool showDock: furthest > 0 || (quickTarget.id !== undefined && quickTarget.id !== "")
+
+    focus: true
+
+    // ---- filters ----
+
+    function defaultFilters() {
+        return { rating: ratingChoices.slice(), media: mediaChoices.slice(), sort: "Newest", seed: 0,
+                 postedFrom: "", postedTo: "" };
+    }
+
+    function filtersOf(view) {
+        const a = view.applied;
+        if (a && a.query === view.query) {
+            const f = { rating: (a.rating || []).slice(), media: (a.media || []).slice(), sort: a.sort || "Newest",
+                        seed: a.seed || 0, postedFrom: a.postedFrom || "", postedTo: a.postedTo || "" };
+            if (a.fromId !== undefined) f.fromId = a.fromId;
+            if (a.toId !== undefined) f.toId = a.toId;
+            return f;
+        }
+        return defaultFilters();
+    }
+
+    function currentFilters() {
+        return filtersOf(Workspace.activeView);
+    }
+
+    function appliedMap(query, f) {
+        const m = { query: query, rating: f.rating.slice(), media: f.media.slice(), sort: f.sort };
+        if (f.sort === "Random") m.seed = f.seed;
+        if (f.postedFrom) m.postedFrom = f.postedFrom;
+        if (f.postedTo) m.postedTo = f.postedTo;
+        if (f.fromId !== undefined) m.fromId = f.fromId;
+        if (f.toId !== undefined) m.toId = f.toId;
+        return m;
+    }
+
+    function sortTag(sort, seed) {
+        if (sort === "Oldest") return "sort:id:asc";
+        if (sort === "Highest score") return "sort:score";
+        if (sort === "Random") return "sort:random:" + seed;
+        return "";
+    }
+
+    function mediaTag(selected) {
+        const images = selected.indexOf("Images") >= 0;
+        const animated = selected.indexOf("Animated images") >= 0;
+        const videos = selected.indexOf("Videos") >= 0;
+        if ((images && animated && videos) || (!images && !animated && !videos)) return "";
+        if (videos && !images && !animated) return "video";
+        if (animated && !images && !videos) return "animated";
+        if (!images) return "";
+        return [videos ? "" : "-video", animated ? "" : "-animated"].filter(Boolean).join(" ");
+    }
+
+    function upstreamQuery(query, f) {
+        const extra = MediaLogic.postedWindowTags(f.fromId === undefined ? null : f.fromId,
+                                                  f.toId === undefined ? null : f.toId)
+            .concat([sortTag(f.sort, f.seed), mediaTag(f.media)]).filter(Boolean);
+        return extra.length ? (query + " " + extra.join(" ")).trim() : query;
+    }
+
+    function loneTag(query) {
+        const tokens = query.trim().split(/\s+/).filter(Boolean);
+        if (tokens.length !== 1 || tokens[0].charAt(0) === "-" || tokens[0].indexOf(":") >= 0)
+            return "";
+        return tokens[0];
+    }
+
+    function currentScope() {
+        const v = Workspace.activeView;
+        const f = filtersOf(v);
+        const scope = { source: "gelbooru", sourceAlbumId: "", query: v.query.trim(), rating: f.rating,
+                        media: f.media, sort: f.sort, seed: f.seed || 0 };
+        if (f.postedFrom) scope.postedFrom = f.postedFrom;
+        if (f.postedTo) scope.postedTo = f.postedTo;
+        return scope;
+    }
+
+    // ---- network ----
+
+    function fetchPage(tags, pageNumber, f, cb, attempt) {
+        const body = { query: tags, page: pageNumber };
+        if (f.rating.length < ratingChoices.length)
+            body.ratings = f.rating.map(r => r.toLowerCase());
+        const delays = [600, 1500];
+        const tries = attempt || 0;
+        Api.call("POST", "/api/source/gelbooru/search", body, function (r) {
+            if (r.ok)
+                cb(r.data);
+            else if ((r.status === 0 || r.status >= 500) && tries < delays.length)
+                retryTimer.schedule(delays[tries], function () { page.fetchPage(tags, pageNumber, f, cb, tries + 1); });
+            else
+                cb(null, r);
+        });
+    }
+
+    QtObject {
+        id: retryTimer
+        function schedule(ms, fn) {
+            const t = Qt.createQmlObject('import QtQuick; Timer { repeat: false }', page);
+            t.interval = ms;
+            t.triggered.connect(function () { fn(); t.destroy(); });
+            t.start();
+        }
+    }
+
+    function windowKey(f) {
+        return f.postedFrom + "|" + f.postedTo + "|" + MediaLogic.clientTimeZone();
+    }
+
+    // Resolve posted days to an id window (shared walk per range; failures are not kept).
+    function resolveWindow(f, cb) {
+        if (!f.postedFrom && !f.postedTo) { cb({}); return; }
+        if (f.fromId !== undefined || f.toId !== undefined) {
+            cb({ fromId: f.fromId, toId: f.toId });
+            return;
+        }
+        const key = windowKey(f);
+        let entry = windowCache[key];
+        if (!entry || (entry.done && !entry.result && Date.now() - entry.at > 0)) {
+            entry = { done: false, result: null, waiters: [], at: Date.now() };
+            windowCache[key] = entry;
+            const body = JSON.parse(MediaLogic.dateBoundsRequestBody(f.postedFrom, f.postedTo));
+            Api.call("POST", "/api/source/gelbooru/date-bounds", body, function (r) {
+                entry.done = true;
+                if (r.ok && r.data) {
+                    entry.result = {};
+                    if (typeof r.data.fromId === "number") entry.result.fromId = r.data.fromId;
+                    if (typeof r.data.toId === "number") entry.result.toId = r.data.toId;
+                } else {
+                    delete page.windowCache[key];
+                }
+                for (const w of entry.waiters) w(entry.result);
+                entry.waiters = [];
+            });
+        }
+        if (entry.done) cb(entry.result);
+        else entry.waiters.push(cb);
+    }
+
+    function stagedDates(from, to) {
+        if (!from && !to) return;
+        if ((from && !MediaLogic.isCivilDate(from)) || (to && !MediaLogic.isCivilDate(to))) return;
+        if (MediaLogic.rangeInverted(from, to)) return;
+        resolveWindow({ postedFrom: from, postedTo: to }, function () {});
+    }
+
+    function load(viewId, query, f) {
+        const id = ++requestId;
+        paging = false;
+        loading = true;
+        error = "";
+        batchError = "";
+        exhausted = false;
+        const dated = f.postedFrom || f.postedTo;
+        resolvingDates = !!dated && f.fromId === undefined && f.toId === undefined;
+        resolvingLabel = dated ? MediaLogic.postedSummary(f.postedFrom, f.postedTo).text : "";
+        resolveWindow(f, function (window) {
+            if (id !== requestId) return;
+            resolvingDates = false;
+            if (!window) {
+                error = qsTr("Posted dates could not be resolved");
+                loading = false;
+                return;
+            }
+            const resolved = Object.assign({}, f, window);
+            if (dated && (window.fromId !== undefined || window.toId !== undefined))
+                Workspace.setApplied(viewId, appliedMap(query, resolved));
+            const tags = upstreamQuery(query, resolved);
+            Workspace.rememberResultTags(viewId, tags);
+            Workspace.rememberResultPage(viewId, 0);
+            Workspace.rememberResultsFilled(viewId, false);
+            fetchPage(tags, 0, resolved, function (data) {
+                if (id !== requestId) return;
+                loading = false;
+                if (!data) {
+                    error = qsTr("Search failed");
+                    return;
+                }
+                Workspace.rememberTotal(viewId, data.total === undefined ? 0 : data.total);
+                const list = data.posts || [];
+                const seen = {};
+                for (const p of list) seen[p.id] = true;
+                idSet = seen;
+                Workspace.storePosts(list);
+                posts = list;
+                const filled = list.length < pageSize;
+                exhausted = filled;
+                Workspace.rememberResultsFilled(viewId, filled);
+                Workspace.rememberResultPage(viewId, filled ? 0 : 1);
+                settledKey = viewId + ":" + query;
+            });
+        });
+    }
+
+    function loadMore() {
+        if (paging || loading || error !== "" || exhausted || posts.length === 0 || !ready)
+            return;
+        if (Date.now() - lastPageAt < 250) {
+            gapTimer.restart();
+            return;
+        }
+        const id = requestId;
+        const viewId = page.viewId;
+        const v = Workspace.activeView;
+        const f = filtersOf(v);
+        const pageNumber = Workspace.resultPage(viewId, posts.length, pageSize);
+        const tags = Workspace.resultTagsFor(viewId) || upstreamQuery(v.query, f);
+        paging = true;
+        batchError = "";
+        fetchPage(tags, pageNumber, f, function (data) {
+            if (id !== requestId) return;
+            paging = false;
+            lastPageAt = Date.now();
+            if (!data) {
+                batchError = qsTr("Could not load more results");
+                return;
+            }
+            Workspace.rememberTotal(viewId, data.total === undefined ? 0 : data.total);
+            const fresh = [];
+            const seen = idSet;
+            for (const p of (data.posts || [])) {
+                if (!seen[p.id]) {
+                    seen[p.id] = true;
+                    fresh.push(p);
+                }
+            }
+            const filled = (data.posts || []).length < pageSize;
+            exhausted = filled;
+            Workspace.rememberResultsFilled(viewId, filled);
+            if (!filled) Workspace.rememberResultPage(viewId, pageNumber + 1);
+            if (fresh.length > 0) {
+                Workspace.appendPosts(fresh);
+                posts = posts.concat(fresh);
+            }
+        });
+    }
+
+    Timer {
+        id: gapTimer
+        interval: 250
+        onTriggered: page.loadMore()
+    }
+
+    function retry() {
+        if (posts.length === 0) {
+            const v = Workspace.activeView;
+            load(v.id, v.query, filtersOf(v));
+        } else {
+            batchError = "";
+            loadMore();
+        }
+    }
+
+    // ---- searching ----
+
+    function restartSearch(id, query, f) {
+        Selection.exit(id);
+        suggestions = [];
+        requestId++;
+        posts = [];
+        idSet = ({});
+        Workspace.storePosts([]);
+        Workspace.resetProgress(id);
+        error = "";
+        batchError = "";
+        exhausted = false;
+        gallery.scrollToTop();
+        searchHidden = false;
+        floating = false;
+        Workspace.setApplied(id, appliedMap(query, f));
+        syncRow();
+        refreshSaved();
+        load(id, query, f);
+    }
+
+    function runSearch(draft, filters) {
+        const id = viewId;
+        const sort = ["Newest", "Oldest", "Highest score", "Random"].indexOf(filters.sort) >= 0 ? filters.sort : "Newest";
+        const next = { rating: filters.rating, media: filters.media, sort: sort,
+                       seed: sort === "Random" ? Math.floor(Math.random() * 10001) : 0,
+                       postedFrom: filters.postedFrom || "", postedTo: filters.postedTo || "" };
+        // Keep ids that were already resolved for the same days.
+        const prev = currentFilters();
+        if (prev.postedFrom === next.postedFrom && prev.postedTo === next.postedTo) {
+            if (prev.fromId !== undefined) next.fromId = prev.fromId;
+            if (prev.toId !== undefined) next.toId = prev.toId;
+        }
+        pending = next;
+        Workspace.replaceTag(draft);
+        if (pending) {
+            const p = pending;
+            pending = null;
+            restartSearch(id, draft, p);
+        }
+    }
+
+    function tagAction(tag, mode) {
+        suggestions = [];
+        if (mode === "branch") {
+            const id = Workspace.branchTag(tag);
+            if (id)
+                Toasts.show(qsTr("Opened in background"), { id: "opened-in-background",
+                    action: { label: qsTr("Open"), run: function () { Workspace.chooseView(id); } } });
+            return;
+        }
+        const keep = mode === "append";
+        const prev = currentFilters();
+        const next = defaultFilters();
+        if (keep) {
+            next.rating = prev.rating; next.media = prev.media; next.sort = prev.sort; next.seed = prev.seed;
+            next.postedFrom = prev.postedFrom; next.postedTo = prev.postedTo;
+            if (prev.fromId !== undefined) next.fromId = prev.fromId;
+            if (prev.toId !== undefined) next.toId = prev.toId;
+        }
+        pending = next;
+        if (keep) Workspace.appendTag(tag);
+        else Workspace.replaceTag(tag);
+        if (pending) {
+            const p = pending;
+            pending = null;
+            restartSearch(viewId, Workspace.activeView.query, p);
+        }
+        Qt.callLater(function () { search.focusEnd(); });
+    }
+
+    // ---- view lifecycle ----
+
+    function sync() {
+        if (!ready)
+            return;
+        const v = Workspace.activeView;
+        if (!v.id)
+            return;
+        progress = Workspace.progressFor(v.id);
+        if (v.id === handledId && v.query === handledQuery)
+            return;
+        const switched = v.id !== handledId;
+        handledId = v.id;
+        handledQuery = v.query;
+        if (switched)
+            switchTo(v);
+        else
+            queryChanged(v);
+    }
+
+    function switchTo(v) {
+        requestId++;
+        paging = false;
+        loading = false;
+        error = "";
+        batchError = "";
+        suggestions = [];
+        acceptScroll = false;
+        searchHidden = false;
+        pending = null;
+        const stored = Workspace.postsFor(v.id);
+        const seen = {};
+        for (const p of stored) seen[p.id] = true;
+        idSet = seen;
+        posts = stored;
+        exhausted = stored.length > 0 && Workspace.resultsFilled(v.id);
+        syncRow();
+        refreshSaved();
+        if (stored.length > 0) {
+            restoreTimer.view = v;
+            restoreTimer.restart();
+        } else {
+            gallery.scrollToTop();
+            acceptScroll = true;
+            load(v.id, v.query, filtersOf(v));
+        }
+    }
+
+    function queryChanged(v) {
+        // The query of the active view changed (tag action, back/forward, rename).
+        const f = pending || filtersOf(v);
+        pending = null;
+        restartSearch(v.id, v.query, f);
+    }
+
+    Timer {
+        id: restoreTimer
+        property var view: null
+        interval: 20
+        onTriggered: {
+            const v = view;
+            if (!v || v.id !== page.viewId)
+                return;
+            const a = v.scrollAnchor;
+            if (a && a.id && gallery.restoreAnchor(a)) {
+                // anchored
+            } else {
+                gallery.flick.contentY = gallery.flick.originY + (v.scroll || 0);
+            }
+            page.lastTop = gallery.scrollTop;
+            page.floating = gallery.scrollTop > 24;
+            page.acceptScroll = true;
+        }
+    }
+
+    function syncRow() {
+        const v = Workspace.activeView;
+        const f = filtersOf(v);
+        search.reset(v.query, { rating: f.rating, media: f.media, sort: f.sort },
+                     { from: f.postedFrom, to: f.postedTo });
+        gallery.scope = currentScope();
+    }
+
+    Connections {
+        target: Workspace
+        function onActiveViewChanged() { page.sync(); page.followViewer(); }
+        function onPhaseChanged() { page.handledId = ""; page.sync(); }
+    }
+
+    Component.onCompleted: {
+        if (Workspace.phase === "booting")
+            Workspace.start();
+        sync();
+        forceActiveFocus();
+        const q = Qt.application.arguments.indexOf("--explore-query");
+        if (q >= 0 && q + 1 < Qt.application.arguments.length)
+            debugQuery.query = Qt.application.arguments[q + 1];
+        const arg = function (name) {
+            const i = Qt.application.arguments.indexOf(name);
+            return i >= 0 && i + 1 < Qt.application.arguments.length ? Number(Qt.application.arguments[i + 1]) : -1;
+        };
+        debugScript.fill = arg("--explore-fill");
+        debugScript.open = arg("--explore-open");
+        debugScript.scroll = arg("--explore-scroll");
+        debugScript.running = debugScript.fill >= 0 || debugScript.open >= 0 || debugScript.scroll >= 0;
+    }
+
+    // Dev only: `--explore-query tag` runs a search once the workspace is ready.
+    Timer {
+        id: debugQuery
+        property string query: ""
+        interval: 400
+        repeat: true
+        running: query !== ""
+        onTriggered: {
+            if (!page.ready || page.handledId === "")
+                return;
+            stop();
+            if (Workspace.activeView.query !== query)
+                page.runSearch(query, page.defaultFilters());
+            query = "";
+        }
+    }
+
+    // Dev only: `--explore-fill N` loads until N posts, `--explore-scroll N` jumps to row N,
+    // `--explore-open N` opens post N in the viewer.
+    Timer {
+        id: debugScript
+        property int fill: -1
+        property int open: -1
+        property int scroll: -1
+        property int step: 0
+        interval: 500
+        repeat: true
+        onTriggered: {
+            if (!page.ready || page.posts.length === 0 || page.loading)
+                return;
+            if (fill >= 0 && page.posts.length < fill) {
+                if (!page.paging) page.loadMore();
+                return;
+            }
+            if (scroll >= 0 && step === 0) {
+                step = 1;
+                gallery.restoreAnchor({ id: page.posts[Math.min(scroll, page.posts.length - 1)].id, offset: 0 });
+                return;
+            }
+            if (open >= 0 && step < 2) {
+                step = 2;
+                Workspace.showPost(page.posts[Math.min(open, page.posts.length - 1)].id);
+            }
+            stop();
+        }
+    }
+
+    // Keep the gallery on the viewer's post so closing lands there.
+    property string followedPost: ""
+    function followViewer() {
+        if (!viewing || viewPostId === "" || viewPostId === followedPost) {
+            if (!viewing) followedPost = "";
+            return;
+        }
+        followedPost = viewPostId;
+        const index = posts.findIndex(p => p.id === viewPostId);
+        if (index < 0) return;
+        gallery.scrollToIndex(index);
+        Qt.callLater(function () {
+            const a = gallery.captureAnchor();
+            if (a) Workspace.rememberGalleryScroll(gallery.scrollTop, a.id, a.offset);
+        });
+    }
+
+    // ---- saved search ----
+
+    readonly property string bookmarkLabel: {
+        if (savedMatch && savedLabel) return savedLabel;
+        if (!loneTag(Workspace.activeView.query || "")) return qsTr("Save search");
+        if (tagCategory === "artist") return qsTr("Save artist");
+        if (tagCategory === "character") return qsTr("Save character");
+        return qsTr("Save search");
+    }
+
+    function appliedPayload() {
+        const v = Workspace.activeView;
+        const f = filtersOf(v);
+        const out = { query: (v.query || "").trim() };
+        if (f.rating.length < ratingChoices.length) out.rating = f.rating;
+        if (f.media.length < mediaChoices.length) out.media = f.media;
+        if (f.sort !== "Newest") out.sort = f.sort;
+        if (f.postedFrom) out.postedFrom = f.postedFrom;
+        if (f.postedTo) out.postedTo = f.postedTo;
+        return out;
+    }
+
+    function refreshSaved() {
+        if (savedCall) Api.cancel(savedCall);
+        savedMatch = false;
+        savedId = "";
+        savedLabel = "";
+        tagCategory = "";
+        savedCall = Api.callQuiet("POST", "/api/library/saved-searches/match", appliedPayload(), function (r) {
+            if (!r.ok) return;
+            savedMatch = r.data !== null && r.data !== undefined;
+            savedId = r.data && r.data.id ? r.data.id : "";
+            savedLabel = r.data && r.data.bookmarkLabel ? r.data.bookmarkLabel : "";
+        });
+        const token = loneTag(Workspace.activeView.query || "");
+        if (token) {
+            Api.callQuiet("POST", "/api/source/gelbooru/tags", { names: [token] }, function (r) {
+                if (!r.ok || !r.data) return;
+                const match = (r.data.tags || []).find(t => t.name === token);
+                if (match && loneTag(Workspace.activeView.query || "") === token)
+                    page.tagCategory = match.category || "";
+            });
+        }
+    }
+
+    function saveType() {
+        if (bookmarkLabel === qsTr("Save artist")) return "artist";
+        if (bookmarkLabel === qsTr("Save character")) return "character";
+        return "search";
+    }
+
+    function requestSaveSearch() {
+        if (savedMatch) {
+            if (savedId) confirmSaved.open();
+            return;
+        }
+        const body = appliedPayload();
+        body.type = saveType();
+        body.name = body.query || qsTr("All posts");
+        Api.call("POST", "/api/library/saved-searches", body, function (r) {
+            if (r.status === 409) {
+                page.savedMatch = true;
+                return;
+            }
+            if (!r.ok) {
+                Toasts.show(qsTr("The search could not be saved."), { tone: "info" });
+                return;
+            }
+            page.savedMatch = true;
+            page.savedId = r.data && r.data.id ? r.data.id : "";
+            page.savedLabel = r.data && r.data.bookmarkLabel ? r.data.bookmarkLabel : "";
+            Library.refreshSavedSearches();
+        });
+    }
+
+    function deleteSaved() {
+        if (!savedId) return;
+        Api.call("DELETE", "/api/library/saved-searches/" + Api.encode(savedId), undefined, function (r) {
+            if (!r.ok) return;
+            page.savedMatch = false;
+            page.savedId = "";
+            page.savedLabel = "";
+            Library.refreshSavedSearches();
+        });
+    }
+
+    ConfirmDialog {
+        id: confirmSaved
+        title: qsTr("Remove this saved search?")
+        message: qsTr("The search stays open; only the saved entry is removed.")
+        confirmText: qsTr("Remove")
+        danger: true
+        onAccepted: page.deleteSaved()
+    }
+
+    // ---- autocomplete ----
+
+    Timer {
+        id: suggestTimer
+        property string value: ""
+        interval: 140
+        onTriggered: page.fetchSuggestions(value)
+    }
+
+    function fetchSuggestions(value) {
+        const last = (value.split(/\s+/).pop() || "").replace(/^-/, "");
+        if (last.length < 2) {
+            suggestions = [];
+            return;
+        }
+        if (suggestCall) Api.cancel(suggestCall);
+        suggestCall = Api.callQuiet("POST", "/api/source/gelbooru/autocomplete", { pattern: last }, function (r) {
+            if (r.ok && r.data)
+                page.suggestions = r.data.suggestions || [];
+        });
+    }
+
+    // ---- progress and tile actions ----
+
+    function markPost(post) {
+        const index = posts.findIndex(p => p.id === post.id);
+        if (index >= 0)
+            Workspace.markProgress(viewId, index + 1);
+    }
+
+    function continueAtFurthest(button) {
+        const post = stopPost;
+        if (!post) return;
+        if (viewing) {
+            Workspace.showPost(post.id);
+            return;
+        }
+        gallery.restoreAnchor({ id: post.id, offset: 0 });
+        Workspace.rememberGalleryScroll(gallery.scrollTop, post.id, 0);
+        Workspace.showPost(post.id);
+    }
+
+    function syncTargetMembers() {
+        const t = Selection.quickTarget(viewId);
+        if (t.id && posts.length > 0)
+            QuickAlbum.sync(t.id, posts.map(p => p.id));
+    }
+    onPostsChanged: syncTargetMembers()
+    Connections {
+        target: QuickAlbum
+        function onEpochChanged() { page.syncTargetMembers(); }
+    }
+    Connections {
+        target: Selection
+        function onQuickChanged() { page.syncTargetMembers(); }
+    }
+
+    function undoQuick() {
+        QuickAlbum.undo(function (ok) {
+            Toasts.show(ok ? qsTr("Removed from the target album") : qsTr("Could not undo"), { tone: "info" });
+        });
+    }
+
+    // Edit-menu items emit Shortcuts.triggered instead of key events.
+    Connections {
+        target: Shortcuts
+        function onTriggered(id) {
+            if (page.viewing || !page.ready)
+                return;
+            if (id === "select-all") gallery.toggleSelectAll();
+            else if (id === "deselect" && gallery.selecting) gallery.deselectAll();
+            else if (id === "undo" && Selection.quickHasUndo()) page.undoQuick();
+        }
+    }
+
+    Keys.onPressed: event => {
+        if (Shortcuts.matches(event, "undo") && Selection.quickHasUndo()) {
+            QuickAlbum.undo(function (ok) {
+                Toasts.show(ok ? qsTr("Removed from the target album") : qsTr("Could not undo"), { tone: "info" });
+            });
+            event.accepted = true;
+        }
+    }
+
+    // ---- scrolling ----
+
+    Timer {
+        id: saveScroll
+        interval: 220
+        onTriggered: {
+            if (!page.acceptScroll || page.viewing || !page.ready)
+                return;
+            const a = gallery.captureAnchor();
+            Workspace.rememberGalleryScroll(gallery.scrollTop, a ? a.id : "", a ? a.offset : 0);
+        }
+    }
+
+    function onScrolled(top) {
+        if (!acceptScroll || viewing) {
+            lastTop = top;
+            return;
+        }
+        floating = top > 24;
+        const locked = search.fieldFocused || search.menuOpen || gallery.selecting;
+        searchHidden = !locked && top > lastTop && top > 100;
+        lastTop = top;
+        saveScroll.restart();
+    }
+
+    readonly property bool rowLocked: search.fieldFocused || search.menuOpen || gallery.selecting
+    onRowLockedChanged: if (rowLocked) searchHidden = false
+
+    // ---- layout ----
+
+    readonly property real rowMargin: 26
+    readonly property real rowTop: 10
+
+    Gallery {
+        id: gallery
+        anchors.fill: parent
+        visible: page.ready
+        posts: page.posts
+        source: "gelbooru"
+        selectionKey: page.viewId
+        viewId: page.viewId
+        loading: page.loading || page.paging
+        exhausted: page.exhausted
+        errorText: page.error !== "" ? page.error : page.batchError
+        emptyText: page.settledKey === page.viewId + ":" + Workspace.activeView.query ? qsTr("No results") : ""
+        headerHeight: page.rowTop + search.height + 14
+        lastViewedId: page.stopPost && !page.viewing ? page.stopPost.id : ""
+        onOpenPost: index => Workspace.showPost(page.posts[index].id)
+        onLoadMore: page.loadMore()
+        onRetry: page.retry()
+        onScrolled: top => page.onScrolled(top)
+        onPostActed: post => page.markPost(post)
+        onProgressRequested: post => {
+            const index = page.posts.findIndex(p => p.id === post.id);
+            if (index >= 0) Workspace.setProgress(page.viewId, index + 1);
+        }
+        onNotify: message => Toasts.show(message, { tone: "info" })
+        enabled: !page.viewing
+    }
+
+    // Resolving posted days can take a few seconds the first time.
+    Column {
+        visible: page.resolvingDates && page.loading
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: gallery.headerHeight + 40
+        spacing: 10
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: qsTr("Finding posts from %1").arg(page.resolvingLabel)
+            color: Theme.textMuted
+            font.pixelSize: Theme.fontSize
+            font.family: Theme.fontFamily
+        }
+        PbProgressBar {
+            anchors.horizontalCenter: parent.horizontalCenter
+            indeterminate: true
+            width: 260
+        }
+    }
+
+    SearchRow {
+        id: search
+        x: page.rowMargin
+        y: page.searchHidden && !gallery.selecting ? -(height + 24) : page.rowTop
+        width: page.width - 2 * page.rowMargin
+        visible: page.ready && !page.viewing
+        floating: page.floating
+        showDates: true
+        suggestions: page.suggestions
+        saved: page.savedMatch
+        bookmarkLabel: page.bookmarkLabel
+        selecting: gallery.selecting
+        selectedCount: gallery.selectedCount
+        allQuery: gallery.selection.allQuery && gallery.selection.excluded === 0
+        z: 5
+        Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+        onQueryEdited: value => { suggestTimer.value = value; suggestTimer.restart(); }
+        onSearch: (query, filters) => page.runSearch(query, filters)
+        onBookmarkRequested: page.requestSaveSearch()
+        onExitSelection: gallery.exitSelection()
+        onSelectAllRequested: gallery.toggleSelectAll()
+        onDeselectRequested: gallery.deselectAll()
+        onAlbumRequested: anchor => gallery.bulkAlbum(anchor)
+        onFavoriteRequested: gallery.bulkFavorite()
+        onDownloadRequested: gallery.bulkDownload()
+        onDatesStaged: (from, to) => page.stagedDates(from, to)
+    }
+
+    // Selection mode is a layer: Escape leaves it after any open popover.
+    Connections {
+        target: gallery
+        function onSelectingChanged() {
+            if (gallery.selecting)
+                Layers.push(gallery, function () { gallery.exitSelection(); });
+            else
+                Layers.remove(gallery);
+        }
+    }
+
+    // Floating pill: search progress and the armed album.
+    Rectangle {
+        id: dock
+        visible: page.ready && page.showDock && !page.viewing
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 18
+        height: 40
+        width: dockRow.implicitWidth + 24
+        radius: 20
+        color: Theme.popupBg
+        border.width: 1
+        border.color: Theme.popupBorder
+        z: 6
+
+        Row {
+            id: dockRow
+            anchors.centerIn: parent
+            spacing: 10
+            SearchProgress {
+                visible: page.furthest > 0
+                anchors.verticalCenter: parent.verticalCenter
+                progress: page.progress
+                showContinue: page.stopPost !== null
+                onContinueClicked: button => page.continueAtFurthest(button)
+            }
+            Rectangle {
+                visible: page.furthest > 0 && page.quickTarget.id !== undefined && page.quickTarget.id !== ""
+                width: 1; height: 18
+                anchors.verticalCenter: parent.verticalCenter
+                color: Theme.separator
+            }
+            Row {
+                visible: page.quickTarget.id !== undefined && page.quickTarget.id !== ""
+                spacing: 6
+                anchors.verticalCenter: parent.verticalCenter
+                Icon { name: "book-image"; size: 16; color: Theme.green; anchors.verticalCenter: parent.verticalCenter }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Adding to: %1").arg(page.quickTarget.name || "")
+                    color: Theme.text
+                    elide: Text.ElideRight
+                    width: Math.min(implicitWidth, 220)
+                    font.pixelSize: Theme.fontSize
+                    font.family: Theme.fontFamily
+                }
+                IconButton {
+                    iconName: "x"
+                    label: qsTr("Stop adding to this album")
+                    iconSize: 14
+                    implicitWidth: 24; implicitHeight: 24
+                    anchors.verticalCenter: parent.verticalCenter
+                    onClicked: Selection.clearQuickTarget(page.viewId)
+                }
+            }
+        }
+    }
+
+    // ---- viewer ----
+
+    Loader {
+        id: viewerLoader
+        anchors.fill: parent
+        active: page.viewing && page.ready && page.viewerAvailable
+        sourceComponent: page.viewerComponent
+        z: 20
+        onLoaded: {
+            item.posts = Qt.binding(() => page.posts);
+            item.index = Qt.binding(() => page.viewerIndex);
+            item.source = "gelbooru";
+            item.albumId = "";
+            item.viewKey = Qt.binding(() => page.viewId);
+        }
+    }
+
+    Connections {
+        target: viewerLoader.item
+        ignoreUnknownSignals: true
+        function onCloseRequested() { Workspace.hideViewer(); }
+        function onIndexMoved(index) {
+            if (index >= 0 && index < page.posts.length)
+                Workspace.showPost(page.posts[index].id);
+        }
+        function onLoadMoreRequested() { page.loadMore(); }
+        function onTagActivated(tag, mode) { page.tagAction(tag, mode); }
+    }
+
+    // Fallback while the viewer is not available.
+    Rectangle {
+        visible: page.viewing && page.ready && !page.viewerAvailable
+        anchors.fill: parent
+        color: Theme.background
+        z: 20
+        Column {
+            anchors.centerIn: parent
+            spacing: 14
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: qsTr("The viewer is not available in this build.")
+                color: Theme.textMuted
+                font.pixelSize: 15
+                font.family: Theme.fontFamily
+            }
+            PbButton {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: qsTr("Back to results")
+                onClicked: Workspace.hideViewer()
+            }
+        }
+    }
+
+    Item {
+        visible: !page.ready
+        anchors.fill: parent
+        Spinner { anchors.centerIn: parent; size: 28 }
+    }
+}

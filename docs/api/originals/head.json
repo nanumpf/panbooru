@@ -1,0 +1,15 @@
+{
+	"request": {
+		"method": "HEAD",
+		"path": "/api/library/originals/2de844c4-1e2f-4d8c-ade3-5e1d623e90c0",
+		"body": null
+	},
+	"status": 200,
+	"headers": {
+		"accept-ranges": "bytes",
+		"cache-control": "private, no-store",
+		"content-length": "6060858",
+		"content-type": "video/mp4"
+	},
+	"response": "<binary body, 242 bytes>"
+}

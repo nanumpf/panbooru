@@ -1,0 +1,22 @@
+{
+	"request": {
+		"method": "POST",
+		"path": "/api/setup/owner",
+		"body": {
+			"token": "<redacted>",
+			"password": "<redacted>"
+		}
+	},
+	"status": 403,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "122"
+	},
+	"response": {
+		"code": "FORBIDDEN",
+		"message": "Owner already exists",
+		"retryable": false,
+		"requestId": "<requestId>"
+	}
+}

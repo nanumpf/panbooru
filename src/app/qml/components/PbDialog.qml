@@ -1,0 +1,130 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import Panbooru
+
+// Modal dialog frame: title, body slot, right-aligned buttons. Closes on Escape or Cancel and
+// ignores outside clicks (UI Decisions section 12). Put the body as a single child.
+Popup {
+    id: root
+
+    default property alias body: bodyHolder.data
+    property string title
+    property string confirmText: qsTr("OK")
+    property string cancelText: qsTr("Cancel")
+    property bool danger: false
+    property bool confirmEnabled: true
+    property bool showCancel: true
+    property real dialogWidth: 440
+    property Item opener: null
+    property Item initialFocus: null
+    readonly property alias confirmButton: confirmBtn
+    readonly property alias cancelButton: cancelBtn
+
+    // With manualConfirm the confirm button only emits confirmRequested(); call accept() yourself.
+    property bool manualConfirm: false
+    signal confirmRequested()
+    signal accepted()
+    signal rejected()
+
+    parent: Overlay.overlay
+    anchors.centerIn: Overlay.overlay
+    modal: true
+    focus: true
+    closePolicy: Popup.NoAutoClose
+    padding: 26
+    width: Math.min(dialogWidth, (parent ? parent.width : dialogWidth) - 40)
+    property bool _accepted: false
+
+    function accept() {
+        if (!confirmEnabled)
+            return;
+        _accepted = true;
+        close();
+    }
+    function reject() {
+        _accepted = false;
+        close();
+    }
+
+    onOpened: (initialFocus ? initialFocus : danger ? cancelBtn : confirmBtn).forceActiveFocus()
+
+    onClosed: {
+        if (_accepted)
+            accepted();
+        else
+            rejected();
+        _accepted = false;
+        if (opener && opener.visible)
+            opener.forceActiveFocus(Qt.OtherFocusReason);
+    }
+
+    enter: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.popoverMs }
+            NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Theme.popoverMs; easing.type: Easing.OutCubic }
+        }
+    }
+    exit: Transition {
+        NumberAnimation { property: "opacity"; to: 0; duration: Theme.popoverMs * 0.6 }
+    }
+
+    Overlay.modal: Rectangle { color: Theme.scrim }
+
+    background: PopupSurface {
+        radius: Theme.radiusDialog
+        color: Theme.dialogBg
+        border.color: Theme.dialogBorder
+        shadowStrength: 0.6
+    }
+
+    contentItem: FocusScope {
+        implicitHeight: column.implicitHeight
+        Keys.onEscapePressed: event => { event.accepted = true; root.reject(); }
+
+        ColumnLayout {
+            id: column
+            anchors.fill: parent
+            spacing: 0
+
+            Text {
+                Layout.fillWidth: true
+                text: root.title
+                color: "#e4e8f0"
+                font.pixelSize: 19
+                font.weight: Font.Medium
+                font.family: Theme.fontFamily
+                wrapMode: Text.Wrap
+                Accessible.role: Accessible.Heading
+            }
+
+            Item {
+                id: bodyHolder
+                Layout.fillWidth: true
+                Layout.topMargin: 16
+                implicitHeight: childrenRect.height
+                visible: children.length > 0
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 24
+                spacing: 8
+                Item { Layout.fillWidth: true }
+                PbButton {
+                    id: cancelBtn
+                    visible: root.showCancel
+                    text: root.cancelText
+                    onClicked: root.reject()
+                }
+                PbButton {
+                    id: confirmBtn
+                    text: root.confirmText
+                    variant: root.danger ? "danger" : "primary"
+                    enabled: root.confirmEnabled
+                    onClicked: root.manualConfirm ? root.confirmRequested() : root.accept()
+                }
+            }
+        }
+    }
+}

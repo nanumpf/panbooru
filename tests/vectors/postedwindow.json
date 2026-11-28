@@ -1,0 +1,440 @@
+{
+	"generatedFrom": "panbooru/src/lib/posted-window.ts",
+	"sourceCommit": "4131e4d78cae4c0d1e49d8682014903c44234bfd",
+	"fractions": [
+		{
+			"progress": {
+				"bound": "from",
+				"bounds": 2,
+				"index": 0,
+				"step": 3,
+				"span": 1000,
+				"startSpan": 1000000,
+				"seeded": false,
+				"phase": null
+			},
+			"result": 0.5
+		},
+		{
+			"progress": {
+				"bound": "to",
+				"bounds": 1,
+				"index": 0,
+				"step": 9,
+				"span": 1,
+				"startSpan": 1000000,
+				"seeded": true,
+				"phase": null
+			},
+			"result": 1
+		},
+		{
+			"progress": {
+				"bound": "to",
+				"bounds": 1,
+				"index": 0,
+				"step": 9,
+				"span": 0,
+				"startSpan": 1000000,
+				"seeded": true,
+				"phase": null
+			},
+			"result": 1
+		},
+		{
+			"progress": {
+				"bound": "from",
+				"bounds": 1,
+				"index": 0,
+				"step": 0,
+				"span": 5,
+				"startSpan": 1,
+				"seeded": false,
+				"phase": null
+			},
+			"result": 1
+		},
+		{
+			"progress": {
+				"bound": "from",
+				"bounds": 1,
+				"index": 0,
+				"step": 0,
+				"span": 5,
+				"startSpan": 0,
+				"seeded": false,
+				"phase": null
+			},
+			"result": 1
+		},
+		{
+			"progress": {
+				"bound": "from",
+				"bounds": 1,
+				"index": 0,
+				"step": 0,
+				"span": 5000000,
+				"startSpan": 1000,
+				"seeded": false,
+				"phase": null
+			},
+			"result": 0
+		},
+		{
+			"progress": {
+				"bound": "from",
+				"bounds": 1,
+				"index": 0,
+				"step": 0,
+				"span": 50,
+				"startSpan": 1000,
+				"seeded": false,
+				"phase": "newest"
+			},
+			"result": 0
+		},
+		{
+			"progress": {
+				"bound": "from",
+				"bounds": 2,
+				"index": 1,
+				"step": 1,
+				"span": 500,
+				"startSpan": 1000,
+				"seeded": false,
+				"phase": null
+			},
+			"result": 0.10034333188799371
+		}
+	],
+	"tags": [
+		{
+			"window": {},
+			"result": []
+		},
+		{
+			"window": {
+				"fromId": 0
+			},
+			"result": [
+				"id:>=0"
+			]
+		},
+		{
+			"window": {
+				"toId": 77
+			},
+			"result": [
+				"id:<77"
+			]
+		},
+		{
+			"window": {
+				"fromId": 12,
+				"toId": 99
+			},
+			"result": [
+				"id:>=12",
+				"id:<99"
+			]
+		}
+	],
+	"streamCases": [
+		{
+			"name": "progress-then-done",
+			"chunks": [
+				"{\"type\":\"progress\",\"bound\":\"from\",\"bounds\":2,\"index\":0,\"step\":1,\"span\":900,\"startSpan\":1000,\"seeded\":false}\n{\"type\":\"done\",\"fromId\":10,\"toId\":20}\n"
+			],
+			"range": {
+				"from": "2024-01-01",
+				"to": "2024-02-01"
+			},
+			"body": "{\"from\":\"2024-01-01\",\"to\":\"2024-02-01\",\"timeZone\":\"UTC\",\"stream\":true}",
+			"progress": [
+				{
+					"bound": "from",
+					"bounds": 2,
+					"index": 0,
+					"step": 1,
+					"span": 900,
+					"startSpan": 1000,
+					"seeded": false,
+					"phase": null
+				}
+			],
+			"result": {
+				"fromId": 10,
+				"toId": 20
+			}
+		},
+		{
+			"name": "split-mid-line",
+			"chunks": [
+				"{\"type\":\"progress\",\"bound\":\"to\",\"bounds\":1,\"index\":0,\"step\":2,\"span\":10,\"startSpan\":100,\"seeded\":true,\"phase\":\"newest\"}\n{\"type\":\"do",
+				"ne\",\"fromId\":5}\n"
+			],
+			"range": {
+				"from": "2024-01-02",
+				"to": "2024-02-01"
+			},
+			"body": "{\"from\":\"2024-01-02\",\"to\":\"2024-02-01\",\"timeZone\":\"UTC\",\"stream\":true}",
+			"progress": [
+				{
+					"bound": "to",
+					"bounds": 1,
+					"index": 0,
+					"step": 2,
+					"span": 10,
+					"startSpan": 100,
+					"seeded": true,
+					"phase": "newest"
+				}
+			],
+			"result": {
+				"fromId": 5
+			}
+		},
+		{
+			"name": "no-trailing-newline",
+			"chunks": [
+				"{\"type\":\"done\",\"toId\":42}"
+			],
+			"range": {
+				"from": "2024-01-03",
+				"to": "2024-02-01"
+			},
+			"body": "{\"from\":\"2024-01-03\",\"to\":\"2024-02-01\",\"timeZone\":\"UTC\",\"stream\":true}",
+			"progress": [],
+			"result": {
+				"toId": 42
+			}
+		},
+		{
+			"name": "blank-lines",
+			"chunks": [
+				"\n\n{\"type\":\"done\"}\n\n   \n"
+			],
+			"range": {
+				"from": "2024-01-04",
+				"to": "2024-02-01"
+			},
+			"body": "{\"from\":\"2024-01-04\",\"to\":\"2024-02-01\",\"timeZone\":\"UTC\",\"stream\":true}",
+			"progress": [],
+			"result": {}
+		},
+		{
+			"name": "no-done",
+			"chunks": [
+				"{\"type\":\"progress\",\"bound\":\"from\",\"bounds\":1,\"index\":0,\"step\":1,\"span\":5,\"startSpan\":50,\"seeded\":false}\n"
+			],
+			"range": {
+				"from": "2024-01-05",
+				"to": "2024-02-01"
+			},
+			"body": "{\"from\":\"2024-01-05\",\"to\":\"2024-02-01\",\"timeZone\":\"UTC\",\"stream\":true}",
+			"progress": [
+				{
+					"bound": "from",
+					"bounds": 1,
+					"index": 0,
+					"step": 1,
+					"span": 5,
+					"startSpan": 50,
+					"seeded": false,
+					"phase": null
+				}
+			],
+			"result": null
+		},
+		{
+			"name": "malformed-line",
+			"chunks": [
+				"{\"type\":\"progress\",\"bound\":\"from\",\"bounds\":1,\"index\":0,\"step\":1,\"span\":5,\"startSpan\":50,\"seeded\":false}\nnot json\n{\"type\":\"done\",\"fromId\":1}\n"
+			],
+			"range": {
+				"from": "2024-01-06",
+				"to": "2024-02-01"
+			},
+			"body": "{\"from\":\"2024-01-06\",\"to\":\"2024-02-01\",\"timeZone\":\"UTC\",\"stream\":true}",
+			"progress": [
+				{
+					"bound": "from",
+					"bounds": 1,
+					"index": 0,
+					"step": 1,
+					"span": 5,
+					"startSpan": 50,
+					"seeded": false,
+					"phase": null
+				}
+			],
+			"result": null
+		},
+		{
+			"name": "last-done-wins",
+			"chunks": [
+				"{\"type\":\"done\",\"fromId\":1,\"toId\":2}\n{\"type\":\"done\",\"fromId\":3}\n"
+			],
+			"range": {
+				"from": "2024-01-07",
+				"to": "2024-02-01"
+			},
+			"body": "{\"from\":\"2024-01-07\",\"to\":\"2024-02-01\",\"timeZone\":\"UTC\",\"stream\":true}",
+			"progress": [],
+			"result": {
+				"fromId": 3
+			}
+		},
+		{
+			"name": "non-numeric-ids",
+			"chunks": [
+				"{\"type\":\"done\",\"fromId\":\"7\",\"toId\":null}\n"
+			],
+			"range": {
+				"from": "2024-01-08",
+				"to": "2024-02-01"
+			},
+			"body": "{\"from\":\"2024-01-08\",\"to\":\"2024-02-01\",\"timeZone\":\"UTC\",\"stream\":true}",
+			"progress": [],
+			"result": {}
+		},
+		{
+			"name": "unknown-event",
+			"chunks": [
+				"{\"type\":\"ping\"}\n{\"type\":\"done\",\"fromId\":8,\"toId\":9}\n"
+			],
+			"range": {
+				"from": "2024-01-09",
+				"to": "2024-02-01"
+			},
+			"body": "{\"from\":\"2024-01-09\",\"to\":\"2024-02-01\",\"timeZone\":\"UTC\",\"stream\":true}",
+			"progress": [],
+			"result": {
+				"fromId": 8,
+				"toId": 9
+			}
+		},
+		{
+			"name": "many-small-chunks",
+			"chunks": [
+				"{",
+				"\"",
+				"t",
+				"y",
+				"p",
+				"e",
+				"\"",
+				":",
+				"\"",
+				"d",
+				"o",
+				"n",
+				"e",
+				"\"",
+				",",
+				"\"",
+				"f",
+				"r",
+				"o",
+				"m",
+				"I",
+				"d",
+				"\"",
+				":",
+				"1",
+				"2",
+				"3",
+				",",
+				"\"",
+				"t",
+				"o",
+				"I",
+				"d",
+				"\"",
+				":",
+				"4",
+				"5",
+				"6",
+				"}",
+				"\n"
+			],
+			"range": {
+				"from": "2024-01-10",
+				"to": "2024-02-01"
+			},
+			"body": "{\"from\":\"2024-01-10\",\"to\":\"2024-02-01\",\"timeZone\":\"UTC\",\"stream\":true}",
+			"progress": [],
+			"result": {
+				"fromId": 123,
+				"toId": 456
+			}
+		}
+	],
+	"bodies": [
+		{
+			"from": "2020-01-01",
+			"to": "",
+			"timeZone": "UTC",
+			"body": "{\"from\":\"2020-01-01\",\"to\":\"\",\"timeZone\":\"UTC\",\"stream\":true}"
+		},
+		{
+			"from": "",
+			"to": "2020-02-02",
+			"timeZone": "UTC",
+			"body": "{\"from\":\"\",\"to\":\"2020-02-02\",\"timeZone\":\"UTC\",\"stream\":true}"
+		},
+		{
+			"from": "2020-03-01",
+			"to": "2020-03-05",
+			"timeZone": "UTC",
+			"body": "{\"from\":\"2020-03-01\",\"to\":\"2020-03-05\",\"timeZone\":\"UTC\",\"stream\":true}"
+		}
+	],
+	"prefetch": [
+		{
+			"from": "",
+			"to": "",
+			"result": false
+		},
+		{
+			"from": "2021-01-01",
+			"to": "",
+			"result": true
+		},
+		{
+			"from": "",
+			"to": "2021-01-02",
+			"result": true
+		},
+		{
+			"from": "2021-02-30",
+			"to": "",
+			"result": false
+		},
+		{
+			"from": "",
+			"to": "junk",
+			"result": false
+		},
+		{
+			"from": "2021-03-05",
+			"to": "2021-03-01",
+			"result": false
+		},
+		{
+			"from": "2021-04-01",
+			"to": "2021-04-01",
+			"result": true
+		},
+		{
+			"from": "2021-05-01",
+			"to": "2021-06-01",
+			"result": true
+		},
+		{
+			"from": "2021-5-1",
+			"to": "",
+			"result": false
+		}
+	]
+}

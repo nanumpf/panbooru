@@ -1,0 +1,5007 @@
+{
+	"generatedFrom": "panbooru/src/lib/workspace.ts",
+	"sourceCommit": "4131e4d78cae4c0d1e49d8682014903c44234bfd",
+	"empty": {
+		"version": 1,
+		"views": [],
+		"activeId": "",
+		"temporaryAlbums": [],
+		"closed": []
+	},
+	"drafts": [
+		{
+			"name": "empty-draft",
+			"draft": {
+				"views": [],
+				"activeId": ""
+			},
+			"expected": {
+				"version": 1,
+				"views": [],
+				"activeId": "",
+				"temporaryAlbums": [],
+				"closed": []
+			}
+		},
+		{
+			"name": "furthest-and-total",
+			"draft": {
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						},
+						"furthest": 1240,
+						"total": 18302
+					},
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2,
+						"furthest": -3,
+						"total": 1.5
+					}
+				],
+				"activeId": "water"
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"furthest": 1240,
+						"total": 18302,
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					},
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [],
+				"closed": []
+			}
+		},
+		{
+			"name": "zero-and-string-counts",
+			"draft": {
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						},
+						"furthest": 0,
+						"total": "9"
+					},
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2,
+						"furthest": 2,
+						"total": 7
+					}
+				],
+				"activeId": "forest"
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					},
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"furthest": 2,
+						"total": 7,
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [],
+				"closed": []
+			}
+		},
+		{
+			"name": "views-albums-closed",
+			"draft": {
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					},
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": {
+							"id": "bird-1",
+							"offset": 6
+						},
+						"postId": "bird-1",
+						"mode": "viewer",
+						"zoom": {
+							"scale": 3,
+							"x": 1,
+							"y": 2
+						},
+						"pan": {
+							"x": 1,
+							"y": 2
+						},
+						"videoPosition": 9
+					},
+					{
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-closed",
+						"query": "moss",
+						"sort": "Oldest",
+						"scroll": 15
+					}
+				]
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					},
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": {
+							"id": "bird-1",
+							"offset": 6
+						},
+						"postId": "bird-1",
+						"mode": "viewer"
+					},
+					{
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-closed",
+						"query": "moss",
+						"sort": "Oldest",
+						"scroll": 15,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			}
+		},
+		{
+			"name": "active-id-unknown-falls-back",
+			"draft": {
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					},
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					}
+				],
+				"activeId": "nope"
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					},
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [],
+				"closed": []
+			}
+		},
+		{
+			"name": "active-id-not-a-string",
+			"draft": {
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": 7
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [],
+				"closed": []
+			}
+		},
+		{
+			"name": "random-seed",
+			"draft": {
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Random",
+							"seed": 4242
+						}
+					}
+				],
+				"activeId": "water"
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Random",
+							"seed": 4242
+						}
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [],
+				"closed": []
+			}
+		},
+		{
+			"name": "posted-days-and-ids",
+			"draft": {
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Newest",
+							"postedFrom": "2024-01-02",
+							"postedTo": "2024-02-03",
+							"fromId": 100,
+							"toId": 250
+						}
+					},
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					}
+				],
+				"activeId": "water"
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Newest",
+							"postedFrom": "2024-01-02",
+							"postedTo": "2024-02-03",
+							"fromId": 100,
+							"toId": 250
+						}
+					},
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [],
+				"closed": []
+			}
+		},
+		{
+			"name": "invalid-posted-days-and-ids",
+			"draft": {
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [],
+							"media": [],
+							"sort": "Newest",
+							"postedFrom": "2024-02-30",
+							"postedTo": "2024-2-3",
+							"fromId": -1,
+							"toId": 1.5,
+							"seed": "x"
+						}
+					},
+					{
+						"id": "old-year",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "q",
+							"rating": [],
+							"media": [],
+							"sort": "Newest",
+							"postedFrom": "0050-01-01",
+							"postedTo": "2024-02-29"
+						}
+					},
+					{
+						"id": "leap-failure",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "q",
+							"rating": [],
+							"media": [],
+							"sort": "Newest",
+							"postedFrom": "2023-02-29",
+							"postedTo": "1999-12-31"
+						}
+					}
+				],
+				"activeId": "water"
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [],
+							"media": [],
+							"sort": "Newest"
+						}
+					},
+					{
+						"id": "old-year",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "q",
+							"rating": [],
+							"media": [],
+							"sort": "Newest",
+							"postedTo": "2024-02-29"
+						}
+					},
+					{
+						"id": "leap-failure",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "q",
+							"rating": [],
+							"media": [],
+							"sort": "Newest",
+							"postedTo": "1999-12-31"
+						}
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [],
+				"closed": []
+			}
+		},
+		{
+			"name": "applied-missing-or-malformed",
+			"draft": {
+				"views": [
+					{
+						"id": "a",
+						"query": "a",
+						"applied": {
+							"query": "a",
+							"sort": "Newest"
+						}
+					},
+					{
+						"id": "b",
+						"query": "b",
+						"applied": {
+							"query": "b",
+							"rating": [
+								"x",
+								1
+							],
+							"media": [],
+							"sort": "Newest"
+						}
+					},
+					{
+						"id": "c",
+						"query": "c",
+						"sort": "Random",
+						"applied": {
+							"query": "c",
+							"rating": [],
+							"media": [],
+							"sort": "Oldest"
+						}
+					},
+					{
+						"id": "d",
+						"query": "d"
+					}
+				],
+				"activeId": "d"
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "a",
+						"query": "a",
+						"sort": "Newest",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null
+					},
+					{
+						"id": "b",
+						"query": "b",
+						"sort": "Newest",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null
+					},
+					{
+						"id": "c",
+						"query": "c",
+						"sort": "Random",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"applied": {
+							"query": "c",
+							"rating": [],
+							"media": [],
+							"sort": "Oldest"
+						}
+					},
+					{
+						"id": "d",
+						"query": "d",
+						"sort": "Newest",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null
+					}
+				],
+				"activeId": "d",
+				"temporaryAlbums": [],
+				"closed": []
+			}
+		},
+		{
+			"name": "views-with-bad-entries",
+			"draft": {
+				"views": [
+					null,
+					5,
+					"x",
+					{
+						"id": 1,
+						"query": "x"
+					},
+					{
+						"id": "ok",
+						"query": "ok"
+					},
+					{
+						"id": "noquery"
+					},
+					[],
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": ""
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "ok",
+						"query": "ok",
+						"sort": "Newest",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null
+					},
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "ok",
+				"temporaryAlbums": [],
+				"closed": []
+			}
+		},
+		{
+			"name": "posts-sanitized",
+			"draft": {
+				"views": [
+					{
+						"id": "v",
+						"query": "v",
+						"posts": [
+							{
+								"id": "1",
+								"width": 100,
+								"height": 50,
+								"tags": [
+									"water"
+								],
+								"mediaRef": "media-1",
+								"rating": "General",
+								"score": 42,
+								"fileSize": 2048,
+								"postedAt": 1734170444000,
+								"kind": "image",
+								"mediaType": "image/png"
+							},
+							{
+								"id": "2",
+								"width": 100,
+								"height": 50,
+								"tags": [
+									"water"
+								],
+								"mediaRef": "media-2",
+								"rating": "",
+								"score": "x",
+								"fileSize": -1,
+								"postedAt": "y",
+								"kind": "gif",
+								"mediaType": 5
+							},
+							{
+								"id": "3",
+								"width": 100,
+								"height": 50,
+								"tags": [
+									"water"
+								],
+								"mediaRef": "media-3",
+								"remoteId": "77",
+								"addedAt": 12,
+								"extra": true
+							},
+							{
+								"id": "4",
+								"width": 1,
+								"height": 1,
+								"tags": [
+									"a",
+									3
+								],
+								"mediaRef": "m"
+							},
+							{
+								"id": "5",
+								"width": "1",
+								"height": 1,
+								"tags": [],
+								"mediaRef": "m"
+							},
+							{
+								"id": 6,
+								"width": 1,
+								"height": 1,
+								"tags": [],
+								"mediaRef": "m"
+							},
+							{
+								"id": "7",
+								"width": 1,
+								"height": 1,
+								"tags": []
+							},
+							null,
+							"post",
+							{
+								"id": "8",
+								"width": 100,
+								"height": 50,
+								"tags": [
+									"water"
+								],
+								"mediaRef": "media-8",
+								"fileSize": 0,
+								"score": 0,
+								"postedAt": 0,
+								"kind": "video"
+							}
+						]
+					}
+				],
+				"activeId": "v"
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "v",
+						"query": "v",
+						"sort": "Newest",
+						"posts": [
+							{
+								"id": "1",
+								"width": 100,
+								"height": 50,
+								"tags": [
+									"water"
+								],
+								"mediaRef": "media-1",
+								"rating": "General",
+								"score": 42,
+								"fileSize": 2048,
+								"postedAt": 1734170444000,
+								"kind": "image",
+								"mediaType": "image/png"
+							},
+							{
+								"id": "2",
+								"width": 100,
+								"height": 50,
+								"tags": [
+									"water"
+								],
+								"mediaRef": "media-2",
+								"rating": ""
+							},
+							{
+								"id": "3",
+								"width": 100,
+								"height": 50,
+								"tags": [
+									"water"
+								],
+								"mediaRef": "media-3"
+							},
+							{
+								"id": "8",
+								"width": 100,
+								"height": 50,
+								"tags": [
+									"water"
+								],
+								"mediaRef": "media-8",
+								"score": 0,
+								"fileSize": 0,
+								"postedAt": 0,
+								"kind": "video"
+							}
+						],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null
+					}
+				],
+				"activeId": "v",
+				"temporaryAlbums": [],
+				"closed": []
+			}
+		},
+		{
+			"name": "scroll-and-anchor-fallbacks",
+			"draft": {
+				"views": [
+					{
+						"id": "a",
+						"query": "a",
+						"scroll": "x",
+						"scrollAnchor": {
+							"id": "p"
+						}
+					},
+					{
+						"id": "b",
+						"query": "b",
+						"scroll": 12.5,
+						"scrollAnchor": {
+							"id": 5,
+							"offset": 3
+						}
+					},
+					{
+						"id": "c",
+						"query": "c",
+						"scrollAnchor": "p",
+						"mode": "other",
+						"postId": 3
+					}
+				],
+				"activeId": "a"
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "a",
+						"query": "a",
+						"sort": "Newest",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": {
+							"id": "p",
+							"offset": 0
+						}
+					},
+					{
+						"id": "b",
+						"query": "b",
+						"sort": "Newest",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 12.5,
+						"scrollAnchor": null
+					},
+					{
+						"id": "c",
+						"query": "c",
+						"sort": "Newest",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null
+					}
+				],
+				"activeId": "a",
+				"temporaryAlbums": [],
+				"closed": []
+			}
+		},
+		{
+			"name": "albums-sanitized",
+			"draft": {
+				"views": [],
+				"activeId": "",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": {
+							"id": "bird-1",
+							"offset": 6
+						},
+						"postId": "bird-1",
+						"mode": "viewer",
+						"zoom": {
+							"scale": 3,
+							"x": 1,
+							"y": 2
+						},
+						"pan": {
+							"x": 1,
+							"y": 2
+						},
+						"videoPosition": 9
+					},
+					{
+						"id": ""
+					},
+					{
+						"id": 5
+					},
+					null,
+					{
+						"id": "bare"
+					},
+					{
+						"id": "odd",
+						"query": 4,
+						"sort": 7,
+						"scroll": "x",
+						"scrollAnchor": {
+							"id": "z",
+							"offset": "n"
+						},
+						"postId": 9,
+						"mode": "zzz"
+					}
+				]
+			},
+			"expected": {
+				"version": 1,
+				"views": [],
+				"activeId": "",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": {
+							"id": "bird-1",
+							"offset": 6
+						},
+						"postId": "bird-1",
+						"mode": "viewer"
+					},
+					{
+						"id": "bare",
+						"query": "",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"id": "odd",
+						"query": "",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": {
+							"id": "z",
+							"offset": 0
+						},
+						"postId": null,
+						"mode": "gallery"
+					}
+				],
+				"closed": []
+			}
+		},
+		{
+			"name": "closed-sanitized",
+			"draft": {
+				"views": [],
+				"activeId": "",
+				"closed": [
+					{
+						"kind": "view",
+						"view": {
+							"id": "water",
+							"query": "water",
+							"sort": "Highest score",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 20,
+							"scrollAnchor": {
+								"id": "post-1",
+								"offset": 4
+							},
+							"applied": {
+								"query": "water",
+								"rating": [
+									"Sensitive"
+								],
+								"media": [
+									"Videos"
+								],
+								"sort": "Highest score"
+							}
+						}
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": 1
+						}
+					},
+					{
+						"kind": "view"
+					},
+					{
+						"kind": "album",
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": {
+							"id": "bird-1",
+							"offset": 6
+						},
+						"postId": "bird-1",
+						"mode": "viewer",
+						"zoom": {
+							"scale": 3,
+							"x": 1,
+							"y": 2
+						},
+						"pan": {
+							"x": 1,
+							"y": 2
+						},
+						"videoPosition": 9
+					},
+					{
+						"kind": "album",
+						"id": ""
+					},
+					{
+						"kind": "other",
+						"id": "x"
+					},
+					null,
+					7
+				]
+			},
+			"expected": {
+				"version": 1,
+				"views": [],
+				"activeId": "",
+				"temporaryAlbums": [],
+				"closed": [
+					{
+						"kind": "view",
+						"view": {
+							"id": "water",
+							"query": "water",
+							"sort": "Highest score",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 20,
+							"scrollAnchor": {
+								"id": "post-1",
+								"offset": 4
+							},
+							"applied": {
+								"query": "water",
+								"rating": [
+									"Sensitive"
+								],
+								"media": [
+									"Videos"
+								],
+								"sort": "Highest score"
+							}
+						}
+					},
+					{
+						"kind": "album",
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": {
+							"id": "bird-1",
+							"offset": 6
+						},
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				]
+			}
+		},
+		{
+			"name": "closed-limit-30",
+			"draft": {
+				"views": [],
+				"activeId": "",
+				"closed": [
+					{
+						"kind": "view",
+						"view": {
+							"id": "v0",
+							"query": "q0"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a1",
+						"query": "q1"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v2",
+							"query": "q2"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a3",
+						"query": "q3"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v4",
+							"query": "q4"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a5",
+						"query": "q5"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v6",
+							"query": "q6"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a7",
+						"query": "q7"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v8",
+							"query": "q8"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a9",
+						"query": "q9"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v10",
+							"query": "q10"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a11",
+						"query": "q11"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v12",
+							"query": "q12"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a13",
+						"query": "q13"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v14",
+							"query": "q14"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a15",
+						"query": "q15"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v16",
+							"query": "q16"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a17",
+						"query": "q17"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v18",
+							"query": "q18"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a19",
+						"query": "q19"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v20",
+							"query": "q20"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a21",
+						"query": "q21"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v22",
+							"query": "q22"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a23",
+						"query": "q23"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v24",
+							"query": "q24"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a25",
+						"query": "q25"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v26",
+							"query": "q26"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a27",
+						"query": "q27"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v28",
+							"query": "q28"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a29",
+						"query": "q29"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v30",
+							"query": "q30"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a31",
+						"query": "q31"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v32",
+							"query": "q32"
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a33",
+						"query": "q33"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v34",
+							"query": "q34"
+						}
+					}
+				]
+			},
+			"expected": {
+				"version": 1,
+				"views": [],
+				"activeId": "",
+				"temporaryAlbums": [],
+				"closed": [
+					{
+						"kind": "view",
+						"view": {
+							"id": "v0",
+							"query": "q0",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a1",
+						"query": "q1",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v2",
+							"query": "q2",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a3",
+						"query": "q3",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v4",
+							"query": "q4",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a5",
+						"query": "q5",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v6",
+							"query": "q6",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a7",
+						"query": "q7",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v8",
+							"query": "q8",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a9",
+						"query": "q9",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v10",
+							"query": "q10",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a11",
+						"query": "q11",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v12",
+							"query": "q12",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a13",
+						"query": "q13",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v14",
+							"query": "q14",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a15",
+						"query": "q15",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v16",
+							"query": "q16",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a17",
+						"query": "q17",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v18",
+							"query": "q18",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a19",
+						"query": "q19",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v20",
+							"query": "q20",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a21",
+						"query": "q21",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v22",
+							"query": "q22",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a23",
+						"query": "q23",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v24",
+							"query": "q24",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a25",
+						"query": "q25",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v26",
+							"query": "q26",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a27",
+						"query": "q27",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"kind": "view",
+						"view": {
+							"id": "v28",
+							"query": "q28",
+							"sort": "Newest",
+							"posts": [],
+							"postId": null,
+							"mode": "gallery",
+							"scroll": 0,
+							"scrollAnchor": null
+						}
+					},
+					{
+						"kind": "album",
+						"id": "a29",
+						"query": "q29",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			}
+		},
+		{
+			"name": "leaves-zoom-pan-video-out",
+			"draft": {
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					},
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"postId": "bird-1",
+						"mode": "viewer",
+						"zoom": {
+							"scale": 3
+						},
+						"pan": {
+							"x": 1
+						},
+						"videoPosition": 9,
+						"playbackPosition": 9,
+						"currentTime": 9
+					}
+				]
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					},
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": null,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": []
+			}
+		}
+	],
+	"parseInputs": [
+		{
+			"name": "not-an-object",
+			"value": 5,
+			"parsed": null,
+			"read": null
+		},
+		{
+			"name": "null",
+			"value": null,
+			"parsed": null,
+			"read": null
+		},
+		{
+			"name": "array",
+			"value": [],
+			"parsed": null,
+			"read": null
+		},
+		{
+			"name": "string",
+			"value": "x",
+			"parsed": null,
+			"read": null
+		},
+		{
+			"name": "empty-object",
+			"value": {},
+			"parsed": {
+				"version": 1,
+				"views": [],
+				"activeId": "",
+				"temporaryAlbums": [],
+				"closed": []
+			},
+			"read": null
+		},
+		{
+			"name": "wrong-types",
+			"value": {
+				"views": "x",
+				"activeId": 3,
+				"temporaryAlbums": {},
+				"closed": "y"
+			},
+			"parsed": {
+				"version": 1,
+				"views": [],
+				"activeId": "",
+				"temporaryAlbums": [],
+				"closed": []
+			},
+			"read": null
+		},
+		{
+			"name": "no-version",
+			"value": {
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "water"
+			},
+			"parsed": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [],
+				"closed": []
+			},
+			"read": null
+		},
+		{
+			"name": "version-2",
+			"value": {
+				"version": 2,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [],
+				"closed": []
+			},
+			"parsed": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [],
+				"closed": []
+			},
+			"read": null
+		},
+		{
+			"name": "version-1",
+			"value": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [],
+				"closed": []
+			},
+			"parsed": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [],
+				"closed": []
+			},
+			"read": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [],
+				"closed": []
+			}
+		},
+		{
+			"name": "full",
+			"value": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					},
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": {
+							"id": "bird-1",
+							"offset": 6
+						},
+						"postId": "bird-1",
+						"mode": "viewer",
+						"zoom": {
+							"scale": 3,
+							"x": 1,
+							"y": 2
+						},
+						"pan": {
+							"x": 1,
+							"y": 2
+						},
+						"videoPosition": 9
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			},
+			"parsed": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					},
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": {
+							"id": "bird-1",
+							"offset": 6
+						},
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			},
+			"read": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					},
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": {
+							"id": "bird-1",
+							"offset": 6
+						},
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			}
+		}
+	],
+	"liveCases": [
+		{
+			"name": "posts-cache-score-size",
+			"views": [
+				{
+					"id": "water",
+					"query": "water",
+					"posts": [
+						{
+							"id": "post-1",
+							"width": 100,
+							"height": 50,
+							"tags": [
+								"water"
+							],
+							"mediaRef": "media-1",
+							"score": 42,
+							"fileSize": 2048,
+							"postedAt": 1734170444000,
+							"remoteId": "1",
+							"addedAt": 99,
+							"rating": "General",
+							"kind": "video",
+							"mediaType": "video/mp4"
+						},
+						{
+							"id": "post-2",
+							"width": 1,
+							"height": 1,
+							"tags": [],
+							"mediaRef": "m2",
+							"rating": "",
+							"kind": "image",
+							"score": null,
+							"fileSize": -4
+						}
+					],
+					"postId": "post-1",
+					"mode": "viewer",
+					"scroll": 0,
+					"scrollAnchor": null
+				}
+			],
+			"activeId": "water",
+			"checkpoint": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Newest",
+						"posts": [
+							{
+								"id": "post-1",
+								"width": 100,
+								"height": 50,
+								"tags": [
+									"water"
+								],
+								"mediaRef": "media-1",
+								"rating": "General",
+								"score": 42,
+								"fileSize": 2048,
+								"postedAt": 1734170444000,
+								"kind": "video",
+								"mediaType": "video/mp4"
+							},
+							{
+								"id": "post-2",
+								"width": 1,
+								"height": 1,
+								"tags": [],
+								"mediaRef": "m2",
+								"kind": "image"
+							}
+						],
+						"postId": "post-1",
+						"mode": "viewer",
+						"scroll": 0,
+						"scrollAnchor": null
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [],
+				"closed": []
+			},
+			"explorationViews": [
+				{
+					"id": "water",
+					"query": "water",
+					"posts": [
+						{
+							"id": "post-1",
+							"width": 100,
+							"height": 50,
+							"tags": [
+								"water"
+							],
+							"mediaRef": "media-1",
+							"rating": "General",
+							"score": 42,
+							"fileSize": 2048,
+							"postedAt": 1734170444000,
+							"kind": "video",
+							"mediaType": "video/mp4"
+						},
+						{
+							"id": "post-2",
+							"width": 1,
+							"height": 1,
+							"tags": [],
+							"mediaRef": "m2",
+							"kind": "image"
+						}
+					],
+					"postId": "post-1",
+					"mode": "viewer",
+					"scroll": 0,
+					"scrollAnchor": null
+				}
+			],
+			"restored": {
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"posts": [
+							{
+								"id": "post-1",
+								"width": 100,
+								"height": 50,
+								"tags": [
+									"water"
+								],
+								"mediaRef": "media-1",
+								"rating": "General",
+								"score": 42,
+								"fileSize": 2048,
+								"postedAt": 1734170444000,
+								"kind": "video",
+								"mediaType": "video/mp4"
+							},
+							{
+								"id": "post-2",
+								"width": 1,
+								"height": 1,
+								"tags": [],
+								"mediaRef": "m2",
+								"kind": "image"
+							}
+						],
+						"postId": "post-1",
+						"mode": "viewer",
+						"scroll": 0,
+						"scrollAnchor": null
+					}
+				],
+				"activeId": "water",
+				"past": [],
+				"future": [],
+				"side": 246
+			}
+		},
+		{
+			"name": "progress-counts",
+			"views": [
+				{
+					"id": "a",
+					"query": "a",
+					"posts": [],
+					"postId": null,
+					"mode": "gallery",
+					"scroll": 0,
+					"scrollAnchor": null,
+					"furthest": 5,
+					"total": 100
+				},
+				{
+					"id": "b",
+					"query": "b",
+					"posts": [],
+					"postId": null,
+					"mode": "gallery",
+					"scroll": 0,
+					"scrollAnchor": null,
+					"furthest": 0,
+					"total": 0
+				},
+				{
+					"id": "c",
+					"query": "c",
+					"posts": [],
+					"postId": null,
+					"mode": "gallery",
+					"scroll": 0,
+					"scrollAnchor": null,
+					"furthest": 2.5
+				}
+			],
+			"activeId": "b",
+			"checkpoint": {
+				"version": 1,
+				"views": [
+					{
+						"id": "a",
+						"query": "a",
+						"sort": "Newest",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"furthest": 5,
+						"total": 100
+					},
+					{
+						"id": "b",
+						"query": "b",
+						"sort": "Newest",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null
+					},
+					{
+						"id": "c",
+						"query": "c",
+						"sort": "Newest",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null
+					}
+				],
+				"activeId": "b",
+				"temporaryAlbums": [],
+				"closed": []
+			},
+			"explorationViews": [
+				{
+					"id": "a",
+					"query": "a",
+					"posts": [],
+					"postId": null,
+					"mode": "gallery",
+					"scroll": 0,
+					"scrollAnchor": null,
+					"furthest": 5,
+					"total": 100
+				},
+				{
+					"id": "b",
+					"query": "b",
+					"posts": [],
+					"postId": null,
+					"mode": "gallery",
+					"scroll": 0,
+					"scrollAnchor": null
+				},
+				{
+					"id": "c",
+					"query": "c",
+					"posts": [],
+					"postId": null,
+					"mode": "gallery",
+					"scroll": 0,
+					"scrollAnchor": null
+				}
+			],
+			"restored": {
+				"views": [
+					{
+						"id": "a",
+						"query": "a",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"furthest": 5,
+						"total": 100
+					},
+					{
+						"id": "b",
+						"query": "b",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null
+					},
+					{
+						"id": "c",
+						"query": "c",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null
+					}
+				],
+				"activeId": "b",
+				"past": [],
+				"future": [],
+				"side": 246
+			}
+		},
+		{
+			"name": "applied-sort-drives-checkpoint-sort",
+			"views": [
+				{
+					"id": "a",
+					"query": "a",
+					"posts": [],
+					"postId": null,
+					"mode": "gallery",
+					"scroll": 0,
+					"scrollAnchor": null,
+					"applied": {
+						"query": "a",
+						"rating": [
+							"General"
+						],
+						"media": [
+							"Images"
+						],
+						"sort": "Random",
+						"seed": 7,
+						"postedFrom": "2024-01-01",
+						"fromId": 3
+					}
+				},
+				{
+					"id": "b",
+					"query": "b",
+					"posts": [],
+					"postId": null,
+					"mode": "gallery",
+					"scroll": 0,
+					"scrollAnchor": null
+				}
+			],
+			"activeId": "a",
+			"checkpoint": {
+				"version": 1,
+				"views": [
+					{
+						"id": "a",
+						"query": "a",
+						"sort": "Random",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"applied": {
+							"query": "a",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Random",
+							"seed": 7,
+							"postedFrom": "2024-01-01",
+							"fromId": 3
+						}
+					},
+					{
+						"id": "b",
+						"query": "b",
+						"sort": "Newest",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null
+					}
+				],
+				"activeId": "a",
+				"temporaryAlbums": [],
+				"closed": []
+			},
+			"explorationViews": [
+				{
+					"id": "a",
+					"query": "a",
+					"posts": [],
+					"postId": null,
+					"mode": "gallery",
+					"scroll": 0,
+					"scrollAnchor": null,
+					"applied": {
+						"query": "a",
+						"rating": [
+							"General"
+						],
+						"media": [
+							"Images"
+						],
+						"sort": "Random",
+						"seed": 7,
+						"postedFrom": "2024-01-01",
+						"fromId": 3
+					}
+				},
+				{
+					"id": "b",
+					"query": "b",
+					"posts": [],
+					"postId": null,
+					"mode": "gallery",
+					"scroll": 0,
+					"scrollAnchor": null
+				}
+			],
+			"restored": {
+				"views": [
+					{
+						"id": "a",
+						"query": "a",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"applied": {
+							"query": "a",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Random",
+							"seed": 7,
+							"postedFrom": "2024-01-01",
+							"fromId": 3
+						}
+					},
+					{
+						"id": "b",
+						"query": "b",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null
+					}
+				],
+				"activeId": "a",
+				"past": [],
+				"future": [],
+				"side": 246
+			}
+		},
+		{
+			"name": "unknown-active",
+			"views": [
+				{
+					"id": "a",
+					"query": "a",
+					"posts": [],
+					"postId": null,
+					"mode": "gallery",
+					"scroll": 0,
+					"scrollAnchor": null
+				}
+			],
+			"activeId": "zzz",
+			"checkpoint": {
+				"version": 1,
+				"views": [
+					{
+						"id": "a",
+						"query": "a",
+						"sort": "Newest",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null
+					}
+				],
+				"activeId": "a",
+				"temporaryAlbums": [],
+				"closed": []
+			},
+			"explorationViews": [
+				{
+					"id": "a",
+					"query": "a",
+					"posts": [],
+					"postId": null,
+					"mode": "gallery",
+					"scroll": 0,
+					"scrollAnchor": null
+				}
+			],
+			"restored": {
+				"views": [
+					{
+						"id": "a",
+						"query": "a",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 0,
+						"scrollAnchor": null
+					}
+				],
+				"activeId": "a",
+				"past": [],
+				"future": [],
+				"side": 246
+			}
+		}
+	],
+	"patches": [
+		{
+			"name": "patch-views-keeps-albums",
+			"initial": {
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			},
+			"patch": {
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "water"
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": null,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			}
+		},
+		{
+			"name": "patch-albums-only",
+			"initial": {
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			},
+			"patch": {
+				"temporaryAlbums": [
+					{
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			}
+		},
+		{
+			"name": "patch-closed-only",
+			"initial": {
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			},
+			"patch": {
+				"closed": []
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": null,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": []
+			}
+		},
+		{
+			"name": "patch-empty-active-id",
+			"initial": {
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			},
+			"patch": {
+				"activeId": ""
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": null,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			}
+		},
+		{
+			"name": "patch-null-keeps-current",
+			"initial": {
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			},
+			"patch": {
+				"views": null,
+				"activeId": null
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": null,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			}
+		},
+		{
+			"name": "patch-nothing",
+			"initial": {
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			},
+			"patch": {},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": null,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			}
+		},
+		{
+			"name": "patch-on-empty-store",
+			"initial": null,
+			"patch": {
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "water"
+			},
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "water",
+						"query": "water",
+						"sort": "Highest score",
+						"posts": [],
+						"postId": null,
+						"mode": "gallery",
+						"scroll": 20,
+						"scrollAnchor": {
+							"id": "post-1",
+							"offset": 4
+						},
+						"applied": {
+							"query": "water",
+							"rating": [
+								"Sensitive"
+							],
+							"media": [
+								"Videos"
+							],
+							"sort": "Highest score"
+						}
+					}
+				],
+				"activeId": "water",
+				"temporaryAlbums": [],
+				"closed": []
+			}
+		}
+	],
+	"retains": [
+		{
+			"name": "retain-reorders-and-blanks",
+			"initial": {
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			},
+			"ids": [
+				"album-cats",
+				"album-birds"
+			],
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-cats",
+						"query": "",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"scrollAnchor": null,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			}
+		},
+		{
+			"name": "retain-drops-unlisted",
+			"initial": {
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			},
+			"ids": [],
+			"expected": {
+				"version": 1,
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video"
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						}
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			}
+		},
+		{
+			"name": "retain-on-empty-store",
+			"initial": null,
+			"ids": [
+				"x",
+				"y"
+			],
+			"expected": {
+				"version": 1,
+				"views": [],
+				"activeId": "",
+				"temporaryAlbums": [
+					{
+						"id": "x",
+						"query": "",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					},
+					{
+						"id": "y",
+						"query": "",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				],
+				"closed": []
+			}
+		}
+	],
+	"lookups": [
+		{
+			"id": "album-birds",
+			"initial": {
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			},
+			"expected": {
+				"id": "album-birds",
+				"query": "birds",
+				"sort": "Oldest",
+				"scroll": 80,
+				"scrollAnchor": null,
+				"postId": "bird-1",
+				"mode": "viewer"
+			}
+		},
+		{
+			"id": "missing",
+			"initial": {
+				"views": [
+					{
+						"id": "forest",
+						"query": "forest",
+						"sort": "Oldest",
+						"posts": [
+							{
+								"id": "post-9",
+								"width": 800,
+								"height": 600,
+								"tags": [
+									"forest"
+								],
+								"mediaRef": "media-9",
+								"kind": "video",
+								"currentTime": 14.2,
+								"videoPosition": 14.2
+							}
+						],
+						"postId": "post-9",
+						"mode": "viewer",
+						"scroll": 640,
+						"scrollAnchor": {
+							"id": "post-3",
+							"offset": 12
+						},
+						"applied": {
+							"query": "forest",
+							"rating": [
+								"General"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest"
+						},
+						"zoom": {
+							"scale": 2.5,
+							"x": 40,
+							"y": -18
+						},
+						"pan": {
+							"x": 40,
+							"y": -18
+						},
+						"videoPosition": 14.2,
+						"playbackPosition": 14.2
+					}
+				],
+				"activeId": "forest",
+				"temporaryAlbums": [
+					{
+						"id": "album-birds",
+						"query": "birds",
+						"sort": "Oldest",
+						"scroll": 80,
+						"postId": "bird-1",
+						"mode": "viewer"
+					}
+				],
+				"closed": [
+					{
+						"kind": "album",
+						"id": "album-cats",
+						"query": "cats",
+						"sort": "Newest",
+						"scroll": 0,
+						"scrollAnchor": null,
+						"postId": null,
+						"mode": "gallery"
+					}
+				]
+			},
+			"expected": null
+		}
+	]
+}

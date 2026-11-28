@@ -1,0 +1,21 @@
+{
+	"request": {
+		"method": "POST",
+		"path": "/api/workspaces/e50bfc00-5429-4f54-91f5-2b97bd035da7/heartbeat",
+		"body": {
+			"instanceId": "capturefixture1795899073aaaa"
+		}
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "88"
+	},
+	"response": {
+		"data": {
+			"leaseUntil": 1795899128138
+		},
+		"requestId": "<requestId>"
+	}
+}

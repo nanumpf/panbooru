@@ -1,0 +1,14 @@
+{
+	"request": {
+		"method": "GET",
+		"path": "/api/media/<mediaRef>",
+		"body": null
+	},
+	"status": 416,
+	"headers": {
+		"accept-ranges": "bytes",
+		"cache-control": "private, no-store",
+		"content-range": "bytes */6060858"
+	},
+	"response": null
+}

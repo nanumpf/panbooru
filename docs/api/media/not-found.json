@@ -1,0 +1,19 @@
+{
+	"request": {
+		"method": "GET",
+		"path": "/api/media/<mediaRef>",
+		"body": null
+	},
+	"status": 404,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "121"
+	},
+	"response": {
+		"code": "NOT_FOUND",
+		"message": "Media was not found",
+		"retryable": false,
+		"requestId": "<requestId>"
+	}
+}

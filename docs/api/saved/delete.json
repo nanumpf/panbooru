@@ -1,0 +1,19 @@
+{
+	"request": {
+		"method": "DELETE",
+		"path": "/api/library/saved-searches/3a894e12-6d84-49e1-8d00-bfdff3ebd73a",
+		"body": null
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "76"
+	},
+	"response": {
+		"data": {
+			"removed": true
+		},
+		"requestId": "<requestId>"
+	}
+}

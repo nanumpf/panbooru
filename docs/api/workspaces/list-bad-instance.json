@@ -1,0 +1,19 @@
+{
+	"request": {
+		"method": "GET",
+		"path": "/api/workspaces",
+		"body": null
+	},
+	"status": 400,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "125"
+	},
+	"response": {
+		"code": "BAD_REQUEST",
+		"message": "instanceId is invalid",
+		"retryable": false,
+		"requestId": "<requestId>"
+	}
+}

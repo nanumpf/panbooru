@@ -1,0 +1,57 @@
+{
+	"request": {
+		"method": "PUT",
+		"path": "/api/library/albums/9841f993-872b-414a-bf96-70566260da5a/cover",
+		"body": {
+			"slots": [
+				"2de844c4-1e2f-4d8c-ade3-5e1d623e90c0",
+				null,
+				null,
+				null
+			]
+		}
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "657"
+	},
+	"response": {
+		"data": {
+			"id": "9841f993-872b-414a-bf96-70566260da5a",
+			"name": "zz-net-renamed",
+			"createdAt": 1795899079947,
+			"updatedAt": 1795899080296,
+			"itemCount": 1,
+			"pinned": false,
+			"pinOrder": null,
+			"temporary": false,
+			"temporaryOpenedAt": null,
+			"cover": {
+				"saved": true,
+				"fallback": null,
+				"fallbackSource": null,
+				"primaryIndex": 0,
+				"slots": [
+					{
+						"itemId": "2de844c4-1e2f-4d8c-ade3-5e1d623e90c0",
+						"available": true,
+						"src": "/api/library/originals/2de844c4-1e2f-4d8c-ade3-5e1d623e90c0"
+					},
+					null,
+					null,
+					null
+				],
+				"firstItems": [
+					{
+						"itemId": "2de844c4-1e2f-4d8c-ade3-5e1d623e90c0",
+						"available": true,
+						"src": "/api/library/originals/2de844c4-1e2f-4d8c-ade3-5e1d623e90c0"
+					}
+				]
+			}
+		},
+		"requestId": "<requestId>"
+	}
+}

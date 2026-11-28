@@ -1,0 +1,75 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import Panbooru
+
+// Right sidebar: details card over the tag card in one scrolling region, resizable from its left
+// edge. `reserved` is the width taken from the stage (animated by the viewer); the panel slides
+// with it. Scroll resets to the top when `post` changes.
+Item {
+    id: root
+
+    property var post: null
+    property var tagGroups: []
+    property real fileSize: -1
+    property real panelWidth: 310
+    property real reserved: 0
+    property bool open: false
+    readonly property real minWidth: 160
+    readonly property real maxWidth: 560
+    signal tagActivated(string tag, string mode)
+    signal openOriginalPost()
+    signal widthEdited(real width)
+
+    visible: reserved > 0.5 || open
+    x: parent.width - reserved
+    y: 64
+    width: panelWidth - 8
+    height: parent.height - 72
+
+    onPostChanged: flick.contentY = 0
+
+    Flickable {
+        id: flick
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: stack.height
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
+
+        Column {
+            id: stack
+            width: flick.width - 2
+            spacing: 8
+            DetailsPanel {
+                width: parent.width
+                post: root.post
+                fileSize: root.fileSize
+                onOpenOriginalPost: root.openOriginalPost()
+            }
+            TagPanel {
+                width: parent.width
+                groups: root.tagGroups
+                visible: root.tagGroups.length > 0
+                onTagActivated: (tag, mode) => root.tagActivated(tag, mode)
+            }
+        }
+    }
+
+    // Resize handle on the left edge.
+    MouseArea {
+        x: -10
+        width: 16
+        height: parent.height
+        cursorShape: Qt.SizeHorCursor
+        property real startX: 0
+        property real startWidth: 0
+        onPressed: mouse => { startX = mapToItem(null, mouse.x, 0).x; startWidth = root.panelWidth; }
+        onPositionChanged: mouse => {
+            if (!pressed)
+                return;
+            const gx = mapToItem(null, mouse.x, 0).x;
+            root.widthEdited(Math.max(root.minWidth, Math.min(root.maxWidth, startWidth + startX - gx)));
+        }
+    }
+}

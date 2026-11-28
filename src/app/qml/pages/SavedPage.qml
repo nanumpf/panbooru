@@ -1,0 +1,412 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import Panbooru
+
+// Saved searches (UI Decisions section 10): grid of fan covers (remote thumbnails sampled through
+// the server), keyword and type filter, open in Explore, rename, cover, type, create album,
+// delete, multi-select delete.
+Item {
+    id: page
+    property var params: ({})
+
+    property var searches: []
+    property var previews: ({})          // id -> [{itemId, src, available, tags}]
+    property bool loaded: false
+    property string errorText: ""
+    property string filter: ""
+    property string typeFilter: "All"
+    property var selection: ({})
+    property string anchorId: ""
+    property string renameId: ""
+    property string pendingDeleteId: ""
+    property string editingId: ""
+    property string typeId: ""
+    property string albumSourceId: ""
+    property string previewKey: ""
+    property bool devDone: false
+
+    readonly property int selectedCount: Object.keys(selection).length
+    readonly property bool selecting: selectedCount > 0
+    readonly property var typeFilters: ["All", "Artist", "Character", "Search"]
+
+    readonly property var visibleSearches: searches.filter(function (s) {
+        const needle = filter.trim().toLowerCase();
+        return s.name.toLowerCase().indexOf(needle) >= 0
+            && (typeFilter === "All" || typeLabel(s.type) === typeFilter);
+    })
+
+    function typeLabel(t) { return t === "artist" ? qsTr("Artist") : t === "character" ? qsTr("Character") : qsTr("Search"); }
+    // Stable value for the filter (labels are translated).
+    function typeKey(t) { return t === "artist" ? "Artist" : t === "character" ? "Character" : "Search"; }
+
+    function load() {
+        Api.pageData("/saved", "", function (r) {
+            if (!r.ok) {
+                page.errorText = r.message || qsTr("Saved searches could not be loaded");
+                page.loaded = true;
+                return;
+            }
+            page.errorText = "";
+            page.searches = (r.data.page || {}).savedSearches || [];
+            Library.noteLayout(r.data.layout);
+            page.loaded = true;
+            const next = {};
+            for (const s of page.searches)
+                if (page.selection[s.id]) next[s.id] = true;
+            page.selection = next;
+            page.loadPreviews();
+            if (!page.devDone && page.params && page.params.section === "cover" && page.searches.length > 0) {
+                page.devDone = true;
+                Qt.callLater(() => page.editCover(page.searches[0].id));
+            }
+        });
+    }
+
+    function changed() { load(); Library.refreshSavedSearches(); }
+
+    function searchById(id) { return searches.find(s => s.id === id) || null; }
+
+    // Covers derived from the applied query sample the first results of the saved query.
+    function loadPreviews() {
+        const key = searches.map(s => s.id + ":" + s.query + ":" + s.updatedAt).join("\n");
+        if (key === previewKey)
+            return;
+        previewKey = key;
+        for (const s of searches) {
+            if (s.postedFrom || s.postedTo) // dated searches resolve ids in Explore; no preview here
+                continue;
+            const id = s.id;
+            Api.callQuiet("POST", "/api/source/gelbooru/search",
+                          { query: s.query, ratings: (s.rating || []).map(x => x.toLowerCase()) }, function (r) {
+                const picks = [];
+                if (r.ok && r.data && r.data.posts) {
+                    for (const p of r.data.posts) {
+                        if (!p.id || picks.some(x => x.itemId === p.id)) continue;
+                        picks.push({ itemId: p.id, src: p.mediaRef ? "/api/media/" + p.mediaRef + "?recipe=thumb" : null,
+                                     available: !!p.mediaRef, tags: p.tags || [] });
+                    }
+                }
+                const next = Object.assign({}, page.previews);
+                next[id] = picks;
+                page.previews = next;
+            });
+        }
+    }
+
+    // Previews can arrive while the cover editor is already open: feed them in.
+    onPreviewsChanged: {
+        if (!coverEditor.opened || !editingId) return;
+        const s = searchById(editingId);
+        if (!s) return;
+        coverEditor.candidates = previews[editingId] || [];
+        if (coverEditor.draft.every(d => d === null))
+            coverEditor.draft = editorSlots(s);
+    }
+
+    function slotsFor(s) { return CollectionData.fanSlots(s.cover, previews[s.id] || []); }
+
+    function editorSlots(s) {
+        const remote = previews[s.id] || [];
+        return slotsFor(s).map(function (slot) {
+            if (!slot) return null;
+            return remote.find(c => c.itemId === slot.itemId) || Object.assign({ tags: [] }, slot);
+        });
+    }
+
+    // ---- selection ----
+    function clickCard(id, modifiers) {
+        const mod = modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.MetaModifier);
+        if (mod === 0 && !selecting) {
+            openSearch(id);
+            return;
+        }
+        const ids = visibleSearches.map(s => s.id);
+        const next = Object.assign({}, selection);
+        if ((mod & Qt.ShiftModifier) && anchorId && ids.indexOf(anchorId) >= 0) {
+            const a = ids.indexOf(anchorId), b = ids.indexOf(id);
+            for (let i = Math.min(a, b); i <= Math.max(a, b); ++i) next[ids[i]] = true;
+        } else {
+            if (next[id]) delete next[id]; else next[id] = true;
+            anchorId = id;
+        }
+        selection = next;
+    }
+    function clearSelection() { selection = ({}); anchorId = ""; }
+    onSelectingChanged: {
+        if (selecting) Layers.push(page, function () { page.clearSelection(); });
+        else Layers.remove(page);
+    }
+    Component.onDestruction: Layers.remove(page)
+
+    // ---- actions ----
+    function openSearch(id) {
+        Api.call("POST", "/api/library/saved-searches/" + Api.encode(id) + "/open", undefined, function (r) {
+            const ex = r.ok && r.data ? r.data.exploration : null;
+            if (!ex) {
+                Toasts.show(r.message || qsTr("Saved search could not be opened"), { tone: "info" });
+                return;
+            }
+            const viewId = Workspace.newView(ex.query, false);
+            const applied = { query: ex.query, rating: ex.rating, media: ex.media, sort: ex.sort };
+            if (ex.postedFrom) applied.postedFrom = ex.postedFrom;
+            if (ex.postedTo) applied.postedTo = ex.postedTo;
+            if (viewId) Workspace.setApplied(viewId, applied);
+            Router.go("explore");
+        });
+    }
+
+    function update(id, body, errText) {
+        Api.call("POST", "/api/library/saved-searches/" + Api.encode(id), body, function (r) {
+            if (!r.ok) Toasts.show(r.message || errText, { tone: "info" });
+            page.changed();
+        });
+    }
+
+    function deleteSearches(ids) {
+        let left = ids.length, failed = "";
+        for (const id of ids) {
+            Api.call("DELETE", "/api/library/saved-searches/" + Api.encode(id), undefined, function (r) {
+                if (!r.ok) failed = r.message || qsTr("Saved search could not be deleted");
+                if (--left === 0) {
+                    if (failed) Toasts.show(failed, { tone: "info" });
+                    page.clearSelection();
+                    page.changed();
+                }
+            });
+        }
+    }
+
+    function createAlbumFrom(sourceId, name) {
+        const s = searchById(sourceId);
+        if (!s) return;
+        Api.call("POST", "/api/library/albums", { name: name }, function (r) {
+            if (!r.ok || !r.data || !r.data.id) {
+                Toasts.show(r.message || qsTr("Album could not be created"), { tone: "info" });
+                return;
+            }
+            const body = { operation: "add", destination: "album", albumId: r.data.id, source: "saved-search",
+                           query: s.query, rating: s.rating, media: s.media, sort: s.sort,
+                           postedFrom: s.postedFrom, postedTo: s.postedTo,
+                           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" };
+            Api.call("POST", "/api/library/imports", body, function (ir) {
+                Library.refreshAlbums();
+                Library.refreshJobs();
+                if (!ir.ok)
+                    Toasts.show(ir.message || qsTr("Import could not be started"), { tone: "info" });
+            });
+        });
+    }
+
+    function editCover(id) {
+        const s = searchById(id);
+        if (!s) return;
+        editingId = id;
+        coverEditor.openWith(editorSlots(s), previews[id] || []);
+    }
+
+    function showMenu(card, x, y, s) {
+        menu.show(card, x, y, [
+            { id: "open", label: qsTr("Open"), icon: "search" },
+            { id: "rename", label: qsTr("Rename"), icon: "pencil" },
+            { id: "cover", label: qsTr("Edit cover"), icon: "image" },
+            { id: "type", label: qsTr("Change type"), icon: "sliders" },
+            { id: "album", label: qsTr("Create album"), icon: "book-image" },
+            { id: "delete", label: qsTr("Delete"), icon: "trash", danger: true, separator: true }
+        ], function (action) {
+            if (action === "open") page.openSearch(s.id);
+            else if (action === "rename") page.renameId = s.id;
+            else if (action === "cover") page.editCover(s.id);
+            else if (action === "type") { page.typeId = s.id; typeBox.currentIndex = ["search", "artist", "character"].indexOf(s.type); typeDialog.open(); }
+            else if (action === "album") { page.albumSourceId = s.id; albumDialog.ask(qsTr("Create album"), ""); }
+            else if (action === "delete") { page.pendingDeleteId = s.id; confirmDelete.open(); }
+        });
+    }
+
+    Component.onCompleted: load()
+    Connections {
+        target: Library
+        function onLibraryChanged() { page.load(); }
+    }
+
+    ContextMenu { id: menu }
+    ContextMenu { id: filterMenu }
+
+    Shortcut {
+        sequence: StandardKey.SelectAll
+        enabled: page.visible && !searchField.activeFocus
+        onActivated: { const n = {}; page.visibleSearches.forEach(s => n[s.id] = true); page.selection = n; }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 26
+        anchors.rightMargin: 26
+        anchors.topMargin: 20
+        spacing: 14
+
+        Text {
+            text: qsTr("Saved searches")
+            color: Theme.text
+            font.pixelSize: 22
+            font.weight: Font.Medium
+            font.family: Theme.fontFamily
+            Accessible.role: Accessible.Heading
+        }
+
+        Item {
+            Layout.fillWidth: true
+            implicitHeight: 38
+            visible: page.loaded && page.searches.length > 0
+
+            RowLayout {
+                anchors.fill: parent
+                spacing: 8
+                visible: !page.selecting
+                PbTextField {
+                    id: searchField
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 460
+                    implicitHeight: 38
+                    placeholderText: qsTr("Search saved searches…")
+                    leadingIcon: "search"
+                    Accessible.name: qsTr("Saved search")
+                    onTextChanged: page.filter = text
+                }
+                IconButton {
+                    id: filterButton
+                    iconName: "sliders"
+                    label: qsTr("Filter saved search type")
+                    active: page.typeFilter !== "All"
+                    onClicked: filterMenu.show(filterButton, 0, filterButton.height + 6,
+                        page.typeFilters.map(t => ({ id: t, label: t === "All" ? qsTr("All") : page.typeLabel(t.toLowerCase()), icon: t === page.typeFilter ? "check" : "" })),
+                        function (id) { page.typeFilter = id; })
+                }
+                Item { Layout.fillWidth: true }
+            }
+            RowLayout {
+                anchors.fill: parent
+                spacing: 10
+                visible: page.selecting
+                IconButton { iconName: "x"; label: qsTr("Exit selection"); onClicked: page.clearSelection() }
+                Text {
+                    text: qsTr("%1 selected").arg(page.selectedCount)
+                    color: Theme.text
+                    font.pixelSize: Theme.fontSize
+                    font.family: Theme.fontFamily
+                }
+                PbButton { text: qsTr("Deselect all"); variant: "quiet"; onClicked: page.clearSelection() }
+                Item { Layout.fillWidth: true }
+                IconButton { iconName: "trash"; label: qsTr("Delete saved searches"); tone: "danger"
+                    onClicked: { page.pendingDeleteId = "*"; confirmDelete.open(); } }
+            }
+        }
+
+        Text {
+            visible: page.errorText.length > 0
+            text: page.errorText
+            color: Theme.danger
+            font.pixelSize: Theme.fontSize
+            font.family: Theme.fontFamily
+        }
+
+        GridView {
+            id: grid
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: page.visibleSearches.length > 0
+            clip: true
+            model: page.visibleSearches
+            readonly property int columns: Math.max(1, Math.floor(width / 190))
+            cellWidth: Math.floor(width / columns)
+            cellHeight: 286
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { }
+
+            delegate: Item {
+                id: cell
+                required property var modelData
+                width: grid.cellWidth
+                height: grid.cellHeight
+                CollectionCard {
+                    anchors.fill: parent
+                    anchors.margins: 5
+                    anchors.bottomMargin: 15
+                    placeholderIcon: "saved"
+                    title: cell.modelData.name
+                    subtitle: page.typeLabel(cell.modelData.type)
+                    slots: page.slotsFor(cell.modelData)
+                    selected: !!page.selection[cell.modelData.id]
+                    renaming: page.renameId === cell.modelData.id
+                    onRenamingChanged: if (renaming) beginRename()
+                    onActivated: modifiers => page.clickCard(cell.modelData.id, modifiers)
+                    onMenuRequested: (x, y) => page.showMenu(this, x, y, cell.modelData)
+                    onCoverRequested: page.editCover(cell.modelData.id)
+                    onDeleteRequested: { page.pendingDeleteId = cell.modelData.id; confirmDelete.open(); }
+                    onRenameSubmitted: text => { page.renameId = ""; page.update(cell.modelData.id, { name: text }, qsTr("Saved search could not be renamed")); }
+                    onRenameCancelled: page.renameId = ""
+                }
+            }
+        }
+
+        EmptyState {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: page.loaded && page.errorText === "" && page.searches.length === 0
+            iconName: "saved"
+            title: qsTr("No saved searches yet")
+            description: qsTr("Save an applied search using the bookmark button beside the search field.")
+        }
+        EmptyState {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: page.searches.length > 0 && page.visibleSearches.length === 0
+            iconName: "saved"
+            title: qsTr("No results")
+        }
+    }
+
+    TextPromptDialog {
+        id: albumDialog
+        confirmText: qsTr("Create")
+        emptyMessage: qsTr("Enter a title.")
+        onSubmitted: text => page.createAlbumFrom(page.albumSourceId, text)
+    }
+
+    PbDialog {
+        id: typeDialog
+        title: qsTr("Change type")
+        confirmText: qsTr("Save")
+        initialFocus: typeBox
+        onAccepted: page.update(page.typeId, { type: ["search", "artist", "character"][typeBox.currentIndex] },
+                                qsTr("Saved search could not be updated"))
+        PbComboBox {
+            id: typeBox
+            width: parent.width
+            model: [qsTr("Search"), qsTr("Artist"), qsTr("Character")]
+        }
+    }
+
+    ConfirmDialog {
+        id: confirmDelete
+        readonly property var ids: page.pendingDeleteId === "*" ? Object.keys(page.selection)
+                                  : page.pendingDeleteId ? [page.pendingDeleteId] : []
+        title: ids.length > 1 ? qsTr("Delete %1 saved searches?").arg(ids.length) : qsTr("Delete this saved search?")
+        message: qsTr("Open exploration views are not affected.")
+        confirmText: qsTr("Delete")
+        danger: true
+        onAccepted: page.deleteSearches(ids)
+    }
+
+    CoverEditor {
+        id: coverEditor
+        searchPlaceholder: qsTr("Find images by tag…")
+        onSaveRequested: ids => {
+            beginSave();
+            Api.call("PUT", "/api/library/saved-searches/" + Api.encode(page.editingId) + "/cover", { slots: ids }, function (r) {
+                coverEditor.finish(r.ok ? "" : (r.message || qsTr("Cover could not be saved")));
+                if (r.ok) page.changed();
+            });
+        }
+    }
+}

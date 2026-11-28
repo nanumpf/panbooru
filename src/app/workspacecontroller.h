@@ -1,0 +1,356 @@
+#pragma once
+
+#include <QAbstractListModel>
+#include <QHash>
+#include <QJsonObject>
+#include <QLockFile>
+#include <QObject>
+#include <QQmlEngine>
+#include <QSet>
+#include <QTimer>
+#include <QVariantList>
+#include <QVariantMap>
+#include <functional>
+#include <memory>
+#include <optional>
+
+#include "core/navigation.h"
+#include "core/workspace.h"
+#include "net/apiclient.h"
+
+/// Sidebar model of the open views (see `WorkspaceController::views`).
+class WorkspaceViewsModel : public QAbstractListModel
+{
+    Q_OBJECT
+public:
+    enum Role {
+        IdRole = Qt::UserRole + 1,
+        QueryRole,
+        TitleRole,
+        SortRole,
+        ActiveRole,
+        ModeRole,
+        PostIdRole,
+        TotalRole,
+        FurthestRole,
+        PostCountRole,
+        ProgressPercentRole,
+        ProgressKnownRole,
+        ProgressTitleRole,
+        ScrollRole,
+    };
+    explicit WorkspaceViewsModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
+
+    int rowCount(const QModelIndex &parent = {}) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    /// Make the model match `state`: dataChanged when only contents changed, a reset otherwise.
+    void sync(const panbooru::core::NavigationState &state);
+
+private:
+    panbooru::core::NavigationState m_state;
+};
+
+/// The `Workspace` QML singleton: exploration state plus the server lease protocol. It replaces
+/// `explore.svelte.ts` and `workspace-session.svelte.ts` of the web client.
+///
+/// A *workspace* is a named set of open searches ("views"), temporary albums and recently closed
+/// views, stored on the server (`/api/workspaces`). One client holds a workspace at a time (a
+/// lease kept alive by a 15 s heartbeat); every change is written back as a checkpoint, debounced
+/// 750 ms, and released on quit. If another device takes the lease over, the controller drops to
+/// the picker with a notice and keeps no local copy.
+///
+/// ## Phases
+/// `phase` is "booting" (before `start()` finishes), "picker" (choose, create, rename, delete a
+/// workspace; `pickerNotice` says why, `error` the last failure) or "ready" (a workspace is held;
+/// the views below are live). Call `Workspace.start()` once after the session is authenticated; it
+/// re-claims the last workspace of this installation, otherwise shows the picker.
+///
+/// ## Properties (read-only unless noted)
+/// - `phase`: "booting" | "picker" | "ready"
+/// - `workspaces`: list of `{id, name, updatedAt, lastAccessedAt, heldByOther, leaseUntil?}`
+/// - `currentId`, `currentName`: the held workspace ("" when none)
+/// - `pickerNotice`: why the picker shows (for example `lostNotice` after a takeover)
+/// - `error`: last failed picker action; `saveFailed`: checkpoint too large to store; `busy`
+/// - `lostNotice`: constant text shown after a takeover
+/// - `instanceId`: this installation's lease identity (persisted in QSettings)
+/// - `views`: QAbstractListModel for the sidebar, one row per open view, in sidebar order.
+///   Roles: `id, query, title, sort, active, mode ("gallery"|"viewer"), postId, total, furthest,
+///   postCount, progressPercent (-1 = none), progressKnown, progressTitle, scroll`
+/// - `activeId`, `activeView`: the active view as a map `{id, query, sort, mode, postId, scroll,
+///   scrollAnchor: {id, offset}|null, furthest, total, postCount, position, applied|null}`
+///   (no posts; use `postsFor`). `position` is the 1-based viewer position, 0 in the gallery.
+/// - `viewCount`, `canGoBack`, `canGoForward`, `closedCount`
+///
+/// ## Navigation (all return nothing unless noted; every change is checkpointed)
+/// - `startSearch()`: new blank active view (front of the list), `newView(query, background)`
+///   returns its id; a background view opens after the active one without activating it
+/// - `chooseView(id)`, `removeView(id)` (pushes it on the closed stack), `reopenClosed()` returns
+///   `{kind: "view"|"album"|"none", id}`; reopened views come back active, an album entry is only
+///   reported (emit `closedAlbumReopened`) so the albums page can reopen it on the server
+/// - `replaceTag(tag)`, `appendTag(tag)`: change the active view's query, history entry added;
+///   `back()`, `forward()`; `branchTag(tag)` opens a background view and returns its id (empty
+///   when nothing was created). A new search resets mode, post, scroll and result paging
+/// - `showPost(postId)`, `hideViewer()`
+/// - `setApplied(viewId, appliedMap)`: record the filters a search ran with
+///   (`{query, rating[], media[], sort, seed?, postedFrom?, postedTo?, fromId?, toId?}`)
+/// - Progress: `markProgress(viewId, pos)`, `setProgress(viewId, pos)`, `undoProgress(viewId, to)`,
+///   `rememberTotal(viewId, total)`, `resetProgress(viewId)`, `progressFor(viewId)` returns
+///   `{furthest, total, known, percent, count, totalText, title}` or an empty map. Moves of 24 or
+///   more positions emit `progressMoved(viewId, from, to)` so the UI can offer Undo
+/// - `rememberGalleryScroll(scroll, anchorId, anchorOffset)` for the active view
+///
+/// ## Posts (kept per view; maps with the fields of the web client's ExplorationPost:
+/// `id, remoteId?, addedAt?, width, height, tags[], mediaRef, rating?, score?, fileSize?,
+/// postedAt?, kind?, mediaType?`)
+/// - `postsFor(viewId)`, `postCount(viewId)`, `postAt(viewId, index)`
+/// - `storePosts(posts)` replaces the active view's posts; `storeViewPosts(viewId, posts)` fills a
+///   view that is still empty; `appendPosts(posts)` adds unseen ids to the active view;
+///   `rememberPostFileSize(postId, bytes)`
+/// - Result paging, session only: `resultPage(viewId, loadedCount, pageSize)`,
+///   `rememberResultPage`, `resultsFilled`, `rememberResultsFilled`, `resultTagsFor`,
+///   `rememberResultTags`
+///
+/// ## Temporary albums
+/// `temporaryAlbumFor(id)` returns the saved `{id, query, sort, scroll, scrollAnchor, postId,
+/// mode}` or an empty map; `rememberTemporaryAlbum(map)`, `retainTemporaryAlbums(ids)`,
+/// `closeTemporaryAlbum(id)` (moves its saved state to the closed stack).
+///
+/// ## Workspace management (picker)
+/// `start()`, `showPicker()`, `refreshWorkspaces()`, `openWorkspace(id, takeover = false)`,
+/// `createWorkspace(name)`, `renameWorkspace(id, name)`, `deleteWorkspace(id)`,
+/// `switchWorkspace()` (flush, release, back to the picker), `flushCheckpoint()`,
+/// `defaultWorkspaceName()`.
+///
+/// ## Signals
+/// `phaseChanged`, `workspacesChanged`, `viewsChanged` (any open-view change), `activeViewChanged`
+/// (the active view's map changed), `postsChanged(viewId)`, `notice(message)` (transient text for
+/// a toast), `progressMoved`, `closedAlbumReopened(albumId)`, `workspaceEntered`, `workspaceLeft`.
+///
+/// ## Server shapes (captured from the dev server, see docs/API.md)
+/// - `GET /api/workspaces?instanceId=` -> `{workspaces: [{id,name,updatedAt,lastAccessedAt,
+///   heldByOther,leaseUntil?}]}`
+/// - `POST /api/workspaces {name, instanceId}` -> 201, the workspace `{id,name,updatedAt,
+///   lastAccessedAt,checkpoint,leaseUntil}` already held by this instance
+/// - `POST /:id/claim {instanceId, takeover}` -> same shape; 409 `WORKSPACE_NOT_HELD`, 404
+/// - `POST /:id/heartbeat {instanceId}` -> `{leaseUntil}`; 409 `WORKSPACE_LOST` after a takeover
+/// - `PUT /:id/checkpoint {instanceId, updatedAt, checkpoint, release?}` -> `{applied, updatedAt}`;
+///   413 when too large
+/// - `POST /:id/release {instanceId}`, `PATCH /:id {name}`, `DELETE /:id?instanceId=`
+class WorkspaceController : public QObject
+{
+    Q_OBJECT
+    QML_NAMED_ELEMENT(Workspace)
+    QML_SINGLETON
+
+    Q_PROPERTY(QString phase READ phase NOTIFY phaseChanged)
+    Q_PROPERTY(QVariantList workspaces READ workspaces NOTIFY workspacesChanged)
+    Q_PROPERTY(QString currentId READ currentId NOTIFY workspaceChanged)
+    Q_PROPERTY(QString currentName READ currentName NOTIFY workspaceChanged)
+    Q_PROPERTY(QString pickerNotice READ pickerNotice NOTIFY pickerChanged)
+    Q_PROPERTY(QString error READ error NOTIFY pickerChanged)
+    Q_PROPERTY(bool saveFailed READ saveFailed NOTIFY saveFailedChanged)
+    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(QString lostNotice READ lostNotice CONSTANT)
+    Q_PROPERTY(QString instanceId READ instanceId CONSTANT)
+    Q_PROPERTY(QAbstractItemModel *views READ views CONSTANT)
+    Q_PROPERTY(QString activeId READ activeId NOTIFY activeViewChanged)
+    Q_PROPERTY(QVariantMap activeView READ activeViewMap NOTIFY activeViewChanged)
+    Q_PROPERTY(int viewCount READ viewCount NOTIFY viewsChanged)
+    Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY historyChanged)
+    Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY historyChanged)
+    Q_PROPERTY(int closedCount READ closedCount NOTIFY closedChanged)
+
+public:
+    explicit WorkspaceController(panbooru::net::ApiClient *client, QObject *parent = nullptr);
+    ~WorkspaceController() override;
+
+    static WorkspaceController *create(QQmlEngine *, QJSEngine *);
+    static void setInstance(WorkspaceController *controller);
+
+    static constexpr int kHeartbeatMs = 15'000;
+    static constexpr int kCheckpointDebounceMs = 750;
+    static constexpr int kProgressJump = 24;
+
+    QString phase() const { return m_phase; }
+    QVariantList workspaces() const { return m_workspaces; }
+    QString currentId() const { return m_currentId; }
+    QString currentName() const { return m_currentName; }
+    QString pickerNotice() const { return m_notice; }
+    QString error() const { return m_error; }
+    bool saveFailed() const { return m_saveFailed; }
+    bool busy() const { return m_busy; }
+    QString lostNotice() const;
+    QString instanceId() const { return m_instance; }
+    QAbstractItemModel *views() { return &m_model; }
+    QString activeId() const { return m_nav.activeId; }
+    QVariantMap activeViewMap() const { return m_activeMap; }
+    int viewCount() const { return int(m_nav.views.size()); }
+    bool canGoBack() const { return !m_nav.past.isEmpty(); }
+    bool canGoForward() const { return !m_nav.future.isEmpty(); }
+    int closedCount() const;
+
+    // --- workspace management ---
+    Q_INVOKABLE void start();
+    Q_INVOKABLE void showPicker(const QString &notice = {});
+    Q_INVOKABLE void refreshWorkspaces();
+    Q_INVOKABLE void openWorkspace(const QString &id, bool takeover = false);
+    Q_INVOKABLE void createWorkspace(const QString &name);
+    Q_INVOKABLE void renameWorkspace(const QString &id, const QString &name);
+    Q_INVOKABLE void deleteWorkspace(const QString &id);
+    Q_INVOKABLE void switchWorkspace();
+    Q_INVOKABLE void flushCheckpoint();
+    Q_INVOKABLE QString defaultWorkspaceName() const;
+
+    // --- navigation ---
+    Q_INVOKABLE void startSearch();
+    Q_INVOKABLE QString newView(const QString &query, bool background = false);
+    Q_INVOKABLE void chooseView(const QString &id);
+    Q_INVOKABLE void removeView(const QString &id);
+    Q_INVOKABLE QVariantMap reopenClosed();
+    Q_INVOKABLE void replaceTag(const QString &tag);
+    Q_INVOKABLE void appendTag(const QString &tag);
+    Q_INVOKABLE QString branchTag(const QString &tag);
+    Q_INVOKABLE void back();
+    Q_INVOKABLE void forward();
+    Q_INVOKABLE void showPost(const QString &postId);
+    Q_INVOKABLE void hideViewer();
+    Q_INVOKABLE void setApplied(const QString &viewId, const QVariantMap &applied);
+    Q_INVOKABLE QVariantMap viewById(const QString &id) const;
+
+    // --- progress and scroll ---
+    Q_INVOKABLE void markProgress(const QString &viewId, int position);
+    Q_INVOKABLE void setProgress(const QString &viewId, int position);
+    Q_INVOKABLE void undoProgress(const QString &viewId, int to);
+    Q_INVOKABLE void rememberTotal(const QString &viewId, double total);
+    Q_INVOKABLE void resetProgress(const QString &viewId);
+    Q_INVOKABLE QVariantMap progressFor(const QString &viewId) const;
+    Q_INVOKABLE void rememberGalleryScroll(double scroll, const QString &anchorId = {},
+                                           double anchorOffset = 0);
+
+    // --- posts ---
+    Q_INVOKABLE QVariantList postsFor(const QString &viewId) const;
+    Q_INVOKABLE int postCount(const QString &viewId) const;
+    Q_INVOKABLE QVariantMap postAt(const QString &viewId, int index) const;
+    Q_INVOKABLE void storePosts(const QVariantList &posts);
+    Q_INVOKABLE void storeViewPosts(const QString &viewId, const QVariantList &posts);
+    Q_INVOKABLE void appendPosts(const QVariantList &posts);
+    Q_INVOKABLE void rememberPostFileSize(const QString &postId, double fileSize);
+    Q_INVOKABLE int resultPage(const QString &viewId, int loadedCount, int pageSize) const;
+    Q_INVOKABLE void rememberResultPage(const QString &viewId, int page);
+    Q_INVOKABLE bool resultsFilled(const QString &viewId) const;
+    Q_INVOKABLE void rememberResultsFilled(const QString &viewId, bool filled);
+    Q_INVOKABLE QString resultTagsFor(const QString &viewId) const;
+    Q_INVOKABLE void rememberResultTags(const QString &viewId, const QString &tags);
+
+    // --- temporary albums ---
+    Q_INVOKABLE QVariantMap temporaryAlbumFor(const QString &id) const;
+    Q_INVOKABLE void rememberTemporaryAlbum(const QVariantMap &album);
+    Q_INVOKABLE void retainTemporaryAlbums(const QStringList &ids);
+    Q_INVOKABLE void closeTemporaryAlbum(const QString &id);
+
+    // --- C++ access (tests, other controllers) ---
+    const panbooru::core::NavigationState &navigation() const { return m_nav; }
+    /// Send the pending checkpoint, release the lease and wait (bounded) for the server. Called
+    /// from `aboutToQuit`; safe to call twice.
+    void releaseForQuit();
+
+signals:
+    void phaseChanged();
+    void workspacesChanged();
+    void workspaceChanged();
+    void pickerChanged();
+    void saveFailedChanged();
+    void busyChanged();
+    void viewsChanged();
+    void activeViewChanged();
+    void historyChanged();
+    void closedChanged();
+    void postsChanged(const QString &viewId);
+    void notice(const QString &message);
+    void progressMoved(const QString &viewId, int from, int to);
+    void closedAlbumReopened(const QString &albumId);
+    void workspaceEntered();
+    void workspaceLeft();
+
+private:
+    using Reply = panbooru::net::ApiResult;
+    using ReplyHandler = std::function<void(const Reply &)>;
+
+    // session
+    void call(const QByteArray &method, const QString &path, const QJsonValue &body,
+              ReplyHandler handler);
+    QString workspacePath(const QString &id, const QString &suffix = {}) const;
+    void setPhase(const QString &phase);
+    void setSaveFailed(bool failed);
+    void setBusy(bool busy);
+    void setError(const QString &error);
+    void setNotice(const QString &notice);
+    void fetchWorkspaces(std::function<void()> done);
+    void claim(const QString &id, bool takeover, std::function<void(bool)> done);
+    void enter(const QJsonObject &workspace);
+    void releaseHold();
+    void heartbeat();
+    void lose();
+    void scheduleWrite(int delayMs = kCheckpointDebounceMs);
+    void send(std::function<void()> done = {});
+    void finishWaiters();
+    void touch();
+    void patchMemory(const QJsonObject &patch);
+    void loadInstance();
+    void rememberLast(const QString &id);
+    QString lastWorkspace() const;
+
+    // state
+    void apply(const panbooru::core::NavigationState &next);
+    void showWorkspace(const std::optional<panbooru::core::WorkspaceCheckpoint> &checkpoint);
+    void persist();
+    void trackProgress();
+    void emitState();
+    void pushClosed(const panbooru::core::ClosedCheckpoint &entry);
+    QVariantMap viewMap(const panbooru::core::ExplorationView &view) const;
+    void updateView(const QString &viewId,
+                    const std::function<void(panbooru::core::ExplorationView &)> &change);
+    static QJsonObject postToJson(const QVariant &post);
+
+    panbooru::net::ApiClient *m_client;
+    WorkspaceViewsModel m_model;
+    panbooru::core::NavigationState m_nav = panbooru::core::createNavigation();
+    QVariantMap m_activeMap;
+
+    QString m_phase = QStringLiteral("booting");
+    QVariantList m_workspaces;
+    QString m_currentId;
+    QString m_currentName;
+    QString m_notice;
+    QString m_error;
+    bool m_saveFailed = false;
+    bool m_busy = false;
+    bool m_started = false;
+
+    QString m_instance;
+    std::unique_ptr<QLockFile> m_lock;
+    std::optional<panbooru::core::WorkspaceCheckpoint> m_memory;
+    qint64 m_seenAt = 0;
+    qint64 m_dirtyAt = 0;
+    qint64 m_writtenAt = 0;
+    bool m_holding = false;
+    bool m_writing = false;
+    bool m_flushAgain = false;
+    bool m_applyingShared = false;
+    quint64 m_epoch = 0; ///< bumps on every enter/release so late replies are ignored
+    QTimer m_writeTimer;
+    QTimer m_beatTimer;
+    bool m_released = false;
+    QList<std::function<void()>> m_waiters;
+
+    struct HeldBack {
+        QString viewId;
+        qint64 position = 0;
+    };
+    std::optional<HeldBack> m_heldBack;
+    QHash<QString, int> m_resultPages;
+    QSet<QString> m_filledResults;
+    QHash<QString, QString> m_resultTags;
+};

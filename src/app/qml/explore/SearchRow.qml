@@ -1,0 +1,809 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import Panbooru
+
+// Gallery search row (UI Decisions sections 2, 24, 25): save-search button, one shared field with
+// the query input and rating / date / sort / media icon buttons at its right edge, the Search
+// button (pending highlight, no layout shift) and, after a separator, Gallery options. While a
+// multi-selection exists the sticky selection bar replaces it.
+//
+// Draft state lives here; the page owns what is applied. Call `reset(query, applied, dates)`
+// when the view or its applied search changes. `search(query, filters)` carries
+// {rating[], media[], sort, postedFrom?, postedTo?} (dates only when `showDates`).
+//
+// Autocomplete rules: Up/Down select, Tab or Enter on a selection inserts it plus a space, Tab
+// with none selected inserts the first, Enter otherwise submits, Escape closes. The page feeds
+// `suggestions` after `queryEdited(value)`.
+Item {
+    id: root
+
+    readonly property var ratingChoices: ["General", "Sensitive", "Questionable", "Explicit"]
+    readonly property var mediaChoices: ["Images", "Animated images", "Videos"]
+    property var sorts: ["Newest", "Oldest", "Highest score", "Random"]
+    property bool showDates: true
+    property string initialQuery: ""
+    property var applied: ({ rating: [], media: [], sort: "Newest" })
+    property var dates: ({ from: "", to: "" })
+    property bool saved: false
+    property string bookmarkLabel: qsTr("Save search")
+    property var suggestions: []
+    property bool selecting: false
+    property int selectedCount: 0
+    property bool allQuery: false
+    property bool removable: false
+    property bool floating: false          // opaque backing fades in while scrolled
+    property bool restrictedFocus: false
+    readonly property bool menuOpen: ratingPop.visible || sortPop.visible || mediaPop.visible
+                                     || datePop.visible || optionsPop.visible
+    readonly property bool fieldFocused: input.activeFocus
+    readonly property bool dirty: draft.trim() !== initialQuery.trim()
+        || draftRating.join("\0") !== appliedRating.join("\0")
+        || draftMedia.join("\0") !== appliedMedia.join("\0")
+        || draftSort !== appliedSort
+        || (showDates && (draftFrom !== (dates.from || "") || draftTo !== (dates.to || "")))
+    readonly property alias inputItem: input
+
+    signal queryEdited(string value)
+    signal search(string query, var filters)
+    signal bookmarkRequested()
+    signal exitSelection()
+    signal selectAllRequested()
+    signal deselectRequested()
+    signal albumRequested(Item anchor)
+    signal favoriteRequested()
+    signal downloadRequested()
+    signal removeRequested()
+    signal datesStaged(string from, string to)
+
+    property string draft: ""
+    property var draftRating: ratingChoices.slice()
+    property var draftMedia: mediaChoices.slice()
+    property string draftSort: "Newest"
+    property string draftFrom: ""
+    property string draftTo: ""
+    property bool dismissed: false
+    property int suggestIndex: -1
+    property string today: MediaLogic.today()
+
+    readonly property var appliedRating: listed(ratingChoices, applied.rating)
+    readonly property var appliedMedia: listed(mediaChoices, applied.media)
+    readonly property string appliedSort: sorts.indexOf(applied.sort) >= 0 ? applied.sort : sorts[0]
+    readonly property bool suggestOpen: input.activeFocus && !dismissed && suggestions.length > 0
+                                        && !menuOpen
+    readonly property int highlighted: suggestIndex < 0 ? -1 : Math.min(suggestIndex, suggestions.length - 1)
+    readonly property int dateCount: (draftFrom ? 1 : 0) + (draftTo ? 1 : 0)
+    readonly property bool datesInverted: MediaLogic.rangeInverted(draftFrom, draftTo)
+
+    readonly property color pendingFill: "#7561c9"
+    readonly property var categoryColors: ({
+        artist: Theme.red, character: Theme.green, copyright: Theme.pink,
+        metadata: Theme.yellow, general: Theme.blue, deprecated: "#888f99"
+    })
+
+    implicitHeight: 44
+    height: implicitHeight
+
+    function listed(choices, selected) {
+        const chosen = choices.filter(item => (selected || []).indexOf(item) >= 0);
+        if (!selected || chosen.length === 0 || chosen.length === choices.length)
+            return choices.slice();
+        return chosen;
+    }
+
+    function reset(query, appliedFilters, appliedDates) {
+        initialQuery = query || "";
+        applied = appliedFilters || { rating: [], media: [], sort: "Newest" };
+        dates = appliedDates || { from: "", to: "" };
+        draft = initialQuery;
+        draftRating = listed(ratingChoices, applied.rating);
+        draftMedia = listed(mediaChoices, applied.media);
+        draftSort = appliedSort;
+        draftFrom = dates.from || "";
+        draftTo = dates.to || "";
+        dismissed = true;
+        suggestIndex = -1;
+    }
+
+    /** Focus the input with the caret at the end after one trailing space (tag actions). */
+    function focusEnd() {
+        if (draft.length > 0 && !/\s$/.test(draft))
+            draft += " ";
+        input.forceActiveFocus();
+        input.cursorPosition = input.length;
+    }
+
+    function closePopovers() {
+        ratingPop.close(); sortPop.close(); mediaPop.close(); datePop.close(); optionsPop.close();
+    }
+
+    function toggleChoice(choices, selected, choice) {
+        const next = selected.indexOf(choice) >= 0 ? selected.filter(i => i !== choice)
+                                                    : selected.concat([choice]);
+        return listed(choices, next);
+    }
+
+    function absorbRating(value, ratings) {
+        const re = /(^|\s)rating:([gsqe])(?=\s)/gi;
+        if (!re.test(value))
+            return { value: value, ratings: ratings };
+        const byLetter = { g: "General", s: "Sensitive", q: "Questionable", e: "Explicit" };
+        let next = ratings.slice();
+        const replaced = value.replace(/(^|\s)rating:([gsqe])(?=\s)/gi, function (full, lead, letter) {
+            const choice = byLetter[letter.toLowerCase()];
+            if (!choice) return full;
+            if (next.length === ratingChoices.length) next = [choice];
+            else if (next.indexOf(choice) < 0) next = next.concat([choice]);
+            return lead;
+        });
+        return { value: replaced.replace(/[ \t]{2,}/g, " ").replace(/^ /, ""),
+                 ratings: listed(ratingChoices, next) };
+    }
+
+    function absorbDates(value) {
+        if (!showDates || !/(^|\s)date:\S+(?=\s)/i.test(value))
+            return value;
+        return value.replace(/(^|\s)(date:\S+)(?=\s)/gi, function (full, lead, token) {
+            const bound = MediaLogic.dateToken(token);
+            if (!bound) return full;
+            if (bound.from !== undefined) root.draftFrom = bound.from;
+            if (bound.to !== undefined) root.draftTo = bound.to;
+            return lead;
+        }).replace(/[ \t]{2,}/g, " ").replace(/^ /, "");
+    }
+
+    function onDraftEdited() {
+        const absorbed = absorbRating(absorbDates(input.text), draftRating);
+        if (absorbed.value !== input.text) {
+            const pos = input.cursorPosition;
+            input.text = absorbed.value;
+            input.cursorPosition = Math.min(pos, input.length);
+        }
+        draft = absorbed.value;
+        draftRating = absorbed.ratings;
+        suggestIndex = -1;
+        dismissed = false;
+        queryEdited(draft);
+    }
+
+    function submit() {
+        // Text set without keystrokes (accessibility, dictation) does not emit textEdited.
+        if (input.text !== draft)
+            onDraftEdited();
+        let value = draft;
+        if (showDates && /date:\S+\s*$/i.test(value)) {
+            const absorbed = absorbDates(value + " ");
+            if (absorbed !== value + " ")
+                value = absorbed.trimEnd();
+            draft = value;
+            input.text = value;
+        }
+        if (showDates && datesInverted) {
+            dismissed = true;
+            datePop.openFor(dateButton);
+            return;
+        }
+        closePopovers();
+        dismissed = true;
+        suggestIndex = -1;
+        const filters = { rating: draftRating.slice(), media: draftMedia.slice(), sort: draftSort };
+        if (showDates) {
+            filters.postedFrom = draftFrom;
+            filters.postedTo = draftTo;
+        }
+        search(value, filters);
+    }
+
+    function insertSuggestion(suggestion) {
+        if (!suggestion)
+            return;
+        const text = input.text;
+        const pos = input.cursorPosition;
+        const before = text.slice(0, pos);
+        const start = Math.max(0, before.search(/\S*$/));
+        const rest = text.slice(pos).match(/^\S*/);
+        const end = pos + (rest ? rest[0].length : 0);
+        const negative = text.charAt(start) === "-";
+        const insert = (negative ? "-" : "") + suggestion.name + " ";
+        const next = text.slice(0, start) + insert + text.slice(end).replace(/^ /, "");
+        input.text = next;
+        draft = next;
+        input.cursorPosition = start + insert.length;
+        dismissed = true;
+        suggestIndex = -1;
+        queryEdited(draft);
+        input.forceActiveFocus();
+    }
+
+    function sortIcon() {
+        switch (draftSort) {
+        case "Random": return "shuffle";
+        case "Oldest": return "up";
+        case "Highest score": return "star";
+        default: return "sort";
+        }
+    }
+
+    function mediaIcon() {
+        if (draftMedia.length === 1 && draftMedia[0] === "Videos") return "film";
+        if (draftMedia.length === 1 && draftMedia[0] === "Animated images") return "animate";
+        return "image";
+    }
+
+    // Staged dates start resolving after a short pause so Search usually finds ids ready.
+    Timer {
+        id: stageTimer
+        interval: 350
+        onTriggered: root.datesStaged(root.draftFrom, root.draftTo)
+    }
+    onDraftFromChanged: if (showDates && !datesInverted) stageTimer.restart()
+    onDraftToChanged: if (showDates && !datesInverted) stageTimer.restart()
+
+    // Opaque backing that fades in while the row floats over scrolled thumbnails.
+    Rectangle {
+        id: backing
+        x: -8; y: -4
+        width: parent.width + 16
+        height: parent.height + 8
+        radius: Theme.radiusToolbar
+        color: "#1d222b"
+        border.width: 1
+        border.color: Theme.toolbarBorder
+        opacity: root.floating ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: Theme.fadeMs } }
+    }
+
+    // ---- search row ----
+    RowLayout {
+        id: searchRow
+        anchors.fill: parent
+        visible: !root.selecting
+        spacing: 8
+
+        IconButton {
+            iconName: "saved"
+            label: root.bookmarkLabel
+            iconColor: root.saved ? Theme.blue : Theme.textMuted
+            active: root.saved
+            Accessible.checkable: true
+            Accessible.checked: root.saved
+            onClicked: root.bookmarkRequested()
+        }
+
+        Rectangle {
+            id: shell
+            Layout.fillWidth: true
+            Layout.preferredHeight: 38
+            radius: Theme.radiusField + 3
+            color: Theme.fieldBg
+            border.width: 1
+            border.color: input.activeFocus ? Theme.focus : Theme.fieldBorder
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 4
+                spacing: 2
+
+                TextInput {
+                    id: input
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignVCenter
+                    clip: true
+                    color: Theme.text
+                    selectionColor: "#664d6a96"
+                    selectedTextColor: Theme.text
+                    font.pixelSize: 14
+                    font.family: Theme.fontFamily
+                    selectByMouse: true
+                    inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                    Accessible.name: qsTr("Tags")
+                    text: root.draft
+                    onTextEdited: root.onDraftEdited()
+                    onActiveFocusChanged: if (activeFocus) root.dismissed = false
+
+                    Text {
+                        visible: input.text.length === 0 && !input.preeditText
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Search tags…")
+                        color: Theme.textFaint
+                        font: input.font
+                    }
+
+                    Keys.onPressed: event => {
+                        if ((event.key === Qt.Key_Down || event.key === Qt.Key_Up) && root.suggestOpen) {
+                            const delta = event.key === Qt.Key_Down ? 1 : -1;
+                            root.suggestIndex = Math.max(0, Math.min(root.suggestions.length - 1,
+                                                                    root.suggestIndex + delta));
+                            event.accepted = true;
+                        } else if (event.key === Qt.Key_Tab && root.suggestOpen) {
+                            root.insertSuggestion(root.suggestions[Math.max(0, root.highlighted)]);
+                            event.accepted = true;
+                        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                                   && root.suggestOpen && root.highlighted >= 0) {
+                            root.insertSuggestion(root.suggestions[root.highlighted]);
+                            event.accepted = true;
+                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                            root.submit();
+                            event.accepted = true;
+                        } else if (event.key === Qt.Key_Escape && (root.menuOpen || root.suggestOpen)) {
+                            root.closePopovers();
+                            root.dismissed = true;
+                            root.suggestIndex = -1;
+                            event.accepted = true;
+                        }
+                    }
+                }
+
+                // Embedded filters.
+                IconButton {
+                    id: ratingButton
+                    iconName: "rating"
+                    label: qsTr("Rating")
+                    iconSize: 17
+                    implicitWidth: 30; implicitHeight: 30
+                    active: ratingPop.visible
+                    focusPolicy: Qt.TabFocus
+                    onPressed: root.dismissed = true
+                    onClicked: ratingPop.toggle(ratingButton)
+                    Badge { count: root.draftRating.length > 1 ? root.draftRating.length : 0 }
+                }
+                IconButton {
+                    id: dateButton
+                    visible: root.showDates
+                    iconName: "calendar"
+                    label: root.dateCount ? qsTr("Posted: %1").arg(MediaLogic.postedSummary(root.draftFrom, root.draftTo).text)
+                                          : qsTr("Posted date")
+                    iconSize: 17
+                    implicitWidth: 30; implicitHeight: 30
+                    active: datePop.visible
+                    focusPolicy: Qt.TabFocus
+                    onClicked: {
+                        root.today = MediaLogic.today();
+                        datePop.toggle(dateButton);
+                    }
+                    Badge { count: root.dateCount }
+                }
+                IconButton {
+                    id: sortButton
+                    iconName: root.sortIcon()
+                    label: root.draftSort
+                    iconSize: 17
+                    implicitWidth: 30; implicitHeight: 30
+                    active: sortPop.visible
+                    focusPolicy: Qt.TabFocus
+                    onClicked: sortPop.toggle(sortButton)
+                }
+                IconButton {
+                    id: mediaButton
+                    iconName: root.mediaIcon()
+                    label: qsTr("Media type")
+                    iconSize: 17
+                    implicitWidth: 30; implicitHeight: 30
+                    active: mediaPop.visible
+                    focusPolicy: Qt.TabFocus
+                    onClicked: mediaPop.toggle(mediaButton)
+                    Badge { count: root.draftMedia.length > 1 ? root.draftMedia.length : 0 }
+                }
+            }
+        }
+
+        // Search: the pending state only changes the fill (no weight, padding or border change).
+        Rectangle {
+            id: searchButton
+            Layout.preferredWidth: 78
+            Layout.preferredHeight: 38
+            radius: Theme.radiusControl + 2
+            border.width: 1
+            border.color: root.dirty ? root.pendingFill : Theme.fieldBorder
+            color: root.dirty ? (searchArea.containsMouse ? Qt.lighter(root.pendingFill, 1.12) : root.pendingFill)
+                              : (searchArea.containsMouse ? Theme.buttonHover : Theme.buttonBg)
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.onPressAction: root.submit()
+            Accessible.name: qsTr("Search")
+            Behavior on color { ColorAnimation { duration: Theme.hoverMs } }
+            Text {
+                anchors.centerIn: parent
+                text: qsTr("Search")
+                color: root.dirty ? "#ffffff" : Theme.text
+                font.pixelSize: Theme.fontSize
+                font.weight: Font.Medium
+                font.family: Theme.fontFamily
+            }
+            MouseArea {
+                id: searchArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.submit()
+            }
+            Keys.onReturnPressed: root.submit()
+            Keys.onSpacePressed: root.submit()
+            FocusRing { baseRadius: 10; shown: searchButton.activeFocus }
+        }
+
+        Rectangle {
+            Layout.preferredWidth: 1
+            Layout.preferredHeight: 22
+            color: Theme.separator
+        }
+
+        IconButton {
+            id: optionsButton
+            iconName: "sliders"
+            label: qsTr("Gallery options")
+            active: optionsPop.visible
+            onClicked: optionsPop.toggle(optionsButton)
+        }
+    }
+
+    // ---- selection bar ----
+    RowLayout {
+        id: selectionBar
+        anchors.fill: parent
+        visible: root.selecting
+        spacing: 8
+
+        IconButton {
+            iconName: "x"
+            label: qsTr("Exit selection")
+            shortcut: "Esc"
+            onClicked: root.exitSelection()
+        }
+        PbCheckBox {
+            tristate: true
+            checkState: root.allQuery ? Qt.Checked : (root.selectedCount > 0 ? Qt.PartiallyChecked : Qt.Unchecked)
+            nextCheckState: function () { return checkState; }
+            Accessible.name: qsTr("Select all")
+            onClicked: root.selectAllRequested()
+        }
+        Text {
+            text: root.allQuery ? qsTr("All matching · %1 selected").arg(root.selectedCount)
+                                : qsTr("%1 selected").arg(root.selectedCount)
+            color: Theme.text
+            font.pixelSize: Theme.fontSize
+            font.weight: Font.Medium
+            font.family: Theme.fontFamily
+        }
+        PbButton {
+            text: qsTr("Deselect all")
+            variant: "quiet"
+            implicitHeight: 30
+            onClicked: root.deselectRequested()
+        }
+        Item { Layout.fillWidth: true }
+        IconButton {
+            id: bulkAlbumButton
+            iconName: "book-image"
+            label: qsTr("Add to album")
+            onClicked: root.albumRequested(bulkAlbumButton)
+        }
+        IconButton {
+            iconName: "heart"
+            label: qsTr("Favorite / unfavorite")
+            onClicked: root.favoriteRequested()
+        }
+        IconButton {
+            iconName: "download"
+            label: qsTr("Download originals")
+            onClicked: root.downloadRequested()
+        }
+        IconButton {
+            visible: root.removable
+            iconName: "trash"
+            label: qsTr("Remove from collection")
+            shortcut: "Mod+Backspace"
+            onClicked: root.removeRequested()
+        }
+    }
+
+    // ---- small helpers ----
+    component Badge: Rectangle {
+        property int count: 0
+        visible: count > 0
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.rightMargin: 0
+        anchors.topMargin: 0
+        width: Math.max(14, badgeText.implicitWidth + 6)
+        height: 14
+        radius: 7
+        color: Theme.blue
+        Text {
+            id: badgeText
+            anchors.centerIn: parent
+            text: parent.count
+            color: "#10192a"
+            font.pixelSize: 10
+            font.weight: Font.Bold
+            font.family: Theme.fontFamily
+        }
+    }
+
+    component PopoverTitle: Text {
+        color: Theme.textMuted
+        font.pixelSize: 12
+        font.weight: Font.DemiBold
+        font.family: Theme.fontFamily
+    }
+
+    // ---- filter popovers ----
+    Popover {
+        id: ratingPop
+        onOpened: Layers.push(ratingPop, function () { ratingPop.closeExplicit(); })
+        onClosed: Layers.remove(ratingPop)
+        ColumnLayout {
+            spacing: 2
+            PopoverTitle { text: qsTr("Rating"); Layout.leftMargin: 4 }
+            Repeater {
+                model: root.ratingChoices
+                delegate: PbCheckBox {
+                    required property string modelData
+                    text: modelData
+                    Layout.preferredWidth: 190
+                    checked: root.draftRating.indexOf(modelData) >= 0
+                    onToggled: root.draftRating = root.toggleChoice(root.ratingChoices, root.draftRating, modelData)
+                }
+            }
+        }
+    }
+
+    Popover {
+        id: sortPop
+        onOpened: Layers.push(sortPop, function () { sortPop.closeExplicit(); })
+        onClosed: Layers.remove(sortPop)
+        ColumnLayout {
+            spacing: 2
+            PopoverTitle { text: qsTr("Sorting"); Layout.leftMargin: 4 }
+            Repeater {
+                model: root.sorts
+                delegate: RadioButton {
+                    id: radio
+                    required property string modelData
+                    text: modelData
+                    Layout.preferredWidth: 190
+                    checked: root.draftSort === modelData
+                    onClicked: root.draftSort = modelData
+                    implicitHeight: 28
+                    spacing: 10
+                    padding: 4
+                    indicator: Rectangle {
+                        x: radio.leftPadding
+                        y: (radio.height - height) / 2
+                        width: 18; height: 18; radius: 9
+                        color: Theme.fieldBg
+                        border.width: 1
+                        border.color: radio.checked ? Theme.accent : "#46506a"
+                        Rectangle {
+                            anchors.centerIn: parent
+                            visible: radio.checked
+                            width: 10; height: 10; radius: 5
+                            color: Theme.accent
+                        }
+                    }
+                    contentItem: Text {
+                        leftPadding: radio.indicator.width + radio.spacing
+                        text: radio.text
+                        color: Theme.text
+                        verticalAlignment: Text.AlignVCenter
+                        font.pixelSize: Theme.fontSize
+                        font.family: Theme.fontFamily
+                    }
+                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                }
+            }
+        }
+    }
+
+    Popover {
+        id: mediaPop
+        onOpened: Layers.push(mediaPop, function () { mediaPop.closeExplicit(); })
+        onClosed: Layers.remove(mediaPop)
+        ColumnLayout {
+            spacing: 2
+            PopoverTitle { text: qsTr("Media type"); Layout.leftMargin: 4 }
+            Repeater {
+                model: root.mediaChoices
+                delegate: PbCheckBox {
+                    required property string modelData
+                    text: modelData
+                    Layout.preferredWidth: 190
+                    checked: root.draftMedia.indexOf(modelData) >= 0
+                    onToggled: root.draftMedia = root.toggleChoice(root.mediaChoices, root.draftMedia, modelData)
+                }
+            }
+        }
+    }
+
+    Popover {
+        id: datePop
+        onOpened: Layers.push(datePop, function () { datePop.closeExplicit(); })
+        onClosed: Layers.remove(datePop)
+        ColumnLayout {
+            width: 264
+            spacing: 8
+            PopoverTitle { text: qsTr("Posted"); Layout.leftMargin: 4 }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 6
+                Repeater {
+                    model: MediaLogic.datePresets(root.today)
+                    delegate: Rectangle {
+                        id: chip
+                        required property var modelData
+                        readonly property bool on: root.draftFrom === modelData.from && root.draftTo === modelData.to
+                        width: chipText.implicitWidth + 20
+                        height: 28
+                        radius: 14
+                        color: on ? Theme.popupActive : (chipArea.containsMouse ? Theme.popupHover : Theme.buttonBg)
+                        border.width: 1
+                        border.color: on ? Theme.accent : "transparent"
+                        Accessible.role: Accessible.Button
+                        Accessible.onPressAction: { root.draftFrom = modelData.from; root.draftTo = modelData.to; }
+                        Accessible.name: modelData.label
+                        Text {
+                            id: chipText
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: Theme.text
+                            font.pixelSize: 12
+                            font.family: Theme.fontFamily
+                        }
+                        MouseArea {
+                            id: chipArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: { root.draftFrom = modelData.from; root.draftTo = modelData.to; }
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text { text: qsTr("From"); color: Theme.textMuted; Layout.preferredWidth: 34
+                       font.pixelSize: Theme.fontSize; font.family: Theme.fontFamily }
+                PbTextField {
+                    Layout.fillWidth: true
+                    implicitHeight: 32
+                    placeholderText: "YYYY-MM-DD"
+                    text: root.draftFrom
+                    error: text !== "" && !MediaLogic.isCivilDate(text)
+                    Accessible.name: qsTr("From day")
+                    onTextEdited: if (MediaLogic.isCivilDate(text) || text === "") root.draftFrom = text > root.today ? root.today : text
+                    onAccepted: root.submit()
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text { text: qsTr("To"); color: Theme.textMuted; Layout.preferredWidth: 34
+                       font.pixelSize: Theme.fontSize; font.family: Theme.fontFamily }
+                PbTextField {
+                    Layout.fillWidth: true
+                    implicitHeight: 32
+                    placeholderText: "YYYY-MM-DD"
+                    text: root.draftTo
+                    error: text !== "" && !MediaLogic.isCivilDate(text)
+                    Accessible.name: qsTr("To day")
+                    onTextEdited: if (MediaLogic.isCivilDate(text) || text === "") root.draftTo = text > root.today ? root.today : text
+                    onAccepted: root.submit()
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: root.datesInverted ? qsTr("From is after To.") : MediaLogic.postedSummary(root.draftFrom, root.draftTo).text
+                color: root.datesInverted ? Theme.danger : Theme.textMuted
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+                font.family: Theme.fontFamily
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                PbButton {
+                    visible: root.dateCount > 0
+                    text: qsTr("Clear dates")
+                    variant: "quiet"
+                    implicitHeight: 30
+                    onClicked: { root.draftFrom = ""; root.draftTo = ""; }
+                }
+                Item { Layout.fillWidth: true }
+                PbButton {
+                    text: qsTr("Search")
+                    variant: "primary"
+                    implicitHeight: 30
+                    onClicked: root.submit()
+                }
+            }
+        }
+    }
+
+    Popover {
+        id: optionsPop
+        onOpened: Layers.push(optionsPop, function () { optionsPop.closeExplicit(); })
+        onClosed: Layers.remove(optionsPop)
+        ColumnLayout {
+            width: 220
+            spacing: 6
+            PopoverTitle { text: qsTr("Thumbnail size"); Layout.leftMargin: 4 }
+            PbSlider {
+                Layout.fillWidth: true
+                from: 110
+                to: 300
+                stepSize: 5
+                value: Prefs.rowHeight
+                Accessible.name: qsTr("Thumbnail size")
+                onMoved: Prefs.rowHeight = Math.round(value)
+            }
+        }
+    }
+
+    // ---- autocomplete ----
+    Popup {
+        id: suggestPopup
+        parent: shell
+        y: shell.height + 6
+        x: 0
+        width: shell.width
+        padding: 6
+        visible: root.suggestOpen
+        focus: false
+        closePolicy: Popup.NoAutoClose
+        modal: false
+        height: Math.min(suggestList.contentHeight, 340) + 12
+
+        background: PopupSurface {}
+        contentItem: ListView {
+            id: suggestList
+            clip: true
+            model: root.suggestions
+            currentIndex: root.highlighted
+            boundsBehavior: Flickable.StopAtBounds
+            onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
+            delegate: Rectangle {
+                id: sRow
+                required property var modelData
+                required property int index
+                width: ListView.view.width
+                height: 32
+                radius: Theme.radiusMenuItem
+                color: index === root.highlighted ? Theme.popupActive
+                    : sArea.containsMouse ? Theme.popupHover : "transparent"
+                Accessible.role: Accessible.ListItem
+                Accessible.name: modelData.name
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: 10
+                    width: parent.width - 100
+                    text: MediaLogic.tagDisplayName(sRow.modelData.name)
+                    elide: Text.ElideRight
+                    color: root.categoryColors[sRow.modelData.category] || Theme.blue
+                    font.pixelSize: Theme.fontSize
+                    font.family: Theme.fontFamily
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10
+                    text: Number(sRow.modelData.count).toLocaleString(Qt.locale("en_US"), "f", 0)
+                    color: Theme.textFaint
+                    font.pixelSize: 11
+                    font.family: Theme.fontFamily
+                }
+                MouseArea {
+                    id: sArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.insertSuggestion(sRow.modelData)
+                }
+            }
+        }
+        onVisibleChanged: if (visible) Layers.push(suggestPopup, function () {
+            root.dismissed = true; root.suggestIndex = -1; })
+                          else Layers.remove(suggestPopup)
+    }
+}

@@ -1,0 +1,35 @@
+{
+	"request": {
+		"method": "POST",
+		"path": "/api/source/gelbooru/tags",
+		"body": {
+			"names": [
+				"1girl",
+				"video"
+			]
+		}
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "179"
+	},
+	"response": {
+		"data": {
+			"tags": [
+				{
+					"name": "1girl",
+					"category": "general",
+					"count": 10036886
+				},
+				{
+					"name": "video",
+					"category": "metadata",
+					"count": 109172
+				}
+			]
+		},
+		"requestId": "<requestId>"
+	}
+}

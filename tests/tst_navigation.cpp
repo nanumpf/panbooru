@@ -1,0 +1,120 @@
+#include <QtTest>
+
+#include "core/navigation.h"
+#include "vectorutil.h"
+
+using namespace panbooru::core;
+
+namespace
+{
+
+int counter = 0;
+
+void resetIds()
+{
+    counter = 0;
+    setViewIdGenerator([] { return QStringLiteral("id-%1").arg(++counter); });
+}
+
+NavigationState apply(const NavigationState &state, const QJsonObject &step)
+{
+    const QString op = step.value("op").toString();
+    if (op == "newView")
+        return newView(state, step.value("query").toString(), step.value("background").toBool());
+    if (op == "closeView")
+        return closeView(state, step.value("id").toString());
+    if (op == "replaceTag")
+        return replaceTag(state, step.value("tag").toString());
+    if (op == "appendTag")
+        return appendTag(state, step.value("tag").toString());
+    if (op == "back")
+        return back(state);
+    if (op == "forward")
+        return forward(state);
+    if (op == "openPost")
+        return openPost(state, step.value("postId").toString());
+    if (op == "closeViewer")
+        return closeViewer(state);
+    if (op == "restore") {
+        QList<ExplorationView> views;
+        for (const QJsonValue &item : step.value("views").toArray())
+            views.append(viewFromJson(item.toObject()));
+        return restoreNavigation(views, step.value("activeId").toString());
+    }
+    qFatal("unknown op %s", qPrintable(op));
+    return state;
+}
+
+} // namespace
+
+class TstNavigation : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void cleanupTestCase() { setViewIdGenerator({}); }
+
+    void matchesTypeScript_data()
+    {
+        QTest::addColumn<QJsonObject>("testCase");
+        const QJsonArray cases = vectors::load("navigation").value("cases").toArray();
+        QVERIFY(!cases.isEmpty());
+        for (const QJsonValue &item : cases)
+            QTest::newRow(qPrintable(item.toObject().value("name").toString())) << item.toObject();
+    }
+
+    void matchesTypeScript()
+    {
+        QFETCH(QJsonObject, testCase);
+        resetIds();
+        NavigationState state = createNavigation();
+        VERIFY_SAME(navigationToJson(state), testCase.value("initial"));
+        int index = 0;
+        for (const QJsonValue &item : testCase.value("steps").toArray()) {
+            const QJsonObject step = item.toObject();
+            const NavigationState next = apply(state, step);
+            QVERIFY2(
+                vectors::same(navigationToJson(next), step.value("state")),
+                qPrintable(
+                    QStringLiteral("step %1 (%2)").arg(index).arg(step.value("op").toString())));
+            // `same` is object identity in TypeScript: it implies equal values, not the reverse.
+            if (step.value("same").toBool())
+                QVERIFY(next == state);
+            state = next;
+            ++index;
+        }
+    }
+
+    void viewJsonRoundTrips()
+    {
+        resetIds();
+        ExplorationView view;
+        view.id = "v";
+        view.query = "q";
+        view.posts = QJsonArray{QJsonObject{{"id", "p"}}};
+        view.postId = "p";
+        view.mode = ViewMode::Viewer;
+        view.scroll = 12.5;
+        view.scrollAnchor = ScrollAnchor{"p", 3};
+        view.furthest = 4;
+        view.total = 90;
+        view.applied = AppliedView{"q",          {"General"},  {"Images"}, "Random", 7,
+                                   "2024-01-02", "2024-02-03", 10,         20};
+        QCOMPARE(viewFromJson(viewToJson(view)), view);
+    }
+
+    void generatedIdsAreUuids()
+    {
+        setViewIdGenerator({});
+        const QString id = createNavigation().activeId;
+        QVERIFY2(
+            QRegularExpression(
+                QStringLiteral("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"))
+                .match(id)
+                .hasMatch(),
+            qPrintable(id));
+    }
+};
+
+QTEST_APPLESS_MAIN(TstNavigation)
+#include "tst_navigation.moc"

@@ -1,0 +1,273 @@
+import QtQuick
+import QtQuick.Effects
+import Panbooru
+
+// The artwork: still image (display/sample recipe, upgraded to the original when zoom needs it),
+// animated GIF/WebP (through the loopback stream URL) or video, with zoom/pan input.
+// Fills the viewer; zoom math lives in ZoomController (fit baseline, 100%/2x double-click, clamps).
+Item {
+    id: root
+
+    property var post: null
+    /// Posts of favorites/albums are library items (originals); Gelbooru search posts are remote.
+    property bool library: false
+    property string viewerSize: MediaLogic.viewerSize()
+    /// Width taken by the open details panel (only reduces the fit area while not zoomed).
+    property real reservedRight: 0
+    /// Space kept free at the bottom for the video bar.
+    property real videoBarSpace: 84
+    property bool cursorHidden: false
+    property int direction: 1
+
+    readonly property alias zoom: zoomCtl
+    readonly property alias player: videoSurface.player
+    readonly property alias videoSurface: videoSurface
+    readonly property bool isVideo: post !== null && post.kind === "video"
+    readonly property bool videoPlayable: isVideo && MediaLogic.playable(post.mediaType || "")
+    readonly property bool animated: post !== null && !isVideo && MediaLogic.isAnimatedMedia(post.mediaType || "")
+    readonly property bool unsupported: isVideo && !videoPlayable
+    readonly property string mediaBase: post ? MediaLogic.mediaBaseFor(post, library) : ""
+    readonly property string thumbUrl: mediaBase ? Api.image(withRecipe(mediaBase, "thumb")) : ""
+    readonly property bool failed: videoPlayable ? videoSurface.failed : (fg.status === Image.Error || (animated && (anim.status === Image.Error || _animatedFailed)))
+    readonly property bool loading: !unsupported && !failed && !ready
+    readonly property bool ready: videoPlayable ? videoSurface.ready
+        : animated ? anim.status === Image.Ready
+        : fg.status === Image.Ready
+    readonly property string backdropUrl: thumbUrl
+    property bool _retrying: false
+    // Animated GIF/WebP: the original is downloaded to a cache file (AnimatedImage cannot use the
+    // image provider or our cookie), then played from there.
+    property string animatedFile: ""
+    property string _animatedFor: ""
+    
+    onMediaBaseChanged: fetchAnimated()
+    function fetchAnimated() {
+        animatedFile = "";
+        if (!animated || !mediaBase)
+            return;
+        const base = mediaBase;
+        _animatedFor = base;
+        ViewerSupport.fetchToFile(base, function (url) {
+            if (root._animatedFor === base)
+                root.animatedFile = url;
+            if (!url && root._animatedFor === base)
+                root._animatedFailed = true;
+        });
+    }
+    property bool _animatedFailed: false
+    readonly property real pw: post ? Math.max(post.width, 1) : 1
+    readonly property real ph: post ? Math.max(post.height, 1) : 1
+
+    signal fullscreenToggle()
+    signal interacted()
+
+    function withRecipe(base, recipe) {
+        return base + (base.indexOf("?") >= 0 ? "&" : "?") + "recipe=" + recipe;
+    }
+    function retry() {
+        _retrying = true;
+        _animatedFailed = false;
+        fetchAnimated();
+        Qt.callLater(function () { root._retrying = false; });
+    }
+
+    // Still-image sources: library items and the "original" setting load the original directly.
+    readonly property bool wantOriginalFirst: library || viewerSize === "original"
+    readonly property string fgSource: (!post || isVideo || animated || _retrying || !mediaBase) ? ""
+        : Api.image(wantOriginalFirst ? mediaBase : withRecipe(mediaBase, "sample"))
+    readonly property bool upgrade: !wantOriginalFirst && zoomCtl.needsOriginal && fg.status === Image.Ready
+    readonly property string origSource: upgrade ? Api.image(mediaBase) : ""
+
+    ZoomController {
+        id: zoomCtl
+        imageWidth: root.post ? Math.max(root.post.width, 1) : 1
+        imageHeight: root.post ? Math.max(root.post.height, 1) : 1
+        areaHeight: Math.max(1, root.height - (root.videoPlayable ? root.videoBarSpace : 0))
+        property real lastManualWidth: root.width
+        function syncArea() {
+            const target = manual ? root.width : Math.max(1, root.width - root.reservedRight);
+            if (target === areaWidth)
+                return;
+            const wasManual = target === root.width && root.reservedRight > 0
+                && areaWidth !== root.width;
+            areaWidth = target;
+            if (wasManual)
+                panBy(-root.reservedRight / 2, 0);
+        }
+        onZoomChanged: syncArea()
+    }
+    Connections {
+        target: root
+        function onWidthChanged() { zoomCtl.syncArea(); }
+        function onReservedRightChanged() { zoomCtl.syncArea(); }
+        function onVideoPlayableChanged() { zoomCtl.syncArea(); }
+    }
+    Component.onCompleted: zoomCtl.syncArea()
+
+    // --- content ---------------------------------------------------------------------------
+    Item {
+        id: content
+        anchors.fill: parent
+
+        // Still / animated image box, positioned by the zoom controller.
+        Item {
+            id: imageBox
+            visible: !root.isVideo && root.post !== null
+            x: zoomCtl.imageLeft
+            y: zoomCtl.imageTop
+            width: zoomCtl.displayWidth
+            height: zoomCtl.displayHeight
+
+            // Blurred low-resolution preview while the full image loads.
+            Image {
+                id: preview
+                anchors.fill: parent
+                source: root.isVideo ? "" : root.thumbUrl
+                fillMode: Image.Stretch
+                visible: !root.ready
+                sourceSize: Qt.size(320, 320)
+                layer.enabled: visible
+                layer.effect: MultiEffect {
+                    blurEnabled: true
+                    blur: 0.5
+                    blurMax: 24
+                }
+            }
+            Image {
+                id: fg
+                anchors.fill: parent
+                source: root.fgSource
+                asynchronous: true
+                cache: false
+                smooth: true
+                fillMode: Image.Stretch
+                sourceSize: Qt.size(Math.min(root.pw, 4096), Math.min(root.ph, 4096))
+            }
+            Image {
+                id: orig
+                anchors.fill: parent
+                source: root.origSource
+                asynchronous: true
+                cache: false
+                smooth: true
+                fillMode: Image.Stretch
+                opacity: status === Image.Ready ? 1 : 0
+                sourceSize: {
+                    const w = root.pw, h = root.ph;
+                    const f = Math.min(1, 8192 / Math.max(w, h));
+                    return Qt.size(Math.round(w * f), Math.round(h * f));
+                }
+            }
+            AnimatedImage {
+                id: anim
+                anchors.fill: parent
+                source: root.animated && !root._retrying ? root.animatedFile : ""
+                playing: true
+                cache: false
+                smooth: true
+                fillMode: Image.Stretch
+            }
+        }
+
+        VideoSurface {
+            id: videoSurface
+            visible: root.videoPlayable
+            x: 0
+            y: 0
+            width: Math.max(1, root.width - root.reservedRight)
+            height: Math.max(1, root.height - root.videoBarSpace)
+            // Rebuilt per post so each video starts fresh.
+            post: root.post || ({ id: "" })
+            mediaBase: root.videoPlayable ? root.mediaBase : ""
+            posterUrl: root.videoPlayable ? Api.image(withRecipe(root.mediaBase, root.library ? "thumb" : "display")) : ""
+            onFullscreenToggle: root.fullscreenToggle()
+            onInteracted: root.interacted()
+        }
+    }
+
+    Text {
+        anchors.centerIn: parent
+        visible: root.unsupported
+        text: qsTr("This file can't be played in the viewer.")
+        color: Theme.textDim
+        font.pixelSize: Theme.fontSize + 1
+    }
+
+    // Slide/fade in when the post changes.
+    ParallelAnimation {
+        id: enter
+        NumberAnimation { target: content; property: "x"; from: 48 * root.direction; to: 0; duration: 180; easing.type: Easing.OutCubic }
+        NumberAnimation { target: content; property: "opacity"; from: 0; to: 1; duration: 180 }
+    }
+    onPostChanged: {
+        zoomCtl.reset();
+        if (post)
+            enter.restart();
+    }
+
+    // --- input (stills and animated media) -------------------------------------------------
+    Item {
+        id: input
+        anchors.fill: parent
+        enabled: !root.isVideo
+
+        HoverHandler {
+            id: hover
+            cursorShape: root.cursorHidden ? Qt.BlankCursor
+                : drag.active ? Qt.ClosedHandCursor
+                : zoomCtl.canPan ? Qt.OpenHandCursor : Qt.ArrowCursor
+        }
+        TapHandler {
+            onDoubleTapped: point => { if (root.ready) zoomCtl.doubleClick(point.position.x, point.position.y); }
+        }
+        DragHandler {
+            id: drag
+            target: null
+            enabled: zoomCtl.canPan
+            property real lastX: 0
+            property real lastY: 0
+            onActiveChanged: { lastX = 0; lastY = 0; }
+            onTranslationChanged: {
+                zoomCtl.panBy(translation.x - lastX, translation.y - lastY);
+                lastX = translation.x;
+                lastY = translation.y;
+            }
+        }
+        PinchHandler {
+            id: pinch
+            target: null
+            property real last: 1
+            minimumScale: 0.05
+            maximumScale: 50
+            onActiveChanged: last = 1
+            onActiveScaleChanged: {
+                if (active && last > 0) {
+                    zoomCtl.pinchBy(centroid.position.x, centroid.position.y, activeScale / last);
+                    last = activeScale;
+                }
+            }
+        }
+        // Cmd (macOS) / Ctrl + wheel zooms.
+        WheelHandler {
+            acceptedModifiers: Qt.ControlModifier
+            onWheel: event => zoomCtl.wheel(point.position.x, point.position.y, -event.angleDelta.y)
+        }
+        // Plain wheel / two-finger scroll pans when zoomed; never navigates.
+        WheelHandler {
+            acceptedModifiers: Qt.NoModifier
+            onWheel: event => {
+                if (!zoomCtl.canPan)
+                    return;
+                const px = event.pixelDelta;
+                if (px.x !== 0 || px.y !== 0)
+                    zoomCtl.panBy(px.x, px.y);
+                else
+                    zoomCtl.panBy(event.angleDelta.x / 2, event.angleDelta.y / 2);
+            }
+        }
+    }
+    HoverHandler {
+        enabled: root.isVideo
+        cursorShape: root.cursorHidden ? Qt.BlankCursor : Qt.ArrowCursor
+    }
+}

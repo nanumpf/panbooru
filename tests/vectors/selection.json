@@ -1,0 +1,3842 @@
+{
+	"generatedFrom": "panbooru/src/lib/selection.svelte.ts",
+	"sourceCommit": "4131e4d78cae4c0d1e49d8682014903c44234bfd",
+	"timeZone": "Europe/Zurich",
+	"cases": [
+		{
+			"name": "plain-click-opens-shift-click-ranges",
+			"universe": [
+				"a",
+				"b",
+				"c"
+			],
+			"steps": [
+				{
+					"op": "exit",
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": false,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": null,
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "a",
+					"result": "open",
+					"state": {
+						"snapshot": {
+							"active": false,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": null,
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "a",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"a"
+						],
+						"probes": [
+							true,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "c",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 3
+						},
+						"label": "3",
+						"selected": [
+							"a",
+							"b",
+							"c"
+						],
+						"probes": [
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": null
+					}
+				}
+			]
+		},
+		{
+			"name": "deselect-all-keeps-mode-and-labels-whole-query",
+			"universe": [
+				"a",
+				"b",
+				"c"
+			],
+			"steps": [
+				{
+					"op": "selectLoaded",
+					"ordered": [
+						"a",
+						"b",
+						"c"
+					],
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 3
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c"
+						],
+						"probes": [
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "deselectAll",
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": "0",
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "exit",
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": false,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": null,
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				}
+			]
+		},
+		{
+			"name": "whole-query-with-exclusion-and-requests",
+			"universe": [
+				"a",
+				"b",
+				"c"
+			],
+			"steps": [
+				{
+					"op": "selectLoaded",
+					"ordered": [
+						"a",
+						"b"
+					],
+					"query": {
+						"source": "favorites",
+						"sourceAlbumId": null,
+						"query": "landscape",
+						"rating": [
+							"General",
+							"Sensitive"
+						],
+						"media": [
+							"Images"
+						],
+						"sort": "Oldest",
+						"seed": 4
+					},
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 2
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c"
+						],
+						"probes": [
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "b",
+					"ordered": [
+						"a",
+						"b",
+						"c"
+					],
+					"event": {
+						"shiftKey": false,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 1,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"a",
+							"c"
+						],
+						"probes": [
+							true,
+							false,
+							true
+						],
+						"excluded": [
+							"b"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "adoptLoaded",
+					"ordered": [
+						"a",
+						"b",
+						"c"
+					],
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 1,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"a",
+							"c"
+						],
+						"probes": [
+							true,
+							false,
+							true
+						],
+						"excluded": [
+							"b"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "importRequest",
+					"action": {
+						"operation": "remove",
+						"destination": "favorite"
+					},
+					"result": {
+						"operation": "remove",
+						"destination": "favorite",
+						"source": "favorites",
+						"query": "landscape",
+						"rating": [
+							"General",
+							"Sensitive"
+						],
+						"media": [
+							"Images"
+						],
+						"sort": "Oldest",
+						"excludedIds": [
+							"b"
+						]
+					},
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 1,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"a",
+							"c"
+						],
+						"probes": [
+							true,
+							false,
+							true
+						],
+						"excluded": [
+							"b"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "exportRequest",
+					"explicit": [
+						"a",
+						"c"
+					],
+					"result": {
+						"source": "favorites",
+						"query": "landscape",
+						"rating": [
+							"General",
+							"Sensitive"
+						],
+						"media": [
+							"Images"
+						],
+						"sort": "Oldest",
+						"excludedIds": [
+							"b"
+						]
+					},
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 1,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"a",
+							"c"
+						],
+						"probes": [
+							true,
+							false,
+							true
+						],
+						"excluded": [
+							"b"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "importRequest",
+					"action": {
+						"operation": "add",
+						"destination": "album"
+					},
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 1,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"a",
+							"c"
+						],
+						"probes": [
+							true,
+							false,
+							true
+						],
+						"excluded": [
+							"b"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "selectLoaded",
+					"ordered": [
+						"a"
+					],
+					"query": {
+						"source": "gelbooru",
+						"sourceAlbumId": null,
+						"query": "sunset",
+						"rating": [
+							"Explicit"
+						],
+						"media": [
+							"Images",
+							"Animated images",
+							"Videos"
+						],
+						"sort": "Random",
+						"seed": 9
+					},
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c"
+						],
+						"probes": [
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "gelbooru",
+							"sourceAlbumId": null,
+							"query": "sunset",
+							"rating": [
+								"Explicit"
+							],
+							"media": [
+								"Images",
+								"Animated images",
+								"Videos"
+							],
+							"sort": "Random",
+							"seed": 9
+						}
+					}
+				},
+				{
+					"op": "importRequest",
+					"action": {
+						"operation": "add",
+						"destination": "album",
+						"albumId": "album-1"
+					},
+					"result": {
+						"operation": "add",
+						"destination": "album",
+						"albumId": "album-1",
+						"source": "gelbooru",
+						"query": "sunset",
+						"rating": [
+							"Explicit"
+						],
+						"media": [
+							"Images",
+							"Animated images",
+							"Videos"
+						],
+						"sort": "Random",
+						"seed": 9,
+						"excludedIds": []
+					},
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c"
+						],
+						"probes": [
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "gelbooru",
+							"sourceAlbumId": null,
+							"query": "sunset",
+							"rating": [
+								"Explicit"
+							],
+							"media": [
+								"Images",
+								"Animated images",
+								"Videos"
+							],
+							"sort": "Random",
+							"seed": 9
+						}
+					}
+				},
+				{
+					"op": "exportRequest",
+					"explicit": [],
+					"result": {
+						"source": "gelbooru",
+						"query": "sunset",
+						"rating": [
+							"Explicit"
+						],
+						"media": [
+							"Images",
+							"Animated images",
+							"Videos"
+						],
+						"sort": "Random",
+						"seed": 9,
+						"excludedIds": []
+					},
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c"
+						],
+						"probes": [
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "gelbooru",
+							"sourceAlbumId": null,
+							"query": "sunset",
+							"rating": [
+								"Explicit"
+							],
+							"media": [
+								"Images",
+								"Animated images",
+								"Videos"
+							],
+							"sort": "Random",
+							"seed": 9
+						}
+					}
+				},
+				{
+					"op": "deselectAll",
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": "0",
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "importRequest",
+					"action": {
+						"operation": "add",
+						"destination": "favorite"
+					},
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": "0",
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "exportRequest",
+					"explicit": [
+						"a"
+					],
+					"result": {
+						"itemIds": [
+							"a"
+						]
+					},
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": "0",
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "exportRequest",
+					"explicit": [],
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": "0",
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				}
+			]
+		},
+		{
+			"name": "request-bodies-carry-days-and-album-source",
+			"universe": [
+				"a",
+				"b",
+				"c",
+				"d",
+				"e",
+				"f"
+			],
+			"steps": [
+				{
+					"op": "selectLoaded",
+					"ordered": [
+						"a"
+					],
+					"query": {
+						"source": "album",
+						"sourceAlbumId": "album-7",
+						"query": "",
+						"rating": [],
+						"media": [],
+						"sort": "Date added",
+						"seed": 0,
+						"postedFrom": "2024-01-02",
+						"postedTo": "2024-02-03"
+					},
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "album",
+							"sourceAlbumId": "album-7",
+							"query": "",
+							"rating": [],
+							"media": [],
+							"sort": "Date added",
+							"seed": 0,
+							"postedFrom": "2024-01-02",
+							"postedTo": "2024-02-03"
+						}
+					}
+				},
+				{
+					"op": "importRequest",
+					"action": {
+						"operation": "add",
+						"destination": "album",
+						"albumId": "target"
+					},
+					"result": {
+						"operation": "add",
+						"destination": "album",
+						"albumId": "target",
+						"source": "album",
+						"sourceAlbumId": "album-7",
+						"query": "",
+						"rating": [],
+						"media": [],
+						"sort": "Date added",
+						"postedFrom": "2024-01-02",
+						"postedTo": "2024-02-03",
+						"timeZone": "Europe/Zurich",
+						"excludedIds": []
+					},
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "album",
+							"sourceAlbumId": "album-7",
+							"query": "",
+							"rating": [],
+							"media": [],
+							"sort": "Date added",
+							"seed": 0,
+							"postedFrom": "2024-01-02",
+							"postedTo": "2024-02-03"
+						}
+					}
+				},
+				{
+					"op": "exportRequest",
+					"explicit": [],
+					"result": {
+						"source": "album",
+						"sourceAlbumId": "album-7",
+						"query": "",
+						"rating": [],
+						"media": [],
+						"sort": "Date added",
+						"postedFrom": "2024-01-02",
+						"postedTo": "2024-02-03",
+						"timeZone": "Europe/Zurich",
+						"excludedIds": []
+					},
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "album",
+							"sourceAlbumId": "album-7",
+							"query": "",
+							"rating": [],
+							"media": [],
+							"sort": "Date added",
+							"seed": 0,
+							"postedFrom": "2024-01-02",
+							"postedTo": "2024-02-03"
+						}
+					}
+				},
+				{
+					"op": "selectLoaded",
+					"ordered": [
+						"a"
+					],
+					"query": {
+						"source": "gelbooru",
+						"sourceAlbumId": null,
+						"query": "sunset",
+						"rating": [
+							"Explicit"
+						],
+						"media": [
+							"Images",
+							"Animated images",
+							"Videos"
+						],
+						"sort": "Random",
+						"seed": 9,
+						"postedFrom": "2024-05-01"
+					},
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "gelbooru",
+							"sourceAlbumId": null,
+							"query": "sunset",
+							"rating": [
+								"Explicit"
+							],
+							"media": [
+								"Images",
+								"Animated images",
+								"Videos"
+							],
+							"sort": "Random",
+							"seed": 9,
+							"postedFrom": "2024-05-01"
+						}
+					}
+				},
+				{
+					"op": "importRequest",
+					"action": {
+						"operation": "add",
+						"destination": "favorite"
+					},
+					"result": {
+						"operation": "add",
+						"destination": "favorite",
+						"source": "gelbooru",
+						"query": "sunset",
+						"rating": [
+							"Explicit"
+						],
+						"media": [
+							"Images",
+							"Animated images",
+							"Videos"
+						],
+						"sort": "Random",
+						"postedFrom": "2024-05-01",
+						"timeZone": "Europe/Zurich",
+						"seed": 9,
+						"excludedIds": []
+					},
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "gelbooru",
+							"sourceAlbumId": null,
+							"query": "sunset",
+							"rating": [
+								"Explicit"
+							],
+							"media": [
+								"Images",
+								"Animated images",
+								"Videos"
+							],
+							"sort": "Random",
+							"seed": 9,
+							"postedFrom": "2024-05-01"
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "whole-query-without-descriptor-has-no-requests",
+			"universe": [
+				"a",
+				"b",
+				"c",
+				"d",
+				"e",
+				"f"
+			],
+			"steps": [
+				{
+					"op": "selectLoaded",
+					"ordered": [
+						"a",
+						"b"
+					],
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 2
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "importRequest",
+					"action": {
+						"operation": "add",
+						"destination": "favorite"
+					},
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 2
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "exportRequest",
+					"explicit": [
+						"a"
+					],
+					"result": {
+						"itemIds": [
+							"a"
+						]
+					},
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 2
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": null
+					}
+				}
+			]
+		},
+		{
+			"name": "modifier-click-starts-selection",
+			"universe": [
+				"a",
+				"b",
+				"c",
+				"d",
+				"e",
+				"f"
+			],
+			"steps": [
+				{
+					"op": "click",
+					"id": "b",
+					"event": {
+						"shiftKey": false,
+						"metaKey": true,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"b"
+						],
+						"probes": [
+							false,
+							true,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "d",
+					"event": {
+						"shiftKey": false,
+						"metaKey": false,
+						"ctrlKey": true
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"b",
+							"d"
+						],
+						"probes": [
+							false,
+							true,
+							false,
+							true,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "b",
+					"event": {
+						"shiftKey": false,
+						"metaKey": false,
+						"ctrlKey": true
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"d"
+						],
+						"probes": [
+							false,
+							false,
+							false,
+							true,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "e",
+					"event": {
+						"shiftKey": false,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"d",
+							"e"
+						],
+						"probes": [
+							false,
+							false,
+							false,
+							true,
+							true,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "exit",
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": false,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": null,
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "e",
+					"event": {
+						"shiftKey": false,
+						"metaKey": false,
+						"ctrlKey": true
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"e"
+						],
+						"probes": [
+							false,
+							false,
+							false,
+							false,
+							true,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				}
+			]
+		},
+		{
+			"name": "shift-range-forwards-and-backwards",
+			"universe": [
+				"a",
+				"b",
+				"c",
+				"d",
+				"e",
+				"f"
+			],
+			"steps": [
+				{
+					"op": "click",
+					"id": "b",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"b"
+						],
+						"probes": [
+							false,
+							true,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "e",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 4
+						},
+						"label": "4",
+						"selected": [
+							"b",
+							"c",
+							"d",
+							"e"
+						],
+						"probes": [
+							false,
+							true,
+							true,
+							true,
+							true,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "c",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"b",
+							"c"
+						],
+						"probes": [
+							false,
+							true,
+							true,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "a",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 3
+						},
+						"label": "3",
+						"selected": [
+							"a",
+							"b",
+							"c"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "f",
+					"event": {
+						"shiftKey": true,
+						"metaKey": true,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 6
+						},
+						"label": "6",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": null
+					}
+				}
+			]
+		},
+		{
+			"name": "shift-click-on-selected-deselects-the-rest-of-range",
+			"universe": [
+				"a",
+				"b",
+				"c",
+				"d",
+				"e",
+				"f"
+			],
+			"steps": [
+				{
+					"op": "selectLoaded",
+					"ordered": [
+						"a",
+						"b",
+						"c",
+						"d",
+						"e",
+						"f"
+					],
+					"query": {
+						"source": "favorites",
+						"sourceAlbumId": null,
+						"query": "landscape",
+						"rating": [
+							"General",
+							"Sensitive"
+						],
+						"media": [
+							"Images"
+						],
+						"sort": "Oldest",
+						"seed": 4
+					},
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 6
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "b",
+					"event": {
+						"shiftKey": false,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 1,
+							"count": 5
+						},
+						"label": "5",
+						"selected": [
+							"a",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							false,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [
+							"b"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "e",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 3,
+							"count": 3
+						},
+						"label": "3",
+						"selected": [
+							"a",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							false,
+							false,
+							false,
+							true,
+							true
+						],
+						"excluded": [
+							"b",
+							"c",
+							"d"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "c",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 1,
+							"count": 5
+						},
+						"label": "5",
+						"selected": [
+							"a",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							false,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [
+							"b"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "shift-click-id-not-in-ordered",
+			"universe": [
+				"a",
+				"b",
+				"c",
+				"d",
+				"e",
+				"f"
+			],
+			"steps": [
+				{
+					"op": "click",
+					"id": "a",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"a"
+						],
+						"probes": [
+							true,
+							false,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "zzz",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"a"
+						],
+						"probes": [
+							true,
+							false,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "c",
+					"ordered": [
+						"c",
+						"d"
+					],
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 3
+						},
+						"label": "3",
+						"selected": [
+							"a",
+							"c"
+						],
+						"probes": [
+							true,
+							false,
+							true,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				}
+			]
+		},
+		{
+			"name": "anchor-forgotten-when-removed",
+			"universe": [
+				"a",
+				"b",
+				"c",
+				"d",
+				"e",
+				"f"
+			],
+			"steps": [
+				{
+					"op": "click",
+					"id": "a",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"a"
+						],
+						"probes": [
+							true,
+							false,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "c",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 3
+						},
+						"label": "3",
+						"selected": [
+							"a",
+							"b",
+							"c"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "forgetIds",
+					"ids": [
+						"c"
+					],
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"a",
+							"b"
+						],
+						"probes": [
+							true,
+							true,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "e",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 3
+						},
+						"label": "3",
+						"selected": [
+							"a",
+							"b",
+							"e"
+						],
+						"probes": [
+							true,
+							true,
+							false,
+							false,
+							true,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				}
+			]
+		},
+		{
+			"name": "forget-last-id-exits-unless-whole-query",
+			"universe": [
+				"a",
+				"b",
+				"c",
+				"d",
+				"e",
+				"f"
+			],
+			"steps": [
+				{
+					"op": "click",
+					"id": "a",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"a"
+						],
+						"probes": [
+							true,
+							false,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "forgetIds",
+					"ids": [
+						"a"
+					],
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": false,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": null,
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "selectLoaded",
+					"ordered": [
+						"a"
+					],
+					"query": {
+						"source": "favorites",
+						"sourceAlbumId": null,
+						"query": "landscape",
+						"rating": [
+							"General",
+							"Sensitive"
+						],
+						"media": [
+							"Images"
+						],
+						"sort": "Oldest",
+						"seed": 4
+					},
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "forgetIds",
+					"ids": [
+						"a"
+					],
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "selectLoaded",
+					"ordered": [
+						"a"
+					],
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "forgetIds",
+					"ids": [
+						"a"
+					],
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": false,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": null,
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				}
+			]
+		},
+		{
+			"name": "forget-ids-clears-exclusions",
+			"universe": [
+				"a",
+				"b",
+				"c"
+			],
+			"steps": [
+				{
+					"op": "selectLoaded",
+					"ordered": [
+						"a",
+						"b",
+						"c"
+					],
+					"query": {
+						"source": "favorites",
+						"sourceAlbumId": null,
+						"query": "landscape",
+						"rating": [
+							"General",
+							"Sensitive"
+						],
+						"media": [
+							"Images"
+						],
+						"sort": "Oldest",
+						"seed": 4
+					},
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 3
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c"
+						],
+						"probes": [
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "b",
+					"ordered": [
+						"a",
+						"b",
+						"c"
+					],
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 1,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"a",
+							"c"
+						],
+						"probes": [
+							true,
+							false,
+							true
+						],
+						"excluded": [
+							"b"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "a",
+					"ordered": [
+						"a",
+						"b",
+						"c"
+					],
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 2,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"c"
+						],
+						"probes": [
+							false,
+							false,
+							true
+						],
+						"excluded": [
+							"b",
+							"a"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "forgetIds",
+					"ids": [
+						"a",
+						"zzz"
+					],
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 1,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"a",
+							"c"
+						],
+						"probes": [
+							true,
+							false,
+							true
+						],
+						"excluded": [
+							"b"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "forgetIds",
+					"ids": [],
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 1,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"a",
+							"c"
+						],
+						"probes": [
+							true,
+							false,
+							true
+						],
+						"excluded": [
+							"b"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "exclusions-keep-insertion-order",
+			"universe": [
+				"a",
+				"b",
+				"c",
+				"d",
+				"e",
+				"f"
+			],
+			"steps": [
+				{
+					"op": "selectLoaded",
+					"ordered": [
+						"a",
+						"b",
+						"c",
+						"d",
+						"e"
+					],
+					"query": {
+						"source": "favorites",
+						"sourceAlbumId": null,
+						"query": "landscape",
+						"rating": [
+							"General",
+							"Sensitive"
+						],
+						"media": [
+							"Images"
+						],
+						"sort": "Oldest",
+						"seed": 4
+					},
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 5
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "d",
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 1,
+							"count": 4
+						},
+						"label": "4",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							false,
+							true,
+							true
+						],
+						"excluded": [
+							"d"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "b",
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 2,
+							"count": 3
+						},
+						"label": "3",
+						"selected": [
+							"a",
+							"c",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							false,
+							true,
+							false,
+							true,
+							true
+						],
+						"excluded": [
+							"d",
+							"b"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "e",
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 3,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"a",
+							"c",
+							"f"
+						],
+						"probes": [
+							true,
+							false,
+							true,
+							false,
+							false,
+							true
+						],
+						"excluded": [
+							"d",
+							"b",
+							"e"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "b",
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 2,
+							"count": 3
+						},
+						"label": "3",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							false,
+							false,
+							true
+						],
+						"excluded": [
+							"d",
+							"e"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "a",
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 3,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"b",
+							"c",
+							"f"
+						],
+						"probes": [
+							false,
+							true,
+							true,
+							false,
+							false,
+							true
+						],
+						"excluded": [
+							"d",
+							"e",
+							"a"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "b",
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 4,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"c",
+							"f"
+						],
+						"probes": [
+							false,
+							false,
+							true,
+							false,
+							false,
+							true
+						],
+						"excluded": [
+							"d",
+							"e",
+							"a",
+							"b"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "adopt-loaded-skips-excluded-and-ignores-explicit",
+			"universe": [
+				"a",
+				"b",
+				"c",
+				"d",
+				"e",
+				"f"
+			],
+			"steps": [
+				{
+					"op": "adoptLoaded",
+					"ordered": [
+						"a"
+					],
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": false,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": null,
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "a",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"a"
+						],
+						"probes": [
+							true,
+							false,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "adoptLoaded",
+					"ordered": [
+						"b"
+					],
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"a"
+						],
+						"probes": [
+							true,
+							false,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "selectLoaded",
+					"ordered": [
+						"a"
+					],
+					"query": {
+						"source": "favorites",
+						"sourceAlbumId": null,
+						"query": "landscape",
+						"rating": [
+							"General",
+							"Sensitive"
+						],
+						"media": [
+							"Images"
+						],
+						"sort": "Oldest",
+						"seed": 4
+					},
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "c",
+					"ordered": [
+						"a",
+						"c"
+					],
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 1,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							false,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [
+							"a"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "c",
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 2,
+							"count": 0
+						},
+						"label": "0",
+						"selected": [
+							"b",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							false,
+							true,
+							false,
+							true,
+							true,
+							true
+						],
+						"excluded": [
+							"a",
+							"c"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "adoptLoaded",
+					"ordered": [
+						"b",
+						"c",
+						"d"
+					],
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 2,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"b",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							false,
+							true,
+							false,
+							true,
+							true,
+							true
+						],
+						"excluded": [
+							"a",
+							"c"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "carry-drag",
+			"universe": [
+				"a",
+				"b",
+				"c",
+				"d",
+				"e",
+				"f"
+			],
+			"steps": [
+				{
+					"op": "carryDrag",
+					"id": "b",
+					"result": [
+						"b"
+					],
+					"state": {
+						"snapshot": {
+							"active": false,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": null,
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "b",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"b"
+						],
+						"probes": [
+							false,
+							true,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "d",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 3
+						},
+						"label": "3",
+						"selected": [
+							"b",
+							"c",
+							"d"
+						],
+						"probes": [
+							false,
+							true,
+							true,
+							true,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "carryDrag",
+					"id": "c",
+					"result": [
+						"b",
+						"c",
+						"d"
+					],
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 3
+						},
+						"label": "3",
+						"selected": [
+							"b",
+							"c",
+							"d"
+						],
+						"probes": [
+							false,
+							true,
+							true,
+							true,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "carryDrag",
+					"id": "f",
+					"result": [
+						"f"
+					],
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 3
+						},
+						"label": "3",
+						"selected": [
+							"b",
+							"c",
+							"d"
+						],
+						"probes": [
+							false,
+							true,
+							true,
+							true,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "carryDrag",
+					"id": "zzz",
+					"result": [],
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 3
+						},
+						"label": "3",
+						"selected": [
+							"b",
+							"c",
+							"d"
+						],
+						"probes": [
+							false,
+							true,
+							true,
+							true,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "exit",
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": false,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": null,
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "carryDrag",
+					"id": "c",
+					"result": [
+						"c"
+					],
+					"state": {
+						"snapshot": {
+							"active": false,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": null,
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false,
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				}
+			]
+		},
+		{
+			"name": "select-loaded-empty",
+			"universe": [
+				"a",
+				"b",
+				"c",
+				"d",
+				"e",
+				"f"
+			],
+			"steps": [
+				{
+					"op": "selectLoaded",
+					"ordered": [],
+					"query": {
+						"source": "favorites",
+						"sourceAlbumId": null,
+						"query": "landscape",
+						"rating": [
+							"General",
+							"Sensitive"
+						],
+						"media": [
+							"Images"
+						],
+						"sort": "Oldest",
+						"seed": 4
+					},
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "a",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c",
+							"d",
+							"e",
+							"f"
+						],
+						"probes": [
+							true,
+							true,
+							true,
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "label-counts",
+			"universe": [
+				"a",
+				"b",
+				"c"
+			],
+			"steps": [
+				{
+					"op": "click",
+					"id": "a",
+					"event": {
+						"shiftKey": true,
+						"metaKey": false,
+						"ctrlKey": false
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 1
+						},
+						"label": "1",
+						"selected": [
+							"a"
+						],
+						"probes": [
+							true,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "click",
+					"id": "b",
+					"event": {
+						"shiftKey": false,
+						"metaKey": false,
+						"ctrlKey": true
+					},
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"a",
+							"b"
+						],
+						"probes": [
+							true,
+							true,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "deselectAll",
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": false,
+							"excluded": 0,
+							"count": 0
+						},
+						"label": "0",
+						"selected": [],
+						"probes": [
+							false,
+							false,
+							false
+						],
+						"excluded": [],
+						"query": null
+					}
+				},
+				{
+					"op": "selectLoaded",
+					"ordered": [
+						"a",
+						"b",
+						"c"
+					],
+					"query": {
+						"source": "favorites",
+						"sourceAlbumId": null,
+						"query": "landscape",
+						"rating": [
+							"General",
+							"Sensitive"
+						],
+						"media": [
+							"Images"
+						],
+						"sort": "Oldest",
+						"seed": 4
+					},
+					"result": null,
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 3
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c"
+						],
+						"probes": [
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "a",
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 1,
+							"count": 2
+						},
+						"label": "2",
+						"selected": [
+							"b",
+							"c"
+						],
+						"probes": [
+							false,
+							true,
+							true
+						],
+						"excluded": [
+							"a"
+						],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				},
+				{
+					"op": "click",
+					"id": "a",
+					"result": "select",
+					"state": {
+						"snapshot": {
+							"active": true,
+							"allQuery": true,
+							"excluded": 0,
+							"count": 3
+						},
+						"label": "All",
+						"selected": [
+							"a",
+							"b",
+							"c"
+						],
+						"probes": [
+							true,
+							true,
+							true
+						],
+						"excluded": [],
+						"query": {
+							"source": "favorites",
+							"sourceAlbumId": null,
+							"query": "landscape",
+							"rating": [
+								"General",
+								"Sensitive"
+							],
+							"media": [
+								"Images"
+							],
+							"sort": "Oldest",
+							"seed": 4
+						}
+					}
+				}
+			]
+		}
+	]
+}

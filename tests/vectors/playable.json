@@ -1,0 +1,157 @@
+{
+	"generatedFrom": "panbooru/src/lib/playable.ts",
+	"sourceCommit": "4131e4d78cae4c0d1e49d8682014903c44234bfd",
+	"types": [
+		{
+			"type": "video/mp4",
+			"playable": true,
+			"animated": false
+		},
+		{
+			"type": "video/mp4; codecs=\"avc1\"",
+			"playable": true,
+			"animated": false
+		},
+		{
+			"type": "VIDEO/MP4",
+			"playable": true,
+			"animated": false
+		},
+		{
+			"type": "  video/mp4  ;x=1",
+			"playable": true,
+			"animated": false
+		},
+		{
+			"type": "video/x-matroska",
+			"playable": false,
+			"animated": false
+		},
+		{
+			"type": "video/webm",
+			"playable": false,
+			"animated": false
+		},
+		{
+			"type": "image/jpeg",
+			"playable": false,
+			"animated": false
+		},
+		{
+			"type": "image/gif",
+			"playable": false,
+			"animated": true
+		},
+		{
+			"type": "IMAGE/GIF",
+			"playable": false,
+			"animated": true
+		},
+		{
+			"type": "image/apng",
+			"playable": false,
+			"animated": true
+		},
+		{
+			"type": "image/webp",
+			"playable": false,
+			"animated": true
+		},
+		{
+			"type": "image/webp; q=1",
+			"playable": false,
+			"animated": true
+		},
+		{
+			"type": "image/png",
+			"playable": false,
+			"animated": false
+		},
+		{
+			"type": "",
+			"playable": false,
+			"animated": false
+		},
+		{
+			"type": ";",
+			"playable": false,
+			"animated": false
+		},
+		{
+			"type": "video/mp4x",
+			"playable": false,
+			"animated": false
+		},
+		{
+			"type": "application/octet-stream",
+			"playable": false,
+			"animated": false
+		}
+	],
+	"paths": [
+		{
+			"path": "/a.mp4",
+			"result": "video/mp4"
+		},
+		{
+			"path": "/a.M4V",
+			"result": "video/mp4"
+		},
+		{
+			"path": "/a.webm",
+			"result": "video/webm"
+		},
+		{
+			"path": "/a.ogv",
+			"result": "video/ogg"
+		},
+		{
+			"path": "/a.ogg",
+			"result": "video/ogg"
+		},
+		{
+			"path": "/a.mov",
+			"result": "video/quicktime"
+		},
+		{
+			"path": "/a.mkv",
+			"result": "video/x-matroska"
+		},
+		{
+			"path": "/images/anim.gif",
+			"result": "image/gif"
+		},
+		{
+			"path": "/a.APNG",
+			"result": "image/apng"
+		},
+		{
+			"path": "/a.webp",
+			"result": "image/webp"
+		},
+		{
+			"path": "/images/still.jpg",
+			"result": ""
+		},
+		{
+			"path": "/a.png",
+			"result": ""
+		},
+		{
+			"path": "",
+			"result": ""
+		},
+		{
+			"path": "/noext",
+			"result": ""
+		},
+		{
+			"path": "/dir.mp4/file",
+			"result": ""
+		},
+		{
+			"path": "x.gif.txt",
+			"result": ""
+		}
+	]
+}

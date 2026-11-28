@@ -1,0 +1,20 @@
+{
+	"request": {
+		"method": "GET",
+		"path": "/favorites/__data.json",
+		"body": null
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-length": "52",
+		"content-type": "application/json",
+		"x-sveltekit-version": "1795897761699"
+	},
+	"response": {
+		"type": "redirect",
+		"status": 303,
+		"location": "/login",
+		"nodes": []
+	}
+}

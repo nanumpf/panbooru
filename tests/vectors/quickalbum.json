@@ -1,0 +1,1388 @@
+{
+	"generatedFrom": "panbooru/src/lib/quick-album.svelte.ts + selection.svelte.ts",
+	"sourceCommit": "4131e4d78cae4c0d1e49d8682014903c44234bfd",
+	"undoMs": 60000,
+	"stored": [
+		{
+			"name": "nothing",
+			"albums": null,
+			"advance": null,
+			"targets": {
+				"v1": null,
+				"v2": null,
+				"ok": null,
+				"noName": null,
+				"noId": null,
+				"num": null,
+				"nul": null,
+				"str": null,
+				"extra": null,
+				"other": null
+			},
+			"quickAdvance": true
+		},
+		{
+			"name": "valid",
+			"albums": "{\"v1\":{\"id\":\"a1\",\"name\":\"Target\"},\"v2\":{\"id\":\"a2\",\"name\":\"Other\"}}",
+			"advance": "1",
+			"targets": {
+				"v1": {
+					"id": "a1",
+					"name": "Target"
+				},
+				"v2": {
+					"id": "a2",
+					"name": "Other"
+				},
+				"ok": null,
+				"noName": null,
+				"noId": null,
+				"num": null,
+				"nul": null,
+				"str": null,
+				"extra": null,
+				"other": null
+			},
+			"quickAdvance": true
+		},
+		{
+			"name": "advance-off",
+			"albums": null,
+			"advance": "0",
+			"targets": {
+				"v1": null,
+				"v2": null,
+				"ok": null,
+				"noName": null,
+				"noId": null,
+				"num": null,
+				"nul": null,
+				"str": null,
+				"extra": null,
+				"other": null
+			},
+			"quickAdvance": false
+		},
+		{
+			"name": "advance-garbage-is-on",
+			"albums": null,
+			"advance": "off",
+			"targets": {
+				"v1": null,
+				"v2": null,
+				"ok": null,
+				"noName": null,
+				"noId": null,
+				"num": null,
+				"nul": null,
+				"str": null,
+				"extra": null,
+				"other": null
+			},
+			"quickAdvance": true
+		},
+		{
+			"name": "not-json",
+			"albums": "nope",
+			"advance": null,
+			"targets": {
+				"v1": null,
+				"v2": null,
+				"ok": null,
+				"noName": null,
+				"noId": null,
+				"num": null,
+				"nul": null,
+				"str": null,
+				"extra": null,
+				"other": null
+			},
+			"quickAdvance": true
+		},
+		{
+			"name": "array",
+			"albums": "[{\"id\":\"a\",\"name\":\"b\"}]",
+			"advance": null,
+			"targets": {
+				"v1": null,
+				"v2": null,
+				"ok": null,
+				"noName": null,
+				"noId": null,
+				"num": null,
+				"nul": null,
+				"str": null,
+				"extra": null,
+				"other": null
+			},
+			"quickAdvance": true
+		},
+		{
+			"name": "null",
+			"albums": "null",
+			"advance": null,
+			"targets": {
+				"v1": null,
+				"v2": null,
+				"ok": null,
+				"noName": null,
+				"noId": null,
+				"num": null,
+				"nul": null,
+				"str": null,
+				"extra": null,
+				"other": null
+			},
+			"quickAdvance": true
+		},
+		{
+			"name": "bad-entries-dropped",
+			"albums": "{\"ok\":{\"id\":\"a\",\"name\":\"b\"},\"noName\":{\"id\":\"a\"},\"noId\":{\"name\":\"x\"},\"num\":{\"id\":1,\"name\":\"x\"},\"nul\":null,\"str\":\"x\",\"extra\":{\"id\":\"e\",\"name\":\"f\",\"more\":1}}",
+			"advance": null,
+			"targets": {
+				"v1": null,
+				"v2": null,
+				"ok": {
+					"id": "a",
+					"name": "b"
+				},
+				"noName": null,
+				"noId": null,
+				"num": null,
+				"nul": null,
+				"str": null,
+				"extra": {
+					"id": "e",
+					"name": "f"
+				},
+				"other": null
+			},
+			"quickAdvance": true
+		}
+	],
+	"flows": [
+		{
+			"name": "keeps-target-per-view",
+			"post": {
+				"remoteId": "77",
+				"tags": [
+					"a"
+				],
+				"width": 10,
+				"height": 10,
+				"mediaRef": "ref"
+			},
+			"steps": [
+				{
+					"op": "target",
+					"result": null,
+					"calls": [],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				},
+				{
+					"op": "untarget",
+					"result": null,
+					"calls": [],
+					"hasUndo": false,
+					"target": null,
+					"members": []
+				}
+			]
+		},
+		{
+			"name": "no-target-is-noop",
+			"post": {
+				"remoteId": "77",
+				"tags": [
+					"a"
+				],
+				"width": 10,
+				"height": 10,
+				"mediaRef": "ref"
+			},
+			"steps": [
+				{
+					"op": "untarget",
+					"result": null,
+					"calls": [],
+					"hasUndo": false,
+					"target": null,
+					"members": []
+				},
+				{
+					"op": "toggle",
+					"result": "noop",
+					"calls": [],
+					"hasUndo": false,
+					"target": null,
+					"members": []
+				}
+			]
+		},
+		{
+			"name": "add-then-remove",
+			"post": {
+				"remoteId": "77",
+				"tags": [
+					"a"
+				],
+				"width": 10,
+				"height": 10,
+				"mediaRef": "ref"
+			},
+			"steps": [
+				{
+					"op": "target",
+					"result": null,
+					"calls": [],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				},
+				{
+					"op": "toggle",
+					"result": "add",
+					"calls": [
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						},
+						{
+							"method": "POST",
+							"url": "/api/library/albums/a1/items",
+							"body": {
+								"remoteId": "77",
+								"tags": [
+									"a"
+								],
+								"width": 10,
+								"height": 10,
+								"mediaRef": "ref"
+							}
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						}
+					],
+					"hasUndo": true,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": [
+						"item-77"
+					]
+				},
+				{
+					"op": "toggle",
+					"result": "remove",
+					"calls": [
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						},
+						{
+							"method": "DELETE",
+							"url": "/api/library/albums/a1/items/item-77"
+						}
+					],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				}
+			]
+		},
+		{
+			"name": "undo-last-add-once",
+			"post": {
+				"remoteId": "77",
+				"tags": [
+					"a"
+				],
+				"width": 10,
+				"height": 10,
+				"mediaRef": "ref"
+			},
+			"steps": [
+				{
+					"op": "target",
+					"result": null,
+					"calls": [],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				},
+				{
+					"op": "toggle",
+					"result": "add",
+					"calls": [
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						},
+						{
+							"method": "POST",
+							"url": "/api/library/albums/a1/items",
+							"body": {
+								"remoteId": "77",
+								"tags": [
+									"a"
+								],
+								"width": 10,
+								"height": 10,
+								"mediaRef": "ref"
+							}
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						}
+					],
+					"hasUndo": true,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": [
+						"item-77"
+					]
+				},
+				{
+					"op": "undo",
+					"result": true,
+					"calls": [
+						{
+							"method": "DELETE",
+							"url": "/api/library/albums/a1/items/item-77"
+						}
+					],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				},
+				{
+					"op": "undo",
+					"result": false,
+					"calls": [],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				}
+			]
+		},
+		{
+			"name": "remove-forgets-undo",
+			"post": {
+				"remoteId": "77",
+				"tags": [
+					"a"
+				],
+				"width": 10,
+				"height": 10,
+				"mediaRef": "ref"
+			},
+			"steps": [
+				{
+					"op": "target",
+					"result": null,
+					"calls": [],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				},
+				{
+					"op": "toggle",
+					"result": "add",
+					"calls": [
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						},
+						{
+							"method": "POST",
+							"url": "/api/library/albums/a1/items",
+							"body": {
+								"remoteId": "77",
+								"tags": [
+									"a"
+								],
+								"width": 10,
+								"height": 10,
+								"mediaRef": "ref"
+							}
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						}
+					],
+					"hasUndo": true,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": [
+						"item-77"
+					]
+				},
+				{
+					"op": "toggle",
+					"result": "remove",
+					"calls": [
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						},
+						{
+							"method": "DELETE",
+							"url": "/api/library/albums/a1/items/item-77"
+						}
+					],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				},
+				{
+					"op": "undo",
+					"result": false,
+					"calls": [],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				}
+			]
+		},
+		{
+			"name": "undo-expires-after-60s",
+			"post": {
+				"remoteId": "77",
+				"tags": [
+					"a"
+				],
+				"width": 10,
+				"height": 10,
+				"mediaRef": "ref"
+			},
+			"steps": [
+				{
+					"op": "target",
+					"result": null,
+					"calls": [],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				},
+				{
+					"op": "toggle",
+					"result": "add",
+					"calls": [
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						},
+						{
+							"method": "POST",
+							"url": "/api/library/albums/a1/items",
+							"body": {
+								"remoteId": "77",
+								"tags": [
+									"a"
+								],
+								"width": 10,
+								"height": 10,
+								"mediaRef": "ref"
+							}
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						}
+					],
+					"hasUndo": true,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": [
+						"item-77"
+					]
+				},
+				{
+					"op": "wait",
+					"ms": 59999,
+					"result": null,
+					"calls": [],
+					"hasUndo": true,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": [
+						"item-77"
+					]
+				},
+				{
+					"op": "wait",
+					"ms": 1,
+					"result": null,
+					"calls": [],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": [
+						"item-77"
+					]
+				},
+				{
+					"op": "undo",
+					"result": false,
+					"calls": [],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": [
+						"item-77"
+					]
+				}
+			]
+		},
+		{
+			"name": "undo-just-before-expiry",
+			"post": {
+				"remoteId": "77",
+				"tags": [
+					"a"
+				],
+				"width": 10,
+				"height": 10,
+				"mediaRef": "ref"
+			},
+			"steps": [
+				{
+					"op": "target",
+					"result": null,
+					"calls": [],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				},
+				{
+					"op": "toggle",
+					"result": "add",
+					"calls": [
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						},
+						{
+							"method": "POST",
+							"url": "/api/library/albums/a1/items",
+							"body": {
+								"remoteId": "77",
+								"tags": [
+									"a"
+								],
+								"width": 10,
+								"height": 10,
+								"mediaRef": "ref"
+							}
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						}
+					],
+					"hasUndo": true,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": [
+						"item-77"
+					]
+				},
+				{
+					"op": "wait",
+					"ms": 59999,
+					"result": null,
+					"calls": [],
+					"hasUndo": true,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": [
+						"item-77"
+					]
+				},
+				{
+					"op": "undo",
+					"result": true,
+					"calls": [
+						{
+							"method": "DELETE",
+							"url": "/api/library/albums/a1/items/item-77"
+						}
+					],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				}
+			]
+		},
+		{
+			"name": "disarms-when-album-gone",
+			"post": {
+				"remoteId": "77",
+				"tags": [
+					"a"
+				],
+				"width": 10,
+				"height": 10,
+				"mediaRef": "ref"
+			},
+			"steps": [
+				{
+					"op": "target",
+					"result": null,
+					"calls": [],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				},
+				{
+					"op": "albumsGone",
+					"result": null,
+					"calls": [],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				},
+				{
+					"op": "toggle",
+					"result": "gone",
+					"calls": [
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						}
+					],
+					"hasUndo": false,
+					"target": null,
+					"members": []
+				},
+				{
+					"op": "toggle",
+					"result": "noop",
+					"calls": [],
+					"hasUndo": false,
+					"target": null,
+					"members": []
+				},
+				{
+					"op": "albumBack",
+					"result": null,
+					"calls": [],
+					"hasUndo": false,
+					"target": null,
+					"members": []
+				}
+			]
+		},
+		{
+			"name": "second-add-replaces-undo",
+			"post": {
+				"remoteId": "77",
+				"tags": [
+					"a"
+				],
+				"width": 10,
+				"height": 10,
+				"mediaRef": "ref"
+			},
+			"steps": [
+				{
+					"op": "target",
+					"result": null,
+					"calls": [],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				},
+				{
+					"op": "toggle",
+					"result": "add",
+					"calls": [
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						},
+						{
+							"method": "POST",
+							"url": "/api/library/albums/a1/items",
+							"body": {
+								"remoteId": "77",
+								"tags": [
+									"a"
+								],
+								"width": 10,
+								"height": 10,
+								"mediaRef": "ref"
+							}
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						}
+					],
+					"hasUndo": true,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": [
+						"item-77"
+					]
+				},
+				{
+					"op": "toggle",
+					"result": "remove",
+					"calls": [
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						},
+						{
+							"method": "DELETE",
+							"url": "/api/library/albums/a1/items/item-77"
+						}
+					],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				},
+				{
+					"op": "toggle",
+					"result": "add",
+					"calls": [
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						},
+						{
+							"method": "POST",
+							"url": "/api/library/albums/a1/items",
+							"body": {
+								"remoteId": "77",
+								"tags": [
+									"a"
+								],
+								"width": 10,
+								"height": 10,
+								"mediaRef": "ref"
+							}
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums"
+						},
+						{
+							"method": "GET",
+							"url": "/api/library/albums/membership?remoteId=77"
+						}
+					],
+					"hasUndo": true,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": [
+						"item-77"
+					]
+				},
+				{
+					"op": "undo",
+					"result": true,
+					"calls": [
+						{
+							"method": "DELETE",
+							"url": "/api/library/albums/a1/items/item-77"
+						}
+					],
+					"hasUndo": false,
+					"target": {
+						"id": "a1",
+						"name": "Target"
+					},
+					"members": []
+				}
+			]
+		}
+	],
+	"plans": [
+		{
+			"name": "no-posts",
+			"albumId": "a1",
+			"posts": [],
+			"memberships": [],
+			"result": "noop",
+			"calls": []
+		},
+		{
+			"name": "all-present-removes-each-row",
+			"albumId": "a1",
+			"posts": [
+				{
+					"remoteId": "77",
+					"tags": [
+						"a"
+					],
+					"width": 10,
+					"height": 10,
+					"mediaRef": "ref"
+				},
+				{
+					"remoteId": "90",
+					"tags": [
+						"x",
+						"y"
+					],
+					"width": 4,
+					"height": 3,
+					"mediaRef": "m",
+					"rating": "General",
+					"score": 5,
+					"fileSize": 100,
+					"postedAt": 12345
+				}
+			],
+			"memberships": [
+				{
+					"albumId": "a1",
+					"itemId": "i1"
+				},
+				{
+					"albumId": "a1",
+					"itemId": "i2"
+				}
+			],
+			"result": "remove",
+			"calls": [
+				{
+					"method": "DELETE",
+					"url": "/api/library/albums/a1/items/i1"
+				},
+				{
+					"method": "DELETE",
+					"url": "/api/library/albums/a1/items/i2"
+				}
+			]
+		},
+		{
+			"name": "all-present-duplicate-rows",
+			"albumId": "a1",
+			"posts": [
+				{
+					"remoteId": "77",
+					"tags": [
+						"a"
+					],
+					"width": 10,
+					"height": 10,
+					"mediaRef": "ref"
+				}
+			],
+			"memberships": [
+				{
+					"albumId": "a1",
+					"itemId": "i1"
+				},
+				{
+					"albumId": "a1",
+					"itemId": "i1"
+				}
+			],
+			"result": "remove",
+			"calls": [
+				{
+					"method": "DELETE",
+					"url": "/api/library/albums/a1/items/i1"
+				},
+				{
+					"method": "DELETE",
+					"url": "/api/library/albums/a1/items/i1"
+				}
+			]
+		},
+		{
+			"name": "some-missing-adds-all",
+			"albumId": "a1",
+			"posts": [
+				{
+					"remoteId": "77",
+					"tags": [
+						"a"
+					],
+					"width": 10,
+					"height": 10,
+					"mediaRef": "ref"
+				},
+				{
+					"remoteId": "90",
+					"tags": [
+						"x",
+						"y"
+					],
+					"width": 4,
+					"height": 3,
+					"mediaRef": "m",
+					"rating": "General",
+					"score": 5,
+					"fileSize": 100,
+					"postedAt": 12345
+				}
+			],
+			"memberships": [
+				{
+					"albumId": "a1",
+					"itemId": "i1"
+				}
+			],
+			"result": "add",
+			"calls": [
+				{
+					"method": "POST",
+					"url": "/api/library/albums/a1/items",
+					"body": {
+						"remoteId": "77",
+						"tags": [
+							"a"
+						],
+						"width": 10,
+						"height": 10,
+						"mediaRef": "ref"
+					}
+				},
+				{
+					"method": "POST",
+					"url": "/api/library/albums/a1/items",
+					"body": {
+						"remoteId": "90",
+						"tags": [
+							"x",
+							"y"
+						],
+						"width": 4,
+						"height": 3,
+						"mediaRef": "m",
+						"rating": "General",
+						"score": 5,
+						"fileSize": 100,
+						"postedAt": 12345
+					}
+				}
+			]
+		},
+		{
+			"name": "none-present-adds",
+			"albumId": "a1",
+			"posts": [
+				{
+					"remoteId": "77",
+					"tags": [
+						"a"
+					],
+					"width": 10,
+					"height": 10,
+					"mediaRef": "ref"
+				}
+			],
+			"memberships": [],
+			"result": "add",
+			"calls": [
+				{
+					"method": "POST",
+					"url": "/api/library/albums/a1/items",
+					"body": {
+						"remoteId": "77",
+						"tags": [
+							"a"
+						],
+						"width": 10,
+						"height": 10,
+						"mediaRef": "ref"
+					}
+				}
+			]
+		},
+		{
+			"name": "other-album-rows-ignored",
+			"albumId": "a1",
+			"posts": [
+				{
+					"remoteId": "77",
+					"tags": [
+						"a"
+					],
+					"width": 10,
+					"height": 10,
+					"mediaRef": "ref"
+				}
+			],
+			"memberships": [
+				{
+					"albumId": "a2",
+					"itemId": "i1"
+				}
+			],
+			"result": "add",
+			"calls": [
+				{
+					"method": "POST",
+					"url": "/api/library/albums/a1/items",
+					"body": {
+						"remoteId": "77",
+						"tags": [
+							"a"
+						],
+						"width": 10,
+						"height": 10,
+						"mediaRef": "ref"
+					}
+				}
+			]
+		},
+		{
+			"name": "local-item-payload",
+			"albumId": "a1",
+			"posts": [
+				{
+					"remoteId": "",
+					"tags": [],
+					"width": 5,
+					"height": 5,
+					"itemId": "local-1"
+				}
+			],
+			"memberships": [],
+			"result": "add",
+			"calls": [
+				{
+					"method": "POST",
+					"url": "/api/library/albums/a1/items",
+					"body": {
+						"itemId": "local-1"
+					}
+				}
+			]
+		},
+		{
+			"name": "local-item-removal",
+			"albumId": "a1",
+			"posts": [
+				{
+					"remoteId": "",
+					"tags": [],
+					"width": 5,
+					"height": 5,
+					"itemId": "local-1"
+				}
+			],
+			"memberships": [
+				{
+					"albumId": "a1",
+					"itemId": "local-1"
+				}
+			],
+			"result": "remove",
+			"calls": [
+				{
+					"method": "DELETE",
+					"url": "/api/library/albums/a1/items/local-1"
+				}
+			]
+		},
+		{
+			"name": "payload-fields",
+			"albumId": "a1",
+			"posts": [
+				{
+					"remoteId": "90",
+					"tags": [
+						"x",
+						"y"
+					],
+					"width": 4,
+					"height": 3,
+					"mediaRef": "m",
+					"rating": "General",
+					"score": 5,
+					"fileSize": 100,
+					"postedAt": 12345
+				},
+				{
+					"remoteId": "91",
+					"tags": [],
+					"width": 1,
+					"height": 1
+				}
+			],
+			"memberships": [],
+			"result": "add",
+			"calls": [
+				{
+					"method": "POST",
+					"url": "/api/library/albums/a1/items",
+					"body": {
+						"remoteId": "90",
+						"tags": [
+							"x",
+							"y"
+						],
+						"width": 4,
+						"height": 3,
+						"mediaRef": "m",
+						"rating": "General",
+						"score": 5,
+						"fileSize": 100,
+						"postedAt": 12345
+					}
+				},
+				{
+					"method": "POST",
+					"url": "/api/library/albums/a1/items",
+					"body": {
+						"remoteId": "91",
+						"tags": [],
+						"width": 1,
+						"height": 1
+					}
+				}
+			]
+		},
+		{
+			"name": "encoded-ids",
+			"albumId": "a b",
+			"posts": [
+				{
+					"remoteId": "77",
+					"tags": [
+						"a"
+					],
+					"width": 10,
+					"height": 10,
+					"mediaRef": "ref"
+				}
+			],
+			"memberships": [
+				{
+					"albumId": "a b",
+					"itemId": "x/y"
+				}
+			],
+			"result": "remove",
+			"calls": [
+				{
+					"method": "DELETE",
+					"url": "/api/library/albums/a%20b/items/x%2Fy"
+				}
+			]
+		}
+	],
+	"lookups": [
+		{
+			"post": {
+				"remoteId": "77",
+				"tags": [
+					"a"
+				],
+				"width": 10,
+				"height": 10,
+				"mediaRef": "ref"
+			},
+			"urls": [
+				"/api/library/albums/membership?remoteId=77"
+			]
+		},
+		{
+			"post": {
+				"remoteId": "",
+				"tags": [],
+				"width": 5,
+				"height": 5,
+				"itemId": "local-1"
+			},
+			"urls": [
+				"/api/library/albums/membership?itemId=local-1"
+			]
+		},
+		{
+			"post": {
+				"remoteId": "91",
+				"tags": [],
+				"width": 1,
+				"height": 1
+			},
+			"urls": [
+				"/api/library/albums/membership?remoteId=91"
+			]
+		},
+		{
+			"post": {
+				"remoteId": "",
+				"tags": [],
+				"width": 1,
+				"height": 1
+			},
+			"urls": []
+		},
+		{
+			"post": {
+				"remoteId": "a&b=c",
+				"tags": [],
+				"width": 1,
+				"height": 1,
+				"mediaRef": "m"
+			},
+			"urls": [
+				"/api/library/albums/membership?remoteId=a%26b%3Dc"
+			]
+		},
+		{
+			"post": {
+				"remoteId": "5",
+				"itemId": "it",
+				"mediaRef": "m",
+				"tags": [],
+				"width": 1,
+				"height": 1
+			},
+			"urls": [
+				"/api/library/albums/membership?remoteId=5"
+			]
+		}
+	]
+}

@@ -1,0 +1,101 @@
+pragma Singleton
+import QtQuick
+import Panbooru
+
+// Shared helpers for the collection pages (albums, album, favorites, saved searches).
+// Library posts come from page data: `{id, remoteId, rating, score, postedAt, addedAt, tags: "a b c",
+// tagList: [{name, category}], src, width, height, availability: "ready"|"queued"|"unavailable",
+// kind, mediaType}` (see docs/api/collections.md).
+QtObject {
+    id: root
+
+    readonly property var sorts: ["Date added", "Newest", "Oldest", "Highest score", "Random"]
+    readonly property var albumSorts: ["Recently updated", "Name", "Creation date"]
+
+    function collectionSort(value) {
+        return sorts.indexOf(value) >= 0 ? value : "Date added";
+    }
+
+    // Slot 0 is the primary, 1..3 the supporting images. `remote` supplies faces for saved
+    // searches whose cover is derived from the applied query.
+    function fanSlots(cover, remote) {
+        const out = [null, null, null, null];
+        if (!cover)
+            return out;
+        if (cover.saved || cover.fallback === null || cover.fallback === undefined) {
+            for (let i = 0; i < 4; ++i)
+                out[i] = (cover.slots && cover.slots[i]) || null;
+            return out;
+        }
+        const source = cover.fallbackSource === "applied-query" ? (remote || []) : (cover.firstItems || []);
+        const seen = {};
+        let n = 0;
+        for (let i = 0; i < source.length && n < 4; ++i) {
+            const it = source[i];
+            if (!it || !it.itemId || seen[it.itemId])
+                continue;
+            seen[it.itemId] = true;
+            out[n++] = it;
+        }
+        return out;
+    }
+
+    // `image://api/...` URL of a cover face, bounded to thumbnail size on the server side.
+    function faceSource(face) {
+        if (!face || !face.src || face.available === false)
+            return "";
+        return Api.image(face.src.indexOf("?") >= 0 ? face.src : face.src + "?recipe=thumb");
+    }
+
+    function thumbSource(post) {
+        return Api.image(post.src + "?recipe=thumb");
+    }
+
+    function splitTags(s) {
+        return String(s || "").split(/\s+/).filter(t => t.length > 0);
+    }
+
+    // Library post -> the post map Gallery and Viewer use (ExplorationPost plus availability).
+    function toPost(item) {
+        return {
+            id: item.id,
+            remoteId: item.remoteId,
+            addedAt: item.addedAt,
+            rating: item.rating,
+            score: item.score,
+            fileSize: item.fileSize,
+            postedAt: item.postedAt,
+            width: item.width > 0 ? item.width : 190,
+            height: item.height > 0 ? item.height : 190,
+            tags: splitTags(item.tags),
+            tagList: item.tagList,
+            mediaRef: item.id,
+            kind: item.kind,
+            mediaType: item.mediaType,
+            availability: item.availability,
+            src: item.src
+        };
+    }
+
+    // Posts that are visible in a gallery: queued downloads wait until their original exists.
+    function galleryPosts(items) {
+        const out = [];
+        for (let i = 0; i < items.length; ++i)
+            if (items[i].availability !== "queued")
+                out.push(toPost(items[i]));
+        return out;
+    }
+
+    function pad(n) { return n < 10 ? "0" + n : String(n); }
+
+    // The favorite/album removals the server keeps recoverable for 60 s: the id is in the layout
+    // data of any page-data load (`layout.removalId`).
+    function undoRemoval(removalId, cb) {
+        Api.call("POST", "/api/library/removals/" + Api.encode(removalId) + "/undo", undefined,
+                 function (r) { cb(r); });
+    }
+
+    function errorText(r, fallback) {
+        return (r && r.message) ? r.message : fallback;
+    }
+}

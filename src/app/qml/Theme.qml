@@ -1,0 +1,106 @@
+pragma Singleton
+import QtQuick
+
+// Visual tokens, mirrored from the web client's routes/layout.css (read-only reference).
+// Change these only for token tasks; components read every color and size from here.
+QtObject {
+    // Surfaces
+    readonly property color background: "#0c0d10"
+    readonly property color text: "#dddde3"
+    readonly property color textDim: "#9a9aa6"
+    readonly property color focus: "#a4bbdf"
+
+    // Accents
+    readonly property color red: "#eb8492"
+    readonly property color green: "#99c8a3"
+    readonly property color blue: "#8fb5e5"
+    readonly property color pink: "#dcb0cf"
+    readonly property color yellow: "#dbca91"
+
+    // Typography (13px/1.45 system font)
+    readonly property int fontSize: 13
+    readonly property real lineHeight: 1.45
+    readonly property string fontFamily: Qt.platform.os === "osx" ? ".AppleSystemUIFont" : "sans-serif"
+
+    // Layout defaults (persisted values live in QSettings)
+    readonly property int sidebarWidth: 246
+    readonly property int sidebarMin: 180
+    readonly property int sidebarMax: 420
+    readonly property int rightPanelWidth: 310
+    readonly property int rowHeight: 190
+    readonly property int albumHeight: 160
+    readonly property int thumbnailGap: 4
+    readonly property int iconSize: 18
+
+    // Motion
+    readonly property int viewerMorphMs: 420
+    readonly property int fastMs: 150
+
+    // --- UI kit tokens (from routes/layout.css) ---
+    // Surfaces
+    readonly property color popupBg: "#1c2028"
+    readonly property color popupBorder: "#363c49"
+    readonly property color popupHover: "#303848"
+    readonly property color popupActive: "#354259"
+    readonly property color separator: "#343c48"
+    readonly property color dialogBg: "#191e28"
+    readonly property color dialogBorder: "#3a4250"
+    readonly property color scrim: "#99000000"
+    readonly property color fieldBg: "#10141d"
+    readonly property color fieldBorder: "#343d4d"
+    readonly property color toolbarBg: "#22262e"
+    readonly property color toolbarBorder: "#30353e"
+    readonly property color tileBg: "#191e25"
+    readonly property color glassBg: "#14171b"
+    readonly property color glassBorder: "#12ffffff"
+
+    // Controls
+    readonly property color buttonBg: "#2c3442"
+    readonly property color buttonHover: "#38424f"
+    readonly property color buttonPressed: "#242b37"
+    readonly property color primaryBg: "#c4d0e4"
+    readonly property color primaryHover: "#d3ddee"
+    readonly property color primaryText: "#182032"
+    readonly property color accent: "#bcc9e4"
+    readonly property color danger: "#ef9ba7"
+    readonly property color dangerBg: "#3a2429"
+    readonly property color dangerHover: "#4a2d33"
+    readonly property color textMuted: "#8f99aa"
+    readonly property color textFaint: "#717a8b"
+    readonly property color iconHover: "#252b36"
+    readonly property color trackBg: "#2c3442"
+
+    // Toasts
+    readonly property color toastInfoBorder: "#363c49"
+    readonly property color toastInfoBg: "#1c2028"
+    readonly property color toastInfoAccent: blue
+    readonly property color toastSuccessBorder: "#6678bf93"
+    readonly property color toastSuccessBg: "#15241c"
+    readonly property color toastSuccessAccent: "#7fd6a2"
+    readonly property int toastDurationMs: 4500
+    readonly property int toastResumeMinMs: 1500
+    readonly property int toastSlideMs: 260
+
+    // Geometry
+    readonly property int radiusControl: 8
+    readonly property int radiusField: 9
+    readonly property int radiusMenuItem: 7
+    readonly property int radiusPopup: 13
+    readonly property int radiusDialog: 18
+    readonly property int radiusToolbar: 14
+    readonly property int controlHeight: 34
+    readonly property int iconButtonSize: 32
+    readonly property int focusRingWidth: 2
+    readonly property int focusRingOffset: 3
+    // Squircle thumbnails: corner radius and the superellipse exponent that matches the web
+    // client's cubic (control 0.75) path.
+    readonly property real squircleRadius: 23
+    readonly property real squircleExponent: 2.8
+    readonly property color favoriteOutline: red
+    readonly property int favoriteOutlineWidth: 2
+
+    // Motion
+    readonly property int popoverMs: 140
+    readonly property int hoverMs: 90
+    readonly property int fadeMs: 200
+}

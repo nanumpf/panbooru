@@ -1,0 +1,564 @@
+{
+	"generatedFrom": "panbooru/src/lib/toast.svelte.ts",
+	"sourceCommit": "4131e4d78cae4c0d1e49d8682014903c44234bfd",
+	"defaultDuration": 4500,
+	"cases": [
+		{
+			"name": "expires-after-default",
+			"defaultDuration": 4500,
+			"steps": [
+				{
+					"op": "show",
+					"id": "a",
+					"scheduled": [
+						4500
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 4499,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 1,
+					"scheduled": [],
+					"visible": []
+				}
+			]
+		},
+		{
+			"name": "custom-duration",
+			"defaultDuration": 4500,
+			"steps": [
+				{
+					"op": "show",
+					"id": "a",
+					"duration": 4000,
+					"scheduled": [
+						4000
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 3999,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 1,
+					"scheduled": [],
+					"visible": []
+				}
+			]
+		},
+		{
+			"name": "replace-restarts-timer",
+			"defaultDuration": 4500,
+			"steps": [
+				{
+					"op": "show",
+					"id": "a",
+					"duration": 1000,
+					"scheduled": [
+						1000
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 900,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "show",
+					"id": "a",
+					"duration": 1000,
+					"scheduled": [
+						1000
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 900,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 100,
+					"scheduled": [],
+					"visible": []
+				}
+			]
+		},
+		{
+			"name": "pause-and-resume-with-time-left",
+			"defaultDuration": 4500,
+			"steps": [
+				{
+					"op": "show",
+					"id": "a",
+					"duration": 4500,
+					"scheduled": [
+						4500
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 1000,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "pause",
+					"id": "a",
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 60000,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "resume",
+					"id": "a",
+					"scheduled": [
+						3500
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 3499,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 1,
+					"scheduled": [],
+					"visible": []
+				}
+			]
+		},
+		{
+			"name": "resume-gets-minimum-grace",
+			"defaultDuration": 4500,
+			"steps": [
+				{
+					"op": "show",
+					"id": "a",
+					"duration": 4500,
+					"scheduled": [
+						4500
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 4400,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "pause",
+					"id": "a",
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "resume",
+					"id": "a",
+					"scheduled": [
+						1500
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 1499,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 1,
+					"scheduled": [],
+					"visible": []
+				}
+			]
+		},
+		{
+			"name": "overdue-pause-gets-minimum-grace",
+			"defaultDuration": 4500,
+			"steps": [
+				{
+					"op": "show",
+					"id": "a",
+					"duration": 1000,
+					"scheduled": [
+						1000
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "pause",
+					"id": "a",
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 30,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "resume",
+					"id": "a",
+					"scheduled": [
+						1500
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 1500,
+					"scheduled": [],
+					"visible": []
+				}
+			]
+		},
+		{
+			"name": "double-pause-and-double-resume",
+			"defaultDuration": 4500,
+			"steps": [
+				{
+					"op": "show",
+					"id": "a",
+					"duration": 3000,
+					"scheduled": [
+						3000
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 500,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "pause",
+					"id": "a",
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 700,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "pause",
+					"id": "a",
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "resume",
+					"id": "a",
+					"scheduled": [
+						2500
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "resume",
+					"id": "a",
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 2499,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 1,
+					"scheduled": [],
+					"visible": []
+				}
+			]
+		},
+		{
+			"name": "pause-resume-pause-uses-remaining",
+			"defaultDuration": 4500,
+			"steps": [
+				{
+					"op": "show",
+					"id": "a",
+					"duration": 6000,
+					"scheduled": [
+						6000
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 1000,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "pause",
+					"id": "a",
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "resume",
+					"id": "a",
+					"scheduled": [
+						5000
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 2000,
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "pause",
+					"id": "a",
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "resume",
+					"id": "a",
+					"scheduled": [
+						3000
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 3000,
+					"scheduled": [],
+					"visible": []
+				}
+			]
+		},
+		{
+			"name": "unknown-ids-are-ignored",
+			"defaultDuration": 4500,
+			"steps": [
+				{
+					"op": "pause",
+					"id": "x",
+					"scheduled": [],
+					"visible": []
+				},
+				{
+					"op": "resume",
+					"id": "x",
+					"scheduled": [],
+					"visible": []
+				},
+				{
+					"op": "dismiss",
+					"id": "x",
+					"scheduled": [],
+					"visible": []
+				}
+			]
+		},
+		{
+			"name": "two-toasts-independent",
+			"defaultDuration": 4500,
+			"steps": [
+				{
+					"op": "show",
+					"id": "a",
+					"duration": 1000,
+					"scheduled": [
+						1000
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "show",
+					"id": "b",
+					"duration": 3000,
+					"scheduled": [
+						3000
+					],
+					"visible": [
+						"a",
+						"b"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 1000,
+					"scheduled": [],
+					"visible": [
+						"b"
+					]
+				},
+				{
+					"op": "pause",
+					"id": "b",
+					"scheduled": [],
+					"visible": [
+						"b"
+					]
+				},
+				{
+					"op": "advance",
+					"ms": 5000,
+					"scheduled": [],
+					"visible": [
+						"b"
+					]
+				},
+				{
+					"op": "dismiss",
+					"id": "b",
+					"scheduled": [],
+					"visible": []
+				}
+			]
+		},
+		{
+			"name": "dismiss-then-resume",
+			"defaultDuration": 4500,
+			"steps": [
+				{
+					"op": "show",
+					"id": "a",
+					"scheduled": [
+						4500
+					],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "pause",
+					"id": "a",
+					"scheduled": [],
+					"visible": [
+						"a"
+					]
+				},
+				{
+					"op": "dismiss",
+					"id": "a",
+					"scheduled": [],
+					"visible": []
+				},
+				{
+					"op": "resume",
+					"id": "a",
+					"scheduled": [],
+					"visible": []
+				}
+			]
+		}
+	]
+}

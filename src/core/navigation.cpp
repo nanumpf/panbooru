@@ -1,0 +1,322 @@
+#include "core/navigation.h"
+
+#include <QJsonValue>
+#include <QUuid>
+#include <cmath>
+
+namespace panbooru::core
+{
+
+namespace
+{
+
+std::function<QString()> &generator()
+{
+    static std::function<QString()> value;
+    return value;
+}
+
+ExplorationView makeView(const QString &query = {})
+{
+    ExplorationView view;
+    view.id = newViewId();
+    view.query = query;
+    return view;
+}
+
+int activeIndex(const NavigationState &state)
+{
+    const int index = indexOfView(state, state.activeId);
+    return index < 0 ? 0 : index;
+}
+
+NavigationState remember(NavigationState state)
+{
+    const ExplorationView &current = state.views.at(activeIndex(state));
+    state.past.append({current.id, current.query});
+    state.future.clear();
+    return state;
+}
+
+NavigationState setQuery(NavigationState state, const QString &query)
+{
+    for (ExplorationView &view : state.views) {
+        if (view.id != state.activeId)
+            continue;
+        view.query = query;
+        view.mode = ViewMode::Gallery;
+        view.postId.reset();
+        view.scroll = 0;
+        view.scrollAnchor.reset();
+    }
+    return state;
+}
+
+QJsonArray toArray(const QStringList &list)
+{
+    QJsonArray array;
+    for (const QString &item : list)
+        array.append(item);
+    return array;
+}
+
+QJsonArray historyToJson(const QList<HistoryEntry> &entries)
+{
+    QJsonArray array;
+    for (const HistoryEntry &entry : entries)
+        array.append(QJsonObject{{"id", entry.id}, {"query", entry.query}});
+    return array;
+}
+
+} // namespace
+
+QString viewModeName(ViewMode mode)
+{
+    return mode == ViewMode::Viewer ? QStringLiteral("viewer") : QStringLiteral("gallery");
+}
+
+ViewMode viewModeFromName(const QString &name)
+{
+    return name == QLatin1String("viewer") ? ViewMode::Viewer : ViewMode::Gallery;
+}
+
+void setViewIdGenerator(std::function<QString()> value)
+{
+    generator() = std::move(value);
+}
+
+QString newViewId()
+{
+    if (generator())
+        return generator()();
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+AppliedView cloneApplied(const AppliedView &applied)
+{
+    return applied;
+}
+
+int indexOfView(const NavigationState &state, const QString &id)
+{
+    for (int i = 0; i < state.views.size(); ++i)
+        if (state.views.at(i).id == id)
+            return i;
+    return -1;
+}
+
+const ExplorationView &activeView(const NavigationState &state)
+{
+    return state.views.at(activeIndex(state));
+}
+
+NavigationState createNavigation()
+{
+    NavigationState state;
+    ExplorationView first = makeView();
+    state.activeId = first.id;
+    state.views.append(std::move(first));
+    return state;
+}
+
+NavigationState newView(const NavigationState &state, const QString &query, bool background)
+{
+    ExplorationView created = makeView(query);
+    if (background) {
+        NavigationState next = state;
+        const int index = indexOfView(state, state.activeId);
+        next.views.insert(index < 0 ? 0 : index + 1, std::move(created));
+        return next;
+    }
+    NavigationState next = remember(state);
+    next.activeId = created.id;
+    next.views.prepend(std::move(created));
+    return next;
+}
+
+NavigationState closeView(const NavigationState &state, const QString &id)
+{
+    NavigationState next = state;
+    next.views.clear();
+    for (const ExplorationView &view : state.views)
+        if (view.id != id)
+            next.views.append(view);
+    if (next.views.isEmpty()) {
+        ExplorationView empty = makeView();
+        next.activeId = empty.id;
+        next.views.append(std::move(empty));
+        return next;
+    }
+    if (state.activeId == id)
+        next.activeId = next.views.first().id;
+    return next;
+}
+
+NavigationState replaceTag(const NavigationState &state, const QString &tag)
+{
+    return setQuery(remember(state), tag);
+}
+
+NavigationState appendTag(const NavigationState &state, const QString &tag)
+{
+    const QString query = (activeView(state).query + QLatin1Char(' ') + tag).trimmed();
+    return replaceTag(state, query);
+}
+
+NavigationState back(const NavigationState &state)
+{
+    if (state.past.isEmpty())
+        return state;
+    const HistoryEntry previous = state.past.last();
+    const ExplorationView &current = activeView(state);
+    NavigationState next = state;
+    next.past.removeLast();
+    next.future.prepend({current.id, current.query});
+    return setQuery(next, previous.query);
+}
+
+NavigationState forward(const NavigationState &state)
+{
+    if (state.future.isEmpty())
+        return state;
+    const HistoryEntry following = state.future.first();
+    const ExplorationView &current = activeView(state);
+    NavigationState next = state;
+    next.future.removeFirst();
+    next.past.append({current.id, current.query});
+    return setQuery(next, following.query);
+}
+
+NavigationState openPost(const NavigationState &state, const QString &postId)
+{
+    NavigationState next = state;
+    for (ExplorationView &view : next.views) {
+        if (view.id != state.activeId)
+            continue;
+        view.mode = ViewMode::Viewer;
+        view.postId = postId;
+    }
+    return next;
+}
+
+NavigationState closeViewer(const NavigationState &state)
+{
+    NavigationState next = state;
+    for (ExplorationView &view : next.views)
+        if (view.id == state.activeId)
+            view.mode = ViewMode::Gallery;
+    return next;
+}
+
+NavigationState restoreNavigation(const QList<ExplorationView> &views, const QString &activeId)
+{
+    if (views.isEmpty())
+        return createNavigation();
+    NavigationState state;
+    state.views = views;
+    state.activeId = indexOfView(state, activeId) >= 0 ? activeId : views.first().id;
+    return state;
+}
+
+QJsonObject appliedToJson(const AppliedView &applied)
+{
+    QJsonObject object{{"query", applied.query},
+                       {"rating", toArray(applied.rating)},
+                       {"media", toArray(applied.media)},
+                       {"sort", applied.sort}};
+    if (applied.seed)
+        object.insert("seed", *applied.seed);
+    if (!applied.postedFrom.isEmpty())
+        object.insert("postedFrom", applied.postedFrom);
+    if (!applied.postedTo.isEmpty())
+        object.insert("postedTo", applied.postedTo);
+    if (applied.fromId)
+        object.insert("fromId", double(*applied.fromId));
+    if (applied.toId)
+        object.insert("toId", double(*applied.toId));
+    return object;
+}
+
+std::optional<AppliedView> appliedFromJson(const QJsonValue &value)
+{
+    if (!value.isObject())
+        return std::nullopt;
+    const QJsonObject object = value.toObject();
+    AppliedView applied;
+    applied.query = object.value("query").toString();
+    applied.sort = object.value("sort").toString();
+    for (const QJsonValue &item : object.value("rating").toArray())
+        applied.rating.append(item.toString());
+    for (const QJsonValue &item : object.value("media").toArray())
+        applied.media.append(item.toString());
+    if (object.value("seed").isDouble())
+        applied.seed = object.value("seed").toDouble();
+    applied.postedFrom = object.value("postedFrom").toString();
+    applied.postedTo = object.value("postedTo").toString();
+    if (object.value("fromId").isDouble())
+        applied.fromId = qint64(object.value("fromId").toDouble());
+    if (object.value("toId").isDouble())
+        applied.toId = qint64(object.value("toId").toDouble());
+    return applied;
+}
+
+QJsonObject viewToJson(const ExplorationView &view)
+{
+    QJsonObject object{
+        {"id", view.id},
+        {"query", view.query},
+        {"posts", view.posts},
+        {"postId", view.postId ? QJsonValue(*view.postId) : QJsonValue()},
+        {"mode", viewModeName(view.mode)},
+        {"scroll", view.scroll},
+        {"scrollAnchor", view.scrollAnchor
+                             ? QJsonValue(QJsonObject{{"id", view.scrollAnchor->id},
+                                                      {"offset", view.scrollAnchor->offset}})
+                             : QJsonValue()}};
+    if (view.furthest)
+        object.insert("furthest", double(*view.furthest));
+    if (view.total)
+        object.insert("total", double(*view.total));
+    if (view.applied)
+        object.insert("applied", appliedToJson(*view.applied));
+    return object;
+}
+
+ExplorationView viewFromJson(const QJsonObject &object)
+{
+    ExplorationView view;
+    view.id = object.value("id").toString();
+    view.query = object.value("query").toString();
+    view.posts = object.value("posts").toArray();
+    if (object.value("postId").isString())
+        view.postId = object.value("postId").toString();
+    view.mode = viewModeFromName(object.value("mode").toString());
+    view.scroll = object.value("scroll").toDouble();
+    const QJsonObject anchor = object.value("scrollAnchor").toObject();
+    if (object.value("scrollAnchor").isObject())
+        view.scrollAnchor =
+            ScrollAnchor{anchor.value("id").toString(), anchor.value("offset").toDouble()};
+    const auto whole = [](const QJsonValue &value) {
+        return value.isDouble() && std::floor(value.toDouble()) == value.toDouble();
+    };
+    if (whole(object.value("furthest")))
+        view.furthest = qint64(object.value("furthest").toDouble());
+    if (whole(object.value("total")))
+        view.total = qint64(object.value("total").toDouble());
+    view.applied = appliedFromJson(object.value("applied"));
+    return view;
+}
+
+QJsonObject navigationToJson(const NavigationState &state)
+{
+    QJsonArray views;
+    for (const ExplorationView &view : state.views)
+        views.append(viewToJson(view));
+    return {{"views", views},
+            {"activeId", state.activeId},
+            {"past", historyToJson(state.past)},
+            {"future", historyToJson(state.future)},
+            {"side", state.side}};
+}
+
+} // namespace panbooru::core

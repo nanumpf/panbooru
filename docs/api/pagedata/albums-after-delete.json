@@ -1,0 +1,140 @@
+{
+	"request": {
+		"method": "GET",
+		"path": "/albums/__data.json",
+		"body": null
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-length": "1101",
+		"content-type": "application/json",
+		"x-sveltekit-version": "1795897761699"
+	},
+	"response": {
+		"type": "data",
+		"nodes": [
+			{
+				"type": "data",
+				"data": [
+					{
+						"authenticated": 1,
+						"removalId": 2,
+						"albums": 3,
+						"albumSidebar": 16,
+						"savedSearches": 19
+					},
+					true,
+					"c3b08c2b-9111-482f-87ee-87dbcb61739a",
+					[
+						4
+					],
+					{
+						"id": 5,
+						"name": 6,
+						"createdAt": 7,
+						"updatedAt": 7,
+						"itemCount": 8,
+						"pinned": 9,
+						"pinOrder": 10,
+						"temporary": 9,
+						"temporaryOpenedAt": 10,
+						"cover": 11
+					},
+					"66b2336c-3827-4630-b74c-9b8fa5ce95e5",
+					"Test album",
+					1795897762390,
+					0,
+					false,
+					null,
+					{
+						"saved": 9,
+						"fallback": 12,
+						"fallbackSource": 13,
+						"primaryIndex": 8,
+						"slots": 14,
+						"firstItems": 15
+					},
+					"first-items",
+					"album-membership",
+					[
+						10,
+						10,
+						10,
+						10
+					],
+					[],
+					{
+						"temporary": 17,
+						"pinned": 18
+					},
+					[],
+					[],
+					[]
+				],
+				"uses": {
+					"url": 1
+				}
+			},
+			{
+				"type": "data",
+				"data": [
+					{
+						"albums": 1,
+						"albumSidebar": 14,
+						"albumPosts": 17
+					},
+					[
+						2
+					],
+					{
+						"id": 3,
+						"name": 4,
+						"createdAt": 5,
+						"updatedAt": 5,
+						"itemCount": 6,
+						"pinned": 7,
+						"pinOrder": 8,
+						"temporary": 7,
+						"temporaryOpenedAt": 8,
+						"cover": 9
+					},
+					"66b2336c-3827-4630-b74c-9b8fa5ce95e5",
+					"Test album",
+					1795897762390,
+					0,
+					false,
+					null,
+					{
+						"saved": 7,
+						"fallback": 10,
+						"fallbackSource": 11,
+						"primaryIndex": 6,
+						"slots": 12,
+						"firstItems": 13
+					},
+					"first-items",
+					"album-membership",
+					[
+						8,
+						8,
+						8,
+						8
+					],
+					[],
+					{
+						"temporary": 15,
+						"pinned": 16
+					},
+					[],
+					[],
+					{
+						"66b2336c-3827-4630-b74c-9b8fa5ce95e5": 18
+					},
+					[]
+				],
+				"uses": {}
+			}
+		]
+	}
+}

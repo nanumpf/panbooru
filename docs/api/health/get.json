@@ -1,0 +1,19 @@
+{
+	"request": {
+		"method": "GET",
+		"path": "/health",
+		"body": null
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "71"
+	},
+	"response": {
+		"data": {
+			"ok": true
+		},
+		"requestId": "<requestId>"
+	}
+}

@@ -1,0 +1,52 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import Panbooru
+
+// Icon-only button. `label` is required: it is the accessible name and the tooltip text.
+// `active` (or `checked` with checkable) shows the toggled-on look. tone: "default" | "danger" | "accent".
+Button {
+    id: root
+
+    required property string iconName
+    required property string label
+    property string shortcut
+    property int iconSize: Theme.iconSize
+    property color iconColor: tone === "danger" ? Theme.danger : tone === "accent" ? Theme.red : Theme.text
+    property string tone: "default"
+    property bool active: false
+    property bool showTooltip: true
+
+    implicitWidth: Theme.iconButtonSize
+    implicitHeight: Theme.iconButtonSize
+    padding: 0
+    hoverEnabled: true
+    opacity: enabled ? 1 : 0.35
+    Accessible.name: label
+    Accessible.description: shortcut
+
+    background: Rectangle {
+        radius: Theme.radiusControl
+        color: root.down ? Theme.buttonPressed
+            : (root.active || root.checked) ? Theme.popupActive
+            : root.hovered ? Theme.iconHover : "transparent"
+        Behavior on color { ColorAnimation { duration: Theme.hoverMs } }
+        FocusRing { shown: root.visualFocus }
+    }
+
+    contentItem: Item {
+        Icon {
+            anchors.centerIn: parent
+            name: root.iconName
+            size: root.iconSize
+            color: root.iconColor
+        }
+    }
+
+    PbToolTip {
+        text: root.label
+        shortcut: root.shortcut
+        visible: root.showTooltip && root.hovered && !root.down
+    }
+
+    HoverHandler { cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
+}

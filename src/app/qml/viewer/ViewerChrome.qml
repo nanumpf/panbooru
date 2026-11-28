@@ -1,0 +1,159 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import Panbooru
+
+// Viewer controls: back button, top-right icon bar and the previous/next edge buttons with their
+// hover zones. Fade rules are driven by `controlsShown` (pointer activity) from the viewer.
+Item {
+    id: root
+
+    property bool controlsShown: true
+    property bool panelOpen: false
+    property bool canPrev: false
+    property bool canNext: false
+    property bool favorite: false
+    property bool albumOpen: false
+    property bool fullscreen: false
+    property real reservedRight: 0
+    property bool leftSidebarOpen: false
+    /// Item the album picker anchors to.
+    readonly property alias albumButton: albumBtn
+
+    signal backClicked()
+    signal prevClicked()
+    signal nextClicked()
+    signal albumClicked()
+    signal favoriteClicked()
+    signal downloadClicked()
+    signal externalClicked()
+    signal fullscreenClicked()
+    signal panelClicked()
+
+    // Over-the-edge hover zones (previous / next).
+    Item {
+        id: prevZone
+        x: 0; width: 75; y: parent.height * 0.18; height: parent.height * 0.64
+        HoverHandler { id: prevHover }
+    }
+    Item {
+        id: nextZone
+        x: parent.width - root.reservedRight - 75; width: 75
+        y: parent.height * 0.18; height: parent.height * 0.64
+        HoverHandler { id: nextHover }
+    }
+
+    component EdgeButton: Rectangle {
+        id: eb
+        property string iconName
+        property bool wanted: false
+        property string label
+        signal clicked()
+        width: 44; height: 44; radius: 22
+        color: "#b3101318"
+        border.width: 1
+        border.color: "#1affffff"
+        opacity: wanted && eb.enabled ? 1 : 0
+        visible: opacity > 0.01
+        Behavior on opacity { NumberAnimation { duration: 150 } }
+        Accessible.role: Accessible.Button
+        Accessible.onPressAction: eb.clicked()
+        Accessible.name: label
+        Icon { anchors.centerIn: parent; name: eb.iconName; color: "white"; size: 20 }
+        MouseArea {
+            id: ma
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: eb.clicked()
+        }
+        readonly property bool hovered: ma.containsMouse
+    }
+
+    EdgeButton {
+        id: prevBtn
+        x: 22; y: root.height / 2 - 22
+        iconName: "left"; label: qsTr("Previous post")
+        enabled: root.canPrev && !root.leftSidebarOpen
+        wanted: prevHover.hovered || hovered
+        onClicked: root.prevClicked()
+    }
+    EdgeButton {
+        id: nextBtn
+        x: root.width - root.reservedRight - 22 - 44; y: root.height / 2 - 22
+        iconName: "right"; label: qsTr("Next post")
+        enabled: root.canNext
+        wanted: nextHover.hovered || hovered
+        onClicked: root.nextClicked()
+    }
+
+    // Back button, top-left.
+    Rectangle {
+        id: back
+        x: 20; y: 20; width: 44; height: 44; radius: 22
+        color: "#b3101318"; border.width: 1; border.color: "#1affffff"
+        opacity: root.controlsShown ? 1 : 0
+        visible: opacity > 0.01
+        Behavior on opacity { NumberAnimation { duration: Theme.fadeMs } }
+        Accessible.role: Accessible.Button
+        Accessible.onPressAction: root.backClicked()
+        Accessible.name: qsTr("Back to gallery")
+        Icon { anchors.centerIn: parent; name: "left"; color: "white"; size: 20 }
+        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.backClicked() }
+    }
+
+    // Icon bar, top-right: album picker, favorite, download, Gelbooru page, fullscreen, panel.
+    Rectangle {
+        id: bar
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.topMargin: 8
+        anchors.rightMargin: 8
+        width: row.width + 10
+        height: 44 + 10
+        radius: 14
+        color: "#b3101318"; border.width: 1; border.color: "#1affffff"
+        opacity: (root.controlsShown || root.panelOpen) ? 1 : 0
+        visible: opacity > 0.01
+        Behavior on opacity { NumberAnimation { duration: Theme.fadeMs } }
+
+        component BarButton: Rectangle {
+            id: bb
+            property string iconName
+            property string label
+            property bool active: false
+            property color tint: "white"
+            signal clicked()
+            width: 38; height: 38; radius: 9
+            color: bma.pressed ? "#26ffffff" : (bma.containsMouse || active) ? "#1affffff" : "transparent"
+            Accessible.role: Accessible.Button
+            Accessible.onPressAction: bb.clicked()
+            Accessible.name: label
+            Icon { anchors.centerIn: parent; name: bb.iconName; color: bb.tint; size: 18 }
+            MouseArea {
+                id: bma
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: bb.clicked()
+            }
+            PbToolTip { text: bb.label; visible: bma.containsMouse && !bma.pressed }
+        }
+
+        Row {
+            id: row
+            anchors.centerIn: parent
+            spacing: 2
+            BarButton { id: albumBtn; iconName: "book-image"; label: qsTr("Album selector"); active: root.albumOpen; onClicked: root.albumClicked() }
+            BarButton { iconName: "heart"; label: qsTr("Favorite"); tint: root.favorite ? Theme.red : "white"; active: root.favorite; onClicked: root.favoriteClicked() }
+            BarButton { iconName: "download"; label: qsTr("Download original"); onClicked: root.downloadClicked() }
+            BarButton { iconName: "external"; label: qsTr("Open Gelbooru page"); onClicked: root.externalClicked() }
+            BarButton { iconName: "full"; label: qsTr("Fullscreen"); active: root.fullscreen; onClicked: root.fullscreenClicked() }
+            BarButton { iconName: "panel"; label: qsTr("Details and tags"); active: root.panelOpen; onClicked: root.panelClicked() }
+        }
+    }
+
+    readonly property bool pointerOverControls: back.visible && backHover.hovered
+        || bar.visible && barHover.hovered
+    HoverHandler { id: backHover; parent: back }
+    HoverHandler { id: barHover; parent: bar }
+}

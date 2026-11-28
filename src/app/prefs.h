@@ -1,0 +1,51 @@
+#pragma once
+
+#include <QObject>
+#include <QQmlEngine>
+#include <QVariant>
+
+/// `Prefs` QML singleton: QSettings-backed interface preferences shared by every package.
+/// Keys keep the web client's names. `get(key, default)` / `set(key, value)` work for any key;
+/// the properties below are the common ones. Every write emits `changed(key)`.
+///
+///   rowHeight (110..300, default 190, "panbooru-row-height")   thumbnail size
+///   sidebarWidth (180..420, default 246, "panbooru-sidebar-width")
+///   albumHeight (70..600, default 160, "panbooru-album-height")
+///   nextAfterAdd (bool, default true, "quick/advance")
+///   interfaceSounds (bool, default true, "panbooru-sounds")
+class Prefs : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    Q_PROPERTY(int rowHeight READ rowHeight WRITE setRowHeight NOTIFY rowHeightChanged)
+    Q_PROPERTY(int sidebarWidth READ sidebarWidth WRITE setSidebarWidth NOTIFY sidebarWidthChanged)
+    Q_PROPERTY(int albumHeight READ albumHeight WRITE setAlbumHeight NOTIFY albumHeightChanged)
+    Q_PROPERTY(bool nextAfterAdd READ nextAfterAdd WRITE setNextAfterAdd NOTIFY nextAfterAddChanged)
+    Q_PROPERTY(bool interfaceSounds READ interfaceSounds WRITE setInterfaceSounds NOTIFY
+                   interfaceSoundsChanged)
+public:
+    explicit Prefs(QObject *parent = nullptr) : QObject(parent) {}
+
+    int rowHeight() const;
+    int sidebarWidth() const;
+    int albumHeight() const;
+    bool nextAfterAdd() const;
+    bool interfaceSounds() const;
+    void setRowHeight(int v);
+    void setSidebarWidth(int v);
+    void setAlbumHeight(int v);
+    void setNextAfterAdd(bool v);
+    void setInterfaceSounds(bool v);
+
+    Q_INVOKABLE QVariant get(const QString &key, const QVariant &fallback = {}) const;
+    Q_INVOKABLE void set(const QString &key, const QVariant &value);
+
+signals:
+    void changed(const QString &key);
+    void rowHeightChanged();
+    void sidebarWidthChanged();
+    void albumHeightChanged();
+    void nextAfterAddChanged();
+    void interfaceSoundsChanged();
+};

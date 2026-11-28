@@ -1,0 +1,19 @@
+{
+	"request": {
+		"method": "POST",
+		"path": "/api/library/albums",
+		"body": "{\"bad\":"
+	},
+	"status": 400,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "125"
+	},
+	"response": {
+		"code": "BAD_REQUEST",
+		"message": "Album name is invalid",
+		"retryable": false,
+		"requestId": "<requestId>"
+	}
+}

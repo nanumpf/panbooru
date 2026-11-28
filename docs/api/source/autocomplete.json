@@ -1,0 +1,72 @@
+{
+	"request": {
+		"method": "POST",
+		"path": "/api/source/gelbooru/autocomplete",
+		"body": {
+			"pattern": "hat"
+		}
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "655"
+	},
+	"response": {
+		"data": {
+			"suggestions": [
+				{
+					"name": "hat",
+					"category": "general",
+					"count": 1737201
+				},
+				{
+					"name": "hat_only",
+					"category": "unknown",
+					"count": 942783
+				},
+				{
+					"name": "hatsune_miku",
+					"category": "character",
+					"count": 156281
+				},
+				{
+					"name": "hat_ribbon",
+					"category": "general",
+					"count": 80639
+				},
+				{
+					"name": "hat_bow",
+					"category": "general",
+					"count": 79792
+				},
+				{
+					"name": "hat_flower",
+					"category": "general",
+					"count": 35675
+				},
+				{
+					"name": "hat_ornament",
+					"category": "general",
+					"count": 31381
+				},
+				{
+					"name": "hat_feather",
+					"category": "general",
+					"count": 19686
+				},
+				{
+					"name": "hat_removed",
+					"category": "general",
+					"count": 18335
+				},
+				{
+					"name": "hatching_(texture)",
+					"category": "general",
+					"count": 11102
+				}
+			]
+		},
+		"requestId": "<requestId>"
+	}
+}

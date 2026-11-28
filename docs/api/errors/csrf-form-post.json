@@ -1,0 +1,12 @@
+{
+	"request": {
+		"method": "POST",
+		"path": "/api/library/albums",
+		"body": null
+	},
+	"status": 403,
+	"headers": {
+		"content-length": "46"
+	},
+	"response": "Cross-site POST form submissions are forbidden"
+}

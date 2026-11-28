@@ -1,0 +1,5412 @@
+{
+	"generatedFrom": "panbooru/src/lib/prefetch.ts",
+	"sourceCommit": "4131e4d78cae4c0d1e49d8682014903c44234bfd",
+	"constants": {
+		"preloadKey": "panbooru-preload-count",
+		"preloadDefault": 3,
+		"preloadMin": 0,
+		"preloadMax": 20,
+		"viewerSizeKey": "panbooru-viewer-size"
+	},
+	"media": [
+		{
+			"base": "/api/media/ref/n1",
+			"kind": null,
+			"mediaType": null,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n1?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n1?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n2",
+			"kind": null,
+			"mediaType": null,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n2?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n2"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n2?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n3",
+			"kind": null,
+			"mediaType": "",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n3?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n3?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n4",
+			"kind": null,
+			"mediaType": "",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n4?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n4"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n4?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n5",
+			"kind": null,
+			"mediaType": "image/gif",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n5?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n5"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n6",
+			"kind": null,
+			"mediaType": "image/gif",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n6?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n6"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n7",
+			"kind": null,
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n7?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n7"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n8",
+			"kind": null,
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n8?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n8"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n9",
+			"kind": null,
+			"mediaType": "image/jpeg",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n9?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n9?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n10",
+			"kind": null,
+			"mediaType": "image/jpeg",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n10?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n10"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n10?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n11",
+			"kind": null,
+			"mediaType": "video/mp4",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n11?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n11?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n12",
+			"kind": null,
+			"mediaType": "video/mp4",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n12?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n12"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n12?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n13",
+			"kind": "image",
+			"mediaType": null,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n13?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n13?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n14",
+			"kind": "image",
+			"mediaType": null,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n14?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n14"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n14?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n15",
+			"kind": "image",
+			"mediaType": "",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n15?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n15?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n16",
+			"kind": "image",
+			"mediaType": "",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n16?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n16"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n16?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n17",
+			"kind": "image",
+			"mediaType": "image/gif",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n17?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n17"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n18",
+			"kind": "image",
+			"mediaType": "image/gif",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n18?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n18"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n19",
+			"kind": "image",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n19?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n19"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n20",
+			"kind": "image",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n20?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n20"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n21",
+			"kind": "image",
+			"mediaType": "image/jpeg",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n21?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n21?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n22",
+			"kind": "image",
+			"mediaType": "image/jpeg",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n22?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n22"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n22?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n23",
+			"kind": "image",
+			"mediaType": "video/mp4",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n23?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n23?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n24",
+			"kind": "image",
+			"mediaType": "video/mp4",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n24?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n24"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n24?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n25",
+			"kind": "video",
+			"mediaType": null,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n25?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref/n25"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n26",
+			"kind": "video",
+			"mediaType": null,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n26?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref/n26"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n27",
+			"kind": "video",
+			"mediaType": "",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n27?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref/n27"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n28",
+			"kind": "video",
+			"mediaType": "",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n28?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref/n28"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n29",
+			"kind": "video",
+			"mediaType": "image/gif",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n29?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref/n29"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n30",
+			"kind": "video",
+			"mediaType": "image/gif",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n30?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref/n30"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n31",
+			"kind": "video",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n31?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref/n31"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n32",
+			"kind": "video",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n32?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref/n32"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n33",
+			"kind": "video",
+			"mediaType": "image/jpeg",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n33?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref/n33"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n34",
+			"kind": "video",
+			"mediaType": "image/jpeg",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n34?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref/n34"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n35",
+			"kind": "video",
+			"mediaType": "video/mp4",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n35?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref/n35"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref/n36",
+			"kind": "video",
+			"mediaType": "video/mp4",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref/n36?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref/n36"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n37",
+			"kind": null,
+			"mediaType": null,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n37&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n37&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n38",
+			"kind": null,
+			"mediaType": null,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n38&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n38"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n38&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n39",
+			"kind": null,
+			"mediaType": "",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n39&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n39&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n40",
+			"kind": null,
+			"mediaType": "",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n40&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n40"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n40&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n41",
+			"kind": null,
+			"mediaType": "image/gif",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n41&recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n41"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n42",
+			"kind": null,
+			"mediaType": "image/gif",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n42&recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n42"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n43",
+			"kind": null,
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n43&recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n43"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n44",
+			"kind": null,
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n44&recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n44"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n45",
+			"kind": null,
+			"mediaType": "image/jpeg",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n45&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n45&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n46",
+			"kind": null,
+			"mediaType": "image/jpeg",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n46&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n46"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n46&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n47",
+			"kind": null,
+			"mediaType": "video/mp4",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n47&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n47&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n48",
+			"kind": null,
+			"mediaType": "video/mp4",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n48&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n48"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n48&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n49",
+			"kind": "image",
+			"mediaType": null,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n49&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n49&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n50",
+			"kind": "image",
+			"mediaType": null,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n50&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n50"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n50&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n51",
+			"kind": "image",
+			"mediaType": "",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n51&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n51&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n52",
+			"kind": "image",
+			"mediaType": "",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n52&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n52"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n52&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n53",
+			"kind": "image",
+			"mediaType": "image/gif",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n53&recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n53"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n54",
+			"kind": "image",
+			"mediaType": "image/gif",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n54&recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n54"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n55",
+			"kind": "image",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n55&recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n55"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n56",
+			"kind": "image",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n56&recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n56"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n57",
+			"kind": "image",
+			"mediaType": "image/jpeg",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n57&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n57&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n58",
+			"kind": "image",
+			"mediaType": "image/jpeg",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n58&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n58"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n58&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n59",
+			"kind": "image",
+			"mediaType": "video/mp4",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n59&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n59&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n60",
+			"kind": "image",
+			"mediaType": "video/mp4",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n60&recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n60"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n60&recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n61",
+			"kind": "video",
+			"mediaType": null,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n61&recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref?x=1&n61"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n62",
+			"kind": "video",
+			"mediaType": null,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n62&recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref?x=1&n62"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n63",
+			"kind": "video",
+			"mediaType": "",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n63&recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref?x=1&n63"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n64",
+			"kind": "video",
+			"mediaType": "",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n64&recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref?x=1&n64"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n65",
+			"kind": "video",
+			"mediaType": "image/gif",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n65&recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref?x=1&n65"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n66",
+			"kind": "video",
+			"mediaType": "image/gif",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n66&recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref?x=1&n66"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n67",
+			"kind": "video",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n67&recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref?x=1&n67"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n68",
+			"kind": "video",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n68&recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref?x=1&n68"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n69",
+			"kind": "video",
+			"mediaType": "image/jpeg",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n69&recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref?x=1&n69"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n70",
+			"kind": "video",
+			"mediaType": "image/jpeg",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n70&recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref?x=1&n70"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n71",
+			"kind": "video",
+			"mediaType": "video/mp4",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n71&recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref?x=1&n71"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref?x=1&n72",
+			"kind": "video",
+			"mediaType": "video/mp4",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref?x=1&n72&recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref?x=1&n72"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n73",
+			"kind": null,
+			"mediaType": null,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n73?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n73"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n74",
+			"kind": null,
+			"mediaType": null,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n74?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n74"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n75",
+			"kind": null,
+			"mediaType": "",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n75?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n75"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n76",
+			"kind": null,
+			"mediaType": "",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n76?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n76"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n77",
+			"kind": null,
+			"mediaType": "image/gif",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n77?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n77"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n78",
+			"kind": null,
+			"mediaType": "image/gif",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n78?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n78"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n79",
+			"kind": null,
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n79?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n79"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n80",
+			"kind": null,
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n80?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n80"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n81",
+			"kind": null,
+			"mediaType": "image/jpeg",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n81?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n81"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n82",
+			"kind": null,
+			"mediaType": "image/jpeg",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n82?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n82"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n83",
+			"kind": null,
+			"mediaType": "video/mp4",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n83?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n83"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n84",
+			"kind": null,
+			"mediaType": "video/mp4",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n84?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n84"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n85",
+			"kind": "image",
+			"mediaType": null,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n85?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n85"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n86",
+			"kind": "image",
+			"mediaType": null,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n86?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n86"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n87",
+			"kind": "image",
+			"mediaType": "",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n87?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n87"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n88",
+			"kind": "image",
+			"mediaType": "",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n88?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n88"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n89",
+			"kind": "image",
+			"mediaType": "image/gif",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n89?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n89"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n90",
+			"kind": "image",
+			"mediaType": "image/gif",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n90?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n90"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n91",
+			"kind": "image",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n91?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n91"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n92",
+			"kind": "image",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n92?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n92"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n93",
+			"kind": "image",
+			"mediaType": "image/jpeg",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n93?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n93"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n94",
+			"kind": "image",
+			"mediaType": "image/jpeg",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n94?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n94"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n95",
+			"kind": "image",
+			"mediaType": "video/mp4",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n95?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n95"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n96",
+			"kind": "image",
+			"mediaType": "video/mp4",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n96?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n96"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n97",
+			"kind": "video",
+			"mediaType": null,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n97?recipe=thumb"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/library/originals/id/n97"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n98",
+			"kind": "video",
+			"mediaType": null,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n98?recipe=thumb"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/library/originals/id/n98"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n99",
+			"kind": "video",
+			"mediaType": "",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n99?recipe=thumb"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/library/originals/id/n99"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n100",
+			"kind": "video",
+			"mediaType": "",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n100?recipe=thumb"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/library/originals/id/n100"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n101",
+			"kind": "video",
+			"mediaType": "image/gif",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n101?recipe=thumb"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/library/originals/id/n101"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n102",
+			"kind": "video",
+			"mediaType": "image/gif",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n102?recipe=thumb"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/library/originals/id/n102"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n103",
+			"kind": "video",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n103?recipe=thumb"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/library/originals/id/n103"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n104",
+			"kind": "video",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n104?recipe=thumb"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/library/originals/id/n104"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n105",
+			"kind": "video",
+			"mediaType": "image/jpeg",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n105?recipe=thumb"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/library/originals/id/n105"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n106",
+			"kind": "video",
+			"mediaType": "image/jpeg",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n106?recipe=thumb"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/library/originals/id/n106"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n107",
+			"kind": "video",
+			"mediaType": "video/mp4",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n107?recipe=thumb"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/library/originals/id/n107"
+				}
+			]
+		},
+		{
+			"base": "/api/library/originals/id/n108",
+			"kind": "video",
+			"mediaType": "video/mp4",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/id/n108?recipe=thumb"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/library/originals/id/n108"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n109",
+			"kind": null,
+			"mediaType": null,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n109?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n109?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n110",
+			"kind": null,
+			"mediaType": null,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n110?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n110"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n110?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n111",
+			"kind": null,
+			"mediaType": "",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n111?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n111?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n112",
+			"kind": null,
+			"mediaType": "",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n112?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n112"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n112?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n113",
+			"kind": null,
+			"mediaType": "image/gif",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n113?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n113"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n114",
+			"kind": null,
+			"mediaType": "image/gif",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n114?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n114"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n115",
+			"kind": null,
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n115?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n115"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n116",
+			"kind": null,
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n116?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n116"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n117",
+			"kind": null,
+			"mediaType": "image/jpeg",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n117?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n117?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n118",
+			"kind": null,
+			"mediaType": "image/jpeg",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n118?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n118"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n118?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n119",
+			"kind": null,
+			"mediaType": "video/mp4",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n119?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n119?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n120",
+			"kind": null,
+			"mediaType": "video/mp4",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n120?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n120"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n120?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n121",
+			"kind": "image",
+			"mediaType": null,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n121?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n121?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n122",
+			"kind": "image",
+			"mediaType": null,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n122?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n122"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n122?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n123",
+			"kind": "image",
+			"mediaType": "",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n123?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n123?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n124",
+			"kind": "image",
+			"mediaType": "",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n124?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n124"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n124?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n125",
+			"kind": "image",
+			"mediaType": "image/gif",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n125?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n125"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n126",
+			"kind": "image",
+			"mediaType": "image/gif",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n126?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n126"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n127",
+			"kind": "image",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n127?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n127"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n128",
+			"kind": "image",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n128?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n128"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n129",
+			"kind": "image",
+			"mediaType": "image/jpeg",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n129?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n129?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n130",
+			"kind": "image",
+			"mediaType": "image/jpeg",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n130?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n130"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n130?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n131",
+			"kind": "image",
+			"mediaType": "video/mp4",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n131?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n131?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n132",
+			"kind": "image",
+			"mediaType": "video/mp4",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n132?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n132"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n132?recipe=thumb"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n133",
+			"kind": "video",
+			"mediaType": null,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n133?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref%20/n133"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n134",
+			"kind": "video",
+			"mediaType": null,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n134?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref%20/n134"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n135",
+			"kind": "video",
+			"mediaType": "",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n135?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref%20/n135"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n136",
+			"kind": "video",
+			"mediaType": "",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n136?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref%20/n136"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n137",
+			"kind": "video",
+			"mediaType": "image/gif",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n137?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref%20/n137"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n138",
+			"kind": "video",
+			"mediaType": "image/gif",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n138?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref%20/n138"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n139",
+			"kind": "video",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n139?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref%20/n139"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n140",
+			"kind": "video",
+			"mediaType": "image/webp; q=1",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n140?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref%20/n140"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n141",
+			"kind": "video",
+			"mediaType": "image/jpeg",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n141?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref%20/n141"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n142",
+			"kind": "video",
+			"mediaType": "image/jpeg",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n142?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref%20/n142"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n143",
+			"kind": "video",
+			"mediaType": "video/mp4",
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n143?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref%20/n143"
+				}
+			]
+		},
+		{
+			"base": "/api/media/ref%20/n144",
+			"kind": "video",
+			"mediaType": "video/mp4",
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref%20/n144?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref%20/n144"
+				}
+			]
+		},
+		{
+			"base": "",
+			"kind": null,
+			"mediaType": null,
+			"viewerSize": "sample",
+			"requests": []
+		}
+	],
+	"recipes": [
+		{
+			"base": "/api/media/a",
+			"recipe": "thumb",
+			"result": "/api/media/a?recipe=thumb"
+		},
+		{
+			"base": "/api/media/a?x=1",
+			"recipe": "sample",
+			"result": "/api/media/a?x=1&recipe=sample"
+		},
+		{
+			"base": "",
+			"recipe": "display",
+			"result": "?recipe=display"
+		}
+	],
+	"bases": [
+		{
+			"id": "p1",
+			"mediaRef": "abc",
+			"library": false,
+			"result": "/api/media/abc"
+		},
+		{
+			"id": "p1",
+			"mediaRef": "abc",
+			"library": true,
+			"result": "/api/library/originals/p1"
+		},
+		{
+			"id": "p2",
+			"mediaRef": "",
+			"library": false,
+			"result": ""
+		},
+		{
+			"id": "p2",
+			"mediaRef": "",
+			"library": true,
+			"result": "/api/library/originals/p2"
+		},
+		{
+			"id": "a b/c",
+			"mediaRef": "x",
+			"library": false,
+			"result": "/api/media/x"
+		},
+		{
+			"id": "a b/c",
+			"mediaRef": "x",
+			"library": true,
+			"result": "/api/library/originals/a%20b%2Fc"
+		},
+		{
+			"id": "é!*'()~-_.",
+			"mediaRef": "y",
+			"library": false,
+			"result": "/api/media/y"
+		},
+		{
+			"id": "é!*'()~-_.",
+			"mediaRef": "y",
+			"library": true,
+			"result": "/api/library/originals/%C3%A9!*'()~-_."
+		},
+		{
+			"id": "42",
+			"mediaRef": "m",
+			"library": false,
+			"result": "/api/media/m"
+		},
+		{
+			"id": "42",
+			"mediaRef": "m",
+			"library": true,
+			"result": "/api/library/originals/42"
+		}
+	],
+	"offsets": [
+		{
+			"direction": 1,
+			"count": 0,
+			"result": []
+		},
+		{
+			"direction": 1,
+			"count": 1,
+			"result": [
+				1,
+				-1
+			]
+		},
+		{
+			"direction": 1,
+			"count": 2,
+			"result": [
+				1,
+				2,
+				-1
+			]
+		},
+		{
+			"direction": 1,
+			"count": 3,
+			"result": [
+				1,
+				2,
+				3,
+				-1
+			]
+		},
+		{
+			"direction": 1,
+			"count": 20,
+			"result": [
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				-1
+			]
+		},
+		{
+			"direction": 1,
+			"count": 25,
+			"result": [
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				-1
+			]
+		},
+		{
+			"direction": 1,
+			"count": -2,
+			"result": []
+		},
+		{
+			"direction": 1,
+			"count": 2.4,
+			"result": [
+				1,
+				2,
+				-1
+			]
+		},
+		{
+			"direction": 1,
+			"count": 2.5,
+			"result": [
+				1,
+				2,
+				3,
+				-1
+			]
+		},
+		{
+			"direction": 1,
+			"count": 3.5,
+			"result": [
+				1,
+				2,
+				3,
+				4,
+				-1
+			]
+		},
+		{
+			"direction": 1,
+			"count": 0.4,
+			"result": []
+		},
+		{
+			"direction": -1,
+			"count": 0,
+			"result": []
+		},
+		{
+			"direction": -1,
+			"count": 1,
+			"result": [
+				-1,
+				1
+			]
+		},
+		{
+			"direction": -1,
+			"count": 2,
+			"result": [
+				-1,
+				-2,
+				1
+			]
+		},
+		{
+			"direction": -1,
+			"count": 3,
+			"result": [
+				-1,
+				-2,
+				-3,
+				1
+			]
+		},
+		{
+			"direction": -1,
+			"count": 20,
+			"result": [
+				-1,
+				-2,
+				-3,
+				-4,
+				-5,
+				-6,
+				-7,
+				-8,
+				-9,
+				-10,
+				-11,
+				-12,
+				-13,
+				-14,
+				-15,
+				-16,
+				-17,
+				-18,
+				-19,
+				-20,
+				1
+			]
+		},
+		{
+			"direction": -1,
+			"count": 25,
+			"result": [
+				-1,
+				-2,
+				-3,
+				-4,
+				-5,
+				-6,
+				-7,
+				-8,
+				-9,
+				-10,
+				-11,
+				-12,
+				-13,
+				-14,
+				-15,
+				-16,
+				-17,
+				-18,
+				-19,
+				-20,
+				1
+			]
+		},
+		{
+			"direction": -1,
+			"count": -2,
+			"result": []
+		},
+		{
+			"direction": -1,
+			"count": 2.4,
+			"result": [
+				-1,
+				-2,
+				1
+			]
+		},
+		{
+			"direction": -1,
+			"count": 2.5,
+			"result": [
+				-1,
+				-2,
+				-3,
+				1
+			]
+		},
+		{
+			"direction": -1,
+			"count": 3.5,
+			"result": [
+				-1,
+				-2,
+				-3,
+				-4,
+				1
+			]
+		},
+		{
+			"direction": -1,
+			"count": 0.4,
+			"result": []
+		},
+		{
+			"direction": 0,
+			"count": 0,
+			"result": []
+		},
+		{
+			"direction": 0,
+			"count": 1,
+			"result": [
+				1,
+				-1
+			]
+		},
+		{
+			"direction": 0,
+			"count": 2,
+			"result": [
+				1,
+				2,
+				-1
+			]
+		},
+		{
+			"direction": 0,
+			"count": 3,
+			"result": [
+				1,
+				2,
+				3,
+				-1
+			]
+		},
+		{
+			"direction": 0,
+			"count": 20,
+			"result": [
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				-1
+			]
+		},
+		{
+			"direction": 0,
+			"count": 25,
+			"result": [
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				-1
+			]
+		},
+		{
+			"direction": 0,
+			"count": -2,
+			"result": []
+		},
+		{
+			"direction": 0,
+			"count": 2.4,
+			"result": [
+				1,
+				2,
+				-1
+			]
+		},
+		{
+			"direction": 0,
+			"count": 2.5,
+			"result": [
+				1,
+				2,
+				3,
+				-1
+			]
+		},
+		{
+			"direction": 0,
+			"count": 3.5,
+			"result": [
+				1,
+				2,
+				3,
+				4,
+				-1
+			]
+		},
+		{
+			"direction": 0,
+			"count": 0.4,
+			"result": []
+		},
+		{
+			"direction": -5,
+			"count": 0,
+			"result": []
+		},
+		{
+			"direction": -5,
+			"count": 1,
+			"result": [
+				-1,
+				1
+			]
+		},
+		{
+			"direction": -5,
+			"count": 2,
+			"result": [
+				-1,
+				-2,
+				1
+			]
+		},
+		{
+			"direction": -5,
+			"count": 3,
+			"result": [
+				-1,
+				-2,
+				-3,
+				1
+			]
+		},
+		{
+			"direction": -5,
+			"count": 20,
+			"result": [
+				-1,
+				-2,
+				-3,
+				-4,
+				-5,
+				-6,
+				-7,
+				-8,
+				-9,
+				-10,
+				-11,
+				-12,
+				-13,
+				-14,
+				-15,
+				-16,
+				-17,
+				-18,
+				-19,
+				-20,
+				1
+			]
+		},
+		{
+			"direction": -5,
+			"count": 25,
+			"result": [
+				-1,
+				-2,
+				-3,
+				-4,
+				-5,
+				-6,
+				-7,
+				-8,
+				-9,
+				-10,
+				-11,
+				-12,
+				-13,
+				-14,
+				-15,
+				-16,
+				-17,
+				-18,
+				-19,
+				-20,
+				1
+			]
+		},
+		{
+			"direction": -5,
+			"count": -2,
+			"result": []
+		},
+		{
+			"direction": -5,
+			"count": 2.4,
+			"result": [
+				-1,
+				-2,
+				1
+			]
+		},
+		{
+			"direction": -5,
+			"count": 2.5,
+			"result": [
+				-1,
+				-2,
+				-3,
+				1
+			]
+		},
+		{
+			"direction": -5,
+			"count": 3.5,
+			"result": [
+				-1,
+				-2,
+				-3,
+				-4,
+				1
+			]
+		},
+		{
+			"direction": -5,
+			"count": 0.4,
+			"result": []
+		},
+		{
+			"direction": 2.5,
+			"count": 0,
+			"result": []
+		},
+		{
+			"direction": 2.5,
+			"count": 1,
+			"result": [
+				1,
+				-1
+			]
+		},
+		{
+			"direction": 2.5,
+			"count": 2,
+			"result": [
+				1,
+				2,
+				-1
+			]
+		},
+		{
+			"direction": 2.5,
+			"count": 3,
+			"result": [
+				1,
+				2,
+				3,
+				-1
+			]
+		},
+		{
+			"direction": 2.5,
+			"count": 20,
+			"result": [
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				-1
+			]
+		},
+		{
+			"direction": 2.5,
+			"count": 25,
+			"result": [
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				-1
+			]
+		},
+		{
+			"direction": 2.5,
+			"count": -2,
+			"result": []
+		},
+		{
+			"direction": 2.5,
+			"count": 2.4,
+			"result": [
+				1,
+				2,
+				-1
+			]
+		},
+		{
+			"direction": 2.5,
+			"count": 2.5,
+			"result": [
+				1,
+				2,
+				3,
+				-1
+			]
+		},
+		{
+			"direction": 2.5,
+			"count": 3.5,
+			"result": [
+				1,
+				2,
+				3,
+				4,
+				-1
+			]
+		},
+		{
+			"direction": 2.5,
+			"count": 0.4,
+			"result": []
+		},
+		{
+			"direction": 0.1,
+			"count": 0,
+			"result": []
+		},
+		{
+			"direction": 0.1,
+			"count": 1,
+			"result": [
+				1,
+				-1
+			]
+		},
+		{
+			"direction": 0.1,
+			"count": 2,
+			"result": [
+				1,
+				2,
+				-1
+			]
+		},
+		{
+			"direction": 0.1,
+			"count": 3,
+			"result": [
+				1,
+				2,
+				3,
+				-1
+			]
+		},
+		{
+			"direction": 0.1,
+			"count": 20,
+			"result": [
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				-1
+			]
+		},
+		{
+			"direction": 0.1,
+			"count": 25,
+			"result": [
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				-1
+			]
+		},
+		{
+			"direction": 0.1,
+			"count": -2,
+			"result": []
+		},
+		{
+			"direction": 0.1,
+			"count": 2.4,
+			"result": [
+				1,
+				2,
+				-1
+			]
+		},
+		{
+			"direction": 0.1,
+			"count": 2.5,
+			"result": [
+				1,
+				2,
+				3,
+				-1
+			]
+		},
+		{
+			"direction": 0.1,
+			"count": 3.5,
+			"result": [
+				1,
+				2,
+				3,
+				4,
+				-1
+			]
+		},
+		{
+			"direction": 0.1,
+			"count": 0.4,
+			"result": []
+		}
+	],
+	"preload": [
+		{
+			"raw": null,
+			"result": 3
+		},
+		{
+			"raw": "",
+			"result": 3
+		},
+		{
+			"raw": "abc",
+			"result": 3
+		},
+		{
+			"raw": "99",
+			"result": 20
+		},
+		{
+			"raw": "-2",
+			"result": 0
+		},
+		{
+			"raw": "5",
+			"result": 5
+		},
+		{
+			"raw": "2.5",
+			"result": 3
+		},
+		{
+			"raw": "3.5",
+			"result": 4
+		},
+		{
+			"raw": "7.4",
+			"result": 7
+		},
+		{
+			"raw": " 4 ",
+			"result": 4
+		},
+		{
+			"raw": "1e1",
+			"result": 10
+		},
+		{
+			"raw": "0",
+			"result": 0
+		},
+		{
+			"raw": "20",
+			"result": 20
+		},
+		{
+			"raw": "21",
+			"result": 20
+		},
+		{
+			"raw": "-0.4",
+			"result": 0
+		},
+		{
+			"raw": "Infinity",
+			"result": 3
+		}
+	],
+	"sizes": [
+		{
+			"raw": null,
+			"result": "sample"
+		},
+		{
+			"raw": "original",
+			"result": "original"
+		},
+		{
+			"raw": "sample",
+			"result": "sample"
+		},
+		{
+			"raw": "bogus",
+			"result": "sample"
+		},
+		{
+			"raw": "",
+			"result": "sample"
+		},
+		{
+			"raw": "ORIGINAL",
+			"result": "sample"
+		}
+	],
+	"plans": [
+		{
+			"posts": [
+				{
+					"id": "q1",
+					"mediaRef": "ref1",
+					"tags": [
+						"tag_1_a",
+						"tag_1_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q2",
+					"mediaRef": "ref2",
+					"tags": [
+						"tag_2_a",
+						"tag_2_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q3",
+					"mediaRef": "ref3",
+					"tags": [
+						"tag_3_a",
+						"tag_3_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q4",
+					"mediaRef": "ref4",
+					"tags": [
+						"tag_4_a",
+						"tag_4_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q5",
+					"mediaRef": "ref5",
+					"tags": [
+						"tag_5_a",
+						"tag_5_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q6",
+					"mediaRef": "ref6",
+					"tags": [
+						"tag_6_a",
+						"tag_6_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q4",
+			"direction": 1,
+			"preloadCount": "3",
+			"library": false,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref4?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref4?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref5?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref5?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref6?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref6?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref3?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref3?recipe=thumb"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q7",
+					"mediaRef": "ref7",
+					"tags": [
+						"tag_7_a",
+						"tag_7_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q8",
+					"mediaRef": "ref8",
+					"tags": [
+						"tag_8_a",
+						"tag_8_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q9",
+					"mediaRef": "ref9",
+					"tags": [
+						"tag_9_a",
+						"tag_9_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q10",
+					"mediaRef": "ref10",
+					"tags": [
+						"tag_10_a",
+						"tag_10_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q11",
+					"mediaRef": "ref11",
+					"tags": [
+						"tag_11_a",
+						"tag_11_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q12",
+					"mediaRef": "ref12",
+					"tags": [
+						"tag_12_a",
+						"tag_12_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q10",
+			"direction": -1,
+			"preloadCount": "3",
+			"library": false,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref10?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref10"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref10?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref9?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref9"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref9?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref8?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref8"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref8?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref7?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref7"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref7?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref11?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref11"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref11?recipe=thumb"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q13",
+					"mediaRef": "ref13",
+					"tags": [
+						"tag_13_a",
+						"tag_13_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q14",
+					"mediaRef": "ref14",
+					"tags": [
+						"tag_14_a",
+						"tag_14_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q15",
+					"mediaRef": "ref15",
+					"tags": [
+						"tag_15_a",
+						"tag_15_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q16",
+					"mediaRef": "ref16",
+					"tags": [
+						"tag_16_a",
+						"tag_16_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q17",
+					"mediaRef": "ref17",
+					"tags": [
+						"tag_17_a",
+						"tag_17_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q18",
+					"mediaRef": "ref18",
+					"tags": [
+						"tag_18_a",
+						"tag_18_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q13",
+			"direction": 1,
+			"preloadCount": "2",
+			"library": false,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref13?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref13?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref14?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref14?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref15?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref15?recipe=thumb"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q19",
+					"mediaRef": "ref19",
+					"tags": [
+						"tag_19_a",
+						"tag_19_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q20",
+					"mediaRef": "ref20",
+					"tags": [
+						"tag_20_a",
+						"tag_20_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q21",
+					"mediaRef": "ref21",
+					"tags": [
+						"tag_21_a",
+						"tag_21_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q22",
+					"mediaRef": "ref22",
+					"tags": [
+						"tag_22_a",
+						"tag_22_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q23",
+					"mediaRef": "ref23",
+					"tags": [
+						"tag_23_a",
+						"tag_23_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q24",
+					"mediaRef": "ref24",
+					"tags": [
+						"tag_24_a",
+						"tag_24_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q19",
+			"direction": -1,
+			"preloadCount": "2",
+			"library": false,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref19?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref19?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref20?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref20?recipe=thumb"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q25",
+					"mediaRef": "ref25",
+					"tags": [
+						"tag_25_a",
+						"tag_25_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q26",
+					"mediaRef": "ref26",
+					"tags": [
+						"tag_26_a",
+						"tag_26_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q27",
+					"mediaRef": "ref27",
+					"tags": [
+						"tag_27_a",
+						"tag_27_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q28",
+					"mediaRef": "ref28",
+					"tags": [
+						"tag_28_a",
+						"tag_28_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q29",
+					"mediaRef": "ref29",
+					"tags": [
+						"tag_29_a",
+						"tag_29_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q30",
+					"mediaRef": "ref30",
+					"tags": [
+						"tag_30_a",
+						"tag_30_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q30",
+			"direction": 1,
+			"preloadCount": "5",
+			"library": false,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref30?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref30?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref29?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref29?recipe=thumb"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q31",
+					"mediaRef": "ref31",
+					"tags": [
+						"tag_31_a",
+						"tag_31_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q32",
+					"mediaRef": "ref32",
+					"tags": [
+						"tag_32_a",
+						"tag_32_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q33",
+					"mediaRef": "ref33",
+					"tags": [
+						"tag_33_a",
+						"tag_33_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q34",
+					"mediaRef": "ref34",
+					"tags": [
+						"tag_34_a",
+						"tag_34_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q35",
+					"mediaRef": "ref35",
+					"tags": [
+						"tag_35_a",
+						"tag_35_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q36",
+					"mediaRef": "ref36",
+					"tags": [
+						"tag_36_a",
+						"tag_36_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q33",
+			"direction": 1,
+			"preloadCount": "0",
+			"library": false,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref33?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref33?recipe=thumb"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q37",
+					"mediaRef": "ref37",
+					"tags": [
+						"tag_37_a",
+						"tag_37_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q38",
+					"mediaRef": "ref38",
+					"tags": [
+						"tag_38_a",
+						"tag_38_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q39",
+					"mediaRef": "ref39",
+					"tags": [
+						"tag_39_a",
+						"tag_39_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q40",
+					"mediaRef": "ref40",
+					"tags": [
+						"tag_40_a",
+						"tag_40_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q41",
+					"mediaRef": "ref41",
+					"tags": [
+						"tag_41_a",
+						"tag_41_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q42",
+					"mediaRef": "ref42",
+					"tags": [
+						"tag_42_a",
+						"tag_42_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q39",
+			"direction": 1,
+			"preloadCount": null,
+			"library": true,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q39?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q39"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q40?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q40"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q41?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q41"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q42?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q42"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q38?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q38"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q43",
+					"mediaRef": "ref43",
+					"tags": [
+						"tag_43_a",
+						"tag_43_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q44",
+					"mediaRef": "ref44",
+					"tags": [
+						"tag_44_a",
+						"tag_44_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q45",
+					"mediaRef": "ref45",
+					"tags": [
+						"tag_45_a",
+						"tag_45_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q46",
+					"mediaRef": "ref46",
+					"tags": [
+						"tag_46_a",
+						"tag_46_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q47",
+					"mediaRef": "ref47",
+					"tags": [
+						"tag_47_a",
+						"tag_47_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q48",
+					"mediaRef": "ref48",
+					"tags": [
+						"tag_48_a",
+						"tag_48_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q44",
+			"direction": -1,
+			"preloadCount": "1",
+			"library": false,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref44?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref44"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref44?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref43?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref43"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref43?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref45?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref45"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref45?recipe=thumb"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q49",
+					"mediaRef": "ref49",
+					"tags": [
+						"tag_49_a",
+						"tag_49_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q50",
+					"mediaRef": "ref50",
+					"tags": [
+						"tag_50_a",
+						"tag_50_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q51",
+					"mediaRef": "ref51",
+					"tags": [
+						"tag_51_a",
+						"tag_51_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q52",
+					"mediaRef": "ref52",
+					"tags": [
+						"tag_52_a",
+						"tag_52_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q53",
+					"mediaRef": "ref53",
+					"tags": [
+						"tag_53_a",
+						"tag_53_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q54",
+					"mediaRef": "ref54",
+					"tags": [
+						"tag_54_a",
+						"tag_54_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q53",
+			"direction": 1,
+			"preloadCount": "20",
+			"library": false,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref53?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref53?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref54?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref54?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref52?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref52?recipe=thumb"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q55",
+					"mediaRef": "ref55",
+					"tags": [
+						"tag_55_a",
+						"tag_55_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q56",
+					"mediaRef": "ref56",
+					"tags": [
+						"tag_56_a",
+						"tag_56_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q57",
+					"mediaRef": "ref57",
+					"tags": [
+						"tag_57_a",
+						"tag_57_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q58",
+					"mediaRef": "ref58",
+					"tags": [
+						"tag_58_a",
+						"tag_58_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q59",
+					"mediaRef": "ref59",
+					"tags": [
+						"tag_59_a",
+						"tag_59_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q60",
+					"mediaRef": "ref60",
+					"tags": [
+						"tag_60_a",
+						"tag_60_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q58",
+			"direction": 1,
+			"preloadCount": "3",
+			"library": false,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref58?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref58?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref59?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref59"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref60?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref60"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref57?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref57"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q61",
+					"mediaRef": "ref61",
+					"tags": [
+						"tag_61_a",
+						"tag_61_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q62",
+					"mediaRef": "ref62",
+					"tags": [
+						"tag_62_a",
+						"tag_62_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q63",
+					"mediaRef": "ref63",
+					"tags": [
+						"tag_63_a",
+						"tag_63_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q64",
+					"mediaRef": "ref64",
+					"tags": [
+						"tag_64_a",
+						"tag_64_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q65",
+					"mediaRef": "ref65",
+					"tags": [
+						"tag_65_a",
+						"tag_65_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q66",
+					"mediaRef": "ref66",
+					"tags": [
+						"tag_66_a",
+						"tag_66_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q64",
+			"direction": -1,
+			"preloadCount": "3",
+			"library": false,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref64?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref64"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref64?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref63?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref63"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref62?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref62"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref61?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref61"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref61?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref65?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref65"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q67",
+					"mediaRef": "ref67",
+					"tags": [
+						"tag_67_a",
+						"tag_67_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q68",
+					"mediaRef": "ref68",
+					"tags": [
+						"tag_68_a",
+						"tag_68_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q69",
+					"mediaRef": "ref69",
+					"tags": [
+						"tag_69_a",
+						"tag_69_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q70",
+					"mediaRef": "ref70",
+					"tags": [
+						"tag_70_a",
+						"tag_70_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q71",
+					"mediaRef": "ref71",
+					"tags": [
+						"tag_71_a",
+						"tag_71_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q72",
+					"mediaRef": "ref72",
+					"tags": [
+						"tag_72_a",
+						"tag_72_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q67",
+			"direction": 1,
+			"preloadCount": "2",
+			"library": false,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref67?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref67?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref68?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref68"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref69?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref69"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q73",
+					"mediaRef": "ref73",
+					"tags": [
+						"tag_73_a",
+						"tag_73_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q74",
+					"mediaRef": "ref74",
+					"tags": [
+						"tag_74_a",
+						"tag_74_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q75",
+					"mediaRef": "ref75",
+					"tags": [
+						"tag_75_a",
+						"tag_75_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q76",
+					"mediaRef": "ref76",
+					"tags": [
+						"tag_76_a",
+						"tag_76_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q77",
+					"mediaRef": "ref77",
+					"tags": [
+						"tag_77_a",
+						"tag_77_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q78",
+					"mediaRef": "ref78",
+					"tags": [
+						"tag_78_a",
+						"tag_78_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q73",
+			"direction": -1,
+			"preloadCount": "2",
+			"library": false,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref73?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref73?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref74?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref74"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q79",
+					"mediaRef": "ref79",
+					"tags": [
+						"tag_79_a",
+						"tag_79_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q80",
+					"mediaRef": "ref80",
+					"tags": [
+						"tag_80_a",
+						"tag_80_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q81",
+					"mediaRef": "ref81",
+					"tags": [
+						"tag_81_a",
+						"tag_81_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q82",
+					"mediaRef": "ref82",
+					"tags": [
+						"tag_82_a",
+						"tag_82_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q83",
+					"mediaRef": "ref83",
+					"tags": [
+						"tag_83_a",
+						"tag_83_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q84",
+					"mediaRef": "ref84",
+					"tags": [
+						"tag_84_a",
+						"tag_84_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q84",
+			"direction": 1,
+			"preloadCount": "5",
+			"library": false,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref84?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref84"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref83?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref83"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q85",
+					"mediaRef": "ref85",
+					"tags": [
+						"tag_85_a",
+						"tag_85_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q86",
+					"mediaRef": "ref86",
+					"tags": [
+						"tag_86_a",
+						"tag_86_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q87",
+					"mediaRef": "ref87",
+					"tags": [
+						"tag_87_a",
+						"tag_87_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q88",
+					"mediaRef": "ref88",
+					"tags": [
+						"tag_88_a",
+						"tag_88_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q89",
+					"mediaRef": "ref89",
+					"tags": [
+						"tag_89_a",
+						"tag_89_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q90",
+					"mediaRef": "ref90",
+					"tags": [
+						"tag_90_a",
+						"tag_90_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q87",
+			"direction": 1,
+			"preloadCount": "0",
+			"library": false,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref87?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref87"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q91",
+					"mediaRef": "ref91",
+					"tags": [
+						"tag_91_a",
+						"tag_91_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q92",
+					"mediaRef": "ref92",
+					"tags": [
+						"tag_92_a",
+						"tag_92_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q93",
+					"mediaRef": "ref93",
+					"tags": [
+						"tag_93_a",
+						"tag_93_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q94",
+					"mediaRef": "ref94",
+					"tags": [
+						"tag_94_a",
+						"tag_94_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q95",
+					"mediaRef": "ref95",
+					"tags": [
+						"tag_95_a",
+						"tag_95_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q96",
+					"mediaRef": "ref96",
+					"tags": [
+						"tag_96_a",
+						"tag_96_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q93",
+			"direction": 1,
+			"preloadCount": null,
+			"library": true,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q93?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q93"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q94?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q94"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q95?recipe=thumb"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/library/originals/q95"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q96?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q96"
+				},
+				{
+					"method": "GET",
+					"url": "/api/library/originals/q92?recipe=thumb"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/library/originals/q92"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q97",
+					"mediaRef": "ref97",
+					"tags": [
+						"tag_97_a",
+						"tag_97_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q98",
+					"mediaRef": "ref98",
+					"tags": [
+						"tag_98_a",
+						"tag_98_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q99",
+					"mediaRef": "ref99",
+					"tags": [
+						"tag_99_a",
+						"tag_99_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q100",
+					"mediaRef": "ref100",
+					"tags": [
+						"tag_100_a",
+						"tag_100_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q101",
+					"mediaRef": "ref101",
+					"tags": [
+						"tag_101_a",
+						"tag_101_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q102",
+					"mediaRef": "ref102",
+					"tags": [
+						"tag_102_a",
+						"tag_102_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q98",
+			"direction": -1,
+			"preloadCount": "1",
+			"library": false,
+			"viewerSize": "original",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref98?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref98"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref97?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref97"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref97?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref99?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref99"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q103",
+					"mediaRef": "ref103",
+					"tags": [
+						"tag_103_a",
+						"tag_103_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q104",
+					"mediaRef": "ref104",
+					"tags": [
+						"tag_104_a",
+						"tag_104_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q105",
+					"mediaRef": "ref105",
+					"tags": [
+						"tag_105_a",
+						"tag_105_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q106",
+					"mediaRef": "ref106",
+					"tags": [
+						"tag_106_a",
+						"tag_106_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q107",
+					"mediaRef": "ref107",
+					"tags": [
+						"tag_107_a",
+						"tag_107_b"
+					],
+					"kind": "video",
+					"mediaType": "video/mp4",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q108",
+					"mediaRef": "ref108",
+					"tags": [
+						"tag_108_a",
+						"tag_108_b"
+					],
+					"kind": "image",
+					"mediaType": "image/gif",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "q107",
+			"direction": 1,
+			"preloadCount": "20",
+			"library": false,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref107?recipe=display"
+				},
+				{
+					"method": "HEAD",
+					"url": "/api/media/ref107"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref108?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref108"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref106?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref106?recipe=thumb"
+				}
+			]
+		},
+		{
+			"posts": [
+				{
+					"id": "q109",
+					"mediaRef": "ref109",
+					"tags": [
+						"tag_109_a",
+						"tag_109_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q110",
+					"mediaRef": "ref110",
+					"tags": [
+						"tag_110_a",
+						"tag_110_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q111",
+					"mediaRef": "ref111",
+					"tags": [
+						"tag_111_a",
+						"tag_111_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				},
+				{
+					"id": "q112",
+					"mediaRef": "ref112",
+					"tags": [
+						"tag_112_a",
+						"tag_112_b"
+					],
+					"kind": "image",
+					"mediaType": "image/jpeg",
+					"width": 1,
+					"height": 1
+				}
+			],
+			"id": "not-there",
+			"direction": 1,
+			"preloadCount": "2",
+			"library": false,
+			"viewerSize": "sample",
+			"requests": [
+				{
+					"method": "GET",
+					"url": "/api/media/ref109?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref109?recipe=thumb"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref110?recipe=sample"
+				},
+				{
+					"method": "GET",
+					"url": "/api/media/ref110?recipe=thumb"
+				}
+			]
+		}
+	]
+}

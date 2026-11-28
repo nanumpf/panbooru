@@ -1,0 +1,45 @@
+#pragma once
+
+#include <QObject>
+#include <QQmlEngine>
+#include <QVariantMap>
+
+#include "core/libraryrefresh.h"
+#include "core/tasks.h"
+
+/// Display model for the task bar, computed from `GET /api/library/jobs` with the core tasks port.
+/// An instance keeps the state the web sidebar kept (previous snapshot, imports cancelled here,
+/// job-change tracker). QML does the polling and the timers.
+///
+/// `update(data)` returns:
+///   reload: bool        work that was already running changed (emit `libraryChanged`)
+///   active, failed: bool; completed: bool (something just finished)
+///   finished: [import view]   imports that just left the list (not cancelled here)
+///   imports: [import view]; downloads: {count, percent (-1 unknown), detail, jobId}
+///   failedJobs: [{id, error}] (max 4), failedJobCount, failedExtra
+///   caption, percent (-1 = indeterminate), indeterminate, pausable, resumable, failureCount
+/// import view: {id, state, title, stateText, percent (-1), now, max, detail, failure,
+///   failedCount, tone ("running"|"paused"|"failed"), source}
+class TaskLogic : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+public:
+    explicit TaskLogic(QObject *parent = nullptr) : QObject(parent) {}
+
+    Q_INVOKABLE QVariantMap update(const QVariant &data);
+    Q_INVOKABLE QVariantMap importView(const QVariant &importJson) const;
+    /// Remember that the owner cancelled this import so its disappearance is not "completed".
+    Q_INVOKABLE void noteCancelled(const QString &id) { m_stopped.add(id); }
+    Q_INVOKABLE void noteJobCancelled() { m_suppress = true; }
+    Q_INVOKABLE void reset();
+
+private:
+    QVariantMap view(const panbooru::core::ImportTask &task) const;
+
+    panbooru::core::TaskSnapshot m_last;
+    panbooru::core::JobChangeTracker m_tracker;
+    panbooru::core::StoppedImports m_stopped;
+    bool m_suppress = false;
+    bool m_sawActivity = false;
+};

@@ -1,0 +1,216 @@
+#include "downloads.h"
+
+#include "apibridge.h"
+#include "net/downloader.h"
+
+#include <QDesktopServices>
+#include <QFileInfo>
+#include <QProcess>
+
+using panbooru::net::Download;
+
+Downloads::Downloads(panbooru::net::Downloader *downloader, QObject *parent)
+    : QAbstractListModel(parent), m_downloader(downloader)
+{
+    for (Download *d : m_downloader->downloads()) {
+        m_items.prepend(d);
+        watch(d);
+    }
+    connect(m_downloader, &panbooru::net::Downloader::downloadAdded, this, [this](Download *d) {
+        beginInsertRows({}, 0, 0); // newest first
+        m_items.prepend(d);
+        watch(d);
+        endInsertRows();
+        emit countChanged();
+        touch();
+    });
+    connect(m_downloader, &panbooru::net::Downloader::downloadRemoved, this, [this](quint64 id) {
+        const int row = rowOf(id);
+        if (row < 0)
+            return;
+        beginRemoveRows({}, row, row);
+        m_items.removeAt(row);
+        endRemoveRows();
+        emit countChanged();
+        touch();
+    });
+}
+
+Downloads *Downloads::create(QQmlEngine *, QJSEngine *)
+{
+    auto *bridge = ApiBridge::create(nullptr, nullptr);
+    auto *model = new Downloads(bridge->downloader(), bridge);
+    QJSEngine::setObjectOwnership(model, QJSEngine::CppOwnership);
+    return model;
+}
+
+void Downloads::watch(Download *d)
+{
+    connect(d, &Download::changed, this, [this, d]() {
+        const int row = rowOf(d->id());
+        if (row >= 0)
+            emit dataChanged(index(row), index(row));
+        touch();
+    });
+    connect(d, &Download::finished, this, [this, d](bool ok) {
+        emit downloadFinished(double(d->id()), ok, ok ? d->path() : QString(), d->error());
+    });
+}
+
+void Downloads::touch()
+{
+    const int active = activeCount();
+    if (active != m_lastActive) {
+        m_lastActive = active;
+        emit activeCountChanged();
+    }
+    const double progress = activeProgress();
+    if (progress != m_lastProgress) {
+        m_lastProgress = progress;
+        emit activeProgressChanged();
+    }
+}
+
+int Downloads::rowOf(quint64 id) const
+{
+    for (qsizetype i = 0; i < m_items.size(); ++i)
+        if (m_items.at(i)->id() == id)
+            return int(i);
+    return -1;
+}
+
+int Downloads::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : int(m_items.size());
+}
+
+QVariant Downloads::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_items.size())
+        return {};
+    const Download *d = m_items.at(index.row());
+    switch (role) {
+    case IdRole:
+        return double(d->id());
+    case NameRole:
+        return d->name();
+    case PathRole:
+        return d->state() == Download::State::Finished ? d->path() : QString();
+    case StateRole:
+        switch (d->state()) {
+        case Download::State::Running:
+            return QStringLiteral("running");
+        case Download::State::Finished:
+            return QStringLiteral("finished");
+        case Download::State::Failed:
+            return QStringLiteral("failed");
+        case Download::State::Cancelled:
+            return QStringLiteral("cancelled");
+        }
+        return {};
+    case ProgressRole:
+        return d->progress();
+    case ReceivedRole:
+        return double(d->received());
+    case TotalRole:
+        return double(d->total());
+    case ErrorTextRole:
+        return d->error();
+    case ErrorCodeRole:
+        return d->errorCode();
+    case OmittedRole:
+        return d->omitted();
+    default:
+        return {};
+    }
+}
+
+QHash<int, QByteArray> Downloads::roleNames() const
+{
+    return {
+        {IdRole, "downloadId"},   {NameRole, "name"},           {PathRole, "path"},
+        {StateRole, "state"},     {ProgressRole, "progress"},   {ReceivedRole, "received"},
+        {TotalRole, "total"},     {ErrorTextRole, "errorText"}, {ErrorCodeRole, "errorCode"},
+        {OmittedRole, "omitted"},
+    };
+}
+
+int Downloads::activeCount() const
+{
+    int n = 0;
+    for (const Download *d : m_items)
+        n += d->isActive() ? 1 : 0;
+    return n;
+}
+
+double Downloads::activeProgress() const
+{
+    double sum = 0;
+    int n = 0;
+    bool unknown = false;
+    for (const Download *d : std::as_const(m_items)) {
+        if (!d->isActive())
+            continue;
+        if (d->progress() < 0)
+            unknown = true;
+        else {
+            sum += d->progress();
+            ++n;
+        }
+    }
+    return (n == 0 || unknown) ? -1.0 : sum / n;
+}
+
+QString Downloads::directory() const
+{
+    return m_downloader->directory();
+}
+
+void Downloads::setDirectory(const QString &directory)
+{
+    if (directory == m_downloader->directory())
+        return;
+    m_downloader->setDirectory(directory);
+    emit directoryChanged();
+}
+
+void Downloads::cancel(double id)
+{
+    if (Download *d = m_downloader->find(quint64(id)))
+        d->cancel();
+}
+
+void Downloads::cancelAll()
+{
+    for (Download *d : m_downloader->downloads())
+        d->cancel();
+}
+
+void Downloads::remove(double id)
+{
+    m_downloader->remove(quint64(id));
+}
+
+void Downloads::clearFinished()
+{
+    m_downloader->clearFinished();
+}
+
+void Downloads::reveal(double id)
+{
+    const Download *d = m_downloader->find(quint64(id));
+    if (!d || d->state() != Download::State::Finished)
+        return;
+#ifdef Q_OS_MACOS
+    QProcess::startDetached(QStringLiteral("open"), {QStringLiteral("-R"), d->path()});
+#else
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(d->path()).absolutePath()));
+#endif
+}
+
+void Downloads::open(double id)
+{
+    const Download *d = m_downloader->find(quint64(id));
+    if (d && d->state() == Download::State::Finished)
+        QDesktopServices::openUrl(QUrl::fromLocalFile(d->path()));
+}

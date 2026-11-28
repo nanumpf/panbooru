@@ -1,0 +1,26 @@
+{
+	"request": {
+		"method": "PUT",
+		"path": "/api/library/albums/9841f993-872b-414a-bf96-70566260da5a/cover",
+		"body": {
+			"slots": [
+				null,
+				null,
+				null,
+				null
+			]
+		}
+	},
+	"status": 400,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "120"
+	},
+	"response": {
+		"code": "BAD_REQUEST",
+		"message": "Cover is invalid",
+		"retryable": false,
+		"requestId": "<requestId>"
+	}
+}

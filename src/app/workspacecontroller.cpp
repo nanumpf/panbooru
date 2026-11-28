@@ -1,0 +1,1118 @@
+#include "workspacecontroller.h"
+
+#include "apibridge.h"
+#include "core/progress.h"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QEventLoop>
+#include <QJsonArray>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QUuid>
+
+using namespace panbooru::core;
+
+namespace
+{
+
+WorkspaceController *s_instance = nullptr;
+
+const QString kLostNotice =
+    QStringLiteral("That workspace was taken over in another window or device.");
+
+QStringList viewIds(const NavigationState &state)
+{
+    QStringList ids;
+    for (const ExplorationView &view : state.views)
+        ids.append(view.id);
+    return ids;
+}
+
+/// What a sidebar row shows. Comparing this instead of whole views keeps scroll updates cheap.
+struct RowSignature {
+    QString query;
+    QString sort;
+    ViewMode mode;
+    std::optional<QString> postId;
+    std::optional<qint64> total;
+    std::optional<qint64> furthest;
+    qsizetype postCount;
+    bool active;
+    bool operator==(const RowSignature &) const = default;
+};
+
+RowSignature signatureOf(const ExplorationView &view, const QString &activeId)
+{
+    return {view.query,        view.applied ? view.applied->sort : QStringLiteral("Newest"),
+            view.mode,         view.postId,
+            view.total,        view.furthest,
+            view.posts.size(), view.id == activeId};
+}
+
+qint64 nowMs()
+{
+    return QDateTime::currentMSecsSinceEpoch();
+}
+
+QString randomInstanceId()
+{
+    return (QUuid::createUuid().toString(QUuid::WithoutBraces) +
+            QUuid::createUuid().toString(QUuid::WithoutBraces))
+        .remove(QLatin1Char('-'));
+}
+
+} // namespace
+
+// --- WorkspaceViewsModel ----------------------------------------------------------------------
+
+int WorkspaceViewsModel::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : int(m_state.views.size());
+}
+
+QHash<int, QByteArray> WorkspaceViewsModel::roleNames() const
+{
+    return {{IdRole, "id"},
+            {QueryRole, "query"},
+            {TitleRole, "title"},
+            {SortRole, "sort"},
+            {ActiveRole, "active"},
+            {ModeRole, "mode"},
+            {PostIdRole, "postId"},
+            {TotalRole, "total"},
+            {FurthestRole, "furthest"},
+            {PostCountRole, "postCount"},
+            {ProgressPercentRole, "progressPercent"},
+            {ProgressKnownRole, "progressKnown"},
+            {ProgressTitleRole, "progressTitle"},
+            {ScrollRole, "scroll"}};
+}
+
+QVariant WorkspaceViewsModel::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_state.views.size())
+        return {};
+    const ExplorationView &view = m_state.views.at(index.row());
+    switch (role) {
+    case IdRole:
+        return view.id;
+    case QueryRole:
+        return view.query;
+    case TitleRole:
+        return view.query.trimmed().isEmpty() ? QStringLiteral("New search") : view.query.trimmed();
+    case SortRole:
+        return view.applied ? view.applied->sort : QStringLiteral("Newest");
+    case ActiveRole:
+        return view.id == m_state.activeId;
+    case ModeRole:
+        return viewModeName(view.mode);
+    case PostIdRole:
+        return view.postId ? QVariant(*view.postId) : QVariant(QString());
+    case TotalRole:
+        return view.total ? QVariant(double(*view.total)) : QVariant(0);
+    case FurthestRole:
+        return view.furthest ? QVariant(double(*view.furthest)) : QVariant(0);
+    case PostCountRole:
+        return int(view.posts.size());
+    case ProgressPercentRole: {
+        const auto progress = progressOf(view);
+        return progress ? progress->percent : -1;
+    }
+    case ProgressKnownRole: {
+        const auto progress = progressOf(view);
+        return progress && progress->known;
+    }
+    case ProgressTitleRole: {
+        const auto progress = progressOf(view);
+        return progress ? progressText(*progress).title : QString();
+    }
+    case ScrollRole:
+        return view.scroll;
+    }
+    return {};
+}
+
+void WorkspaceViewsModel::sync(const NavigationState &state)
+{
+    if (viewIds(state) != viewIds(m_state)) {
+        beginResetModel();
+        m_state = state;
+        endResetModel();
+        return;
+    }
+    const NavigationState old = m_state;
+    m_state = state;
+    for (int row = 0; row < state.views.size(); ++row) {
+        if (signatureOf(state.views.at(row), state.activeId) !=
+            signatureOf(old.views.at(row), old.activeId))
+            emit dataChanged(index(row), index(row));
+        else if (state.views.at(row).scroll != old.views.at(row).scroll)
+            emit dataChanged(index(row), index(row), {ScrollRole});
+    }
+}
+
+// --- WorkspaceController: construction ---------------------------------------------------------
+
+WorkspaceController::WorkspaceController(panbooru::net::ApiClient *client, QObject *parent)
+    : QObject(parent), m_client(client)
+{
+    m_model.setParent(this);
+    m_writeTimer.setSingleShot(true);
+    connect(&m_writeTimer, &QTimer::timeout, this, [this] { send(); });
+    m_beatTimer.setInterval(kHeartbeatMs);
+    connect(&m_beatTimer, &QTimer::timeout, this, [this] { heartbeat(); });
+    loadInstance();
+    m_model.sync(m_nav);
+    m_activeMap = viewMap(activeView(m_nav));
+    if (QCoreApplication::instance())
+        connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this,
+                &WorkspaceController::releaseForQuit);
+}
+
+WorkspaceController::~WorkspaceController() = default;
+
+WorkspaceController *WorkspaceController::create(QQmlEngine *, QJSEngine *)
+{
+    if (!s_instance)
+        s_instance = new WorkspaceController(ApiBridge::create(nullptr, nullptr)->client(),
+                                             QCoreApplication::instance());
+    QJSEngine::setObjectOwnership(s_instance, QJSEngine::CppOwnership);
+    return s_instance;
+}
+
+void WorkspaceController::setInstance(WorkspaceController *controller)
+{
+    s_instance = controller;
+}
+
+QString WorkspaceController::lostNotice() const
+{
+    return kLostNotice;
+}
+
+void WorkspaceController::loadInstance()
+{
+    // The id names this installation to the server. A second copy of the app on the same
+    // machine would share it and silently take the lease over, so it gets a throwaway id.
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(dir);
+    m_lock = std::make_unique<QLockFile>(dir + QStringLiteral("/workspace-instance.lock"));
+    const bool exclusive = m_lock->tryLock(0);
+    QSettings settings;
+    const QString saved = settings.value(QStringLiteral("workspace/instanceId")).toString();
+    static const QRegularExpression valid(QStringLiteral("^[A-Za-z0-9_-]{16,128}$"));
+    if (exclusive) {
+        m_instance = valid.match(saved).hasMatch() ? saved : randomInstanceId();
+        settings.setValue(QStringLiteral("workspace/instanceId"), m_instance);
+    } else {
+        m_instance = randomInstanceId();
+    }
+}
+
+void WorkspaceController::rememberLast(const QString &id)
+{
+    QSettings settings;
+    if (id.isEmpty())
+        settings.remove(QStringLiteral("workspace/last"));
+    else
+        settings.setValue(QStringLiteral("workspace/last"), id);
+}
+
+QString WorkspaceController::lastWorkspace() const
+{
+    return QSettings().value(QStringLiteral("workspace/last")).toString();
+}
+
+int WorkspaceController::closedCount() const
+{
+    return m_memory ? int(m_memory->closed.size()) : 0;
+}
+
+// --- session protocol
+// -----------------------------------------------------------------------------
+
+void WorkspaceController::call(const QByteArray &method, const QString &path,
+                               const QJsonValue &body, ReplyHandler handler)
+{
+    // The server's CSRF check rejects mutations without a JSON content type, so a bodiless
+    // mutation sends an empty object.
+    const QJsonValue sent =
+        body.isUndefined() && method != "GET" ? QJsonValue(QJsonObject()) : body;
+    m_client->request(method, path, sent, this, std::move(handler));
+}
+
+QString WorkspaceController::workspacePath(const QString &id, const QString &suffix) const
+{
+    return QStringLiteral("/api/workspaces/") + QString::fromLatin1(QUrl::toPercentEncoding(id)) +
+           suffix;
+}
+
+void WorkspaceController::setPhase(const QString &phase)
+{
+    if (m_phase == phase)
+        return;
+    m_phase = phase;
+    emit phaseChanged();
+}
+
+void WorkspaceController::setBusy(bool busy)
+{
+    if (m_busy == busy)
+        return;
+    m_busy = busy;
+    emit busyChanged();
+}
+
+void WorkspaceController::setError(const QString &error)
+{
+    if (m_error == error)
+        return;
+    m_error = error;
+    emit pickerChanged();
+}
+
+void WorkspaceController::setNotice(const QString &notice)
+{
+    if (m_notice == notice)
+        return;
+    m_notice = notice;
+    emit pickerChanged();
+}
+
+void WorkspaceController::setSaveFailed(bool failed)
+{
+    if (m_saveFailed == failed)
+        return;
+    m_saveFailed = failed;
+    emit saveFailedChanged();
+}
+
+void WorkspaceController::start()
+{
+    if (m_started)
+        return;
+    m_started = true;
+    const QString last = lastWorkspace();
+    if (last.isEmpty()) {
+        showPicker();
+        return;
+    }
+    claim(last, false, [this](bool entered) {
+        if (!entered)
+            showPicker();
+    });
+}
+
+void WorkspaceController::showPicker(const QString &notice)
+{
+    setNotice(notice);
+    setError({});
+    // Show the picker once the list is known; a failed listing still shows it, with the error.
+    fetchWorkspaces([this] {
+        if (!m_holding)
+            setPhase(QStringLiteral("picker"));
+    });
+}
+
+void WorkspaceController::refreshWorkspaces()
+{
+    fetchWorkspaces({});
+}
+
+void WorkspaceController::fetchWorkspaces(std::function<void()> done)
+{
+    call("GET",
+         QStringLiteral("/api/workspaces?instanceId=") +
+             QString::fromLatin1(QUrl::toPercentEncoding(m_instance)),
+         QJsonValue::Undefined, [this, done = std::move(done)](const Reply &reply) {
+             if (!reply.ok) {
+                 setError(reply.message);
+             } else {
+                 QVariantList list;
+                 for (const QJsonValue &item : reply.data.toObject().value("workspaces").toArray())
+                     list.append(item.toObject().toVariantMap());
+                 m_workspaces = list;
+                 emit workspacesChanged();
+             }
+             if (done)
+                 done();
+         });
+}
+
+QString WorkspaceController::defaultWorkspaceName() const
+{
+    QStringList taken;
+    for (const QVariant &item : m_workspaces)
+        taken.append(item.toMap().value("name").toString());
+    return panbooru::core::defaultWorkspaceName(taken);
+}
+
+void WorkspaceController::claim(const QString &id, bool takeover, std::function<void(bool)> done)
+{
+    call("POST", workspacePath(id, QStringLiteral("/claim")),
+         QJsonObject{{"instanceId", m_instance}, {"takeover", takeover}},
+         [this, id, done = std::move(done)](const Reply &reply) {
+             if (!reply.ok) {
+                 if (reply.status == 409)
+                     setError(
+                         QStringLiteral("That workspace is open in another window or device."));
+                 else if (reply.status == 404)
+                     setError(QStringLiteral("That workspace no longer exists."));
+                 else
+                     setError(reply.message);
+                 if (lastWorkspace() == id)
+                     rememberLast({});
+                 done(false);
+                 return;
+             }
+             enter(reply.data.toObject());
+             done(true);
+         });
+}
+
+void WorkspaceController::openWorkspace(const QString &id, bool takeover)
+{
+    setBusy(true);
+    setError({});
+    claim(id, takeover, [this](bool entered) {
+        setBusy(false);
+        if (!entered)
+            refreshWorkspaces();
+    });
+}
+
+void WorkspaceController::createWorkspace(const QString &name)
+{
+    setBusy(true);
+    setError({});
+    call("POST", QStringLiteral("/api/workspaces"),
+         QJsonObject{{"name", name}, {"instanceId", m_instance}}, [this](const Reply &reply) {
+             setBusy(false);
+             if (!reply.ok) {
+                 setError(reply.message);
+                 return;
+             }
+             enter(reply.data.toObject());
+         });
+}
+
+void WorkspaceController::renameWorkspace(const QString &id, const QString &name)
+{
+    call("PATCH", workspacePath(id), QJsonObject{{"name", name}}, [this, id](const Reply &reply) {
+        if (!reply.ok) {
+            setError(reply.message);
+            return;
+        }
+        if (m_currentId == id) {
+            m_currentName = reply.data.toObject().value("name").toString();
+            emit workspaceChanged();
+        }
+        refreshWorkspaces();
+    });
+}
+
+void WorkspaceController::deleteWorkspace(const QString &id)
+{
+    call("DELETE",
+         workspacePath(id) + QStringLiteral("?instanceId=") +
+             QString::fromLatin1(QUrl::toPercentEncoding(m_instance)),
+         QJsonValue::Undefined, [this](const Reply &reply) {
+             if (!reply.ok)
+                 setError(reply.message);
+             refreshWorkspaces();
+         });
+}
+
+void WorkspaceController::switchWorkspace()
+{
+    send([this] {
+        const QString id = m_currentId;
+        if (!id.isEmpty())
+            call("POST", workspacePath(id, QStringLiteral("/release")),
+                 QJsonObject{{"instanceId", m_instance}}, [](const Reply &) {});
+        releaseHold();
+        showWorkspace(std::nullopt);
+        setPhase(QStringLiteral("picker"));
+        emit workspaceLeft();
+        showPicker();
+    });
+}
+
+void WorkspaceController::enter(const QJsonObject &workspace)
+{
+    releaseHold();
+    m_epoch++;
+    m_released = false;
+    const auto server = parseCheckpoint(workspace.value("checkpoint"));
+    m_memory = server ? *server : emptyCheckpoint();
+    const qint64 updatedAt = qint64(workspace.value("updatedAt").toDouble());
+    m_seenAt = updatedAt;
+    m_dirtyAt = updatedAt;
+    m_writtenAt = updatedAt;
+    m_holding = true;
+    m_currentId = workspace.value("id").toString();
+    m_currentName = workspace.value("name").toString();
+    setNotice({});
+    setError({});
+    rememberLast(m_currentId);
+    emit workspaceChanged();
+    showWorkspace(m_memory);
+    setPhase(QStringLiteral("ready"));
+    m_beatTimer.start();
+    emit workspaceEntered();
+}
+
+void WorkspaceController::releaseHold()
+{
+    m_holding = false;
+    m_epoch++;
+    m_writeTimer.stop();
+    m_beatTimer.stop();
+    m_memory.reset();
+    m_heldBack.reset();
+    m_resultPages.clear();
+    m_filledResults.clear();
+    m_resultTags.clear();
+    rememberLast({});
+    const bool had = !m_currentId.isEmpty();
+    m_currentId.clear();
+    m_currentName.clear();
+    if (had)
+        emit workspaceChanged();
+    emit closedChanged();
+    finishWaiters();
+}
+
+void WorkspaceController::heartbeat()
+{
+    const QString id = m_currentId;
+    if (!m_holding || id.isEmpty())
+        return;
+    call("POST", workspacePath(id, QStringLiteral("/heartbeat")),
+         QJsonObject{{"instanceId", m_instance}}, [this, id](const Reply &reply) {
+             if (reply.ok || !m_holding || m_currentId != id)
+                 return;
+             // A dropped connection is not a takeover. Only the server saying so is.
+             if (reply.status == 409 || reply.status == 404)
+                 lose();
+         });
+}
+
+void WorkspaceController::lose()
+{
+    releaseHold();
+    showWorkspace(std::nullopt);
+    setPhase(QStringLiteral("picker"));
+    emit workspaceLeft();
+    emit notice(kLostNotice);
+    showPicker(kLostNotice);
+}
+
+void WorkspaceController::scheduleWrite(int delayMs)
+{
+    if (m_writeTimer.isActive())
+        return;
+    m_writeTimer.start(delayMs);
+}
+
+void WorkspaceController::flushCheckpoint()
+{
+    send();
+}
+
+void WorkspaceController::finishWaiters()
+{
+    const auto waiters = std::exchange(m_waiters, {});
+    for (const auto &waiter : waiters)
+        waiter();
+}
+
+void WorkspaceController::send(std::function<void()> done)
+{
+    if (done)
+        m_waiters.append(std::move(done));
+    m_writeTimer.stop();
+    if (!m_holding || m_currentId.isEmpty() || !m_memory) {
+        finishWaiters();
+        return;
+    }
+    if (m_writing) {
+        m_flushAgain = true;
+        return;
+    }
+    if (m_dirtyAt <= m_writtenAt) {
+        finishWaiters();
+        return;
+    }
+    const qint64 updatedAt = std::max(m_dirtyAt, m_seenAt);
+    const QJsonObject body{{"instanceId", m_instance},
+                           {"updatedAt", double(updatedAt)},
+                           {"checkpoint", checkpointToJson(*m_memory)}};
+    const quint64 epoch = m_epoch;
+    m_writing = true;
+    call("PUT", workspacePath(m_currentId, QStringLiteral("/checkpoint")), body,
+         [this, epoch, updatedAt](const Reply &reply) {
+             m_writing = false;
+             if (epoch == m_epoch && m_holding) {
+                 if (reply.ok) {
+                     setSaveFailed(false);
+                     m_writtenAt = std::max(m_writtenAt, updatedAt);
+                     m_seenAt = std::max(
+                         m_seenAt, qint64(reply.data.toObject().value("updatedAt").toDouble()));
+                     if (m_dirtyAt > m_writtenAt)
+                         scheduleWrite();
+                 } else if (reply.status == 413) {
+                     // Retrying the same body cannot succeed. The next change tries again.
+                     setSaveFailed(true);
+                 } else if (reply.status == 409 || reply.status == 404) {
+                     lose();
+                     return;
+                 } else {
+                     scheduleWrite(kHeartbeatMs);
+                 }
+             }
+             if (m_flushAgain) {
+                 m_flushAgain = false;
+                 send();
+                 return;
+             }
+             finishWaiters();
+         });
+}
+
+void WorkspaceController::releaseForQuit()
+{
+    if (m_released || !m_holding || m_currentId.isEmpty())
+        return;
+    m_released = true;
+    const QString id = m_currentId;
+    const bool pending = m_memory && m_dirtyAt > m_writtenAt;
+    QEventLoop loop;
+    QTimer guard;
+    guard.setSingleShot(true);
+    connect(&guard, &QTimer::timeout, &loop, &QEventLoop::quit);
+    guard.start(2500);
+    const auto release = [this, id, &loop] {
+        call("POST", workspacePath(id, QStringLiteral("/release")),
+             QJsonObject{{"instanceId", m_instance}}, [&loop](const Reply &) { loop.quit(); });
+    };
+    if (pending) {
+        const QJsonObject body{{"instanceId", m_instance},
+                               {"updatedAt", double(std::max(m_dirtyAt, m_seenAt))},
+                               {"checkpoint", checkpointToJson(*m_memory)},
+                               {"release", true}};
+        call("PUT", workspacePath(id, QStringLiteral("/checkpoint")), body,
+             [&loop, release](const Reply &reply) {
+                 // Too large to store: still give the workspace back.
+                 if (reply.status == 413)
+                     release();
+                 else
+                     loop.quit();
+             });
+    } else {
+        release();
+    }
+    loop.exec();
+    // Nothing is written after this; a late debounce timer would only be refused.
+    m_holding = false;
+    m_writeTimer.stop();
+    m_beatTimer.stop();
+}
+
+// --- navigation state --------------------------------------------------------------------------
+
+void WorkspaceController::emitState()
+{
+    m_model.sync(m_nav);
+    emit viewsChanged();
+    emit historyChanged();
+    const QVariantMap map = viewMap(activeView(m_nav));
+    if (map != m_activeMap) {
+        m_activeMap = map;
+        emit activeViewChanged();
+    }
+}
+
+void WorkspaceController::touch()
+{
+    if (!m_holding)
+        return;
+    m_dirtyAt = std::max(nowMs(), m_dirtyAt + 1);
+    scheduleWrite();
+}
+
+void WorkspaceController::patchMemory(const QJsonObject &patch)
+{
+    m_memory = patchCheckpoint(m_memory, patch);
+    touch();
+}
+
+void WorkspaceController::persist()
+{
+    if (m_applyingShared)
+        return;
+    trackProgress();
+    patchMemory(checkpointFromViews(m_nav.views, m_nav.activeId));
+    emitState();
+}
+
+void WorkspaceController::apply(const NavigationState &next)
+{
+    m_nav = next;
+    persist();
+}
+
+void WorkspaceController::showWorkspace(const std::optional<WorkspaceCheckpoint> &checkpoint)
+{
+    const bool empty = !checkpoint || checkpoint->views.isEmpty();
+    m_applyingShared = true;
+    const int side = m_nav.side;
+    m_nav = empty ? createNavigation()
+                  : restoreNavigation(explorationViews(checkpoint->views), checkpoint->activeId);
+    m_nav.side = side;
+    m_applyingShared = false;
+    emitState();
+    emit closedChanged();
+    // A new workspace starts with one blank view. Keep it so a reload finds it.
+    if (empty && checkpoint)
+        persist();
+}
+
+void WorkspaceController::trackProgress()
+{
+    for (ExplorationView &view : m_nav.views) {
+        if (m_heldBack && m_heldBack->viewId == view.id) {
+            if (positionOf(view) == m_heldBack->position)
+                continue;
+            m_heldBack.reset();
+        }
+        const qint64 furthest = advancedFurthest(view);
+        const qint64 before = view.furthest.value_or(0);
+        if (furthest == before)
+            continue;
+        if (before > 0 && furthest - before >= kProgressJump)
+            emit progressMoved(view.id, int(before), int(furthest));
+        view.furthest = furthest;
+    }
+}
+
+void WorkspaceController::updateView(const QString &viewId,
+                                     const std::function<void(ExplorationView &)> &change)
+{
+    for (ExplorationView &view : m_nav.views)
+        if (view.id == viewId)
+            change(view);
+}
+
+QVariantMap WorkspaceController::viewMap(const ExplorationView &view) const
+{
+    QVariantMap map;
+    map.insert("id", view.id);
+    map.insert("query", view.query);
+    map.insert("sort", view.applied ? view.applied->sort : QStringLiteral("Newest"));
+    map.insert("mode", viewModeName(view.mode));
+    map.insert("postId", view.postId ? QVariant(*view.postId) : QVariant());
+    map.insert("scroll", view.scroll);
+    map.insert("scrollAnchor", view.scrollAnchor
+                                   ? QVariant(QVariantMap{{"id", view.scrollAnchor->id},
+                                                          {"offset", view.scrollAnchor->offset}})
+                                   : QVariant());
+    map.insert("furthest", view.furthest ? double(*view.furthest) : 0.0);
+    map.insert("total", view.total ? double(*view.total) : 0.0);
+    map.insert("postCount", int(view.posts.size()));
+    map.insert("position", double(positionOf(view)));
+    map.insert("applied",
+               view.applied ? QVariant(appliedToJson(*view.applied).toVariantMap()) : QVariant());
+    return map;
+}
+
+QVariantMap WorkspaceController::viewById(const QString &id) const
+{
+    const int index = indexOfView(m_nav, id);
+    return index < 0 ? QVariantMap() : viewMap(m_nav.views.at(index));
+}
+
+// --- navigation actions ------------------------------------------------------------------------
+
+void WorkspaceController::startSearch()
+{
+    apply(panbooru::core::newView(m_nav, QString()));
+}
+
+QString WorkspaceController::newView(const QString &query, bool background)
+{
+    const QStringList before = viewIds(m_nav);
+    apply(panbooru::core::newView(m_nav, query, background));
+    for (const ExplorationView &view : m_nav.views)
+        if (!before.contains(view.id))
+            return view.id;
+    return {};
+}
+
+QString WorkspaceController::branchTag(const QString &tag)
+{
+    return newView(tag, true);
+}
+
+void WorkspaceController::chooseView(const QString &id)
+{
+    if (indexOfView(m_nav, id) < 0)
+        return;
+    m_nav.activeId = id;
+    persist();
+}
+
+void WorkspaceController::removeView(const QString &id)
+{
+    const int index = indexOfView(m_nav, id);
+    if (index < 0)
+        return;
+    ClosedCheckpoint entry;
+    entry.kind = ClosedCheckpoint::Kind::View;
+    entry.view = toCheckpointView(m_nav.views.at(index));
+    pushClosed(entry);
+    apply(closeView(m_nav, id));
+}
+
+void WorkspaceController::pushClosed(const ClosedCheckpoint &entry)
+{
+    if (!m_memory)
+        return;
+    WorkspaceCheckpoint next = *m_memory;
+    next.closed.prepend(entry);
+    while (next.closed.size() > kClosedLimit)
+        next.closed.removeLast();
+    patchMemory({{"closed", checkpointToJson(next).value("closed")}});
+    emit closedChanged();
+}
+
+QVariantMap WorkspaceController::reopenClosed()
+{
+    if (!m_memory || m_memory->closed.isEmpty())
+        return {{"kind", "none"}};
+    WorkspaceCheckpoint next = *m_memory;
+    const ClosedCheckpoint entry = next.closed.takeFirst();
+    patchMemory({{"closed", checkpointToJson(next).value("closed")}});
+    emit closedChanged();
+    if (entry.kind == ClosedCheckpoint::Kind::Album) {
+        emit closedAlbumReopened(entry.album.id);
+        return {{"kind", "album"}, {"id", entry.album.id}};
+    }
+    if (indexOfView(m_nav, entry.view.id) < 0)
+        m_nav.views.prepend(explorationViews({entry.view}).first());
+    chooseView(entry.view.id);
+    return {{"kind", "view"}, {"id", entry.view.id}};
+}
+
+void WorkspaceController::replaceTag(const QString &tag)
+{
+    apply(panbooru::core::replaceTag(m_nav, tag));
+}
+
+void WorkspaceController::appendTag(const QString &tag)
+{
+    apply(panbooru::core::appendTag(m_nav, tag));
+}
+
+void WorkspaceController::back()
+{
+    apply(panbooru::core::back(m_nav));
+}
+
+void WorkspaceController::forward()
+{
+    apply(panbooru::core::forward(m_nav));
+}
+
+void WorkspaceController::showPost(const QString &postId)
+{
+    apply(openPost(m_nav, postId));
+}
+
+void WorkspaceController::hideViewer()
+{
+    apply(closeViewer(m_nav));
+}
+
+void WorkspaceController::setApplied(const QString &viewId, const QVariantMap &applied)
+{
+    const auto parsed = appliedFromJson(QJsonObject::fromVariantMap(applied));
+    if (!parsed)
+        return;
+    updateView(viewId, [&](ExplorationView &view) { view.applied = parsed; });
+    persist();
+}
+
+// --- progress ----------------------------------------------------------------------------------
+
+void WorkspaceController::markProgress(const QString &viewId, int position)
+{
+    const int index = indexOfView(m_nav, viewId);
+    if (index < 0)
+        return;
+    const qint64 before = m_nav.views.at(index).furthest.value_or(0);
+    if (position <= before)
+        return;
+    m_nav.views[index].furthest = position;
+    if (before > 0 && position - before >= kProgressJump)
+        emit progressMoved(viewId, int(before), position);
+    persist();
+}
+
+void WorkspaceController::setProgress(const QString &viewId, int position)
+{
+    const int index = indexOfView(m_nav, viewId);
+    if (index < 0)
+        return;
+    const ExplorationView &view = m_nav.views.at(index);
+    const qint64 before = view.furthest.value_or(0);
+    if (position < 1 || position == before)
+        return;
+    const qint64 current = positionOf(view);
+    m_nav.views[index].furthest = position;
+    if (before > 0)
+        emit progressMoved(viewId, int(before), position);
+    if (current > position)
+        m_heldBack = HeldBack{viewId, current};
+    persist();
+}
+
+void WorkspaceController::undoProgress(const QString &viewId, int to)
+{
+    const int index = indexOfView(m_nav, viewId);
+    if (index < 0)
+        return;
+    m_heldBack = HeldBack{viewId, positionOf(m_nav.views.at(index))};
+    m_nav.views[index].furthest = to;
+    persist();
+}
+
+void WorkspaceController::rememberTotal(const QString &viewId, double total)
+{
+    if (!(total > 0) || std::floor(total) != total)
+        return;
+    const int index = indexOfView(m_nav, viewId);
+    if (index < 0 || m_nav.views.at(index).total == qint64(total))
+        return;
+    m_nav.views[index].total = qint64(total);
+    persist();
+}
+
+void WorkspaceController::resetProgress(const QString &viewId)
+{
+    updateView(viewId, [](ExplorationView &view) {
+        view.furthest.reset();
+        view.total.reset();
+    });
+    emitState();
+}
+
+QVariantMap WorkspaceController::progressFor(const QString &viewId) const
+{
+    const int index = indexOfView(m_nav, viewId);
+    if (index < 0)
+        return {};
+    const auto progress = progressOf(m_nav.views.at(index));
+    if (!progress)
+        return {};
+    const ProgressText text = progressText(*progress);
+    return {{"furthest", double(progress->furthest)},
+            {"total", double(progress->total)},
+            {"known", progress->known},
+            {"percent", progress->percent},
+            {"count", text.count},
+            {"totalText", text.hasTotal ? QVariant(text.total) : QVariant()},
+            {"title", text.title}};
+}
+
+void WorkspaceController::rememberGalleryScroll(double scroll, const QString &anchorId,
+                                                double anchorOffset)
+{
+    updateView(m_nav.activeId, [&](ExplorationView &view) {
+        view.scroll = scroll;
+        if (anchorId.isEmpty())
+            view.scrollAnchor.reset();
+        else
+            view.scrollAnchor = ScrollAnchor{anchorId, anchorOffset};
+    });
+    persist();
+}
+
+// --- posts -------------------------------------------------------------------------------------
+
+QJsonObject WorkspaceController::postToJson(const QVariant &post)
+{
+    return QJsonObject::fromVariantMap(post.toMap());
+}
+
+QVariantList WorkspaceController::postsFor(const QString &viewId) const
+{
+    const int index = indexOfView(m_nav, viewId);
+    return index < 0 ? QVariantList() : m_nav.views.at(index).posts.toVariantList();
+}
+
+int WorkspaceController::postCount(const QString &viewId) const
+{
+    const int index = indexOfView(m_nav, viewId);
+    return index < 0 ? 0 : int(m_nav.views.at(index).posts.size());
+}
+
+QVariantMap WorkspaceController::postAt(const QString &viewId, int row) const
+{
+    const int index = indexOfView(m_nav, viewId);
+    if (index < 0 || row < 0 || row >= m_nav.views.at(index).posts.size())
+        return {};
+    return m_nav.views.at(index).posts.at(row).toObject().toVariantMap();
+}
+
+void WorkspaceController::storePosts(const QVariantList &posts)
+{
+    QJsonArray array;
+    for (const QVariant &post : posts)
+        array.append(postToJson(post));
+    const QString id = m_nav.activeId;
+    updateView(id, [&](ExplorationView &view) { view.posts = array; });
+    persist();
+    emit postsChanged(id);
+}
+
+void WorkspaceController::storeViewPosts(const QString &viewId, const QVariantList &posts)
+{
+    QJsonArray array;
+    for (const QVariant &post : posts)
+        array.append(postToJson(post));
+    updateView(viewId, [&](ExplorationView &view) {
+        if (view.posts.isEmpty())
+            view.posts = array;
+    });
+    persist();
+    emit postsChanged(viewId);
+}
+
+void WorkspaceController::appendPosts(const QVariantList &posts)
+{
+    const QString id = m_nav.activeId;
+    bool changed = false;
+    updateView(id, [&](ExplorationView &view) {
+        QSet<QString> seen;
+        for (const QJsonValue &post : view.posts)
+            seen.insert(post.toObject().value("id").toString());
+        for (const QVariant &post : posts) {
+            const QJsonObject object = postToJson(post);
+            const QString postId = object.value("id").toString();
+            if (postId.isEmpty() || seen.contains(postId))
+                continue;
+            seen.insert(postId);
+            view.posts.append(object);
+            changed = true;
+        }
+    });
+    persist();
+    if (changed)
+        emit postsChanged(id);
+}
+
+void WorkspaceController::rememberPostFileSize(const QString &postId, double fileSize)
+{
+    if (!std::isfinite(fileSize) || fileSize < 0)
+        return;
+    bool changed = false;
+    for (ExplorationView &view : m_nav.views) {
+        for (qsizetype i = 0; i < view.posts.size(); ++i) {
+            QJsonObject post = view.posts.at(i).toObject();
+            if (post.value("id").toString() != postId)
+                continue;
+            if (post.value("fileSize").toDouble(-1) == fileSize && post.contains("fileSize"))
+                break;
+            post.insert("fileSize", fileSize);
+            view.posts.replace(i, post);
+            changed = true;
+            break;
+        }
+    }
+    if (changed)
+        persist();
+}
+
+int WorkspaceController::resultPage(const QString &viewId, int loadedCount, int pageSize) const
+{
+    const int fromLoaded = pageSize > 0 ? loadedCount / pageSize : 0;
+    return std::max(m_resultPages.value(viewId, 0), fromLoaded);
+}
+
+void WorkspaceController::rememberResultPage(const QString &viewId, int page)
+{
+    m_resultPages.insert(viewId, page);
+}
+
+bool WorkspaceController::resultsFilled(const QString &viewId) const
+{
+    return m_filledResults.contains(viewId);
+}
+
+void WorkspaceController::rememberResultsFilled(const QString &viewId, bool filled)
+{
+    if (filled)
+        m_filledResults.insert(viewId);
+    else
+        m_filledResults.remove(viewId);
+}
+
+QString WorkspaceController::resultTagsFor(const QString &viewId) const
+{
+    return m_resultTags.value(viewId);
+}
+
+void WorkspaceController::rememberResultTags(const QString &viewId, const QString &tags)
+{
+    m_resultTags.insert(viewId, tags);
+}
+
+// --- temporary albums --------------------------------------------------------------------------
+
+QVariantMap WorkspaceController::temporaryAlbumFor(const QString &id) const
+{
+    const auto album = temporaryAlbum(m_memory, id);
+    return album ? temporaryAlbumToJson(*album).toVariantMap() : QVariantMap();
+}
+
+void WorkspaceController::rememberTemporaryAlbum(const QVariantMap &album)
+{
+    const QJsonObject json = QJsonObject::fromVariantMap(album);
+    const QString id = json.value("id").toString();
+    if (id.isEmpty() || !m_memory)
+        return;
+    QJsonArray albums;
+    bool replaced = false;
+    for (const TemporaryAlbumEntry &entry : m_memory->temporaryAlbums) {
+        if (entry.id == id) {
+            albums.append(json);
+            replaced = true;
+        } else {
+            albums.append(temporaryAlbumToJson(entry));
+        }
+    }
+    if (!replaced)
+        albums.append(json);
+    patchMemory({{"temporaryAlbums", albums}});
+}
+
+void WorkspaceController::retainTemporaryAlbums(const QStringList &ids)
+{
+    if (!m_memory)
+        return;
+    m_memory = panbooru::core::retainTemporaryAlbums(m_memory, ids);
+    touch();
+}
+
+void WorkspaceController::closeTemporaryAlbum(const QString &id)
+{
+    ClosedCheckpoint entry;
+    entry.kind = ClosedCheckpoint::Kind::Album;
+    const auto saved = temporaryAlbum(m_memory, id);
+    entry.album = saved ? *saved : blankAlbum(id);
+    pushClosed(entry);
+}

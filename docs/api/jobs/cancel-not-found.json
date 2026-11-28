@@ -1,0 +1,19 @@
+{
+	"request": {
+		"method": "POST",
+		"path": "/api/library/jobs/does-not-exist/cancel",
+		"body": null
+	},
+	"status": 404,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "128"
+	},
+	"response": {
+		"code": "NOT_FOUND",
+		"message": "Download job was not found",
+		"retryable": false,
+		"requestId": "<requestId>"
+	}
+}

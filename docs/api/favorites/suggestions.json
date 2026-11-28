@@ -1,0 +1,24 @@
+{
+	"request": {
+		"method": "GET",
+		"path": "/api/library/favorites/suggestions?pattern=an",
+		"body": null
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "107"
+	},
+	"response": {
+		"data": {
+			"suggestions": [
+				{
+					"name": "animated",
+					"count": 1
+				}
+			]
+		},
+		"requestId": "<requestId>"
+	}
+}

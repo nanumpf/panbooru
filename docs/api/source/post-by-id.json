@@ -1,0 +1,50 @@
+{
+	"request": {
+		"method": "GET",
+		"path": "/api/source/gelbooru/posts/15358368",
+		"body": null
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "773"
+	},
+	"response": {
+		"data": {
+			"post": {
+				"id": "15358368",
+				"tags": [
+					"animated",
+					"chibi",
+					"child",
+					"english_text",
+					"fairy",
+					"happy",
+					"link",
+					"parody",
+					"princess_zelda",
+					"saria_(zelda)",
+					"smile",
+					"sword",
+					"tagme",
+					"the_legend_of_zelda",
+					"the_legend_of_zelda:_ocarina_of_time",
+					"the_legend_of_zelda:_ocarina_of_time_(remake)",
+					"video",
+					"video_game",
+					"weapon"
+				],
+				"width": 854,
+				"height": 480,
+				"rating": "general",
+				"score": 1,
+				"postedAt": 1795886466000,
+				"mediaRef": "<mediaRef>",
+				"kind": "video",
+				"mediaType": "video/mp4"
+			}
+		},
+		"requestId": "<requestId>"
+	}
+}

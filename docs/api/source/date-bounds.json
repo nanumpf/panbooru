@@ -1,0 +1,21 @@
+{
+	"request": {
+		"method": "POST",
+		"path": "/api/source/gelbooru/date-bounds",
+		"body": {
+			"from": "2026-11-20"
+		}
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "79"
+	},
+	"response": {
+		"data": {
+			"fromId": 15296817
+		},
+		"requestId": "<requestId>"
+	}
+}

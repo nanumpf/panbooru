@@ -1,0 +1,72 @@
+{
+	"request": {
+		"method": "GET",
+		"path": "/api/library/albums",
+		"body": null
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "828"
+	},
+	"response": {
+		"data": {
+			"albums": [
+				{
+					"id": "9841f993-872b-414a-bf96-70566260da5a",
+					"name": "zz-net-capture",
+					"createdAt": 1795899079947,
+					"updatedAt": 1795899079947,
+					"itemCount": 0,
+					"pinned": false,
+					"pinOrder": null,
+					"temporary": false,
+					"temporaryOpenedAt": null,
+					"cover": {
+						"saved": false,
+						"fallback": "first-items",
+						"fallbackSource": "album-membership",
+						"primaryIndex": 0,
+						"slots": [
+							null,
+							null,
+							null,
+							null
+						],
+						"firstItems": []
+					}
+				},
+				{
+					"id": "66b2336c-3827-4630-b74c-9b8fa5ce95e5",
+					"name": "Test album",
+					"createdAt": 1795897762390,
+					"updatedAt": 1795897762390,
+					"itemCount": 0,
+					"pinned": false,
+					"pinOrder": null,
+					"temporary": false,
+					"temporaryOpenedAt": null,
+					"cover": {
+						"saved": false,
+						"fallback": "first-items",
+						"fallbackSource": "album-membership",
+						"primaryIndex": 0,
+						"slots": [
+							null,
+							null,
+							null,
+							null
+						],
+						"firstItems": []
+					}
+				}
+			],
+			"albumSidebar": {
+				"temporary": [],
+				"pinned": []
+			}
+		},
+		"requestId": "<requestId>"
+	}
+}

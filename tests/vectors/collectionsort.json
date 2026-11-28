@@ -1,0 +1,502 @@
+{
+	"generatedFrom": "panbooru/src/lib/collection-sort.ts",
+	"sourceCommit": "4131e4d78cae4c0d1e49d8682014903c44234bfd",
+	"sorts": [
+		"Date added",
+		"Newest",
+		"Oldest",
+		"Highest score",
+		"Random"
+	],
+	"parse": [
+		{
+			"value": "Date added",
+			"absent": false,
+			"result": "Date added"
+		},
+		{
+			"value": "Date added",
+			"absent": false,
+			"fallback": "Newest",
+			"result": "Date added"
+		},
+		{
+			"value": "Newest",
+			"absent": false,
+			"result": "Newest"
+		},
+		{
+			"value": "Newest",
+			"absent": false,
+			"fallback": "Newest",
+			"result": "Newest"
+		},
+		{
+			"value": "Oldest",
+			"absent": false,
+			"result": "Oldest"
+		},
+		{
+			"value": "Oldest",
+			"absent": false,
+			"fallback": "Newest",
+			"result": "Oldest"
+		},
+		{
+			"value": "Highest score",
+			"absent": false,
+			"result": "Highest score"
+		},
+		{
+			"value": "Highest score",
+			"absent": false,
+			"fallback": "Newest",
+			"result": "Highest score"
+		},
+		{
+			"value": "Random",
+			"absent": false,
+			"result": "Random"
+		},
+		{
+			"value": "Random",
+			"absent": false,
+			"fallback": "Newest",
+			"result": "Random"
+		},
+		{
+			"value": "newest",
+			"absent": false,
+			"result": "Date added"
+		},
+		{
+			"value": "newest",
+			"absent": false,
+			"fallback": "Newest",
+			"result": "Newest"
+		},
+		{
+			"value": "Date Added",
+			"absent": false,
+			"result": "Date added"
+		},
+		{
+			"value": "Date Added",
+			"absent": false,
+			"fallback": "Newest",
+			"result": "Newest"
+		},
+		{
+			"value": "",
+			"absent": false,
+			"result": "Date added"
+		},
+		{
+			"value": "",
+			"absent": false,
+			"fallback": "Newest",
+			"result": "Newest"
+		},
+		{
+			"value": "Best",
+			"absent": false,
+			"result": "Date added"
+		},
+		{
+			"value": "Best",
+			"absent": false,
+			"fallback": "Newest",
+			"result": "Newest"
+		},
+		{
+			"value": null,
+			"absent": false,
+			"result": "Date added"
+		},
+		{
+			"value": null,
+			"absent": false,
+			"fallback": "Newest",
+			"result": "Newest"
+		},
+		{
+			"value": null,
+			"absent": true,
+			"result": "Date added"
+		},
+		{
+			"value": null,
+			"absent": true,
+			"fallback": "Newest",
+			"result": "Newest"
+		}
+	],
+	"order": [
+		{
+			"sort": "Date added",
+			"column": "saved_items.created_at",
+			"seed": 0,
+			"result": "saved_items.created_at desc, saved_items.id desc"
+		},
+		{
+			"sort": "Date added",
+			"column": "saved_items.created_at",
+			"seed": 7,
+			"result": "saved_items.created_at desc, saved_items.id desc"
+		},
+		{
+			"sort": "Date added",
+			"column": "saved_items.created_at",
+			"seed": -3,
+			"result": "saved_items.created_at desc, saved_items.id desc"
+		},
+		{
+			"sort": "Date added",
+			"column": "saved_items.created_at",
+			"seed": 12345,
+			"result": "saved_items.created_at desc, saved_items.id desc"
+		},
+		{
+			"sort": "Date added",
+			"column": "saved_items.created_at",
+			"seed": 1.5,
+			"result": "saved_items.created_at desc, saved_items.id desc"
+		},
+		{
+			"sort": "Date added",
+			"column": "saved_items.created_at",
+			"seed": null,
+			"result": "saved_items.created_at desc, saved_items.id desc"
+		},
+		{
+			"sort": "Date added",
+			"column": "album_items.added_at",
+			"seed": 0,
+			"result": "album_items.added_at desc, saved_items.id desc"
+		},
+		{
+			"sort": "Date added",
+			"column": "album_items.added_at",
+			"seed": 7,
+			"result": "album_items.added_at desc, saved_items.id desc"
+		},
+		{
+			"sort": "Date added",
+			"column": "album_items.added_at",
+			"seed": -3,
+			"result": "album_items.added_at desc, saved_items.id desc"
+		},
+		{
+			"sort": "Date added",
+			"column": "album_items.added_at",
+			"seed": 12345,
+			"result": "album_items.added_at desc, saved_items.id desc"
+		},
+		{
+			"sort": "Date added",
+			"column": "album_items.added_at",
+			"seed": 1.5,
+			"result": "album_items.added_at desc, saved_items.id desc"
+		},
+		{
+			"sort": "Date added",
+			"column": "album_items.added_at",
+			"seed": null,
+			"result": "album_items.added_at desc, saved_items.id desc"
+		},
+		{
+			"sort": "Newest",
+			"column": "saved_items.created_at",
+			"seed": 0,
+			"result": "cast(saved_items.remote_id as integer) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Newest",
+			"column": "saved_items.created_at",
+			"seed": 7,
+			"result": "cast(saved_items.remote_id as integer) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Newest",
+			"column": "saved_items.created_at",
+			"seed": -3,
+			"result": "cast(saved_items.remote_id as integer) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Newest",
+			"column": "saved_items.created_at",
+			"seed": 12345,
+			"result": "cast(saved_items.remote_id as integer) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Newest",
+			"column": "saved_items.created_at",
+			"seed": 1.5,
+			"result": "cast(saved_items.remote_id as integer) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Newest",
+			"column": "saved_items.created_at",
+			"seed": null,
+			"result": "cast(saved_items.remote_id as integer) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Newest",
+			"column": "album_items.added_at",
+			"seed": 0,
+			"result": "cast(saved_items.remote_id as integer) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Newest",
+			"column": "album_items.added_at",
+			"seed": 7,
+			"result": "cast(saved_items.remote_id as integer) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Newest",
+			"column": "album_items.added_at",
+			"seed": -3,
+			"result": "cast(saved_items.remote_id as integer) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Newest",
+			"column": "album_items.added_at",
+			"seed": 12345,
+			"result": "cast(saved_items.remote_id as integer) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Newest",
+			"column": "album_items.added_at",
+			"seed": 1.5,
+			"result": "cast(saved_items.remote_id as integer) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Newest",
+			"column": "album_items.added_at",
+			"seed": null,
+			"result": "cast(saved_items.remote_id as integer) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Oldest",
+			"column": "saved_items.created_at",
+			"seed": 0,
+			"result": "cast(saved_items.remote_id as integer) asc, saved_items.id asc"
+		},
+		{
+			"sort": "Oldest",
+			"column": "saved_items.created_at",
+			"seed": 7,
+			"result": "cast(saved_items.remote_id as integer) asc, saved_items.id asc"
+		},
+		{
+			"sort": "Oldest",
+			"column": "saved_items.created_at",
+			"seed": -3,
+			"result": "cast(saved_items.remote_id as integer) asc, saved_items.id asc"
+		},
+		{
+			"sort": "Oldest",
+			"column": "saved_items.created_at",
+			"seed": 12345,
+			"result": "cast(saved_items.remote_id as integer) asc, saved_items.id asc"
+		},
+		{
+			"sort": "Oldest",
+			"column": "saved_items.created_at",
+			"seed": 1.5,
+			"result": "cast(saved_items.remote_id as integer) asc, saved_items.id asc"
+		},
+		{
+			"sort": "Oldest",
+			"column": "saved_items.created_at",
+			"seed": null,
+			"result": "cast(saved_items.remote_id as integer) asc, saved_items.id asc"
+		},
+		{
+			"sort": "Oldest",
+			"column": "album_items.added_at",
+			"seed": 0,
+			"result": "cast(saved_items.remote_id as integer) asc, saved_items.id asc"
+		},
+		{
+			"sort": "Oldest",
+			"column": "album_items.added_at",
+			"seed": 7,
+			"result": "cast(saved_items.remote_id as integer) asc, saved_items.id asc"
+		},
+		{
+			"sort": "Oldest",
+			"column": "album_items.added_at",
+			"seed": -3,
+			"result": "cast(saved_items.remote_id as integer) asc, saved_items.id asc"
+		},
+		{
+			"sort": "Oldest",
+			"column": "album_items.added_at",
+			"seed": 12345,
+			"result": "cast(saved_items.remote_id as integer) asc, saved_items.id asc"
+		},
+		{
+			"sort": "Oldest",
+			"column": "album_items.added_at",
+			"seed": 1.5,
+			"result": "cast(saved_items.remote_id as integer) asc, saved_items.id asc"
+		},
+		{
+			"sort": "Oldest",
+			"column": "album_items.added_at",
+			"seed": null,
+			"result": "cast(saved_items.remote_id as integer) asc, saved_items.id asc"
+		},
+		{
+			"sort": "Highest score",
+			"column": "saved_items.created_at",
+			"seed": 0,
+			"result": "coalesce(cast(json_extract(post_snapshots.snapshot, '$.score') as integer), -1) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Highest score",
+			"column": "saved_items.created_at",
+			"seed": 7,
+			"result": "coalesce(cast(json_extract(post_snapshots.snapshot, '$.score') as integer), -1) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Highest score",
+			"column": "saved_items.created_at",
+			"seed": -3,
+			"result": "coalesce(cast(json_extract(post_snapshots.snapshot, '$.score') as integer), -1) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Highest score",
+			"column": "saved_items.created_at",
+			"seed": 12345,
+			"result": "coalesce(cast(json_extract(post_snapshots.snapshot, '$.score') as integer), -1) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Highest score",
+			"column": "saved_items.created_at",
+			"seed": 1.5,
+			"result": "coalesce(cast(json_extract(post_snapshots.snapshot, '$.score') as integer), -1) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Highest score",
+			"column": "saved_items.created_at",
+			"seed": null,
+			"result": "coalesce(cast(json_extract(post_snapshots.snapshot, '$.score') as integer), -1) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Highest score",
+			"column": "album_items.added_at",
+			"seed": 0,
+			"result": "coalesce(cast(json_extract(post_snapshots.snapshot, '$.score') as integer), -1) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Highest score",
+			"column": "album_items.added_at",
+			"seed": 7,
+			"result": "coalesce(cast(json_extract(post_snapshots.snapshot, '$.score') as integer), -1) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Highest score",
+			"column": "album_items.added_at",
+			"seed": -3,
+			"result": "coalesce(cast(json_extract(post_snapshots.snapshot, '$.score') as integer), -1) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Highest score",
+			"column": "album_items.added_at",
+			"seed": 12345,
+			"result": "coalesce(cast(json_extract(post_snapshots.snapshot, '$.score') as integer), -1) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Highest score",
+			"column": "album_items.added_at",
+			"seed": 1.5,
+			"result": "coalesce(cast(json_extract(post_snapshots.snapshot, '$.score') as integer), -1) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Highest score",
+			"column": "album_items.added_at",
+			"seed": null,
+			"result": "coalesce(cast(json_extract(post_snapshots.snapshot, '$.score') as integer), -1) desc, saved_items.id desc"
+		},
+		{
+			"sort": "Random",
+			"column": "saved_items.created_at",
+			"seed": 0,
+			"result": "((length(saved_items.id) * 17 + unicode(substr(saved_items.id, 1, 1)) + 0) % 9973), saved_items.id"
+		},
+		{
+			"sort": "Random",
+			"column": "saved_items.created_at",
+			"seed": 7,
+			"result": "((length(saved_items.id) * 17 + unicode(substr(saved_items.id, 1, 1)) + 7) % 9973), saved_items.id"
+		},
+		{
+			"sort": "Random",
+			"column": "saved_items.created_at",
+			"seed": -3,
+			"result": "((length(saved_items.id) * 17 + unicode(substr(saved_items.id, 1, 1)) + -3) % 9973), saved_items.id"
+		},
+		{
+			"sort": "Random",
+			"column": "saved_items.created_at",
+			"seed": 12345,
+			"result": "((length(saved_items.id) * 17 + unicode(substr(saved_items.id, 1, 1)) + 12345) % 9973), saved_items.id"
+		},
+		{
+			"sort": "Random",
+			"column": "saved_items.created_at",
+			"seed": 1.5,
+			"result": "((length(saved_items.id) * 17 + unicode(substr(saved_items.id, 1, 1)) + 0) % 9973), saved_items.id"
+		},
+		{
+			"sort": "Random",
+			"column": "saved_items.created_at",
+			"seed": null,
+			"result": "((length(saved_items.id) * 17 + unicode(substr(saved_items.id, 1, 1)) + 0) % 9973), saved_items.id"
+		},
+		{
+			"sort": "Random",
+			"column": "album_items.added_at",
+			"seed": 0,
+			"result": "((length(saved_items.id) * 17 + unicode(substr(saved_items.id, 1, 1)) + 0) % 9973), saved_items.id"
+		},
+		{
+			"sort": "Random",
+			"column": "album_items.added_at",
+			"seed": 7,
+			"result": "((length(saved_items.id) * 17 + unicode(substr(saved_items.id, 1, 1)) + 7) % 9973), saved_items.id"
+		},
+		{
+			"sort": "Random",
+			"column": "album_items.added_at",
+			"seed": -3,
+			"result": "((length(saved_items.id) * 17 + unicode(substr(saved_items.id, 1, 1)) + -3) % 9973), saved_items.id"
+		},
+		{
+			"sort": "Random",
+			"column": "album_items.added_at",
+			"seed": 12345,
+			"result": "((length(saved_items.id) * 17 + unicode(substr(saved_items.id, 1, 1)) + 12345) % 9973), saved_items.id"
+		},
+		{
+			"sort": "Random",
+			"column": "album_items.added_at",
+			"seed": 1.5,
+			"result": "((length(saved_items.id) * 17 + unicode(substr(saved_items.id, 1, 1)) + 0) % 9973), saved_items.id"
+		},
+		{
+			"sort": "Random",
+			"column": "album_items.added_at",
+			"seed": null,
+			"result": "((length(saved_items.id) * 17 + unicode(substr(saved_items.id, 1, 1)) + 0) % 9973), saved_items.id"
+		},
+		{
+			"sort": "Random",
+			"column": "x",
+			"seedAbsent": true,
+			"result": "((length(saved_items.id) * 17 + unicode(substr(saved_items.id, 1, 1)) + 0) % 9973), saved_items.id"
+		}
+	]
+}

@@ -1,0 +1,19 @@
+{
+	"request": {
+		"method": "GET",
+		"path": "/api/ready",
+		"body": null
+	},
+	"status": 401,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "121"
+	},
+	"response": {
+		"code": "UNAUTHORIZED",
+		"message": "Session required",
+		"retryable": false,
+		"requestId": "<requestId>"
+	}
+}

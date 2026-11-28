@@ -1,0 +1,21 @@
+{
+	"request": {
+		"method": "GET",
+		"path": "/api/library/jobs",
+		"body": null
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "100"
+	},
+	"response": {
+		"data": {
+			"jobs": [],
+			"transfer": null,
+			"imports": []
+		},
+		"requestId": "<requestId>"
+	}
+}

@@ -1,0 +1,370 @@
+{
+	"generatedFrom": "panbooru/src/lib/library-refresh.ts",
+	"sourceCommit": "4131e4d78cae4c0d1e49d8682014903c44234bfd",
+	"cases": [
+		{
+			"name": "first-poll-only-seeds",
+			"steps": [
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"id": "a",
+									"state": "queued"
+								}
+							],
+							"imports": []
+						}
+					},
+					"reload": false
+				}
+			]
+		},
+		{
+			"name": "state-change-reloads",
+			"steps": [
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"id": "a",
+									"state": "queued"
+								}
+							],
+							"imports": []
+						}
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"id": "a",
+									"state": "leased"
+								}
+							],
+							"imports": []
+						}
+					},
+					"reload": true
+				},
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"id": "a",
+									"state": "leased"
+								}
+							],
+							"imports": []
+						}
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"id": "a",
+									"state": "succeeded"
+								}
+							],
+							"imports": []
+						}
+					},
+					"reload": true
+				}
+			]
+		},
+		{
+			"name": "new-work-does-not-reload",
+			"steps": [
+				{
+					"poll": {
+						"data": {
+							"jobs": [],
+							"imports": []
+						}
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"id": "a",
+									"state": "queued"
+								}
+							],
+							"imports": []
+						}
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"id": "a",
+									"state": "queued"
+								},
+								{
+									"id": "b",
+									"state": "queued"
+								}
+							],
+							"imports": []
+						}
+					},
+					"reload": false
+				}
+			]
+		},
+		{
+			"name": "work-leaving-the-list-reloads",
+			"steps": [
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"id": "a",
+									"state": "leased"
+								}
+							],
+							"imports": [
+								{
+									"id": "i",
+									"state": "leased"
+								}
+							]
+						}
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"data": {
+							"jobs": [],
+							"imports": [
+								{
+									"id": "i",
+									"state": "leased"
+								}
+							]
+						}
+					},
+					"reload": true
+				},
+				{
+					"poll": {
+						"data": {
+							"jobs": [],
+							"imports": []
+						}
+					},
+					"reload": true
+				}
+			]
+		},
+		{
+			"name": "imports-count-too",
+			"steps": [
+				{
+					"poll": {
+						"data": {
+							"jobs": [],
+							"imports": [
+								{
+									"id": "i",
+									"state": "queued"
+								}
+							]
+						}
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"data": {
+							"jobs": [],
+							"imports": [
+								{
+									"id": "i",
+									"state": "paused"
+								}
+							]
+						}
+					},
+					"reload": true
+				}
+			]
+		},
+		{
+			"name": "failed-polls-are-skipped",
+			"steps": [
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"id": "a",
+									"state": "queued"
+								}
+							],
+							"imports": []
+						}
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"failure": "fail"
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"failure": "throw"
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"id": "a",
+									"state": "queued"
+								}
+							],
+							"imports": []
+						}
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"id": "a",
+									"state": "leased"
+								}
+							],
+							"imports": []
+						}
+					},
+					"reload": true
+				}
+			]
+		},
+		{
+			"name": "entries-without-id-ignored",
+			"steps": [
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"state": "queued"
+								}
+							],
+							"imports": []
+						}
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"state": "leased"
+								}
+							],
+							"imports": []
+						}
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"id": "",
+									"state": "leased"
+								},
+								{
+									"id": "z"
+								}
+							],
+							"imports": []
+						}
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"id": "z",
+									"state": ""
+								}
+							],
+							"imports": []
+						}
+					},
+					"reload": false
+				}
+			]
+		},
+		{
+			"name": "missing-lists",
+			"steps": [
+				{
+					"poll": {
+						"data": {}
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"data": {
+							"jobs": [
+								{
+									"id": "a",
+									"state": "queued"
+								}
+							]
+						}
+					},
+					"reload": false
+				},
+				{
+					"poll": {
+						"data": {
+							"imports": [
+								{
+									"id": "a",
+									"state": "queued"
+								}
+							]
+						}
+					},
+					"reload": false
+				}
+			]
+		}
+	]
+}

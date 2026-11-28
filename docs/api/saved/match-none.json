@@ -1,0 +1,19 @@
+{
+	"request": {
+		"method": "POST",
+		"path": "/api/library/saved-searches/match",
+		"body": {
+			"query": "zz_net_capture_no_match"
+		}
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "64"
+	},
+	"response": {
+		"data": null,
+		"requestId": "<requestId>"
+	}
+}

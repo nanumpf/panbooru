@@ -1,0 +1,70 @@
+# The executable and the `Panbooru` QML module.
+# C++ sources (*.cpp/*.h here) and every file under qml/ and icons/ are picked up automatically.
+# A QML file is registered under its base name, so names must be unique across qml/ subfolders.
+# QML singletons: list them in PANBOORU_QML_SINGLETONS (paths relative to this directory).
+file(GLOB PANBOORU_APP_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/*.h)
+file(GLOB_RECURSE PANBOORU_QML_ABS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/qml/*.qml)
+file(GLOB_RECURSE PANBOORU_ASSETS_ABS CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/icons/*.svg ${CMAKE_CURRENT_SOURCE_DIR}/sounds/*.wav)
+
+set(PANBOORU_QML_SINGLETONS
+    qml/Theme.qml
+    qml/Router.qml
+    qml/components/Toasts.qml
+    qml/collections/CollectionData.qml
+    qml/shell/Layers.qml
+    qml/shell/Library.qml
+    qml/shell/Shell.qml
+    qml/explore/Favorites.qml
+    qml/explore/QuickAlbum.qml
+)
+
+set(PANBOORU_QML_FILES)
+foreach(file IN LISTS PANBOORU_QML_ABS)
+    file(RELATIVE_PATH rel ${CMAKE_CURRENT_SOURCE_DIR} ${file})
+    list(APPEND PANBOORU_QML_FILES ${rel})
+endforeach()
+set(PANBOORU_ASSETS)
+foreach(file IN LISTS PANBOORU_ASSETS_ABS)
+    file(RELATIVE_PATH rel ${CMAKE_CURRENT_SOURCE_DIR} ${file})
+    list(APPEND PANBOORU_ASSETS ${rel})
+endforeach()
+set_source_files_properties(${PANBOORU_QML_SINGLETONS} PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
+qt_add_executable(panbooru-qt ${PANBOORU_APP_SOURCES})
+
+qt_add_qml_module(panbooru-qt
+    URI Panbooru
+    VERSION 1.0
+    QML_FILES ${PANBOORU_QML_FILES}
+    RESOURCES ${PANBOORU_ASSETS}
+)
+
+target_link_libraries(panbooru-qt PRIVATE
+    panbooru_core
+    panbooru_net
+    Qt6::Gui
+    Qt6::Qml
+    Qt6::Quick
+    Qt6::QuickControls2
+    Qt6::Network
+    Qt6::Multimedia
+    Qt6::Svg
+)
+
+set_target_properties(panbooru-qt PROPERTIES
+    MACOSX_BUNDLE ON
+    WIN32_EXECUTABLE ON
+)
+
+# Shaders for the UI kit (squircle clip, icon tint). Compiled to .qsb at build time.
+qt_add_shaders(panbooru-qt "shaders"
+    PREFIX "/shaders"
+    BASE shaders
+    FILES
+        shaders/squircle.vert
+        shaders/squircle.frag
+        shaders/tint.vert
+        shaders/tint.frag
+)

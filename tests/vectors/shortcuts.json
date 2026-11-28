@@ -1,0 +1,1342 @@
+{
+	"generatedFrom": "panbooru/src/lib/shortcuts.ts",
+	"sourceCommit": "4131e4d78cae4c0d1e49d8682014903c44234bfd",
+	"ids": [
+		"select-all",
+		"deselect",
+		"remove",
+		"undo",
+		"dismiss",
+		"favorite",
+		"album",
+		"custom",
+		"unknown"
+	],
+	"presses": [
+		{
+			"key": "a",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "a",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "a",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "a",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "a",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "a",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "a",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "a",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "A",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "A",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "A",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "A",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "A",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "A",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "A",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "A",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "z",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "z",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "z",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "z",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "z",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "z",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "z",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "z",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "Z",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "Z",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "Z",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "Z",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "Z",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "Z",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "Z",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "Z",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "w",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "w",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "w",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "w",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "w",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "w",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "w",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "w",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "W",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "W",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "W",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "W",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "W",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "W",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "W",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "W",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "s",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "s",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "s",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "s",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "s",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "s",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "s",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "s",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "f",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "f",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "f",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "f",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "f",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "f",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "f",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "f",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "F",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "F",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "F",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "F",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "F",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "F",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "F",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "F",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "k",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "k",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "k",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "k",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "k",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "k",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "k",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "k",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "y",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "y",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "y",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "y",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "y",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "y",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "y",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "y",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "Escape",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "Escape",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "Escape",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "Escape",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "Escape",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "Escape",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "Escape",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "Escape",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "Backspace",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "Backspace",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "Backspace",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "Backspace",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "Backspace",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "Backspace",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "Backspace",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "Backspace",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "Enter",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "Enter",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "Enter",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "Enter",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "Enter",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "Enter",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "Enter",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "Enter",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "ArrowLeft",
+			"modifier": false,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "ArrowLeft",
+			"modifier": false,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "ArrowLeft",
+			"modifier": false,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "ArrowLeft",
+			"modifier": false,
+			"shift": true,
+			"alt": true
+		},
+		{
+			"key": "ArrowLeft",
+			"modifier": true,
+			"shift": false,
+			"alt": false
+		},
+		{
+			"key": "ArrowLeft",
+			"modifier": true,
+			"shift": false,
+			"alt": true
+		},
+		{
+			"key": "ArrowLeft",
+			"modifier": true,
+			"shift": true,
+			"alt": false
+		},
+		{
+			"key": "ArrowLeft",
+			"modifier": true,
+			"shift": true,
+			"alt": true
+		}
+	],
+	"cases": [
+		{
+			"name": "none",
+			"stored": null,
+			"results": [
+				{
+					"id": "select-all",
+					"matches": [
+						4,
+						12
+					]
+				},
+				{
+					"id": "deselect",
+					"matches": [
+						6,
+						14
+					]
+				},
+				{
+					"id": "remove",
+					"matches": [
+						100
+					]
+				},
+				{
+					"id": "undo",
+					"matches": [
+						20,
+						28
+					]
+				},
+				{
+					"id": "dismiss",
+					"matches": [
+						88
+					]
+				},
+				{
+					"id": "favorite",
+					"matches": [
+						32,
+						40
+					]
+				},
+				{
+					"id": "album",
+					"matches": [
+						48
+					]
+				},
+				{
+					"id": "custom",
+					"matches": []
+				},
+				{
+					"id": "unknown",
+					"matches": []
+				}
+			]
+		},
+		{
+			"name": "empty-object",
+			"stored": "{}",
+			"results": [
+				{
+					"id": "select-all",
+					"matches": [
+						4,
+						12
+					]
+				},
+				{
+					"id": "deselect",
+					"matches": [
+						6,
+						14
+					]
+				},
+				{
+					"id": "remove",
+					"matches": [
+						100
+					]
+				},
+				{
+					"id": "undo",
+					"matches": [
+						20,
+						28
+					]
+				},
+				{
+					"id": "dismiss",
+					"matches": [
+						88
+					]
+				},
+				{
+					"id": "favorite",
+					"matches": [
+						32,
+						40
+					]
+				},
+				{
+					"id": "album",
+					"matches": [
+						48
+					]
+				},
+				{
+					"id": "custom",
+					"matches": []
+				},
+				{
+					"id": "unknown",
+					"matches": []
+				}
+			]
+		},
+		{
+			"name": "not-json",
+			"stored": "not json",
+			"results": [
+				{
+					"id": "select-all",
+					"matches": [
+						4,
+						12
+					]
+				},
+				{
+					"id": "deselect",
+					"matches": [
+						6,
+						14
+					]
+				},
+				{
+					"id": "remove",
+					"matches": [
+						100
+					]
+				},
+				{
+					"id": "undo",
+					"matches": [
+						20,
+						28
+					]
+				},
+				{
+					"id": "dismiss",
+					"matches": [
+						88
+					]
+				},
+				{
+					"id": "favorite",
+					"matches": [
+						32,
+						40
+					]
+				},
+				{
+					"id": "album",
+					"matches": [
+						48
+					]
+				},
+				{
+					"id": "custom",
+					"matches": []
+				},
+				{
+					"id": "unknown",
+					"matches": []
+				}
+			]
+		},
+		{
+			"name": "array",
+			"stored": "[]",
+			"results": [
+				{
+					"id": "select-all",
+					"matches": [
+						4,
+						12
+					]
+				},
+				{
+					"id": "deselect",
+					"matches": [
+						6,
+						14
+					]
+				},
+				{
+					"id": "remove",
+					"matches": [
+						100
+					]
+				},
+				{
+					"id": "undo",
+					"matches": [
+						20,
+						28
+					]
+				},
+				{
+					"id": "dismiss",
+					"matches": [
+						88
+					]
+				},
+				{
+					"id": "favorite",
+					"matches": [
+						32,
+						40
+					]
+				},
+				{
+					"id": "album",
+					"matches": [
+						48
+					]
+				},
+				{
+					"id": "custom",
+					"matches": []
+				},
+				{
+					"id": "unknown",
+					"matches": []
+				}
+			]
+		},
+		{
+			"name": "null-literal",
+			"stored": "null",
+			"results": [
+				{
+					"id": "select-all",
+					"matches": [
+						4,
+						12
+					]
+				},
+				{
+					"id": "deselect",
+					"matches": [
+						6,
+						14
+					]
+				},
+				{
+					"id": "remove",
+					"matches": [
+						100
+					]
+				},
+				{
+					"id": "undo",
+					"matches": [
+						20,
+						28
+					]
+				},
+				{
+					"id": "dismiss",
+					"matches": [
+						88
+					]
+				},
+				{
+					"id": "favorite",
+					"matches": [
+						32,
+						40
+					]
+				},
+				{
+					"id": "album",
+					"matches": [
+						48
+					]
+				},
+				{
+					"id": "custom",
+					"matches": []
+				},
+				{
+					"id": "unknown",
+					"matches": []
+				}
+			]
+		},
+		{
+			"name": "custom-favorite",
+			"stored": "{\"favorite\":[{\"key\":\"f\",\"mod\":false,\"shift\":false,\"alt\":false},{\"key\":\"F\",\"mod\":false,\"shift\":true,\"alt\":false}]}",
+			"results": [
+				{
+					"id": "select-all",
+					"matches": [
+						4,
+						12
+					]
+				},
+				{
+					"id": "deselect",
+					"matches": [
+						6,
+						14
+					]
+				},
+				{
+					"id": "remove",
+					"matches": [
+						100
+					]
+				},
+				{
+					"id": "undo",
+					"matches": [
+						20,
+						28
+					]
+				},
+				{
+					"id": "dismiss",
+					"matches": [
+						88
+					]
+				},
+				{
+					"id": "favorite",
+					"matches": [
+						56,
+						58,
+						64,
+						66
+					]
+				},
+				{
+					"id": "album",
+					"matches": [
+						48
+					]
+				},
+				{
+					"id": "custom",
+					"matches": []
+				},
+				{
+					"id": "unknown",
+					"matches": []
+				}
+			]
+		},
+		{
+			"name": "empty-list-disables",
+			"stored": "{\"favorite\":[]}",
+			"results": [
+				{
+					"id": "select-all",
+					"matches": [
+						4,
+						12
+					]
+				},
+				{
+					"id": "deselect",
+					"matches": [
+						6,
+						14
+					]
+				},
+				{
+					"id": "remove",
+					"matches": [
+						100
+					]
+				},
+				{
+					"id": "undo",
+					"matches": [
+						20,
+						28
+					]
+				},
+				{
+					"id": "dismiss",
+					"matches": [
+						88
+					]
+				},
+				{
+					"id": "favorite",
+					"matches": []
+				},
+				{
+					"id": "album",
+					"matches": [
+						48
+					]
+				},
+				{
+					"id": "custom",
+					"matches": []
+				},
+				{
+					"id": "unknown",
+					"matches": []
+				}
+			]
+		},
+		{
+			"name": "invalid-chord-falls-back",
+			"stored": "{\"favorite\":[{\"key\":\"f\",\"mod\":false,\"shift\":false,\"alt\":false},{\"key\":\"x\"}],\"album\":\"x\"}",
+			"results": [
+				{
+					"id": "select-all",
+					"matches": [
+						4,
+						12
+					]
+				},
+				{
+					"id": "deselect",
+					"matches": [
+						6,
+						14
+					]
+				},
+				{
+					"id": "remove",
+					"matches": [
+						100
+					]
+				},
+				{
+					"id": "undo",
+					"matches": [
+						20,
+						28
+					]
+				},
+				{
+					"id": "dismiss",
+					"matches": [
+						88
+					]
+				},
+				{
+					"id": "favorite",
+					"matches": [
+						32,
+						40
+					]
+				},
+				{
+					"id": "album",
+					"matches": [
+						48
+					]
+				},
+				{
+					"id": "custom",
+					"matches": []
+				},
+				{
+					"id": "unknown",
+					"matches": []
+				}
+			]
+		},
+		{
+			"name": "custom-new-id",
+			"stored": "{\"custom\":[{\"key\":\"k\",\"mod\":true,\"shift\":false,\"alt\":true}]}",
+			"results": [
+				{
+					"id": "select-all",
+					"matches": [
+						4,
+						12
+					]
+				},
+				{
+					"id": "deselect",
+					"matches": [
+						6,
+						14
+					]
+				},
+				{
+					"id": "remove",
+					"matches": [
+						100
+					]
+				},
+				{
+					"id": "undo",
+					"matches": [
+						20,
+						28
+					]
+				},
+				{
+					"id": "dismiss",
+					"matches": [
+						88
+					]
+				},
+				{
+					"id": "favorite",
+					"matches": [
+						32,
+						40
+					]
+				},
+				{
+					"id": "album",
+					"matches": [
+						48
+					]
+				},
+				{
+					"id": "custom",
+					"matches": [
+						77
+					]
+				},
+				{
+					"id": "unknown",
+					"matches": []
+				}
+			]
+		},
+		{
+			"name": "multiple-chords",
+			"stored": "{\"undo\":[{\"key\":\"z\",\"mod\":true,\"shift\":false,\"alt\":false},{\"key\":\"y\",\"mod\":true,\"shift\":true,\"alt\":false}]}",
+			"results": [
+				{
+					"id": "select-all",
+					"matches": [
+						4,
+						12
+					]
+				},
+				{
+					"id": "deselect",
+					"matches": [
+						6,
+						14
+					]
+				},
+				{
+					"id": "remove",
+					"matches": [
+						100
+					]
+				},
+				{
+					"id": "undo",
+					"matches": [
+						20,
+						28,
+						86
+					]
+				},
+				{
+					"id": "dismiss",
+					"matches": [
+						88
+					]
+				},
+				{
+					"id": "favorite",
+					"matches": [
+						32,
+						40
+					]
+				},
+				{
+					"id": "album",
+					"matches": [
+						48
+					]
+				},
+				{
+					"id": "custom",
+					"matches": []
+				},
+				{
+					"id": "unknown",
+					"matches": []
+				}
+			]
+		}
+	],
+	"ctrlOnly": true
+}

@@ -1,0 +1,111 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import Panbooru
+
+// Signed-in shell: sidebar on the left, the routed page on the right, the workspace picker when
+// no workspace is held, and the global keys (Escape layering, new/reopen/close view, undo).
+FocusScope {
+    id: shell
+    focus: true
+
+    readonly property bool ready: Workspace.phase === "ready"
+
+    Component.onCompleted: {
+        Library.start();
+        if (Workspace.phase === "booting")
+            Workspace.start();
+        if (typeof panbooruStartPage === "string" && panbooruStartPage.length > 0)
+            Qt.callLater(function () {
+                const parts = panbooruStartPage.split("#");
+                Router.replace(parts[0], parts.length > 1 ? { section: parts[1] } : {});
+            });
+        forceActiveFocus();
+    }
+    Component.onDestruction: Library.stop()
+
+    // Keep keyboard focus inside the shell when nothing else holds it.
+    Connections {
+        target: shell.Window.window
+        function onActiveFocusItemChanged() {
+            if (shell.Window.window && !shell.Window.window.activeFocusItem)
+                shell.forceActiveFocus();
+        }
+    }
+
+    // Dev only (PANBOORU_AUTO_WORKSPACE=1): skip the picker for screenshots and scripted runs.
+    Connections {
+        enabled: typeof panbooruAutoWorkspace === "string" && panbooruAutoWorkspace.length > 0
+        target: Workspace
+        function onWorkspacesChanged() {
+            if (Workspace.phase !== "picker" || Workspace.busy)
+                return;
+            const free = Workspace.workspaces.find(w => !w.heldByOther);
+            if (free) Workspace.openWorkspace(free.id);
+            else if (Workspace.workspaces.length === 0) Workspace.createWorkspace("Dev");
+        }
+    }
+
+    Connections {
+        target: Workspace
+        function onNotice(message) { Toasts.show(message, { tone: "info" }); }
+        function onWorkspaceEntered() { Library.refresh(); }
+    }
+
+    Keys.onPressed: event => {
+        if (Shortcuts.matches(event, "dismiss")) {
+            if (Layers.closeTop())
+                event.accepted = true;
+            return;
+        }
+        if (!shell.ready)
+            return;
+        if (Shortcuts.matches(event, "new-search")) Shell.newSearch();
+        else if (Shortcuts.matches(event, "reopen")) Shell.reopenClosed();
+        else if (Shortcuts.matches(event, "close")) Shell.closeActive();
+        else if (Shortcuts.matches(event, "undo") && Library.removalId) Library.undoRemoval();
+        else return;
+        event.accepted = true;
+    }
+
+    Rectangle { anchors.fill: parent; color: Theme.background }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        Sidebar {
+            Layout.fillHeight: true
+            Layout.preferredWidth: width
+            visible: Shell.sidebarVisible && shell.ready
+        }
+
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            Loader {
+                anchors.fill: parent
+                active: shell.ready
+                source: {
+                    switch (Router.page) {
+                    case "albums": return "pages/AlbumsPage.qml";
+                    case "album": return "pages/AlbumPage.qml";
+                    case "favorites": return "pages/FavoritesPage.qml";
+                    case "saved": return "pages/SavedPage.qml";
+                    case "settings": return "pages/SettingsPage.qml";
+                    default: return "pages/ExplorePage.qml";
+                    }
+                }
+                onLoaded: if (item && item.hasOwnProperty("params")) item.params = Qt.binding(() => Router.params)
+            }
+
+            Spinner {
+                anchors.centerIn: parent
+                visible: Workspace.phase === "booting"
+            }
+        }
+    }
+
+    WorkspacePicker {}
+}

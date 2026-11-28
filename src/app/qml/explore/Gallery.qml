@@ -1,0 +1,620 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import Panbooru
+
+// Justified gallery shared by exploration, Favorites and albums (docs/WORK-PACKAGES.md contract).
+//
+// Properties: posts (array of post maps), source ("gelbooru" | "favorites" | "album"), albumId,
+//   selectionKey (view or album id owning the selection), viewId (view that may hold a target
+//   album; defaults to selectionKey), loading, exhausted, errorText, emptyText (shown instead of
+//   the grid when there are no posts and nothing is loading), rowHeight, header (Component shown
+//   above the rows), headerHeight (blank space above the rows for an overlay, e.g. the floating
+//   search row), scope (applied query map for whole-query selection, see Selection.selectLoaded),
+//   lastViewedId (tile that gets the "Last viewed" label), scrollTop (read-only).
+// Signals: openPost(index), loadMore(), retry(), postsRemoved(ids), postActed(post) (a tile action
+//   or selection click, counts as progress), removeRequested(ids), scrolled(scrollTop).
+// Functions: scrollToIndex(i), captureAnchor() -> {id, offset}|null, restoreAnchor(a), tileItem(id),
+//   tileRect(id) -> {left, top, width, height} in this item's coordinates (viewer morph origin),
+//   toggleSelectAll(), deselectAll(), exitSelection(), bulkAlbum(anchor), bulkFavorite(),
+//   bulkDownload(), openAlbumPicker(post, anchor), toggleFavorite(post), downloadPost(post),
+//   selectedPosts().
+Item {
+    id: root
+
+    property var posts: []
+    property string source: "gelbooru"
+    property string albumId: ""
+    property string selectionKey: ""
+    property string viewId: ""
+    property bool loading: false
+    property bool exhausted: false
+    property string errorText: ""
+    property string emptyText: ""
+    property int rowHeight: Prefs.rowHeight
+    property Component header: null
+    property real headerHeight: 0
+    property var scope: ({})
+    property string lastViewedId: ""
+    property real sidePadding: 26
+    property bool dragEnabled: true
+    property bool removable: false          // album/Favorites galleries offer Remove
+    property real preloadDistance: 2800
+    readonly property bool library: source !== "gelbooru"
+    readonly property bool favoritesScope: source === "favorites"
+    readonly property string quickViewId: viewId !== "" ? viewId : selectionKey
+    readonly property real scrollTop: list.contentY - list.originY
+    readonly property alias contentY: list.contentY
+    readonly property alias flick: list
+    readonly property alias rows: rowsModel
+    readonly property int rowCount: rowsModel.count
+    readonly property var selection: (Selection.revision, Selection.snapshot(selectionKey))
+    readonly property bool selecting: selection.active
+    readonly property int selectedCount: (Selection.revision, selectedPosts().length)
+    property alias picker: albumPicker
+
+    signal openPost(int index)
+    signal loadMore()
+    signal retry()
+    signal postsRemoved(var ids)
+    signal postActed(var post)
+    signal progressRequested(var post)
+    signal removeRequested(var ids)
+    signal scrolled(real top)
+    signal notify(string message)
+
+    readonly property real layoutWidth: Math.max(320, width - 2 * sidePadding)
+    property bool _laidOut: false
+    property int _appliedCount: 0
+    property string _appliedFirst: ""
+    property string _appliedLast: ""
+
+    JustifiedRowsModel {
+        id: rowsModel
+    }
+
+    // ---- layout ----
+
+    function _relayout() {
+        const anchor = captureAnchor();
+        rowsModel.setGeometry(layoutWidth, rowHeight);
+        if (anchor)
+            restoreAnchor(anchor);
+    }
+
+    Timer {
+        id: relayoutTimer
+        interval: 45
+        onTriggered: root._relayout()
+    }
+
+    onLayoutWidthChanged: if (_laidOut) relayoutTimer.restart()
+    onRowHeightChanged: if (_laidOut) relayoutTimer.restart()
+
+    function _syncPosts() {
+        const list = posts || [];
+        const n = list.length;
+        if (!_laidOut) {
+            _laidOut = true;
+            rowsModel.containerWidth = layoutWidth;
+            rowsModel.targetHeight = rowHeight;
+        }
+        if (n === 0) {
+            if (_appliedCount > 0)
+                rowsModel.clear();
+        } else if (_appliedCount > 0 && n >= _appliedCount && list[0].id === _appliedFirst
+                   && list[_appliedCount - 1].id === _appliedLast) {
+            if (n > _appliedCount)
+                rowsModel.appendPosts(list.slice(_appliedCount));
+        } else {
+            const anchor = _appliedCount > 0 ? captureAnchor() : null;
+            rowsModel.posts = list;
+            if (anchor)
+                restoreAnchor(anchor);
+        }
+        _appliedCount = n;
+        _appliedFirst = n > 0 ? list[0].id : "";
+        _appliedLast = n > 0 ? list[n - 1].id : "";
+        if (n > 0 && selection.allQuery)
+            Selection.adoptLoaded(selectionKey, orderedIds());
+        if (n > 0 && source === "gelbooru")
+            Favorites.sync(list.slice(Math.max(0, n - 200)).map(p => p.id));
+        _checkPreload();
+    }
+
+    onPostsChanged: _syncPosts()
+    Component.onCompleted: _syncPosts()
+
+    // Favorites of the visible posts for gelbooru results are looked up in batches as they load.
+    function orderedIds() {
+        return (posts || []).map(p => p.id);
+    }
+
+    function _postById(id) {
+        const i = rowsModel.indexOfId(id);
+        return i >= 0 ? rowsModel.postAt(i) : null;
+    }
+
+    // ---- scroll anchoring ----
+
+    function captureAnchor() {
+        if (rowsModel.postCount === 0)
+            return null;
+        const line = list.contentY + rowsModel.anchorInset;
+        let idx = list.indexAt(list.width / 2, line);
+        if (idx < 0)
+            idx = line > list.contentHeight / 2 ? list.count - 1 : 0;
+        const item = list.itemAtIndex(idx);
+        if (!item)
+            return null;
+        const post = rowsModel.postAt(item.firstIndex);
+        if (!post.id)
+            return null;
+        return { id: post.id, offset: item.y - line };
+    }
+
+    function restoreAnchor(anchor) {
+        if (!anchor || !anchor.id)
+            return false;
+        const index = rowsModel.indexOfId(anchor.id);
+        if (index < 0)
+            return false;
+        const row = rowsModel.rowForIndex(index);
+        if (row < 0)
+            return false;
+        list.positionViewAtIndex(row, ListView.Beginning);
+        list.forceLayout();
+        const item = list.itemAtIndex(row);
+        if (item)
+            list.contentY = item.y - rowsModel.anchorInset - anchor.offset;
+        else
+            list.contentY = list.contentY - rowsModel.anchorInset - anchor.offset;
+        return true;
+    }
+
+    function scrollToTop() {
+        list.contentY = list.originY;
+    }
+
+    function scrollToIndex(index) {
+        const row = rowsModel.rowForIndex(index);
+        if (row < 0)
+            return;
+        const item = list.itemAtIndex(row);
+        const top = item ? item.y - list.contentY : -1;
+        const visibleTop = root.headerHeight > 0 && list.contentY > list.originY + 1 ? 0 : 0;
+        if (item && top >= visibleTop && top + item.height <= list.height)
+            return;
+        list.positionViewAtIndex(row, ListView.Center);
+    }
+
+    function tileItem(id) {
+        const index = rowsModel.indexOfId(id);
+        if (index < 0)
+            return null;
+        const item = list.itemAtIndex(rowsModel.rowForIndex(index));
+        if (!item)
+            return null;
+        return item.tileFor(index);
+    }
+
+    function tileRect(id) {
+        const tile = tileItem(id);
+        if (!tile)
+            return null;
+        const p = tile.mapToItem(root, 0, 0);
+        return { left: p.x, top: p.y, width: tile.width, height: tile.height };
+    }
+
+    // ---- infinite scroll ----
+
+    function _checkPreload() {
+        if (loading || exhausted || errorText !== "" || rowsModel.postCount === 0)
+            return;
+        const remaining = list.contentHeight - (list.contentY + list.height);
+        if (remaining < preloadDistance)
+            loadMore();
+    }
+
+    // ---- selection ----
+
+    function toggleSelectAll() {
+        Selection.selectLoaded(selectionKey, orderedIds(), scope);
+    }
+
+    function deselectAll() {
+        Selection.deselectAll(selectionKey);
+    }
+
+    function exitSelection() {
+        picker.closeExplicit();
+        Selection.exit(selectionKey);
+    }
+
+    function selectedPosts() {
+        const ids = Selection.selectedIds(selectionKey, orderedIds());
+        const out = [];
+        for (const id of ids) {
+            const post = _postById(id);
+            if (post)
+                out.push(post);
+        }
+        return out;
+    }
+
+    function _dragPost(post) {
+        return QuickAlbum.dragPost(post, library ? (post.remoteId ? "" : post.id) : Favorites.itemId(post));
+    }
+
+    function dragPayload(post) {
+        const ids = Selection.carryDrag(selectionKey, post.id, orderedIds());
+        const out = [];
+        for (const id of ids) {
+            const p = _postById(id);
+            if (!p) continue;
+            const item = _dragPost(p);
+            if (library) {
+                if (!p.remoteId) { item.itemId = p.id; delete item.mediaRef; }
+            } else {
+                const fav = Favorites.itemId(p);
+                if (fav) item.itemId = fav;
+            }
+            out.push(item);
+        }
+        return out;
+    }
+
+    function _tileClicked(post, mods) {
+        const result = Selection.galleryClick(selectionKey, post.id, orderedIds(), mods);
+        if (result === "open") {
+            openPost(rowsModel.indexOfId(post.id));
+            return;
+        }
+        postActed(post);
+    }
+
+    // ---- actions ----
+
+    function toggleFavorite(post) {
+        Favorites.toggle(post, function (result) {
+            if (result === "failed")
+                root.notify(qsTr("Favorites could not be updated."));
+            else
+                root.postActed(post);
+            if (result !== "failed" && root.favoritesScope && result === "remove")
+                root.postsRemoved([post.id]);
+        });
+    }
+
+    function openAlbumPicker(post, anchor) {
+        picker.toggleFor(anchor, [_dragPost(post)], { viewId: quickViewId });
+    }
+
+    function tileAlbum(post, anchor) {
+        const target = QuickAlbum.target(quickViewId);
+        if (!target.id) {
+            openAlbumPicker(post, anchor);
+            return;
+        }
+        QuickAlbum.toggle(quickViewId, _dragPost(post), function (result) {
+            if (result === "gone" || result === "failed") {
+                if (result === "failed")
+                    root.notify(qsTr("Album could not be updated"));
+                root.openAlbumPicker(post, anchor);
+                return;
+            }
+            root.postActed(post);
+            Library.refreshAlbums();
+        });
+    }
+
+    function bulkAlbum(anchor) {
+        if (picker.opened || picker.visible) {
+            picker.closeExplicit();
+            return;
+        }
+        if (Selection.selectionQuery(selectionKey)) {
+            picker.openFor(anchor, [], { whole: true, selectionKey: selectionKey, viewId: quickViewId });
+            return;
+        }
+        picker.openFor(anchor, selectedPosts().map(p => _dragPost(p)),
+                       { viewId: quickViewId });
+    }
+
+    function bulkFavorite() {
+        const body = Selection.importRequest(selectionKey, { operation: favoritesAllSelected() ? "remove" : "add",
+                                                             destination: "favorite" });
+        if (body) {
+            Api.call("POST", "/api/library/imports", body, function (r) {
+                if (!r.ok) root.notify(qsTr("Favorites could not be updated."));
+                else Library.refresh();
+            });
+            return;
+        }
+        Favorites.bulk(selectedPosts(), function (failed) {
+            if (failed > 0)
+                root.notify(qsTr("Favorites could not be updated."));
+            else if (root.favoritesScope)
+                root.postsRemoved([]);
+        });
+    }
+
+    function favoritesAllSelected() {
+        const posts = selectedPosts();
+        return posts.length > 0 && posts.every(p => Favorites.isFavorite(p));
+    }
+
+    function _downloadPath(post) {
+        return library && !post.remoteId
+            ? "/api/library/originals/" + Api.encode(post.id) + "?download=1"
+            : "/api/media/" + post.mediaRef + "?download=1";
+    }
+
+    function downloadPost(post) {
+        Api.download(_downloadPath(post), post.id, function (r) {
+            if (!r.ok)
+                root.notify(qsTr("The download could not be started."));
+        });
+    }
+
+    function bulkDownload() {
+        const ids = Selection.selectedIds(selectionKey, orderedIds());
+        if (!Selection.selectionQuery(selectionKey) && ids.length === 1) {
+            const post = _postById(ids[0]);
+            if (post)
+                downloadPost(post);
+            return;
+        }
+        const body = Selection.exportRequest(selectionKey, ids);
+        if (!body)
+            return;
+        Api.exportItems(body, "panbooru.zip", function (r) {
+            if (!r.ok)
+                root.notify(r.status === 413 ? qsTr("That selection is too large to download.")
+                                             : qsTr("The download could not be prepared."));
+        });
+    }
+
+    function _menuItems(post) {
+        const fav = Favorites.isFavorite(post) || favoritesScope;
+        const items = [
+            { id: "album", label: qsTr("Add to album"), icon: "book-image" },
+            { id: "favorite", label: fav ? qsTr("Unfavorite") : qsTr("Favorite"), icon: "heart" }
+        ];
+        if (source === "gelbooru")
+            items.push({ id: "progress", label: qsTr("Set progress here"), icon: "check" });
+        items.push({ id: "download", label: qsTr("Download"), icon: "download" });
+        if (post.remoteId || source === "gelbooru")
+            items.push({ id: "source", label: qsTr("Open booru page"), icon: "external" });
+        if (removable)
+            items.push({ id: "remove", label: source === "favorites" ? qsTr("Remove from Favorites")
+                                                                      : qsTr("Remove from album"),
+                         icon: "trash", danger: true, separator: true });
+        return items;
+    }
+
+    property var _menuPost: null
+    property Item _menuAnchor: null
+
+    ContextMenu {
+        id: menu
+        onTriggered: id => {
+            const post = root._menuPost;
+            if (!post)
+                return;
+            switch (id) {
+            case "album": root.openAlbumPicker(post, root._menuAnchor); break;
+            case "favorite": root.toggleFavorite(post); break;
+            case "progress": root.progressRequested(post); break;
+            case "download": root.downloadPost(post); break;
+            case "source":
+                Qt.openUrlExternally("https://gelbooru.com/index.php?page=post&s=view&id="
+                                     + Api.encode(String(post.remoteId || post.id)));
+                break;
+            case "remove": root.removeRequested([post.id]); break;
+            }
+        }
+        onClosed: Layers.remove(menu)
+        onOpened: Layers.push(menu, function () { menu.closeExplicit(); })
+    }
+
+    AlbumPicker {
+        id: albumPicker
+        onChanged: {
+            Library.refreshAlbums();
+        }
+    }
+
+    // ---- view ----
+
+    ListView {
+        id: list
+        anchors.fill: parent
+        clip: true
+        model: rowsModel
+        boundsBehavior: Flickable.StopAtBounds
+        flickDeceleration: 4000
+        maximumFlickVelocity: 6000
+        cacheBuffer: 900
+        reuseItems: false
+        visible: rowsModel.postCount > 0
+
+        header: Item {
+            width: list.width
+            height: root.headerHeight + (headerLoader.item ? headerLoader.height : 0)
+            Loader {
+                id: headerLoader
+                y: root.headerHeight
+                width: parent.width
+                sourceComponent: root.header
+            }
+        }
+
+        footer: Item {
+            width: list.width
+            height: 72
+            Spinner {
+                anchors.centerIn: parent
+                size: 22
+                running: root.loading && rowsModel.postCount > 0
+            }
+            Row {
+                anchors.centerIn: parent
+                spacing: 10
+                visible: root.errorText !== "" && rowsModel.postCount > 0
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.errorText
+                    color: Theme.textMuted
+                    font.pixelSize: Theme.fontSize
+                    font.family: Theme.fontFamily
+                }
+                PbButton {
+                    text: qsTr("Retry")
+                    implicitHeight: 30
+                    onClicked: root.retry()
+                }
+            }
+        }
+
+        ScrollBar.vertical: ScrollBar {
+            id: bar
+            policy: ScrollBar.AsNeeded
+            minimumSize: 0.06
+            width: 12
+            contentItem: Rectangle {
+                implicitWidth: 6
+                radius: 3
+                color: bar.pressed ? "#99aab9d4" : "#55aab9d4"
+                opacity: bar.active || bar.hovered ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 200 } }
+            }
+            background: Item {}
+        }
+
+        onContentYChanged: {
+            root.scrolled(list.contentY - list.originY);
+            root._checkPreload();
+        }
+        onContentHeightChanged: root._checkPreload()
+        onHeightChanged: root._checkPreload()
+
+        delegate: Item {
+            id: row
+            required property int index
+            required property real rowHeight
+            required property int firstIndex
+            required property var tiles
+            width: list.width
+            height: rowHeight + rowsModel.rowGap
+
+            function tileFor(postIndex) {
+                for (let i = 0; i < repeater.count; ++i) {
+                    const t = repeater.itemAt(i);
+                    if (t && t.postIndex === postIndex)
+                        return t;
+                }
+                return null;
+            }
+
+            Repeater {
+                id: repeater
+                model: row.tiles
+                delegate: GalleryTile {
+                    id: tile
+                    required property var modelData
+                    readonly property int postIndex: modelData.index
+                    post: rowsModel.postAt(modelData.index)
+                    x: root.sidePadding + modelData.x
+                    width: modelData.width
+                    height: modelData.height
+                    library: root.library && !post.mediaRef
+                    dragEnabled: root.dragEnabled
+                    selecting: root.selecting
+                    selected: (Selection.revision, Selection.isSelected(root.selectionKey, post.id))
+                    favorite: !root.favoritesScope && Favorites.isFavorite(post)
+                    heartFilled: root.favoritesScope || Favorites.isFavorite(post)
+                    lastViewed: root.lastViewedId !== "" && root.lastViewedId === post.id
+                    inTarget: root.source === "gelbooru" && root.quickViewId !== ""
+                              && QuickAlbum.target(root.quickViewId).id !== undefined
+                              && QuickAlbum.target(root.quickViewId).id !== ""
+                              && QuickAlbum.inAlbum(QuickAlbum.target(root.quickViewId).id, post.id)
+                    targetName: QuickAlbum.target(root.quickViewId).name || ""
+
+                    Drag.dragType: Drag.Automatic
+                    Drag.supportedActions: Qt.CopyAction
+                    Drag.proposedAction: Qt.CopyAction
+                    Drag.onDragFinished: Drag.active = false
+
+                    onClicked: mods => root._tileClicked(post, mods)
+                    onHeartClicked: root.toggleFavorite(post)
+                    onAlbumClicked: anchor => root.tileAlbum(post, anchor)
+                    onMenuRequested: (mx, my) => {
+                        root._menuPost = post;
+                        root._menuAnchor = tile;
+                        menu.show(tile, mx, my, root._menuItems(post));
+                    }
+                    onDragStarted: {
+                        const json = JSON.stringify(root.dragPayload(post));
+                        tile.Drag.mimeData = { "application/x-panbooru-posts": json, "text/plain": json };
+                        tile.grabToImage(function (result) {
+                            tile.Drag.imageSource = result.url;
+                            tile.Drag.active = true;
+                        }, Qt.size(Math.min(width, 220), Math.min(width, 220) * height / width));
+                    }
+                }
+            }
+        }
+    }
+
+    // Placeholders while a new search loads (replaces the previous results).
+    Flow {
+        visible: root.loading && rowsModel.postCount === 0 && root.errorText === ""
+        x: root.sidePadding
+        y: root.headerHeight
+        width: root.width - 2 * root.sidePadding
+        spacing: Theme.thumbnailGap
+        Repeater {
+            model: 8
+            delegate: Rectangle {
+                required property int index
+                width: 120 + ((index * 37) % 5) * 40
+                height: root.rowHeight
+                radius: Theme.squircleRadius
+                color: Theme.tileBg
+                opacity: 0.55 + 0.25 * Math.sin(index)
+            }
+        }
+    }
+
+    Column {
+        visible: rowsModel.postCount === 0 && !root.loading && (root.errorText !== "" || root.emptyText !== "")
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: root.headerHeight + 80
+        spacing: 12
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: root.errorText !== "" ? root.errorText : root.emptyText
+            color: root.errorText !== "" ? Theme.text : Theme.textFaint
+            font.pixelSize: 15
+            font.family: Theme.fontFamily
+        }
+        PbButton {
+            visible: root.errorText !== ""
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: qsTr("Retry")
+            onClicked: root.retry()
+        }
+    }
+
+    // Takes keyboard focus when the page asks for it so single-key shortcuts reach the page.
+    Keys.onPressed: event => {
+        if (Shortcuts.matches(event, "select-all")) {
+            root.toggleSelectAll();
+            event.accepted = true;
+        } else if (Shortcuts.matches(event, "deselect")) {
+            if (root.selecting)
+                root.deselectAll();
+            event.accepted = true;
+        }
+    }
+}

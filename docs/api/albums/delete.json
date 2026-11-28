@@ -1,0 +1,19 @@
+{
+	"request": {
+		"method": "DELETE",
+		"path": "/api/library/albums/9841f993-872b-414a-bf96-70566260da5a",
+		"body": null
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "76"
+	},
+	"response": {
+		"data": {
+			"removed": true
+		},
+		"requestId": "<requestId>"
+	}
+}

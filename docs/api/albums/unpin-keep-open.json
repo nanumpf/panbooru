@@ -1,0 +1,51 @@
+{
+	"request": {
+		"method": "POST",
+		"path": "/api/library/albums/9841f993-872b-414a-bf96-70566260da5a/pin",
+		"body": {
+			"pinned": false,
+			"keepOpen": true
+		}
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "517"
+	},
+	"response": {
+		"data": {
+			"album": {
+				"id": "9841f993-872b-414a-bf96-70566260da5a",
+				"name": "zz-net-renamed",
+				"createdAt": 1795899079947,
+				"updatedAt": 1795899080020,
+				"itemCount": 0,
+				"pinned": false,
+				"pinOrder": null,
+				"temporary": true,
+				"temporaryOpenedAt": 1795899080071,
+				"cover": {
+					"saved": false,
+					"fallback": "first-items",
+					"fallbackSource": "album-membership",
+					"primaryIndex": 0,
+					"slots": [
+						null,
+						null,
+						null,
+						null
+					],
+					"firstItems": []
+				}
+			},
+			"albumSidebar": {
+				"temporary": [
+					"9841f993-872b-414a-bf96-70566260da5a"
+				],
+				"pinned": []
+			}
+		},
+		"requestId": "<requestId>"
+	}
+}

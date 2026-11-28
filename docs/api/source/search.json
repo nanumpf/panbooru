@@ -1,0 +1,105 @@
+{
+	"request": {
+		"method": "POST",
+		"path": "/api/source/gelbooru/search",
+		"body": {
+			"query": "video rating:general",
+			"page": 0
+		}
+	},
+	"status": 200,
+	"headers": {
+		"cache-control": "private, no-store",
+		"content-type": "application/json",
+		"content-length": "17849"
+	},
+	"response": {
+		"data": {
+			"posts": [
+				{
+					"id": "15358368",
+					"tags": [
+						"animated",
+						"chibi",
+						"child",
+						"english_text",
+						"fairy",
+						"happy",
+						"link",
+						"parody",
+						"princess_zelda",
+						"saria_(zelda)",
+						"smile",
+						"sword",
+						"tagme",
+						"the_legend_of_zelda",
+						"the_legend_of_zelda:_ocarina_of_time",
+						"the_legend_of_zelda:_ocarina_of_time_(remake)",
+						"video",
+						"video_game",
+						"weapon"
+					],
+					"width": 854,
+					"height": 480,
+					"rating": "general",
+					"score": 1,
+					"postedAt": 1795886466000,
+					"mediaRef": "<mediaRef>",
+					"kind": "video",
+					"mediaType": "video/mp4"
+				},
+				{
+					"id": "15355736",
+					"tags": [
+						"1girl",
+						":o",
+						"animated",
+						"berry_(pokemon)",
+						"black_eyes",
+						"blue_sky",
+						"bow",
+						"bow_hairband",
+						"breasts",
+						"brown_hair",
+						"camisole",
+						"clenched_hand",
+						"cloud",
+						"commentary",
+						"dowsing_rod",
+						"gjh",
+						"grass",
+						"hairband",
+						"highres",
+						"looking_at_viewer",
+						"may_(pokemon)",
+						"nintendo",
+						"open_mouth",
+						"oran_berry",
+						"pokemon",
+						"pokemon_omega_ruby_and_alpha_sapphire",
+						"red_bow",
+						"red_camisole",
+						"red_hairband",
+						"sky",
+						"small_breasts",
+						"solo",
+						"tagme",
+						"tall_grass",
+						"untranslatable_commentary",
+						"video"
+					],
+					"width": 708,
+					"height": 1280,
+					"rating": "general",
+					"score": 2,
+					"postedAt": 1795861566000,
+					"mediaRef": "<mediaRef>",
+					"kind": "video",
+					"mediaType": "video/mp4"
+				}
+			],
+			"total": 5951
+		},
+		"requestId": "<requestId>"
+	}
+}
