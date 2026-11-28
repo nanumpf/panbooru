@@ -1,5 +1,8 @@
 # Work packages and shared conventions
 
+> **Obsolete.** This split described the server-facing port and its QML contracts. The work is now tracked in [`NATIVE-PLAN.md`](NATIVE-PLAN.md). Kept for history only; paths, `Api.call` contracts and server assumptions below may no longer match the code.
+
+
 How the port is split so several people (or agents) can work in one checkout at once.
 Product behavior: `docs/spec/Panbooru-UI-Decisions.md` (authoritative), then the other spec files.
 Web client reference (read-only, for porting): `$PANBOORU_DIR/panbooru/src/lib` and `src/routes`

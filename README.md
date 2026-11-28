@@ -1,27 +1,30 @@
 # Panbooru Qt
 
-A native Qt 6 (C++20 + QML) desktop client for Panbooru on macOS and Linux. It talks to the existing
-Node server over its HTTP API and treats that server as a black box. The server lives in a separate
-repository and is not modified from here.
+A native Qt 6 (C++20 + QML) desktop client for Panbooru on macOS and Linux. It owns the library
+itself: SQLite store, Gelbooru access, media pipeline, download and import jobs all run in-process.
+There is no server to start, no accounts and no cookies. The old Node server is only a reference
+and is not needed to build or run.
 
-- Port plan: [docs/PORT-PLAN.md](docs/PORT-PLAN.md)
+- Plan: [docs/NATIVE-PLAN.md](docs/NATIVE-PLAN.md) (see its Status section for what is done)
 - Product behavior (snapshot): [docs/spec/](docs/spec/) (see [docs/spec/SOURCE.md](docs/spec/SOURCE.md))
-- API contract notes: [docs/API.md](docs/API.md)
+- Historical: [docs/PORT-PLAN.md](docs/PORT-PLAN.md), [docs/API.md](docs/API.md), [docs/WORK-PACKAGES.md](docs/WORK-PACKAGES.md)
 
 ## Layout
 
 ```text
-src/core/        Pure logic ported from the TypeScript client (QtCore only)
-src/app/         Executable and QML (module `Panbooru`)
-tests/           Qt Test; tests/vectors/ holds JSON generated from the TypeScript originals
-tests/contract/  Tests that run against a pinned, real server (not yet implemented)
-tools/           export-vectors (TS to JSON), server (run the pinned server for dev and CI)
-docs/            Plan, spec snapshot, API notes
+src/core/            Pure logic ported from the TypeScript client (QtCore only)
+src/store/           SQLite, migrations, DbThread
+src/backend/         In-process services: source, library, media, jobs, workspaces, secrets, logging
+src/app/             Executable and QML (module `Panbooru`)
+tests/               Qt Test; tests/vectors/ holds JSON generated from the TypeScript originals
+tools/import-legacy  One-time importer for a legacy Node-server data directory
+tools/export-vectors TypeScript to JSON test vectors
+docs/                Plan, spec snapshot, historical notes
 ```
 
-## Build
+## Build and run
 
-Requires Qt 6.8 or newer, CMake 3.25+, and Ninja.
+Requires Qt 6.8 or newer, CMake 3.25+, and Ninja. No server is needed.
 
 ```bash
 export QT_ROOT_DIR=/path/to/Qt/6.8.x/macos   # or gcc_64 on Linux; not needed if Qt is on CMAKE_PREFIX_PATH
@@ -30,12 +33,63 @@ cmake --build --preset dev
 ctest --preset dev
 ```
 
-Run the app:
-
 ```bash
 ./build/dev/src/app/panbooru-qt        # Linux
 open build/dev/src/app/panbooru-qt.app # macOS
 ```
+
+Only one instance can use a library at a time (a lock file in the data directory).
+Dev variables: `PANBOORU_DATA_DIR` (use another data directory), `PANBOORU_SECRET_BACKEND=file`
+(force the 0600 file instead of the keychain), `PANBOORU_AUTO_WORKSPACE=1`, `PANBOORU_START_PAGE=<page>`,
+`PANBOORU_KIT=1` (component gallery), `--screenshot <file> [--screenshot-delay ms]`.
+
+## Data directory
+
+Layout from NATIVE-PLAN section 4:
+
+```text
+<AppData>/Panbooru/
+  library.sqlite            (+ -wal, -shm)
+  originals/ab/cd/<sha256>.<ext>
+  derivatives/<recipe>/ab/cd/<id>.webp
+  cover-previews/
+  tmp/
+<Cache>/Panbooru/           disposable: decoded thumbnails, Gelbooru JSON, tag cache
+```
+
+A database written by a newer schema than the build is refused.
+
+## Gelbooru credentials
+
+Enter them in Settings. They are stored in the OS keychain (Keychain on macOS; on Linux through
+`secret-tool`/libsecret, with a `0600` file as fallback) and are never logged or written to the
+database.
+
+## Importing a legacy library
+
+`import-legacy` copies a legacy Node-server data directory (the folder containing `db/` and `media/`)
+into a new native data directory. The legacy directory is opened read-only; stop the old server and
+try it on a copy of `data/` first. Credentials are not imported; re-enter them in Settings.
+
+```bash
+build/dev/tools/import-legacy/import-legacy --from /path/to/legacy/data --to /path/to/new/data
+build/dev/tools/import-legacy/import-legacy --from /path/to/legacy/data --verify-only
+```
+
+- `--from <dir>` legacy data directory (required).
+- `--to <dir>` native data directory to create (required unless `--verify-only`).
+- `--verify-only` write nothing; check the legacy files (and `--to`, if it already has a library).
+- `--copy` copy original files instead of hard-linking them.
+
+It prints a verification report (row counts, files, mismatches, missing files). Then start the app with
+`PANBOORU_DATA_DIR=/path/to/new/data`.
+
+## Backup and restore
+
+The backend has backup and restore (`src/backend/jobs/backup.h`): a `Panbooru-backup-<timestamp>` folder
+holding a consistent `library.sqlite` copy (`VACUUM INTO`), the originals and a `backup.json`. Library
+writes are blocked while it runs. Restore targets an empty data directory and must run before the
+backend opens it. There is no UI for either yet; it is a C++ API for a future menu action.
 
 ## Test vectors
 
@@ -47,37 +101,3 @@ PANBOORU_DIR=/path/to/panbooru node tools/export-vectors/justify.mjs
 ```
 
 Each vector file records the server-repo commit it came from. Needs Node 23.6 or newer.
-
-## Dev server
-
-`tools/server/run.sh` starts the server from a checkout with a throwaway data dir. See the script
-header for the environment it uses.
-
-## Status
-
-All plan areas have a first implementation (see `docs/WORK-PACKAGES.md` for how the work was split
-and the cross-package QML contracts). Verified on macOS with Qt 6.12 against a real server:
-
-- 29 Qt Test suites pass: golden vectors for every ported TypeScript module, ApiClient
-  (no `Origin` header, envelopes, 401, cookie file mode 0600), redaction, stream proxy, downloads.
-  `tst_contract` runs against a live server when `PANBOORU_TEST_SERVER` is set.
-- Driven by hand in the app: sign-in, workspace lease and restore, search, justified gallery with
-  infinite scroll, opening the viewer, favoriting (tile outline and Favorites page update),
-  Escape layering, Favorites and Albums pages. Viewer video (H.264 through the cookie-carrying
-  loopback proxy), zoom and animated GIF were checked by screenshot.
-
-Not yet verified by hand: multi-select, album picker and quick-album target, drag and drop onto
-the sidebar, task popover, settings actions, cover editor, saved-search flows, downloads/exports.
-Not built: viewer morph transition, real backdrop blur, reduced motion, packaging and signing,
-Linux run.
-
-Server facts the client depends on (details in `docs/API.md`):
-
-- Every mutation needs `Content-Type: application/json` (the client sends `{}` when there is no body).
-- Login/setup allow 5 attempts per server process; the client logs in once and keeps the cookie.
-- Favorites lists and album contents have no JSON endpoint; the client reads SvelteKit
-  `__data.json` page data. This should become a real API endpoint on the server.
-
-Dev environment variables: `PANBOORU_SERVER_URL`, `PANBOORU_COOKIE_FILE`,
-`PANBOORU_AUTO_WORKSPACE=1`, `PANBOORU_START_PAGE=<page>`, `PANBOORU_KIT=1` (component gallery),
-`--screenshot <file> [--screenshot-delay ms]`.
