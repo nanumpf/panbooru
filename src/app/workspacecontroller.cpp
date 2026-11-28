@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QJsonArray>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
@@ -156,14 +157,12 @@ void WorkspaceViewsModel::sync(const NavigationState &state)
 
 // --- WorkspaceController: construction ---------------------------------------------------------
 
-WorkspaceController::WorkspaceController(panbooru::net::ApiClient *client, QObject *parent)
-    : QObject(parent), m_client(client)
+WorkspaceController::WorkspaceController(panbooru::backend::Backend *backend, QObject *parent)
+    : QObject(parent), m_backend(backend)
 {
     m_model.setParent(this);
     m_writeTimer.setSingleShot(true);
     connect(&m_writeTimer, &QTimer::timeout, this, [this] { send(); });
-    m_beatTimer.setInterval(kHeartbeatMs);
-    connect(&m_beatTimer, &QTimer::timeout, this, [this] { heartbeat(); });
     loadInstance();
     m_model.sync(m_nav);
     m_activeMap = viewMap(activeView(m_nav));
@@ -177,7 +176,7 @@ WorkspaceController::~WorkspaceController() = default;
 WorkspaceController *WorkspaceController::create(QQmlEngine *, QJSEngine *)
 {
     if (!s_instance)
-        s_instance = new WorkspaceController(ApiBridge::create(nullptr, nullptr)->client(),
+        s_instance = new WorkspaceController(ApiBridge::create(nullptr, nullptr)->backend(),
                                              QCoreApplication::instance());
     QJSEngine::setObjectOwnership(s_instance, QJSEngine::CppOwnership);
     return s_instance;
@@ -195,21 +194,9 @@ QString WorkspaceController::lostNotice() const
 
 void WorkspaceController::loadInstance()
 {
-    // The id names this installation to the server. A second copy of the app on the same
-    // machine would share it and silently take the lease over, so it gets a throwaway id.
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QDir().mkpath(dir);
-    m_lock = std::make_unique<QLockFile>(dir + QStringLiteral("/workspace-instance.lock"));
-    const bool exclusive = m_lock->tryLock(0);
-    QSettings settings;
-    const QString saved = settings.value(QStringLiteral("workspace/instanceId")).toString();
-    static const QRegularExpression valid(QStringLiteral("^[A-Za-z0-9_-]{16,128}$"));
-    if (exclusive) {
-        m_instance = valid.match(saved).hasMatch() ? saved : randomInstanceId();
-        settings.setValue(QStringLiteral("workspace/instanceId"), m_instance);
-    } else {
-        m_instance = randomInstanceId();
-    }
+    // The backend ignores instance ids (one process, guarded by a lock file in main); the field
+    // stays in request bodies so the legacy route shapes are unchanged.
+    m_instance = randomInstanceId();
 }
 
 void WorkspaceController::rememberLast(const QString &id)
@@ -237,11 +224,16 @@ int WorkspaceController::closedCount() const
 void WorkspaceController::call(const QByteArray &method, const QString &path,
                                const QJsonValue &body, ReplyHandler handler)
 {
-    // The server's CSRF check rejects mutations without a JSON content type, so a bodiless
-    // mutation sends an empty object.
-    const QJsonValue sent =
-        body.isUndefined() && method != "GET" ? QJsonValue(QJsonObject()) : body;
-    m_client->request(method, path, sent, this, std::move(handler));
+    // In-process: the router replies on any thread, the handler runs on this (GUI) thread.
+    QPointer<WorkspaceController> self(this);
+    m_backend->router().dispatch(
+        QString::fromLatin1(method), path, body,
+        [self, handler = std::move(handler)](const Reply &reply) {
+            if (!self)
+                return;
+            QMetaObject::invokeMethod(
+                self.data(), [handler, reply] { handler(reply); }, Qt::QueuedConnection);
+        });
 }
 
 QString WorkspaceController::workspacePath(const QString &id, const QString &suffix) const
@@ -461,7 +453,6 @@ void WorkspaceController::enter(const QJsonObject &workspace)
     emit workspaceChanged();
     showWorkspace(m_memory);
     setPhase(QStringLiteral("ready"));
-    m_beatTimer.start();
     emit workspaceEntered();
 }
 
@@ -470,7 +461,6 @@ void WorkspaceController::releaseHold()
     m_holding = false;
     m_epoch++;
     m_writeTimer.stop();
-    m_beatTimer.stop();
     m_memory.reset();
     m_heldBack.reset();
     m_resultPages.clear();
@@ -484,21 +474,6 @@ void WorkspaceController::releaseHold()
         emit workspaceChanged();
     emit closedChanged();
     finishWaiters();
-}
-
-void WorkspaceController::heartbeat()
-{
-    const QString id = m_currentId;
-    if (!m_holding || id.isEmpty())
-        return;
-    call("POST", workspacePath(id, QStringLiteral("/heartbeat")),
-         QJsonObject{{"instanceId", m_instance}}, [this, id](const Reply &reply) {
-             if (reply.ok || !m_holding || m_currentId != id)
-                 return;
-             // A dropped connection is not a takeover. Only the server saying so is.
-             if (reply.status == 409 || reply.status == 404)
-                 lose();
-         });
 }
 
 void WorkspaceController::lose()
@@ -619,7 +594,6 @@ void WorkspaceController::releaseForQuit()
     // Nothing is written after this; a late debounce timer would only be refused.
     m_holding = false;
     m_writeTimer.stop();
-    m_beatTimer.stop();
 }
 
 // --- navigation state --------------------------------------------------------------------------

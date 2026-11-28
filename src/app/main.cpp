@@ -7,13 +7,13 @@
 
 #include <QDir>
 #include <QGuiApplication>
+#include <QLockFile>
 #include <QNetworkAccessManager>
 #include <QNetworkDiskCache>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
-#include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
 
@@ -31,20 +31,8 @@ int main(int argc, char *argv[])
 
     const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QDir().mkpath(dataDir);
-    // PANBOORU_COOKIE_FILE overrides the cookie location (dev: one file per server, since
-    // cookies are not scoped by port).
-    const QString cookieFile = qEnvironmentVariableIsSet("PANBOORU_COOKIE_FILE")
-                                   ? qEnvironmentVariable("PANBOORU_COOKIE_FILE")
-                                   : dataDir + "/cookies";
-    panbooru::net::ApiClient client(cookieFile);
-
-    // Environment override first (dev and tests), then the saved setting.
-    const QString envUrl = qEnvironmentVariable("PANBOORU_SERVER_URL");
-    const QString saved = QSettings().value("server/url").toString();
-    if (!envUrl.isEmpty())
-        client.setServerUrl(QUrl::fromUserInput(envUrl));
-    else if (!saved.isEmpty())
-        client.setServerUrl(QUrl::fromUserInput(saved));
+    // Still used by the media code until it moves to the backend; no cookie file, no server URL.
+    panbooru::net::ApiClient client;
 
     auto *cache = new QNetworkDiskCache(&client);
     cache->setCacheDirectory(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) +
@@ -57,6 +45,26 @@ int main(int argc, char *argv[])
                      ? qEnvironmentVariable("PANBOORU_DATA_DIR")
                      : dataDir;
     paths.cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+
+    // One process owns the library (there are no workspace leases any more). The lock goes
+    // before the database is opened.
+    QDir().mkpath(paths.root);
+    QLockFile instanceLock(paths.root + "/panbooru.lock");
+    if (!instanceLock.tryLock(0)) {
+        const QString message = QStringLiteral(
+            "Panbooru is already running with this library. Close the other window first.");
+        qCritical().noquote() << message;
+        QQmlApplicationEngine notice;
+        notice.loadData(QByteArrayLiteral(
+            "import Qt.labs.platform\n"
+            "MessageDialog { visible: true; text: \"Panbooru is already running\"\n"
+            "  informativeText: \"Another Panbooru is using this library. Close it first.\"\n"
+            "  buttons: MessageDialog.Ok; onAccepted: Qt.quit(); onRejected: Qt.quit() }"));
+        if (!notice.rootObjects().isEmpty())
+            app.exec(); // until the dialog is dismissed
+        return 1;
+    }
+
     panbooru::backend::Backend backend(paths);
     QString backendError;
     if (!backend.open(&backendError)) {

@@ -27,7 +27,6 @@ class ApiBridge : public QObject
     Q_OBJECT
     QML_NAMED_ELEMENT(Api)
     QML_SINGLETON
-    Q_PROPERTY(QString serverUrl READ serverUrl WRITE setServerUrl NOTIFY serverUrlChanged)
 public:
     explicit ApiBridge(panbooru::net::ApiClient *client, panbooru::backend::Backend *backend,
                        QObject *parent = nullptr);
@@ -38,14 +37,11 @@ public:
     panbooru::net::ApiClient *client() const { return m_client; }
     panbooru::backend::Backend *backend() const { return m_backend; }
 
-    QString serverUrl() const;
-    void setServerUrl(const QString &url);
-
     /// JSON call; `callback(result)` gets {ok, status, data, code, message, retryable, requestId}.
     /// Returns an id for `cancel`. `body` may be undefined/null for no body.
     Q_INVOKABLE double call(const QString &method, const QString &path, const QJSValue &body,
                             const QJSValue &callback);
-    /// Like `call`, but a 401 does not log the user out (login, setup, session probe).
+    /// Same as `call` (there are no sessions to log out of); kept for older callers.
     Q_INVOKABLE double callQuiet(const QString &method, const QString &path, const QJSValue &body,
                                  const QJSValue &callback);
     /// SvelteKit page data for routes without a JSON endpoint, e.g.
@@ -60,9 +56,6 @@ public:
 
     /// Percent-encodes one path segment or query value (encodeURIComponent).
     Q_INVOKABLE QString encode(const QString &value) const;
-
-    /// Drops the stored session cookie.
-    Q_INVOKABLE void clearSession();
 
     /// A URL QMediaPlayer can play for `/api/media/<ref>` or `/api/library/originals/<id>`:
     /// a loopback proxy URL that adds the session cookie and forwards `Range`. Empty (invalid)
@@ -85,11 +78,6 @@ public:
 
     panbooru::net::Downloader *downloader();
     panbooru::net::StreamProxy *streamProxy();
-
-signals:
-    void serverUrlChanged();
-    /// A call got 401: the session is gone. The shell routes to Login.
-    void unauthorized();
 
 private:
     std::function<void(const panbooru::backend::Result &)> deliverTo(const QJSValue &callback);

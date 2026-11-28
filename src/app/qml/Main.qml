@@ -14,7 +14,7 @@ ApplicationWindow {
     color: Theme.background
     font.pixelSize: Theme.fontSize
 
-    readonly property bool signedIn: ["boot", "login", "setup"].indexOf(Router.page) < 0
+    readonly property bool signedIn: Router.page !== "boot"
 
     // Native menu bar (PORT-PLAN 5.8). Cmd/Ctrl+W closes the active view or collection context
     // (the same action as the configurable Shift+W binding); Close Window moves to
@@ -111,19 +111,10 @@ ApplicationWindow {
         }
     }
 
-    // Boot: session probe, then setup state for a signed-out client.
+    // Boot: there is no sign-in. Go straight to the library; the shell shows the workspace picker
+    // until a workspace is open.
     function boot() {
-        Router.replace("boot");
-        Api.callQuiet("GET", "/api/auth/session", undefined, function (r) {
-            if (r.ok && r.data && r.data.authenticated) {
-                Router.reset("explore");
-                return;
-            }
-            Api.pageData("/setup", "", function (s) {
-                const claimed = s.ok && s.data.page ? s.data.page.claimed : true;
-                Router.reset(claimed ? "login" : "setup");
-            });
-        });
+        Router.reset("explore");
     }
 
     // Dev only: PANBOORU_KIT=1 shows the component gallery instead of the normal boot.
@@ -132,15 +123,6 @@ ApplicationWindow {
     Component.onCompleted: {
         Shell.window = window;
         if (!kitMode) boot();
-    }
-
-    Connections {
-        target: Api
-        function onUnauthorized() {
-            if (window.signedIn)
-                Router.reset("login");
-        }
-        function onServerUrlChanged() { if (!window.kitMode) window.boot(); }
     }
 
     Loader {
@@ -153,8 +135,6 @@ ApplicationWindow {
                 return "";
             switch (Router.page) {
             case "boot": return "pages/BootPage.qml";
-            case "setup": return "pages/SetupPage.qml";
-            case "login": return "pages/LoginPage.qml";
             default: return "AppShell.qml";
             }
         }

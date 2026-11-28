@@ -1,12 +1,10 @@
 #include "apibridge.h"
 
 #include "net/apiclient.h"
-#include "net/cookiejar.h"
 #include "net/downloader.h"
 #include "net/streamproxy.h"
 
 #include <QJsonDocument>
-#include <QSettings>
 #include <QUrl>
 
 namespace
@@ -18,9 +16,6 @@ ApiBridge::ApiBridge(panbooru::net::ApiClient *client, panbooru::backend::Backen
                      QObject *parent)
     : QObject(parent), m_client(client), m_backend(backend)
 {
-    connect(m_client, &panbooru::net::ApiClient::serverUrlChanged, this,
-            &ApiBridge::serverUrlChanged);
-    connect(m_client, &panbooru::net::ApiClient::unauthorized, this, &ApiBridge::unauthorized);
 }
 
 ApiBridge *ApiBridge::create(QQmlEngine *, QJSEngine *)
@@ -33,17 +28,6 @@ ApiBridge *ApiBridge::create(QQmlEngine *, QJSEngine *)
 void ApiBridge::setInstance(ApiBridge *bridge)
 {
     s_instance = bridge;
-}
-
-QString ApiBridge::serverUrl() const
-{
-    return m_client->serverUrl().toString();
-}
-
-void ApiBridge::setServerUrl(const QString &url)
-{
-    m_client->setServerUrl(QUrl::fromUserInput(url));
-    QSettings().setValue(QStringLiteral("server/url"), m_client->serverUrl().toString());
 }
 
 double ApiBridge::call(const QString &method, const QString &path, const QJSValue &body,
@@ -128,11 +112,6 @@ QString ApiBridge::image(const QString &path) const
 QString ApiBridge::encode(const QString &value) const
 {
     return QString::fromLatin1(QUrl::toPercentEncoding(value));
-}
-
-void ApiBridge::clearSession()
-{
-    m_client->cookieJar()->clear();
 }
 
 panbooru::net::Downloader *ApiBridge::downloader()
