@@ -1,0 +1,514 @@
+#include "itemstore.h"
+
+#include "query.h"
+#include "removal.h"
+#include "sqlutil.h"
+
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QUrl>
+#include <QUuid>
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace panbooru::backend::library
+{
+namespace
+{
+QString newId()
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+QString jsTrim(const QString &s)
+{
+    // Same set as `\s` for the characters that realistically occur around a URL.
+    int start = 0;
+    int end = int(s.size());
+    const auto space = [](QChar c) {
+        return c.isSpace() || c == QChar(0xfeff);
+    };
+    while (start < end && space(s.at(start)))
+        ++start;
+    while (end > start && space(s.at(end - 1)))
+        --end;
+    return s.mid(start, end - start);
+}
+
+bool pathEncode(uchar b)
+{
+    // WHATWG path percent-encode set: C0 controls, space, " # < > ? ^ ` { } and non-ASCII.
+    return b <= 0x20 || b == 0x22 || b == 0x23 || b == 0x3c || b == 0x3e || b == 0x3f || b == 0x5e ||
+           b == 0x60 || b == 0x7b || b == 0x7d || b >= 0x7f;
+}
+
+QString encodeSegment(const QString &segment)
+{
+    const QByteArray utf8 = segment.toUtf8();
+    QString out;
+    for (uchar b : utf8) {
+        if (pathEncode(b))
+            out += QStringLiteral("%%1").arg(b, 2, 16, QLatin1Char('0')).toUpper();
+        else
+            out += QLatin1Char(char(b));
+    }
+    return out;
+}
+
+bool dotSegment(const QString &s)
+{
+    const QString l = s.toLower();
+    return l == QLatin1String(".") || l == QLatin1String("%2e");
+}
+
+bool doubleDotSegment(const QString &s)
+{
+    const QString l = s.toLower();
+    return l == QLatin1String("..") || l == QLatin1String(".%2e") || l == QLatin1String("%2e.") ||
+           l == QLatin1String("%2e%2e");
+}
+
+using Pairs = QList<std::pair<QString, QString>>; ///< key -> serialized JSON value
+
+Pairs optionalPairs(const PostMetadata &m, const QString &canonicalUrl, bool withPreview)
+{
+    Pairs out;
+    if (withPreview) {
+        const QString preview = jsTrim(m.previewUrl);
+        if (!preview.isEmpty()) {
+            const QString canonical = canonicalFileUrl(preview);
+            if (!canonical.isEmpty() && canonical != canonicalUrl)
+                out.append({QStringLiteral("previewUrl"), jsQuote(canonical)});
+        }
+    }
+    if (!m.rating.isEmpty())
+        out.append({QStringLiteral("rating"), jsQuote(m.rating)});
+    if (m.score && std::isfinite(*m.score))
+        out.append({QStringLiteral("score"), jsNumber(*m.score)});
+    if (m.fileSize && std::isfinite(*m.fileSize) && *m.fileSize >= 0)
+        out.append({QStringLiteral("fileSize"), jsNumber(*m.fileSize)});
+    if (m.postedAt && std::isfinite(*m.postedAt))
+        out.append({QStringLiteral("postedAt"), jsNumber(*m.postedAt)});
+    return out;
+}
+
+QString optionalFields(const PostMetadata &m, const QString &canonicalUrl)
+{
+    QString out;
+    for (const auto &[key, value] : optionalPairs(m, canonicalUrl, true))
+        out += QStringLiteral(",\"%1\":%2").arg(key, value);
+    return out;
+}
+
+QStringList sortedTags(const QStringList &tags)
+{
+    QStringList sorted = tags;
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [](const QString &a, const QString &b) { return QString::compare(a, b) < 0; });
+    return sorted;
+}
+
+QString jsonStringArray(const QStringList &values)
+{
+    QStringList quoted;
+    for (const QString &v : values)
+        quoted.append(jsQuote(v));
+    return QLatin1Char('[') + quoted.join(QLatin1Char(',')) + QLatin1Char(']');
+}
+
+/// Appends fields a stored snapshot lacks (never overwrites). The text is extended in place so the
+/// existing key order and number formatting stay exactly as written.
+void enrichSnapshot(QSqlDatabase &db, const QString &itemId, const QString &snapshotId,
+                    const PostMetadata &metadata)
+{
+    QSqlQuery q(db);
+    if (!run(db, QStringLiteral("select snapshot from post_snapshots where id = ?"), {snapshotId}, &q) ||
+        !q.next())
+        return;
+    const QString text = q.value(0).toString();
+    q.finish();
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject())
+        return;
+    const QJsonObject current = doc.object();
+    QString addition;
+    for (const auto &[key, value] : optionalPairs(metadata, canonicalFileUrl(metadata.fileUrl), false))
+        if (!current.contains(key))
+            addition += QStringLiteral(",\"%1\":%2").arg(key, value);
+    if (addition.isEmpty())
+        return;
+    QString updated = jsTrim(text);
+    if (!updated.endsWith(u'}'))
+        return;
+    updated.chop(1);
+    updated += (current.isEmpty() ? addition.mid(1) : addition) + u'}';
+    run(db, QStringLiteral("update post_snapshots set snapshot = ? where id = ? and item_id = ?"),
+        {updated, snapshotId, itemId});
+}
+
+struct ItemRef {
+    QString id;
+    QString snapshotId;
+    QString mediaId;
+};
+
+/// Existing item by hash (enriched) or a new one. Caller owns the transaction.
+bool ensureItem(QSqlDatabase &db, const PostMetadata &m, qint64 now, ItemRef *out)
+{
+    const QString hash = metadataHash(m);
+    QSqlQuery q(db);
+    if (run(db, QStringLiteral("select id, snapshot_id, media_id from saved_items where metadata_hash = ?"),
+            {hash}, &q) &&
+        q.next()) {
+        out->id = q.value(0).toString();
+        out->snapshotId = q.value(1).toString();
+        out->mediaId = q.value(2).toString();
+        q.finish();
+        enrichSnapshot(db, out->id, out->snapshotId, m);
+        return true;
+    }
+    out->id = newId();
+    out->snapshotId = newId();
+    out->mediaId.clear();
+    if (!run(db,
+             QStringLiteral("insert into saved_items (id, metadata_hash, hash_version, saved_at, "
+                            "snapshot_id, source, remote_id, media_id, retention_state) "
+                            "values (?, ?, ?, ?, ?, ?, ?, null, 'retained')"),
+             {out->id, hash, kHashVersion, now, out->snapshotId, m.source, m.remoteId}))
+        return false;
+    return run(db,
+               QStringLiteral("insert into post_snapshots (id, item_id, snapshot, source, remote_id, "
+                              "fetched_at) values (?, ?, ?, ?, ?, ?)"),
+               {out->snapshotId, out->id, snapshotJson(m), m.source, m.remoteId, now});
+}
+
+void ensureOriginalJob(QSqlDatabase &db, const QString &itemId, const QString &fileUrl)
+{
+    const QString dedup = QStringLiteral("original:") + itemId;
+    if (exists(db, QStringLiteral("select 1 from jobs where dedup_key = ?"), {dedup}))
+        return;
+    run(db,
+        QStringLiteral("insert into jobs (id, kind, item_id, dedup_key, state, attempts, next_attempt_at, "
+                       "lease_until, progress, error, file_url, expected_hash) "
+                       "values (?, 'original', ?, ?, 'queued', 0, null, null, 0, null, ?, null)"),
+        {newId(), itemId, dedup, canonicalFileUrl(fileUrl)});
+}
+
+QString originalState(QSqlDatabase &db, const QString &mediaId)
+{
+    if (mediaId.isEmpty())
+        return QStringLiteral("queued");
+    return scalar(db, QStringLiteral("select state from media_objects where id = ?"), {mediaId})
+                       .toString() == QLatin1String("ready")
+               ? QStringLiteral("ready")
+               : QStringLiteral("queued");
+}
+
+SaveResult failure(const QString &message)
+{
+    SaveResult r;
+    r.ok = false;
+    r.error = message;
+    return r;
+}
+} // namespace
+
+QString canonicalFileUrl(const QString &input)
+{
+    // Leading/trailing C0 controls and spaces go; tabs and newlines inside are dropped.
+    QString url = input;
+    int start = 0;
+    int end = int(url.size());
+    while (start < end && url.at(start).unicode() <= 0x20)
+        ++start;
+    while (end > start && url.at(end - 1).unicode() <= 0x20)
+        --end;
+    url = url.mid(start, end - start);
+    url.remove(u'\t');
+    url.remove(u'\n');
+    url.remove(u'\r');
+
+    static const QRegularExpression schemeRe(QStringLiteral("^([A-Za-z][A-Za-z0-9+.-]*):"));
+    const QRegularExpressionMatch sm = schemeRe.match(url);
+    if (!sm.hasMatch())
+        return {};
+    const QString scheme = sm.captured(1).toLower();
+    if (scheme != QLatin1String("http") && scheme != QLatin1String("https"))
+        return {};
+    QString rest = url.mid(sm.capturedLength());
+    int skip = 0;
+    while (skip < rest.size() && (rest.at(skip) == u'/' || rest.at(skip) == u'\\'))
+        ++skip;
+    rest = rest.mid(skip);
+
+    int cut = int(rest.size());
+    for (int i = 0; i < rest.size(); ++i) {
+        const QChar c = rest.at(i);
+        if (c == u'/' || c == u'\\' || c == u'?' || c == u'#') {
+            cut = i;
+            break;
+        }
+    }
+    QString authority = rest.left(cut);
+    QString remainder = rest.mid(cut);
+    const int at = int(authority.lastIndexOf(u'@'));
+    if (at >= 0)
+        authority = authority.mid(at + 1);
+
+    QString host = authority;
+    QString portText;
+    const int colon = int(authority.lastIndexOf(u':'));
+    if (colon >= 0 && !authority.mid(colon).contains(u']')) {
+        host = authority.left(colon);
+        portText = authority.mid(colon + 1);
+    }
+    host = QUrl::fromPercentEncoding(host.toUtf8());
+    if (host.isEmpty())
+        return {};
+    bool ascii = true;
+    for (QChar c : host)
+        if (c.unicode() >= 0x80)
+            ascii = false;
+    host = ascii ? host.toLower() : QString::fromLatin1(QUrl::toAce(host));
+    if (host.isEmpty())
+        return {};
+    QString port;
+    if (!portText.isEmpty()) {
+        bool ok = false;
+        const int value = portText.toInt(&ok);
+        if (!ok || value < 0 || value > 65535)
+            return {};
+        const int def = scheme == QLatin1String("https") ? 443 : 80;
+        if (value != def)
+            port = QStringLiteral(":") + QString::number(value);
+    }
+
+    int pathEnd = int(remainder.size());
+    for (int i = 0; i < remainder.size(); ++i)
+        if (remainder.at(i) == u'?' || remainder.at(i) == u'#') {
+            pathEnd = i;
+            break;
+        }
+    QString path = remainder.left(pathEnd);
+    path.replace(u'\\', u'/');
+    QStringList out;
+    if (!path.isEmpty()) {
+        const QStringList segments = path.mid(1).split(u'/'); // keeps empty segments
+        for (int i = 0; i < segments.size(); ++i) {
+            const QString &seg = segments.at(i);
+            const bool last = i == segments.size() - 1;
+            if (doubleDotSegment(seg)) {
+                if (!out.isEmpty())
+                    out.removeLast();
+                if (last)
+                    out.append(QString());
+            } else if (dotSegment(seg)) {
+                if (last)
+                    out.append(QString());
+            } else {
+                out.append(encodeSegment(seg));
+            }
+        }
+    }
+    return scheme + QStringLiteral("://") + host + port + QLatin1Char('/') + out.join(QLatin1Char('/'));
+}
+
+QString metadataHash(const PostMetadata &m)
+{
+    const QString canonical = QStringLiteral("[") + jsQuote(m.source) + u',' + jsQuote(m.remoteId) + u',' +
+                              jsonStringArray(sortedTags(m.tags)) + u',' + jsNumber(m.width) + u',' +
+                              jsNumber(m.height) + u',' + jsQuote(canonicalFileUrl(m.fileUrl)) + u']';
+    return QString::fromLatin1(
+        QCryptographicHash::hash(canonical.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+QString snapshotJson(const PostMetadata &m)
+{
+    const QString canonical = canonicalFileUrl(m.fileUrl);
+    return QStringLiteral("{\"source\":") + jsQuote(m.source) + QStringLiteral(",\"remoteId\":") +
+           jsQuote(m.remoteId) + QStringLiteral(",\"tags\":") + jsonStringArray(sortedTags(m.tags)) +
+           QStringLiteral(",\"width\":") + jsNumber(m.width) + QStringLiteral(",\"height\":") +
+           jsNumber(m.height) + QStringLiteral(",\"fileUrl\":") + jsQuote(canonical) +
+           optionalFields(m, canonical) + u'}';
+}
+
+bool validMetadata(const PostMetadata &m)
+{
+    return !m.remoteId.isEmpty() && !m.source.isEmpty() && std::isfinite(m.width) &&
+           std::isfinite(m.height) && !canonicalFileUrl(m.fileUrl).isEmpty();
+}
+
+bool metadataFromItem(QSqlDatabase &db, const QString &itemId, PostMetadata *out)
+{
+    QSqlQuery q(db);
+    if (!run(db,
+             QStringLiteral("select post_snapshots.snapshot from saved_items join post_snapshots on "
+                            "post_snapshots.id = saved_items.snapshot_id where saved_items.id = ?"),
+             {itemId}, &q) ||
+        !q.next())
+        return false;
+    const QJsonObject s = QJsonDocument::fromJson(q.value(0).toString().toUtf8()).object();
+    if (!s.value(QLatin1String("remoteId")).isString() || !s.value(QLatin1String("fileUrl")).isString())
+        return false;
+    PostMetadata m;
+    m.source = s.value(QLatin1String("source")).isString() ? s.value(QLatin1String("source")).toString()
+                                                            : QStringLiteral("gelbooru");
+    m.remoteId = s.value(QLatin1String("remoteId")).toString();
+    for (const QJsonValue &t : s.value(QLatin1String("tags")).toArray())
+        if (t.isString())
+            m.tags.append(t.toString());
+    m.width = s.value(QLatin1String("width")).toDouble(std::nan(""));
+    m.height = s.value(QLatin1String("height")).toDouble(std::nan(""));
+    m.fileUrl = s.value(QLatin1String("fileUrl")).toString();
+    m.previewUrl = s.value(QLatin1String("previewUrl")).toString();
+    m.rating = s.value(QLatin1String("rating")).toString();
+    const auto number = [&](const char *key) -> std::optional<double> {
+        const QJsonValue v = s.value(QLatin1String(key));
+        if (v.isDouble() && std::isfinite(v.toDouble()))
+            return v.toDouble();
+        return std::nullopt;
+    };
+    m.score = number("score");
+    m.fileSize = number("fileSize");
+    m.postedAt = number("postedAt");
+    if (!std::isfinite(m.width) || !std::isfinite(m.height))
+        return false;
+    *out = m;
+    return true;
+}
+
+SaveResult ensureSavedItem(QSqlDatabase &db, const PostMetadata &metadata, qint64 now)
+{
+    if (!validMetadata(metadata))
+        return failure(QStringLiteral("Post metadata is invalid"));
+    Transaction tx(db);
+    ItemRef item;
+    if (!ensureItem(db, metadata, now, &item))
+        return failure(QStringLiteral("saved item was not stored"));
+    ensureOriginalJob(db, item.id, metadata.fileUrl);
+    SaveResult r;
+    r.itemId = item.id;
+    r.original = originalState(db, item.mediaId);
+    if (!tx.commit())
+        return failure(QStringLiteral("could not commit"));
+    return r;
+}
+
+SaveResult saveFavorite(QSqlDatabase &db, const PostMetadata &metadata, qint64 now,
+                        std::optional<qint64> favoritedAt, bool imported)
+{
+    if (!validMetadata(metadata))
+        return failure(QStringLiteral("Post metadata is invalid"));
+    Transaction tx(db);
+    ItemRef item;
+    if (!ensureItem(db, metadata, now, &item))
+        return failure(QStringLiteral("saved item was not stored"));
+    run(db,
+        QStringLiteral("insert into favorites (item_id, favorited_at, imported) values (?, ?, ?) "
+                       "on conflict do nothing"),
+        {item.id, favoritedAt.value_or(now), imported ? 1 : 0});
+    ensureOriginalJob(db, item.id, metadata.fileUrl);
+    SaveResult r;
+    r.itemId = item.id;
+    r.membership = QStringLiteral("favorite");
+    r.original = originalState(db, item.mediaId);
+    if (!tx.commit())
+        return failure(QStringLiteral("could not commit"));
+    return r;
+}
+
+SaveResult saveAlbumMembership(QSqlDatabase &db, const PostMetadata &metadata, const QString &albumId,
+                               qint64 now)
+{
+    if (!validMetadata(metadata))
+        return failure(QStringLiteral("Post metadata is invalid"));
+    if (!exists(db, QStringLiteral("select 1 from albums where id = ?"), {albumId}))
+        return failure(QStringLiteral("Album was not found"));
+    Transaction tx(db);
+    ItemRef item;
+    if (!ensureItem(db, metadata, now, &item))
+        return failure(QStringLiteral("saved item was not stored"));
+    QSqlQuery q(db);
+    run(db,
+        QStringLiteral("insert into album_items (album_id, item_id, added_at) values (?, ?, ?) "
+                       "on conflict do nothing"),
+        {albumId, item.id, now}, &q);
+    const bool added = q.numRowsAffected() > 0;
+    q.finish();
+    if (added)
+        run(db, QStringLiteral("update albums set updated_at = ? where id = ?"), {now, albumId});
+    ensureOriginalJob(db, item.id, metadata.fileUrl);
+    SaveResult r;
+    r.itemId = item.id;
+    r.membership = QStringLiteral("album");
+    r.original = originalState(db, item.mediaId);
+    r.added = added;
+    if (!tx.commit())
+        return failure(QStringLiteral("could not commit"));
+    return r;
+}
+
+bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removals, qint64 now,
+                       QStringList *releasedPaths)
+{
+    QStringList released = expireRemovals(db, now);
+    QList<HeldMembership> entries;
+    QStringList more;
+    {
+        Transaction tx(db);
+        for (const MembershipRemoval &removal : removals) {
+            if (removal.kind == QLatin1String("favorite")) {
+                QSqlQuery q(db);
+                if (!run(db, QStringLiteral("select favorited_at, imported from favorites where item_id = ?"),
+                         {removal.itemId}, &q) ||
+                    !q.next())
+                    continue;
+                HeldMembership held;
+                held.itemId = removal.itemId;
+                held.kind = removal.kind;
+                held.addedAt = q.value(0).toLongLong();
+                held.imported = q.value(1).toInt();
+                q.finish();
+                run(db, QStringLiteral("delete from favorites where item_id = ?"), {removal.itemId});
+                entries.append(held);
+            } else if (!removal.albumId.isEmpty()) {
+                QSqlQuery q(db);
+                if (!run(db,
+                         QStringLiteral("select added_at from album_items where album_id = ? and item_id = ?"),
+                         {removal.albumId, removal.itemId}, &q) ||
+                    !q.next())
+                    continue;
+                HeldMembership held;
+                held.itemId = removal.itemId;
+                held.kind = removal.kind;
+                held.albumId = removal.albumId;
+                held.addedAt = q.value(0).toLongLong();
+                q.finish();
+                run(db, QStringLiteral("delete from album_items where album_id = ? and item_id = ?"),
+                    {removal.albumId, removal.itemId});
+                run(db, QStringLiteral("update albums set updated_at = ? where id = ?"),
+                    {now, removal.albumId});
+                entries.append(held);
+            }
+        }
+        if (entries.isEmpty()) {
+            if (releasedPaths)
+                *releasedPaths = released;
+            return false;
+        }
+        more = recordHold(db, entries, now);
+        if (!tx.commit())
+            return false;
+    }
+    released += more;
+    if (releasedPaths)
+        *releasedPaths = released;
+    return true;
+}
+
+} // namespace panbooru::backend::library

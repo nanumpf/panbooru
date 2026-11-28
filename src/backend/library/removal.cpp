@@ -1,0 +1,172 @@
+#include "removal.h"
+
+#include "sqlutil.h"
+
+#include <QDir>
+#include <QFile>
+#include <QSet>
+#include <QUuid>
+
+namespace panbooru::backend::library
+{
+
+QString openRemoval(QSqlDatabase &db)
+{
+    return scalar(db, QStringLiteral("select id from removal_actions")).toString();
+}
+
+static QStringList itemIdsOf(QSqlDatabase &db, const QString &sql, const QVariantList &args = {})
+{
+    QStringList ids;
+    QSqlQuery q(db);
+    if (run(db, sql, args, &q))
+        while (q.next())
+            ids.append(q.value(0).toString());
+    return ids;
+}
+
+QStringList expireRemovals(QSqlDatabase &db, qint64 now)
+{
+    const QStringList expired = itemIdsOf(
+        db,
+        QStringLiteral("select removal_memberships.item_id from removal_memberships "
+                       "join removal_actions on removal_actions.id = removal_memberships.action_id "
+                       "where removal_actions.expires_at <= ?"),
+        {now});
+    Transaction tx(db);
+    run(db, QStringLiteral("delete from removal_actions where expires_at <= ?"), {now});
+    const QStringList paths = unretainedPaths(db, expired);
+    tx.commit();
+    return paths;
+}
+
+QStringList recordHold(QSqlDatabase &db, const QList<HeldMembership> &entries, qint64 now)
+{
+    const QStringList previous = itemIdsOf(db, QStringLiteral("select item_id from removal_memberships"));
+    run(db, QStringLiteral("delete from removal_actions"));
+    if (!entries.isEmpty()) {
+        const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        run(db, QStringLiteral("insert into removal_actions (id, removed_at, expires_at) values (?, ?, ?)"),
+            {id, now, now + kRemovalHoldMs});
+        for (const HeldMembership &e : entries) {
+            run(db,
+                QStringLiteral("insert or ignore into removal_memberships "
+                               "(action_id, item_id, kind, album_id, added_at, imported) "
+                               "values (?, ?, ?, ?, ?, ?)"),
+                {id, e.itemId, e.kind, e.albumId.isEmpty() ? QVariant() : QVariant(e.albumId),
+                 e.addedAt, e.imported});
+        }
+    }
+    QSet<QString> held;
+    for (const HeldMembership &e : entries)
+        held.insert(e.itemId);
+    QStringList release;
+    for (const QString &id : previous)
+        if (!held.contains(id))
+            release.append(id);
+    return unretainedPaths(db, release);
+}
+
+UndoResult undoRemoval(QSqlDatabase &db, const QString &actionId, qint64 now)
+{
+    UndoResult result;
+    result.releasedPaths = expireRemovals(db, now);
+    const QVariant expiresAt =
+        scalar(db, QStringLiteral("select expires_at from removal_actions where id = ?"), {actionId});
+    if (!expiresAt.isValid() || now >= expiresAt.toLongLong())
+        return result;
+
+    struct Row {
+        QString itemId, kind, albumId;
+        qint64 addedAt;
+        int imported;
+    };
+    QList<Row> rows;
+    {
+        QSqlQuery q(db);
+        run(db,
+            QStringLiteral("select item_id, kind, album_id, added_at, imported from removal_memberships "
+                           "where action_id = ?"),
+            {actionId}, &q);
+        while (q.next())
+            rows.append({q.value(0).toString(), q.value(1).toString(), q.value(2).toString(),
+                         q.value(3).toLongLong(), q.value(4).toInt()});
+    }
+    Transaction tx(db);
+    QSet<QString> restored;
+    for (const Row &row : rows) {
+        if (!exists(db, QStringLiteral("select 1 from saved_items where id = ?"), {row.itemId}))
+            continue; // purged by a later removal
+        if (row.kind == QLatin1String("favorite")) {
+            run(db,
+                QStringLiteral("insert into favorites (item_id, favorited_at, imported) values (?, ?, ?) "
+                               "on conflict (item_id) do nothing"),
+                {row.itemId, row.addedAt, row.imported});
+        } else if (!row.albumId.isEmpty()) {
+            if (!exists(db, QStringLiteral("select 1 from albums where id = ?"), {row.albumId}))
+                continue; // the album was deleted meanwhile
+            run(db,
+                QStringLiteral("insert into album_items (album_id, item_id, added_at) values (?, ?, ?) "
+                               "on conflict (album_id, item_id) do nothing"),
+                {row.albumId, row.itemId, row.addedAt});
+        } else {
+            continue;
+        }
+        restored.insert(row.itemId);
+    }
+    run(db, QStringLiteral("delete from removal_actions where id = ?"), {actionId});
+    if (!tx.commit())
+        return result;
+    result.restored = true;
+    result.itemIds = QStringList(restored.cbegin(), restored.cend());
+    result.itemIds.sort();
+    return result;
+}
+
+QStringList unretainedPaths(QSqlDatabase &db, const QStringList &itemIds)
+{
+    QStringList paths;
+    QSet<QString> seen;
+    for (const QString &itemId : itemIds) {
+        if (seen.contains(itemId))
+            continue;
+        seen.insert(itemId);
+        if (exists(db, QStringLiteral("select 1 from favorites where item_id = ?"), {itemId}) ||
+            exists(db, QStringLiteral("select 1 from album_items where item_id = ?"), {itemId}))
+            continue;
+        QSqlQuery q(db);
+        if (!run(db, QStringLiteral("select media_id from saved_items where id = ?"), {itemId}, &q) ||
+            !q.next())
+            continue;
+        const QVariant mediaId = q.value(0);
+        q.finish();
+        run(db, QStringLiteral("delete from jobs where item_id = ?"), {itemId});
+        run(db, QStringLiteral("delete from album_items where item_id = ?"), {itemId});
+        run(db, QStringLiteral("delete from favorites where item_id = ?"), {itemId});
+        run(db, QStringLiteral("delete from post_snapshots where item_id = ?"), {itemId});
+        run(db, QStringLiteral("update saved_items set media_id = null where id = ?"), {itemId});
+        run(db, QStringLiteral("delete from saved_items where id = ?"), {itemId});
+        if (mediaId.isNull())
+            continue;
+        if (exists(db, QStringLiteral("select 1 from saved_items where media_id = ?"), {mediaId}))
+            continue;
+        const QString path =
+            scalar(db, QStringLiteral("select relative_path from media_objects where id = ?"), {mediaId})
+                .toString();
+        run(db, QStringLiteral("delete from media_objects where id = ?"), {mediaId});
+        if (!path.isEmpty() && !path.startsWith(u'/') && !path.contains(QLatin1String("..")))
+            paths.append(path);
+    }
+    return paths;
+}
+
+void releaseFiles(const QString &root, const QStringList &relativePaths)
+{
+    for (const QString &path : relativePaths) {
+        if (path.isEmpty() || path.startsWith(u'/') || path.contains(QLatin1String("..")))
+            continue;
+        QFile::remove(QDir(root).filePath(path));
+    }
+}
+
+} // namespace panbooru::backend::library
