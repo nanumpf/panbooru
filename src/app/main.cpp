@@ -2,6 +2,7 @@
 #include "mediaimageprovider.h"
 
 #include "backend/backend.h"
+#include "backendaccess.h"
 #include "backend/log.h"
 
 #include <QDir>
@@ -54,6 +55,7 @@ int main(int argc, char *argv[])
     }
 
     panbooru::backend::Backend backend(paths);
+    panbooru::app::setAppBackend(&backend);
     QString backendError;
     if (!backend.open(&backendError)) {
         qCritical().noquote() << "Cannot open library:" << backendError;
