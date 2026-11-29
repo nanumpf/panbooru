@@ -11,9 +11,6 @@
 
 /// QML face of the in-process backend router, available as the `Api` singleton in the Panbooru module.
 ///
-///   Api.call("POST", "/api/library/albums", { name: "x" }, function (r) {
-///       if (r.ok) use(r.data); else show(r.message, r.code, r.status, r.retryable)
-///   })
 ///
 /// Paths are server-relative. Images go through `Api.image(path)`, which yields an
 /// `image://api/...` URL served by MediaImageProvider with the session cookie.
@@ -29,19 +26,6 @@ public:
     static void setInstance(ApiBridge *bridge);
 
     panbooru::backend::Backend *backend() const { return m_backend; }
-
-    /// JSON call; `callback(result)` gets {ok, status, data, code, message, retryable, requestId}.
-    /// Returns an id for `cancel`. `body` may be undefined/null for no body.
-    Q_INVOKABLE double call(const QString &method, const QString &path, const QJSValue &body,
-                            const QJSValue &callback);
-    /// Same as `call` (there are no sessions to log out of); kept for older callers.
-    Q_INVOKABLE double callQuiet(const QString &method, const QString &path, const QJSValue &body,
-                                 const QJSValue &callback);
-    /// SvelteKit page data for routes without a JSON endpoint, e.g.
-    /// `Api.pageData("/favorites", "q=cat&sort=newest", cb)`; `r.data` is {layout, page}.
-    Q_INVOKABLE double pageData(const QString &route, const QString &query,
-                                const QJSValue &callback);
-    Q_INVOKABLE void cancel(double id);
 
     /// `image://api/<path without /api/>` for media and original derivatives, e.g.
     /// `Api.image("/api/media/" + ref + "?recipe=thumb")`.
@@ -77,12 +61,8 @@ public:
     panbooru::backend::Downloader *downloader();
 
 private:
-    std::function<void(const panbooru::backend::Result &)> deliverTo(const QJSValue &callback);
-    double send(const QString &method, const QString &path, const QJSValue &body,
-                const QJSValue &callback, bool quiet);
     double finishWith(panbooru::backend::Download *download, const QJSValue &callback);
     panbooru::backend::Backend *m_backend;
-    quint64 m_nextCall = 1;
     panbooru::backend::Downloader *m_downloader = nullptr;
     QHash<QString, QUrl> m_resolved;
 };

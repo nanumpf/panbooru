@@ -11,6 +11,17 @@
 #include <Security/Security.h>
 #endif
 
+#include <QHash>
+
+#include <QMutex>
+
+#include <QSet>
+
+#include <QWaitCondition>
+
+#include <memory>
+#include <thread>
+
 namespace panbooru::backend
 {
 
@@ -194,7 +205,85 @@ std::unique_ptr<SecretStore> makePlatformSecretStore()
     return primary;
 }
 
+namespace
+{
+/// Keeps the credentials in memory so reads on the GUI thread never touch the OS keychain: a
+/// keychain read can block on an access prompt (every rebuilt binary triggers one on macOS) and
+/// would freeze the UI. The known keys are loaded once on a worker thread; `get` waits for that
+/// at most `kWaitMs`, then answers from the cache (empty if the load is still pending).
+class CachedSecretStore : public SecretStore
+{
+    // Shared with the loader thread, which may outlive the store when the keychain is blocked on
+    // an access prompt at quit: it is detached and only touches this state.
+    struct State {
+        std::shared_ptr<SecretStore> inner;
+        QStringList preload;
+        QMutex mutex;
+        QWaitCondition done;
+        QHash<QString, QString> cache;
+        QSet<QString> touched;
+        bool ready = false;
+    };
+
+public:
+    explicit CachedSecretStore(std::unique_ptr<SecretStore> inner, QStringList preload)
+        : m_s(std::make_shared<State>())
+    {
+        m_s->inner = std::move(inner);
+        m_s->preload = std::move(preload);
+        std::thread([st = m_s] {
+            QHash<QString, QString> loaded;
+            for (const QString &key : std::as_const(st->preload))
+                loaded.insert(key, st->inner->get(key));
+            {
+                QMutexLocker lock(&st->mutex);
+                for (auto it = loaded.begin(); it != loaded.end(); ++it)
+                    if (!st->touched.contains(it.key())) // a set/remove during the load wins
+                        st->cache.insert(it.key(), it.value());
+                st->ready = true;
+            }
+            st->done.wakeAll();
+        }).detach();
+    }
+    bool set(const QString &key, const QString &value) override
+    {
+        {
+            QMutexLocker lock(&m_s->mutex);
+            m_s->cache.insert(key, value);
+            m_s->touched.insert(key);
+        }
+        return m_s->inner->set(key, value);
+    }
+    QString get(const QString &key) const override
+    {
+        QMutexLocker lock(&m_s->mutex);
+        if (!m_s->ready && !m_s->cache.contains(key))
+            m_s->done.wait(&m_s->mutex, kWaitMs);
+        if (m_s->cache.contains(key))
+            return m_s->cache.value(key);
+        if (m_s->preload.contains(key))
+            return {}; // known key, not loaded in time: never block the caller on the keychain
+        lock.unlock();
+        return m_s->inner->get(key);
+    }
+    bool remove(const QString &key) override
+    {
+        {
+            QMutexLocker lock(&m_s->mutex);
+            m_s->cache.insert(key, QString());
+            m_s->touched.insert(key);
+        }
+        return m_s->inner->remove(key);
+    }
+
+private:
+    static constexpr unsigned long kWaitMs = 150;
+    std::shared_ptr<State> m_s;
+};
+} // namespace
+
 std::unique_ptr<SecretStore> makeDefaultSecretStore(const QString &dataRoot)
+
 {
     auto file = [&] { return std::make_unique<FileSecretStore>(dataRoot + "/secrets.json"); };
     const QByteArray forced = qgetenv("PANBOORU_SECRET_BACKEND").toLower();
@@ -205,7 +294,10 @@ std::unique_ptr<SecretStore> makeDefaultSecretStore(const QString &dataRoot)
     std::unique_ptr<SecretStore> primary = makePlatformSecretStore();
     if (!primary)
         return file();
-    return std::make_unique<FallbackSecretStore>(std::move(primary), file());
+    return std::make_unique<CachedSecretStore>(
+        std::make_unique<FallbackSecretStore>(std::move(primary), file()),
+        QStringList{QStringLiteral("gelbooru.userId"), QStringLiteral("gelbooru.apiKey"),
+                    QStringLiteral("gelbooru.validated")});
 }
 
 } // namespace panbooru::backend

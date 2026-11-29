@@ -69,7 +69,7 @@ QtObject {
             height: item.height > 0 ? item.height : 190,
             tags: splitTags(item.tags),
             tagList: item.tagList,
-            mediaRef: item.id,
+            mediaRef: item.mediaRef || ("i:" + item.id),
             kind: item.kind,
             mediaType: item.mediaType,
             availability: item.availability,
