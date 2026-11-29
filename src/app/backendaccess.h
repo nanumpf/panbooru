@@ -13,6 +13,13 @@ namespace panbooru::app
 backend::Backend *appBackend();
 void setAppBackend(backend::Backend *backend);
 
+/// The running app's service of type `S` (null before the backend is set or if not installed).
+template <class S> S *service()
+{
+    backend::Backend *b = appBackend();
+    return b ? b->service<S>() : nullptr;
+}
+
 /// Typed controllers talk to services through this (C++ only, never from QML):
 ///   dispatch(this, "POST", "/api/library/albums", body, [this](const backend::Result &r) {...});
 /// `done` always runs on `context`'s thread (the GUI thread for controllers), never synchronously

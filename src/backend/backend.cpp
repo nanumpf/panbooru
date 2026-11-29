@@ -11,6 +11,14 @@ void DataPaths::ensure() const
 
 Service::Service(Backend &backend) : QObject(&backend), m_backend(backend) {}
 
+bool Service::refuseWrite(const Reply &reply) const
+{
+    if (!m_backend.inMaintenance())
+        return false;
+    reply(Result::maintenance());
+    return true;
+}
+
 Backend::Backend(const DataPaths &paths, std::unique_ptr<SecretStore> secrets, QObject *parent)
     : QObject(parent), m_paths(paths), m_db(this), m_secrets(std::move(secrets))
 {

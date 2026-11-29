@@ -9,26 +9,6 @@
 namespace panbooru::backend
 {
 
-Result Result::success(QJsonValue data, int status)
-{
-    Result r;
-    r.ok = true;
-    r.status = status;
-    r.data = std::move(data);
-    return r;
-}
-
-Result Result::failure(int status, const QString &code, const QString &message, bool retryable)
-{
-    Result r;
-    r.ok = false;
-    r.status = status;
-    r.code = code;
-    r.message = message;
-    r.retryable = retryable;
-    return r;
-}
-
 void Router::add(const QString &method, const QString &pattern, Handler handler)
 {
     m_routes.push_back({method.toUpper(),

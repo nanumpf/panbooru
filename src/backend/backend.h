@@ -28,20 +28,25 @@ struct DataPaths {
 
 class Backend;
 
-/// A backend service. Services are constructed with the Backend, register their routes on its
-/// Router, and may start work (job queues) in `start()` once the DB is open.
+/// A backend service. Services are constructed with the Backend and may start work (job queues)
+/// in `start()` once the DB is open. Callers reach them with `Backend::service<T>()` and call
+/// their typed methods; replies arrive on the GUI thread.
 class Service : public QObject
 {
     Q_OBJECT
 public:
     explicit Service(Backend &backend);
-    virtual void registerRoutes(Router &router) = 0;
+    /// Legacy: services not yet converted to typed calls still register router paths.
+    virtual void registerRoutes(Router &) {}
     virtual void start() {}
     /// Stop claiming new work; let in-flight work finish. Called at quit.
     virtual void stop() {}
 
 protected:
     Backend &backend() const { return m_backend; }
+    /// True (and `reply` answered with Result::maintenance()) while a backup or restore runs.
+    /// Every library write checks this first.
+    bool refuseWrite(const Reply &reply) const;
 
 private:
     Backend &m_backend;

@@ -3,12 +3,14 @@
 // item id, unsafe remote post id, unsafe mediaRef, tag that only hidden posts carry, or album that
 // is not marked "Show in safe mode".
 //
-// The Router can't list its routes, so the routes are listed here, and the test counts the GET and
-// PAGEDATA registrations in src/backend: a new route fails `routeListIsComplete` until it is
-// reviewed and added to `sweep()`.
+// Every service method that takes a Reply is listed here, either in kRoutes (swept: a read that
+// hands out library content) or in kNotSwept (writes and mode changes). `routeListIsComplete` scans
+// the service headers in src/backend, so a new method fails until it is reviewed. Routes that are
+// still registered on the legacy Router are listed as "GET /path" and counted the same way.
 
 #include "backend/media/mediaref.h"
 #include "backend/net/gelboorufetcher.h"
+#include "backend/workspaces/workspaceservice.h"
 #include "backendtestutil.h"
 #include "fakehttpserver.h"
 #include "safemodefixture.h"
@@ -43,12 +45,71 @@ const QStringList kRoutes{
     "GET /api/library/favorites/suggestions",
     "PAGEDATA /favorites",
     "PAGEDATA /settings",
-    "GET /api/workspaces",
-    "GET /api/workspaces/:id",
+    "WorkspaceService::list",
+    "WorkspaceService::get",
     "GET /api/library/imports/:id",
     "GET /api/library/jobs",
     "GET /api/library/originals/:id",
 };
+
+/// Typed service methods that are not swept, with the reason.
+const QHash<QString, QString> kNotSwept{
+    {"WorkspaceService::create", "write; returns the new, empty workspace"},
+    {"WorkspaceService::rename", "write"},
+    {"WorkspaceService::remove", "write"},
+    {"WorkspaceService::open", "switches safe mode to the opened workspace's own"},
+    {"WorkspaceService::writeCheckpoint", "write"},
+};
+
+/// `Class::method` of every `void method(..., Reply reply)` declared in a class derived from
+/// Service in the headers under `root`.
+QStringList typedServiceMethods(const QString &root)
+{
+    static const QRegularExpression klass(
+        QStringLiteral(R"re(\bclass\s+(\w+)\s*(?:final\s*)?:\s*public\s+(?:\w+::)*Service\b)re"));
+    static const QRegularExpression method(
+        QStringLiteral(R"re(\bvoid\s+(\w+)\s*\(([^;{]*?)\bReply\s+\w+\s*\)\s*;)re"));
+    QStringList out;
+    QDirIterator it(root, {"*.h"}, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        QFile f(it.next());
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        const QString text = QString::fromUtf8(f.readAll());
+        auto classes = klass.globalMatch(text);
+        QList<QPair<qsizetype, QString>> starts;
+        while (classes.hasNext()) {
+            const auto m = classes.next();
+            starts.append({m.capturedStart(), m.captured(1)});
+        }
+        for (int i = 0; i < starts.size(); ++i) {
+            const qsizetype from = starts[i].first;
+            const qsizetype to = i + 1 < starts.size() ? starts[i + 1].first : text.size();
+            const QString body = text.mid(from, to - from);
+            // Only public methods: split the class body at its access labels.
+            static const QRegularExpression access(QStringLiteral(R"re(\b(public|protected|private)\s*:)re"));
+            QList<QPair<qsizetype, bool>> sections{{0, false}};
+            auto labels = access.globalMatch(body);
+            while (labels.hasNext()) {
+                const auto l = labels.next();
+                sections.append({l.capturedStart(), l.captured(1) == QLatin1String("public")});
+            }
+            auto methods = method.globalMatch(body);
+            while (methods.hasNext()) {
+                const auto m = methods.next();
+                bool isPublic = false;
+                for (const auto &[at, pub] : sections)
+                    if (at <= m.capturedStart())
+                        isPublic = pub;
+                if (isPublic)
+                    out.append(starts[i].second + "::" + m.captured(1));
+            }
+        }
+    }
+    out.removeDuplicates();
+    out.sort();
+    return out;
+}
 
 QUrlQuery queryOf(const FakeRequest &r)
 {
@@ -131,10 +192,6 @@ class TstSafeModeSweep : public QObject
         QString text;
         QString what;
     };
-    struct Reply {
-        QString call;
-        Result result;
-    };
 
 private slots:
     void routeListIsComplete()
@@ -158,13 +215,34 @@ private slots:
                 found.append(QStringLiteral("%1:%2 %3").arg(QFileInfo(path).fileName()).arg(line).arg(m.captured(1)));
             }
         }
-        QVERIFY2(found.size() == kRoutes.size(),
+        const qsizetype routes =
+            std::count_if(kRoutes.begin(), kRoutes.end(), [](const QString &r) { return r.contains(' '); });
+        QVERIFY2(found.size() == routes,
                  qPrintable(QStringLiteral("src/backend registers %1 GET/PAGEDATA routes, the sweep "
                                            "knows %2. Review the new route for safe mode and add it "
                                            "to kRoutes and sweep():\n  %3")
                                 .arg(found.size())
-                                .arg(kRoutes.size())
+                                .arg(routes)
                                 .arg(found.join("\n  "))));
+
+        QStringList unreviewed;
+        QStringList known;
+        for (const QString &m : typedServiceMethods(root)) {
+            known.append(m);
+            if (!kRoutes.contains(m) && !kNotSwept.contains(m))
+                unreviewed.append(m);
+        }
+        QVERIFY2(unreviewed.isEmpty(),
+                 qPrintable("Service methods not reviewed for safe mode (add each to kRoutes and "
+                            "sweep(), or to kNotSwept with a reason):\n  " + unreviewed.join("\n  ")));
+        QStringList stale;
+        for (const QString &r : kRoutes)
+            if (!r.contains(' ') && !known.contains(r))
+                stale.append(r);
+        for (auto it = kNotSwept.begin(); it != kNotSwept.end(); ++it)
+            if (!known.contains(it.key()))
+                stale.append(it.key());
+        QVERIFY2(stale.isEmpty(), qPrintable("Listed methods that no longer exist:\n  " + stale.join("\n  ")));
     }
 
     void sweep()
@@ -204,16 +282,16 @@ private slots:
         const QJsonObject unsafePost = found.at(3).toObject();
         const QJsonObject safePost = found.at(0).toObject();
         const auto workspace = [&](const QString &name, bool safe, const QJsonObject &post) {
-            const QString id = call(b, "POST", "/api/workspaces", QJsonObject{{"name", name}, {"safeMode", safe}})
+            const QString id = runOn(b, &WorkspaceService::create, name, safe)
                                    .data.toObject()
                                    .value("id")
                                    .toString();
             const QJsonObject cp{{"id", post.value("id")}, {"width", 1}, {"height", 1},
                                  {"tags", QJsonArray{"cat"}}, {"mediaRef", post.value("mediaRef")},
                                  {"rating", post.value("rating")}};
-            const Result put = call(b, "PUT", "/api/workspaces/" + id + "/checkpoint",
-                                    QJsonObject{{"updatedAt", double(QDateTime::currentMSecsSinceEpoch() + 60'000)},
-                                                {"checkpoint", checkpointWith(QJsonArray{cp})}});
+            const Result put = runOn(b, &WorkspaceService::writeCheckpoint, id,
+                                     QDateTime::currentMSecsSinceEpoch() + 60'000,
+                                     QJsonValue(checkpointWith(QJsonArray{cp})));
             if (!put.data.toObject().value("applied").toBool())
                 qFatal("checkpoint not applied");
             return id;
@@ -245,8 +323,8 @@ private slots:
         // A removal the global Undo still offers (its id is in every layout).
         QVERIFY(call(b, "DELETE", "/api/library/favorites/" + L.s.id).ok);
 
-        // ---- claim the safe workspace ----
-        QVERIFY(call(b, "POST", "/api/workspaces/" + safeWs + "/claim", QJsonObject{}).ok);
+        // ---- open the safe workspace ----
+        QVERIFY(runOn(b, &WorkspaceService::open, safeWs).ok);
         QVERIFY(b.safeMode());
         b.setSafeMode(true);
 
@@ -273,10 +351,14 @@ private slots:
         // (Queries naming a hidden tag aren't swept: the page echoes the typed query back.
         // tst_safemodebackend checks that they find nothing.)
 
-        // route -> calls
-        QHash<QString, QStringList> calls;
+        // route -> calls: label and the call itself
+        QHash<QString, QList<QPair<QString, std::function<Result()>>>> calls;
         const auto add = [&](const QString &route, const QString &method, const QString &path) {
-            calls[route].append(method + " " + path);
+            calls[route].append({method + " " + path, [&b, method, path] { return call(b, method, path); }});
+        };
+        const auto addTyped = [&](const QString &route, const QString &label,
+                                  std::function<void(Reply)> start) {
+            calls[route].append({route + " " + label, [start] { return awaitReply(start); }});
         };
         for (int i = 0; i < kRatings.size(); ++i)
             add(kRoutes[0], "GET", QStringLiteral("/api/source/gelbooru/posts/%1").arg(kFirstPost + i));
@@ -314,9 +396,10 @@ private slots:
             for (const QString &sort : {"Newest", "Oldest", "Score", "Random"})
                 add(kRoutes[15], "PAGEDATA", "/favorites?q=" + enc(q) + "&sort=" + sort);
         add(kRoutes[16], "PAGEDATA", "/settings");
-        add(kRoutes[17], "GET", "/api/workspaces");
+        auto *workspaces = b.service<WorkspaceService>();
+        addTyped(kRoutes[17], "", [workspaces](Reply r) { workspaces->list(std::move(r)); });
         for (const QString &id : {safeWs, plainWs})
-            add(kRoutes[18], "GET", "/api/workspaces/" + id);
+            addTyped(kRoutes[18], id, [workspaces, id](Reply r) { workspaces->get(id, std::move(r)); });
         add(kRoutes[19], "GET", "/api/library/imports/nope");
         add(kRoutes[20], "GET", "/api/library/jobs");
         for (const QString &id : itemIds)
@@ -326,9 +409,8 @@ private slots:
         QStringList leaks;
         QString everything;
         for (const QString &route : kRoutes) {
-            for (const QString &c : calls.value(route)) {
-                const qsizetype space = c.indexOf(' ');
-                const Result r = call(b, c.left(space), c.mid(space + 1));
+            for (const auto &[c, run] : calls.value(route)) {
+                const Result r = run();
                 QVERIFY2(r.status != 500 && r.code != "INTERNAL", qPrintable(c + " -> " + r.message));
                 const QString text = jsonText(r);
                 everything += text;

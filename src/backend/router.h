@@ -1,5 +1,7 @@
 #pragma once
 
+#include "backend/result.h"
+
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QString>
@@ -11,29 +13,6 @@
 namespace panbooru::backend
 {
 
-/// Outcome of one backend call. Same shape as the old HTTP ApiResult so QML callbacks keep
-/// working: `{ok, status, data, code, message, retryable}`. `status` uses HTTP codes by convention
-/// (200, 400, 404, 409, 429, 502...) so pages that branch on it keep working.
-struct Result {
-    int status = 200;
-    bool ok = true;
-    QJsonValue data;
-    QString code;
-    QString message;
-    bool retryable = false;
-    QString requestId;
-    QJsonObject extra; ///< Extra error fields (e.g. matchId on 409). Merged into the QML result.
-
-    static Result success(QJsonValue data = QJsonObject(), int status = 200);
-    static Result failure(int status, const QString &code, const QString &message,
-                          bool retryable = false);
-    static Result badRequest(const QString &message) { return failure(400, "BAD_REQUEST", message); }
-    static Result notFound(const QString &message = "Not found")
-    {
-        return failure(404, "NOT_FOUND", message);
-    }
-};
-
 struct Request {
     QString method; ///< GET POST PUT PATCH DELETE, or PAGEDATA (see Router).
     QString path;   ///< Without query, e.g. /api/library/albums/abc.
@@ -42,7 +21,6 @@ struct Request {
     QVariantMap params; ///< Path parameters from the pattern (":id" -> params["id"]).
 };
 
-using Reply = std::function<void(const Result &)>;
 using Handler = std::function<void(const Request &, Reply)>;
 
 /// In-process replacement for the HTTP API. Routes keep the legacy paths (docs/API.md and

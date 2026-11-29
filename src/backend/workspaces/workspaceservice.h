@@ -7,10 +7,12 @@ namespace panbooru::backend
 
 /// Workspaces (docs/NATIVE-PLAN.md section 8): named sets of open views plus a checkpoint.
 ///
-/// Routes keep the legacy paths and shapes (docs/api/workspaces/*.json). The lease protocol is
-/// gone (one process, guarded by a lock file in main): `claim` just stamps `lastAccessedAt` and
-/// returns the workspace, `heartbeat` and `release` are successful no-ops, and `heldByOther` is
-/// always false. `instanceId` fields are accepted and ignored.
+/// One process owns the library (a lock file in main), so there are no leases: `open` stamps
+/// `lastAccessedAt`, decides safe mode and returns the workspace; `close` puts safe mode back on
+/// until the next workspace is opened.
+///
+/// Shapes: a summary is `{id, name, safeMode, updatedAt, lastAccessedAt}`; a workspace adds
+/// `checkpoint` (core::checkpointToJson).
 class WorkspaceService : public Service
 {
     Q_OBJECT
@@ -20,19 +22,35 @@ public:
     static constexpr qint64 kCheckpointMaxBytes = 8 * 1024 * 1024;
 
     explicit WorkspaceService(Backend &backend) : Service(backend) {}
-    void registerRoutes(Router &router) override;
 
     /// Trimmed, whitespace-collapsed name; empty when missing or over `kNameMax`.
-    static QString cleanName(const QJsonValue &value);
+    static QString cleanName(const QString &value);
+
+    /// `{workspaces: [summary]}`, most recently opened first.
+    void list(Reply reply);
+    /// Creates and opens a workspace. BAD_REQUEST for an empty name, WORKSPACE_LIMIT past `kLimit`.
+    void create(const QString &name, bool safeMode, Reply reply);
+    /// The workspace. While a safe workspace is open, another workspace's checkpoint reads as
+    /// empty (docs/SAFE-MODE-PLAN.md rule 5). NOT_FOUND when missing.
+    void get(const QString &id, Reply reply);
+    /// `{id, name}`. BAD_REQUEST, NOT_FOUND.
+    void rename(const QString &id, const QString &name, Reply reply);
+    /// `{id, deleted: true}`. NOT_FOUND.
+    void remove(const QString &id, Reply reply);
+    /// Opens the workspace: stamps lastAccessedAt, sets safe mode, returns the workspace.
+    void open(const QString &id, Reply reply);
+    /// No workspace is open any more: safe mode fails closed until the next `open`/`create`.
+    void close();
+    /// Stores `checkpoint` stamped `updatedAt` (ms) unless the stored one is newer:
+    /// `{applied, updatedAt}`. BAD_REQUEST for an invalid checkpoint, PAYLOAD_TOO_LARGE past
+    /// `kCheckpointMaxBytes`, NOT_FOUND.
+    void writeCheckpoint(const QString &id, qint64 updatedAt, const QJsonValue &checkpoint,
+                         Reply reply);
+    /// The same write, finished before returning. For quitting only (blocks on the DB thread).
+    Result writeCheckpointNow(const QString &id, qint64 updatedAt, const QJsonValue &checkpoint);
 
 private:
-    void list(const Request &req, Reply reply);
-    void create(const Request &req, Reply reply);
-    void get(const Request &req, Reply reply);
-    void rename(const Request &req, Reply reply);
-    void remove(const Request &req, Reply reply);
-    void claim(const Request &req, Reply reply);
-    void writeCheckpoint(const Request &req, Reply reply);
+    std::optional<Result> checkCheckpoint(const QJsonValue &checkpoint, QString *text) const;
 };
 
 } // namespace panbooru::backend

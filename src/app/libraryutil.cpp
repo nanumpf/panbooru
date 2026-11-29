@@ -17,7 +17,6 @@ QVariantMap resultMap(const backend::Result &r)
     out.insert(QStringLiteral("code"), r.code);
     out.insert(QStringLiteral("message"), r.message);
     out.insert(QStringLiteral("retryable"), r.retryable);
-    out.insert(QStringLiteral("requestId"), r.requestId);
     for (auto it = r.extra.begin(); it != r.extra.end(); ++it)
         out.insert(it.key(), it.value().toVariant());
     return out;

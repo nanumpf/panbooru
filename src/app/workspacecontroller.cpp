@@ -9,13 +9,11 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
-#include <QEventLoop>
 #include <QJsonArray>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
-#include <QUuid>
 
 using namespace panbooru::core;
 
@@ -24,8 +22,7 @@ namespace
 
 WorkspaceController *s_instance = nullptr;
 
-const QString kLostNotice =
-    QStringLiteral("That workspace was taken over in another window or device.");
+const QString kGoneNotice = QStringLiteral("That workspace no longer exists.");
 
 QStringList viewIds(const NavigationState &state)
 {
@@ -59,13 +56,6 @@ RowSignature signatureOf(const ExplorationView &view, const QString &activeId)
 qint64 nowMs()
 {
     return QDateTime::currentMSecsSinceEpoch();
-}
-
-QString randomInstanceId()
-{
-    return (QUuid::createUuid().toString(QUuid::WithoutBraces) +
-            QUuid::createUuid().toString(QUuid::WithoutBraces))
-        .remove(QLatin1Char('-'));
 }
 
 } // namespace
@@ -166,12 +156,11 @@ WorkspaceController::WorkspaceController(panbooru::backend::Backend *backend, QO
     m_model.setParent(this);
     m_writeTimer.setSingleShot(true);
     connect(&m_writeTimer, &QTimer::timeout, this, [this] { send(); });
-    loadInstance();
     m_model.sync(m_nav);
     m_activeMap = viewMap(activeView(m_nav));
     if (QCoreApplication::instance())
         connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this,
-                &WorkspaceController::releaseForQuit);
+                &WorkspaceController::closeForQuit);
 }
 
 WorkspaceController::~WorkspaceController() = default;
@@ -188,18 +177,6 @@ WorkspaceController *WorkspaceController::create(QQmlEngine *, QJSEngine *)
 void WorkspaceController::setInstance(WorkspaceController *controller)
 {
     s_instance = controller;
-}
-
-QString WorkspaceController::lostNotice() const
-{
-    return kLostNotice;
-}
-
-void WorkspaceController::loadInstance()
-{
-    // The backend ignores instance ids (one process, guarded by a lock file in main); the field
-    // stays in request bodies so the legacy route shapes are unchanged.
-    m_instance = randomInstanceId();
 }
 
 void WorkspaceController::rememberLast(const QString &id)
@@ -224,18 +201,14 @@ int WorkspaceController::closedCount() const
 // --- session protocol
 // -----------------------------------------------------------------------------
 
-void WorkspaceController::call(const QByteArray &method, const QString &path,
-                               const QJsonValue &body, ReplyHandler handler)
+panbooru::backend::WorkspaceService *WorkspaceController::service() const
 {
-    // In-process: the router replies on any thread, the handler runs on this (GUI) thread.
-    m_backend->router().dispatch(QString::fromLatin1(method), path, body,
-                                 panbooru::app::replyOn(this, std::move(handler)));
+    return m_backend->service<panbooru::backend::WorkspaceService>();
 }
 
-QString WorkspaceController::workspacePath(const QString &id, const QString &suffix) const
+panbooru::backend::Reply WorkspaceController::on(ReplyHandler handler)
 {
-    return QStringLiteral("/api/workspaces/") + QString::fromLatin1(QUrl::toPercentEncoding(id)) +
-           suffix;
+    return panbooru::app::replyOn(this, std::move(handler));
 }
 
 void WorkspaceController::setPhase(const QString &phase)
@@ -288,7 +261,7 @@ void WorkspaceController::start()
         showPicker();
         return;
     }
-    claim(last, false, [this](bool entered) {
+    open(last, [this](bool entered) {
         if (!entered)
             showPicker();
     });
@@ -312,10 +285,7 @@ void WorkspaceController::refreshWorkspaces()
 
 void WorkspaceController::fetchWorkspaces(std::function<void()> done)
 {
-    call("GET",
-         QStringLiteral("/api/workspaces?instanceId=") +
-             QString::fromLatin1(QUrl::toPercentEncoding(m_instance)),
-         QJsonValue::Undefined, [this, done = std::move(done)](const Reply &reply) {
+    service()->list(on([this, done = std::move(done)](const Reply &reply) {
              if (!reply.ok) {
                  setError(reply.message);
              } else {
@@ -327,7 +297,7 @@ void WorkspaceController::fetchWorkspaces(std::function<void()> done)
              }
              if (done)
                  done();
-         });
+         }));
 }
 
 QString WorkspaceController::defaultWorkspaceName() const
@@ -338,34 +308,26 @@ QString WorkspaceController::defaultWorkspaceName() const
     return panbooru::core::defaultWorkspaceName(taken);
 }
 
-void WorkspaceController::claim(const QString &id, bool takeover, std::function<void(bool)> done)
+void WorkspaceController::open(const QString &id, std::function<void(bool)> done)
 {
-    call("POST", workspacePath(id, QStringLiteral("/claim")),
-         QJsonObject{{"instanceId", m_instance}, {"takeover", takeover}},
-         [this, id, done = std::move(done)](const Reply &reply) {
-             if (!reply.ok) {
-                 if (reply.status == 409)
-                     setError(
-                         QStringLiteral("That workspace is open in another window or device."));
-                 else if (reply.status == 404)
-                     setError(QStringLiteral("That workspace no longer exists."));
-                 else
-                     setError(reply.message);
-                 if (lastWorkspace() == id)
-                     rememberLast({});
-                 done(false);
-                 return;
-             }
-             enter(reply.data.toObject());
-             done(true);
-         });
+    service()->open(id, on([this, id, done = std::move(done)](const Reply &reply) {
+        if (!reply.ok) {
+            setError(reply.code == QLatin1String("NOT_FOUND") ? kGoneNotice : reply.message);
+            if (lastWorkspace() == id)
+                rememberLast({});
+            done(false);
+            return;
+        }
+        enter(reply.data.toObject());
+        done(true);
+    }));
 }
 
-void WorkspaceController::openWorkspace(const QString &id, bool takeover)
+void WorkspaceController::openWorkspace(const QString &id)
 {
     setBusy(true);
     setError({});
-    claim(id, takeover, [this](bool entered) {
+    open(id, [this](bool entered) {
         setBusy(false);
         if (!entered)
             refreshWorkspaces();
@@ -376,21 +338,19 @@ void WorkspaceController::createWorkspace(const QString &name, bool safeMode)
 {
     setBusy(true);
     setError({});
-    call("POST", QStringLiteral("/api/workspaces"),
-         QJsonObject{{"name", name}, {"safeMode", safeMode}, {"instanceId", m_instance}},
-         [this](const Reply &reply) {
-             setBusy(false);
-             if (!reply.ok) {
-                 setError(reply.message);
-                 return;
-             }
-             enter(reply.data.toObject());
-         });
+    service()->create(name, safeMode, on([this](const Reply &reply) {
+        setBusy(false);
+        if (!reply.ok) {
+            setError(reply.message);
+            return;
+        }
+        enter(reply.data.toObject());
+    }));
 }
 
 void WorkspaceController::renameWorkspace(const QString &id, const QString &name)
 {
-    call("PATCH", workspacePath(id), QJsonObject{{"name", name}}, [this, id](const Reply &reply) {
+    service()->rename(id, name, on([this, id](const Reply &reply) {
         if (!reply.ok) {
             setError(reply.message);
             return;
@@ -400,28 +360,23 @@ void WorkspaceController::renameWorkspace(const QString &id, const QString &name
             emit workspaceChanged();
         }
         refreshWorkspaces();
-    });
+    }));
 }
 
 void WorkspaceController::deleteWorkspace(const QString &id)
 {
-    call("DELETE",
-         workspacePath(id) + QStringLiteral("?instanceId=") +
-             QString::fromLatin1(QUrl::toPercentEncoding(m_instance)),
-         QJsonValue::Undefined, [this](const Reply &reply) {
-             if (!reply.ok)
-                 setError(reply.message);
-             refreshWorkspaces();
-         });
+    service()->remove(id, on([this](const Reply &reply) {
+        if (!reply.ok)
+            setError(reply.message);
+        refreshWorkspaces();
+    }));
 }
 
 void WorkspaceController::switchWorkspace()
 {
     send([this] {
-        const QString id = m_currentId;
-        if (!id.isEmpty())
-            call("POST", workspacePath(id, QStringLiteral("/release")),
-                 QJsonObject{{"instanceId", m_instance}}, [](const Reply &) {});
+        if (!m_currentId.isEmpty())
+            service()->close();
         releaseHold();
         showWorkspace(std::nullopt);
         setPhase(QStringLiteral("picker"));
@@ -434,7 +389,7 @@ void WorkspaceController::enter(const QJsonObject &workspace)
 {
     releaseHold();
     m_epoch++;
-    m_released = false;
+    m_closedForQuit = false;
     const auto server = parseCheckpoint(workspace.value("checkpoint"));
     m_memory = server ? *server : emptyCheckpoint();
     const qint64 updatedAt = qint64(workspace.value("updatedAt").toDouble());
@@ -481,8 +436,8 @@ void WorkspaceController::lose()
     showWorkspace(std::nullopt);
     setPhase(QStringLiteral("picker"));
     emit workspaceLeft();
-    emit notice(kLostNotice);
-    showPicker(kLostNotice);
+    emit notice(kGoneNotice);
+    showPicker(kGoneNotice);
 }
 
 void WorkspaceController::scheduleWrite(int delayMs)
@@ -522,13 +477,11 @@ void WorkspaceController::send(std::function<void()> done)
         return;
     }
     const qint64 updatedAt = std::max(m_dirtyAt, m_seenAt);
-    const QJsonObject body{{"instanceId", m_instance},
-                           {"updatedAt", double(updatedAt)},
-                           {"checkpoint", checkpointToJson(*m_memory)}};
     const quint64 epoch = m_epoch;
     m_writing = true;
-    call("PUT", workspacePath(m_currentId, QStringLiteral("/checkpoint")), body,
-         [this, epoch, updatedAt](const Reply &reply) {
+    service()->writeCheckpoint(
+        m_currentId, updatedAt, checkpointToJson(*m_memory),
+        on([this, epoch, updatedAt](const Reply &reply) {
              m_writing = false;
              if (epoch == m_epoch && m_holding) {
                  if (reply.ok) {
@@ -538,14 +491,14 @@ void WorkspaceController::send(std::function<void()> done)
                          m_seenAt, qint64(reply.data.toObject().value("updatedAt").toDouble()));
                      if (m_dirtyAt > m_writtenAt)
                          scheduleWrite();
-                 } else if (reply.status == 413) {
+                 } else if (reply.code == QLatin1String("PAYLOAD_TOO_LARGE")) {
                      // Retrying the same body cannot succeed. The next change tries again.
                      setSaveFailed(true);
-                 } else if (reply.status == 409 || reply.status == 404) {
+                 } else if (reply.code == QLatin1String("NOT_FOUND")) {
                      lose();
                      return;
                  } else {
-                     scheduleWrite(kHeartbeatMs);
+                     scheduleWrite(kRetryMs);
                  }
              }
              if (m_flushAgain) {
@@ -554,43 +507,21 @@ void WorkspaceController::send(std::function<void()> done)
                  return;
              }
              finishWaiters();
-         });
+         }));
 }
 
-void WorkspaceController::releaseForQuit()
+void WorkspaceController::closeForQuit()
 {
-    if (m_released || !m_holding || m_currentId.isEmpty())
+    if (m_closedForQuit || !m_holding || m_currentId.isEmpty())
         return;
-    m_released = true;
-    const QString id = m_currentId;
-    const bool pending = m_memory && m_dirtyAt > m_writtenAt;
-    QEventLoop loop;
-    QTimer guard;
-    guard.setSingleShot(true);
-    connect(&guard, &QTimer::timeout, &loop, &QEventLoop::quit);
-    guard.start(2500);
-    const auto release = [this, id, &loop] {
-        call("POST", workspacePath(id, QStringLiteral("/release")),
-             QJsonObject{{"instanceId", m_instance}}, [&loop](const Reply &) { loop.quit(); });
-    };
-    if (pending) {
-        const QJsonObject body{{"instanceId", m_instance},
-                               {"updatedAt", double(std::max(m_dirtyAt, m_seenAt))},
-                               {"checkpoint", checkpointToJson(*m_memory)},
-                               {"release", true}};
-        call("PUT", workspacePath(id, QStringLiteral("/checkpoint")), body,
-             [&loop, release](const Reply &reply) {
-                 // Too large to store: still give the workspace back.
-                 if (reply.status == 413)
-                     release();
-                 else
-                     loop.quit();
-             });
-    } else {
-        release();
-    }
-    loop.exec();
-    // Nothing is written after this; a late debounce timer would only be refused.
+    m_closedForQuit = true;
+    // Quitting: write what is pending now, on the DB thread, before the backend shuts down. An
+    // over-large checkpoint is dropped (the previous one stays).
+    if (m_memory && m_dirtyAt > m_writtenAt)
+        service()->writeCheckpointNow(m_currentId, std::max(m_dirtyAt, m_seenAt),
+                                      checkpointToJson(*m_memory));
+    service()->close();
+    // Nothing is written after this.
     m_holding = false;
     m_writeTimer.stop();
 }

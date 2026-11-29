@@ -4,6 +4,7 @@
 
 #include "backend/media/derivativeservice.h"
 #include "backend/net/gelboorufetcher.h"
+#include "backend/workspaces/workspaceservice.h"
 #include "backendtestutil.h"
 #include "fakehttpserver.h"
 #include "mediatestutil.h"
@@ -156,73 +157,50 @@ private slots:
     void workspaceCreateWithAndWithoutSafeMode()
     {
         TestBackend tb;
-        const Result plain = tb.call("POST", "/api/workspaces", QJsonObject{{"name", "Plain"}});
-        QCOMPARE(plain.status, 201);
+        const Result plain = tb.run(&WorkspaceService::create, "Plain", false);
+        QVERIFY(plain.ok);
         QCOMPARE(obj(plain).value("safeMode").toBool(true), false);
         QVERIFY(!tb.backend->safeMode());
 
-        const Result safe =
-            tb.call("POST", "/api/workspaces", QJsonObject{{"name", "Safe"}, {"safeMode", true}});
-        QCOMPARE(safe.status, 201);
+        const Result safe = tb.run(&WorkspaceService::create, "Safe", true);
+        QVERIFY(safe.ok);
         QCOMPARE(obj(safe).value("safeMode").toBool(), true);
-        QVERIFY(tb.backend->safeMode()); // the new workspace is held
+        QVERIFY(tb.backend->safeMode()); // the new workspace is the open one
 
-        const Result explicitOff =
-            tb.call("POST", "/api/workspaces", QJsonObject{{"name", "Off"}, {"safeMode", false}});
-        QCOMPARE(obj(explicitOff).value("safeMode").toBool(true), false);
+        QVERIFY(tb.run(&WorkspaceService::create, "Off", false).ok);
         QVERIFY(!tb.backend->safeMode());
 
-        QCOMPARE(tb.call("POST", "/api/workspaces", QJsonObject{{"name", "Bad"}, {"safeMode", "yes"}})
-                     .status,
-                 400);
-        QCOMPARE(tb.call("POST", "/api/workspaces", QJsonObject{{"name", "Bad"}, {"safeMode", 1}}).status,
-                 400);
-
         QHash<QString, bool> listed;
-        for (const QJsonValue &v : obj(tb.call("GET", "/api/workspaces")).value("workspaces").toArray())
+        for (const QJsonValue &v : obj(tb.run(&WorkspaceService::list)).value("workspaces").toArray())
             listed.insert(v.toObject().value("name").toString(), v.toObject().value("safeMode").toBool());
         QCOMPARE(listed.size(), 3);
         QCOMPARE(listed.value("Plain", true), false);
         QCOMPARE(listed.value("Safe"), true);
         QCOMPARE(listed.value("Off", true), false);
         const QString safeId = obj(safe).value("id").toString();
-        QCOMPARE(obj(tb.call("GET", "/api/workspaces/" + safeId)).value("safeMode").toBool(), true);
+        QCOMPARE(obj(tb.run(&WorkspaceService::get, safeId)).value("safeMode").toBool(), true);
     }
 
-    void workspacePatchRejectsSafeMode()
+    void workspaceRenameKeepsSafeMode()
     {
+        // Safe mode is fixed at creation: rename takes a name only.
         TestBackend tb;
-        const QString id = obj(tb.call("POST", "/api/workspaces",
-                                       QJsonObject{{"name", "Safe"}, {"safeMode", true}}))
-                               .value("id")
-                               .toString();
-        QCOMPARE(tb.call("PATCH", "/api/workspaces/" + id, QJsonObject{{"safeMode", false}}).status, 400);
-        QCOMPARE(tb.call("PATCH", "/api/workspaces/" + id,
-                         QJsonObject{{"name", "Renamed"}, {"safeMode", false}})
-                     .status,
-                 400);
-        QCOMPARE(tb.call("PATCH", "/api/workspaces/" + id, QJsonObject{{"safeMode", true}}).status, 400);
-        const QJsonObject ws = obj(tb.call("GET", "/api/workspaces/" + id));
-        QCOMPARE(ws.value("name").toString(), QString("Safe"));
+        const QString id = obj(tb.run(&WorkspaceService::create, "Safe", true)).value("id").toString();
+        QVERIFY(tb.run(&WorkspaceService::rename, id, "Renamed").ok);
+        const QJsonObject ws = obj(tb.run(&WorkspaceService::get, id));
+        QCOMPARE(ws.value("name").toString(), QString("Renamed"));
         QCOMPARE(ws.value("safeMode").toBool(), true);
-        // Renaming alone still works and keeps the mode.
-        QVERIFY(tb.call("PATCH", "/api/workspaces/" + id, QJsonObject{{"name", "Renamed"}}).ok);
-        QCOMPARE(obj(tb.call("GET", "/api/workspaces/" + id)).value("safeMode").toBool(), true);
     }
 
-    void workspaceClaimAndReleaseSetSafeMode()
+    void workspaceOpenAndCloseSetSafeMode()
     {
         TestBackend tb;
-        const QString safe = obj(tb.call("POST", "/api/workspaces",
-                                         QJsonObject{{"name", "Safe"}, {"safeMode", true}}))
-                                 .value("id")
-                                 .toString();
-        const QString plain =
-            obj(tb.call("POST", "/api/workspaces", QJsonObject{{"name", "Plain"}})).value("id").toString();
+        const QString safe = obj(tb.run(&WorkspaceService::create, "Safe", true)).value("id").toString();
+        const QString plain = obj(tb.run(&WorkspaceService::create, "Plain", false)).value("id").toString();
         QVERIFY(!tb.backend->safeMode());
 
         QSignalSpy changed(tb.backend.get(), &Backend::changed);
-        QVERIFY(tb.call("POST", "/api/workspaces/" + safe + "/claim", QJsonObject{}).ok);
+        QVERIFY(tb.run(&WorkspaceService::open, safe).ok);
         QVERIFY(tb.backend->safeMode());
         QSet<QString> kinds;
         for (const auto &args : changed)
@@ -230,33 +208,30 @@ private slots:
         for (const char *kind : {"safeMode", "albums", "items", "favorites", "saved"})
             QVERIFY2(kinds.contains(kind), kind);
 
-        // Claiming the same mode again changes nothing.
+        // Opening the same mode again changes nothing.
         changed.clear();
-        QVERIFY(tb.call("POST", "/api/workspaces/" + safe + "/claim", QJsonObject{}).ok);
+        QVERIFY(tb.run(&WorkspaceService::open, safe).ok);
         for (const auto &args : changed)
             QVERIFY(args.first().toString() != "safeMode");
 
-        QVERIFY(tb.call("POST", "/api/workspaces/" + plain + "/claim", QJsonObject{}).ok);
+        QVERIFY(tb.run(&WorkspaceService::open, plain).ok);
         QVERIFY(!tb.backend->safeMode());
-        // Released: nothing held, fail closed.
-        QVERIFY(tb.call("POST", "/api/workspaces/" + plain + "/release", QJsonObject{}).ok);
+        // Closed: nothing open, fail closed.
+        tb.svc<WorkspaceService>()->close();
         QVERIFY(tb.backend->safeMode());
-        // A failed claim leaves the flag alone.
-        QCOMPARE(tb.call("POST", "/api/workspaces/nope/claim", QJsonObject{}).status, 404);
+        // A failed open leaves the flag alone.
+        QCOMPARE(tb.run(&WorkspaceService::open, "nope").code, QString("NOT_FOUND"));
         QVERIFY(tb.backend->safeMode());
-        QVERIFY(tb.call("POST", "/api/workspaces/" + plain + "/claim", QJsonObject{}).ok);
+        QVERIFY(tb.run(&WorkspaceService::open, plain).ok);
         QVERIFY(!tb.backend->safeMode());
-        QCOMPARE(tb.call("POST", "/api/workspaces/nope/claim", QJsonObject{}).status, 404);
+        QCOMPARE(tb.run(&WorkspaceService::open, "nope").code, QString("NOT_FOUND"));
         QVERIFY(!tb.backend->safeMode());
     }
 
-    void workspaceClaimSeedsRatings()
+    void workspaceOpenSeedsRatings()
     {
         TestBackend tb;
-        const QString id = obj(tb.call("POST", "/api/workspaces",
-                                       QJsonObject{{"name", "Safe"}, {"safeMode", true}}))
-                               .value("id")
-                               .toString();
+        const QString id = obj(tb.run(&WorkspaceService::create, "Safe", true)).value("id").toString();
         const QString goodRef = MediaRef::remote(QUrl("https://img3.gelbooru.com/images/a/b/good.png"));
         const QString badRef = MediaRef::remote(QUrl("https://img3.gelbooru.com/images/a/b/bad.png"));
         const QString bareRef = MediaRef::remote(QUrl("https://img3.gelbooru.com/images/a/b/bare.png"));
@@ -268,12 +243,13 @@ private slots:
         good.insert("previewRef", goodPreview);
         QJsonObject bad = checkpointPost("502", "explicit", badRef);
         bad.insert("previewRef", badPreview);
-        const QJsonObject body{
-            {"updatedAt", double(QDateTime::currentMSecsSinceEpoch() + 60'000)},
-            {"checkpoint", checkpointWith(QJsonArray{good, bad, bare})}};
-        QVERIFY(obj(tb.call("PUT", "/api/workspaces/" + id + "/checkpoint", body)).value("applied").toBool());
+        QVERIFY(obj(tb.run(&WorkspaceService::writeCheckpoint, id,
+                           QDateTime::currentMSecsSinceEpoch() + 60'000,
+                           QJsonValue(checkpointWith(QJsonArray{good, bad, bare}))))
+                    .value("applied")
+                    .toBool());
         QVERIFY(!tb.backend->ratings().isSafeRef(goodRef));
-        QVERIFY(tb.call("POST", "/api/workspaces/" + id + "/claim", QJsonObject{}).ok);
+        QVERIFY(tb.run(&WorkspaceService::open, id).ok);
         RatingRegistry &r = tb.backend->ratings();
         QVERIFY(r.isSafePost("501"));
         QVERIFY(r.isSafeRef(goodRef));
@@ -289,33 +265,30 @@ private slots:
     {
         TestBackend tb;
         const auto make = [&](const QString &name, bool safe, const QString &postId) {
-            const QString id = obj(tb.call("POST", "/api/workspaces",
-                                           QJsonObject{{"name", name}, {"safeMode", safe}}))
-                                   .value("id")
-                                   .toString();
+            const QString id = obj(tb.run(&WorkspaceService::create, name, safe)).value("id").toString();
             const QString ref = MediaRef::remote(QUrl("https://img3.gelbooru.com/images/a/b/" + postId + ".png"));
-            const QJsonObject body{
-                {"updatedAt", double(QDateTime::currentMSecsSinceEpoch() + 60'000)},
-                {"checkpoint", checkpointWith(QJsonArray{checkpointPost(postId, safe ? "general" : "explicit", ref)})}};
-            if (!obj(tb.call("PUT", "/api/workspaces/" + id + "/checkpoint", body)).value("applied").toBool())
+            const QJsonObject checkpoint =
+                checkpointWith(QJsonArray{checkpointPost(postId, safe ? "general" : "explicit", ref)});
+            if (!obj(tb.run(&WorkspaceService::writeCheckpoint, id,
+                            QDateTime::currentMSecsSinceEpoch() + 60'000, QJsonValue(checkpoint)))
+                     .value("applied")
+                     .toBool())
                 qFatal("checkpoint not applied");
             return id;
         };
         const QString plain = make("Plain", false, "601");
         const QString safe = make("Safe", true, "602");
-        const auto posts = [&](const QString &id) {
-            return jsonText(tb.call("GET", "/api/workspaces/" + id));
-        };
+        const auto posts = [&](const QString &id) { return jsonText(tb.run(&WorkspaceService::get, id)); };
         tb.backend->setSafeMode(false);
         QVERIFY(posts(plain).contains("\"601\""));
         QVERIFY(posts(safe).contains("\"602\""));
         tb.backend->setSafeMode(true);
         QVERIFY(!posts(plain).contains("\"601\""));
-        QCOMPARE(obj(tb.call("GET", "/api/workspaces/" + plain)).value("name").toString(), QString("Plain"));
+        QCOMPARE(obj(tb.run(&WorkspaceService::get, plain)).value("name").toString(), QString("Plain"));
         QVERIFY(posts(safe).contains("\"602\""));
-        // Claiming the normal workspace still restores its views.
-        const Result claimed = tb.call("POST", "/api/workspaces/" + plain + "/claim", QJsonObject{});
-        QVERIFY(jsonText(claimed).contains("\"601\""));
+        // Opening the normal workspace still restores its views.
+        const Result opened = tb.run(&WorkspaceService::open, plain);
+        QVERIFY(jsonText(opened).contains("\"601\""));
         QVERIFY(!tb.backend->safeMode());
     }
 

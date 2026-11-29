@@ -1,3 +1,4 @@
+#include "backend/workspaces/workspaceservice.h"
 #include "backendtestutil.h"
 
 #include <QJsonArray>
@@ -31,87 +32,87 @@ private slots:
     void lifecycle()
     {
         TestBackend tb;
-        QCOMPARE(tb.call("GET", "/api/workspaces").data.toObject()["workspaces"].toArray().size(), 0);
-        QCOMPARE(tb.call("POST", "/api/workspaces", QJsonObject{{"name", "  "}}).status, 400);
+        QCOMPARE(tb.run(&WorkspaceService::list).data.toObject()["workspaces"].toArray().size(), 0);
+        QCOMPARE(tb.run(&WorkspaceService::create, "  ", false).code, QString("BAD_REQUEST"));
 
-        const Result made = tb.call("POST", "/api/workspaces", QJsonObject{{"name", "  My   space "}});
-        QCOMPARE(made.status, 201);
+        const Result made = tb.run(&WorkspaceService::create, "  My   space ", false);
+        QVERIFY(made.ok);
         const QJsonObject ws = made.data.toObject();
         const QString id = ws["id"].toString();
         QCOMPARE(ws["name"].toString(), "My space");
         QCOMPARE(ws["checkpoint"].toObject()["version"].toInt(), 1);
+        QVERIFY(!ws.contains("heldByOther"));
 
-        QCOMPARE(tb.call("PATCH", "/api/workspaces/" + id, QJsonObject{{"name", "Renamed"}}).status,
-                 200);
-        QCOMPARE(tb.call("GET", "/api/workspaces/" + id).data.toObject()["name"].toString(),
-                 "Renamed");
-        QCOMPARE(tb.call("GET", "/api/workspaces/nope").status, 404);
-        QCOMPARE(tb.call("PATCH", "/api/workspaces/nope", QJsonObject{{"name", "x"}}).status, 404);
+        QVERIFY(tb.run(&WorkspaceService::rename, id, "Renamed").ok);
+        QCOMPARE(tb.run(&WorkspaceService::get, id).data.toObject()["name"].toString(), "Renamed");
+        QCOMPARE(tb.run(&WorkspaceService::get, "nope").code, QString("NOT_FOUND"));
+        QCOMPARE(tb.run(&WorkspaceService::rename, "nope", "x").code, QString("NOT_FOUND"));
 
-        // Lease routes are successful no-ops.
-        QVERIFY(tb.call("POST", "/api/workspaces/" + id + "/heartbeat", QJsonObject{}).ok);
-        QVERIFY(tb.call("POST", "/api/workspaces/" + id + "/release", QJsonObject{}).ok);
-        const Result claimed = tb.call("POST", "/api/workspaces/" + id + "/claim",
-                                       QJsonObject{{"instanceId", "x"}, {"takeover", false}});
-        QVERIFY(claimed.ok);
-        QCOMPARE(claimed.data.toObject()["id"].toString(), id);
+        const Result opened = tb.run(&WorkspaceService::open, id);
+        QVERIFY(opened.ok);
+        QCOMPARE(opened.data.toObject()["id"].toString(), id);
 
-        QVERIFY(tb.call("DELETE", "/api/workspaces/" + id).data.toObject()["deleted"].toBool());
-        QCOMPARE(tb.call("DELETE", "/api/workspaces/" + id).status, 404);
+        QVERIFY(tb.run(&WorkspaceService::remove, id).data.toObject()["deleted"].toBool());
+        QCOMPARE(tb.run(&WorkspaceService::remove, id).code, QString("NOT_FOUND"));
     }
     void checkpointRoundTripAndOrdering()
     {
         TestBackend tb;
-        const QString a = tb.call("POST", "/api/workspaces", QJsonObject{{"name", "A"}})
-                              .data.toObject()["id"].toString();
+        const QString a = tb.run(&WorkspaceService::create, "A", false).data.toObject()["id"].toString();
         QTest::qWait(5);
-        const QString b = tb.call("POST", "/api/workspaces", QJsonObject{{"name", "B"}})
-                              .data.toObject()["id"].toString();
+        const QString b = tb.run(&WorkspaceService::create, "B", false).data.toObject()["id"].toString();
         auto order = [&] {
             QStringList names;
             const QJsonArray list =
-                tb.call("GET", "/api/workspaces").data.toObject()["workspaces"].toArray();
+                tb.run(&WorkspaceService::list).data.toObject()["workspaces"].toArray();
             for (const QJsonValue &v : list)
                 names << v.toObject()["name"].toString();
             return names;
         };
         QCOMPARE(order(), (QStringList{"B", "A"}));
         QTest::qWait(5);
-        tb.call("POST", "/api/workspaces/" + a + "/claim", QJsonObject{});
+        QVERIFY(tb.run(&WorkspaceService::open, a).ok);
         QCOMPARE(order(), (QStringList{"A", "B"}));
 
-        Result put = tb.call("PUT", "/api/workspaces/" + b + "/checkpoint",
-                             QJsonObject{{"updatedAt", 5000000000000.0},
-                                         {"checkpoint", sampleCheckpoint()}});
+        const qint64 future = 5000000000000;
+        Result put = tb.run(&WorkspaceService::writeCheckpoint, b, future,
+                            QJsonValue(sampleCheckpoint()));
         QVERIFY(put.ok);
         QVERIFY(put.data.toObject()["applied"].toBool());
-        const QJsonObject got = tb.call("GET", "/api/workspaces/" + b).data.toObject();
-        QCOMPARE(got["updatedAt"].toDouble(), 5000000000000.0);
+        const QJsonObject got = tb.run(&WorkspaceService::get, b).data.toObject();
+        QCOMPARE(got["updatedAt"].toDouble(), double(future));
         QCOMPARE(got["checkpoint"].toObject()["views"].toArray().size(), 1);
         QCOMPARE(got["checkpoint"].toObject()["activeId"].toString(), "v1");
 
         // An older write is not applied and reports the stored time.
-        put = tb.call("PUT", "/api/workspaces/" + b + "/checkpoint",
-                      QJsonObject{{"updatedAt", 1}, {"checkpoint", sampleCheckpoint()}});
+        put = tb.run(&WorkspaceService::writeCheckpoint, b, qint64(1), QJsonValue(sampleCheckpoint()));
         QVERIFY(!put.data.toObject()["applied"].toBool());
-        QCOMPARE(put.data.toObject()["updatedAt"].toDouble(), 5000000000000.0);
+        QCOMPARE(put.data.toObject()["updatedAt"].toDouble(), double(future));
 
-        QCOMPARE(tb.call("PUT", "/api/workspaces/" + b + "/checkpoint",
-                         QJsonObject{{"updatedAt", 9}, {"checkpoint", "nope"}})
-                     .status,
-                 400);
-        QCOMPARE(tb.call("PUT", "/api/workspaces/zz/checkpoint",
-                         QJsonObject{{"updatedAt", 9}, {"checkpoint", sampleCheckpoint()}})
-                     .status,
-                 404);
+        QCOMPARE(tb.run(&WorkspaceService::writeCheckpoint, b, qint64(9), QJsonValue("nope")).code,
+                 QString("BAD_REQUEST"));
+        QCOMPARE(tb.run(&WorkspaceService::writeCheckpoint, QStringLiteral("zz"), qint64(9),
+                        QJsonValue(sampleCheckpoint()))
+                     .code,
+                 QString("NOT_FOUND"));
+    }
+    void checkpointWriteNow()
+    {
+        TestBackend tb;
+        const QString id = tb.run(&WorkspaceService::create, "A", false).data.toObject()["id"].toString();
+        auto *svc = tb.svc<WorkspaceService>();
+        const Result r = svc->writeCheckpointNow(id, 6000000000000, sampleCheckpoint());
+        QVERIFY(r.ok);
+        QCOMPARE(tb.run(&WorkspaceService::get, id).data.toObject()["updatedAt"].toDouble(),
+                 6000000000000.0);
+        QCOMPARE(svc->writeCheckpointNow("zz", 1, sampleCheckpoint()).code, QString("NOT_FOUND"));
     }
     void limit()
     {
         TestBackend tb;
         for (int i = 0; i < 20; ++i)
-            QVERIFY(tb.call("POST", "/api/workspaces", QJsonObject{{"name", QString::number(i)}}).ok);
-        const Result r = tb.call("POST", "/api/workspaces", QJsonObject{{"name", "21"}});
-        QCOMPARE(r.status, 409);
+            QVERIFY(tb.run(&WorkspaceService::create, QString::number(i), false).ok);
+        const Result r = tb.run(&WorkspaceService::create, "21", false);
         QCOMPARE(r.code, "WORKSPACE_LIMIT");
     }
 };

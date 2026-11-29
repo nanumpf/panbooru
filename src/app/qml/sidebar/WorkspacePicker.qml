@@ -9,7 +9,7 @@ Popup {
     id: root
 
     property double now: Date.now()
-    property var pending: null     // {kind: "takeover"|"delete", workspace}
+    property var pending: null     // {kind: "create"|"delete"|undefined (rename), workspace}
 
     parent: Overlay.overlay
     anchors.centerIn: Overlay.overlay
@@ -31,10 +31,6 @@ Popup {
     onVisibleChanged: if (visible) { now = Date.now(); Workspace.refreshWorkspaces(); }
 
     Timer { interval: 30000; repeat: true; running: root.visible; onTriggered: root.now = Date.now() }
-    Timer {
-        interval: 4000; repeat: true; running: root.visible
-        onTriggered: if (!Workspace.busy) Workspace.refreshWorkspaces()
-    }
 
     function lastUsed(at) {
         const seconds = Math.max(0, Math.round((now - at) / 1000));
@@ -135,19 +131,16 @@ Popup {
                             }
                             Text {
                                 text: qsTr("Last used %1").arg(root.lastUsed(row.modelData.lastAccessedAt))
-                                      + (row.modelData.heldByOther ? "  ·  " + qsTr("Open elsewhere") : "")
                                 color: Theme.textMuted
                                 font.pixelSize: 11
                             }
                         }
                         PbButton {
-                            text: row.modelData.heldByOther ? qsTr("Take over") : qsTr("Open")
-                            variant: row.modelData.heldByOther ? "plain" : "primary"
+                            text: qsTr("Open")
+                            variant: "primary"
                             enabled: !Workspace.busy
                             implicitHeight: 30
-                            onClicked: row.modelData.heldByOther
-                                       ? (root.pending = { kind: "takeover", workspace: row.modelData }, confirm.open())
-                                       : Workspace.openWorkspace(row.modelData.id)
+                            onClicked: Workspace.openWorkspace(row.modelData.id)
                         }
                         PbButton {
                             text: qsTr("Rename")
@@ -254,22 +247,15 @@ Popup {
 
     PbDialog {
         id: confirm
-        readonly property bool isDelete: root.pending && root.pending.kind === "delete"
-        title: !root.pending || !root.pending.workspace ? "" : isDelete
-               ? qsTr("Delete “%1”?").arg(root.pending.workspace.name)
-               : qsTr("Take over “%1”?").arg(root.pending.workspace.name)
-        confirmText: isDelete ? qsTr("Delete") : qsTr("Take over")
-        danger: isDelete
+        title: root.pending && root.pending.workspace ? qsTr("Delete “%1”?").arg(root.pending.workspace.name) : ""
+        confirmText: qsTr("Delete")
+        danger: true
         onAccepted: {
-            const p = root.pending;
-            if (!p) return;
-            if (p.kind === "delete") Workspace.deleteWorkspace(p.workspace.id);
-            else Workspace.openWorkspace(p.workspace.id, true);
+            if (root.pending && root.pending.kind === "delete") Workspace.deleteWorkspace(root.pending.workspace.id);
         }
         Text {
             width: parent.width
-            text: confirm.isDelete ? qsTr("Its open views and closed history are removed. Your library is not affected.")
-                                    : qsTr("It is open in another window or device. Taking it over closes it there.")
+            text: qsTr("Its open views and closed history are removed. Your library is not affected.")
             color: "#929daf"
             wrapMode: Text.Wrap
             font.pixelSize: Theme.fontSize

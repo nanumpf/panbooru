@@ -41,8 +41,8 @@ FocusScope {
         function onWorkspacesChanged() {
             if (Workspace.phase !== "picker" || Workspace.busy)
                 return;
-            const free = Workspace.workspaces.find(w => !w.heldByOther);
-            if (free) Workspace.openWorkspace(free.id);
+            const first = Workspace.workspaces[0];
+            if (first) Workspace.openWorkspace(first.id);
             else if (Workspace.workspaces.length === 0) Workspace.createWorkspace("Dev", true);
         }
     }

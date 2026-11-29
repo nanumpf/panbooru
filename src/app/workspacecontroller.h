@@ -1,5 +1,7 @@
 #pragma once
 
+#include "backend/workspaces/workspaceservice.h"
+
 #include <QAbstractListModel>
 #include <QHash>
 #include <QJsonArray>
@@ -57,28 +59,24 @@ private:
 ///
 /// A *workspace* is a named set of open searches ("views"), temporary albums and recently closed
 /// views, stored on the server (`/api/workspaces`). One client holds a workspace at a time (a
-/// lease kept alive by a 15 s heartbeat); every change is written back as a checkpoint, debounced
-/// 750 ms, and released on quit. If another device takes the lease over, the controller drops to
-/// the picker with a notice and keeps no local copy.
+/// opened in the backend (one process owns the library); every change is written back as a
+/// checkpoint, debounced 750 ms, and flushed synchronously on quit.
 ///
 /// ## Phases
 /// `phase` is "booting" (before `start()` finishes), "picker" (choose, create, rename, delete a
 /// workspace; `pickerNotice` says why, `error` the last failure) or "ready" (a workspace is held;
-/// the views below are live). Call `Workspace.start()` once after the session is authenticated; it
-/// re-claims the last workspace of this installation, otherwise shows the picker.
+/// the views below are live). Call `Workspace.start()` once when the shell is up; it reopens the
+/// last workspace of this installation, otherwise shows the picker.
 ///
 /// ## Properties (read-only unless noted)
 /// - `phase`: "booting" | "picker" | "ready"
-/// - `workspaces`: list of `{id, name, safeMode, updatedAt, lastAccessedAt, heldByOther,
-///   leaseUntil?}`
-/// - `currentId`, `currentName`: the held workspace ("" when none)
-/// - `safeMode`: the held workspace is a safe workspace (docs/SAFE-MODE-PLAN.md); false when none.
+/// - `workspaces`: list of `{id, name, safeMode, updatedAt, lastAccessedAt}`
+/// - `currentId`, `currentName`: the open workspace ("" when none)
+/// - `safeMode`: the open workspace is a safe workspace (docs/SAFE-MODE-PLAN.md); false when none.
 ///   Fixed when the workspace is created, never writable. While true, the post lists below also
 ///   drop every post whose `rating` isn't General (a backstop; the backend already filters)
-/// - `pickerNotice`: why the picker shows (for example `lostNotice` after a takeover)
+/// - `pickerNotice`: why the picker shows (for example after the open workspace disappeared)
 /// - `error`: last failed picker action; `saveFailed`: checkpoint too large to store; `busy`
-/// - `lostNotice`: constant text shown after a takeover
-/// - `instanceId`: this installation's lease identity (persisted in QSettings)
 /// - `views`: QAbstractListModel for the sidebar, one row per open view, in sidebar order.
 ///   Roles: `id, query, title, sort, active, mode ("gallery"|"viewer"), postId, total, furthest,
 ///   postCount, progressPercent (-1 = none), progressKnown, progressTitle, scroll`
@@ -124,27 +122,16 @@ private:
 /// `closeTemporaryAlbum(id)` (moves its saved state to the closed stack).
 ///
 /// ## Workspace management (picker)
-/// `start()`, `showPicker()`, `refreshWorkspaces()`, `openWorkspace(id, takeover = false)`,
+/// `start()`, `showPicker()`, `refreshWorkspaces()`, `openWorkspace(id)`,
 /// `createWorkspace(name, safeMode = true)` (safe mode is chosen here only), `renameWorkspace(id,
 /// name)` (name only), `deleteWorkspace(id)`,
-/// `switchWorkspace()` (flush, release, back to the picker), `flushCheckpoint()`,
+/// `switchWorkspace()` (flush, close, back to the picker), `flushCheckpoint()`,
 /// `defaultWorkspaceName()`.
 ///
 /// ## Signals
 /// `phaseChanged`, `workspacesChanged`, `viewsChanged` (any open-view change), `activeViewChanged`
 /// (the active view's map changed), `postsChanged(viewId)`, `notice(message)` (transient text for
 /// a toast), `progressMoved`, `closedAlbumReopened(albumId)`, `workspaceEntered`, `workspaceLeft`.
-///
-/// ## Server shapes (captured from the dev server, see docs/API.md)
-/// - `GET /api/workspaces?instanceId=` -> `{workspaces: [{id,name,updatedAt,lastAccessedAt,
-///   heldByOther,leaseUntil?,safeMode}]}`
-/// - `POST /api/workspaces {name, safeMode, instanceId}` -> 201, the workspace `{id,name,safeMode,updatedAt,
-///   lastAccessedAt,checkpoint,leaseUntil}` already held by this instance
-/// - `POST /:id/claim {instanceId, takeover}` -> same shape; 409 `WORKSPACE_NOT_HELD`, 404
-/// - `POST /:id/heartbeat {instanceId}` -> `{leaseUntil}`; 409 `WORKSPACE_LOST` after a takeover
-/// - `PUT /:id/checkpoint {instanceId, updatedAt, checkpoint, release?}` -> `{applied, updatedAt}`;
-///   413 when too large
-/// - `POST /:id/release {instanceId}`, `PATCH /:id {name}` (400 with `safeMode`), `DELETE /:id?instanceId=`
 class WorkspaceController : public QObject
 {
     Q_OBJECT
@@ -160,8 +147,6 @@ class WorkspaceController : public QObject
     Q_PROPERTY(QString error READ error NOTIFY pickerChanged)
     Q_PROPERTY(bool saveFailed READ saveFailed NOTIFY saveFailedChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
-    Q_PROPERTY(QString lostNotice READ lostNotice CONSTANT)
-    Q_PROPERTY(QString instanceId READ instanceId CONSTANT)
     Q_PROPERTY(QAbstractItemModel *views READ views CONSTANT)
     Q_PROPERTY(QString activeId READ activeId NOTIFY activeViewChanged)
     Q_PROPERTY(QVariantMap activeView READ activeViewMap NOTIFY activeViewChanged)
@@ -177,7 +162,7 @@ public:
     static WorkspaceController *create(QQmlEngine *, QJSEngine *);
     static void setInstance(WorkspaceController *controller);
 
-    static constexpr int kHeartbeatMs = 15'000;
+    static constexpr int kRetryMs = 15'000; ///< after a failed checkpoint write
     static constexpr int kCheckpointDebounceMs = 750;
     static constexpr int kProgressJump = 24;
 
@@ -190,8 +175,6 @@ public:
     QString error() const { return m_error; }
     bool saveFailed() const { return m_saveFailed; }
     bool busy() const { return m_busy; }
-    QString lostNotice() const;
-    QString instanceId() const { return m_instance; }
     QAbstractItemModel *views() { return &m_model; }
     QString activeId() const { return m_nav.activeId; }
     QVariantMap activeViewMap() const { return m_activeMap; }
@@ -204,7 +187,7 @@ public:
     Q_INVOKABLE void start();
     Q_INVOKABLE void showPicker(const QString &notice = {});
     Q_INVOKABLE void refreshWorkspaces();
-    Q_INVOKABLE void openWorkspace(const QString &id, bool takeover = false);
+    Q_INVOKABLE void openWorkspace(const QString &id);
     Q_INVOKABLE void createWorkspace(const QString &name, bool safeMode = true);
     Q_INVOKABLE void renameWorkspace(const QString &id, const QString &name);
     Q_INVOKABLE void deleteWorkspace(const QString &id);
@@ -262,9 +245,9 @@ public:
 
     // --- C++ access (tests, other controllers) ---
     const panbooru::core::NavigationState &navigation() const { return m_nav; }
-    /// Send the pending checkpoint, release the lease and wait (bounded) for the server. Called
-    /// from `aboutToQuit`; safe to call twice.
-    void releaseForQuit();
+    /// Writes the pending checkpoint synchronously and closes the workspace. Called from
+    /// `aboutToQuit`; safe to call twice.
+    void closeForQuit();
 
 signals:
     void phaseChanged();
@@ -289,16 +272,16 @@ private:
     using ReplyHandler = std::function<void(const Reply &)>;
 
     // session
-    void call(const QByteArray &method, const QString &path, const QJsonValue &body,
-              ReplyHandler handler);
-    QString workspacePath(const QString &id, const QString &suffix = {}) const;
+    panbooru::backend::WorkspaceService *service() const;
+    /// `handler` runs on this object's thread, not at all once it is gone.
+    panbooru::backend::Reply on(ReplyHandler handler);
     void setPhase(const QString &phase);
     void setSaveFailed(bool failed);
     void setBusy(bool busy);
     void setError(const QString &error);
     void setNotice(const QString &notice);
     void fetchWorkspaces(std::function<void()> done);
-    void claim(const QString &id, bool takeover, std::function<void(bool)> done);
+    void open(const QString &id, std::function<void(bool)> done);
     void enter(const QJsonObject &workspace);
     void releaseHold();
     void lose();
@@ -307,7 +290,6 @@ private:
     void finishWaiters();
     void touch();
     void patchMemory(const QJsonObject &patch);
-    void loadInstance();
     void rememberLast(const QString &id);
     QString lastWorkspace() const;
 
@@ -342,7 +324,6 @@ private:
     bool m_busy = false;
     bool m_started = false;
 
-    QString m_instance;
     std::optional<panbooru::core::WorkspaceCheckpoint> m_memory;
     qint64 m_seenAt = 0;
     qint64 m_dirtyAt = 0;
@@ -351,9 +332,9 @@ private:
     bool m_writing = false;
     bool m_flushAgain = false;
     bool m_applyingShared = false;
-    quint64 m_epoch = 0; ///< bumps on every enter/release so late replies are ignored
+    quint64 m_epoch = 0; ///< bumps on every enter/close so late replies are ignored
     QTimer m_writeTimer;
-    bool m_released = false;
+    bool m_closedForQuit = false;
     QList<std::function<void()>> m_waiters;
 
     struct HeldBack {
