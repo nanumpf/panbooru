@@ -161,6 +161,24 @@ private slots:
         QCOMPARE(restored.value("sampleRef").toString(), QString("r:sample"));
     }
 
+    // Native-only field: the last viewed post survives a save and restore.
+    void checkpointKeepsLastViewed()
+    {
+        const QJsonObject draft{
+            {"views", QJsonArray{QJsonObject{{"id", "v"}, {"query", "a"}, {"lastViewedId", "7"}},
+                                 QJsonObject{{"id", "w"}, {"query", "b"}}}},
+            {"activeId", "v"}};
+        QList<ExplorationView> views = explorationViews(sanitizeCheckpoint(draft).views);
+        QCOMPARE(views.size(), 2);
+        QCOMPARE(views.at(0).lastViewedId, std::optional<QString>("7"));
+        QCOMPARE(views.at(1).lastViewedId, std::nullopt);
+        const QList<ExplorationView> restored =
+            explorationViews(sanitizeCheckpoint(checkpointFromViews(views, "v")).views);
+        QCOMPARE(restored.at(0).lastViewedId, std::optional<QString>("7"));
+        QVERIFY(!checkpointFromViews(views, "v")
+                     .value("views").toArray().at(1).toObject().contains("lastViewedId"));
+    }
+
     void checkpointKeepsNoNavigationHistoryOrViewerState()
     {
         const auto saved = sanitizeCheckpoint(

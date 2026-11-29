@@ -39,6 +39,8 @@ ProgressText progressText(const Progress &progress);
 /// The furthest position after the viewer moved: advances only while the view is tracking
 /// progress (an album is armed for it); otherwise the stored frontier is kept as it is.
 qint64 trackedFurthest(const ExplorationView &view, bool tracking);
+/// The post open in the viewer when it is one of the view's posts: it becomes the last viewed.
+std::optional<QString> viewedPostId(const ExplorationView &view);
 /// Posts left after the frontier, when the total is known.
 std::optional<qint64> progressLeft(const Progress &progress);
 /// "312 of 477 reviewed · 165 left", or "312 reviewed" when the total is unknown.

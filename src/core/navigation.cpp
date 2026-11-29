@@ -277,6 +277,8 @@ QJsonObject viewToJson(const ExplorationView &view)
         object.insert("furthest", double(*view.furthest));
     if (view.total)
         object.insert("total", double(*view.total));
+    if (view.lastViewedId && !view.lastViewedId->isEmpty())
+        object.insert("lastViewedId", *view.lastViewedId);
     if (view.applied)
         object.insert("applied", appliedToJson(*view.applied));
     return object;
@@ -303,6 +305,8 @@ ExplorationView viewFromJson(const QJsonObject &object)
         view.furthest = qint64(object.value("furthest").toDouble());
     if (whole(object.value("total")))
         view.total = qint64(object.value("total").toDouble());
+    if (const QString lastViewed = object.value("lastViewedId").toString(); !lastViewed.isEmpty())
+        view.lastViewedId = lastViewed;
     view.applied = appliedFromJson(object.value("applied"));
     return view;
 }

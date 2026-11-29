@@ -162,6 +162,8 @@ std::optional<CheckpointView> viewFrom(const QJsonValue &value)
         view.furthest = qint64(object.value("furthest").toDouble());
     if (isCount(object.value("total")))
         view.total = qint64(object.value("total").toDouble());
+    if (const QString lastViewed = object.value("lastViewedId").toString(); !lastViewed.isEmpty())
+        view.lastViewedId = lastViewed;
     view.applied = applied;
     return view;
 }
@@ -374,6 +376,7 @@ CheckpointView toCheckpointView(const ExplorationView &view)
         out.furthest = view.furthest;
     if (view.total && *view.total > 0)
         out.total = view.total;
+    out.lastViewedId = view.lastViewedId;
     out.applied = view.applied;
     return out;
 }

@@ -211,6 +211,12 @@ Item {
         return item.tileFor(index);
     }
 
+    /// Whether any part of the post's tile is inside the visible part of the gallery.
+    function postVisible(id) {
+        const r = tileRect(id);
+        return r !== null && r.top + r.height > root.headerHeight && r.top < root.height;
+    }
+
     function tileRect(id) {
         const tile = tileItem(id);
         if (!tile)

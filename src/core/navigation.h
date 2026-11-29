@@ -58,6 +58,8 @@ struct ExplorationView {
     std::optional<qint64> furthest;
     /// Gelbooru's total match count when it reported one.
     std::optional<qint64> total;
+    /// Native (not in navigation.ts): the post last opened in the viewer, in either direction.
+    std::optional<QString> lastViewedId;
     std::optional<AppliedView> applied;
 
     bool operator==(const ExplorationView &) const = default;

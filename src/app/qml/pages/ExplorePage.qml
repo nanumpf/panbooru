@@ -78,7 +78,15 @@ Item {
     /// Continue goes to the first post after the frontier (the next one to review).
     readonly property var nextPost: furthest > 0 && posts.length > 0
                                     ? posts[Math.min(furthest, posts.length - 1)] : null
-    readonly property bool showDock: tracking
+    /// The post last opened in the viewer (either direction, whether or not tracking).
+    readonly property string lastViewedId: Workspace.activeView.lastViewedId || ""
+    readonly property string frontierId: furthest > 0 && furthest <= posts.length ? posts[furthest - 1].id : ""
+    /// Re-evaluated on scroll: the dock offers a jump back only when the tile is off-screen.
+    readonly property bool lastViewedOffscreen: (gallery.scrollTop, gallery.height, gallery.rowCount,
+                                                 lastViewedId !== "" && idSet[lastViewedId] === true
+                                                 && !gallery.postVisible(lastViewedId))
+    readonly property bool showJumpBack: !tracking && lastViewedOffscreen
+    readonly property bool showDock: tracking || showJumpBack
     readonly property string frontierText: {
         if (furthest <= 0)
             return "";
@@ -753,6 +761,12 @@ Item {
         }
     }
 
+    function jumpToLastViewed() {
+        const index = posts.findIndex(p => p.id === lastViewedId);
+        if (index >= 0)
+            gallery.scrollToIndex(index);
+    }
+
     function continueAtFurthest(button) {
         const post = nextPost;
         if (!post) return;
@@ -855,7 +869,8 @@ Item {
                    : page.safeFilterEmpty ? qsTr("This filter has no General ratings, and this is a safe workspace.")
                    : qsTr("No results")
         headerHeight: page.rowTop + search.height + 14
-        lastViewedId: ""
+        // When it is also the frontier tile, the boundary says enough.
+        lastViewedId: page.viewerCovers || page.lastViewedId === page.frontierId ? "" : page.lastViewedId
         progressTracking: page.tracking
         frontierIndex: page.furthest > 0 && !page.viewerCovers ? page.furthest - 1 : -1
         frontierText: page.frontierText
@@ -951,6 +966,13 @@ Item {
             id: dockRow
             anchors.centerIn: parent
             spacing: 10
+            PbButton {
+                visible: page.showJumpBack
+                anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Back to last viewed")
+                implicitHeight: 28
+                onClicked: page.jumpToLastViewed()
+            }
             SearchProgress {
                 visible: page.furthest > 0
                 anchors.verticalCenter: parent.verticalCenter

@@ -70,6 +70,18 @@ private slots:
         QCOMPARE(trackedFurthest(view, false), qint64(0));
     }
 
+    void viewedPostIsTheOpenLoadedPost()
+    {
+        ExplorationView view;
+        view.posts = QJsonArray{QJsonObject{{"id", "a"}}, QJsonObject{{"id", "b"}}};
+        view.postId = QStringLiteral("b");
+        QCOMPARE(viewedPostId(view), std::nullopt); // gallery mode
+        view.mode = ViewMode::Viewer;
+        QCOMPARE(viewedPostId(view), std::optional<QString>("b"));
+        view.postId = QStringLiteral("gone");
+        QCOMPARE(viewedPostId(view), std::nullopt);
+    }
+
     void leftAndReviewedTitle()
     {
         Progress known{312, 477, true, 65};

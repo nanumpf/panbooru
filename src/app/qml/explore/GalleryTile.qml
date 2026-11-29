@@ -110,8 +110,9 @@ Item {
                     return MediaLogic.outlineRings(root.width, root.height,
                                                    [{ key: "selected", color: "#bfd3f5" }],
                                                    Theme.tileRadius);
+                // Neutral ring: gold belongs to the reviewed boundary.
                 if (root.lastViewed)
-                    outlines.push({ key: "last-viewed", color: "#e2b84a", label: qsTr("Last viewed") });
+                    outlines.push({ key: "last-viewed", color: "#eef1f6" });
                 if (root.favorite)
                     outlines.push({ key: "favorite", color: "#d86d7d" });
                 if (root.selected)

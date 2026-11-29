@@ -83,7 +83,8 @@ private:
 ///   Roles: `id, query, title, sort, active, mode ("gallery"|"viewer"), postId, total, furthest,
 ///   postCount, progressPercent (-1 = none), progressKnown, progressTitle, scroll`
 /// - `activeId`, `activeView`: the active view as a map `{id, query, sort, mode, postId, scroll,
-///   scrollAnchor: {id, offset}|null, furthest, total, postCount, position, applied|null}`
+///   scrollAnchor: {id, offset}|null, furthest, total, lastViewedId, postCount, position,
+///   applied|null}`
 ///   (no posts; use `postsFor`). `position` is the 1-based viewer position, 0 in the gallery.
 /// - `viewCount`, `canGoBack`, `canGoForward`, `closedCount`
 ///

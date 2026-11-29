@@ -657,6 +657,8 @@ void WorkspaceController::showWorkspace(const std::optional<WorkspaceCheckpoint>
 void WorkspaceController::trackProgress()
 {
     for (ExplorationView &view : m_nav.views) {
+        if (const auto viewed = viewedPostId(view))
+            view.lastViewedId = viewed;
         if (m_heldBack && m_heldBack->viewId == view.id) {
             if (positionOf(view) == m_heldBack->position)
                 continue;
@@ -695,6 +697,7 @@ QVariantMap WorkspaceController::viewMap(const ExplorationView &view) const
                                    : QVariant());
     map.insert("furthest", view.furthest ? double(*view.furthest) : 0.0);
     map.insert("total", view.total ? double(*view.total) : 0.0);
+    map.insert("lastViewedId", view.lastViewedId.value_or(QString()));
     map.insert("postCount", int(view.posts.size()));
     map.insert("position", double(positionOf(view)));
     map.insert("applied",
@@ -889,6 +892,7 @@ void WorkspaceController::resetProgress(const QString &viewId)
     updateView(viewId, [](ExplorationView &view) {
         view.furthest.reset();
         view.total.reset();
+        view.lastViewedId.reset();
     });
     emitState();
 }

@@ -65,6 +65,13 @@ qint64 trackedFurthest(const ExplorationView &view, bool tracking)
     return tracking ? advancedFurthest(view) : view.furthest.value_or(0);
 }
 
+std::optional<QString> viewedPostId(const ExplorationView &view)
+{
+    if (positionOf(view) <= 0)
+        return std::nullopt;
+    return view.postId;
+}
+
 std::optional<qint64> progressLeft(const Progress &progress)
 {
     if (!progress.known)
