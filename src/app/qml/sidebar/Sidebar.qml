@@ -72,8 +72,9 @@ Item {
             root.pendingTags = [];
             if (names.length === 0)
                 return;
-            // SourceController.tagCategories(names, cb): cb({tagName: category}) for the tags found.
-            SourceController.tagCategories(names, function (found) {
+            // SourceController.tagCategories(names, cb): cb({ok, categories: {tagName: category}}).
+            SourceController.tagCategories(names, function (r) {
+                const found = r && r.ok ? r.categories : {};
                 const next = Object.assign({}, root.categories);
                 for (const n of names)
                     next[n] = (found && found[n]) || "general";
