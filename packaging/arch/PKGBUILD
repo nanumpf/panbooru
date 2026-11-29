@@ -1,0 +1,53 @@
+# Maintainer: nanumpf
+#
+# Builds from the local checkout this file lives in (packaging/arch/ inside the repository), so no
+# public source is needed. From this directory:
+#
+#   makepkg -si
+#
+# It packages whatever is committed to HEAD, not uncommitted edits (git archive), so the package
+# always matches a real commit.
+
+pkgname=panbooru-qt
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Native Qt 6 client for Panbooru: local library, Gelbooru source, media and jobs'
+arch=(x86_64 aarch64)
+url='https://github.com/nanumpf/panbooru'
+license=(custom)
+depends=(qt6-base qt6-declarative qt6-multimedia qt6-svg zlib libsecret)
+makedepends=(cmake ninja git qt6-shadertools)
+optdepends=('qt6-multimedia-ffmpeg: video and audio playback (or qt6-multimedia-gstreamer)'
+            'gnome-keyring: Secret Service provider for stored credentials'
+            'qt6-wayland: native Wayland support')
+options=(!debug)
+
+_repo="$(git -C "$startdir" rev-parse --show-toplevel)"
+
+pkgver() {
+	local count hash
+	count=$(git -C "$_repo" rev-list --count HEAD)
+	hash=$(git -C "$_repo" rev-parse --short HEAD)
+	echo "0.1.0.r${count}.g${hash}"
+}
+
+prepare() {
+	rm -rf "$srcdir/src"
+	mkdir -p "$srcdir/src"
+	git -C "$_repo" archive HEAD | tar -x -C "$srcdir/src"
+}
+
+build() {
+	cmake -S "$srcdir/src" -B "$srcdir/build" -G Ninja \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_INSTALL_PREFIX=/usr
+	cmake --build "$srcdir/build"
+}
+
+check() {
+	QT_QPA_PLATFORM=offscreen ctest --test-dir "$srcdir/build" --output-on-failure
+}
+
+package() {
+	DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

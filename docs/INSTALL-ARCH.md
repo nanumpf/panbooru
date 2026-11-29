@@ -75,7 +75,7 @@ For an optimized build use the `release` preset instead:
 cmake --preset release && cmake --build --preset release
 ```
 
-## 5. Run
+## 5. Run from the build directory
 
 ```bash
 ./build/dev/src/app/panbooru-qt
@@ -89,10 +89,9 @@ To keep your data in a different directory, set `PANBOORU_DATA_DIR`:
 PANBOORU_DATA_DIR=~/panbooru-data ./build/dev/src/app/panbooru-qt
 ```
 
-### Optional: launcher entry
+### Launcher entry without the package
 
-There is no install target in the build, so a launcher entry points straight at the built binary.
-Create `~/.local/share/applications/panbooru-qt.desktop`, using your real path:
+The package installs its own launcher entry. If you run the built binary directly, create `~/.local/share/applications/panbooru-qt.desktop`, using your real path:
 
 ```ini
 [Desktop Entry]
@@ -103,7 +102,22 @@ Terminal=false
 Categories=Graphics;
 ```
 
-## 6. Import a legacy library (optional)
+## 6. Or install as a pacman package
+
+The repository ships a `PKGBUILD` that builds the committed `HEAD` of your local checkout, so no
+public source or tarball is needed. Step 2 (the keyring) still applies; `makepkg -s` installs the
+build dependencies for you.
+
+```bash
+cd packaging/arch
+makepkg -si
+```
+
+This builds in Release mode, runs the tests, and installs `panbooru-qt` and `import-legacy` into
+`/usr/bin` plus a launcher entry. The package version is `0.1.0.r<commit count>.g<hash>`.
+Uncommitted edits are not included, so commit first. Remove it with `sudo pacman -R panbooru-qt`.
+
+## 7. Import a legacy library (optional)
 
 If you have a data directory from the old Node server, import it into a new directory. Try it on a
 copy first, since the importer reads the source but is meant to be run carefully:

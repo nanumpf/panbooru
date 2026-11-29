@@ -18,3 +18,13 @@ add_subdirectory(src/app)
 enable_testing()
 add_subdirectory(tests)
 add_subdirectory(tools/import-legacy)
+
+# Installation (used by packaging/arch/PKGBUILD and `cmake --install`).
+include(GNUInstallDirs)
+install(TARGETS panbooru-qt import-legacy
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    BUNDLE DESTINATION .)
+if(NOT APPLE)
+    install(FILES packaging/panbooru-qt.desktop
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+endif()
