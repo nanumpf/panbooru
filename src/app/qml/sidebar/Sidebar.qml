@@ -72,19 +72,11 @@ Item {
             root.pendingTags = [];
             if (names.length === 0)
                 return;
-            Api.callQuiet("POST", "/api/source/gelbooru/tags", { names: names }, function (r) {
+            // SourceController.tagCategories(names, cb): cb({tagName: category}) for the tags found.
+            SourceController.tagCategories(names, function (found) {
                 const next = Object.assign({}, root.categories);
-                const found = [];
-                if (r.ok && r.data && r.data.tags) {
-                    for (const t of r.data.tags) {
-                        if (t.name && t.category) {
-                            found.push(t.name);
-                            next[t.name] = t.category;
-                        }
-                    }
-                }
                 for (const n of names)
-                    if (found.indexOf(n) < 0) next[n] = "general";
+                    next[n] = (found && found[n]) || "general";
                 root.categories = next;
             });
         }
@@ -120,8 +112,8 @@ Item {
     }
 
     function saveSearch(query) {
-        Api.call("POST", "/api/library/saved-searches", { query: query, type: "search", name: viewTitle(query) },
-                 function (r) {
+        SavedSearchesController.create({ query: query, type: "search", name: viewTitle(query) },
+                                       function (r) {
             if (r.ok) {
                 Library.refreshSavedSearches();
                 Toasts.show(qsTr("Search saved"));

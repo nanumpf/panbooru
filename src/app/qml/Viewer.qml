@@ -192,7 +192,7 @@ FocusScope {
         if (hasFavorites || !current || source === "favorites")
             return;
         const id = current.id;
-        Api.call("GET", "/api/library/favorites/lookup?remoteId=" + Api.encode(current.remoteId || id), undefined, function (r) {
+        FavoritesController.lookup([String(current.remoteId || id)], function (r) {
             if (r.ok && root.current && root.current.id === id && r.data.favorites && r.data.favorites.length)
                 root.fallbackFavId = r.data.favorites[0].itemId;
         });
@@ -208,15 +208,12 @@ FocusScope {
         if (fallbackFavId) {
             const old = fallbackFavId;
             fallbackFavId = "";
-            Api.call("DELETE", "/api/library/favorites/" + Api.encode(old), undefined, function (r) {
+            FavoritesController.remove(old, function (r) {
                 if (!r.ok) { root.fallbackFavId = old; root.notify(r.message); }
             });
         } else {
             fallbackFavId = "pending";
-            Api.call("POST", "/api/library/favorites", {
-                remoteId: p.remoteId || p.id, tags: p.tags, width: p.width, height: p.height,
-                mediaRef: p.mediaRef, rating: p.rating, score: p.score, postedAt: p.postedAt
-            }, function (r) {
+            FavoritesController.add(p, function (r) {
                 if (r.ok) root.fallbackFavId = r.data.itemId;
                 else { root.fallbackFavId = ""; root.notify(r.message); }
             });
@@ -278,14 +275,11 @@ FocusScope {
         if (!library || !current || removing)
             return;
         const id = current.id;
-        const path = source === "album"
-            ? "/api/library/albums/" + Api.encode(albumId) + "/items/" + Api.encode(id)
-            : "/api/library/favorites/" + Api.encode(id);
         const at = indexOfId(id);
         const nextPost = postAt(at + 1) || postAt(at - 1);
         const nextId = nextPost ? nextPost.id : "";
         removing = true;
-        Api.call("DELETE", path, undefined, function (r) {
+        const done = function (r) {
             if (!r.ok) {
                 root.removing = false;
                 root.notify(r.message);
@@ -306,7 +300,11 @@ FocusScope {
                 root.current = null;
                 root.goTo(i);
             });
-        });
+        };
+        if (source === "album")
+            AlbumsController.removeItem(albumId, id, done);
+        else
+            FavoritesController.remove(id, done);
     }
 
     // --- details panel --------------------------------------------------------------------------

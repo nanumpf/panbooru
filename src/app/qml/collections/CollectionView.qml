@@ -9,8 +9,8 @@ import Panbooru
 //
 //   CollectionView { kind: "album"; albumId: "..." }   or   CollectionView { kind: "favorites" }
 //
-// Data comes from page data (`/albums/<id>` -> {album, posts, query, sort, explanation},
-// `/favorites` -> {favorites, ...}); see docs/api/collections.md.
+// Data comes from a CollectionController (album contents or favorites, with query and sort);
+// see docs/api/collections.md for the post shape.
 FocusScope {
     id: view
 
@@ -40,15 +40,19 @@ FocusScope {
     property int _requestSeq: 0
 
     // ---- data ----
+    CollectionController {
+        id: store
+        kind: view.kind
+        albumId: view.albumId
+        onContentChanged: view.reload()
+    }
+
     function load(applyQuery, applySort) {
         if (applyQuery !== undefined) query = applyQuery;
         if (applySort !== undefined) sort = CollectionData.collectionSort(applySort);
         const seq = ++_requestSeq;
-        let q = "q=" + Api.encode(query);
-        q += "&sort=" + Api.encode(sort);
-        const route = isAlbum ? "/albums/" + Api.encode(albumId) : "/favorites";
         loading = items.length === 0;
-        Api.pageData(route, q, function (r) {
+        store.load(query, sort, function (r) {
             if (seq !== view._requestSeq)
                 return;
             view.loading = false;
@@ -59,14 +63,10 @@ FocusScope {
             }
             view.errorText = "";
             view.errorCode = "";
-            const p = r.data.page || {};
-            Library.noteLayout(r.data.layout);
-            if (view.isAlbum) {
+            const p = r.data || {};
+            if (view.isAlbum)
                 view.album = p.album || null;
-                view.items = p.posts || [];
-            } else {
-                view.items = p.favorites || [];
-            }
+            view.items = p.items || [];
             view.explanation = p.explanation || "";
             view.searched = !!p.searched;
             view.posts = CollectionData.galleryPosts(view.items);
@@ -100,9 +100,7 @@ FocusScope {
             return;
         }
         const seq = ++_suggestSeq;
-        const base = isAlbum ? "/api/library/albums/" + Api.encode(albumId) + "/suggestions"
-                             : "/api/library/favorites/suggestions";
-        Api.callQuiet("GET", base + "?pattern=" + Api.encode(pattern), undefined, function (r) {
+        store.suggest(pattern, function (r) {
             if (seq !== view._suggestSeq || !r.ok)
                 return;
             view.suggestions = (r.data && r.data.suggestions) || [];
@@ -116,11 +114,6 @@ FocusScope {
     }
 
     // ---- removal ----
-    function removePath(id) {
-        return isAlbum ? "/api/library/albums/" + Api.encode(albumId) + "/items/" + Api.encode(id)
-                       : "/api/library/favorites/" + Api.encode(id);
-    }
-
     function dropLocal(ids) {
         const gone = {};
         ids.forEach(id => gone[id] = true);
@@ -132,7 +125,7 @@ FocusScope {
     }
 
     function offerUndo(count) {
-        Library.refreshRemoval(function () {
+        RemovalsController.refresh(function () {
             Library.offerUndo(count === 0 ? qsTr("Removed from Favorites")
                               : count === 1 ? qsTr("Removed 1 image") : qsTr("Removed %1 images").arg(count));
         });
@@ -145,7 +138,7 @@ FocusScope {
         let left = ids.length;
         const done = [];
         for (const id of ids) {
-            Api.call("DELETE", removePath(id), undefined, function (r) {
+            store.removeItem(id, function (r) {
                 if (r.ok) done.push(id);
                 else view.actionError = qsTr("Post could not be removed");
                 if (--left === 0) {
@@ -451,7 +444,7 @@ FocusScope {
         confirmText: qsTr("Delete album")
         danger: true
         onAccepted: {
-            Api.call("DELETE", "/api/library/albums/" + Api.encode(view.albumId), undefined, function (r) {
+            AlbumsController.remove(view.albumId, function (r) {
                 if (!r.ok) {
                     Toasts.show(r.message || qsTr("Album could not be deleted"), { tone: "info" });
                     return;

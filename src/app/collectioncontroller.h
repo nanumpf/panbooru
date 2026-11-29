@@ -1,0 +1,61 @@
+#pragma once
+
+#include <QJSValue>
+#include <QObject>
+#include <QQmlEngine>
+#include <QTimer>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include "libraryutil.h"
+
+/// Backend access of one collection view (an album's contents or the favorites list): search with
+/// sort, tag suggestions and item removal. Instantiate one per view:
+///
+///   CollectionController { id: data; kind: "album"; albumId: "..." }   // or kind: "favorites"
+///   data.load(query, sort, function (r) { r.ok; r.data = {album, items, query, searched,
+///                                         explanation, sort}; r.code === "NOT_FOUND" ... })
+///
+/// `contentChanged()` fires (debounced) when the backend reports changes to what the view shows
+/// (favorites, album membership, item availability); the view reloads from it.
+class CollectionController : public QObject
+{
+    Q_OBJECT
+    QML_NAMED_ELEMENT(CollectionController)
+    Q_PROPERTY(QString kind READ kind WRITE setKind NOTIFY kindChanged)
+    Q_PROPERTY(QString albumId READ albumId WRITE setAlbumId NOTIFY albumIdChanged)
+
+public:
+    using Done = panbooru::app::library::Done;
+
+    explicit CollectionController(QObject *parent = nullptr);
+
+    QString kind() const { return m_kind; }
+    void setKind(const QString &kind);
+    QString albumId() const { return m_albumId; }
+    void setAlbumId(const QString &id);
+
+    /// Loads the collection (page data). Also notes the removal id of the page layout.
+    Q_INVOKABLE void load(const QString &query, const QString &sort, const QJSValue &callback);
+    void load(const QString &query, const QString &sort, Done done);
+
+    /// Tag suggestions for the last typed token: `data.suggestions = [{name, count}]`.
+    Q_INVOKABLE void suggest(const QString &pattern, const QJSValue &callback);
+    void suggest(const QString &pattern, Done done);
+
+    /// Removes one library item from the collection (album membership or favorite).
+    Q_INVOKABLE void removeItem(const QString &itemId, const QJSValue &callback);
+    void removeItem(const QString &itemId, Done done);
+
+signals:
+    void kindChanged();
+    void albumIdChanged();
+    void contentChanged();
+
+private:
+    bool isAlbum() const { return m_kind == QLatin1String("album"); }
+
+    QString m_kind = QStringLiteral("favorites");
+    QString m_albumId;
+    QTimer m_debounce;
+};

@@ -18,10 +18,11 @@ import Panbooru
 QtObject {
     id: root
 
-    property var albums: []
-    property var albumSidebar: ({ temporary: [], pinned: [] })
-    property var savedSearches: []
-    property string removalId: ""
+    // Backed by the typed controllers; they refresh themselves from Backend::changed.
+    readonly property var albums: AlbumsController.albums
+    readonly property var albumSidebar: AlbumsController.albumSidebar
+    readonly property var savedSearches: SavedSearchesController.savedSearches
+    readonly property string removalId: RemovalsController.removalId
 
     readonly property var sidebarAlbums: {
         const byId = {};
@@ -42,37 +43,18 @@ QtObject {
     signal libraryChanged()
     signal albumsLoaded()
 
-    // ---- albums ----
-    function _apply(data) {
-        if (!data)
-            return;
-        if (data.albums)
-            albums = data.albums;
-        if (data.album) {
-            const next = albums.filter(a => a.id !== data.album.id);
-            next.push(data.album);
-            albums = next;
-        }
-        if (data.albumSidebar)
-            albumSidebar = data.albumSidebar;
+    readonly property Connections _albumsLoaded: Connections {
+        target: AlbumsController
+        function onAlbumsLoaded() { root.albumsLoaded(); }
     }
 
+    // ---- albums ----
     function refreshAlbums(cb) {
-        Api.callQuiet("GET", "/api/library/albums", undefined, function (r) {
-            if (r.ok) {
-                root._apply(r.data);
-                root.albumsLoaded();
-            }
-            if (cb) cb(r);
-        });
+        AlbumsController.refresh(cb);
     }
 
     function refreshSavedSearches(cb) {
-        Api.callQuiet("GET", "/api/library/saved-searches", undefined, function (r) {
-            if (r.ok && r.data && r.data.savedSearches)
-                root.savedSearches = r.data.savedSearches;
-            if (cb) cb(r);
-        });
+        SavedSearchesController.refresh(cb);
     }
 
     function refresh() {
@@ -94,68 +76,35 @@ QtObject {
 
     /** Mark an album open (temporary entry unless pinned). cb(ok) */
     function openAlbum(id, cb) {
-        Api.call("POST", "/api/library/albums/" + Api.encode(id) + "/open", undefined, function (r) {
-            if (r.ok) root._apply(r.data);
-            if (cb) cb(r.ok);
-        });
+        AlbumsController.open(id, function (r) { if (cb) cb(r.ok); });
     }
 
     /** Close a temporary album's sidebar entry. cb(ok) */
     function closeAlbum(id, cb) {
-        Api.call("DELETE", "/api/library/albums/" + Api.encode(id) + "/open", undefined, function (r) {
-            if (r.ok) root._apply(r.data);
-            if (cb) cb(r.ok);
-        });
+        AlbumsController.close(id, function (r) { if (cb) cb(r.ok); });
     }
 
     function pinAlbum(id, pinned, position, cb) {
-        const body = { pinned: pinned };
-        if (position !== undefined && position >= 0)
-            body.position = position;
-        Api.call("POST", "/api/library/albums/" + Api.encode(id) + "/pin", body, function (r) {
-            if (r.ok) root._apply(r.data);
-            if (cb) cb(r.ok);
-        });
+        AlbumsController.pin(id, pinned, position === undefined ? -1 : position, false,
+                             function (r) { if (cb) cb(r.ok); });
     }
 
     // ---- drops ----
-    function _dropBody(post) {
-        if (post.itemId && !post.mediaRef)
-            return { itemId: post.itemId };
-        const remote = post.remoteId || (post.mediaRef ? post.id : "");
-        if (!remote) // a library post: its id is the item id
-            return { itemId: post.id };
-        const body = { remoteId: String(remote), tags: post.tags || [], width: post.width,
-                       height: post.height };
-        if (post.mediaRef) body.mediaRef = post.mediaRef;
-        if (post.rating) body.rating = post.rating;
-        if (post.score !== undefined) body.score = post.score;
-        if (post.postedAt) body.postedAt = post.postedAt;
-        return body;
-    }
-
     /** Add dragged posts to "favorites" or an album id. cb(okCount, total) */
     function addPosts(target, posts, cb) {
-        const path = target === "favorites" ? "/api/library/favorites"
-                   : "/api/library/albums/" + Api.encode(target) + "/items";
-        let left = posts.length, ok = 0;
-        if (left === 0) { if (cb) cb(0, 0); return; }
-        for (const post of posts) {
-            Api.call("POST", path, _dropBody(post), function (r) {
-                if (r.ok) ++ok;
-                if (--left === 0) {
-                    root.refreshAlbums();
-                    root.libraryChanged();
-                    if (cb) cb(ok, posts.length);
-                }
-            });
-        }
+        AlbumsController.addPosts(target, posts, function (ok, total) {
+            if (total > 0) {
+                root.refreshAlbums();
+                root.libraryChanged();
+            }
+            if (cb) cb(ok, total);
+        });
     }
 
     // ---- removal undo ----
     function noteLayout(layout) {
         if (layout && layout.removalId !== undefined)
-            removalId = layout.removalId || "";
+            RemovalsController.note(layout.removalId || "");
     }
 
     function refreshRemoval(cb) {
@@ -169,16 +118,14 @@ QtObject {
     function undoRemoval(cb) {
         const id = removalId;
         if (!id) { if (cb) cb(false); return; }
-        Api.call("POST", "/api/library/removals/" + Api.encode(id) + "/undo", undefined, function (r) {
+        RemovalsController.undo(id, function (r) {
             if (r.ok) {
-                root.removalId = "";
                 root.refreshAlbums();
                 root.libraryChanged();
                 Toasts.show(qsTr("Restored"), { id: "removal-undo" });
             } else {
                 Toasts.show(r.status === 404 ? qsTr("Removal can no longer be undone")
                                              : qsTr("Could not restore"), { tone: "info" });
-                root.removalId = "";
             }
             if (cb) cb(r.ok);
         });
@@ -186,7 +133,7 @@ QtObject {
 
     /** Offer Undo on a toast after a removal (id from the removal response or layout). */
     function offerUndo(message, id) {
-        if (id) removalId = id;
+        if (id) RemovalsController.note(id);
         Toasts.show(message, { id: "removal", duration: 8000,
                                action: { label: qsTr("Undo"), run: function () { root.undoRemoval(); } } });
     }

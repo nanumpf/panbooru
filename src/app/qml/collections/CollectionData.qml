@@ -91,8 +91,7 @@ QtObject {
     // The favorite/album removals the server keeps recoverable for 60 s: the id is in the layout
     // data of any page-data load (`layout.removalId`).
     function undoRemoval(removalId, cb) {
-        Api.call("POST", "/api/library/removals/" + Api.encode(removalId) + "/undo", undefined,
-                 function (r) { cb(r); });
+        RemovalsController.undo(removalId, function (r) { cb(r); });
     }
 
     function errorText(r, fallback) {

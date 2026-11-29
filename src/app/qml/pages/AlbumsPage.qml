@@ -40,17 +40,16 @@ Item {
     }
 
     function load() {
-        Api.pageData("/albums", "", function (r) {
+        AlbumsController.loadPage(function (r) {
             if (!r.ok) {
                 page.errorText = r.message || qsTr("Albums could not be loaded");
                 page.loaded = true;
                 return;
             }
             page.errorText = "";
-            const p = r.data.page || {};
+            const p = r.data || {};
             page.albums = p.albums || [];
             page.albumPosts = p.albumPosts || {};
-            Library.noteLayout(r.data.layout);
             page.loaded = true;
             page.devSection();
             // Drop selections of albums that no longer exist.
@@ -73,10 +72,8 @@ Item {
         else if (params.section === "select" && withItems) selection = ({ [withItems.id]: true });
     }
 
-    function changed() {
-        load();
-        Library.refreshAlbums();
-    }
+    // Album changes reload the page through AlbumsController.contentChanged (Backend::changed).
+    function changed() {}
 
     function albumById(id) { return albums.find(a => a.id === id) || null; }
 
@@ -124,7 +121,7 @@ Item {
     }
 
     function createAlbum(name) {
-        Api.call("POST", "/api/library/albums", { name: name }, function (r) {
+        AlbumsController.create(name, function (r) {
             if (!r.ok) {
                 Toasts.show(r.message || qsTr("Album could not be created"), { tone: "info" });
                 return;
@@ -134,7 +131,7 @@ Item {
     }
 
     function renameAlbum(id, name) {
-        Api.call("POST", "/api/library/albums/" + Api.encode(id) + "/name", { name: name }, function (r) {
+        AlbumsController.rename(id, name, function (r) {
             if (!r.ok)
                 Toasts.show(r.message || qsTr("Album could not be renamed"), { tone: "info" });
             page.changed();
@@ -142,8 +139,7 @@ Item {
     }
 
     function setPinned(id, pinned, cb) {
-        const body = pinned ? { pinned: true } : { pinned: false, keepOpen: true };
-        Api.call("POST", "/api/library/albums/" + Api.encode(id) + "/pin", body, function (r) {
+        AlbumsController.pin(id, pinned, -1, !pinned, function (r) {
             if (!r.ok)
                 Toasts.show(r.message || qsTr("Album could not be updated"), { tone: "info" });
             if (cb) cb(r.ok);
@@ -162,7 +158,7 @@ Item {
         let left = ids.length, failed = "";
         if (left === 0) return;
         for (const id of ids) {
-            Api.call("DELETE", "/api/library/albums/" + Api.encode(id), undefined, function (r) {
+            AlbumsController.remove(id, function (r) {
                 if (!r.ok) failed = r.message || qsTr("Album could not be deleted");
                 if (--left === 0) {
                     if (failed) Toasts.show(failed, { tone: "info" });
@@ -219,6 +215,10 @@ Item {
     Connections {
         target: Library
         function onLibraryChanged() { page.load(); }
+    }
+    Connections {
+        target: AlbumsController
+        function onContentChanged() { page.load(); }
     }
 
     ContextMenu { id: menu }
@@ -387,7 +387,7 @@ Item {
         id: coverEditor
         onSaveRequested: ids => {
             beginSave();
-            Api.call("PUT", "/api/library/albums/" + Api.encode(page.editingId) + "/cover", { slots: ids }, function (r) {
+            AlbumsController.setCover(page.editingId, ids, function (r) {
                 coverEditor.finish(r.ok ? "" : (r.message || qsTr("Cover could not be saved")));
                 if (r.ok) page.changed();
             });

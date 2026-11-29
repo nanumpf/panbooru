@@ -57,9 +57,7 @@ QtObject {
         }
         for (let start = 0; start < fresh.length; start += 200) {
             const chunk = fresh.slice(start, start + 200);
-            const query = "albumId=" + Api.encode(albumId) + "&"
-                + chunk.map(id => "remoteId=" + Api.encode(id)).join("&");
-            Api.callQuiet("GET", "/api/library/album-lookup?" + query, undefined, function (r) {
+            AlbumMembershipController.lookup(albumId, chunk, function (r) {
                 if (!r.ok) {
                     for (const id of chunk)
                         delete root._checked[albumId + ":" + id];
@@ -90,58 +88,23 @@ QtObject {
     }
 
     function loadChoices(posts, cb) {
-        Api.callQuiet("GET", "/api/library/albums", undefined, function (list) {
-            if (!list.ok) { cb(null); return; }
-            const albums = (list.data && list.data.albums) || [];
-            const memberships = [];
-            let left = posts.length;
-            if (left === 0) { cb({ albums: albums, memberships: memberships }); return; }
-            for (const post of posts) {
-                const query = Selection.membershipQuery(post);
-                if (!query) {
-                    if (--left === 0) cb({ albums: albums, memberships: memberships });
-                    continue;
-                }
-                Api.callQuiet("GET", "/api/library/albums/membership?" + query, undefined, function (r) {
-                    if (r.ok && r.data && r.data.memberships) {
-                        for (const row of r.data.memberships)
-                            memberships.push(row);
-                    }
-                    if (--left === 0) cb({ albums: albums, memberships: memberships });
-                });
-            }
-        });
+        AlbumMembershipController.loadChoices(posts, cb);
     }
 
     function applyChoice(albumId, posts, memberships, cb) {
-        const plan = Selection.planAlbumChange(albumId, posts.length, memberships);
-        if (plan.kind === "noop") { cb("noop"); return; }
-        const calls = [];
-        if (plan.kind === "remove") {
-            for (const itemId of plan.removeItemIds)
-                calls.push(["DELETE", "/api/library/albums/" + Api.encode(albumId) + "/items/" + Api.encode(itemId), undefined]);
-        } else {
-            for (const post of posts)
-                calls.push(["POST", "/api/library/albums/" + Api.encode(albumId) + "/items", Selection.membershipPayload(post)]);
-        }
-        let left = calls.length, bad = false;
-        if (left === 0) { cb("noop"); return; }
-        for (const call of calls) {
-            Api.call(call[0], call[1], call[2], function (r) {
-                if (!r.ok) bad = true;
-                if (--left === 0) {
-                    root.invalidate();
-                    Library.refreshAlbums();
-                    cb(bad ? "failed" : plan.kind);
-                }
-            });
-        }
+        AlbumMembershipController.applyChoice(albumId, posts, memberships, function (kind) {
+            if (kind !== "noop") {
+                root.invalidate();
+                Library.refreshAlbums();
+            }
+            cb(kind);
+        });
     }
 
     function createAlbum(name, cb) {
         const trimmed = name.trim();
         if (!trimmed) { cb({ message: qsTr("Enter a title.") }); return; }
-        Api.call("POST", "/api/library/albums", { name: trimmed }, function (r) {
+        AlbumsController.create(trimmed, function (r) {
             if (!r.ok || !r.data || !r.data.id) {
                 cb({ message: r.message || qsTr("Album could not be created") });
                 return;
@@ -183,8 +146,7 @@ QtObject {
     function undo(cb) {
         const last = Selection.quickTakeUndo();
         if (!last.albumId) { if (cb) cb(false); return; }
-        Api.call("DELETE", "/api/library/albums/" + Api.encode(last.albumId) + "/items/" + Api.encode(last.itemId),
-                 undefined, function (r) {
+        AlbumsController.removeItem(last.albumId, last.itemId, function (r) {
             if (r.ok) {
                 root.invalidate();
                 Library.refreshAlbums();

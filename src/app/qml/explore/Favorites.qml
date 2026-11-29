@@ -55,8 +55,7 @@ QtObject {
     }
 
     function _lookup(chunk) {
-        const query = chunk.map(id => "remoteId=" + Api.encode(id)).join("&");
-        Api.callQuiet("GET", "/api/library/favorites/lookup?" + query, undefined, function (r) {
+        FavoritesController.lookup(chunk, function (r) {
             if (!r.ok) {
                 for (const id of chunk)
                     delete root._checked[id];
@@ -81,23 +80,12 @@ QtObject {
         _bump();
     }
 
-    function _body(post) {
-        const body = { remoteId: keyOf(post), tags: post.tags || [], width: post.width,
-                       height: post.height };
-        if (post.mediaRef) body.mediaRef = post.mediaRef;
-        if (typeof post.score === "number") body.score = post.score;
-        if (typeof post.fileSize === "number") body.fileSize = post.fileSize;
-        if (typeof post.postedAt === "number") body.postedAt = post.postedAt;
-        if (post.rating) body.rating = post.rating;
-        return body;
-    }
-
     function set(post, on, cb) {
         const key = keyOf(post);
         const existing = _items[key];
         if (!on) {
             if (existing === undefined) { if (cb) cb("noop"); return; }
-            Api.call("DELETE", "/api/library/favorites/" + Api.encode(existing), undefined, function (r) {
+            FavoritesController.remove(existing, function (r) {
                 if (!r.ok) { if (cb) cb("failed"); return; }
                 delete root._items[key];
                 root._bump();
@@ -106,7 +94,7 @@ QtObject {
             return;
         }
         if (existing !== undefined) { if (cb) cb("noop"); return; }
-        Api.call("POST", "/api/library/favorites", _body(post), function (r) {
+        FavoritesController.add(post, function (r) {
             if (!r.ok) { if (cb) cb("failed"); return; }
             if (r.data && r.data.itemId)
                 root._items[key] = r.data.itemId;

@@ -1,0 +1,181 @@
+#include "albummembershipcontroller.h"
+
+#include "backendaccess.h"
+#include "core/selection.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <memory>
+
+using namespace panbooru::app;
+namespace backend = panbooru::backend;
+using panbooru::backend::Result;
+using panbooru::core::DragPost;
+
+namespace
+{
+DragPost dragFrom(const QVariantMap &map)
+{
+    DragPost post;
+    post.remoteId = map.value("remoteId").toString();
+    post.tags = map.value("tags").toStringList();
+    post.width = map.value("width").toDouble();
+    post.height = map.value("height").toDouble();
+    post.mediaRef = map.value("mediaRef").toString();
+    post.rating = map.value("rating").toString();
+    auto number = [&](const char *key) -> std::optional<double> {
+        const QVariant v = map.value(QLatin1String(key));
+        if (!v.isValid() || v.isNull())
+            return std::nullopt;
+        return v.toDouble();
+    };
+    post.score = number("score");
+    post.fileSize = number("fileSize");
+    post.postedAt = number("postedAt");
+    post.itemId = map.value("itemId").toString();
+    return post;
+}
+
+QString albumItemsPath(const QString &albumId)
+{
+    return QStringLiteral("/api/library/albums/") + encodeSegment(albumId) + QStringLiteral("/items");
+}
+} // namespace
+
+AlbumMembershipController::AlbumMembershipController(QObject *parent) : QObject(parent)
+{
+    m_debounce.setSingleShot(true);
+    m_debounce.setInterval(40);
+    connect(&m_debounce, &QTimer::timeout, this, &AlbumMembershipController::membershipChanged);
+    if (backend::Backend *be = appBackend())
+        connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
+            if (kind == QLatin1String("albums"))
+                m_debounce.start();
+        });
+}
+
+void AlbumMembershipController::lookup(const QString &albumId, const QStringList &remoteIds,
+                                       Done done)
+{
+    QStringList parts{QStringLiteral("albumId=") + encodeSegment(albumId)};
+    for (const QString &id : remoteIds)
+        parts.append(QStringLiteral("remoteId=") + encodeSegment(id));
+    dispatch(this, QStringLiteral("GET"),
+             QStringLiteral("/api/library/album-lookup?") + parts.join(QLatin1Char('&')),
+             QJsonValue::Undefined, std::move(done));
+}
+
+void AlbumMembershipController::lookup(const QString &albumId, const QStringList &remoteIds,
+                                       const QJSValue &callback)
+{
+    lookup(albumId, remoteIds, library::jsDone(this, callback));
+}
+
+void AlbumMembershipController::loadChoices(
+    const QVariantList &posts,
+    std::function<void(bool, const QVariantList &, const QVariantList &)> done)
+{
+    dispatch(this, QStringLiteral("GET"), QStringLiteral("/api/library/albums"),
+             QJsonValue::Undefined, [this, posts, done = std::move(done)](const Result &list) {
+                 if (!list.ok) {
+                     done(false, {}, {});
+                     return;
+                 }
+                 const QVariantList albums =
+                     list.data.toObject().value(QStringLiteral("albums")).toArray().toVariantList();
+                 QStringList queries;
+                 for (const QVariant &post : posts) {
+                     const QString query = panbooru::core::membershipQuery(dragFrom(post.toMap()));
+                     if (!query.isEmpty())
+                         queries.append(query);
+                 }
+                 if (queries.isEmpty()) {
+                     done(true, albums, {});
+                     return;
+                 }
+                 auto join = library::joinResults(
+                     int(queries.size()), [albums, done](const QList<Result> &all) {
+                         QVariantList memberships;
+                         for (const Result &r : all) {
+                             if (!r.ok)
+                                 continue;
+                             const QJsonArray rows =
+                                 r.data.toObject().value(QStringLiteral("memberships")).toArray();
+                             for (const QJsonValue &row : rows)
+                                 memberships.append(row.toObject().toVariantMap());
+                         }
+                         done(true, albums, memberships);
+                     });
+                 for (const QString &query : std::as_const(queries))
+                     dispatch(this, QStringLiteral("GET"),
+                              QStringLiteral("/api/library/albums/membership?") + query,
+                              QJsonValue::Undefined, join);
+             });
+}
+
+void AlbumMembershipController::loadChoices(const QVariantList &posts, const QJSValue &callback)
+{
+    loadChoices(posts, [this, callback](bool ok, const QVariantList &albums,
+                                        const QVariantList &memberships) {
+        if (!ok) {
+            library::callJs(this, callback, {QVariant()});
+            return;
+        }
+        library::callJs(this, callback,
+                        {QVariantMap{{"albums", albums}, {"memberships", memberships}}});
+    });
+}
+
+void AlbumMembershipController::applyChoice(const QString &albumId, const QVariantList &posts,
+                                            const QVariantList &memberships,
+                                            std::function<void(const QString &)> done)
+{
+    QList<panbooru::core::AlbumMembership> rows;
+    for (const QVariant &v : memberships) {
+        const QVariantMap m = v.toMap();
+        rows.append({m.value("albumId").toString(), m.value("itemId").toString()});
+    }
+    const auto plan = panbooru::core::planAlbumChange(albumId, posts.size(), rows);
+    using Kind = panbooru::core::AlbumPlan::Kind;
+    struct Call {
+        QString method;
+        QString path;
+        QJsonValue body;
+    };
+    QList<Call> calls;
+    QString kind = QStringLiteral("noop");
+    if (plan.kind == Kind::Remove) {
+        kind = QStringLiteral("remove");
+        for (const QString &itemId : plan.removeItemIds)
+            calls.append({QStringLiteral("DELETE"), albumItemsPath(albumId) + QLatin1Char('/')
+                                                        + encodeSegment(itemId),
+                          QJsonValue::Undefined});
+    } else if (plan.kind == Kind::Add) {
+        kind = QStringLiteral("add");
+        for (const QVariant &post : posts)
+            calls.append({QStringLiteral("POST"), albumItemsPath(albumId),
+                          panbooru::core::membershipPayload(dragFrom(post.toMap()))});
+    }
+    if (calls.isEmpty()) {
+        QMetaObject::invokeMethod(this, [done] { done(QStringLiteral("noop")); },
+                                  Qt::QueuedConnection);
+        return;
+    }
+    auto join = library::joinResults(int(calls.size()), [kind, done](const QList<Result> &all) {
+        bool bad = false;
+        for (const Result &r : all)
+            bad = bad || !r.ok;
+        done(bad ? QStringLiteral("failed") : kind);
+    });
+    for (const Call &call : std::as_const(calls))
+        dispatch(this, call.method, call.path, call.body, join);
+}
+
+void AlbumMembershipController::applyChoice(const QString &albumId, const QVariantList &posts,
+                                            const QVariantList &memberships,
+                                            const QJSValue &callback)
+{
+    applyChoice(albumId, posts, memberships, [this, callback](const QString &kind) {
+        library::callJs(this, callback, {kind});
+    });
+}

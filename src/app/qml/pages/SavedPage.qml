@@ -41,15 +41,14 @@ Item {
     function typeKey(t) { return t === "artist" ? "Artist" : t === "character" ? "Character" : "Search"; }
 
     function load() {
-        Api.pageData("/saved", "", function (r) {
+        SavedSearchesController.loadPage(function (r) {
             if (!r.ok) {
                 page.errorText = r.message || qsTr("Saved searches could not be loaded");
                 page.loaded = true;
                 return;
             }
             page.errorText = "";
-            page.searches = (r.data.page || {}).savedSearches || [];
-            Library.noteLayout(r.data.layout);
+            page.searches = (r.data || {}).savedSearches || [];
             page.loaded = true;
             const next = {};
             for (const s of page.searches)
@@ -63,7 +62,8 @@ Item {
         });
     }
 
-    function changed() { load(); Library.refreshSavedSearches(); }
+    // Saved-search changes reload the page through SavedSearchesController.contentChanged.
+    function changed() {}
 
     function searchById(id) { return searches.find(s => s.id === id) || null; }
 
@@ -77,16 +77,7 @@ Item {
             if (s.postedFrom || s.postedTo) // dated searches resolve ids in Explore; no preview here
                 continue;
             const id = s.id;
-            Api.callQuiet("POST", "/api/source/gelbooru/search",
-                          { query: s.query, ratings: (s.rating || []).map(x => x.toLowerCase()) }, function (r) {
-                const picks = [];
-                if (r.ok && r.data && r.data.posts) {
-                    for (const p of r.data.posts) {
-                        if (!p.id || picks.some(x => x.itemId === p.id)) continue;
-                        picks.push({ itemId: p.id, src: p.mediaRef ? "/api/media/" + p.mediaRef + "?recipe=thumb" : null,
-                                     available: !!p.mediaRef, tags: p.tags || [] });
-                    }
-                }
+            SavedSearchesController.loadPreview(s.query, s.rating || [], function (picks) {
                 const next = Object.assign({}, page.previews);
                 next[id] = picks;
                 page.previews = next;
@@ -141,7 +132,7 @@ Item {
 
     // ---- actions ----
     function openSearch(id) {
-        Api.call("POST", "/api/library/saved-searches/" + Api.encode(id) + "/open", undefined, function (r) {
+        SavedSearchesController.open(id, function (r) {
             const ex = r.ok && r.data ? r.data.exploration : null;
             if (!ex) {
                 Toasts.show(r.message || qsTr("Saved search could not be opened"), { tone: "info" });
@@ -157,7 +148,7 @@ Item {
     }
 
     function update(id, body, errText) {
-        Api.call("POST", "/api/library/saved-searches/" + Api.encode(id), body, function (r) {
+        SavedSearchesController.update(id, body, function (r) {
             if (!r.ok) Toasts.show(r.message || errText, { tone: "info" });
             page.changed();
         });
@@ -166,7 +157,7 @@ Item {
     function deleteSearches(ids) {
         let left = ids.length, failed = "";
         for (const id of ids) {
-            Api.call("DELETE", "/api/library/saved-searches/" + Api.encode(id), undefined, function (r) {
+            SavedSearchesController.remove(id, function (r) {
                 if (!r.ok) failed = r.message || qsTr("Saved search could not be deleted");
                 if (--left === 0) {
                     if (failed) Toasts.show(failed, { tone: "info" });
@@ -180,7 +171,7 @@ Item {
     function createAlbumFrom(sourceId, name) {
         const s = searchById(sourceId);
         if (!s) return;
-        Api.call("POST", "/api/library/albums", { name: name }, function (r) {
+        AlbumsController.create(name, function (r) {
             if (!r.ok || !r.data || !r.data.id) {
                 Toasts.show(r.message || qsTr("Album could not be created"), { tone: "info" });
                 return;
@@ -189,7 +180,7 @@ Item {
                            query: s.query, rating: s.rating, media: s.media, sort: s.sort,
                            postedFrom: s.postedFrom, postedTo: s.postedTo,
                            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" };
-            Api.call("POST", "/api/library/imports", body, function (ir) {
+            AlbumsController.importInto(body, function (ir) {
                 Library.refreshAlbums();
                 Library.refreshJobs();
                 if (!ir.ok)
@@ -227,6 +218,10 @@ Item {
     Connections {
         target: Library
         function onLibraryChanged() { page.load(); }
+    }
+    Connections {
+        target: SavedSearchesController
+        function onContentChanged() { page.load(); }
     }
 
     ContextMenu { id: menu }
@@ -403,7 +398,7 @@ Item {
         searchPlaceholder: qsTr("Find images by tag…")
         onSaveRequested: ids => {
             beginSave();
-            Api.call("PUT", "/api/library/saved-searches/" + Api.encode(page.editingId) + "/cover", { slots: ids }, function (r) {
+            SavedSearchesController.setCover(page.editingId, ids, function (r) {
                 coverEditor.finish(r.ok ? "" : (r.message || qsTr("Cover could not be saved")));
                 if (r.ok) page.changed();
             });

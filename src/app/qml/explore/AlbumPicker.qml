@@ -142,7 +142,7 @@ Popover {
             { operation: "add", destination: "album", albumId: albumId });
         if (!body) return;
         busy = true;
-        Api.call("POST", "/api/library/imports", body, function (r) {
+        AlbumsController.importInto(body, function (r) {
             root.busy = false;
             if (!r.ok) {
                 root.message = qsTr("Album could not be updated");
