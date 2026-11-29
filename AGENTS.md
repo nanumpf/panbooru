@@ -50,6 +50,10 @@ Debug builds load QML from `src/app/qml` instead of the compiled-in copy, so the
 always shows the source tree. Set `PANBOORU_QML_LIVE=0` to turn this off, or
 `PANBOORU_QML_LIVE=watch` to also reload on every QML save.
 
+When the work is completely done (built, tests pass, `tools/dev/reload` run where it applies),
+commit it. Don't commit half-finished work along the way, and commit only the files your change
+touched, not unrelated edits already in the working tree.
+
 Import a legacy library (read-only against the source; run against a copy first):
 
 ```bash
