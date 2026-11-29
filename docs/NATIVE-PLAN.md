@@ -165,6 +165,12 @@ Keep: named workspaces, their serialized view list and checkpoint, ordering by l
 
 Remove: claim, heartbeat and release of a per-tab lease. A second app instance is prevented with a lock file and a "already running" message instead.
 
+Deliberate divergence from the web client's progress (`progress.ts`): review progress is a curation aid, not a "last viewed" marker. The ported functions and their vectors stay as they are; native additions (`trackedFurthest`, `viewedPostId`, `progressLeft`, `reviewedTitle`, and a per-view `lastViewedId` in the checkpoint) have their own native tests.
+
+- **Reviewed frontier** (`furthest`): advances only while an album is armed for the view, from moving forward in the viewer, adding a post to the armed album from its tile, or "Mark reviewed up to here". Favorites don't move it. It is kept, but hidden, while no album is armed. The gallery draws it as a gold boundary through the gaps ("Reviewed up to here · N left"), the dock shows "N left of total", and Continue opens the next unreviewed post. Jumps of 24 or more offer Undo.
+- **Last viewed** (`lastViewedId`): the post last opened in the viewer, in either direction, whether or not an album is armed. Neutral ring on its tile; without an armed album the dock offers "Back to last viewed" while it is off-screen.
+- **Scrollbar**: while an album is armed it stays visible with a reviewed tint up to the frontier tick, green ticks for loaded album members, a last-viewed tick, and a hatched "not loaded yet" strip sized by the unloaded share of the total (at most 25% of the track).
+
 ---
 
 ## 9. Export, import and backup

@@ -13,7 +13,8 @@ import Panbooru
 //   lastViewedId (tile that gets the last-viewed ring), progressTracking (an album is armed: the
 //   menu offers "Mark reviewed up to here"), frontierIndex (0-based index of the last reviewed
 //   post, -1 for none: draws the reviewed boundary), frontierText (label on that boundary),
-//   scrollTop (read-only).
+//   totalCount (the query's total when known, 0 otherwise: sizes the scrollbar's not-loaded
+//   strip), scrollTop (read-only).
 // Signals: openPost(index), loadMore(), retry(), postsRemoved(ids), albumAdded(post) (the tile's
 //   album button added it to the armed album: counts as reviewed; selection clicks do not),
 //   progressRequested(post), removeRequested(ids), scrolled(scrollTop).
@@ -49,6 +50,7 @@ Item {
     property bool progressTracking: false
     property int frontierIndex: -1
     property string frontierText: ""
+    property int totalCount: 0
     property real sidePadding: 26
     property bool dragEnabled: true
     property bool removable: false          // album/Favorites galleries offer Remove
@@ -135,7 +137,10 @@ Item {
         _checkPreload();
     }
 
-    onPostsChanged: _syncPosts()
+    onPostsChanged: {
+        _syncPosts();
+        membersTimer.restart();
+    }
     Component.onCompleted: _syncPosts()
 
     // Favorites of the visible posts for gelbooru results are looked up in batches as they load.
@@ -493,21 +498,6 @@ Item {
             }
         }
 
-        ScrollBar.vertical: ScrollBar {
-            id: bar
-            policy: ScrollBar.AsNeeded
-            minimumSize: 0.06
-            width: 12
-            contentItem: Rectangle {
-                implicitWidth: 6
-                radius: 3
-                color: bar.pressed ? "#99aab9d4" : "#55aab9d4"
-                opacity: bar.active || bar.hovered ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: 200 } }
-            }
-            background: Item {}
-        }
-
         onContentYChanged: {
             root.scrolled(list.contentY - list.originY);
             root._checkPreload();
@@ -606,6 +596,47 @@ Item {
             }
         }
     }
+
+    GalleryScrollBar {
+        visible: rowsModel.postCount > 0
+        x: root.width - width
+        y: list.y
+        height: list.height
+        z: 2
+        flick: list
+        rows: rowsModel
+        marked: root.progressTracking
+        frontierIndex: root.frontierIndex
+        lastViewedIndex: root.lastViewedId !== "" ? rowsModel.indexOfId(root.lastViewedId) : -1
+        memberIndices: root._memberIndices
+        loaded: rowsModel.postCount
+        total: root.totalCount
+    }
+
+    // Indices of loaded posts already in the armed album, for the scrollbar's green ticks.
+    readonly property string _targetId: progressTracking && quickViewId !== ""
+                                        ? (QuickAlbum.target(quickViewId).id || "") : ""
+    property var _memberIndices: []
+    function _refreshMembers() {
+        const out = [];
+        if (_targetId !== "") {
+            const list = posts || [];
+            for (let i = 0; i < list.length; ++i)
+                if (QuickAlbum.inAlbum(_targetId, list[i].id))
+                    out.push(i);
+        }
+        _memberIndices = out;
+    }
+    Timer {
+        id: membersTimer
+        interval: 150
+        onTriggered: root._refreshMembers()
+    }
+    Connections {
+        target: QuickAlbum
+        function onRevisionChanged() { membersTimer.restart(); }
+    }
+    on_TargetIdChanged: membersTimer.restart()
 
     // Placeholders while a new search loads (replaces the previous results).
     Flow {

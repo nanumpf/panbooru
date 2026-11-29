@@ -208,3 +208,19 @@ double JustifiedRowsModel::centeredContentY(const QString &id, double contentY, 
 {
     return m_layout.centeredContentY(id, contentY, viewHeight, topInset).value_or(qQNaN());
 }
+
+QVariantList JustifiedRowsModel::rowSpans(const QVariantList &indices) const
+{
+    QVariantList out;
+    out.reserve(indices.size() * 2);
+    const auto &rows = m_layout.rows();
+    for (const QVariant &value : indices) {
+        const int row = m_layout.rowForIndex(value.toInt());
+        if (row < 0) {
+            out << -1.0 << -1.0;
+            continue;
+        }
+        out << rows.at(row).y << rows.at(row).y + rows.at(row).height;
+    }
+    return out;
+}

@@ -47,6 +47,9 @@
 ///   contentYForAnchor(id, offset) -> contentY that restores the anchor, NaN if id unknown.
 ///   centeredContentY(id, contentY, viewHeight, topInset) -> contentY that centers the row
 ///       of `id` below `topInset`, NaN if unknown (use when following the viewer's post).
+///   rowSpans(indices) -> flat [top0, bottom0, top1, bottom1, ...] of the rows holding those
+///       post indices, in content px from the first row; -1, -1 for an unknown index (used
+///       for the scrollbar's marks).
 /// Anchoring recipe: before changing width/target/thumbnail size call `anchorFor(flick.contentY)`,
 /// change the model, then set `flick.contentY = contentYForAnchor(anchor.id, anchor.offset)`.
 /// Width or size changes reset the model; appends keep delegates of earlier rows.
@@ -103,6 +106,7 @@ public:
     Q_INVOKABLE double contentYForAnchor(const QString &id, double offset) const;
     Q_INVOKABLE double centeredContentY(const QString &id, double contentY, double viewHeight,
                                         double topInset) const;
+    Q_INVOKABLE QVariantList rowSpans(const QVariantList &indices) const;
 
 signals:
     void postsChanged();

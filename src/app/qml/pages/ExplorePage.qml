@@ -874,6 +874,7 @@ Item {
         progressTracking: page.tracking
         frontierIndex: page.furthest > 0 && !page.viewerCovers ? page.furthest - 1 : -1
         frontierText: page.frontierText
+        totalCount: Workspace.activeView.total || 0
         onOpenPost: index => Workspace.showPost(page.posts[index].id)
         onLoadMore: page.loadMore()
         onRetry: page.retry()
