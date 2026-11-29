@@ -432,6 +432,7 @@ Item {
 
     ListView {
         id: list
+        WheelScroller { flickable: list }
         anchors.fill: parent
         clip: true
         model: rowsModel

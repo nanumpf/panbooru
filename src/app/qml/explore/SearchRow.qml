@@ -817,6 +817,7 @@ Item {
         background: PopupSurface {}
         contentItem: ListView {
             id: suggestList
+            WheelScroller { flickable: suggestList }
             clip: true
             model: root.suggestions
             currentIndex: root.highlighted

@@ -203,6 +203,7 @@ Popover {
 
         ListView {
             id: list
+            WheelScroller { flickable: list }
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(contentHeight, 280)
             visible: root.visibleAlbums.length > 0

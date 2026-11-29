@@ -322,6 +322,7 @@ Item {
 
         GridView {
             id: grid
+            WheelScroller { flickable: grid }
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: page.albums.length > 0 && page.visibleAlbums.length > 0

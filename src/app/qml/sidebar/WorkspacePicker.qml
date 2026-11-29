@@ -87,6 +87,8 @@ Popup {
             }
 
             ListView {
+                id: wsList
+                WheelScroller { flickable: wsList }
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(contentHeight, 320)
                 visible: Workspace.workspaces.length > 0

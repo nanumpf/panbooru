@@ -261,6 +261,7 @@ Item {
         // Exploration views
         ListView {
             id: viewList
+            WheelScroller { flickable: viewList }
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 85
@@ -355,6 +356,7 @@ Item {
         // Temporary and pinned albums
         ListView {
             id: albumList
+            WheelScroller { flickable: albumList }
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(Prefs.albumHeight, root.albumCeiling)
             Layout.bottomMargin: 12

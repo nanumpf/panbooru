@@ -205,6 +205,7 @@ Item {
 
     Flickable {
         id: flick
+        WheelScroller { flickable: flick }
         anchors.fill: parent
         contentWidth: width
         contentHeight: content.implicitHeight + 64

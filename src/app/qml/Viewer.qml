@@ -59,7 +59,7 @@ FocusScope {
     property bool removing: false
     property int _prevVisibility: Window.Windowed
 
-    Behavior on reserved { enabled: !root.resizing; NumberAnimation { duration: 380; easing.type: Easing.OutCubic } }
+    Behavior on reserved { enabled: !root.resizing; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
     focus: true
     clip: true

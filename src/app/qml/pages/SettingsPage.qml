@@ -211,6 +211,7 @@ Item {
     // ---------- content ----------
     Flickable {
         id: flick
+        WheelScroller { flickable: flick }
         anchors.top: header.bottom
         anchors.bottom: parent.bottom
         anchors.left: nav.right

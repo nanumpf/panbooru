@@ -72,6 +72,8 @@ ComboBox {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.popoverMs }
         }
         contentItem: ListView {
+            id: comboList
+            WheelScroller { flickable: comboList }
             clip: true
             implicitHeight: contentHeight
             model: root.popup.visible ? root.delegateModel : null
