@@ -47,7 +47,7 @@ bool Prefs::nextAfterAdd() const
 }
 bool Prefs::safeModeDefault() const
 {
-    return flag(safeDefaultKey, false);
+    return flag(safeDefaultKey, true);
 }
 bool Prefs::squareTiles() const
 {

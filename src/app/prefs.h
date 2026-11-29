@@ -12,7 +12,7 @@
 ///   sidebarWidth (180..420, default 246, "panbooru-sidebar-width")
 ///   albumHeight (70..600, default 160, "panbooru-album-height")
 ///   nextAfterAdd (bool, default true, "quick/advance")
-///   safeModeDefault (bool, default false, "panbooru-safe-mode-default")   pre-selects "Safe mode"
+///   safeModeDefault (bool, default true, "panbooru-safe-mode-default")   pre-selects "Safe mode"
 ///     when creating a workspace (docs/SAFE-MODE-PLAN.md); only a default
 ///   squareTiles (bool, default false, "panbooru-square-tiles")   gallery tiles without rounded
 ///     corners

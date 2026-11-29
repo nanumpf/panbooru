@@ -19,7 +19,7 @@ Safe mode only hides. It never deletes, moves or rewrites library content.
    workspace and can't change it afterwards: no toggle, no menu item, no shortcut, no route. To browse
    without safe mode, open or create a different workspace. Choosing is free: no confirmation, PIN or
    OS authentication.
-3. **Off by default.** A setting, "Create new workspaces in safe mode", pre-selects the option in the
+3. **On by default.** A setting, "Create new workspaces in safe mode", pre-selects the option in the
    create dialog. It is only a default; the user still picks per workspace.
 4. **Albums are unsafe by default.** An album shows in a safe workspace only when it is marked
    **Show in safe mode** (`show_in_safe_mode`, default `0`). Unmarked albums don't exist in the UI
@@ -80,7 +80,7 @@ stores the rating it was given.
   "favorites" | "saved")` so every controller reloads under the new flag.
 - **App side**: `WorkspaceController` exposes `Q_PROPERTY(bool safeMode READ ... NOTIFY
   workspaceChanged)` (read-only). The "Create new workspaces in safe mode" default lives in `Prefs`
-  (`panbooru-safe-mode-default`, bool, default `false`): it is an interface preference, not
+  (`panbooru-safe-mode-default`, bool, default `true`): it is an interface preference, not
   library data.
 
 Workspace checkpoints are per workspace, so a safe workspace's checkpoint only ever holds safe
