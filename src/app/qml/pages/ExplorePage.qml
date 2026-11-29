@@ -23,6 +23,9 @@ Item {
     readonly property string viewMode: Workspace.activeView.mode || "gallery"
     readonly property string viewPostId: Workspace.activeView.postId || ""
     readonly property bool viewing: viewMode === "viewer"
+    /// The viewer is open and opaque. During its open/close morph the gallery shows through, so
+    /// the gallery's chrome stays up until then.
+    readonly property bool viewerCovers: viewing && viewerLoader.item !== null && viewerLoader.item.coversGallery === true
 
     property var posts: []
     property bool loading: false
@@ -818,7 +821,7 @@ Item {
                    : page.safeFilterEmpty ? qsTr("This filter has no General ratings, and this is a safe workspace.")
                    : qsTr("No results")
         headerHeight: page.rowTop + search.height + 14
-        lastViewedId: page.stopPost && !page.viewing ? page.stopPost.id : ""
+        lastViewedId: page.stopPost && !page.viewerCovers ? page.stopPost.id : ""
         onOpenPost: index => Workspace.showPost(page.posts[index].id)
         onLoadMore: page.loadMore()
         onRetry: page.retry()
@@ -857,7 +860,7 @@ Item {
         x: page.rowMargin
         y: page.searchHidden && !gallery.selecting ? -(height + 24) : page.rowTop
         width: page.width - 2 * page.rowMargin
-        visible: page.ready && !page.viewing
+        visible: page.ready && !page.viewerCovers
         floating: page.floating
         showDates: true
         suggestions: page.suggestions
@@ -895,7 +898,7 @@ Item {
     // Floating pill: search progress and the armed album.
     Rectangle {
         id: dock
-        visible: page.ready && page.showDock && !page.viewing
+        visible: page.ready && page.showDock && !page.viewerCovers
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 18

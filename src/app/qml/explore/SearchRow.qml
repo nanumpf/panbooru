@@ -780,6 +780,23 @@ Item {
                 Accessible.name: qsTr("Thumbnail size")
                 onMoved: Prefs.rowHeight = Math.round(value)
             }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 4
+                Layout.topMargin: 4
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("Rounded corners")
+                    color: Theme.text
+                    font.pixelSize: Theme.fontSize
+                    font.family: Theme.fontFamily
+                }
+                PbSwitch {
+                    checked: !Prefs.squareTiles
+                    Accessible.name: qsTr("Rounded corners")
+                    onToggled: Prefs.squareTiles = !checked
+                }
+            }
         }
     }
 

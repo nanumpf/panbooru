@@ -67,6 +67,7 @@ Item {
     SquircleImage {
         id: image
         anchors.fill: parent
+        radius: Theme.tileRadius
         // Gelbooru's own thumbnail for remote posts (MediaLogic.thumbPath), never the original.
         source: {
             if (root.broken)
@@ -107,14 +108,15 @@ Item {
                 // A selected tile shows the selection outline alone, never a stack of rings.
                 if (root.selected)
                     return MediaLogic.outlineRings(root.width, root.height,
-                                                   [{ key: "selected", color: "#bfd3f5" }]);
+                                                   [{ key: "selected", color: "#bfd3f5" }],
+                                                   Theme.tileRadius);
                 if (root.lastViewed)
                     outlines.push({ key: "last-viewed", color: "#e2b84a", label: qsTr("Last viewed") });
                 if (root.favorite)
                     outlines.push({ key: "favorite", color: "#d86d7d" });
                 if (root.selected)
                     outlines.push({ key: "selected", color: "#bfd3f5" });
-                return MediaLogic.outlineRings(root.width, root.height, outlines);
+                return MediaLogic.outlineRings(root.width, root.height, outlines, Theme.tileRadius);
             }
             Repeater {
                 model: rings.list
@@ -295,6 +297,6 @@ Item {
 
     Keys.onReturnPressed: root.clicked({ shift: false, ctrl: false, meta: false })
     Keys.onSpacePressed: root.clicked({ shift: false, ctrl: false, meta: false })
-    FocusRing { baseRadius: Theme.squircleRadius; shown: root.activeFocus && root.visualFocusHint }
+    FocusRing { baseRadius: Theme.tileRadius; shown: root.activeFocus && root.visualFocusHint }
     property bool visualFocusHint: false
 }

@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import Panbooru
 
 // Visual tokens, mirrored from the web client's routes/layout.css (read-only reference).
 // Change these only for token tasks; components read every color and size from here.
@@ -100,6 +101,8 @@ QtObject {
     // client's cubic (control 0.75) path.
     readonly property real squircleRadius: 23
     readonly property real squircleExponent: 2.8
+    // Gallery tile corners: the squircle, or square when Settings > Gallery turns rounding off.
+    readonly property real tileRadius: Prefs.squareTiles ? 0 : squircleRadius
     readonly property color favoriteOutline: red
     readonly property int favoriteOutlineWidth: 2
 

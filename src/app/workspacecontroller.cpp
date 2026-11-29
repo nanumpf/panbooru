@@ -1,6 +1,7 @@
 #include "workspacecontroller.h"
 
 #include "apibridge.h"
+#include "backendaccess.h"
 #include "core/progress.h"
 #include "core/safemode.h"
 
@@ -226,15 +227,8 @@ void WorkspaceController::call(const QByteArray &method, const QString &path,
                                const QJsonValue &body, ReplyHandler handler)
 {
     // In-process: the router replies on any thread, the handler runs on this (GUI) thread.
-    QPointer<WorkspaceController> self(this);
-    m_backend->router().dispatch(
-        QString::fromLatin1(method), path, body,
-        [self, handler = std::move(handler)](const Reply &reply) {
-            if (!self)
-                return;
-            QMetaObject::invokeMethod(
-                self.data(), [handler, reply] { handler(reply); }, Qt::QueuedConnection);
-        });
+    m_backend->router().dispatch(QString::fromLatin1(method), path, body,
+                                 panbooru::app::replyOn(this, std::move(handler)));
 }
 
 QString WorkspaceController::workspacePath(const QString &id, const QString &suffix) const

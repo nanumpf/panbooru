@@ -20,6 +20,12 @@ void setAppBackend(backend::Backend *backend);
 void dispatch(QObject *context, const QString &method, const QString &pathAndQuery,
               const QJsonValue &body, std::function<void(const backend::Result &)> done);
 
+/// Wraps `done` into a router reply that may be called, copied and dropped on any thread, while
+/// `done` itself is only ever run, copied and destroyed on `context`'s thread. Callbacks often
+/// hold a QJSValue, and the QML engine's value storage is not thread-safe: copying or freeing one
+/// on a DB or network thread corrupts it and crashes the GUI thread later.
+backend::Reply replyOn(QObject *context, std::function<void(const backend::Result &)> done);
+
 /// Percent-encodes one path segment (encodeURIComponent).
 QString encodeSegment(const QString &value);
 

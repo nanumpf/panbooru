@@ -249,6 +249,15 @@ Item {
                         onPressedChanged: if (!pressed) page.flashSaved()
                     }
                 }
+                SettingRow {
+                    label: qsTr("Rounded corners")
+                    hint: qsTr("Off shows thumbnails as plain rectangles")
+                    PbSwitch {
+                        checked: !Prefs.squareTiles
+                        Accessible.name: qsTr("Rounded corners")
+                        onToggled: { Prefs.squareTiles = !checked; page.flashSaved(); }
+                    }
+                }
             }
 
             Section {

@@ -15,7 +15,6 @@ Item {
     property bool albumOpen: false
     property bool fullscreen: false
     property real reservedRight: 0
-    property bool leftSidebarOpen: false
     /// Back button and icon bar slide in with the open morph and out on close (web `chrome-in`).
     property bool chromeIn: true
     /// The open/close morph is flying: edge buttons stay hidden.
@@ -79,7 +78,7 @@ Item {
         id: prevBtn
         x: 22; y: root.height / 2 - 22
         iconName: "left"; label: qsTr("Previous post")
-        enabled: root.canPrev && !root.leftSidebarOpen
+        enabled: root.canPrev
         wanted: prevHover.hovered || hovered
         onClicked: root.prevClicked()
     }

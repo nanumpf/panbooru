@@ -14,6 +14,8 @@
 ///   nextAfterAdd (bool, default true, "quick/advance")
 ///   safeModeDefault (bool, default false, "panbooru-safe-mode-default")   pre-selects "Safe mode"
 ///     when creating a workspace (docs/SAFE-MODE-PLAN.md); only a default
+///   squareTiles (bool, default false, "panbooru-square-tiles")   gallery tiles without rounded
+///     corners
 class Prefs : public QObject
 {
     Q_OBJECT
@@ -25,6 +27,7 @@ class Prefs : public QObject
     Q_PROPERTY(bool nextAfterAdd READ nextAfterAdd WRITE setNextAfterAdd NOTIFY nextAfterAddChanged)
     Q_PROPERTY(bool safeModeDefault READ safeModeDefault WRITE setSafeModeDefault NOTIFY
                    safeModeDefaultChanged)
+    Q_PROPERTY(bool squareTiles READ squareTiles WRITE setSquareTiles NOTIFY squareTilesChanged)
 public:
     explicit Prefs(QObject *parent = nullptr) : QObject(parent) {}
 
@@ -33,11 +36,13 @@ public:
     int albumHeight() const;
     bool nextAfterAdd() const;
     bool safeModeDefault() const;
+    bool squareTiles() const;
     void setRowHeight(int v);
     void setSidebarWidth(int v);
     void setAlbumHeight(int v);
     void setNextAfterAdd(bool v);
     void setSafeModeDefault(bool v);
+    void setSquareTiles(bool v);
 
     Q_INVOKABLE QVariant get(const QString &key, const QVariant &fallback = {}) const;
     Q_INVOKABLE void set(const QString &key, const QVariant &value);
@@ -49,4 +54,5 @@ signals:
     void albumHeightChanged();
     void nextAfterAddChanged();
     void safeModeDefaultChanged();
+    void squareTilesChanged();
 };

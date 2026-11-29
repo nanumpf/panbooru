@@ -9,14 +9,15 @@ namespace panbooru::core
 
 namespace
 {
-QString ring(double width, double height, double inset)
+QString ring(double width, double height, double inset, double radius)
 {
     return squirclePath(std::max(0.0, width - inset * 2), std::max(0.0, height - inset * 2),
-                        std::max(0.0, squircleRadius - inset), inset, inset);
+                        std::max(0.0, radius - inset), inset, inset);
 }
 } // namespace
 
-QList<OutlineRing> outlineRings(double width, double height, const QList<TileOutline> &outlines)
+QList<OutlineRing> outlineRings(double width, double height, const QList<TileOutline> &outlines,
+                                double radius)
 {
     const double step = outlineBand * 2;
     QList<OutlineRing> rings;
@@ -24,8 +25,8 @@ QList<OutlineRing> outlineRings(double width, double height, const QList<TileOut
         const TileOutline &outline = outlines[index];
         const double colored = double(index) * step + outlineBand / 2;
         const double shaded = colored + outlineBand;
-        rings.append({outline.key, outline.label, outline.color, ring(width, height, colored),
-                      ring(width, height, shaded)});
+        rings.append({outline.key, outline.label, outline.color, ring(width, height, colored, radius),
+                      ring(width, height, shaded, radius)});
     }
     return rings;
 }

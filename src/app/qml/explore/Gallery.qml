@@ -583,7 +583,7 @@ Item {
                 required property int index
                 width: 120 + ((index * 37) % 5) * 40
                 height: root.rowHeight
-                radius: Theme.squircleRadius
+                radius: Theme.tileRadius
                 color: Theme.tileBg
                 opacity: 0.55 + 0.25 * Math.sin(index)
             }

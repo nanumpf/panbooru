@@ -28,7 +28,6 @@ const QList<Definition> &definitionList()
         {"next", "Next image", "Next image, including while zoomed"},
         {"fullscreen", "Fullscreen", "Toggle viewer fullscreen"},
         {"details", "Details", "Toggle the right details sidebar"},
-        {"left-panel", "Left panel", "Toggle the viewer's left sidebar"},
         {"favorite", "Favorite", "Toggle favorite membership"},
         {"album", "Album picker", "Toggle the album picker"},
         {"play", "Play or pause", "Video playback"},
@@ -61,7 +60,6 @@ const ShortcutMap &appDefaults()
         m.insert("next", {c("ArrowRight"), c("d")});
         m.insert("fullscreen", {c("f")});
         m.insert("details", {c("i")});
-        m.insert("left-panel", {c("b")});
         m.insert("play", {c(" ")});
         m.insert("seek-back", {c("j")});
         m.insert("seek-forward", {c("l")});

@@ -13,12 +13,11 @@ import "viewer"
 //       onLoadMoreRequested: ...         // within a few posts of the end of `posts`
 //       onTagActivated: (tag, mode, anchor) => ...   // mode: "replace" | "append" | "branch"
 //       onRemoved: id => ...             // album/favorites removal succeeded (Cmd/Ctrl+Backspace)
-//       onLeftSidebarToggleRequested: ...// B
 //   }
 //
 // Files: viewer/ViewerStage (artwork, zoom/pan input), ViewerChrome (back, icon bar, edge buttons),
 // SidePanel (DetailsPanel + TagPanel), VideoBar, VideoSurface, ViewerBackdrop.
-// Keyboard: arrows/A/D navigate (even zoomed), F fullscreen, I details, B left sidebar, W favorite,
+// Keyboard: arrows/A/D navigate (even zoomed), F fullscreen, I details, W favorite,
 // S album (Shift+S full picker), Space/J/L video, Cmd/Ctrl+Backspace remove (album/favorites).
 FocusScope {
     id: root
@@ -28,8 +27,6 @@ FocusScope {
     property string source: "gelbooru"
     property string albumId: ""
     property string viewKey: ""
-    /// The shell's left sidebar is revealed (hides the previous-image edge button).
-    property bool leftSidebarOpen: false
     /// The gallery under the viewer (Gallery: tileItem(id)). Its tiles are the open/close morph's
     /// origin and destination; without it the viewer just appears and fades out.
     property Item gallery: null
@@ -43,7 +40,6 @@ FocusScope {
     signal loadMoreRequested()
     signal tagActivated(string tag, string mode, var anchor)
     signal removed(string id)
-    signal leftSidebarToggleRequested()
 
     readonly property bool library: source !== "gelbooru"
     readonly property bool fullscreen: Window.window !== null && Window.window.visibility === Window.FullScreen
@@ -446,8 +442,6 @@ FocusScope {
             toggleFullscreen();
         } else if (matches(event, "details", Qt.Key_I)) {
             toggleDetails();
-        } else if (matches(event, "left-panel", Qt.Key_B)) {
-            leftSidebarToggleRequested();
         } else if (stage.videoPlayable && matches(event, "seek-back", Qt.Key_J)) {
             stage.videoSurface.seekBy(-10);
         } else if (stage.videoPlayable && matches(event, "seek-forward", Qt.Key_L)) {
@@ -473,6 +467,9 @@ FocusScope {
     property bool _alive: true
     property string morphPhase: ""          // "" | "enter" | "leave"
     property bool closing: false
+    /// True while the viewer is opaque over the gallery: the gallery may hide its own chrome
+    /// (search row, dock) only then, so it shows through the open and close morphs.
+    readonly property bool coversGallery: !closing && morphPhase === "" && veil >= 1
     property bool _enterPending: true
     /// Behaviors on the veil, backdrop and chrome are off until the open is decided, so the first
     /// frame does not animate from defaults.
@@ -703,7 +700,7 @@ FocusScope {
         y: a.top + (b.top - a.top) * t
         width: Math.max(1, a.width + (b.width - a.width) * t)
         height: Math.max(1, a.height + (b.height - a.height) * t)
-        readonly property real cornerRadius: Theme.squircleRadius * (1 - t)
+        readonly property real cornerRadius: Theme.tileRadius * (1 - t)
 
         SquircleImage {
             id: morphThumb
@@ -795,7 +792,6 @@ FocusScope {
         albumOpen: root.albumOpen
         fullscreen: root.fullscreen
         reservedRight: root.reserved
-        leftSidebarOpen: root.leftSidebarOpen
         chromeIn: root.chromeIn
         motion: root.motion
         morphing: root.morphPhase !== "" || root.closing

@@ -5,6 +5,7 @@ import Panbooru
 
 // Dev-only component gallery. Start the app with PANBOORU_KIT=1. Other values open one demo
 // automatically (popover, menu, dialog, confirm, prompt, toast) or scroll (scroll).
+// PANBOORU_KIT=tasks opens the background-task gallery (TasksKitPage) instead.
 Item {
     id: page
 

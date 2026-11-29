@@ -21,6 +21,7 @@ QVariantMap TaskLogic::view(const ImportTask &task) const
         {"id", task.id},
         {"state", task.state},
         {"source", task.source},
+        {"operation", task.operation},
         {"title", importTitle(task)},
         {"stateText", importState(task)},
         {"percent", percentOrNone(progress)},
@@ -161,6 +162,14 @@ QVariantMap TaskLogic::update(const QVariant &data)
             {"count", int(activeJobs.size())},
             {"percent", dp},
             {"detail", snap.transfer ? transferDetail(*snap.transfer) : QString()},
+            // Split parts of `detail` so the card can lay them out in fixed slots.
+            {"sizes", snap.transfer && snap.transfer->total > 0
+                          ? QStringLiteral("%1 of %2").arg(formatBytes(snap.transfer->loaded),
+                                                           formatBytes(snap.transfer->total))
+                          : QString()},
+            {"rate", snap.transfer && snap.transfer->bytesPerSecond > 0
+                         ? formatBytes(snap.transfer->bytesPerSecond) + QStringLiteral("/s")
+                         : QString()},
             {"jobId", activeJobs.size() == 1 && activeJobs.first().state != "leased"
                           ? activeJobs.first().id
                           : QString()},

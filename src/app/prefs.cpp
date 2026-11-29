@@ -10,6 +10,7 @@ constexpr auto sideKey = "panbooru-sidebar-width";
 constexpr auto albumKey = "panbooru-album-height";
 constexpr auto advanceKey = "quick/advance";
 constexpr auto safeDefaultKey = "panbooru-safe-mode-default";
+constexpr auto squareTilesKey = "panbooru-square-tiles";
 
 int clamped(const char *key, int fallback, int lo, int hi)
 {
@@ -48,6 +49,10 @@ bool Prefs::safeModeDefault() const
 {
     return flag(safeDefaultKey, false);
 }
+bool Prefs::squareTiles() const
+{
+    return flag(squareTilesKey, false);
+}
 
 void Prefs::setRowHeight(int v)
 {
@@ -75,6 +80,13 @@ void Prefs::setSafeModeDefault(bool v)
         return;
     set(QLatin1String(safeDefaultKey), v ? "1" : "0");
     emit safeModeDefaultChanged();
+}
+void Prefs::setSquareTiles(bool v)
+{
+    if (v == squareTiles())
+        return;
+    set(QLatin1String(squareTilesKey), v ? "1" : "0");
+    emit squareTilesChanged();
 }
 
 QVariant Prefs::get(const QString &key, const QVariant &fallback) const

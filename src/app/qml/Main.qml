@@ -124,7 +124,8 @@ ApplicationWindow {
         Router.reset("explore");
     }
 
-    // Dev only: PANBOORU_KIT=1 shows the component gallery instead of the normal boot.
+    // Dev only: PANBOORU_KIT=1 shows the component gallery instead of the normal boot;
+    // PANBOORU_KIT=tasks shows the background-task gallery with simulated progress.
     readonly property bool kitMode: typeof panbooruKit === "string" && panbooruKit.length > 0
 
     Component.onCompleted: {
@@ -137,7 +138,7 @@ ApplicationWindow {
         anchors.fill: parent
         source: {
             if (window.kitMode)
-                return "pages/KitPage.qml";
+                return panbooruKit === "tasks" ? "pages/TasksKitPage.qml" : "pages/KitPage.qml";
             if (typeof panbooruViewerTest === "object" && panbooruViewerTest.query.length > 0)
                 return "";
             switch (Router.page) {

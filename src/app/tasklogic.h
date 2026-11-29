@@ -15,11 +15,12 @@
 ///   reload: bool        work that was already running changed (emit `libraryChanged`)
 ///   active, failed: bool; completed: bool (something just finished)
 ///   finished: [import view]   imports that just left the list (not cancelled here)
-///   imports: [import view]; downloads: {count, percent (-1 unknown), detail, jobId}
+///   imports: [import view]; downloads: {count, percent (-1 unknown), detail, sizes, rate,
+///     jobId} (sizes "x of y" and rate "z/s" are detail split in two; "" when unknown)
 ///   failedJobs: [{id, error}] (max 4), failedJobCount, failedExtra
 ///   caption, percent (-1 = indeterminate), indeterminate, pausable, resumable, failureCount
 /// import view: {id, state, title, stateText, percent (-1), now, max, detail, failure,
-///   failedCount, tone ("running"|"paused"|"failed"), source}
+///   failedCount, tone ("running"|"paused"|"failed"), source, operation ("add"|"remove")}
 class TaskLogic : public QObject
 {
     Q_OBJECT

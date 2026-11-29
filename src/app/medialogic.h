@@ -118,7 +118,7 @@ public:
 
     // Outlines and shapes.
     Q_INVOKABLE QVariantList outlineRings(double width, double height,
-                                          const QVariantList &outlines) const;
+                                          const QVariantList &outlines, double radius = 23) const;
     Q_INVOKABLE QString squirclePath(double width, double height, double radius = 23) const;
     Q_INVOKABLE QString favoriteOutline(double width, double height) const;
     Q_INVOKABLE QString selectionOutline(double width, double height, double stroke = 3) const;

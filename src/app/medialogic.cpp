@@ -352,7 +352,7 @@ QVariantList MediaLogic::claimWarm(const QVariantList &requests)
 }
 
 QVariantList MediaLogic::outlineRings(double width, double height,
-                                      const QVariantList &outlines) const
+                                      const QVariantList &outlines, double radius) const
 {
     QList<TileOutline> list;
     for (const QVariant &value : outlines) {
@@ -363,7 +363,7 @@ QVariantList MediaLogic::outlineRings(double width, double height,
         list.append(outline);
     }
     QVariantList out;
-    for (const OutlineRing &ring : panbooru::core::outlineRings(width, height, list)) {
+    for (const OutlineRing &ring : panbooru::core::outlineRings(width, height, list, radius)) {
         out.append(QVariantMap{
             {"key", ring.key},
             {"label", ring.label ? QVariant(*ring.label) : QVariant()},

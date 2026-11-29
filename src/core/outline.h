@@ -3,6 +3,8 @@
 #include <QList>
 #include <QString>
 
+#include "core/squircle.h"
+
 #include <optional>
 
 namespace panbooru::core
@@ -32,6 +34,8 @@ struct OutlineRing {
 };
 
 /// Rings, outermost first; each is a colored band at the tile edge plus a dark band inside it.
-QList<OutlineRing> outlineRings(double width, double height, const QList<TileOutline> &outlines);
+/// `radius` is the tile's corner radius (0 for square tiles).
+QList<OutlineRing> outlineRings(double width, double height, const QList<TileOutline> &outlines,
+                                double radius = squircleRadius);
 
 } // namespace panbooru::core
