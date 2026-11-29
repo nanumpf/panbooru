@@ -945,7 +945,8 @@ Item {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 18
         height: 40
-        width: dockRow.implicitWidth + 24
+        // A lone pill gets the same inset on all sides; text content needs more room at the ends.
+        width: dockRow.implicitWidth + (page.tracking ? 24 : height - 26)
         radius: 20
         color: Theme.popupBg
         border.width: 1
