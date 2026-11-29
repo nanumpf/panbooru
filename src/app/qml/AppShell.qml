@@ -53,6 +53,25 @@ FocusScope {
         function onWorkspaceEntered() { Library.refresh(); }
     }
 
+    // Failures are reported by whoever started the download; successes are announced here.
+    Connections {
+        target: Downloads
+        function onDownloadFinished(id, ok, path, message) {
+            if (!ok)
+                return;
+            let name = String(path).split(/[\\/]/).pop();
+            if (name.length > 48)
+                name = name.slice(0, 22) + "…" + name.slice(-22);
+            Toasts.show(qsTr("Downloaded %1").arg(name), {
+                id: "download-" + id,
+                action: {
+                    label: Qt.platform.os === "osx" ? qsTr("Show in Finder") : qsTr("Show in folder"),
+                    run: function () { Downloads.reveal(id); }
+                }
+            });
+        }
+    }
+
     Keys.onPressed: event => {
         if (Shortcuts.matches(event, "dismiss")) {
             if (Layers.closeTop())
