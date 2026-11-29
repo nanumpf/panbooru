@@ -1,5 +1,6 @@
 #include "backend/jobs/backup.h"
 #include "jobsfakes.h"
+#include "svccall.h"
 
 #include <QFile>
 #include <QtTest>
@@ -52,7 +53,7 @@ class TstBackup : public QObject
                                    {"width", 1},
                                    {"height", 1},
                                    {"fileUrl", QString("https://img3.gelbooru.com/images/aa/bb/%1.jpg").arg(100 + i)}};
-            QVERIFY(b.router().call("POST", "/api/library/favorites", post).ok);
+            QVERIFY(svc::addFavorite(svc::be(b), post).ok);
         }
         const Result album = b.router().call("POST", "/api/library/albums", QJsonObject{{"name", "Keep"}});
         QVERIFY(album.ok);
@@ -118,7 +119,7 @@ private slots:
         const QString hash2 = QString("%1").arg(2, 64, 10, QChar('a'));
         QCOMPARE(readFile(paths.originals() + "/" + hash2), QByteArray(3017, 'c'));
         QCOMPARE(readFile(paths.originals() + "/nested/deeper/file.bin"), QByteArray("nested"));
-        QVERIFY(backend->router().call("GET", "/api/library/favorites/suggestions?pattern=ca").ok);
+        QVERIFY(svc::favoriteSuggestions(svc::be(backend), "ca").ok);
     }
 
     void restoreRefusesANonEmptyLibrary()

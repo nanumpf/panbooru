@@ -3,7 +3,9 @@
 #include "backend/backend.h"
 #include "itemstore.h"
 
+#include <QJsonObject>
 #include <QJsonValue>
+#include <QStringList>
 #include <memory>
 
 namespace panbooru::backend::library
@@ -34,28 +36,42 @@ bool resolveSaveRequest(QSqlDatabase &db, const SaveRequest &request, PostMetada
 /// invalid request.
 bool isSafeSaveRequest(QSqlDatabase &db, const QJsonValue &body);
 
-/// Favorites, favorites lookup/suggestions, undoable removals and the Favorites page data.
-///
-///   POST   /api/library/favorites                 -> {itemId, membership:"favorite", original}
-///   GET    /api/library/favorites/lookup?remoteId= (repeatable) -> {favorites:[{remoteId,itemId}]}
-///   GET    /api/library/favorites/suggestions?pattern= -> {suggestions:[{name,count}]}
-///   DELETE /api/library/favorites/:id             -> {removed:true}   (404 when not a favorite)
-///   POST   /api/library/removals/:id/undo         -> {restored:true, previews:[src]}
-///   PAGEDATA /favorites?q=&sort=                  -> {layout, page:{favorites,query,searched,explanation,sort}}
+/// Favorites, favorites lookup/suggestions, undoable removals and the Favorites page.
 ///
 /// Emits `Backend::changed("favorites")` and `changed("items")` after mutations (and "albums" when
 /// an undo restored album memberships, "jobs" when a save queued a download).
 ///
 /// For other services: `saveAlbumMembership`, `removeMemberships` (itemstore.h), `searchItems`
 /// (search.h), `itemToJson` (itemjson.h) and the removal functions (removal.h) are plain functions
-/// to call on the DB thread. Providers for the PAGEDATA layout are in layout.h.
+/// to call on the DB thread. The "removal" provider of the legacy page-data layout (layout.h) is
+/// registered here until that layout is gone.
 class ItemService : public Service
 {
     Q_OBJECT
 public:
     explicit ItemService(Backend &backend);
     ~ItemService() override;
-    void registerRoutes(Router &router) override;
+
+    /// Favorites a post (a SaveRequest body, see parseSaveRequest):
+    /// `{itemId, membership: "favorite", original}`. BAD_REQUEST for invalid metadata, an unknown
+    /// item, or (safe mode) a post that is not General.
+    void addFavorite(const QJsonObject &post, Reply reply);
+    /// `{favorites: [{remoteId, itemId}]}` for the Gelbooru posts among `remoteIds` that are
+    /// favorites (deduplicated, at most 500 looked up).
+    void lookupFavorites(const QStringList &remoteIds, Reply reply);
+    /// `{suggestions: [{name, count}]}`: tags of favorites matching the last typed term.
+    void favoriteSuggestions(const QString &pattern, Reply reply);
+    /// Unfavorites library item `itemId` (undoable): `{removed: true}`. NOT_FOUND when it is not a
+    /// favorite (or not visible in safe mode).
+    void removeFavorite(const QString &itemId, Reply reply);
+    /// `{removalId: string|null}`: the open removal the global Undo can still restore.
+    void currentRemoval(Reply reply);
+    /// Restores removal `removalId`: `{restored: true, previews: [src]}`. NOT_FOUND when it is
+    /// unknown, used or expired.
+    void undoRemoval(const QString &removalId, Reply reply);
+    /// The Favorites page: `{favorites, query, searched, explanation, sort}`. `searched` is true
+    /// for a non-empty query; `sort` is normalized (core::collectionSort).
+    void favoritesPage(const QString &query, const QString &sort, Reply reply);
 };
 
 } // namespace panbooru::backend::library

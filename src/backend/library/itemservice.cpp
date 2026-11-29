@@ -17,7 +17,6 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
-#include <QUrl>
 #include <cmath>
 #include <memory>
 
@@ -167,234 +166,221 @@ ItemService::~ItemService()
     unregisterLayoutProviders(this);
 }
 
-void ItemService::registerRoutes(Router &router)
+void ItemService::addFavorite(const QJsonObject &post, Reply reply)
 {
-    router.add(QStringLiteral("POST"), QStringLiteral("/api/library/favorites"),
-               [this](const Request &req, Reply reply) {
-                   const SaveRequest save = parseSaveRequest(req.body);
-                   if (!save.valid) {
-                       reply(Result::badRequest(save.error));
-                       return;
-                   }
-                   struct Out {
-                       SaveResult saved;
-                       bool resolved = true;
-                   };
-                   auto out = std::make_shared<Out>();
-                   const bool safe = backend().safeMode();
-                   const QJsonValue body = req.body;
-                   backend().db().run(
-                       [save, out, safe, body](QSqlDatabase &db) {
-                           PostMetadata meta;
-                           // A safe workspace can only favorite what it can see.
-                           if ((safe && !isSafeSaveRequest(db, body)) ||
-                               !resolveSaveRequest(db, save, &meta)) {
-                               out->resolved = false;
-                               return;
-                           }
-                           out->saved = saveFavorite(db, meta, QDateTime::currentMSecsSinceEpoch());
-                       },
-                       this,
-                       [this, out, reply] {
-                           if (!out->resolved || !out->saved.ok) {
-                               reply(invalidPost());
-                               return;
-                           }
-                           emit backend().changed(QStringLiteral("favorites"));
-                           emit backend().changed(QStringLiteral("items"));
-                           emit backend().changed(QStringLiteral("jobs"));
-                           reply(Result::success(saveJson(out->saved)));
-                       });
-               });
-
-    router.add(QStringLiteral("GET"), QStringLiteral("/api/library/favorites/lookup"),
-               [this](const Request &req, Reply reply) {
-                   QStringList ids;
-                   QSet<QString> seen;
-                   for (const QString &id : req.query.allQueryItemValues(QStringLiteral("remoteId"), QUrl::FullyDecoded)) {
-                       if (!seen.contains(id) && ids.size() < 500) {
-                           seen.insert(id);
-                           ids.append(id);
-                       }
-                   }
-                   auto out = std::make_shared<QJsonArray>();
-                   const bool safe = backend().safeMode();
-                   backend().db().run(
-                       [ids, out, safe](QSqlDatabase &db) {
-                           const QString safeOnly =
-                               safe ? QStringLiteral(" and ") + safeItemSql(QStringLiteral("saved_items.id"))
-                                    : QString();
-                           for (int start = 0; start < ids.size(); start += 200) {
-                               const QStringList chunk = ids.mid(start, 200);
-                               QSqlQuery q(db);
-                               q.prepare(QStringLiteral("select saved_items.remote_id, saved_items.id from favorites "
-                                                        "join saved_items on saved_items.id = favorites.item_id "
-                                                        "where saved_items.source = 'gelbooru' and "
-                                                        "saved_items.remote_id in (%1)%2")
-                                             .arg(QStringList(chunk.size(), QStringLiteral("?")).join(u','),
-                                                  safeOnly));
-                               for (const QString &id : chunk)
-                                   q.addBindValue(id);
-                               if (!q.exec())
-                                   continue;
-                               while (q.next())
-                                   out->append(QJsonObject{{QStringLiteral("remoteId"), q.value(0).toString()},
-                                                           {QStringLiteral("itemId"), q.value(1).toString()}});
-                           }
-                       },
-                       this,
-                       [out, reply] {
-                           reply(Result::success(QJsonObject{{QStringLiteral("favorites"), *out}}));
-                       });
-               });
-
-    router.add(QStringLiteral("GET"), QStringLiteral("/api/library/favorites/suggestions"),
-               [this](const Request &req, Reply reply) {
-                   const QString pattern = req.query.queryItemValue(QStringLiteral("pattern"), QUrl::FullyDecoded);
-                   auto out = std::make_shared<QJsonArray>();
-                   const bool safe = backend().safeMode();
-                   backend().db().run(
-                       [pattern, out, safe](QSqlDatabase &db) {
-                           for (const TagSuggestion &s :
-                                suggestTags(db, SearchSpec::Scope::Favorites, {}, pattern, safe))
-                               out->append(QJsonObject{{QStringLiteral("name"), s.name},
-                                                       {QStringLiteral("count"), s.count}});
-                       },
-                       this,
-                       [out, reply] {
-                           reply(Result::success(QJsonObject{{QStringLiteral("suggestions"), *out}}));
-                       });
-               });
-
-    router.add(QStringLiteral("DELETE"), QStringLiteral("/api/library/favorites/:id"),
-               [this](const Request &req, Reply reply) {
-                   const QString itemId = req.params.value(QStringLiteral("id")).toString();
-                   auto removed = std::make_shared<bool>(false);
-                   auto paths = std::make_shared<QStringList>();
-                   const bool safe = backend().safeMode();
-                   backend().db().run(
-                       [itemId, removed, paths, safe](QSqlDatabase &db) {
-                           if (safe && !isSafeItem(db, itemId))
-                               return; // not visible here: reads as not a favorite
-                           *removed = removeMemberships(
-                               db, {{itemId, QStringLiteral("favorite"), {}}},
-                               QDateTime::currentMSecsSinceEpoch(), paths.get());
-                       },
-                       this,
-                       [this, removed, paths, reply] {
-                           releaseFiles(backend().paths().root, *paths);
-                           if (!*removed) {
-                               reply(Result::notFound(QStringLiteral("Favorite was not found")));
-                               return;
-                           }
-                           emit backend().changed(QStringLiteral("favorites"));
-                           emit backend().changed(QStringLiteral("items"));
-                           reply(Result::success(QJsonObject{{QStringLiteral("removed"), true}}));
-                       });
-               });
-
-    router.add(QStringLiteral("POST"), QStringLiteral("/api/library/removals/:id/undo"),
-               [this](const Request &req, Reply reply) {
-                   const QString actionId = req.params.value(QStringLiteral("id")).toString();
-                   struct Out {
-                       UndoResult undo;
-                       QJsonArray previews;
-                       bool albums = false;
-                       QStringList albumIds; ///< Albums that got memberships back.
-                   };
-                   auto out = std::make_shared<Out>();
-                   const bool safe = backend().safeMode();
-                   backend().db().run(
-                       [actionId, out, safe](QSqlDatabase &db) {
-                           // Which kinds are being restored decides what to announce.
-                           QSqlQuery q(db);
-                           run(db,
-                               QStringLiteral("select 1 from removal_memberships where action_id = ? "
-                                              "and kind = 'album'"),
-                               {actionId}, &q);
-                           out->albums = q.next();
-                           q.finish();
-                           QStringList albumIds;
-                           if (out->albums) {
-                               run(db,
-                                   QStringLiteral("select distinct album_id from removal_memberships "
-                                                  "where action_id = ? and kind = 'album' and "
-                                                  "album_id is not null"),
-                                   {actionId}, &q);
-                               while (q.next())
-                                   albumIds.append(q.value(0).toString());
-                               q.finish();
-                           }
-                           out->undo = undoRemoval(db, actionId, QDateTime::currentMSecsSinceEpoch());
-                           if (out->undo.restored)
-                               out->albumIds = albumIds;
-                           for (const QString &id : out->undo.itemIds) {
-                               if (safe && !isSafeItem(db, id))
-                                   continue;
-                               SavedRow row;
-                               if (loadSavedRow(db, id, &row) && row.mediaState == QLatin1String("ready"))
-                                   out->previews.append(QStringLiteral("/api/library/originals/") + id);
-                           }
-                       },
-                       this,
-                       [this, out, reply] {
-                           releaseFiles(backend().paths().root, out->undo.releasedPaths);
-                           if (!out->undo.restored) {
-                               reply(Result::notFound(QStringLiteral("Removal can no longer be undone")));
-                               return;
-                           }
-                           emit backend().changed(QStringLiteral("favorites"));
-                           if (out->albums) {
-                               emit backend().changed(QStringLiteral("albums"));
-                               // Restored members can change an automatic cover (no-op otherwise).
-                               if (auto *albums = backend().service<AlbumService>())
-                                   for (const QString &id : out->albumIds)
-                                       albums->refreshAutomaticCover(id);
-                           }
-                           emit backend().changed(QStringLiteral("items"));
-                           reply(Result::success(QJsonObject{{QStringLiteral("restored"), true},
-                                                             {QStringLiteral("previews"), out->previews}}));
-                       });
-               });
-
-    router.add(QStringLiteral("PAGEDATA"), QStringLiteral("/favorites"),
-               [this](const Request &req, Reply reply) {
-                   const bool searched = req.query.hasQueryItem(QStringLiteral("q"));
-                   const QString q = req.query.queryItemValue(QStringLiteral("q"), QUrl::FullyDecoded);
-                   const QString sort =
-                       core::collectionSort(req.query.queryItemValue(QStringLiteral("sort"), QUrl::FullyDecoded));
-                   auto page = std::make_shared<QJsonObject>();
-                   refreshSavedTags(backend()); // non-blocking; shows on the next load
-                   const bool safe = backend().safeMode();
-                   backend().db().run(
-                       [q, sort, searched, page, safe](QSqlDatabase &db) {
-                           SearchSpec spec;
-                           spec.query = q;
-                           spec.sort = sort;
-                           spec.safeOnly = safe;
-                           const SearchResult result = searchItems(db, spec);
-                           page->insert(QStringLiteral("favorites"), presentItems(db, result.rows));
-                           page->insert(QStringLiteral("query"), q);
-                           page->insert(QStringLiteral("searched"), searched);
-                           page->insert(QStringLiteral("explanation"), result.explanation);
-                           page->insert(QStringLiteral("sort"), sort);
-                       },
-                       this,
-                       [page, reply] {
-                           collectLayout([page, reply](QJsonObject layout) {
-                               reply(Result::success(QJsonObject{{QStringLiteral("layout"), layout},
-                                                                 {QStringLiteral("page"), *page}}));
-                           });
-                       });
-               });
-
-    // The settings page has no data of its own; the client reads the layout (`removalId`) here.
-    router.add(QStringLiteral("PAGEDATA"), QStringLiteral("/settings"), [](const Request &, Reply reply) {
-        collectLayout([reply](QJsonObject layout) {
-            reply(Result::success(QJsonObject{{QStringLiteral("layout"), layout},
-                                              {QStringLiteral("page"), QJsonObject()}}));
+    if (refuseWrite(reply))
+        return;
+    const SaveRequest save = parseSaveRequest(post);
+    if (!save.valid) {
+        reply(Result::badRequest(save.error));
+        return;
+    }
+    struct Out {
+        SaveResult saved;
+        bool resolved = true;
+    };
+    auto out = std::make_shared<Out>();
+    const bool safe = backend().safeMode();
+    backend().db().run(
+        [save, out, safe, post](QSqlDatabase &db) {
+            PostMetadata meta;
+            // A safe workspace can only favorite what it can see.
+            if ((safe && !isSafeSaveRequest(db, post)) || !resolveSaveRequest(db, save, &meta)) {
+                out->resolved = false;
+                return;
+            }
+            out->saved = saveFavorite(db, meta, QDateTime::currentMSecsSinceEpoch());
+        },
+        this,
+        [this, out, reply] {
+            if (!out->resolved || !out->saved.ok) {
+                reply(invalidPost());
+                return;
+            }
+            emit backend().changed(QStringLiteral("favorites"));
+            emit backend().changed(QStringLiteral("items"));
+            emit backend().changed(QStringLiteral("jobs"));
+            reply(Result::success(saveJson(out->saved)));
         });
-    });
+}
+
+void ItemService::lookupFavorites(const QStringList &remoteIds, Reply reply)
+{
+    QStringList ids;
+    QSet<QString> seen;
+    for (const QString &id : remoteIds) {
+        if (!seen.contains(id) && ids.size() < 500) {
+            seen.insert(id);
+            ids.append(id);
+        }
+    }
+    auto out = std::make_shared<QJsonArray>();
+    const bool safe = backend().safeMode();
+    backend().db().run(
+        [ids, out, safe](QSqlDatabase &db) {
+            const QString safeOnly =
+                safe ? QStringLiteral(" and ") + safeItemSql(QStringLiteral("saved_items.id")) : QString();
+            for (int start = 0; start < ids.size(); start += 200) {
+                const QStringList chunk = ids.mid(start, 200);
+                QSqlQuery q(db);
+                q.prepare(QStringLiteral("select saved_items.remote_id, saved_items.id from favorites "
+                                         "join saved_items on saved_items.id = favorites.item_id "
+                                         "where saved_items.source = 'gelbooru' and "
+                                         "saved_items.remote_id in (%1)%2")
+                              .arg(QStringList(chunk.size(), QStringLiteral("?")).join(u','), safeOnly));
+                for (const QString &id : chunk)
+                    q.addBindValue(id);
+                if (!q.exec())
+                    continue;
+                while (q.next())
+                    out->append(QJsonObject{{QStringLiteral("remoteId"), q.value(0).toString()},
+                                            {QStringLiteral("itemId"), q.value(1).toString()}});
+            }
+        },
+        this, [out, reply] { reply(Result::success(QJsonObject{{QStringLiteral("favorites"), *out}})); });
+}
+
+void ItemService::favoriteSuggestions(const QString &pattern, Reply reply)
+{
+    auto out = std::make_shared<QJsonArray>();
+    const bool safe = backend().safeMode();
+    backend().db().run(
+        [pattern, out, safe](QSqlDatabase &db) {
+            for (const TagSuggestion &s : suggestTags(db, SearchSpec::Scope::Favorites, {}, pattern, safe))
+                out->append(QJsonObject{{QStringLiteral("name"), s.name}, {QStringLiteral("count"), s.count}});
+        },
+        this,
+        [out, reply] { reply(Result::success(QJsonObject{{QStringLiteral("suggestions"), *out}})); });
+}
+
+void ItemService::removeFavorite(const QString &itemId, Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    auto removed = std::make_shared<bool>(false);
+    auto paths = std::make_shared<QStringList>();
+    const bool safe = backend().safeMode();
+    backend().db().run(
+        [itemId, removed, paths, safe](QSqlDatabase &db) {
+            if (safe && !isSafeItem(db, itemId))
+                return; // not visible here: reads as not a favorite
+            *removed = removeMemberships(db, {{itemId, QStringLiteral("favorite"), {}}},
+                                         QDateTime::currentMSecsSinceEpoch(), paths.get());
+        },
+        this,
+        [this, removed, paths, reply] {
+            releaseFiles(backend().paths().root, *paths);
+            if (!*removed) {
+                reply(Result::notFound(QStringLiteral("Favorite was not found")));
+                return;
+            }
+            emit backend().changed(QStringLiteral("favorites"));
+            emit backend().changed(QStringLiteral("items"));
+            reply(Result::success(QJsonObject{{QStringLiteral("removed"), true}}));
+        });
+}
+
+void ItemService::currentRemoval(Reply reply)
+{
+    auto id = std::make_shared<QString>();
+    auto released = std::make_shared<QStringList>();
+    backend().db().run(
+        [id, released](QSqlDatabase &db) {
+            *released = expireRemovals(db, QDateTime::currentMSecsSinceEpoch());
+            *id = openRemoval(db);
+        },
+        this,
+        [this, id, released, reply] {
+            releaseFiles(backend().paths().root, *released);
+            reply(Result::success(QJsonObject{
+                {QStringLiteral("removalId"), id->isEmpty() ? QJsonValue() : QJsonValue(*id)}}));
+        });
+}
+
+void ItemService::undoRemoval(const QString &actionId, Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    struct Out {
+        UndoResult undo;
+        QJsonArray previews;
+        bool albums = false;
+        QStringList albumIds; ///< Albums that got memberships back.
+    };
+    auto out = std::make_shared<Out>();
+    const bool safe = backend().safeMode();
+    backend().db().run(
+        [actionId, out, safe](QSqlDatabase &db) {
+            // Which kinds are being restored decides what to announce.
+            QSqlQuery q(db);
+            run(db,
+                QStringLiteral("select 1 from removal_memberships where action_id = ? and kind = 'album'"),
+                {actionId}, &q);
+            out->albums = q.next();
+            q.finish();
+            QStringList albumIds;
+            if (out->albums) {
+                run(db,
+                    QStringLiteral("select distinct album_id from removal_memberships "
+                                   "where action_id = ? and kind = 'album' and album_id is not null"),
+                    {actionId}, &q);
+                while (q.next())
+                    albumIds.append(q.value(0).toString());
+                q.finish();
+            }
+            out->undo = library::undoRemoval(db, actionId, QDateTime::currentMSecsSinceEpoch());
+            if (out->undo.restored)
+                out->albumIds = albumIds;
+            for (const QString &id : out->undo.itemIds) {
+                if (safe && !isSafeItem(db, id))
+                    continue;
+                SavedRow row;
+                if (loadSavedRow(db, id, &row) && row.mediaState == QLatin1String("ready"))
+                    out->previews.append(QStringLiteral("/api/library/originals/") + id);
+            }
+        },
+        this,
+        [this, out, reply] {
+            releaseFiles(backend().paths().root, out->undo.releasedPaths);
+            if (!out->undo.restored) {
+                reply(Result::notFound(QStringLiteral("Removal can no longer be undone")));
+                return;
+            }
+            emit backend().changed(QStringLiteral("favorites"));
+            if (out->albums) {
+                emit backend().changed(QStringLiteral("albums"));
+                // Restored members can change an automatic cover (no-op otherwise).
+                if (auto *albums = backend().service<AlbumService>())
+                    for (const QString &id : out->albumIds)
+                        albums->refreshAutomaticCover(id);
+            }
+            emit backend().changed(QStringLiteral("items"));
+            reply(Result::success(QJsonObject{{QStringLiteral("restored"), true},
+                                              {QStringLiteral("previews"), out->previews}}));
+        });
+}
+
+void ItemService::favoritesPage(const QString &query, const QString &sortArg, Reply reply)
+{
+    const QString sort = core::collectionSort(sortArg);
+    const bool searched = !query.isEmpty();
+    auto page = std::make_shared<QJsonObject>();
+    refreshSavedTags(backend()); // non-blocking; shows on the next load
+    const bool safe = backend().safeMode();
+    backend().db().run(
+        [query, sort, searched, page, safe](QSqlDatabase &db) {
+            SearchSpec spec;
+            spec.query = query;
+            spec.sort = sort;
+            spec.safeOnly = safe;
+            const SearchResult result = searchItems(db, spec);
+            page->insert(QStringLiteral("favorites"), presentItems(db, result.rows));
+            page->insert(QStringLiteral("query"), query);
+            page->insert(QStringLiteral("searched"), searched);
+            page->insert(QStringLiteral("explanation"), result.explanation);
+            page->insert(QStringLiteral("sort"), sort);
+        },
+        this, [page, reply] { reply(Result::success(*page)); });
 }
 
 } // namespace panbooru::backend::library

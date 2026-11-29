@@ -1,6 +1,7 @@
 #include "settingscontroller.h"
 
 #include "backendaccess.h"
+#include "backend/library/itemservice.h"
 #include "core/gelboorucredentials.h"
 
 #include <QJsonObject>
@@ -123,10 +124,10 @@ void SettingsController::loadRemovalId()
 {
     if (!app::appBackend())
         return;
-    app::dispatch(this, QStringLiteral("PAGEDATA"), QStringLiteral("/settings"), QJsonValue::Undefined,
-                  [this](const backend::Result &r) {
-                      const QJsonObject layout = r.data.toObject().value(QStringLiteral("layout")).toObject();
-                      emit removalIdLoaded(r.ok && layout.contains(QStringLiteral("removalId")),
-                                           layout.value(QStringLiteral("removalId")).toString());
-                  });
+    auto *items = app::service<backend::library::ItemService>();
+    if (!items)
+        return;
+    items->currentRemoval(app::replyOn(this, [this](const backend::Result &r) {
+        emit removalIdLoaded(r.ok, r.data.toObject().value(QStringLiteral("removalId")).toString());
+    }));
 }

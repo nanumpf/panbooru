@@ -2,6 +2,7 @@
 
 #include "backend/library/albumservice.h"
 #include "backendtestutil.h"
+#include "svccall.h"
 #include "core/devalue.h"
 
 #include <QFile>
@@ -90,7 +91,7 @@ private slots:
         QVERIFY(!album.isEmpty());
 
         // Favorite a post, then add a remote post body to the album: same post dedupes to one item.
-        const Result fav = tb.call("POST", "/api/library/favorites", post("100", "a.jpg", {"cat", "sky"}));
+        const Result fav = svc::addFavorite(svc::be(tb), post("100", "a.jpg", {"cat", "sky"}));
         QVERIFY(fav.ok);
         const QString favId = object(fav).value("itemId").toString();
         const Result viaAlbum =
@@ -139,7 +140,7 @@ private slots:
         QVERIFY(!removalId.isEmpty());
         QCOMPARE(page("").value("posts").toArray().size(), 1);
 
-        const Result undone = tb.call("POST", "/api/library/removals/" + removalId + "/undo");
+        const Result undone = svc::undoRemoval(svc::be(tb), removalId);
         QVERIFY(undone.ok);
         QVERIFY(object(undone).value("restored").toBool());
         QCOMPARE(page("").value("posts").toArray().size(), 2);
@@ -168,10 +169,10 @@ private slots:
         const QJsonObject saved = object(tb.call("PAGEDATA", "/saved"));
         QCOMPARE(saved.value("page").toObject().value("savedSearches").toArray().size(), 1);
         QCOMPARE(saved.value("layout").toObject().value("savedSearches").toArray().size(), 1);
-        const QJsonObject fav = object(tb.call("PAGEDATA", "/favorites")).value("layout").toObject();
-        QCOMPARE(fav.value("savedSearches").toArray().size(), 1);
+        const QJsonObject albums = object(tb.call("PAGEDATA", "/albums")).value("layout").toObject();
+        QCOMPARE(albums.value("savedSearches").toArray().size(), 1);
         QVERIFY(tb.call("DELETE", "/api/library/saved-searches/" + id).ok);
-        QCOMPARE(object(tb.call("PAGEDATA", "/favorites")).value("layout").toObject()
+        QCOMPARE(object(tb.call("PAGEDATA", "/albums")).value("layout").toObject()
                      .value("savedSearches").toArray().size(),
                  0);
     }
@@ -182,14 +183,13 @@ private slots:
         const QString album =
             object(tb.call("POST", "/api/library/albums", QJsonObject{{"name", "Mix"}}))
                 .value("id").toString();
-        QVERIFY(tb.call("POST", "/api/library/favorites", post("100", "a.jpg", {"cat"})).ok);
+        QVERIFY(svc::addFavorite(svc::be(tb), post("100", "a.jpg", {"cat"})).ok);
         QVERIFY(tb.call("POST", "/api/library/albums/" + album + "/items", post("100", "a.jpg", {"cat"})).ok);
 
         const struct {
             const char *path;
             const char *fixture;
-        } cases[] = {{"/favorites?q=&sort=Newest", "favorites.json"},
-                     {"/albums", "albums.json"},
+        } cases[] = {{"/albums", "albums.json"},
                      {"/saved", "saved.json"}};
         for (const auto &c : cases) {
             const auto recorded = recordedKeys(QString::fromLatin1(c.fixture));
@@ -198,6 +198,9 @@ private slots:
             QCOMPARE(keys(reply.value("layout").toObject()), recorded.first);
             QCOMPARE(keys(reply.value("page").toObject()), recorded.second);
         }
+        // The Favorites page is a typed call now: same page keys, no layout.
+        QCOMPARE(keys(object(svc::favoritesPage(svc::be(tb), "", "Newest"))),
+                 recordedKeys("favorites.json").second);
         const auto recorded = recordedKeys("album.json");
         const QJsonObject reply = object(tb.call("PAGEDATA", "/albums/" + album));
         QCOMPARE(keys(reply.value("layout").toObject()), recorded.first);
@@ -211,10 +214,10 @@ private slots:
     void favoritesPageSurvivesTagRefreshWithoutCredentials()
     {
         TestBackend tb;
-        QVERIFY(tb.call("POST", "/api/library/favorites", post("100", "a.jpg", {"cat"})).ok);
+        QVERIFY(svc::addFavorite(svc::be(tb), post("100", "a.jpg", {"cat"})).ok);
         // No Gelbooru credentials: the refresh is skipped and the page still answers.
-        QVERIFY(tb.call("PAGEDATA", "/favorites").ok);
-        QVERIFY(tb.call("PAGEDATA", "/favorites").ok);
+        QVERIFY(svc::favoritesPage(svc::be(tb)).ok);
+        QVERIFY(svc::favoritesPage(svc::be(tb)).ok);
     }
 };
 

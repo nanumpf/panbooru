@@ -4,6 +4,7 @@
 
 #include "backendaccess.h"
 #include "backendtestutil.h"
+#include "svccall.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -48,5 +49,5 @@ inline QString makeItem(TestBackend &tb, const QString &remoteId, const QString 
                            {"rating", "general"},
                            {"score", 5},
                            {"fileUrl", "https://img4.gelbooru.com/images/aa/bb/" + file + "?x=1"}};
-    return tb.call("POST", "/api/library/favorites", post).data.toObject().value("itemId").toString();
+    return svc::addFavorite(svc::be(tb), post).data.toObject().value("itemId").toString();
 }

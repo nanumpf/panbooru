@@ -1,5 +1,6 @@
 #include "backend/jobs/archiveimport.h"
 #include "jobsfakes.h"
+#include "svccall.h"
 #include "zipbuilder.h"
 
 #include <QCryptographicHash>
@@ -214,8 +215,7 @@ private slots:
         const QJsonObject manifest = manifestJson(items, {f1, f2, f3, body(5), body(6)});
 
         // A post already saved from Gelbooru with a real URL conflicts with the archive's 999.
-        QVERIFY(b.router().call("POST", "/api/library/favorites",
-                                QJsonObject{{"remoteId", "999"},
+        QVERIFY(svc::addFavorite(svc::be(b), QJsonObject{{"remoteId", "999"},
                                             {"tags", QJsonArray{"x"}},
                                             {"width", 1},
                                             {"height", 1},

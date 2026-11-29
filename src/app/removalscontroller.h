@@ -7,12 +7,12 @@
 #include "libraryutil.h"
 
 /// Undo of the last favorite/album removal (the backend keeps one open removal recoverable for
-/// 60 s; its id is `layout.removalId` of any page-data reply). Singleton `RemovalsController`.
+/// 60 s; ItemService::currentRemoval reports it). Singleton `RemovalsController`.
 ///
 ///   RemovalsController.removalId           id of the open removal, "" when none (bindable)
 ///   RemovalsController.note(id)            remember an id (e.g. from a removal response)
 ///   RemovalsController.refresh(cb)         ask the backend for the open removal; cb(removalId)
-///   RemovalsController.undo(id, cb)        restore it; cb({ok, status, message, ...})
+///   RemovalsController.undo(id, cb)        restore it; cb({ok, code, message, ...})
 /// `undone()` is emitted after a successful restore; the library models refresh on their own
 /// through `Backend::changed`.
 class RemovalsController : public QObject

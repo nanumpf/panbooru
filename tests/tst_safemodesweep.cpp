@@ -42,10 +42,10 @@ const QStringList kRoutes{
     "PAGEDATA /albums",
     "PAGEDATA /albums/:id",
     "PAGEDATA /saved",
-    "GET /api/library/favorites/lookup",
-    "GET /api/library/favorites/suggestions",
-    "PAGEDATA /favorites",
-    "PAGEDATA /settings",
+    "ItemService::lookupFavorites",
+    "ItemService::favoriteSuggestions",
+    "ItemService::favoritesPage",
+    "ItemService::currentRemoval",
     "WorkspaceService::list",
     "WorkspaceService::get",
     "GET /api/library/imports/:id",
@@ -63,6 +63,9 @@ const QHash<QString, QString> kNotSwept{
     {"SourceService::saveSettings", "write"},
     {"SourceService::validateSettings", "write"},
     {"SourceService::clearSettings", "write"},
+    {"ItemService::addFavorite", "write; returns the item id only"},
+    {"ItemService::removeFavorite", "write"},
+    {"ItemService::undoRemoval", "write; safe-mode previews are covered by tst_safemodebackend"},
     {"WorkspaceService::create", "write; returns the new, empty workspace"},
     {"WorkspaceService::rename", "write"},
     {"WorkspaceService::remove", "write"},
@@ -329,7 +332,7 @@ private slots:
                 {"job-" + it.id, it.id, "dedup-" + it.id, it.fileUrl});
 
         // A removal the global Undo still offers (its id is in every layout).
-        QVERIFY(call(b, "DELETE", "/api/library/favorites/" + L.s.id).ok);
+        QVERIFY(svc::removeFavorite(svc::be(b), L.s.id).ok);
 
         // ---- open the safe workspace ----
         QVERIFY(runOn(b, &WorkspaceService::open, safeWs).ok);
@@ -398,14 +401,19 @@ private slots:
             add(kRoutes[9], "GET", "/api/library/saved-searches/" + id);
         add(kRoutes[10], "PAGEDATA", "/albums");
         add(kRoutes[12], "PAGEDATA", "/saved");
-        add(kRoutes[13], "GET", "/api/library/favorites/lookup?" + remoteQuery.mid(1));
+        auto *items = b.service<library::ItemService>();
+        addTyped(kRoutes[13], "", [items, allRemote](Reply r) {
+            items->lookupFavorites(allRemote, std::move(r));
+        });
         for (const QString &p : patterns)
-            add(kRoutes[14], "GET", "/api/library/favorites/suggestions?pattern=" + p);
-        add(kRoutes[15], "PAGEDATA", "/favorites");
+            addTyped(kRoutes[14], p, [items, p](Reply r) { items->favoriteSuggestions(p, std::move(r)); });
+        addTyped(kRoutes[15], "", [items](Reply r) { items->favoritesPage({}, {}, std::move(r)); });
         for (const QString &q : queries)
             for (const QString &sort : {"Newest", "Oldest", "Score", "Random"})
-                add(kRoutes[15], "PAGEDATA", "/favorites?q=" + enc(q) + "&sort=" + sort);
-        add(kRoutes[16], "PAGEDATA", "/settings");
+                addTyped(kRoutes[15], q + " " + sort, [items, q, sort](Reply r) {
+                    items->favoritesPage(q, sort, std::move(r));
+                });
+        addTyped(kRoutes[16], "", [items](Reply r) { items->currentRemoval(std::move(r)); });
         auto *workspaces = b.service<WorkspaceService>();
         addTyped(kRoutes[17], "", [workspaces](Reply r) { workspaces->list(std::move(r)); });
         for (const QString &id : {safeWs, plainWs})

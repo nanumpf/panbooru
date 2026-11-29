@@ -657,17 +657,15 @@ private slots:
         TestBackend tb;
         Backend &b = *tb.backend;
         const Library L = buildLibrary(b);
-        QCOMPARE(obj(tb.call("PAGEDATA", "/favorites")).value("page").toObject().value("favorites").toArray().size(),
+        QCOMPARE(obj(svc::favoritesPage(svc::be(tb))).value("favorites").toArray().size(),
                  8);
         b.setSafeMode(true);
         const QJsonArray favorites =
-            obj(tb.call("PAGEDATA", "/favorites")).value("page").toObject().value("favorites").toArray();
+            obj(svc::favoritesPage(svc::be(tb))).value("favorites").toArray();
         QCOMPARE(ids(favorites), (QStringList{L.gCaps.id, L.g2.id, L.g1.id}));
         for (const char *q : {"rating:explicit", "rating:questionable", "rating:sensitive",
                               "only_explicit_tag99000000006", "only_unrated_tag99000000008"})
-            QVERIFY2(obj(tb.call("PAGEDATA", QStringLiteral("/favorites?q=") + q))
-                         .value("page")
-                         .toObject()
+            QVERIFY2(obj(svc::favoritesPage(svc::be(tb), q))
                          .value("favorites")
                          .toArray()
                          .isEmpty(),
@@ -675,16 +673,11 @@ private slots:
         // Other queries only ever find General posts.
         for (const char *q : {"-rating:general", "-rating:explicit", "~rating:explicit ~shared_tag",
                               "shared_tag", "-shared_tag"})
-            for (const QString &id : ids(obj(tb.call("PAGEDATA", QStringLiteral("/favorites?q=") +
-                                                                 QUrl::toPercentEncoding(q)))
-                                             .value("page")
-                                             .toObject()
+            for (const QString &id : ids(obj(svc::favoritesPage(svc::be(tb), q))
                                              .value("favorites")
                                              .toArray()))
                 QVERIFY2((QStringList{L.g1.id, L.g2.id, L.gCaps.id}).contains(id), q);
-        QCOMPARE(ids(obj(tb.call("PAGEDATA", "/favorites?q=shared_tag&sort=Oldest"))
-                         .value("page")
-                         .toObject()
+        QCOMPARE(ids(obj(svc::favoritesPage(svc::be(tb), "shared_tag", "Oldest"))
                          .value("favorites")
                          .toArray()),
                  (QStringList{L.g1.id, L.g2.id, L.gCaps.id}));
@@ -695,24 +688,24 @@ private slots:
         TestBackend tb;
         Backend &b = *tb.backend;
         const Library L = buildLibrary(b);
-        QString lookup = "/api/library/favorites/lookup?";
+        QStringList lookup;
         for (const Item &it : L.all())
-            lookup += "remoteId=" + it.remoteId + "&";
-        QCOMPARE(obj(tb.call("GET", lookup)).value("favorites").toArray().size(), 8);
+            lookup << it.remoteId;
+        QCOMPARE(obj(svc::lookupFavorites(svc::be(tb), lookup)).value("favorites").toArray().size(), 8);
         b.setSafeMode(true);
-        QCOMPARE(idSet(obj(tb.call("GET", lookup)).value("favorites").toArray(), "itemId"),
+        QCOMPARE(idSet(obj(svc::lookupFavorites(svc::be(tb), lookup)).value("favorites").toArray(), "itemId"),
                  (QSet<QString>{L.g1.id, L.g2.id, L.gCaps.id}));
 
-        const QJsonArray only = obj(tb.call("GET", "/api/library/favorites/suggestions?pattern=only"))
+        const QJsonArray only = obj(svc::favoriteSuggestions(svc::be(tb), "only"))
                                     .value("suggestions")
                                     .toArray();
         QCOMPARE(setOf(ids(only, "name")), (QSet<QString>{L.g1.tag, L.g2.tag, L.gCaps.tag}));
-        const QJsonArray shared = obj(tb.call("GET", "/api/library/favorites/suggestions?pattern=shared"))
+        const QJsonArray shared = obj(svc::favoriteSuggestions(svc::be(tb), "shared"))
                                       .value("suggestions")
                                       .toArray();
         QCOMPARE(shared.at(0).toObject().value("count").toInt(), 3);
         b.setSafeMode(false);
-        QCOMPARE(obj(tb.call("GET", "/api/library/favorites/suggestions?pattern=shared"))
+        QCOMPARE(obj(svc::favoriteSuggestions(svc::be(tb), "shared"))
                      .value("suggestions")
                      .toArray()
                      .at(0)
@@ -729,26 +722,26 @@ private slots:
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
         for (const Item &it : L.unsafeItems())
-            QCOMPARE(tb.call("DELETE", "/api/library/favorites/" + it.id).status, 404);
+            QCOMPARE(svc::removeFavorite(svc::be(tb), it.id).status, 404);
         QCOMPARE(scalar(b, "select count(*) from favorites").toInt(), 8);
-        QVERIFY(tb.call("DELETE", "/api/library/favorites/" + L.g2.id).ok);
+        QVERIFY(svc::removeFavorite(svc::be(tb), L.g2.id).ok);
         QCOMPARE(scalar(b, "select count(*) from favorites").toInt(), 7);
 
         // Saving: an unsafe library item or Explore post is refused; General goes through.
-        QVERIFY(!tb.call("POST", "/api/library/favorites", QJsonObject{{"itemId", L.e.id}}).ok);
+        QVERIFY(!svc::addFavorite(svc::be(tb), QJsonObject{{"itemId", L.e.id}}).ok);
         QJsonObject post{{"remoteId", "99000000950"},
                          {"tags", QJsonArray{"x"}},
                          {"width", 10},
                          {"height", 10},
                          {"rating", "questionable"},
                          {"fileUrl", "https://img3.gelbooru.com/images/aa/bb/y.png"}};
-        QVERIFY(!tb.call("POST", "/api/library/favorites", post).ok);
+        QVERIFY(!svc::addFavorite(svc::be(tb), post).ok);
         post.remove("rating");
-        QVERIFY(!tb.call("POST", "/api/library/favorites", post).ok);
+        QVERIFY(!svc::addFavorite(svc::be(tb), post).ok);
         QCOMPARE(scalar(b, "select count(*) from saved_items where remote_id = '99000000950'").toInt(), 0);
         post.insert("rating", "general");
-        QVERIFY(tb.call("POST", "/api/library/favorites", post).ok);
-        QVERIFY(tb.call("POST", "/api/library/favorites", QJsonObject{{"itemId", L.g2.id}}).ok);
+        QVERIFY(svc::addFavorite(svc::be(tb), post).ok);
+        QVERIFY(svc::addFavorite(svc::be(tb), QJsonObject{{"itemId", L.g2.id}}).ok);
     }
 
     void undoPreviewsOnlyVisible()
@@ -762,16 +755,16 @@ private slots:
             sql(b, "update saved_items set media_id = ? where id = ?", {"m-" + it.id, it.id});
         }
         const auto removalId = [&] {
-            return obj(tb.call("PAGEDATA", "/settings")).value("layout").toObject().value("removalId").toString();
+            return svc::currentRemoval(svc::be(tb));
         };
         const auto undo = [&](const Item &it) {
             b.setSafeMode(false);
-            const Result removed = tb.call("DELETE", "/api/library/favorites/" + it.id);
+            const Result removed = svc::removeFavorite(svc::be(tb), it.id);
             if (!removed.ok)
                 qFatal("remove failed");
             const QString action = removalId();
             b.setSafeMode(true);
-            return tb.call("POST", "/api/library/removals/" + action + "/undo", QJsonObject{});
+            return svc::undoRemoval(svc::be(tb), action);
         };
         const Result hidden = undo(L.e);
         QVERIFY2(hidden.ok, qPrintable(hidden.message));

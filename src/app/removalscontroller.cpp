@@ -1,6 +1,7 @@
 #include "removalscontroller.h"
 
 #include "backendaccess.h"
+#include "backend/library/itemservice.h"
 
 using namespace panbooru::app;
 namespace backend = panbooru::backend;
@@ -52,14 +53,15 @@ void RemovalsController::noteLayout(const QVariantMap &layout)
 
 void RemovalsController::refresh(std::function<void(const QString &)> done)
 {
-    // The removal id rides on every page-data layout; `/saved` is the cheapest page.
-    dispatch(this, QStringLiteral("PAGEDATA"), QStringLiteral("/saved"), QJsonValue::Undefined,
-             [this, done = std::move(done)](const backend::Result &r) {
-                 if (r.ok)
-                     noteLayout(r.data.toObject().value(QStringLiteral("layout")).toObject().toVariantMap());
-                 if (done)
-                     done(m_removalId);
-             });
+    auto *items = service<backend::library::ItemService>();
+    if (!items)
+        return;
+    items->currentRemoval(replyOn(this, [this, done = std::move(done)](const backend::Result &r) {
+        if (r.ok)
+            note(r.data.toObject().value(QStringLiteral("removalId")).toString());
+        if (done)
+            done(m_removalId);
+    }));
 }
 
 void RemovalsController::refresh(const QJSValue &callback)
@@ -75,16 +77,17 @@ void RemovalsController::undo(const QString &id, library::Done done)
             Qt::QueuedConnection);
         return;
     }
-    dispatch(this, QStringLiteral("POST"),
-             QStringLiteral("/api/library/removals/") + encodeSegment(id) + QStringLiteral("/undo"),
-             QJsonValue::Undefined, [this, id, done = std::move(done)](const backend::Result &r) {
-                 // A used (or expired) removal cannot be undone again either way.
-                 if (m_removalId == id)
-                     note(QString());
-                 if (r.ok)
-                     emit undone();
-                 done(r);
-             });
+    auto *items = service<backend::library::ItemService>();
+    if (!items)
+        return;
+    items->undoRemoval(id, replyOn(this, [this, id, done = std::move(done)](const backend::Result &r) {
+        // A used (or expired) removal cannot be undone again either way.
+        if (m_removalId == id)
+            note(QString());
+        if (r.ok)
+            emit undone();
+        done(r);
+    }));
 }
 
 void RemovalsController::undo(const QString &id, const QJSValue &callback)

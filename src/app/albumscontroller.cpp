@@ -1,6 +1,7 @@
 #include "albumscontroller.h"
 
 #include "backendaccess.h"
+#include "backend/library/itemservice.h"
 #include "removalscontroller.h"
 
 #include <QJsonArray>
@@ -239,9 +240,8 @@ void AlbumsController::addPosts(const QString &target, const QVariantList &posts
         QMetaObject::invokeMethod(this, [done] { if (done) done(0, 0); }, Qt::QueuedConnection);
         return;
     }
-    const QString path = target == QLatin1String("favorites")
-                             ? QStringLiteral("/api/library/favorites")
-                             : albumPath(target) + QStringLiteral("/items");
+    const bool favorites = target == QLatin1String("favorites");
+    const QString path = favorites ? QString() : albumPath(target) + QStringLiteral("/items");
     auto join = library::joinResults(total, [done, total](const QList<Result> &all) {
         int ok = 0;
         for (const Result &r : all)
@@ -249,8 +249,13 @@ void AlbumsController::addPosts(const QString &target, const QVariantList &posts
         if (done)
             done(ok, total);
     });
-    for (const QVariant &post : posts)
-        dispatch(this, QStringLiteral("POST"), path, library::dropBody(post.toMap()), join);
+    auto *items = service<backend::library::ItemService>();
+    for (const QVariant &post : posts) {
+        if (favorites && items)
+            items->addFavorite(library::dropBody(post.toMap()), replyOn(this, join));
+        else
+            dispatch(this, QStringLiteral("POST"), path, library::dropBody(post.toMap()), join);
+    }
 }
 
 void AlbumsController::addPosts(const QString &target, const QVariantList &posts,

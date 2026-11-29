@@ -88,8 +88,7 @@ QtObject {
 
     function pad(n) { return n < 10 ? "0" + n : String(n); }
 
-    // The favorite/album removals the server keeps recoverable for 60 s: the id is in the layout
-    // data of any page-data load (`layout.removalId`).
+    // The favorite/album removals the backend keeps recoverable for 60 s (RemovalsController.removalId).
     function undoRemoval(removalId, cb) {
         RemovalsController.undo(removalId, function (r) { cb(r); });
     }
