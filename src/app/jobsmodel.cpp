@@ -1,0 +1,141 @@
+#include "jobsmodel.h"
+
+#include "backendaccess.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+
+using namespace panbooru;
+
+JobsModel::JobsModel(QObject *parent) : QAbstractListModel(parent) {}
+
+int JobsModel::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : int(m_jobs.size());
+}
+
+QVariant JobsModel::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_jobs.size())
+        return {};
+    const Job &j = m_jobs.at(index.row());
+    switch (role) {
+    case IdRole: return j.id;
+    case StateRole: return j.state;
+    case ProgressRole: return j.progress;
+    case ErrorRole: return j.error;
+    case ItemIdRole: return j.itemId;
+    }
+    return {};
+}
+
+QHash<int, QByteArray> JobsModel::roleNames() const
+{
+    return {{IdRole, "jobId"},     {StateRole, "state"},   {ProgressRole, "progress"},
+            {ErrorRole, "error"},  {ItemIdRole, "itemId"}};
+}
+
+void JobsModel::setActive(bool active)
+{
+    if (m_active == active)
+        return;
+    m_active = active;
+    if (active) {
+        if (auto *backend = app::appBackend()) {
+            m_changedConnection =
+                connect(backend, &backend::Backend::changed, this, [this](const QString &kind) {
+                    if (kind == QLatin1String("jobs") || kind == QLatin1String("imports"))
+                        refresh();
+                });
+        }
+        refresh();
+    } else {
+        disconnect(m_changedConnection);
+        m_dirty = false;
+        beginResetModel();
+        m_jobs.clear();
+        endResetModel();
+        m_logic.reset();
+        m_tasks = {};
+        m_paused = false;
+        emit countChanged();
+        emit pausedChanged();
+        emit tasksChanged();
+    }
+    emit activeChanged();
+}
+
+void JobsModel::refresh()
+{
+    if (!m_active || !app::appBackend())
+        return;
+    if (m_inflight) {
+        m_dirty = true;
+        return;
+    }
+    m_inflight = true;
+    app::dispatch(this, QStringLiteral("GET"), QStringLiteral("/api/library/jobs"),
+                  QJsonValue::Undefined, [this](const backend::Result &r) {
+                      m_inflight = false;
+                      if (m_active && r.ok)
+                          apply(r.data);
+                      if (m_dirty) {
+                          m_dirty = false;
+                          refresh();
+                      }
+                  });
+}
+
+void JobsModel::apply(const QJsonValue &data)
+{
+    QList<Job> jobs;
+    for (const QJsonValue &v : data.toObject().value(QStringLiteral("jobs")).toArray()) {
+        const QJsonObject o = v.toObject();
+        jobs.append({o.value(QStringLiteral("id")).toString(), o.value(QStringLiteral("state")).toString(),
+                     o.value(QStringLiteral("error")).toString(), o.value(QStringLiteral("itemId")).toString(),
+                     o.value(QStringLiteral("progress")).toDouble()});
+    }
+    const bool sizeChanged = jobs.size() != m_jobs.size();
+    beginResetModel();
+    m_jobs = jobs;
+    endResetModel();
+    if (sizeChanged)
+        emit countChanged();
+    const bool paused = data.toObject().value(QStringLiteral("paused")).toBool();
+    if (paused != m_paused) {
+        m_paused = paused;
+        emit pausedChanged();
+    }
+    m_tasks = m_logic.update(data.toVariant());
+    emit tasksChanged();
+    emit tasksUpdated(m_tasks);
+}
+
+void JobsModel::cancel(const QString &id)
+{
+    m_logic.noteJobCancelled();
+    act(id, QStringLiteral("cancel"));
+}
+
+void JobsModel::act(const QString &id, const QString &action)
+{
+    post(QStringLiteral("/api/library/jobs/") + app::encodeSegment(id) + QLatin1Char('/') + action);
+}
+
+void JobsModel::post(const QString &path)
+{
+    if (!app::appBackend())
+        return;
+    app::dispatch(this, QStringLiteral("POST"), path, QJsonValue::Undefined,
+                  [this](const backend::Result &r) {
+                      if (r.ok)
+                          refresh();
+                  });
+}
+
+void JobsModel::actOnFailed(const QString &action)
+{
+    const QVariantList ids = m_tasks.value(QStringLiteral("failedJobIds")).toList();
+    for (const QVariant &id : ids)
+        act(id.toString(), action);
+}

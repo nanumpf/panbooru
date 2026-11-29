@@ -21,6 +21,13 @@ import Panbooru
 Item {
     id: root
 
+    // Whole-query favorite add/remove runs as a background import.
+    ImportsController {
+        id: bulkImport
+        onStarted: Library.refresh()
+        onStartFailed: root.notify(qsTr("Favorites could not be updated."))
+    }
+
     property var posts: []
     property string source: "gelbooru"
     property string albumId: ""
@@ -324,10 +331,7 @@ Item {
         const body = Selection.importRequest(selectionKey, { operation: favoritesAllSelected() ? "remove" : "add",
                                                              destination: "favorite" });
         if (body) {
-            Api.call("POST", "/api/library/imports", body, function (r) {
-                if (!r.ok) root.notify(qsTr("Favorites could not be updated."));
-                else Library.refresh();
-            });
+            bulkImport.start(body);
             return;
         }
         Favorites.bulk(selectedPosts(), function (failed) {

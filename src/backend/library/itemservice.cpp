@@ -357,6 +357,14 @@ void ItemService::registerRoutes(Router &router)
                            });
                        });
                });
+
+    // The settings page has no data of its own; the client reads the layout (`removalId`) here.
+    router.add(QStringLiteral("PAGEDATA"), QStringLiteral("/settings"), [](const Request &, Reply reply) {
+        collectLayout([reply](QJsonObject layout) {
+            reply(Result::success(QJsonObject{{QStringLiteral("layout"), layout},
+                                              {QStringLiteral("page"), QJsonObject()}}));
+        });
+    });
 }
 
 } // namespace panbooru::backend::library

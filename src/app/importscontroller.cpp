@@ -1,0 +1,169 @@
+#include "importscontroller.h"
+
+#include "backendaccess.h"
+
+#include <QJsonObject>
+#include <QTimer>
+
+using namespace panbooru;
+
+namespace
+{
+constexpr int kFinishedShownMs = 2600;
+}
+
+ImportsController::ImportsController(QObject *parent) : QAbstractListModel(parent) {}
+
+int ImportsController::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : int(m_views.size());
+}
+
+QVariant ImportsController::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_views.size())
+        return {};
+    const QVariantMap v = m_views.at(index.row()).toMap();
+    switch (role) {
+    case IdRole: return v.value(QStringLiteral("id"));
+    case StateRole: return v.value(QStringLiteral("state"));
+    case SourceRole: return v.value(QStringLiteral("source"));
+    case TitleRole: return v.value(QStringLiteral("title"));
+    case StateTextRole: return v.value(QStringLiteral("stateText"));
+    case PercentRole: return v.value(QStringLiteral("percent"));
+    case NowRole: return v.value(QStringLiteral("now"));
+    case MaxRole: return v.value(QStringLiteral("max"));
+    case DetailRole: return v.value(QStringLiteral("detail"));
+    case FailureRole: return v.value(QStringLiteral("failure"));
+    case FailedCountRole: return v.value(QStringLiteral("failedCount"));
+    case ToneRole: return v.value(QStringLiteral("tone"));
+    }
+    return {};
+}
+
+QHash<int, QByteArray> ImportsController::roleNames() const
+{
+    return {{IdRole, "importId"},     {StateRole, "state"},     {SourceRole, "source"},
+            {TitleRole, "title"},     {StateTextRole, "stateText"}, {PercentRole, "percent"},
+            {NowRole, "now"},         {MaxRole, "max"},         {DetailRole, "detail"},
+            {FailureRole, "failure"}, {FailedCountRole, "failedCount"}, {ToneRole, "tone"}};
+}
+
+void ImportsController::setSource(JobsModel *source)
+{
+    if (m_source == source)
+        return;
+    disconnect(m_tasksConnection);
+    m_source = source;
+    if (source) {
+        m_tasksConnection = connect(source, &JobsModel::tasksUpdated, this, &ImportsController::onTasks);
+        onTasks(source->tasks());
+    } else {
+        onTasks({});
+    }
+    emit sourceChanged();
+}
+
+void ImportsController::onTasks(const QVariantMap &tasks)
+{
+    const QVariantList views = tasks.value(QStringLiteral("imports")).toList();
+    if (views != m_views) {
+        const bool sizeChanged = views.size() != m_views.size();
+        beginResetModel();
+        m_views = views;
+        endResetModel();
+        if (sizeChanged)
+            emit countChanged();
+    }
+    const QVariantList finished = tasks.value(QStringLiteral("finished")).toList();
+    if (!finished.isEmpty())
+        noteFinished(finished);
+}
+
+void ImportsController::noteFinished(const QVariantList &views)
+{
+    m_finished += views;
+    emit finishedChanged();
+    QStringList ids;
+    for (const QVariant &view : views) {
+        const QString id = view.toMap().value(QStringLiteral("id")).toString();
+        ids << id;
+        // The last list entry predates the final counts: read the finished import once.
+        if (!app::appBackend())
+            continue;
+        app::dispatch(this, QStringLiteral("GET"),
+                      QStringLiteral("/api/library/imports/") + app::encodeSegment(id), QJsonValue::Undefined,
+                      [this, id](const backend::Result &r) {
+                          const QJsonValue imported = r.data.toObject().value(QStringLiteral("import"));
+                          if (!r.ok || !m_source || imported.isUndefined())
+                              return;
+                          const QVariantMap fin = m_source->logic()->importView(imported.toVariant());
+                          for (QVariant &entry : m_finished) {
+                              if (entry.toMap().value(QStringLiteral("id")).toString() == id) {
+                                  entry = fin;
+                                  emit finishedChanged();
+                                  break;
+                              }
+                          }
+                      });
+    }
+    QTimer::singleShot(kFinishedShownMs, this, [this, ids]() {
+        QVariantList kept;
+        for (const QVariant &entry : std::as_const(m_finished))
+            if (!ids.contains(entry.toMap().value(QStringLiteral("id")).toString()))
+                kept.append(entry);
+        m_finished = kept;
+        emit finishedChanged();
+    });
+}
+
+void ImportsController::start(const QVariantMap &body)
+{
+    if (!app::appBackend())
+        return;
+    app::dispatch(this, QStringLiteral("POST"), QStringLiteral("/api/library/imports"),
+                  QJsonObject::fromVariantMap(body), [this](const backend::Result &r) {
+                      if (!r.ok) {
+                          emit startFailed(r.message);
+                          return;
+                      }
+                      refreshSource();
+                      emit started(r.data.toObject().value(QStringLiteral("import")).toObject().toVariantMap());
+                  });
+}
+
+void ImportsController::cancel(const QString &id)
+{
+    if (m_source)
+        m_source->logic()->noteCancelled(id);
+    act(id, QStringLiteral("cancel"));
+}
+
+void ImportsController::act(const QString &id, const QString &action)
+{
+    if (!app::appBackend())
+        return;
+    app::dispatch(this, QStringLiteral("POST"),
+                  QStringLiteral("/api/library/imports/") + app::encodeSegment(id) + QLatin1Char('/') + action,
+                  QJsonValue::Undefined, [this](const backend::Result &r) {
+                      if (r.ok)
+                          refreshSource();
+                  });
+}
+
+void ImportsController::all(const QString &action)
+{
+    if (!app::appBackend())
+        return;
+    app::dispatch(this, QStringLiteral("POST"), QStringLiteral("/api/library/imports/") + action,
+                  QJsonValue::Undefined, [this](const backend::Result &r) {
+                      if (r.ok)
+                          refreshSource();
+                  });
+}
+
+void ImportsController::refreshSource()
+{
+    if (m_source)
+        m_source->refresh();
+}
