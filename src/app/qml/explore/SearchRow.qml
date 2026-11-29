@@ -27,6 +27,10 @@ Item {
     property bool showDates: true
     property bool showSaveSearch: true
     property bool showRating: true         // also absorbs typed `rating:x` tokens into the filter
+    // A safe workspace shows only General posts: the rating popover shows the effective filter
+    // (General, if the view's own filter has it) and locks the other ratings. `draftRating` keeps
+    // the view's own filter; it is intersected by the backend, never rewritten here.
+    readonly property bool safeLocked: showRating && Workspace.safeMode
     property bool showMedia: true
     property string initialQuery: ""
     property var applied: ({ rating: [], media: [], sort: "Newest" })
@@ -132,6 +136,8 @@ Item {
     function absorbRating(value, ratings) {
         if (!showRating)
             return { value: value, ratings: ratings };
+        // Safe workspace: typed rating tokens are absorbed but change nothing.
+        const keep = safeLocked;
         const re = /(^|\s)rating:([gsqe])(?=\s)/gi;
         if (!re.test(value))
             return { value: value, ratings: ratings };
@@ -140,6 +146,7 @@ Item {
         const replaced = value.replace(/(^|\s)rating:([gsqe])(?=\s)/gi, function (full, lead, letter) {
             const choice = byLetter[letter.toLowerCase()];
             if (!choice) return full;
+            if (keep) return lead;
             if (next.length === ratingChoices.length) next = [choice];
             else if (next.indexOf(choice) < 0) next = next.concat([choice]);
             return lead;
@@ -357,7 +364,7 @@ Item {
                     focusPolicy: Qt.TabFocus
                     onPressed: root.dismissed = true
                     onClicked: ratingPop.toggle(ratingButton)
-                    Badge { count: root.draftRating.length > 1 ? root.draftRating.length : 0 }
+                    Badge { count: !root.safeLocked && root.draftRating.length > 1 ? root.draftRating.length : 0 }
                 }
                 IconButton {
                     id: dateButton
@@ -549,12 +556,37 @@ Item {
             PopoverTitle { text: qsTr("Rating"); Layout.leftMargin: 4 }
             Repeater {
                 model: root.ratingChoices
-                delegate: PbCheckBox {
+                delegate: Item {
+                    id: ratingRow
                     required property string modelData
-                    text: modelData
+                    readonly property bool locked: root.safeLocked && modelData !== "General"
                     Layout.preferredWidth: 190
-                    checked: root.draftRating.indexOf(modelData) >= 0
-                    onToggled: root.draftRating = root.toggleChoice(root.ratingChoices, root.draftRating, modelData)
+                    implicitHeight: ratingBox.implicitHeight
+                    function effective() {
+                        if (locked)
+                            return false;
+                        return root.draftRating.indexOf(modelData) >= 0;
+                    }
+                    PbCheckBox {
+                        id: ratingBox
+                        anchors.fill: parent
+                        text: ratingRow.modelData
+                        enabled: !ratingRow.locked
+                        checked: ratingRow.effective()
+                        onToggled: {
+                            // Safe workspace: General can be added back to the view's filter, but
+                            // not taken out (it is the only rating there is).
+                            if (!root.safeLocked || root.draftRating.indexOf(ratingRow.modelData) < 0)
+                                root.draftRating = root.toggleChoice(root.ratingChoices, root.draftRating,
+                                                                     ratingRow.modelData);
+                            checked = Qt.binding(function () { return ratingRow.effective(); });
+                        }
+                    }
+                    HoverHandler { id: lockedHover; enabled: ratingRow.locked }
+                    PbToolTip {
+                        text: qsTr("Safe workspace")
+                        visible: ratingRow.locked && lockedHover.hovered
+                    }
                 }
             }
         }

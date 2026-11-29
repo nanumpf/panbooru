@@ -195,15 +195,28 @@ Item {
         coverEditor.openWith(editorSlots(album), coverCandidates(id));
     }
 
+    // Marking is only possible outside a safe workspace (the backend refuses it there).
+    function setShownInSafeMode(id, show) {
+        AlbumsController.setShowInSafeMode(id, show, function (r) {
+            if (!r.ok)
+                Toasts.show(r.message || qsTr("Album could not be updated"), { tone: "info" });
+        });
+    }
+
     function showMenu(card, x, y, album) {
-        menu.show(card, x, y, [
+        const items = [
             { id: "open", label: qsTr("Open"), icon: "book-image" },
             { id: "rename", label: qsTr("Rename"), icon: "pencil" },
             { id: "cover", label: qsTr("Edit cover"), icon: "image" },
-            { id: "pin", label: album.pinned ? qsTr("Unpin") : qsTr("Pin"), icon: "pin" },
-            { id: "delete", label: qsTr("Delete"), icon: "trash", danger: true, separator: true }
-        ], function (action) {
+            { id: "pin", label: album.pinned ? qsTr("Unpin") : qsTr("Pin"), icon: "pin" }
+        ];
+        if (!Workspace.safeMode)
+            items.push({ id: "safe", label: qsTr("Show in safe mode"), icon: "shield",
+                         checked: !!album.showInSafeMode });
+        items.push({ id: "delete", label: qsTr("Delete"), icon: "trash", danger: true, separator: true });
+        menu.show(card, x, y, items, function (action) {
             if (action === "open") page.open(album.id);
+            else if (action === "safe") page.setShownInSafeMode(album.id, !album.showInSafeMode);
             else if (action === "rename") page.renameId = album.id;
             else if (action === "cover") page.editCover(album.id);
             else if (action === "pin") page.setPinned(album.id, !album.pinned, function () { page.changed(); Library.refresh(); });
@@ -332,6 +345,7 @@ Item {
                     title: cell.modelData.name
                     subtitle: page.countLabel(cell.modelData.itemCount)
                     pinned: cell.modelData.pinned
+                    shownInSafeMode: !!cell.modelData.showInSafeMode
                     slots: CollectionData.fanSlots(cell.modelData.cover)
                     selected: !!page.selection[cell.modelData.id]
                     renaming: page.renameId === cell.modelData.id
@@ -378,6 +392,7 @@ Item {
                                   : page.pendingDeleteId ? [page.pendingDeleteId] : []
         title: ids.length > 1 ? qsTr("Delete %1 albums?").arg(ids.length) : qsTr("Delete this album?")
         message: qsTr("Posts that belong to no other album and are not favorites are removed from the library.")
+                 + (Workspace.safeMode ? " " + qsTr("Posts in it that aren't shown in safe mode are removed too.") : "")
         confirmText: qsTr("Delete")
         danger: true
         onAccepted: page.deleteAlbums(ids)

@@ -39,15 +39,31 @@ public:
         const QImage *image = m_cache.object(k);
         return image ? *image : QImage();
     }
-    void put(const QString &k, const QImage &image)
+    /// `generation` is `generation()` from when the request started; a decode that began before
+    /// the last `clear()` is not cached.
+    void put(const QString &k, const QImage &image, quint64 generation)
     {
         QMutexLocker lock(&m_mutex);
+        if (generation != m_generation)
+            return;
         m_cache.insert(k, new QImage(image), int(image.sizeInBytes() / 1024));
+    }
+    quint64 generation()
+    {
+        QMutexLocker lock(&m_mutex);
+        return m_generation;
+    }
+    void clear()
+    {
+        QMutexLocker lock(&m_mutex);
+        m_cache.clear();
+        ++m_generation;
     }
 
 private:
     DecodedCache() : m_cache(128 * 1024) {} // 128 MiB
     QMutex m_mutex;
+    quint64 m_generation = 0;
     QCache<QString, QImage> m_cache;
 };
 
@@ -109,6 +125,7 @@ public:
             return;
         }
         if (m_parsed.recipe != Recipe::None) {
+            m_generation = DecodedCache::instance().generation();
             const QImage hit = DecodedCache::instance().get(sizeKey(m_id, m_requested));
             if (!hit.isNull()) {
                 m_image = hit;
@@ -172,11 +189,12 @@ private:
         const QSize requested = m_requested;
         const bool cache = m_parsed.recipe != Recipe::None;
         const QString key = sizeKey(m_id, m_requested);
+        const quint64 generation = m_generation;
         // Newest request first: the tile that just scrolled in is the one on screen.
         const int priority = m_sequence->fetch_add(1);
         QObject *hub = m_hub;
         m_pool->start(
-            [self, flag, hub, path, requested, cache, key] {
+            [self, flag, hub, path, requested, cache, key, generation] {
                 if (flag->load())
                     return;
                 QImageReader reader(path);
@@ -200,7 +218,7 @@ private:
                                           ? QStringLiteral("decode failed: %1").arg(reader.errorString())
                                           : QString();
                 if (!image.isNull() && cache)
-                    DecodedCache::instance().put(key, image);
+                    DecodedCache::instance().put(key, image, generation);
                 QMetaObject::invokeMethod(
                     hub,
                     [self, image, error] {
@@ -243,12 +261,18 @@ private:
     quint64 m_request = 0;
     std::shared_ptr<std::atomic_bool> m_flag = std::make_shared<std::atomic_bool>(false);
     bool m_finished = false;
+    quint64 m_generation = 0; ///< DecodedCache generation when the request started
 };
 } // namespace
 
 MediaImageProvider::MediaImageProvider(panbooru::backend::Backend *backend)
     : m_backend(backend), m_hub(new Hub)
 {
+}
+
+void MediaImageProvider::clearCache()
+{
+    DecodedCache::instance().clear();
 }
 
 MediaImageProvider::~MediaImageProvider()

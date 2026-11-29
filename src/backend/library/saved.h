@@ -16,26 +16,32 @@
 namespace panbooru::backend::collection
 {
 
+/// `safe` (the held workspace is in safe mode, docs/SAFE-MODE-PLAN.md): a cover that showed an
+/// unsafe post when it was saved (`cover_unsafe`) is presented empty.
+
 /// Newest first; `q` filters by name (case-insensitive substring), `type` by kind.
-QJsonArray listSavedSearches(QSqlDatabase &db, const DataPaths &paths, const QString &q = {},
-                             const QString &type = {});
+QJsonArray listSavedSearches(QSqlDatabase &db, const DataPaths &paths, const QString &q,
+                             const QString &type, bool safe);
 std::optional<QJsonObject> readSavedSearch(QSqlDatabase &db, const DataPaths &paths,
-                                           const QString &id);
+                                           const QString &id, bool safe);
 
 /// The saved search that has exactly this applied query, or `null` data.
-Result matchSavedSearch(QSqlDatabase &db, const DataPaths &paths, const AppliedSearch &applied);
+Result matchSavedSearch(QSqlDatabase &db, const DataPaths &paths, const AppliedSearch &applied,
+                        bool safe);
 
 /// 409 CONFLICT with `matchId` when an identical applied search is already saved.
 /// `name` null means "use the query" ("All posts" when empty); `type` empty means "search".
 Result createSavedSearch(QSqlDatabase &db, const DataPaths &paths, const AppliedSearch &applied,
-                         const QString &type, const QString &name, qint64 now);
+                         const QString &type, const QString &name, qint64 now, bool safe);
 /// Renames and/or retypes. Both empty is invalid.
 Result updateSavedSearch(QSqlDatabase &db, const DataPaths &paths, const QString &id,
-                         const QString &name, const QString &type, qint64 now);
+                         const QString &name, const QString &type, qint64 now, bool safe);
 Result deleteSavedSearch(QSqlDatabase &db, const DataPaths &paths, const QString &id);
-/// Slot ids are remote post ids for applied-query covers; no membership check.
+/// Slot ids are remote post ids for applied-query covers; no membership check. `coverUnsafe`:
+/// some slot shows a post that is not known to be General (stored as `cover_unsafe`).
 Result saveSavedSearchCover(QSqlDatabase &db, const DataPaths &paths, const QString &id,
-                            const std::array<QString, 4> &slotIds, qint64 now);
+                            const std::array<QString, 4> &slotIds, qint64 now, bool coverUnsafe,
+                            bool safe);
 
 /// Stored cover columns of a saved search, for the automatic cover worker.
 std::optional<CoverColumns> savedSearchCover(QSqlDatabase &db, const QString &id);

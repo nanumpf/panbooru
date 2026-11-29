@@ -182,10 +182,19 @@ CREATE TABLE favorite_import_entries (
 				);
 )SQL";
 
+// Version 2: safe mode (docs/SAFE-MODE-PLAN.md). A workspace's mode is fixed at creation; albums
+// show in safe workspaces only when marked; saved-search covers record whether every slot was safe.
+const char *const kV2 = R"SQL(
+ALTER TABLE workspaces ADD COLUMN safe_mode integer not null default 0;
+ALTER TABLE albums ADD COLUMN show_in_safe_mode integer not null default 0;
+ALTER TABLE saved_searches ADD COLUMN cover_unsafe integer not null default 0;
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
         {1, QString::fromUtf8(kV1)},
+        {2, QString::fromUtf8(kV2)},
     };
     return list;
 }

@@ -153,7 +153,8 @@ void CollectionImportService::start()
     if (auto *jobs = backend().service<JobService>()) {
         jobs->setImportsProvider([this](QObject *context, std::function<void(QJsonArray)> done) {
             auto out = std::make_shared<QJsonArray>();
-            backend().db().run([out](QSqlDatabase &db) { *out = listImports(db); }, context,
+            const bool safe = backend().safeMode();
+            backend().db().run([out, safe](QSqlDatabase &db) { *out = listImports(db, safe); }, context,
                                [out, done = std::move(done)] { done(*out); });
         });
     }
@@ -567,12 +568,16 @@ void CollectionImportService::registerRoutes(Router &router)
     const QString imports = QStringLiteral("/api/library/imports");
     const auto notFound = [] { return Result::notFound(QStringLiteral("Import was not found")); };
 
+    // Safe mode (docs/SAFE-MODE-PLAN.md), read when a request arrives: imports whose source or
+    // destination album is hidden do not exist for it. What an import adds is never filtered.
     router.add("POST", imports, [this](const Request &request, Reply reply) {
         const QJsonObject draft = request.body.isObject() ? request.body.toObject() : QJsonObject();
-        const auto create = [this, draft](std::optional<qint64> fromId, std::optional<qint64> toId, Reply reply) {
+        const bool safe = backend().safeMode();
+        const auto create = [this, draft, safe](std::optional<qint64> fromId, std::optional<qint64> toId,
+                                                Reply reply) {
             runDb(std::move(reply),
-                  [draft, fromId, toId](QSqlDatabase &db) {
-                      const CreateResult r = createImport(db, draft, fromId, toId, nowMs());
+                  [draft, fromId, toId, safe](QSqlDatabase &db) {
+                      const CreateResult r = createImport(db, draft, fromId, toId, nowMs(), safe);
                       if (!r.ok)
                           return Result::failure(r.status, r.status == 404 ? QStringLiteral("NOT_FOUND")
                                                                            : QStringLiteral("BAD_REQUEST"),
@@ -648,8 +653,9 @@ void CollectionImportService::registerRoutes(Router &router)
                [this](const Request &, Reply reply) {
                    interruptIfCurrent({}); // cheap and safe: the pass re-reads state before committing
                    auto paths = std::make_shared<QStringList>();
-                   runDb(std::move(reply), [paths](QSqlDatabase &db) {
-                       const RemovedFavorites r = removeImportedFavorites(db, nowMs());
+                   const bool safe = backend().safeMode();
+                   runDb(std::move(reply), [paths, safe](QSqlDatabase &db) {
+                       const RemovedFavorites r = removeImportedFavorites(db, nowMs(), safe);
                        *paths = r.releasedPaths;
                        return Result::success(QJsonObject{{"removed", r.removed}, {"cancelled", r.cancelled}});
                    });
@@ -663,25 +669,28 @@ void CollectionImportService::registerRoutes(Router &router)
 
     router.add("POST", imports + QStringLiteral("/pause-all"), [this](const Request &, Reply reply) {
         interruptIfCurrent({});
-        runDb(std::move(reply), [](QSqlDatabase &db) {
+        const bool safe = backend().safeMode();
+        runDb(std::move(reply), [safe](QSqlDatabase &db) {
             pauseAllImports(db, nowMs());
-            return Result::success(QJsonObject{{"imports", listImports(db)}});
+            return Result::success(QJsonObject{{"imports", listImports(db, safe)}});
         });
     });
     router.add("POST", imports + QStringLiteral("/resume-all"), [this](const Request &, Reply reply) {
+        const bool safe = backend().safeMode();
         runDb(std::move(reply),
-              [](QSqlDatabase &db) {
+              [safe](QSqlDatabase &db) {
                   resumeAllImports(db, nowMs());
-                  return Result::success(QJsonObject{{"imports", listImports(db)}});
+                  return Result::success(QJsonObject{{"imports", listImports(db, safe)}});
               },
               true);
     });
     router.add("GET", imports + QStringLiteral("/:id"), [this, notFound](const Request &request, Reply reply) {
         const QString id = request.params.value(QStringLiteral("id")).toString();
         auto out = std::make_shared<Result>();
+        const bool safe = backend().safeMode();
         backend().db().run(
-            [id, out, notFound](QSqlDatabase &db) {
-                const auto view = readImportView(db, id);
+            [id, out, notFound, safe](QSqlDatabase &db) {
+                const auto view = readImportView(db, id, safe);
                 *out = view ? Result::success(QJsonObject{{"import", *view}}) : notFound();
             },
             this, [out, reply] { reply(*out); });
@@ -692,10 +701,13 @@ void CollectionImportService::registerRoutes(Router &router)
         router.add("POST", imports + QStringLiteral("/:id/") + action,
                    [this, action, notFound](const Request &request, Reply reply) {
                        const QString id = request.params.value(QStringLiteral("id")).toString();
+                       const bool safe = backend().safeMode();
                        if (action == QLatin1String("pause") || action == QLatin1String("cancel"))
-                           interruptIfCurrent(id);
+                           interruptIfCurrent(id); // cheap: the pass re-reads state before committing
                        runDb(std::move(reply),
-                             [id, action, notFound](QSqlDatabase &db) {
+                             [id, action, notFound, safe](QSqlDatabase &db) {
+                                 if (safe && !readImportView(db, id, true))
+                                     return notFound();
                                  const qint64 now = nowMs();
                                  const bool changed =
                                      action == QLatin1String("pause")    ? pauseImport(db, id, now)

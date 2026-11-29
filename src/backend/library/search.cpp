@@ -1,6 +1,8 @@
 #include "search.h"
 
 #include "core/collectionsort.h"
+#include "core/safemode.h"
+#include "safesql.h"
 #include "query.h"
 #include "sqlutil.h"
 
@@ -100,6 +102,8 @@ SearchResult searchItems(QSqlDatabase &db, const SearchSpec &spec)
         const SavedRow &row = rows.at(index);
         if (excluded.contains(row.id))
             continue;
+        if (spec.safeOnly && !core::isSafeRating(ratingOf(row)))
+            continue;
         if (!allowsMedia(spec.media, row.snapshot.value(QLatin1String("fileUrl")).toString()))
             continue;
         if (spec.postedFromMs || spec.postedToMs) {
@@ -130,16 +134,22 @@ QJsonArray presentItems(QSqlDatabase &db, const QList<SavedRow> &rows)
     return out;
 }
 
-int countItems(QSqlDatabase &db, SearchSpec::Scope scope, const QString &albumId)
+int countItems(QSqlDatabase &db, SearchSpec::Scope scope, const QString &albumId, bool safeOnly)
 {
+    const QString safe = safeOnly ? QStringLiteral(" %1 ").arg(
+                                        (scope == Scope::Favorites ? QStringLiteral("where ")
+                                                                   : QStringLiteral("and ")) +
+                                        safeItemSql(QStringLiteral("item_id")))
+                                  : QString();
     if (scope == Scope::Favorites)
-        return scalar(db, QStringLiteral("select count(*) from favorites")).toInt();
-    return scalar(db, QStringLiteral("select count(*) from album_items where album_id = ?"), {albumId})
+        return scalar(db, QStringLiteral("select count(*) from favorites") + safe).toInt();
+    return scalar(db, QStringLiteral("select count(*) from album_items where album_id = ?") + safe,
+                  {albumId})
         .toInt();
 }
 
 QList<TagSuggestion> suggestTags(QSqlDatabase &db, SearchSpec::Scope scope, const QString &albumId,
-                                 const QString &pattern)
+                                 const QString &pattern, bool safeOnly)
 {
     QString prefix = pattern.trimmed().toLower();
     if (prefix.isEmpty())
@@ -159,6 +169,8 @@ QList<TagSuggestion> suggestTags(QSqlDatabase &db, SearchSpec::Scope scope, cons
     if (q.exec()) {
         while (q.next()) {
             const QJsonObject snap = QJsonDocument::fromJson(q.value(0).toString().toUtf8()).object();
+            if (safeOnly && !core::isSafeRating(snap.value(QLatin1String("rating")).toString()))
+                continue;
             QSet<QString> unique;
             for (const QJsonValue &tag : snap.value(QLatin1String("tags")).toArray())
                 if (tag.isString())

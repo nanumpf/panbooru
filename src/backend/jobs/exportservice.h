@@ -29,6 +29,10 @@ struct ExportOutcome {
 /// Query descriptors are accepted only for `source: favorites|album` without a search query
 /// (all members minus `excludedIds`); anything needing search answers 501 until the search
 /// service exists. Limits: 500 files, 2 GiB of originals (413 `ZIP_TOO_LARGE`).
+/// Safe mode (docs/SAFE-MODE-PLAN.md), read from `Backend::safeMode()` when `run` is called: the
+/// selection is resolved right then to items rated General only (explicit ids that are not are
+/// dropped silently), an album not marked "Show in safe mode" answers 404, and an archive
+/// manifest lists visible albums only.
 class ExportService : public Service
 {
     Q_OBJECT

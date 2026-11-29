@@ -2,6 +2,8 @@
 
 #include "backend/jobs/originalstore.h"
 #include "backend/jobs/zipwriter.h"
+#include "backend/library/album.h"
+#include "backend/library/safesql.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -67,7 +69,7 @@ bool isReady(const Row &r, const QString &root)
            QFileInfo::exists(root + QLatin1Char('/') + r.path);
 }
 
-void fillMembership(QSqlDatabase &conn, Row &r)
+void fillMembership(QSqlDatabase &conn, Row &r, bool safe)
 {
     QSqlQuery f(conn);
     f.prepare(QStringLiteral("select 1 from favorites where item_id = ?"));
@@ -75,14 +77,20 @@ void fillMembership(QSqlDatabase &conn, Row &r)
     r.favorite = f.exec() && f.next();
     QSqlQuery a(conn);
     a.prepare(QStringLiteral("select albums.name from album_items join albums on albums.id = "
-                             "album_items.album_id where album_items.item_id = ? order by albums.name"));
+                             "album_items.album_id where album_items.item_id = ?") +
+              (safe ? QStringLiteral(" and albums.show_in_safe_mode = 1") : QString()) +
+              QStringLiteral(" order by albums.name"));
     a.addBindValue(r.itemId);
     if (a.exec())
         while (a.next())
             r.albums.append(a.value(0).toString());
 }
 
-Plan gather(QSqlDatabase &conn, const QJsonObject &body, const QString &root)
+/// `safe`: the request arrived in a safe workspace (docs/SAFE-MODE-PLAN.md). Then only items rated
+/// General are resolved (a whole query through the filter, explicit ids by dropping the others),
+/// an album not marked "Show in safe mode" reads as not found, and manifests name visible albums
+/// only. The resolved rows are fixed here, when the export starts.
+Plan gather(QSqlDatabase &conn, const QJsonObject &body, const QString &root, bool safe)
 {
     Plan plan;
     QStringList ids;
@@ -105,12 +113,23 @@ Plan gather(QSqlDatabase &conn, const QJsonObject &body, const QString &root)
         QSet<QString> excluded;
         for (const QJsonValue &v : body.value("excludedIds").toArray())
             excluded.insert(v.toString());
+        const QString safeFilter =
+            safe ? QStringLiteral(" and ") + library::safeItemSql(QStringLiteral("item_id")) : QString();
         QSqlQuery q(conn);
         if (source == QLatin1String("favorites")) {
-            q.prepare(QStringLiteral("select item_id from favorites order by favorited_at desc"));
+            q.prepare(QStringLiteral("select item_id from favorites where 1") + safeFilter +
+                      QStringLiteral(" order by favorited_at desc"));
         } else {
-            q.prepare(QStringLiteral("select item_id from album_items where album_id = ? order by added_at"));
-            q.addBindValue(body.value("sourceAlbumId").toString());
+            const QString albumId = body.value("sourceAlbumId").toString();
+            if (safe && !collection::albumExists(conn, albumId, true)) {
+                plan.status = 404;
+                plan.code = QStringLiteral("NOT_FOUND");
+                plan.message = QStringLiteral("Album was not found");
+                return plan;
+            }
+            q.prepare(QStringLiteral("select item_id from album_items where album_id = ?") + safeFilter +
+                      QStringLiteral(" order by added_at"));
+            q.addBindValue(albumId);
         }
         if (q.exec())
             while (q.next())
@@ -135,6 +154,8 @@ Plan gather(QSqlDatabase &conn, const QJsonObject &body, const QString &root)
         QList<Row> found;
         if (q.exec() && q.next())
             found.append(readRow(q));
+        if (safe && !found.isEmpty() && !library::isSafeItem(conn, found.first().itemId))
+            continue; // an item the safe workspace does not see: left out, not reported
         if (found.isEmpty()) { // a remote post id: any saved copy, preferring one with bytes
             QSqlQuery r(conn);
             r.prepare(QString::fromLatin1(kSelect) + QStringLiteral("where si.remote_id = ?"));
@@ -142,6 +163,13 @@ Plan gather(QSqlDatabase &conn, const QJsonObject &body, const QString &root)
             if (r.exec())
                 while (r.next())
                     found.append(readRow(r));
+            r.finish();
+            if (safe) {
+                const bool any = !found.isEmpty();
+                found.removeIf([&](const Row &c) { return !library::isSafeItem(conn, c.itemId); });
+                if (any && found.isEmpty())
+                    continue;
+            }
         }
         if (found.isEmpty()) {
             Row missing;
@@ -155,9 +183,11 @@ Plan gather(QSqlDatabase &conn, const QJsonObject &body, const QString &root)
                 pick = c;
                 break;
             }
-        fillMembership(conn, pick);
+        fillMembership(conn, pick, safe);
         plan.rows.append(pick);
     }
+    if (safe && plan.rows.isEmpty())
+        return plan; // every requested id was hidden: same answer as an empty selection
     plan.ok = true;
     return plan;
 }
@@ -235,9 +265,11 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
 {
     const QString root = backend().paths().root;
     const bool archive = body.value("archive").toBool();
+    // Read when the request arrives: a workspace switch after this cannot widen the selection.
+    const bool safe = backend().safeMode();
     auto plan = std::make_shared<Plan>();
     backend().db().run(
-        [=](QSqlDatabase &conn) { *plan = gather(conn, body, root); }, context,
+        [=](QSqlDatabase &conn) { *plan = gather(conn, body, root, safe); }, context,
         [=] {
             auto finish = [=](ExportOutcome o) { done(o); };
             if (!plan->ok) {

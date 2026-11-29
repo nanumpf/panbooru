@@ -2,11 +2,13 @@
 
 #include "backend/router.h"
 #include "backend/net/safefetcher.h"
+#include "backend/ratingregistry.h"
 #include "backend/secretstore.h"
 #include "store/dbthread.h"
 
 #include <QDir>
 #include <QObject>
+#include <atomic>
 #include <memory>
 
 namespace panbooru::backend
@@ -96,8 +98,19 @@ public:
     }
     Q_SIGNAL void maintenanceChanged(bool on);
 
+    /// Safe mode of the held workspace (docs/SAFE-MODE-PLAN.md): while true, services hand out
+    /// only General-rated content and albums marked "Show in safe mode". Readable from any
+    /// thread. Set by the workspace service when a workspace is claimed or created; the app sets
+    /// it to true at boot so that nothing unfiltered is served before a workspace is held. Tests
+    /// leave it false. A change emits `changed` for every kind of library data, plus "safeMode".
+    bool safeMode() const { return m_safeMode.load(); }
+    void setSafeMode(bool on);
+    /// Ratings of remote posts handed out by the source service (for `r:` media and covers).
+    RatingRegistry &ratings() { return m_ratings; }
+
     /// Emitted by services when library data changed; QML refreshes without polling.
-    /// `kind`: "favorites", "albums", "saved", "jobs", "imports", "workspaces", "items".
+    /// `kind`: "favorites", "albums", "saved", "jobs", "imports", "workspaces", "items",
+    /// "safeMode".
     Q_SIGNAL void changed(const QString &kind);
 
 private:
@@ -108,6 +121,8 @@ private:
     std::unique_ptr<SafeFetcher> m_fetcher;
     QList<Service *> m_services;
     bool m_maintenance = false;
+    std::atomic_bool m_safeMode{false};
+    RatingRegistry m_ratings;
 };
 
 /// Constructs every service. Defined in services.cpp.

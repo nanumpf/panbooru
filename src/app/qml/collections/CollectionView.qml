@@ -340,6 +340,20 @@ FocusScope {
                     font.family: Theme.fontFamily
                     Accessible.role: Accessible.Heading
                 }
+                // "Show in safe mode" toggle: only outside a safe workspace (the backend refuses
+                // marking there, and a safe workspace must not hint at unmarked albums).
+                IconButton {
+                    id: safeToggle
+                    visible: view.isAlbum && view.album !== null && !Workspace.safeMode
+                    iconName: "shield"
+                    label: qsTr("Show in safe mode")
+                    checkable: true
+                    checked: !!(view.album && view.album.showInSafeMode)
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.checkable: true
+                    Accessible.checked: checked
+                    onToggled: view.setShownInSafeMode(checked)
+                }
                 PbButton {
                     visible: view.isAlbum && view.album !== null
                     text: qsTr("Delete album")
@@ -409,8 +423,30 @@ FocusScope {
         Library.refreshAlbums();
     }
 
+    function setShownInSafeMode(show) {
+        const id = albumId;
+        AlbumsController.setShowInSafeMode(id, show, function (r) {
+            if (r.ok && view.albumId === id && r.data && r.data.id === id)
+                view.album = r.data;
+            else if (!r.ok)
+                Toasts.show(r.message || qsTr("Album could not be updated"), { tone: "info" });
+            // Re-sync the toggle with the album (a refused toggle flips back).
+            safeToggle.checked = Qt.binding(function () { return !!(view.album && view.album.showInSafeMode); });
+        });
+    }
+
+    // In a safe workspace only General posts exist; the view's own rating filter is intersected
+    // with that, never rewritten (docs/SAFE-MODE-PLAN.md rule 7).
+    readonly property bool safeFilterEmpty: Workspace.safeMode && ratingFilter.length > 0
+                                            && ratingFilter.length < 4
+                                            && ratingFilter.indexOf("General") < 0
+
     readonly property string emptyText: {
-        if (loading || errorText !== "" || explanation !== "")
+        if (loading || errorText !== "")
+            return "";
+        if (safeFilterEmpty)
+            return qsTr("This filter has no General ratings, and this is a safe workspace.");
+        if (explanation !== "")
             return "";
         if (searched && query.trim() !== "")
             return qsTr("No results");
@@ -423,6 +459,7 @@ FocusScope {
         id: confirmDelete
         title: qsTr("Delete this album?")
         message: qsTr("Posts that belong to no other album and are not favorites are removed from the library.")
+                 + (Workspace.safeMode ? " " + qsTr("Posts in it that aren't shown in safe mode are removed too.") : "")
         confirmText: qsTr("Delete album")
         danger: true
         onAccepted: {

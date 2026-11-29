@@ -2,6 +2,7 @@
 
 #include "apibridge.h"
 #include "core/progress.h"
+#include "core/safemode.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -376,12 +377,13 @@ void WorkspaceController::openWorkspace(const QString &id, bool takeover)
     });
 }
 
-void WorkspaceController::createWorkspace(const QString &name)
+void WorkspaceController::createWorkspace(const QString &name, bool safeMode)
 {
     setBusy(true);
     setError({});
     call("POST", QStringLiteral("/api/workspaces"),
-         QJsonObject{{"name", name}, {"instanceId", m_instance}}, [this](const Reply &reply) {
+         QJsonObject{{"name", name}, {"safeMode", safeMode}, {"instanceId", m_instance}},
+         [this](const Reply &reply) {
              setBusy(false);
              if (!reply.ok) {
                  setError(reply.message);
@@ -447,6 +449,7 @@ void WorkspaceController::enter(const QJsonObject &workspace)
     m_holding = true;
     m_currentId = workspace.value("id").toString();
     m_currentName = workspace.value("name").toString();
+    m_safeMode = workspace.value("safeMode").toBool();
     setNotice({});
     setError({});
     rememberLast(m_currentId);
@@ -470,6 +473,7 @@ void WorkspaceController::releaseHold()
     const bool had = !m_currentId.isEmpty();
     m_currentId.clear();
     m_currentName.clear();
+    m_safeMode = false;
     if (had)
         emit workspaceChanged();
     emit closedChanged();
@@ -922,31 +926,64 @@ QJsonObject WorkspaceController::postToJson(const QVariant &post)
     return QJsonObject::fromVariantMap(post.toMap());
 }
 
+bool WorkspaceController::visible(const QJsonObject &post) const
+{
+    return !m_safeMode || isSafeRating(post.value("rating").toString());
+}
+
+QJsonArray WorkspaceController::visiblePosts(const QJsonArray &posts) const
+{
+    if (!m_safeMode)
+        return posts;
+    QJsonArray out;
+    for (const QJsonValue &post : posts)
+        if (visible(post.toObject()))
+            out.append(post);
+    return out;
+}
+
 QVariantList WorkspaceController::postsFor(const QString &viewId) const
 {
     const int index = indexOfView(m_nav, viewId);
-    return index < 0 ? QVariantList() : m_nav.views.at(index).posts.toVariantList();
+    return index < 0 ? QVariantList() : visiblePosts(m_nav.views.at(index).posts).toVariantList();
 }
 
 int WorkspaceController::postCount(const QString &viewId) const
 {
     const int index = indexOfView(m_nav, viewId);
-    return index < 0 ? 0 : int(m_nav.views.at(index).posts.size());
+    if (index < 0)
+        return 0;
+    return int(m_safeMode ? visiblePosts(m_nav.views.at(index).posts).size()
+                          : m_nav.views.at(index).posts.size());
 }
 
 QVariantMap WorkspaceController::postAt(const QString &viewId, int row) const
 {
     const int index = indexOfView(m_nav, viewId);
-    if (index < 0 || row < 0 || row >= m_nav.views.at(index).posts.size())
+    if (index < 0 || row < 0)
         return {};
-    return m_nav.views.at(index).posts.at(row).toObject().toVariantMap();
+    const QJsonArray &all = m_nav.views.at(index).posts;
+    if (!m_safeMode)
+        return row < all.size() ? all.at(row).toObject().toVariantMap() : QVariantMap();
+    int seen = 0;
+    for (const QJsonValue &post : all) {
+        const QJsonObject object = post.toObject();
+        if (!visible(object))
+            continue;
+        if (seen++ == row)
+            return object.toVariantMap();
+    }
+    return {};
 }
 
 void WorkspaceController::storePosts(const QVariantList &posts)
 {
     QJsonArray array;
-    for (const QVariant &post : posts)
-        array.append(postToJson(post));
+    for (const QVariant &post : posts) {
+        const QJsonObject object = postToJson(post);
+        if (visible(object))
+            array.append(object);
+    }
     const QString id = m_nav.activeId;
     updateView(id, [&](ExplorationView &view) { view.posts = array; });
     persist();
@@ -956,8 +993,11 @@ void WorkspaceController::storePosts(const QVariantList &posts)
 void WorkspaceController::storeViewPosts(const QString &viewId, const QVariantList &posts)
 {
     QJsonArray array;
-    for (const QVariant &post : posts)
-        array.append(postToJson(post));
+    for (const QVariant &post : posts) {
+        const QJsonObject object = postToJson(post);
+        if (visible(object))
+            array.append(object);
+    }
     updateView(viewId, [&](ExplorationView &view) {
         if (view.posts.isEmpty())
             view.posts = array;
@@ -977,7 +1017,7 @@ void WorkspaceController::appendPosts(const QVariantList &posts)
         for (const QVariant &post : posts) {
             const QJsonObject object = postToJson(post);
             const QString postId = object.value("id").toString();
-            if (postId.isEmpty() || seen.contains(postId))
+            if (postId.isEmpty() || seen.contains(postId) || !visible(object))
                 continue;
             seen.insert(postId);
             view.posts.append(object);

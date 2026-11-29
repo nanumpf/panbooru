@@ -66,18 +66,24 @@ struct CreateResult {
 };
 
 /// Draft fields come from the request body; `fromId`/`toId` are resolved by the route from the
-/// posted dates (never read from a request body).
+/// posted dates (never read from a request body). With `safe` (a safe workspace), an album not
+/// marked "Show in safe mode" reads as not found, as source or destination. What the import adds
+/// is never filtered (docs/SAFE-MODE-PLAN.md).
 CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optional<qint64> fromId,
-                          std::optional<qint64> toId, qint64 now);
+                          std::optional<qint64> toId, qint64 now, bool safe = false);
 CreateResult createGelbooruFavoriteImport(QSqlDatabase &db, const QJsonValue &userId, qint64 now);
 
 std::optional<ImportRow> readImport(QSqlDatabase &db, const QString &id);
 QJsonObject importView(QSqlDatabase &db, const ImportRow &row);
-/// The `{import}` payload of a stored row, or nullopt.
-std::optional<QJsonObject> readImportView(QSqlDatabase &db, const QString &id);
+/// Safe mode: false when `safe` and the row's source or destination album is not marked "Show in
+/// safe mode", so a safe workspace never sees the import (nor the album's name).
+bool importVisible(QSqlDatabase &db, const ImportRow &row, bool safe);
+/// The `{import}` payload of a stored row, or nullopt (also when not `importVisible`).
+std::optional<QJsonObject> readImportView(QSqlDatabase &db, const QString &id, bool safe = false);
 /// Open imports (queued, leased, paused, failed) for `GET /api/library/jobs` `imports`. Also
-/// drops failures superseded by a newer attempt, as the legacy listing did.
-QJsonArray listImports(QSqlDatabase &db);
+/// drops failures superseded by a newer attempt, as the legacy listing did. With `safe`, only
+/// `importVisible` rows.
+QJsonArray listImports(QSqlDatabase &db, bool safe = false);
 
 bool pauseImport(QSqlDatabase &db, const QString &id, qint64 now);
 int pauseAllImports(QSqlDatabase &db, qint64 now);
@@ -162,6 +168,8 @@ struct RemovedFavorites {
     int cancelled = 0;
     QStringList releasedPaths;
 };
-RemovedFavorites removeImportedFavorites(QSqlDatabase &db, qint64 now);
+/// With `safe`, only favorites rated General are removed (mutations act on visible content only);
+/// the import itself is cancelled either way.
+RemovedFavorites removeImportedFavorites(QSqlDatabase &db, qint64 now, bool safe = false);
 
 } // namespace panbooru::backend::jobs

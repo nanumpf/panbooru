@@ -38,6 +38,9 @@ struct SearchSpec {
     std::optional<qint64> postedFromMs;
     std::optional<qint64> postedToMs;
     QStringList excludeIds; ///< Item ids to leave out (import bookkeeping).
+    /// Safe mode: only posts rated General match (docs/SAFE-MODE-PLAN.md). Display callers set it
+    /// from `Backend::safeMode()`; imports and jobs leave it false.
+    bool safeOnly = false;
     int offset = 0;         ///< Applied after filtering.
     int limit = -1;         ///< < 0: all.
 };
@@ -53,8 +56,9 @@ SearchResult searchItems(QSqlDatabase &db, const SearchSpec &spec);
 /// Rows -> item JSON (see itemjson.h), with one shared tag-category cache.
 QJsonArray presentItems(QSqlDatabase &db, const QList<SavedRow> &rows);
 
-/// Number of items in a favorites list or album (no filtering).
-int countItems(QSqlDatabase &db, SearchSpec::Scope scope, const QString &albumId = {});
+/// Number of items in a favorites list or album (no filtering except `safeOnly`).
+int countItems(QSqlDatabase &db, SearchSpec::Scope scope, const QString &albumId = {},
+               bool safeOnly = false);
 
 struct TagSuggestion {
     QString name;
@@ -62,8 +66,8 @@ struct TagSuggestion {
 };
 
 /// Tags present on posts of the scope that start with `pattern` (case-insensitive), most used
-/// first, then alphabetical. Empty for a blank pattern.
+/// first, then alphabetical. Empty for a blank pattern. With `safeOnly`, only General posts count.
 QList<TagSuggestion> suggestTags(QSqlDatabase &db, SearchSpec::Scope scope, const QString &albumId,
-                                 const QString &pattern);
+                                 const QString &pattern, bool safeOnly = false);
 
 } // namespace panbooru::backend::library

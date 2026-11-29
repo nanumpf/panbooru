@@ -1,4 +1,5 @@
 #include "derivativeservice.h"
+#include "backend/library/safesql.h"
 
 #include "backend/jobs/originalstore.h"
 #include "backend/net/safefetcher.h"
@@ -286,6 +287,14 @@ void DerivativeService::begin(quint64 id, const Request &req)
         deliver(m_waiters.take(id), failure(QStringLiteral("BAD_REQUEST"), QStringLiteral("Invalid media reference")));
         return;
     }
+    // Safe mode backstop (docs/SAFE-MODE-PLAN.md): a safe workspace gets no media of a post that
+    // isn't General, whatever ref it still holds. Remote refs are judged by the rating the source
+    // service saw when it handed them out; an unknown ref is refused.
+    const bool safe = backend().safeMode();
+    if (safe && ref.kind == MediaRef::Kind::Remote && !backend().ratings().isSafeRef(req.ref)) {
+        deliver(m_waiters.take(id), failure(QStringLiteral("NOT_FOUND"), QStringLiteral("Media was not found")));
+        return;
+    }
     auto plan = std::make_shared<Plan>();
     plan->ref = req.ref;
     plan->recipe = req.recipe;
@@ -294,6 +303,12 @@ void DerivativeService::begin(quint64 id, const Request &req)
     const auto progress = req.progress;
     backend().db().run(
         [=](QSqlDatabase &conn) {
+            if (ref.kind == MediaRef::Kind::Item && safe && !library::isSafeItem(conn, ref.itemId)) {
+                plan->failed = true;
+                plan->code = QStringLiteral("NOT_FOUND");
+                plan->error = QStringLiteral("Media was not found");
+                return;
+            }
             if (ref.kind == MediaRef::Kind::Item) {
                 fillPlan(*plan, OriginalStore::readInfo(conn, root, ref.itemId), recipe);
             } else {

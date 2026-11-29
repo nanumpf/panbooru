@@ -1,5 +1,6 @@
 #include "collectionimportstore.h"
 
+#include "backend/library/safesql.h"
 #include "backend/library/sqlutil.h"
 #include "backend/source/gelboorunormalize.h"
 #include "core/postedwindow.h"
@@ -104,9 +105,13 @@ QStringList parseStringList(const QString &text, bool *ok = nullptr)
     return out;
 }
 
-bool albumExists(QSqlDatabase &db, const QString &id)
+/// With `safe`, only albums marked "Show in safe mode" exist (docs/SAFE-MODE-PLAN.md).
+bool albumExists(QSqlDatabase &db, const QString &id, bool safe = false)
 {
-    return library::exists(db, QStringLiteral("select 1 from albums where id = ?"), {id});
+    return library::exists(db,
+                           safe ? QStringLiteral("select 1 from albums where id = ? and show_in_safe_mode = 1")
+                                : QStringLiteral("select 1 from albums where id = ?"),
+                           {id});
 }
 
 QString destinationName(QSqlDatabase &db, const ImportRow &row)
@@ -236,15 +241,26 @@ QJsonObject importView(QSqlDatabase &db, const ImportRow &row)
     return o;
 }
 
-std::optional<QJsonObject> readImportView(QSqlDatabase &db, const QString &id)
+bool importVisible(QSqlDatabase &db, const ImportRow &row, bool safe)
+{
+    if (!safe)
+        return true;
+    if (row.destinationKind == QLatin1String("album") && !albumExists(db, row.destinationAlbumId, true))
+        return false;
+    if (row.sourceKind == QLatin1String("album") && !albumExists(db, row.sourceAlbumId, true))
+        return false;
+    return true;
+}
+
+std::optional<QJsonObject> readImportView(QSqlDatabase &db, const QString &id, bool safe)
 {
     const auto row = readImport(db, id);
-    if (!row)
+    if (!row || !importVisible(db, *row, safe))
         return std::nullopt;
     return importView(db, *row);
 }
 
-QJsonArray listImports(QSqlDatabase &db)
+QJsonArray listImports(QSqlDatabase &db, bool safe)
 {
     dropSuperseded(db);
     QSqlQuery q(db);
@@ -258,12 +274,13 @@ QJsonArray listImports(QSqlDatabase &db)
     q.finish();
     QJsonArray out;
     for (const ImportRow &r : rows)
-        out.append(importView(db, r));
+        if (importVisible(db, r, safe))
+            out.append(importView(db, r));
     return out;
 }
 
 CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optional<qint64> fromId,
-                          std::optional<qint64> toId, qint64 now)
+                          std::optional<qint64> toId, qint64 now, bool safe)
 {
     QString operation = QStringLiteral("add");
     if (draft.contains(QStringLiteral("operation"))) {
@@ -325,7 +342,7 @@ CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optio
         albumId = readId(draft.value(QStringLiteral("albumId")));
         if (albumId.isEmpty())
             return reject(400, QStringLiteral("Album is invalid"));
-        if (!albumExists(db, albumId))
+        if (!albumExists(db, albumId, safe))
             return reject(404, QStringLiteral("Album was not found"));
     }
     QString sourceAlbumId;
@@ -333,7 +350,7 @@ CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optio
         sourceAlbumId = readId(draft.value(QStringLiteral("sourceAlbumId")));
         if (sourceAlbumId.isEmpty())
             return reject(400, QStringLiteral("Source album is invalid"));
-        if (!albumExists(db, sourceAlbumId))
+        if (!albumExists(db, sourceAlbumId, safe))
             return reject(404, QStringLiteral("Album was not found"));
     }
 
@@ -744,13 +761,16 @@ std::optional<library::PostMetadata> metadataFromJson(const QString &text)
     return m;
 }
 
-RemovedFavorites removeImportedFavorites(QSqlDatabase &db, qint64 now)
+RemovedFavorites removeImportedFavorites(QSqlDatabase &db, qint64 now, bool safe)
 {
     RemovedFavorites out;
     out.cancelled = cancelGelbooruFavoriteImports(db, now);
     QSqlQuery q(db);
     QList<library::MembershipRemoval> removals;
-    if (run(db, QStringLiteral("select item_id from favorites where imported = 1"), {}, &q))
+    QString select = QStringLiteral("select item_id from favorites where imported = 1");
+    if (safe)
+        select += QStringLiteral(" and ") + library::safeItemSql(QStringLiteral("favorites.item_id"));
+    if (run(db, select, {}, &q))
         while (q.next())
             removals.append({q.value(0).toString(), QStringLiteral("favorite"), {}});
     q.finish();

@@ -10,7 +10,8 @@ import Panbooru
 //       onClicked: m => menu.show(this, m.x, m.y, [ {id: "open", label: "Open", icon: "external"},
 //           {id: "del", label: "Delete", icon: "trash", danger: true, separator: true} ]) }
 //
-// Item fields: id, label, icon, shortcut ("Mod+Z"), danger, disabled, separator (rule above it).
+// Item fields: id, label, icon, shortcut ("Mod+Z"), danger, disabled, separator (rule above it),
+// checked (true/false makes the item checkable: a trailing check mark when true).
 Popover {
     id: root
 
@@ -100,7 +101,7 @@ Popover {
                     id: entry
                     Layout.fillWidth: true
                     implicitWidth: Math.max(190, label.implicitWidth + (iconSlot.visible ? 26 : 0)
-                                            + caps.width + 36)
+                                            + caps.width + (checkMark.visible ? 26 : 0) + 36)
                     implicitHeight: 32
                     radius: Theme.radiusMenuItem
                     readonly property bool selected: root.currentIndex === row.index
@@ -110,6 +111,8 @@ Popover {
 
                     Accessible.role: Accessible.MenuItem
                     Accessible.name: row.modelData.label
+                    Accessible.checkable: row.modelData.checked !== undefined
+                    Accessible.checked: row.modelData.checked === true
 
                     RowLayout {
                         anchors.fill: parent
@@ -137,6 +140,15 @@ Popover {
                         KeyCaps {
                             id: caps
                             shortcut: row.modelData.shortcut || ""
+                        }
+                        Icon {
+                            id: checkMark
+                            visible: row.modelData.checked === true
+                            name: "check"
+                            size: 16
+                            color: Theme.text
+                            Layout.preferredWidth: 16
+                            Layout.preferredHeight: 16
                         }
                     }
 

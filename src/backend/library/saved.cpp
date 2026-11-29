@@ -14,7 +14,7 @@ namespace
 const char *const kSelect =
     "select id, name, type, query, rating, media, sort, posted_from, posted_to, created_at, "
     "updated_at, cover_saved, cover_primary, cover_support_1, cover_support_2, cover_support_3, "
-    "cover_auto_stopped from saved_searches";
+    "cover_auto_stopped, cover_unsafe from saved_searches";
 
 /// Empty strings must bind as '' (a null QString binds as SQL NULL).
 QString text(const QString &value)
@@ -48,7 +48,7 @@ CoverColumns readCover(const QSqlQuery &q)
     return cover;
 }
 
-QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q)
+QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q, bool safe)
 {
     const QStringList rating = readStoredList(q.value(4).toString(), ratingChoices());
     const QStringList media = readStoredList(q.value(5).toString(), mediaChoices());
@@ -57,7 +57,12 @@ QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q
     const QString typeStored = q.value(2).toString();
     const QString type = savedSearchTypes().contains(typeStored) ? typeStored
                                                                  : QStringLiteral("search");
-    const CoverColumns cover = readCover(q);
+    CoverColumns cover = readCover(q);
+    if (safe && q.value(17).toInt() == 1) {
+        // Saved while it showed a post that isn't General: a safe workspace sees no cover.
+        cover.saved = false;
+        cover.slotIds = {};
+    }
     QStringList stored;
     for (const QString &slot : cover.slotIds)
         if (!slot.isNull())
@@ -118,7 +123,7 @@ Result notFound()
 } // namespace
 
 QJsonArray listSavedSearches(QSqlDatabase &db, const DataPaths &paths, const QString &q,
-                             const QString &type)
+                             const QString &type, bool safe)
 {
     releaseUnreferencedCoverPreviews(db, paths);
     QSqlQuery rows = exec(db, QString::fromLatin1(kSelect) +
@@ -130,18 +135,18 @@ QJsonArray listSavedSearches(QSqlDatabase &db, const DataPaths &paths, const QSt
             continue;
         if (!needle.isEmpty() && !rows.value(1).toString().toLower().contains(needle))
             continue;
-        out.append(present(db, paths, rows));
+        out.append(present(db, paths, rows, safe));
     }
     return out;
 }
 
 std::optional<QJsonObject> readSavedSearch(QSqlDatabase &db, const DataPaths &paths,
-                                           const QString &id)
+                                           const QString &id, bool safe)
 {
     QSqlQuery q = exec(db, QString::fromLatin1(kSelect) + " where id = ?", {id});
     if (!q.next())
         return std::nullopt;
-    return present(db, paths, q);
+    return present(db, paths, q, safe);
 }
 
 std::optional<CoverColumns> savedSearchCover(QSqlDatabase &db, const QString &id)
@@ -152,16 +157,17 @@ std::optional<CoverColumns> savedSearchCover(QSqlDatabase &db, const QString &id
     return readCover(q);
 }
 
-Result matchSavedSearch(QSqlDatabase &db, const DataPaths &paths, const AppliedSearch &applied)
+Result matchSavedSearch(QSqlDatabase &db, const DataPaths &paths, const AppliedSearch &applied,
+                        bool safe)
 {
     QSqlQuery q = findApplied(db, applied);
     if (!q.next())
         return Result::success(QJsonValue(QJsonValue::Null));
-    return Result::success(present(db, paths, q));
+    return Result::success(present(db, paths, q, safe));
 }
 
 Result createSavedSearch(QSqlDatabase &db, const DataPaths &paths, const AppliedSearch &applied,
-                         const QString &type, const QString &nameIn, qint64 now)
+                         const QString &type, const QString &nameIn, qint64 now, bool safe)
 {
     QString name = nameIn;
     if (name.isNull())
@@ -190,14 +196,14 @@ Result createSavedSearch(QSqlDatabase &db, const DataPaths &paths, const Applied
             return conflict(match.value(0).toString());
         return Result::failure(500, "INTERNAL", "Saved search was not stored");
     }
-    const auto saved = readSavedSearch(db, paths, id);
+    const auto saved = readSavedSearch(db, paths, id, safe);
     if (!saved)
         return Result::failure(500, "INTERNAL", "Saved search was not stored");
     return Result::success(*saved);
 }
 
 Result updateSavedSearch(QSqlDatabase &db, const DataPaths &paths, const QString &id,
-                         const QString &nameIn, const QString &typeIn, qint64 now)
+                         const QString &nameIn, const QString &typeIn, qint64 now, bool safe)
 {
     QSqlQuery current = exec(db, "select name, type from saved_searches where id = ?", {id});
     if (!current.next())
@@ -214,7 +220,7 @@ Result updateSavedSearch(QSqlDatabase &db, const DataPaths &paths, const QString
     const QString type = typeIn.isEmpty() ? current.value(1).toString() : typeIn;
     exec(db, "update saved_searches set name = ?, type = ?, updated_at = ? where id = ?",
          {name, type, now, id});
-    const auto saved = readSavedSearch(db, paths, id);
+    const auto saved = readSavedSearch(db, paths, id, safe);
     return saved ? Result::success(*saved) : notFound();
 }
 
@@ -228,12 +234,14 @@ Result deleteSavedSearch(QSqlDatabase &db, const DataPaths &paths, const QString
 }
 
 Result saveSavedSearchCover(QSqlDatabase &db, const DataPaths &paths, const QString &id,
-                            const std::array<QString, 4> &slotIds, qint64 now)
+                            const std::array<QString, 4> &slotIds, qint64 now, bool coverUnsafe,
+                            bool safe)
 {
     if (!exec(db, "select 1 from saved_searches where id = ?", {id}).next())
         return notFound();
     writeManualCover(db, CoverTable::SavedSearches, id, slotIds, now);
-    const auto saved = readSavedSearch(db, paths, id);
+    exec(db, "update saved_searches set cover_unsafe = ? where id = ?", {coverUnsafe ? 1 : 0, id});
+    const auto saved = readSavedSearch(db, paths, id, safe);
     return saved ? Result::success(*saved) : notFound();
 }
 

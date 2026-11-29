@@ -3,6 +3,7 @@
 #include "backend/library/albumdeps.h"
 #include "backend/library/collectionsql.h"
 #include "backend/library/saved.h"
+#include "backend/library/safesql.h"
 
 #include <QHash>
 #include <QSqlRecord>
@@ -19,7 +20,7 @@ namespace
 const char *const kSelect =
     "select id, name, created_at, updated_at, pinned, pin_order, temporary_open, "
     "temporary_opened_at, cover_saved, cover_primary, cover_support_1, cover_support_2, "
-    "cover_support_3, cover_auto_stopped from albums";
+    "cover_support_3, cover_auto_stopped, show_in_safe_mode from albums";
 
 struct AlbumRow {
     QString id;
@@ -31,6 +32,7 @@ struct AlbumRow {
     bool temporary = false;
     QVariant temporaryOpenedAt;
     CoverColumns cover;
+    bool showInSafeMode = false;
 };
 
 AlbumRow readRow(const QSqlQuery &q)
@@ -46,6 +48,7 @@ AlbumRow readRow(const QSqlQuery &q)
     row.temporaryOpenedAt = q.value(7);
     row.cover.saved = q.value(8).toInt() == 1;
     row.cover.autoStopped = q.value(13).toInt() == 1;
+    row.showInSafeMode = q.value(14).toInt() == 1;
     for (int i = 0; i < 4; ++i)
         row.cover.slotIds[i] = q.value(9 + i).isNull() ? QString() : q.value(9 + i).toString();
     return row;
@@ -64,30 +67,34 @@ std::optional<AlbumRow> albumRow(QSqlDatabase &db, const QString &id)
     return readRow(q);
 }
 
-bool albumExists(QSqlDatabase &db, const QString &id)
-{
-    return exec(db, "select 1 from albums where id = ?", {id}).next();
-}
 
-/// Albums (optionally one), sorted newest update first.
-QJsonArray loadAlbums(QSqlDatabase &db, const DataPaths &paths, const QString &onlyId)
+/// Albums (optionally one), sorted newest update first. With `safe`, only albums marked "Show in
+/// safe mode", and counts, first items and stored cover slots only see General members.
+QJsonArray loadAlbums(QSqlDatabase &db, const DataPaths &paths, const QString &onlyId, bool safe)
 {
-    QSqlQuery rowsQuery = onlyId.isNull()
-                              ? exec(db, QString::fromLatin1(kSelect) +
-                                             " order by updated_at desc, id")
-                              : exec(db, QString::fromLatin1(kSelect) +
-                                             " where id = ? order by updated_at desc, id",
-                                     {onlyId});
+    const QString visible = safe ? QStringLiteral(" show_in_safe_mode = 1 ") : QString();
+    QSqlQuery rowsQuery =
+        onlyId.isNull()
+            ? exec(db, QString::fromLatin1(kSelect) + (safe ? " where" + visible : QString()) +
+                           " order by updated_at desc, id")
+            : exec(db, QString::fromLatin1(kSelect) + " where id = ?" +
+                           (safe ? " and" + visible : QString()) + " order by updated_at desc, id",
+                   {onlyId});
     QList<AlbumRow> rows;
     while (rowsQuery.next())
         rows.append(readRow(rowsQuery));
 
+    // Members a safe workspace may see.
+    const QString safeMember =
+        safe ? QStringLiteral(" and ") + library::safeItemSql(QStringLiteral("album_items.item_id"))
+             : QString();
     QHash<QString, int> counts;
     QSqlQuery countQuery =
         onlyId.isNull()
-            ? exec(db, "select album_id, count(*) from album_items group by album_id")
-            : exec(db, "select album_id, count(*) from album_items where album_id = ? group by "
-                       "album_id",
+            ? exec(db, "select album_id, count(*) from album_items where 1 = 1" + safeMember +
+                           " group by album_id")
+            : exec(db, "select album_id, count(*) from album_items where album_id = ?" +
+                           safeMember + " group by album_id",
                    {onlyId});
     while (countQuery.next())
         counts.insert(countQuery.value(0).toString(), countQuery.value(1).toInt());
@@ -96,16 +103,38 @@ QJsonArray loadAlbums(QSqlDatabase &db, const DataPaths &paths, const QString &o
     QSqlQuery firstQuery =
         onlyId.isNull()
             ? exec(db, "select album_items.album_id, album_items.item_id from album_items join "
-                       "saved_items on saved_items.id = album_items.item_id order by "
-                       "album_items.added_at, saved_items.id")
+                       "saved_items on saved_items.id = album_items.item_id where 1 = 1" +
+                           safeMember + " order by album_items.added_at, saved_items.id")
             : exec(db, "select album_items.album_id, album_items.item_id from album_items join "
                        "saved_items on saved_items.id = album_items.item_id where "
-                       "album_items.album_id = ? order by album_items.added_at, saved_items.id",
+                       "album_items.album_id = ?" +
+                           safeMember + " order by album_items.added_at, saved_items.id",
                    {onlyId});
     while (firstQuery.next()) {
         QStringList &list = firstItems[firstQuery.value(0).toString()];
         if (list.size() < 4)
             list.append(firstQuery.value(1).toString());
+    }
+
+    if (safe) {
+        // A stored slot showing an unsafe (or no longer saved) item reads as empty; when none
+        // survives, the cover falls back to the safe first items.
+        QStringList stored;
+        for (const AlbumRow &row : rows)
+            for (const QString &slot : row.cover.slotIds)
+                if (!slot.isNull())
+                    stored.append(slot);
+        const QSet<QString> safeSlots = library::safeItemIds(db, stored);
+        for (AlbumRow &row : rows) {
+            bool any = false;
+            for (QString &slot : row.cover.slotIds) {
+                if (!slot.isNull() && !safeSlots.contains(slot))
+                    slot = QString();
+                any = any || !slot.isNull();
+            }
+            if (!any)
+                row.cover.saved = false;
+        }
     }
 
     QStringList allStored;
@@ -131,6 +160,7 @@ QJsonArray loadAlbums(QSqlDatabase &db, const DataPaths &paths, const QString &o
             {"temporary", row.temporary},
             {"temporaryOpenedAt", row.temporary ? numberOrNull(row.temporaryOpenedAt)
                                                 : QJsonValue(QJsonValue::Null)},
+            {"showInSafeMode", row.showInSafeMode},
             {"cover", presentCover(row.cover, QStringLiteral("album-membership"),
                                    firstItems.value(row.id), context)}});
     }
@@ -167,9 +197,9 @@ QJsonObject sidebarFor(const QJsonArray &albums)
     return {{"temporary", temporaryIds}, {"pinned", pinnedIds}};
 }
 
-Result placement(QSqlDatabase &db, const DataPaths &paths, const QString &id)
+Result placement(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe)
 {
-    const QJsonObject collection = listAlbumCollection(db, paths);
+    const QJsonObject collection = listAlbumCollection(db, paths, safe);
     for (const QJsonValue &value : collection.value("albums").toArray()) {
         if (value.toObject().value("id").toString() == id)
             return Result::success(QJsonObject{{"album", value},
@@ -183,54 +213,69 @@ Result missing()
     return Result::notFound(QStringLiteral("Album was not found"));
 }
 
-Result albumResult(QSqlDatabase &db, const DataPaths &paths, const QString &id)
+Result albumResult(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe)
 {
-    const auto album = readAlbum(db, paths, id);
+    const auto album = readAlbum(db, paths, id, safe);
     return album ? Result::success(*album) : missing();
 }
 
 } // namespace
 
-QJsonObject listAlbumCollection(QSqlDatabase &db, const DataPaths &paths)
+/// In a safe workspace only albums marked "Show in safe mode" exist (docs/SAFE-MODE-PLAN.md).
+bool albumExists(QSqlDatabase &db, const QString &id, bool safe)
+{
+    return exec(db,
+                safe ? "select 1 from albums where id = ? and show_in_safe_mode = 1"
+                     : "select 1 from albums where id = ?",
+                {id})
+        .next();
+}
+
+QJsonObject listAlbumCollection(QSqlDatabase &db, const DataPaths &paths, bool safe)
 {
     releaseUnreferencedCoverPreviews(db, paths);
-    const QJsonArray albums = loadAlbums(db, paths, QString());
+    const QJsonArray albums = loadAlbums(db, paths, QString(), safe);
     return {{"albums", albums}, {"albumSidebar", sidebarFor(albums)}};
 }
 
-std::optional<QJsonObject> readAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id)
+std::optional<QJsonObject> readAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id,
+                                     bool safe)
 {
-    const QJsonArray albums = loadAlbums(db, paths, id);
+    const QJsonArray albums = loadAlbums(db, paths, id, safe);
     if (albums.isEmpty())
         return std::nullopt;
     return albums.first().toObject();
 }
 
-Result createAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &nameIn, qint64 now)
+Result createAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &nameIn, qint64 now,
+                   bool safe)
 {
     const QString name = nameIn.trimmed();
     if (name.isEmpty() || name.size() > albumNameLimit)
         return Result::badRequest(QStringLiteral("Album name is invalid"));
     const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    exec(db, "insert into albums (id, name, created_at, updated_at) values (?, ?, ?, ?)",
-         {id, name, now, now});
-    return albumResult(db, paths, id);
+    // Made in a safe workspace, the album is meant to be seen there.
+    exec(db,
+         "insert into albums (id, name, created_at, updated_at, show_in_safe_mode) values (?, ?, "
+         "?, ?, ?)",
+         {id, name, now, now, safe ? 1 : 0});
+    return albumResult(db, paths, id, safe);
 }
 
 Result renameAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id,
-                   const QString &nameIn, qint64 now)
+                   const QString &nameIn, qint64 now, bool safe)
 {
     const QString name = nameIn.trimmed();
     if (name.isEmpty() || name.size() > albumNameLimit)
         return Result::badRequest(QStringLiteral("Album name is invalid"));
-    if (!albumExists(db, id))
+    if (!albumExists(db, id, safe))
         return missing();
     exec(db, "update albums set name = ?, updated_at = ? where id = ?", {name, now, id});
-    return albumResult(db, paths, id);
+    return albumResult(db, paths, id, safe);
 }
 
 Result pinAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, const QJsonValue &body,
-                qint64 now)
+                qint64 now, bool safe)
 {
     const QJsonObject object = body.toObject();
     const QJsonValue pinnedValue = object.value("pinned");
@@ -243,7 +288,7 @@ Result pinAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, con
         return invalid();
     if (!keepOpenValue.isUndefined() && !keepOpenValue.isBool())
         return invalid();
-    if (!albumExists(db, id))
+    if (!albumExists(db, id, safe))
         return missing();
     std::optional<int> position;
     if (positionValue.isDouble()) {
@@ -259,12 +304,20 @@ Result pinAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, con
     if (pinned) {
         QStringList ids;
         QSqlQuery others = exec(db,
-                                "select id from albums where pinned = 1 and id != ? order by "
-                                "pin_order, id",
+                                "select id, show_in_safe_mode from albums where pinned = 1 and "
+                                "id != ? order by pin_order, id",
                                 {id});
-        while (others.next())
+        QStringList shown; // the pinned albums the caller sees, in order
+        while (others.next()) {
             ids.append(others.value(0).toString());
-        const qsizetype index = position ? std::min<qsizetype>(*position, ids.size()) : 0;
+            if (!safe || others.value(1).toInt() == 1)
+                shown.append(ids.last());
+        }
+        // `position` counts the albums the caller sees; hidden ones keep their place.
+        const qsizetype wanted = position ? std::min<qsizetype>(*position, shown.size()) : 0;
+        const qsizetype index = wanted < shown.size() ? ids.indexOf(shown.at(wanted))
+                                : shown.isEmpty()     ? ids.size()
+                                                      : ids.indexOf(shown.last()) + 1;
         ids.insert(index, id);
         for (qsizetype order = 0; order < ids.size(); ++order)
             exec(db,
@@ -284,44 +337,78 @@ Result pinAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, con
             exec(db, "update albums set pin_order = ? where id = ?", {qint64(order), ids[order]});
     }
     db.commit();
-    return placement(db, paths, id);
+    return placement(db, paths, id, safe);
 }
 
-Result openTemporaryAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, qint64 now)
+Result openTemporaryAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, qint64 now,
+                          bool safe)
 {
     const auto row = albumRow(db, id);
-    if (!row)
+    if (!row || (safe && !row->showInSafeMode))
         return missing();
     if (!row->pinned && !row->temporary)
         exec(db, "update albums set temporary_open = 1, temporary_opened_at = ? where id = ?",
              {now, id});
-    return placement(db, paths, id);
+    return placement(db, paths, id, safe);
 }
 
-Result closeTemporaryAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id)
+Result closeTemporaryAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe)
 {
-    if (!albumExists(db, id))
+    if (!albumExists(db, id, safe))
         return missing();
     exec(db, "update albums set temporary_open = 0, temporary_opened_at = null where id = ?", {id});
-    return placement(db, paths, id);
+    return placement(db, paths, id, safe);
 }
 
 Result saveAlbumCover(QSqlDatabase &db, const DataPaths &paths, const QString &id,
-                      const std::array<QString, 4> &slotIds, qint64 now)
+                      const std::array<QString, 4> &slotIdsIn, qint64 now, bool safe,
+                      std::array<QString, 4> *written)
 {
-    if (!albumExists(db, id))
+    if (!albumExists(db, id, safe))
         return missing();
+    std::array<QString, 4> slotIds = slotIdsIn;
     const QStringList members = albumMemberIds(db, id);
+    if (safe) {
+        // The editor only saw safe members: a cleared slot that holds a hidden member keeps it.
+        const auto row = albumRow(db, id);
+        const QSet<QString> safeMembers = library::safeItemIds(db, members);
+        for (int i = 0; i < 4; ++i) {
+            if (!slotIds[i].isNull() && !safeMembers.contains(slotIds[i]))
+                return Result::badRequest(QStringLiteral("Cover image is not in this album"));
+            const QString stored = row ? row->cover.slotIds[i] : QString();
+            if (slotIds[i].isNull() && !stored.isNull() && members.contains(stored) &&
+                !safeMembers.contains(stored))
+                slotIds[i] = stored;
+        }
+    }
     for (const QString &slot : slotIds)
         if (!slot.isNull() && !members.contains(slot))
             return Result::badRequest(QStringLiteral("Cover image is not in this album"));
     writeManualCover(db, CoverTable::Albums, id, slotIds, now);
-    return albumResult(db, paths, id);
+    if (written)
+        *written = slotIds;
+    return albumResult(db, paths, id, safe);
 }
 
-Result deleteAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id)
+Result setAlbumShownInSafeMode(QSqlDatabase &db, const DataPaths &paths, const QString &id,
+                               const QJsonValue &body, qint64 now, bool safe)
 {
-    if (!albumExists(db, id))
+    if (safe)
+        return Result::failure(403, "SAFE_MODE",
+                               QStringLiteral("Albums can't be marked in a safe workspace"));
+    const QJsonValue show = body.toObject().value("showInSafeMode");
+    if (!show.isBool())
+        return Result::badRequest(QStringLiteral("showInSafeMode must be true or false"));
+    if (!albumExists(db, id, false))
+        return missing();
+    exec(db, "update albums set show_in_safe_mode = ?, updated_at = ? where id = ?",
+         {show.toBool() ? 1 : 0, now, id});
+    return albumResult(db, paths, id, false);
+}
+
+Result deleteAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe)
+{
+    if (!albumExists(db, id, safe))
         return missing();
     const QStringList members = albumMemberIds(db, id);
     db.transaction();
@@ -333,7 +420,7 @@ Result deleteAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id)
     return Result::success(QJsonObject{{"removed", true}});
 }
 
-Result albumMemberships(QSqlDatabase &db, const QString &itemId, const QString &remoteId)
+Result albumMemberships(QSqlDatabase &db, const QString &itemId, const QString &remoteId, bool safe)
 {
     if (itemId.isEmpty() && remoteId.isEmpty())
         return Result::badRequest(QStringLiteral("Post is invalid"));
@@ -343,8 +430,12 @@ Result albumMemberships(QSqlDatabase &db, const QString &itemId, const QString &
                               : QStringLiteral("saved_items.id = ?");
     QSqlQuery q = exec(db,
                        "select album_items.album_id, album_items.item_id from album_items join "
-                       "saved_items on saved_items.id = album_items.item_id where " +
-                           where,
+                       "saved_items on saved_items.id = album_items.item_id join albums on "
+                       "albums.id = album_items.album_id where " +
+                           where +
+                           (safe ? QStringLiteral(" and albums.show_in_safe_mode = 1 and ") +
+                                       library::safeItemSql(QStringLiteral("album_items.item_id"))
+                                 : QString()),
                        {itemId.isEmpty() ? remoteId : itemId});
     QJsonArray memberships;
     while (q.next())
@@ -353,10 +444,13 @@ Result albumMemberships(QSqlDatabase &db, const QString &itemId, const QString &
     return Result::success(QJsonObject{{"memberships", memberships}});
 }
 
-Result albumLookup(QSqlDatabase &db, const QString &albumId, const QStringList &remoteIdsIn)
+Result albumLookup(QSqlDatabase &db, const QString &albumId, const QStringList &remoteIdsIn,
+                   bool safe)
 {
     if (albumId.isEmpty())
         return Result::badRequest(QStringLiteral("Album is invalid"));
+    if (safe && !albumExists(db, albumId, true))
+        return Result::success(QJsonObject{{"members", QJsonArray()}});
     QStringList remoteIds;
     for (const QString &id : remoteIdsIn)
         if (!remoteIds.contains(id) && remoteIds.size() < 500)
@@ -371,7 +465,10 @@ Result albumLookup(QSqlDatabase &db, const QString &albumId, const QStringList &
                            "select saved_items.remote_id from album_items join saved_items on "
                            "saved_items.id = album_items.item_id where album_items.album_id = ? "
                            "and saved_items.source = 'gelbooru' and saved_items.remote_id in (" +
-                               placeholders(chunk.size()) + ")",
+                               placeholders(chunk.size()) + ")" +
+                               (safe ? QStringLiteral(" and ") +
+                                           library::safeItemSql(QStringLiteral("saved_items.id"))
+                                     : QString()),
                            binds);
         while (q.next())
             members.append(q.value(0).toString());
@@ -392,12 +489,12 @@ QStringList albumMemberIds(QSqlDatabase &db, const QString &albumId)
     return ids;
 }
 
-QJsonObject collectionLayoutParts(QSqlDatabase &db, const DataPaths &paths)
+QJsonObject collectionLayoutParts(QSqlDatabase &db, const DataPaths &paths, bool safe)
 {
-    const QJsonObject albums = listAlbumCollection(db, paths);
+    const QJsonObject albums = listAlbumCollection(db, paths, safe);
     return {{"albums", albums.value("albums")},
             {"albumSidebar", albums.value("albumSidebar")},
-            {"savedSearches", listSavedSearches(db, paths)}};
+            {"savedSearches", listSavedSearches(db, paths, {}, {}, safe)}};
 }
 
 } // namespace panbooru::backend::collection

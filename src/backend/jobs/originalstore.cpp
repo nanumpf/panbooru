@@ -1,5 +1,7 @@
 #include "originalstore.h"
 
+#include "backend/library/safesql.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -197,7 +199,15 @@ void OriginalStore::resolve(const QString &itemId, QObject *context,
 {
     auto out = std::make_shared<OriginalInfo>();
     const QString root = backend().paths().root;
-    backend().db().run([=](QSqlDatabase &conn) { *out = readInfo(conn, root, itemId); }, context,
+    // Safe mode (docs/SAFE-MODE-PLAN.md): an item that is not rated General reads as not found.
+    const bool safe = backend().safeMode();
+    backend().db().run(
+        [=](QSqlDatabase &conn) {
+            if (safe && !library::isSafeItem(conn, itemId))
+                return;
+            *out = readInfo(conn, root, itemId);
+        },
+        context,
                        [out, done = std::move(done)] { done(*out); });
 }
 

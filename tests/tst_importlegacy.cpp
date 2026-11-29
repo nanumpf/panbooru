@@ -63,7 +63,8 @@ void makeLegacy(const QString &dir, bool dropVideo = false, bool corruptVideo = 
         exec(db, "insert into favorites (item_id, favorited_at, imported) values ('i1', 200, 0)");
         exec(db, "insert into albums (id, name, created_at, updated_at) values ('a1', 'Album', 1, 2)");
         exec(db, "insert into album_items values ('a1', 'i2', 300)");
-        exec(db, "insert into workspaces values ('w1', 'Main', '{\"version\":1}', 5, 6, 4)");
+        exec(db, "insert into workspaces (id, name, checkpoint, updated_at, last_accessed_at, created_at) "
+                 "values ('w1', 'Main', '{\"version\":1}', 5, 6, 4)");
         exec(db, "insert into source_tags values ('gelbooru', 'cat', 'general', 1, 9)");
         exec(db, "insert into derivatives values ('d1', 'x', 'thumb', 1, 1, 'webp', 'p', 1, null)");
         db.close();

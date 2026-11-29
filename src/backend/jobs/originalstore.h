@@ -58,7 +58,8 @@ public:
     /// Reads one item (DB thread).
     static OriginalInfo readInfo(QSqlDatabase &conn, const QString &root, const QString &itemId);
 
-    /// Async lookup; `done` runs on `context`'s thread.
+    /// Async lookup; `done` runs on `context`'s thread. In a safe workspace (`Backend::safeMode()`
+    /// when called) an item not rated General reads as not found.
     void resolve(const QString &itemId, QObject *context,
                  std::function<void(const OriginalInfo &)> done);
 

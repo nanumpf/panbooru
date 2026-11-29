@@ -9,6 +9,7 @@ constexpr auto rowKey = "panbooru-row-height";
 constexpr auto sideKey = "panbooru-sidebar-width";
 constexpr auto albumKey = "panbooru-album-height";
 constexpr auto advanceKey = "quick/advance";
+constexpr auto safeDefaultKey = "panbooru-safe-mode-default";
 
 int clamped(const char *key, int fallback, int lo, int hi)
 {
@@ -43,6 +44,10 @@ bool Prefs::nextAfterAdd() const
 {
     return flag(advanceKey, true);
 }
+bool Prefs::safeModeDefault() const
+{
+    return flag(safeDefaultKey, false);
+}
 
 void Prefs::setRowHeight(int v)
 {
@@ -63,6 +68,13 @@ void Prefs::setNextAfterAdd(bool v)
 {
     set(QLatin1String(advanceKey), v ? "1" : "0");
     emit nextAfterAddChanged();
+}
+void Prefs::setSafeModeDefault(bool v)
+{
+    if (v == safeModeDefault())
+        return;
+    set(QLatin1String(safeDefaultKey), v ? "1" : "0");
+    emit safeModeDefaultChanged();
 }
 
 QVariant Prefs::get(const QString &key, const QVariant &fallback) const

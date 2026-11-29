@@ -5,6 +5,7 @@
 #include "backend/net/gelboorufetcher.h"
 #include "backend/source/datewalk.h"
 #include "core/posteddate.h"
+#include "core/safemode.h"
 
 #include <QDateTime>
 #include <algorithm>
@@ -123,10 +124,20 @@ void SourceService::annotate(const QList<gelbooru::Post> &posts,
         if (!p.id.isEmpty() && !p.fileUrl.isEmpty())
             ids << p.id;
     auto saved = std::make_shared<QHash<QString, QString>>();
-    auto finish = [posts, saved, done = std::move(done)] {
+    const bool safe = backend().safeMode();
+    RatingRegistry *ratings = &backend().ratings();
+    auto finish = [posts, saved, safe, ratings, done = std::move(done)] {
         QJsonArray out;
         for (const gelbooru::Post &p : posts) {
             QJsonObject o = p.json;
+            const QString rating = o.value(QStringLiteral("rating")).toString();
+            ratings->rememberPost(p.id, rating);
+            for (const QUrl &url : {p.fileUrl, p.previewUrl, p.sampleUrl})
+                if (!url.isEmpty())
+                    ratings->rememberRef(MediaRef::remote(url), rating);
+            // Backstop to the rewritten query: a safe workspace never receives other posts.
+            if (safe && !core::isSafeRating(rating))
+                continue;
             QString ref;
             const auto it = saved->constFind(p.id);
             if (it != saved->constEnd()) {
@@ -178,8 +189,22 @@ void SourceService::search(const Request &request, Reply reply)
     if (pageValue.isDouble() && pageValue.toDouble() >= 0 &&
         pageValue.toDouble() == double(qint64(pageValue.toDouble())))
         page = qint64(pageValue.toDouble());
-    const QString ratingText = gelbooru::compileRatingTags(ratings);
-    const QString tags = ratingText.isEmpty() ? query : (query + QLatin1Char(' ') + ratingText).trimmed();
+    QString effectiveQuery = query;
+    QStringList effectiveRatings = ratings;
+    if (backend().safeMode()) {
+        // Safe workspace: the view's rating filter intersected with General, and no rating terms
+        // of the query's own (docs/SAFE-MODE-PLAN.md section 5).
+        effectiveQuery = core::stripRatingTerms(query);
+        effectiveRatings = core::safeRatings(ratings);
+        if (effectiveRatings.isEmpty()) {
+            reply(Result::success(QJsonObject{{"posts", QJsonArray()}, {"total", 0}}));
+            return;
+        }
+    }
+    const QString ratingText = gelbooru::compileRatingTags(effectiveRatings);
+    const QString tags = ratingText.isEmpty()
+                             ? effectiveQuery
+                             : (effectiveQuery + QLatin1Char(' ') + ratingText).trimmed();
 
     m_client.request({{"s", "post"}, {"q", "index"}, {"tags", tags}, {"limit", "20"},
                       {"pid", QString::number(page)}},
@@ -243,6 +268,10 @@ void SourceService::postById(const Request &request, Reply reply)
             return;
         }
         annotate({r.post}, [reply](QJsonArray posts) {
+            if (posts.isEmpty()) { // not General, in a safe workspace
+                reply(Result::notFound(QStringLiteral("Post was not found")));
+                return;
+            }
             reply(Result::success(QJsonObject{{"post", posts.first()}}));
         });
     });

@@ -5,6 +5,7 @@
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -21,6 +22,7 @@ QJsonObject summary(QSqlQuery &q)
             {"name", q.value(1).toString()},
             {"updatedAt", double(q.value(2).toLongLong())},
             {"lastAccessedAt", double(q.value(3).toLongLong())},
+            {"safeMode", q.value(4).toInt() != 0},
             {"heldByOther", false}};
 }
 
@@ -34,12 +36,13 @@ QJsonObject record(QSqlQuery &q)
             {"name", q.value(1).toString()},
             {"updatedAt", double(q.value(2).toLongLong())},
             {"lastAccessedAt", double(q.value(3).toLongLong())},
+            {"safeMode", q.value(5).toInt() != 0},
             {"checkpoint",
              core::checkpointToJson(checkpoint ? *checkpoint : core::emptyCheckpoint())}};
 }
 
 constexpr const char *kSelect =
-    "select id, name, updated_at, last_accessed_at, checkpoint from workspaces where id = ?";
+    "select id, name, updated_at, last_accessed_at, checkpoint, safe_mode from workspaces where id = ?";
 
 QString compact(const QJsonObject &object)
 {
@@ -52,6 +55,23 @@ template <class F> void runDb(Backend &backend, QObject *context, Reply reply, F
     auto out = std::make_shared<Result>(Result::failure(500, "INTERNAL", "Database unavailable"));
     backend.db().run([out, work = std::move(work)](QSqlDatabase &db) { *out = work(db); }, context,
                      [out, reply = std::move(reply)] { reply(*out); });
+}
+
+/// The checkpoint's posts were handed out by the source service in an earlier run, with their
+/// ratings; remembering them lets restored remote thumbnails through the safe-mode media gate
+/// (docs/SAFE-MODE-PLAN.md). A post without a General rating stays unsafe.
+void rememberCheckpointRatings(RatingRegistry &ratings, const QJsonValue &checkpoint)
+{
+    for (const QJsonValue &view : checkpoint.toObject().value("views").toArray()) {
+        for (const QJsonValue &item : view.toObject().value("posts").toArray()) {
+            const QJsonObject post = item.toObject();
+            const QString rating = post.value("rating").toString();
+            ratings.rememberPost(post.value("id").toString(), rating);
+            const QString ref = post.value("mediaRef").toString();
+            if (ref.startsWith(QLatin1String("r:")))
+                ratings.rememberRef(ref, rating);
+        }
+    }
 }
 
 Result missing()
@@ -89,7 +109,9 @@ void WorkspaceService::registerRoutes(Router &router)
         reply(Result::success(
             QJsonObject{{"leaseUntil", double(QDateTime::currentMSecsSinceEpoch() + 45'000)}}));
     });
-    router.add("POST", "/api/workspaces/:id/release", [](const Request &, Reply reply) {
+    router.add("POST", "/api/workspaces/:id/release", [this](const Request &, Reply reply) {
+        // No workspace held: fail closed until the next claim decides.
+        backend().setSafeMode(true);
         reply(Result::success(QJsonObject{{"released", true}}));
     });
 }
@@ -98,7 +120,7 @@ void WorkspaceService::list(const Request &, Reply reply)
 {
     runDb(backend(), this, std::move(reply), [](QSqlDatabase &db) {
         QSqlQuery q(db);
-        if (!q.exec(QStringLiteral("select id, name, updated_at, last_accessed_at from workspaces "
+        if (!q.exec(QStringLiteral("select id, name, updated_at, last_accessed_at, safe_mode from workspaces "
                                    "order by last_accessed_at desc, created_at desc, id")))
             return Result::failure(500, "INTERNAL", q.lastError().text());
         QJsonArray items;
@@ -110,13 +132,27 @@ void WorkspaceService::list(const Request &, Reply reply)
 
 void WorkspaceService::create(const Request &req, Reply reply)
 {
-    const QString name = cleanName(req.body.toObject().value("name"));
+    const QJsonObject body = req.body.toObject();
+    const QString name = cleanName(body.value("name"));
     if (name.isEmpty()) {
         reply(Result::badRequest(QStringLiteral("Name is required")));
         return;
     }
+    const QJsonValue safeValue = body.value("safeMode");
+    if (!safeValue.isUndefined() && !safeValue.isBool()) {
+        reply(Result::badRequest(QStringLiteral("safeMode must be true or false")));
+        return;
+    }
+    const bool safe = safeValue.toBool(false);
     Backend &be = backend();
-    runDb(be, this, std::move(reply), [&be, name](QSqlDatabase &db) {
+    QPointer<WorkspaceService> self(this);
+    Reply held = [self, reply = std::move(reply)](const Result &result) {
+        // The new workspace is held by this instance, like a claim.
+        if (result.ok && self)
+            self->backend().setSafeMode(result.data.toObject().value("safeMode").toBool());
+        reply(result);
+    };
+    runDb(be, this, std::move(held), [&be, name, safe](QSqlDatabase &db) {
         QSqlQuery q(db);
         q.exec(QStringLiteral("select count(*) from workspaces"));
         if (q.next() && q.value(0).toInt() >= kLimit)
@@ -125,13 +161,15 @@ void WorkspaceService::create(const Request &req, Reply reply)
         const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         q.prepare(QStringLiteral("insert into workspaces (id, name, checkpoint, updated_at, "
-                                 "last_accessed_at, created_at) values (?, ?, ?, ?, ?, ?)"));
+                                 "last_accessed_at, created_at, safe_mode) "
+                                 "values (?, ?, ?, ?, ?, ?, ?)"));
         q.addBindValue(id);
         q.addBindValue(name);
         q.addBindValue(compact(core::checkpointToJson(core::emptyCheckpoint())));
         q.addBindValue(now);
         q.addBindValue(now);
         q.addBindValue(now);
+        q.addBindValue(safe ? 1 : 0);
         if (!q.exec())
             return Result::failure(500, "INTERNAL", q.lastError().text());
         q.prepare(QString::fromLatin1(kSelect));
@@ -146,19 +184,30 @@ void WorkspaceService::create(const Request &req, Reply reply)
 void WorkspaceService::get(const Request &req, Reply reply)
 {
     const QString id = req.params.value("id").toString();
-    runDb(backend(), this, std::move(reply), [id](QSqlDatabase &db) {
+    const bool safe = backend().safeMode();
+    runDb(backend(), this, std::move(reply), [id, safe](QSqlDatabase &db) {
         QSqlQuery q(db);
         q.prepare(QString::fromLatin1(kSelect));
         q.addBindValue(id);
         if (!q.exec() || !q.next())
             return missing();
-        return Result::success(record(q));
+        QJsonObject workspace = record(q);
+        // A safe workspace must not read the posts another workspace's views show
+        // (docs/SAFE-MODE-PLAN.md rule 5). Claiming that workspace returns them.
+        if (safe && !workspace.value("safeMode").toBool())
+            workspace.insert("checkpoint", core::checkpointToJson(core::emptyCheckpoint()));
+        return Result::success(workspace);
     });
 }
 
 void WorkspaceService::rename(const Request &req, Reply reply)
 {
     const QString id = req.params.value("id").toString();
+    if (req.body.toObject().contains("safeMode")) {
+        reply(Result::badRequest(
+            QStringLiteral("Safe mode is chosen when a workspace is created and can't be changed")));
+        return;
+    }
     const QString name = cleanName(req.body.toObject().value("name"));
     if (name.isEmpty()) {
         reply(Result::badRequest(QStringLiteral("Name is required")));
@@ -195,7 +244,17 @@ void WorkspaceService::remove(const Request &req, Reply reply)
 void WorkspaceService::claim(const Request &req, Reply reply)
 {
     const QString id = req.params.value("id").toString();
-    runDb(backend(), this, std::move(reply), [id](QSqlDatabase &db) {
+    QPointer<WorkspaceService> self(this);
+    Reply held = [self, reply = std::move(reply)](const Result &result) {
+        // The held workspace decides safe mode before its first page loads.
+        if (result.ok && self) {
+            const QJsonObject workspace = result.data.toObject();
+            rememberCheckpointRatings(self->backend().ratings(), workspace.value("checkpoint"));
+            self->backend().setSafeMode(workspace.value("safeMode").toBool());
+        }
+        reply(result);
+    };
+    runDb(backend(), this, std::move(held), [id](QSqlDatabase &db) {
         QSqlQuery q(db);
         q.prepare(QStringLiteral("update workspaces set last_accessed_at = ? where id = ?"));
         q.addBindValue(QDateTime::currentMSecsSinceEpoch());

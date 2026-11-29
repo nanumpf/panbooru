@@ -158,13 +158,42 @@ Item {
                     color: "transparent"; border.width: 1; border.color: "#575c69"
                     anchors.verticalCenter: parent.verticalCenter
                 }
-                Text {
-                    text: "Panbooru"
-                    color: Theme.text
-                    font.pixelSize: 17
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: -0.5
+                Column {
                     anchors.verticalCenter: parent.verticalCenter
+                    spacing: 1
+                    Text {
+                        text: "Panbooru"
+                        color: Theme.text
+                        font.pixelSize: 17
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: -0.5
+                    }
+                    // The held workspace; a safe workspace carries a shield (an indicator only).
+                    Row {
+                        visible: Workspace.currentName !== ""
+                        spacing: 4
+                        Icon {
+                            id: safeShield
+                            visible: Workspace.safeMode
+                            name: "rating"
+                            size: 12
+                            color: Theme.green
+                            anchors.verticalCenter: parent.verticalCenter
+                            Accessible.ignored: false
+                            Accessible.role: Accessible.Graphic
+                            Accessible.name: qsTr("Safe workspace")
+                            HoverHandler { id: shieldHover }
+                            PbToolTip { visible: shieldHover.hovered; text: qsTr("Safe workspace") }
+                        }
+                        Text {
+                            width: Math.min(implicitWidth, root.width - 100 - (safeShield.visible ? 16 : 0))
+                            text: Workspace.currentName
+                            color: Theme.textMuted
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
                 }
             }
         }
@@ -334,6 +363,10 @@ Item {
                     } else {
                         items.push({ id: "close", label: qsTr("Close"), icon: "x", separator: true });
                     }
+                    // Not offered inside a safe workspace (docs/SAFE-MODE-PLAN.md §6).
+                    if (!Workspace.safeMode)
+                        items.push({ id: "safe", label: qsTr("Show in safe mode"), icon: "rating",
+                                     checked: modelData.showInSafeMode === true, separator: true });
                     menu.show(albumRow, x, y, items, function (action) {
                         const id = modelData.id;
                         if (action === "open") Shell.activateAlbum(id);
@@ -342,6 +375,8 @@ Item {
                         else if (action === "up") root.moveAlbum(id, -1);
                         else if (action === "down") root.moveAlbum(id, 1);
                         else if (action === "close") Shell.closeTemporary(id);
+                        else if (action === "safe" && !Workspace.safeMode)
+                            AlbumsController.setShowInSafeMode(id, modelData.showInSafeMode !== true);
                     });
                 }
                 DropArea {

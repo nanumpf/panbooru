@@ -104,6 +104,56 @@ private slots:
         QVERIFY(!await([&](auto cb) { albums.create("", cb); }).ok);
     }
 
+    void showInSafeMode()
+    {
+        TestBackend tb;
+        panbooru::app::setAppBackend(tb.backend.get());
+        AlbumsController albums;
+        const QString marked =
+            await([&](auto cb) { albums.create("Marked", cb); }).data.toObject().value("id").toString();
+        const QString plain =
+            await([&](auto cb) { albums.create("Plain", cb); }).data.toObject().value("id").toString();
+        QTRY_COMPARE(albums.albums().size(), 2);
+        for (const QVariant &a : albums.albums())
+            QCOMPARE(a.toMap().value("showInSafeMode").toBool(), false);
+
+        const Result set = await([&](auto cb) { albums.setShowInSafeMode(marked, true, cb); });
+        QVERIFY(set.ok);
+        QCOMPARE(set.data.toObject().value("showInSafeMode").toBool(), true);
+        const auto flagOf = [&](const QString &id) {
+            for (const QVariant &a : albums.albums())
+                if (a.toMap().value("id").toString() == id)
+                    return QVariant(a.toMap().value("showInSafeMode"));
+            return QVariant();
+        };
+        QTRY_COMPARE(flagOf(marked), QVariant(true));
+        QCOMPARE(flagOf(plain), QVariant(false));
+        const int row = albums.model()->indexOfId(marked);
+        QVERIFY(row >= 0);
+        QCOMPARE(albums.model()->get(row).value("showInSafeMode").toBool(), true);
+
+        // Toggle off and back on.
+        QVERIFY(await([&](auto cb) { albums.setShowInSafeMode(plain, true, cb); }).ok);
+        QTRY_COMPARE(flagOf(plain), QVariant(true));
+        QVERIFY(await([&](auto cb) { albums.setShowInSafeMode(plain, false, cb); }).ok);
+        QTRY_COMPARE(flagOf(plain), QVariant(false));
+        QCOMPARE(await([&](auto cb) { albums.setShowInSafeMode("missing", true, cb); }).status, 404);
+
+        // A safe workspace hides the unmarked album and refuses marking.
+        tb.backend->setSafeMode(true);
+        QTRY_COMPARE(albums.albums().size(), 1);
+        QCOMPARE(firstAlbum(albums).value("id").toString(), marked);
+        QCOMPARE(albums.model()->rowCount(), 1);
+        const Result refused = await([&](auto cb) { albums.setShowInSafeMode(plain, true, cb); });
+        QVERIFY(!refused.ok);
+        QCOMPARE(refused.status, 403);
+        QCOMPARE(refused.code, QString("SAFE_MODE"));
+        const Result refusedMarked =
+            await([&](auto cb) { albums.setShowInSafeMode(marked, false, cb); });
+        QCOMPARE(refusedMarked.code, QString("SAFE_MODE"));
+        QTRY_COMPARE(albums.albums().size(), 1);
+    }
+
     void modelKeepsRowsStable()
     {
         AlbumsModel model;

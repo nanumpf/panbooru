@@ -45,27 +45,29 @@ AlbumItemSaver &saverHook()
 } // namespace
 
 SearchedPosts searchAlbumPosts(QSqlDatabase &db, const QString &albumId, const QString &query,
-                               const QString &sort)
+                               const QString &sort, bool safe)
 {
     library::SearchSpec spec;
     spec.scope = library::SearchSpec::Scope::Album;
     spec.albumId = albumId;
     spec.query = query;
     spec.sort = sort;
+    spec.safeOnly = safe;
     const library::SearchResult found = library::searchItems(db, spec);
     return {library::presentItems(db, found.rows), found.explanation};
 }
 
-QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId)
+QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId, bool safe)
 {
-    return searchAlbumPosts(db, albumId, {}, QStringLiteral("Date added")).posts;
+    return searchAlbumPosts(db, albumId, {}, QStringLiteral("Date added"), safe).posts;
 }
 
-QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QString &pattern)
+QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QString &pattern,
+                            bool safe)
 {
     QJsonArray out;
     for (const library::TagSuggestion &tag :
-         library::suggestTags(db, library::SearchSpec::Scope::Album, albumId, pattern))
+         library::suggestTags(db, library::SearchSpec::Scope::Album, albumId, pattern, safe))
         out.append(QJsonObject{{"name", tag.name}, {"count", tag.count}});
     return out;
 }

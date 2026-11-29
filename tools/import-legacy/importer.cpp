@@ -148,10 +148,24 @@ QSet<QString> listFiles(const QString &root)
     return out;
 }
 
+/// Columns the native schema added after the legacy one (all have defaults): a legacy table may
+/// lack them, and the copied rows take the default.
+bool nativeOnly(const QString &table, const QString &column)
+{
+    static const QSet<QString> added = {
+        QStringLiteral("workspaces.safe_mode"),
+        QStringLiteral("albums.show_in_safe_mode"),
+        QStringLiteral("saved_searches.cover_unsafe"),
+    };
+    return added.contains(table + QLatin1Char('.') + column);
+}
+
 bool columnsCompatible(const QStringList &legacy, const QStringList &native, QStringList *use,
                        QString *error, const QString &table)
 {
     for (const QString &c : native) {
+        if (!legacy.contains(c) && nativeOnly(table, c))
+            continue;
         if (!legacy.contains(c)) {
             *error = QStringLiteral("Legacy table %1 has no column %2 (schema differs).")
                          .arg(table, c);

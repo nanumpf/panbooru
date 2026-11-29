@@ -29,6 +29,11 @@ SaveRequest parseSaveRequest(const QJsonValue &body);
 /// snapshot). False when the item is unknown or its snapshot unusable.
 bool resolveSaveRequest(QSqlDatabase &db, const SaveRequest &request, PostMetadata *out);
 
+/// Safe mode (docs/SAFE-MODE-PLAN.md): true when the post a save request names is rated General
+/// (the stored item for library-item requests, the request's own rating otherwise). False for an
+/// invalid request.
+bool isSafeSaveRequest(QSqlDatabase &db, const QJsonValue &body);
+
 /// Favorites, favorites lookup/suggestions, undoable removals and the Favorites page data.
 ///
 ///   POST   /api/library/favorites                 -> {itemId, membership:"favorite", original}

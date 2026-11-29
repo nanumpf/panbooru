@@ -71,6 +71,8 @@ public:
     bool paused() const { return m_paused; }
 
     /// Async list for a `JobsModel`: jobs that are not done/dismissed, plus the transfer batch.
+    /// In a safe workspace (`Backend::safeMode()` when called) jobs of items not rated General are
+    /// left out; the transfer batch still counts their bytes.
     void list(QObject *context,
               std::function<void(const QList<JobInfo> &, const TransferInfo &)> done);
     /// `done(true)` when a job in an eligible state was changed.

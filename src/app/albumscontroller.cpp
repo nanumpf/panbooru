@@ -23,7 +23,7 @@ QString albumPath(const QString &id)
 
 AlbumsModel::AlbumsModel(QObject *parent)
     : VariantMapListModel({"id", "name", "itemCount", "createdAt", "updatedAt", "pinned", "pinOrder",
-                           "temporary", "temporaryOpenedAt", "cover"},
+                           "temporary", "temporaryOpenedAt", "cover", "showInSafeMode"},
                           parent)
 {
 }
@@ -193,6 +193,17 @@ void AlbumsController::setCover(const QString &id, const QVariantList &coverIds,
                                 const QJSValue &callback)
 {
     setCover(id, coverIds, library::jsDone(this, callback));
+}
+
+void AlbumsController::setShowInSafeMode(const QString &id, bool show, Done done)
+{
+    dispatch(this, QStringLiteral("POST"), albumPath(id) + QStringLiteral("/show-in-safe-mode"),
+             QJsonObject{{"showInSafeMode", show}}, std::move(done));
+}
+
+void AlbumsController::setShowInSafeMode(const QString &id, bool show, const QJSValue &callback)
+{
+    setShowInSafeMode(id, show, library::jsDone(this, callback));
 }
 
 void AlbumsController::addPost(const QString &albumId, const QVariantMap &post, Done done)

@@ -62,8 +62,21 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    // Safe mode fails closed until a workspace is claimed; claim/create set the workspace's real
+    // value (docs/SAFE-MODE-PLAN.md §3).
+    backend.setSafeMode(true);
+
     ApiBridge bridge(&backend);
     ApiBridge::setInstance(&bridge);
+    // Nothing from one mode may show in the other: decoded media cached under one mode (cache hits
+    // skip the backend's safe-mode check) and finished downloads (their file names name posts).
+    QObject::connect(&backend, &panbooru::backend::Backend::changed, &app,
+                     [&bridge](const QString &kind) {
+                         if (kind != QLatin1String("safeMode"))
+                             return;
+                         MediaImageProvider::clearCache();
+                         bridge.downloader()->clearFinished();
+                     });
 
     QQmlApplicationEngine engine;
     engine.addImageProvider("api", new MediaImageProvider(&backend));

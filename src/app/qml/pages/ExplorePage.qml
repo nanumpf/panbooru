@@ -98,6 +98,15 @@ Item {
         return filtersOf(Workspace.activeView);
     }
 
+    // A safe workspace intersects the view's own rating filter with General (never rewrites it);
+    // a filter without General therefore has nothing to show.
+    readonly property bool safeFilterEmpty: {
+        if (!Workspace.safeMode)
+            return false;
+        const rating = filtersOf(Workspace.activeView).rating;
+        return rating.length > 0 && rating.length < ratingChoices.length && rating.indexOf("General") < 0;
+    }
+
     function appliedMap(query, f) {
         const m = { query: query, rating: f.rating.slice(), media: f.media.slice(), sort: f.sort };
         if (f.sort === "Random") m.seed = f.seed;
@@ -805,7 +814,9 @@ Item {
         loading: page.loading || page.paging
         exhausted: page.exhausted
         errorText: page.error !== "" ? page.error : page.batchError
-        emptyText: page.settledKey === page.viewId + ":" + Workspace.activeView.query ? qsTr("No results") : ""
+        emptyText: page.settledKey !== page.viewId + ":" + Workspace.activeView.query ? ""
+                   : page.safeFilterEmpty ? qsTr("This filter has no General ratings, and this is a safe workspace.")
+                   : qsTr("No results")
         headerHeight: page.rowTop + search.height + 14
         lastViewedId: page.stopPost && !page.viewing ? page.stopPost.id : ""
         onOpenPost: index => Workspace.showPost(page.posts[index].id)

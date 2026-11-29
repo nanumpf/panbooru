@@ -1,0 +1,362 @@
+// Phase 5 of docs/SAFE-MODE-PLAN.md: claim a safe workspace on a fixture library with every rating,
+// call every GET and PAGEDATA route, and check that nothing hidden appears in any reply: no unsafe
+// item id, unsafe remote post id, unsafe mediaRef, tag that only hidden posts carry, or album that
+// is not marked "Show in safe mode".
+//
+// The Router can't list its routes, so the routes are listed here, and the test counts the GET and
+// PAGEDATA registrations in src/backend: a new route fails `routeListIsComplete` until it is
+// reviewed and added to `sweep()`.
+
+#include "backend/media/mediaref.h"
+#include "backend/net/gelboorufetcher.h"
+#include "backendtestutil.h"
+#include "fakehttpserver.h"
+#include "safemodefixture.h"
+
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include <QtTest>
+
+using namespace panbooru::backend;
+using namespace safefx;
+
+namespace
+{
+/// Every GET and PAGEDATA route registered in src/backend (pattern as registered).
+const QStringList kRoutes{
+    "GET /api/source/gelbooru/posts/:id",
+    "GET /api/source/gelbooru/status",
+    "GET /api/settings/gelbooru",
+    "GET /api/library/albums",
+    "GET /api/library/albums/membership",
+    "GET /api/library/album-lookup",
+    "GET /api/library/albums/:id",
+    "GET /api/library/albums/:id/suggestions",
+    "GET /api/library/saved-searches",
+    "GET /api/library/saved-searches/:id",
+    "PAGEDATA /albums",
+    "PAGEDATA /albums/:id",
+    "PAGEDATA /saved",
+    "GET /api/library/favorites/lookup",
+    "GET /api/library/favorites/suggestions",
+    "PAGEDATA /favorites",
+    "PAGEDATA /settings",
+    "GET /api/workspaces",
+    "GET /api/workspaces/:id",
+    "GET /health",
+    "GET /api/ready",
+    "GET /api/auth/session",
+    "GET /api/library/imports/:id",
+    "GET /api/library/jobs",
+    "GET /api/library/originals/:id",
+};
+
+QUrlQuery queryOf(const FakeRequest &r)
+{
+    return QUrlQuery(QString::fromLatin1(r.target.mid(r.target.indexOf('?') + 1)));
+}
+
+QJsonObject gelbooruPost(qint64 id, const QString &rating)
+{
+    const QString name = QStringLiteral("%1").arg(id, 32, 10, QLatin1Char('0'));
+    return {{"id", id},
+            {"created_at", "Sat Nov 28 04:01:06 -0600 2026"},
+            {"score", 1},
+            {"width", 800},
+            {"height", 600},
+            {"md5", name},
+            {"rating", rating},
+            {"tags", "cat dog " + rating + "_upstream_only"},
+            {"file_url", "https://img3.gelbooru.com/images/aa/bb/" + name + ".png"},
+            {"preview_url", "https://img3.gelbooru.com/thumbnails/aa/bb/thumbnail_" + name + ".jpg"},
+            {"sample_url", "https://img3.gelbooru.com/samples/aa/bb/sample_" + name + ".jpg"},
+            {"status", "active"}};
+}
+
+const QStringList kRatings{"general", "sensitive", "questionable", "explicit"};
+constexpr qint64 kFirstPost = 88000000701;
+
+QByteArray body(const QList<QJsonObject> &posts)
+{
+    QJsonArray array;
+    for (const QJsonObject &p : posts)
+        array.append(p);
+    return QJsonDocument(QJsonObject{{"@attributes", QJsonObject{{"limit", 20}, {"offset", 0},
+                                                                 {"count", qint64(posts.size())}}},
+                                     {"post", array}})
+        .toJson(QJsonDocument::Compact);
+}
+
+FakeResponse gelbooru(const FakeRequest &request)
+{
+    QList<QJsonObject> posts;
+    for (int i = 0; i < kRatings.size(); ++i)
+        posts.append(gelbooruPost(kFirstPost + i, kRatings.at(i)));
+    const QUrlQuery q = queryOf(request);
+    if (q.hasQueryItem("id")) {
+        const qint64 index = q.queryItemValue("id").toLongLong() - kFirstPost;
+        return FakeResponse::json(200, index >= 0 && index < posts.size()
+                                           ? body({posts.at(index)})
+                                           : body({}));
+    }
+    return FakeResponse::json(200, body(posts));
+}
+
+QJsonObject checkpointWith(const QJsonArray &posts)
+{
+    return {{"version", 1},
+            {"views", QJsonArray{QJsonObject{{"id", "v1"},
+                                             {"query", "cat"},
+                                             {"sort", "Newest"},
+                                             {"posts", posts},
+                                             {"postId", QJsonValue::Null},
+                                             {"mode", "gallery"},
+                                             {"scroll", 0},
+                                             {"scrollAnchor", QJsonValue::Null}}}},
+            {"activeId", "v1"},
+            {"temporaryAlbums", QJsonArray{}},
+            {"closed", QJsonArray{}}};
+}
+
+QString enc(const QString &s)
+{
+    return QString::fromLatin1(QUrl::toPercentEncoding(s));
+}
+} // namespace
+
+class TstSafeModeSweep : public QObject
+{
+    Q_OBJECT
+
+    struct Needle {
+        QString text;
+        QString what;
+    };
+    struct Reply {
+        QString call;
+        Result result;
+    };
+
+private slots:
+    void routeListIsComplete()
+    {
+        const QString root = QFileInfo(QStringLiteral(__FILE__)).absolutePath() + "/../src/backend";
+        static const QRegularExpression add(
+            QStringLiteral(R"re(\badd\(\s*(?:QStringLiteral\(\s*)?"(GET|PAGEDATA)")re"));
+        QStringList found;
+        QDirIterator it(root, {"*.cpp"}, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString path = it.next();
+            if (path.endsWith("/router.cpp"))
+                continue;
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QString text = QString::fromUtf8(f.readAll());
+            auto matches = add.globalMatch(text);
+            while (matches.hasNext()) {
+                const auto m = matches.next();
+                const int line = int(text.left(m.capturedStart()).count(QLatin1Char('\n'))) + 1;
+                found.append(QStringLiteral("%1:%2 %3").arg(QFileInfo(path).fileName()).arg(line).arg(m.captured(1)));
+            }
+        }
+        QVERIFY2(found.size() == kRoutes.size(),
+                 qPrintable(QStringLiteral("src/backend registers %1 GET/PAGEDATA routes, the sweep "
+                                           "knows %2. Review the new route for safe mode and add it "
+                                           "to kRoutes and sweep():\n  %3")
+                                .arg(found.size())
+                                .arg(kRoutes.size())
+                                .arg(found.join("\n  "))));
+    }
+
+    void sweep()
+    {
+        TestBackend tb;
+        Backend &b = *tb.backend;
+        FakeHttpServer server(gelbooru);
+        qobject_cast<GelbooruFetcher *>(b.fetcher())
+            ->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+
+        // Explore, in a normal workspace: refs of every rating are handed out and remembered.
+        const Result search = call(b, "POST", "/api/source/gelbooru/search",
+                                   QJsonObject{{"query", "cat"}, {"ratings", QJsonArray()}});
+        QVERIFY2(search.ok, qPrintable(search.message));
+        const QJsonArray found = search.data.toObject().value("posts").toArray();
+        QCOMPARE(found.size(), 4);
+        QList<Needle> needles;
+        QStringList safeRefs;
+        for (const QJsonValue &v : found) {
+            const QJsonObject p = v.toObject();
+            const bool safe = p.value("rating").toString() == "general";
+            for (const char *key : {"mediaRef", "previewRef", "sampleRef"}) {
+                const QString ref = p.value(key).toString();
+                QVERIFY(ref.startsWith("r:"));
+                if (safe)
+                    safeRefs.append(ref);
+                else
+                    needles.append({ref, QStringLiteral("unsafe remote %1 of post %2").arg(key, p.value("id").toString())});
+            }
+            if (!safe) {
+                needles.append({QStringLiteral("\"%1\"").arg(p.value("id").toString()), "unsafe remote post id"});
+                needles.append({p.value("rating").toString() + "_upstream_only", "tag of an unsafe remote post"});
+            }
+        }
+
+        // Workspaces: a normal one whose checkpoint shows an unsafe post, and the safe one.
+        const QJsonObject unsafePost = found.at(3).toObject();
+        const QJsonObject safePost = found.at(0).toObject();
+        const auto workspace = [&](const QString &name, bool safe, const QJsonObject &post) {
+            const QString id = call(b, "POST", "/api/workspaces", QJsonObject{{"name", name}, {"safeMode", safe}})
+                                   .data.toObject()
+                                   .value("id")
+                                   .toString();
+            const QJsonObject cp{{"id", post.value("id")}, {"width", 1}, {"height", 1},
+                                 {"tags", QJsonArray{"cat"}}, {"mediaRef", post.value("mediaRef")},
+                                 {"rating", post.value("rating")}};
+            const Result put = call(b, "PUT", "/api/workspaces/" + id + "/checkpoint",
+                                    QJsonObject{{"updatedAt", double(QDateTime::currentMSecsSinceEpoch() + 60'000)},
+                                                {"checkpoint", checkpointWith(QJsonArray{cp})}});
+            if (!put.data.toObject().value("applied").toBool())
+                qFatal("checkpoint not applied");
+            return id;
+        };
+        const QString plainWs = workspace("Plain", false, unsafePost);
+        const QString safeWs = workspace("Safe", true, safePost);
+        b.setSafeMode(false);
+
+        const Library L = buildLibrary(b);
+        for (const Item &it : L.unsafeItems()) {
+            needles.append({it.id, "unsafe item id (" + it.rating + ")"});
+            needles.append({QStringLiteral("\"%1\"").arg(it.remoteId), "remote id of an unsafe item"});
+            needles.append({it.tag, "tag only an unsafe item carries"});
+        }
+        for (const QString &id : L.unmarkedAlbums())
+            needles.append({id, "unmarked album id"});
+        needles.append({L.remoteUnsafeA, "unsafe remote post in a saved cover"});
+        needles.append({L.remoteUnsafeB, "unknown remote post in a saved cover"});
+        for (const char *name : {"Unmarked", "Unmarked open", "Unmarked empty"})
+            needles.append({QStringLiteral("\"%1\"").arg(name), "unmarked album name"});
+
+        // Download jobs for every item (failed, so nothing runs).
+        for (const Item &it : L.all())
+            sql(b,
+                "insert into jobs (id, kind, item_id, dedup_key, state, attempts, progress, error, "
+                "file_url) values (?, 'original', ?, ?, 'failed', 1, 0, 'HTTP 404', ?)",
+                {"job-" + it.id, it.id, "dedup-" + it.id, it.fileUrl});
+
+        // A removal the global Undo still offers (its id is in every layout).
+        QVERIFY(call(b, "DELETE", "/api/library/favorites/" + L.s.id).ok);
+
+        // ---- claim the safe workspace ----
+        QVERIFY(call(b, "POST", "/api/workspaces/" + safeWs + "/claim", QJsonObject{}).ok);
+        QVERIFY(b.safeMode());
+        b.setSafeMode(true);
+
+        QStringList allRemote;
+        for (const Item &it : L.all())
+            allRemote.append(it.remoteId);
+        for (int i = 0; i < kRatings.size(); ++i)
+            allRemote.append(QString::number(kFirstPost + i));
+        allRemote += {L.remoteSafeA, L.remoteSafeB, L.remoteUnsafeA, L.remoteUnsafeB};
+        QString remoteQuery;
+        for (const QString &id : allRemote)
+            remoteQuery += "&remoteId=" + id;
+
+        const QStringList albums = L.markedAlbums() + L.unmarkedAlbums() + QStringList{"nope"};
+        const QStringList savedIds{L.savedSafeCover, L.savedUnsafeCover, L.savedItemCover,
+                                   L.savedMixedItems, L.savedPlain, "nope"};
+        const QStringList patterns{"only", "shared", "e", "s", "q", "g", "u", "cat", "_"};
+        QStringList itemIds;
+        for (const Item &it : L.all())
+            itemIds.append(it.id);
+        const QStringList queries{"", "shared_tag", "rating:explicit", "rating:questionable",
+                                  "rating:sensitive", "-rating:general", "~rating:explicit ~shared_tag",
+                                  "-shared_tag", "only", "cat"};
+        // (Queries naming a hidden tag aren't swept: the page echoes the typed query back.
+        // tst_safemodebackend checks that they find nothing.)
+
+        // route -> calls
+        QHash<QString, QStringList> calls;
+        const auto add = [&](const QString &route, const QString &method, const QString &path) {
+            calls[route].append(method + " " + path);
+        };
+        for (int i = 0; i < kRatings.size(); ++i)
+            add(kRoutes[0], "GET", QStringLiteral("/api/source/gelbooru/posts/%1").arg(kFirstPost + i));
+        add(kRoutes[1], "GET", "/api/source/gelbooru/status");
+        add(kRoutes[2], "GET", "/api/settings/gelbooru");
+        add(kRoutes[3], "GET", "/api/library/albums");
+        for (const Item &it : L.all()) {
+            add(kRoutes[4], "GET", "/api/library/albums/membership?itemId=" + it.id);
+            add(kRoutes[4], "GET", "/api/library/albums/membership?remoteId=" + it.remoteId);
+        }
+        for (const QString &id : albums) {
+            add(kRoutes[5], "GET", "/api/library/album-lookup?albumId=" + id + remoteQuery);
+            add(kRoutes[6], "GET", "/api/library/albums/" + id);
+            for (const QString &p : patterns)
+                add(kRoutes[7], "GET", "/api/library/albums/" + id + "/suggestions?pattern=" + p);
+            for (const QString &q : queries) {
+                add(kRoutes[11], "PAGEDATA", "/albums/" + id + "?q=" + enc(q));
+                add(kRoutes[11], "PAGEDATA", "/albums/" + id + "?q=" + enc(q) + "&sort=Oldest");
+            }
+            add(kRoutes[11], "PAGEDATA", "/albums/" + id);
+        }
+        add(kRoutes[8], "GET", "/api/library/saved-searches");
+        for (const QString &q : {"", "cat", "dog", "fish", "rating"})
+            add(kRoutes[8], "GET", "/api/library/saved-searches?q=" + enc(q));
+        add(kRoutes[8], "GET", "/api/library/saved-searches?type=search");
+        for (const QString &id : savedIds)
+            add(kRoutes[9], "GET", "/api/library/saved-searches/" + id);
+        add(kRoutes[10], "PAGEDATA", "/albums");
+        add(kRoutes[12], "PAGEDATA", "/saved");
+        add(kRoutes[13], "GET", "/api/library/favorites/lookup?" + remoteQuery.mid(1));
+        for (const QString &p : patterns)
+            add(kRoutes[14], "GET", "/api/library/favorites/suggestions?pattern=" + p);
+        add(kRoutes[15], "PAGEDATA", "/favorites");
+        for (const QString &q : queries)
+            for (const QString &sort : {"Newest", "Oldest", "Score", "Random"})
+                add(kRoutes[15], "PAGEDATA", "/favorites?q=" + enc(q) + "&sort=" + sort);
+        add(kRoutes[16], "PAGEDATA", "/settings");
+        add(kRoutes[17], "GET", "/api/workspaces");
+        for (const QString &id : {safeWs, plainWs})
+            add(kRoutes[18], "GET", "/api/workspaces/" + id);
+        add(kRoutes[19], "GET", "/health");
+        add(kRoutes[20], "GET", "/api/ready");
+        add(kRoutes[21], "GET", "/api/auth/session");
+        add(kRoutes[22], "GET", "/api/library/imports/nope");
+        add(kRoutes[23], "GET", "/api/library/jobs");
+        for (const QString &id : itemIds)
+            add(kRoutes[24], "GET", "/api/library/originals/" + id);
+        QCOMPARE(calls.size(), kRoutes.size());
+
+        QStringList leaks;
+        QString everything;
+        for (const QString &route : kRoutes) {
+            for (const QString &c : calls.value(route)) {
+                const qsizetype space = c.indexOf(' ');
+                const Result r = call(b, c.left(space), c.mid(space + 1));
+                QVERIFY2(r.status != 500 && r.code != "INTERNAL", qPrintable(c + " -> " + r.message));
+                const QString text = jsonText(r);
+                everything += text;
+                for (const Needle &n : needles)
+                    if (text.contains(n.text))
+                        leaks.append(QStringLiteral("%1: %2 (%3)").arg(c.left(160), n.what, n.text));
+            }
+        }
+        leaks.removeDuplicates();
+
+        // The sweep saw the visible library (it isn't vacuous).
+        for (const Item &it : L.safeItems())
+            QVERIFY2(everything.contains(it.id), qPrintable("safe item missing: " + it.id));
+        for (const QString &id : L.markedAlbums())
+            QVERIFY2(everything.contains(id), qPrintable("marked album missing: " + id));
+        for (const QString &ref : safeRefs)
+            QVERIFY2(everything.contains(ref), qPrintable("safe ref missing: " + ref));
+        QVERIFY(everything.contains(L.remoteSafeA));
+
+        QVERIFY2(leaks.isEmpty(), qPrintable("Hidden content in safe-mode replies:\n  " + leaks.join("\n  ")));
+    }
+};
+
+QTEST_MAIN(TstSafeModeSweep)
+#include "tst_safemodesweep.moc"

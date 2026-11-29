@@ -12,6 +12,9 @@ Item {
     property string title
     property string subtitle
     property bool pinned: false
+    // Album marked "Show in safe mode": a small shield beside the title, never in a safe workspace.
+    property bool shownInSafeMode: false
+    readonly property bool safeBadge: shownInSafeMode && !Workspace.safeMode
     property bool selected: false
     property bool renaming: false
     property string placeholderIcon: "book-image"
@@ -34,7 +37,7 @@ Item {
 
     Accessible.role: Accessible.Button
     Accessible.onPressAction: root.activated(0)
-    Accessible.name: title + ", " + subtitle
+    Accessible.name: title + ", " + subtitle + (safeBadge ? ", " + qsTr("shown in safe mode") : "")
     activeFocusOnTab: true
     Keys.onReturnPressed: root.activated(0)
     Keys.onEnterPressed: root.activated(0)
@@ -90,9 +93,17 @@ Item {
                 color: Theme.textMuted
                 anchors.verticalCenter: parent.verticalCenter
             }
+            Icon {
+                visible: root.safeBadge
+                name: "shield"
+                size: 13
+                color: Theme.textMuted
+                anchors.verticalCenter: parent.verticalCenter
+            }
             Text {
                 text: root.title
-                width: Math.min(implicitWidth, labels.width - (root.pinned ? 20 : 0))
+                width: Math.min(implicitWidth, labels.width - (root.pinned ? 20 : 0)
+                                - (root.safeBadge ? 19 : 0))
                 color: Theme.text
                 font.pixelSize: 14
                 font.weight: Font.Medium

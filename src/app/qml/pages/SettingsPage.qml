@@ -15,6 +15,7 @@ Item {
         { id: "viewer", label: qsTr("Viewer") },
         { id: "playback", label: qsTr("Playback") },
         { id: "downloads", label: qsTr("Downloads") },
+        { id: "workspaces", label: qsTr("Workspaces") },
         { id: "shortcuts", label: qsTr("Keyboard shortcuts") },
         { id: "gelbooru", label: qsTr("Gelbooru connection") }
     ]
@@ -304,6 +305,20 @@ Item {
                     label: qsTr("Download folder")
                     hint: Downloads.directory
                     Item { width: 1; height: 1 }
+                }
+            }
+
+            Section {
+                sectionId: "workspaces"
+                title: qsTr("Workspaces")
+                SettingRow {
+                    label: qsTr("Create new workspaces in safe mode")
+                    hint: qsTr("Safe workspaces show only General-rated posts and albums marked “Show in safe mode”. A workspace's mode is chosen when it is created and can't be changed.")
+                    PbSwitch {
+                        checked: Prefs.safeModeDefault
+                        Accessible.name: qsTr("Create new workspaces in safe mode")
+                        onToggled: { Prefs.safeModeDefault = checked; page.flashSaved(); }
+                    }
                 }
             }
 

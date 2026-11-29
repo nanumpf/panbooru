@@ -46,6 +46,17 @@ QtObject {
         epoch += 1;
     }
 
+    // Membership is cached per album id; a workspace switch (which can change safe mode and so
+    // which albums and posts exist) drops it entirely.
+    property Connections _workspaceWatch: Connections {
+        target: Workspace
+        function onWorkspaceChanged() {
+            root._members = ({});
+            root.invalidate();
+            root.revision += 1;
+        }
+    }
+
     function sync(albumId, ids) {
         const fresh = [];
         for (const id of ids) {

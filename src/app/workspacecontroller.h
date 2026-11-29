@@ -2,6 +2,7 @@
 
 #include <QAbstractListModel>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QQmlEngine>
@@ -68,8 +69,12 @@ private:
 ///
 /// ## Properties (read-only unless noted)
 /// - `phase`: "booting" | "picker" | "ready"
-/// - `workspaces`: list of `{id, name, updatedAt, lastAccessedAt, heldByOther, leaseUntil?}`
+/// - `workspaces`: list of `{id, name, safeMode, updatedAt, lastAccessedAt, heldByOther,
+///   leaseUntil?}`
 /// - `currentId`, `currentName`: the held workspace ("" when none)
+/// - `safeMode`: the held workspace is a safe workspace (docs/SAFE-MODE-PLAN.md); false when none.
+///   Fixed when the workspace is created, never writable. While true, the post lists below also
+///   drop every post whose `rating` isn't General (a backstop; the backend already filters)
 /// - `pickerNotice`: why the picker shows (for example `lostNotice` after a takeover)
 /// - `error`: last failed picker action; `saveFailed`: checkpoint too large to store; `busy`
 /// - `lostNotice`: constant text shown after a takeover
@@ -118,7 +123,8 @@ private:
 ///
 /// ## Workspace management (picker)
 /// `start()`, `showPicker()`, `refreshWorkspaces()`, `openWorkspace(id, takeover = false)`,
-/// `createWorkspace(name)`, `renameWorkspace(id, name)`, `deleteWorkspace(id)`,
+/// `createWorkspace(name, safeMode = false)` (safe mode is chosen here only), `renameWorkspace(id,
+/// name)` (name only), `deleteWorkspace(id)`,
 /// `switchWorkspace()` (flush, release, back to the picker), `flushCheckpoint()`,
 /// `defaultWorkspaceName()`.
 ///
@@ -129,14 +135,14 @@ private:
 ///
 /// ## Server shapes (captured from the dev server, see docs/API.md)
 /// - `GET /api/workspaces?instanceId=` -> `{workspaces: [{id,name,updatedAt,lastAccessedAt,
-///   heldByOther,leaseUntil?}]}`
-/// - `POST /api/workspaces {name, instanceId}` -> 201, the workspace `{id,name,updatedAt,
+///   heldByOther,leaseUntil?,safeMode}]}`
+/// - `POST /api/workspaces {name, safeMode, instanceId}` -> 201, the workspace `{id,name,safeMode,updatedAt,
 ///   lastAccessedAt,checkpoint,leaseUntil}` already held by this instance
 /// - `POST /:id/claim {instanceId, takeover}` -> same shape; 409 `WORKSPACE_NOT_HELD`, 404
 /// - `POST /:id/heartbeat {instanceId}` -> `{leaseUntil}`; 409 `WORKSPACE_LOST` after a takeover
 /// - `PUT /:id/checkpoint {instanceId, updatedAt, checkpoint, release?}` -> `{applied, updatedAt}`;
 ///   413 when too large
-/// - `POST /:id/release {instanceId}`, `PATCH /:id {name}`, `DELETE /:id?instanceId=`
+/// - `POST /:id/release {instanceId}`, `PATCH /:id {name}` (400 with `safeMode`), `DELETE /:id?instanceId=`
 class WorkspaceController : public QObject
 {
     Q_OBJECT
@@ -147,6 +153,7 @@ class WorkspaceController : public QObject
     Q_PROPERTY(QVariantList workspaces READ workspaces NOTIFY workspacesChanged)
     Q_PROPERTY(QString currentId READ currentId NOTIFY workspaceChanged)
     Q_PROPERTY(QString currentName READ currentName NOTIFY workspaceChanged)
+    Q_PROPERTY(bool safeMode READ safeMode NOTIFY workspaceChanged)
     Q_PROPERTY(QString pickerNotice READ pickerNotice NOTIFY pickerChanged)
     Q_PROPERTY(QString error READ error NOTIFY pickerChanged)
     Q_PROPERTY(bool saveFailed READ saveFailed NOTIFY saveFailedChanged)
@@ -176,6 +183,7 @@ public:
     QVariantList workspaces() const { return m_workspaces; }
     QString currentId() const { return m_currentId; }
     QString currentName() const { return m_currentName; }
+    bool safeMode() const { return m_safeMode; }
     QString pickerNotice() const { return m_notice; }
     QString error() const { return m_error; }
     bool saveFailed() const { return m_saveFailed; }
@@ -195,7 +203,7 @@ public:
     Q_INVOKABLE void showPicker(const QString &notice = {});
     Q_INVOKABLE void refreshWorkspaces();
     Q_INVOKABLE void openWorkspace(const QString &id, bool takeover = false);
-    Q_INVOKABLE void createWorkspace(const QString &name);
+    Q_INVOKABLE void createWorkspace(const QString &name, bool safeMode = false);
     Q_INVOKABLE void renameWorkspace(const QString &id, const QString &name);
     Q_INVOKABLE void deleteWorkspace(const QString &id);
     Q_INVOKABLE void switchWorkspace();
@@ -311,6 +319,9 @@ private:
     void updateView(const QString &viewId,
                     const std::function<void(panbooru::core::ExplorationView &)> &change);
     static QJsonObject postToJson(const QVariant &post);
+    /// False when safe mode is on and the post's rating isn't General.
+    bool visible(const QJsonObject &post) const;
+    QJsonArray visiblePosts(const QJsonArray &posts) const;
 
     panbooru::backend::Backend *m_backend;
     WorkspaceViewsModel m_model;
@@ -321,6 +332,7 @@ private:
     QVariantList m_workspaces;
     QString m_currentId;
     QString m_currentName;
+    bool m_safeMode = false;
     QString m_notice;
     QString m_error;
     bool m_saveFailed = false;

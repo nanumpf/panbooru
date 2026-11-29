@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "backend/jobs/originalstore.h"
+#include "backend/library/safesql.h"
 #include "backend/net/safefetcher.h"
 
 #include <QCryptographicHash>
@@ -484,8 +485,10 @@ void JobService::list(QObject *context,
                       std::function<void(const QList<JobInfo> &, const TransferInfo &)> done)
 {
     auto rows = std::make_shared<QList<JobInfo>>();
+    auto hidden = std::make_shared<QSet<QString>>(); // job ids of items a safe workspace does not see
+    const bool safe = backend().safeMode();
     backend().db().run(
-        [rows](QSqlDatabase &conn) {
+        [rows, hidden, safe](QSqlDatabase &conn) {
             QSqlQuery q(conn);
             q.exec(QStringLiteral(
                 "select id, item_id, state, progress, error, next_attempt_at from jobs "
@@ -502,8 +505,13 @@ void JobService::list(QObject *context,
                     j.state = QStringLiteral("retry");
                 rows->append(j);
             }
+            q.finish();
+            if (safe)
+                for (const JobInfo &j : std::as_const(*rows))
+                    if (!library::isSafeItem(conn, j.itemId))
+                        hidden->insert(j.id);
         },
-        context, [this, rows, done = std::move(done)] {
+        context, [this, rows, hidden, done = std::move(done)] {
             bool queueActive = false;
             for (JobInfo &j : *rows) {
                 if (const Active *a = m_active.value(j.id)) {
@@ -513,6 +521,9 @@ void JobService::list(QObject *context,
                 if (j.state != QLatin1String("failed"))
                     queueActive = true;
             }
+            // The transfer totals stay whole (bytes only, nothing names a post); the rows do not.
+            if (!hidden->isEmpty())
+                rows->removeIf([&](const JobInfo &j) { return hidden->contains(j.id); });
             done(*rows, transfer(queueActive));
         });
 }

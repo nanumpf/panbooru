@@ -7,6 +7,9 @@
 #include "backend/library/saved.h"
 #include "backend/library/tagrefresh.h"
 #include "core/collectionsort.h"
+#include "core/safemode.h"
+#include "backend/library/itemservice.h"
+#include "backend/library/safesql.h"
 
 #include <QDateTime>
 #include <QJsonObject>
@@ -75,8 +78,12 @@ AlbumService::AlbumService(Backend &backend)
         [this](std::function<void(QJsonObject)> done) {
             auto out = std::make_shared<QJsonObject>();
             const DataPaths paths = this->backend().paths();
+            const bool safe = this->backend().safeMode();
             this->backend().db().run(
-                [out, paths](QSqlDatabase &db) { *out = collectionLayoutParts(db, paths); }, this,
+                [out, paths, safe](QSqlDatabase &db) {
+                    *out = collectionLayoutParts(db, paths, safe);
+                },
+                this,
                 [out, done = std::move(done)] { done(*out); });
         },
         this);
@@ -136,57 +143,82 @@ void AlbumService::registerRoutes(Router &router)
     const DataPaths paths = backend().paths();
 
     // ---- albums ----
+    // Every handler reads safe mode when the request arrives (docs/SAFE-MODE-PLAN.md).
     router.add("GET", albums, [=, this](const Request &, Reply reply) {
+        const bool safe = backend().safeMode();
         runDb(std::move(reply), [=, this](QSqlDatabase &db) {
-            return Result::success(listAlbumCollection(db, paths));
+            return Result::success(listAlbumCollection(db, paths, safe));
         });
     });
     // Registered before `/:id` so "membership" is not read as an album id.
     router.add("GET", albums + "/membership", [=, this](const Request &request, Reply reply) {
         const QString itemId = queryValue(request, "itemId");
         const QString remoteId = queryValue(request, "remoteId");
-        runDb(std::move(reply),
-              [=, this](QSqlDatabase &db) { return albumMemberships(db, itemId, remoteId); });
+        const bool safe = backend().safeMode();
+        runDb(std::move(reply), [=, this](QSqlDatabase &db) {
+            return albumMemberships(db, itemId, remoteId, safe);
+        });
     });
     router.add("GET", "/api/library/album-lookup", [=, this](const Request &request, Reply reply) {
         const QString albumId = queryValue(request, "albumId");
         QStringList remoteIds;
         for (const QString &value : request.query.allQueryItemValues("remoteId", QUrl::FullyDecoded))
             remoteIds.append(value);
+        const bool safe = backend().safeMode();
         runDb(std::move(reply),
-              [=, this](QSqlDatabase &db) { return albumLookup(db, albumId, remoteIds); });
+              [=, this](QSqlDatabase &db) { return albumLookup(db, albumId, remoteIds, safe); });
     });
     router.add("POST", albums, [=, this](const Request &request, Reply reply) {
         const QString name = field(request, "name").toString();
+        const bool safe = backend().safeMode();
         runDb(
             std::move(reply),
-            [=, this](QSqlDatabase &db) { return createAlbum(db, paths, name, now()); }, {"albums"});
+            [=, this](QSqlDatabase &db) { return createAlbum(db, paths, name, now(), safe); },
+            {"albums"});
     });
     router.add("POST", albums + "/:id/name", [=, this](const Request &request, Reply reply) {
         const QString id = param(request, "id");
         const QString name = field(request, "name").toString();
+        const bool safe = backend().safeMode();
         runDb(
             std::move(reply),
-            [=, this](QSqlDatabase &db) { return renameAlbum(db, paths, id, name, now()); }, {"albums"});
+            [=, this](QSqlDatabase &db) { return renameAlbum(db, paths, id, name, now(), safe); },
+            {"albums"});
     });
     router.add("POST", albums + "/:id/pin", [=, this](const Request &request, Reply reply) {
         const QString id = param(request, "id");
         const QJsonValue body = request.body;
+        const bool safe = backend().safeMode();
         runDb(
             std::move(reply),
-            [=, this](QSqlDatabase &db) { return pinAlbum(db, paths, id, body, now()); }, {"albums"});
+            [=, this](QSqlDatabase &db) { return pinAlbum(db, paths, id, body, now(), safe); },
+            {"albums"});
+    });
+    router.add("POST", albums + "/:id/show-in-safe-mode", [=, this](const Request &request, Reply reply) {
+        const QString id = param(request, "id");
+        const QJsonValue body = request.body;
+        const bool safe = backend().safeMode();
+        runDb(
+            std::move(reply),
+            [=, this](QSqlDatabase &db) {
+                return setAlbumShownInSafeMode(db, paths, id, body, now(), safe);
+            },
+            {"albums"});
     });
     router.add("POST", albums + "/:id/open", [=, this](const Request &request, Reply reply) {
         const QString id = param(request, "id");
+        const bool safe = backend().safeMode();
         runDb(
             std::move(reply),
-            [=, this](QSqlDatabase &db) { return openTemporaryAlbum(db, paths, id, now()); },
+            [=, this](QSqlDatabase &db) { return openTemporaryAlbum(db, paths, id, now(), safe); },
             {"albums"});
     });
     router.add("DELETE", albums + "/:id/open", [=, this](const Request &request, Reply reply) {
         const QString id = param(request, "id");
+        const bool safe = backend().safeMode();
         runDb(
-            std::move(reply), [=, this](QSqlDatabase &db) { return closeTemporaryAlbum(db, paths, id); },
+            std::move(reply),
+            [=, this](QSqlDatabase &db) { return closeTemporaryAlbum(db, paths, id, safe); },
             {"albums"});
     });
     router.add("PUT", albums + "/:id/cover", [=, this](const Request &request, Reply reply) {
@@ -197,36 +229,45 @@ void AlbumService::registerRoutes(Router &router)
             return;
         }
         const auto slotsCopy = *slotIds;
+        const bool safe = backend().safeMode();
+        auto written = std::make_shared<std::array<QString, 4>>(slotsCopy);
         runDb(
             std::move(reply),
-            [=, this](QSqlDatabase &db) { return saveAlbumCover(db, paths, id, slotsCopy, now()); },
+            [=, this](QSqlDatabase &db) {
+                return saveAlbumCover(db, paths, id, slotsCopy, now(), safe, written.get());
+            },
             {"albums"},
             [=, this](const Result &result) {
                 if (result.ok)
-                    m_covers.persistManualPreviews(CoverTable::Albums, id, slotList(slotsCopy));
+                    m_covers.persistManualPreviews(CoverTable::Albums, id, slotList(*written));
             });
     });
     router.add("GET", albums + "/:id", [=, this](const Request &request, Reply reply) {
         const QString id = param(request, "id");
+        const bool safe = backend().safeMode();
         runDb(std::move(reply), [=, this](QSqlDatabase &db) {
-            const auto album = readAlbum(db, paths, id);
+            const auto album = readAlbum(db, paths, id, safe);
             return album ? Result::success(*album)
                          : Result::notFound(QStringLiteral("Album was not found"));
         });
     });
     router.add("DELETE", albums + "/:id", [=, this](const Request &request, Reply reply) {
         const QString id = param(request, "id");
+        const bool safe = backend().safeMode();
         runDb(
-            std::move(reply), [=, this](QSqlDatabase &db) { return deleteAlbum(db, paths, id); },
+            std::move(reply),
+            [=, this](QSqlDatabase &db) { return deleteAlbum(db, paths, id, safe); },
             {"albums", "items"});
     });
     router.add("GET", albums + "/:id/suggestions", [=, this](const Request &request, Reply reply) {
         const QString id = param(request, "id");
         const QString pattern = queryValue(request, "pattern");
+        const bool safe = backend().safeMode();
         runDb(std::move(reply), [=, this](QSqlDatabase &db) {
-            if (!readAlbum(db, paths, id))
+            if (!albumExists(db, id, safe))
                 return Result::notFound(QStringLiteral("Album was not found"));
-            return Result::success(QJsonObject{{"suggestions", suggestAlbumTags(db, id, pattern)}});
+            return Result::success(
+                QJsonObject{{"suggestions", suggestAlbumTags(db, id, pattern, safe)}});
         });
     });
     router.add("POST", albums + "/:id/items", [=, this](const Request &request, Reply reply) {
@@ -234,13 +275,16 @@ void AlbumService::registerRoutes(Router &router)
         const QJsonObject body = request.body.toObject();
         const bool hasBody = request.body.isObject();
         auto added = std::make_shared<bool>(false);
+        const bool safe = backend().safeMode();
         runDb(
             std::move(reply),
             [=, this](QSqlDatabase &db) {
-                if (!readAlbum(db, paths, id))
+                if (!albumExists(db, id, safe))
                     return Result::notFound(QStringLiteral("Album was not found"));
                 if (!hasBody)
                     return invalid(QStringLiteral("Post metadata is invalid"));
+                if (safe && !library::isSafeSaveRequest(db, body))
+                    return Result::notFound(QStringLiteral("Post was not found"));
                 const AlbumSave saved = saveAlbumItem(db, body, id, now());
                 *added = saved.added;
                 return saved.result;
@@ -254,9 +298,12 @@ void AlbumService::registerRoutes(Router &router)
     router.add("DELETE", albums + "/:id/items/:itemId", [=, this](const Request &request, Reply reply) {
         const QString id = param(request, "id");
         const QString itemId = param(request, "itemId");
+        const bool safe = backend().safeMode();
         runDb(
             std::move(reply),
             [=, this](QSqlDatabase &db) {
+                if (safe && (!albumExists(db, id, true) || !library::isSafeItem(db, itemId)))
+                    return Result::notFound(QStringLiteral("Album post was not found"));
                 if (!removeAlbumMembership(db, paths, id, itemId, now()))
                     return Result::notFound(QStringLiteral("Album post was not found"));
                 return Result::success(QJsonObject{{"removed", true}});
@@ -277,9 +324,10 @@ void AlbumService::registerRoutes(Router &router)
             type = parsed.type;
         }
         const QString q = queryValue(request, "q");
+        const bool safe = backend().safeMode();
         runDb(std::move(reply), [=, this](QSqlDatabase &db) {
             return Result::success(
-                QJsonObject{{"savedSearches", listSavedSearches(db, paths, q, type)}});
+                QJsonObject{{"savedSearches", listSavedSearches(db, paths, q, type, safe)}});
         });
     });
     router.add("POST", saved, [=, this](const Request &request, Reply reply) {
@@ -299,10 +347,11 @@ void AlbumService::registerRoutes(Router &router)
             return;
         }
         const AppliedSearch search = applied.applied;
+        const bool safe = backend().safeMode();
         runDb(
             std::move(reply),
             [=, this](QSqlDatabase &db) {
-                return createSavedSearch(db, paths, search, type.type, name.name, now());
+                return createSavedSearch(db, paths, search, type.type, name.name, now(), safe);
             },
             {"saved"});
     });
@@ -313,8 +362,9 @@ void AlbumService::registerRoutes(Router &router)
             return;
         }
         const AppliedSearch search = applied.applied;
+        const bool safe = backend().safeMode();
         runDb(std::move(reply),
-              [=, this](QSqlDatabase &db) { return matchSavedSearch(db, paths, search); });
+              [=, this](QSqlDatabase &db) { return matchSavedSearch(db, paths, search, safe); });
     });
     router.add("PUT", saved + "/:id/cover", [=, this](const Request &request, Reply reply) {
         const QString id = param(request, "id");
@@ -324,9 +374,23 @@ void AlbumService::registerRoutes(Router &router)
             return;
         }
         const auto slotsCopy = *slotIds;
+        const bool safe = backend().safeMode();
+        // A slot is a remote post id (or a library item id). Unless every slot is known to be
+        // General, the cover is marked unsafe and a safe workspace shows none.
+        QStringList unknown;
+        for (const QString &slot : slotsCopy)
+            if (!slot.isNull() && !backend().ratings().isSafePost(slot))
+                unknown.append(slot);
         runDb(
             std::move(reply),
-            [=, this](QSqlDatabase &db) { return saveSavedSearchCover(db, paths, id, slotsCopy, now()); },
+            [=, this](QSqlDatabase &db) {
+                bool unsafe = false;
+                for (const QString &slot : unknown)
+                    unsafe = unsafe || !library::isSafeItem(db, slot);
+                if (safe && unsafe)
+                    return Result::badRequest(QStringLiteral("Cover image is not available"));
+                return saveSavedSearchCover(db, paths, id, slotsCopy, now(), unsafe, safe);
+            },
             {"saved"},
             [=, this](const Result &result) {
                 if (result.ok)
@@ -336,16 +400,18 @@ void AlbumService::registerRoutes(Router &router)
     });
     router.add("POST", saved + "/:id/open", [=, this](const Request &request, Reply reply) {
         const QString id = param(request, "id");
+        const bool safe = backend().safeMode();
         runDb(std::move(reply), [=, this](QSqlDatabase &db) {
-            const auto search = readSavedSearch(db, paths, id);
+            const auto search = readSavedSearch(db, paths, id, safe);
             return search ? Result::success(*search)
                           : Result::notFound(QStringLiteral("Saved search was not found"));
         });
     });
     router.add("GET", saved + "/:id", [=, this](const Request &request, Reply reply) {
         const QString id = param(request, "id");
+        const bool safe = backend().safeMode();
         runDb(std::move(reply), [=, this](QSqlDatabase &db) {
-            const auto search = readSavedSearch(db, paths, id);
+            const auto search = readSavedSearch(db, paths, id, safe);
             return search ? Result::success(*search)
                           : Result::notFound(QStringLiteral("Saved search was not found"));
         });
@@ -362,10 +428,11 @@ void AlbumService::registerRoutes(Router &router)
             reply(invalid(QStringLiteral("Saved search name is invalid")));
             return;
         }
+        const bool safe = backend().safeMode();
         runDb(
             std::move(reply),
             [=, this](QSqlDatabase &db) {
-                return updateSavedSearch(db, paths, id, name.name, type.type, now());
+                return updateSavedSearch(db, paths, id, name.name, type.type, now(), safe);
             },
             {"saved"});
     });
@@ -378,12 +445,13 @@ void AlbumService::registerRoutes(Router &router)
 
     // ---- page data (replaces SvelteKit __data.json): {layout, page} ----
     router.add("PAGEDATA", "/albums", [=, this](const Request &, Reply reply) {
+        const bool safe = backend().safeMode();
         runDb(withLayout(std::move(reply)), [=](QSqlDatabase &db) {
-            const QJsonObject collectionData = listAlbumCollection(db, paths);
+            const QJsonObject collectionData = listAlbumCollection(db, paths, safe);
             QJsonObject albumPosts;
             for (const QJsonValue &album : collectionData.value("albums").toArray()) {
                 const QString id = album.toObject().value("id").toString();
-                albumPosts.insert(id, albumPostsJson(db, id));
+                albumPosts.insert(id, albumPostsJson(db, id, safe));
             }
             QJsonObject page = collectionData;
             page.insert("albumPosts", albumPosts);
@@ -396,11 +464,12 @@ void AlbumService::registerRoutes(Router &router)
         const QString query = queryValue(request, "q");
         const QString sort = core::collectionSort(queryValue(request, "sort"));
         library::refreshSavedTags(backend()); // non-blocking; shows on the next load
+        const bool safe = backend().safeMode();
         runDb(withLayout(std::move(reply)), [=](QSqlDatabase &db) {
-            const auto album = readAlbum(db, paths, id);
+            const auto album = readAlbum(db, paths, id, safe);
             if (!album)
                 return Result::notFound(QStringLiteral("Album was not found"));
-            const SearchedPosts found = searchAlbumPosts(db, id, query, sort);
+            const SearchedPosts found = searchAlbumPosts(db, id, query, sort, safe);
             return Result::success(QJsonObject{{"album", *album},
                                                {"posts", found.posts},
                                                {"query", query},
@@ -410,8 +479,10 @@ void AlbumService::registerRoutes(Router &router)
         });
     });
     router.add("PAGEDATA", "/saved", [=, this](const Request &, Reply reply) {
+        const bool safe = backend().safeMode();
         runDb(withLayout(std::move(reply)), [=](QSqlDatabase &db) {
-            return Result::success(QJsonObject{{"savedSearches", listSavedSearches(db, paths)}});
+            return Result::success(
+                QJsonObject{{"savedSearches", listSavedSearches(db, paths, {}, {}, safe)}});
         });
     });
 }

@@ -10,6 +10,8 @@
 #include "tagrefresh.h"
 
 #include "core/collectionsort.h"
+#include "core/safemode.h"
+#include "safesql.h"
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -127,6 +129,16 @@ bool resolveSaveRequest(QSqlDatabase &db, const SaveRequest &request, PostMetada
     return metadataFromItem(db, request.itemId, out);
 }
 
+bool isSafeSaveRequest(QSqlDatabase &db, const QJsonValue &body)
+{
+    const SaveRequest request = parseSaveRequest(body);
+    if (!request.valid)
+        return false;
+    if (!request.itemId.isEmpty())
+        return isSafeItem(db, request.itemId);
+    return core::isSafeRating(request.metadata.rating);
+}
+
 ItemService::ItemService(Backend &backend) : Service(backend)
 {
     // `removalId` of the PAGEDATA layout: the open removal the global Undo can still restore.
@@ -169,10 +181,14 @@ void ItemService::registerRoutes(Router &router)
                        bool resolved = true;
                    };
                    auto out = std::make_shared<Out>();
+                   const bool safe = backend().safeMode();
+                   const QJsonValue body = req.body;
                    backend().db().run(
-                       [save, out](QSqlDatabase &db) {
+                       [save, out, safe, body](QSqlDatabase &db) {
                            PostMetadata meta;
-                           if (!resolveSaveRequest(db, save, &meta)) {
+                           // A safe workspace can only favorite what it can see.
+                           if ((safe && !isSafeSaveRequest(db, body)) ||
+                               !resolveSaveRequest(db, save, &meta)) {
                                out->resolved = false;
                                return;
                            }
@@ -202,16 +218,21 @@ void ItemService::registerRoutes(Router &router)
                        }
                    }
                    auto out = std::make_shared<QJsonArray>();
+                   const bool safe = backend().safeMode();
                    backend().db().run(
-                       [ids, out](QSqlDatabase &db) {
+                       [ids, out, safe](QSqlDatabase &db) {
+                           const QString safeOnly =
+                               safe ? QStringLiteral(" and ") + safeItemSql(QStringLiteral("saved_items.id"))
+                                    : QString();
                            for (int start = 0; start < ids.size(); start += 200) {
                                const QStringList chunk = ids.mid(start, 200);
                                QSqlQuery q(db);
                                q.prepare(QStringLiteral("select saved_items.remote_id, saved_items.id from favorites "
                                                         "join saved_items on saved_items.id = favorites.item_id "
                                                         "where saved_items.source = 'gelbooru' and "
-                                                        "saved_items.remote_id in (%1)")
-                                             .arg(QStringList(chunk.size(), QStringLiteral("?")).join(u',')));
+                                                        "saved_items.remote_id in (%1)%2")
+                                             .arg(QStringList(chunk.size(), QStringLiteral("?")).join(u','),
+                                                  safeOnly));
                                for (const QString &id : chunk)
                                    q.addBindValue(id);
                                if (!q.exec())
@@ -231,10 +252,11 @@ void ItemService::registerRoutes(Router &router)
                [this](const Request &req, Reply reply) {
                    const QString pattern = req.query.queryItemValue(QStringLiteral("pattern"), QUrl::FullyDecoded);
                    auto out = std::make_shared<QJsonArray>();
+                   const bool safe = backend().safeMode();
                    backend().db().run(
-                       [pattern, out](QSqlDatabase &db) {
+                       [pattern, out, safe](QSqlDatabase &db) {
                            for (const TagSuggestion &s :
-                                suggestTags(db, SearchSpec::Scope::Favorites, {}, pattern))
+                                suggestTags(db, SearchSpec::Scope::Favorites, {}, pattern, safe))
                                out->append(QJsonObject{{QStringLiteral("name"), s.name},
                                                        {QStringLiteral("count"), s.count}});
                        },
@@ -249,8 +271,11 @@ void ItemService::registerRoutes(Router &router)
                    const QString itemId = req.params.value(QStringLiteral("id")).toString();
                    auto removed = std::make_shared<bool>(false);
                    auto paths = std::make_shared<QStringList>();
+                   const bool safe = backend().safeMode();
                    backend().db().run(
-                       [itemId, removed, paths](QSqlDatabase &db) {
+                       [itemId, removed, paths, safe](QSqlDatabase &db) {
+                           if (safe && !isSafeItem(db, itemId))
+                               return; // not visible here: reads as not a favorite
                            *removed = removeMemberships(
                                db, {{itemId, QStringLiteral("favorite"), {}}},
                                QDateTime::currentMSecsSinceEpoch(), paths.get());
@@ -278,8 +303,9 @@ void ItemService::registerRoutes(Router &router)
                        QStringList albumIds; ///< Albums that got memberships back.
                    };
                    auto out = std::make_shared<Out>();
+                   const bool safe = backend().safeMode();
                    backend().db().run(
-                       [actionId, out](QSqlDatabase &db) {
+                       [actionId, out, safe](QSqlDatabase &db) {
                            // Which kinds are being restored decides what to announce.
                            QSqlQuery q(db);
                            run(db,
@@ -303,6 +329,8 @@ void ItemService::registerRoutes(Router &router)
                            if (out->undo.restored)
                                out->albumIds = albumIds;
                            for (const QString &id : out->undo.itemIds) {
+                               if (safe && !isSafeItem(db, id))
+                                   continue;
                                SavedRow row;
                                if (loadSavedRow(db, id, &row) && row.mediaState == QLatin1String("ready"))
                                    out->previews.append(QStringLiteral("/api/library/originals/") + id);
@@ -337,11 +365,13 @@ void ItemService::registerRoutes(Router &router)
                        core::collectionSort(req.query.queryItemValue(QStringLiteral("sort"), QUrl::FullyDecoded));
                    auto page = std::make_shared<QJsonObject>();
                    refreshSavedTags(backend()); // non-blocking; shows on the next load
+                   const bool safe = backend().safeMode();
                    backend().db().run(
-                       [q, sort, searched, page](QSqlDatabase &db) {
+                       [q, sort, searched, page, safe](QSqlDatabase &db) {
                            SearchSpec spec;
                            spec.query = q;
                            spec.sort = sort;
+                           spec.safeOnly = safe;
                            const SearchResult result = searchItems(db, spec);
                            page->insert(QStringLiteral("favorites"), presentItems(db, result.rows));
                            page->insert(QStringLiteral("query"), q);

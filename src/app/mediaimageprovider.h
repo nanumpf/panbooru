@@ -19,6 +19,9 @@ public:
     ~MediaImageProvider() override;
     QQuickImageResponse *requestImageResponse(const QString &id,
                                               const QSize &requestedSize) override;
+    /// Drop the decoded-image LRU (also images still decoding). Its hits skip the backend, so the
+    /// app clears it whenever safe mode changes (docs/SAFE-MODE-PLAN.md §3).
+    static void clearCache();
 
 private:
     class Hub;

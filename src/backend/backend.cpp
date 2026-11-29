@@ -37,6 +37,14 @@ bool Backend::open(QString *error)
     return true;
 }
 
+void Backend::setSafeMode(bool on)
+{
+    if (m_safeMode.exchange(on) == on)
+        return;
+    for (const char *kind : {"safeMode", "albums", "items", "favorites", "saved"})
+        emit changed(QString::fromLatin1(kind));
+}
+
 void Backend::shutdown()
 {
     for (Service *s : m_services)

@@ -108,12 +108,28 @@ Popup {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 2
-                            Text {
+                            RowLayout {
                                 Layout.fillWidth: true
-                                text: row.modelData.name
-                                color: Theme.text
-                                font.pixelSize: 14
-                                elide: Text.ElideRight
+                                spacing: 6
+                                // Safe workspace: an indicator, not a control.
+                                Icon {
+                                    visible: row.modelData.safeMode === true
+                                    name: "rating"
+                                    size: 14
+                                    color: Theme.green
+                                    Accessible.ignored: false
+                                    Accessible.role: Accessible.Graphic
+                                    Accessible.name: qsTr("Safe workspace")
+                                    HoverHandler { id: rowShieldHover }
+                                    PbToolTip { visible: rowShieldHover.hovered; text: qsTr("Safe workspace") }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: row.modelData.name
+                                    color: Theme.text
+                                    font.pixelSize: 14
+                                    elide: Text.ElideRight
+                                }
                             }
                             Text {
                                 text: qsTr("Last used %1").arg(root.lastUsed(row.modelData.lastAccessedAt))
@@ -154,19 +170,83 @@ Popup {
                     text: qsTr("New workspace")
                     variant: "primary"
                     enabled: !Workspace.busy
-                    onClicked: { root.pending = { kind: "create" }; prompt.ask(qsTr("New workspace"), Workspace.defaultWorkspaceName()); }
+                    onClicked: { root.pending = { kind: "create" }; createPrompt.ask(Workspace.defaultWorkspaceName()); }
                 }
             }
         }
     }
 
+    // Rename: the name only. A workspace's safe mode can't change after it is created.
     TextPromptDialog {
         id: prompt
         onSubmitted: name => {
             const p = root.pending;
-            if (!p) return;
-            if (p.kind === "create") Workspace.createWorkspace(name);
-            else Workspace.renameWorkspace(p.workspace.id, name);
+            if (!p || !p.workspace) return;
+            Workspace.renameWorkspace(p.workspace.id, name);
+        }
+    }
+
+    // Create: name plus the safe-mode choice, pre-set from Settings ("Create new workspaces in
+    // safe mode"). The choice is fixed for the workspace's lifetime; nothing asks to confirm it.
+    PbDialog {
+        id: createPrompt
+        property bool showError: false
+        title: qsTr("New workspace")
+        confirmText: qsTr("Create")
+        initialFocus: createName
+        manualConfirm: true
+
+        function ask(initial) {
+            showError = false;
+            createName.text = initial || "";
+            safeSwitch.checked = Prefs.safeModeDefault;
+            open();
+        }
+        function submit() {
+            const name = createName.text.trim();
+            if (name.length === 0) {
+                showError = true;
+                return;
+            }
+            accept();
+            Workspace.createWorkspace(name, safeSwitch.checked);
+        }
+
+        onOpened: createName.selectAll()
+        onConfirmRequested: submit()
+
+        Column {
+            width: parent.width
+            spacing: 6
+            PbTextField {
+                id: createName
+                width: parent.width
+                error: createPrompt.showError
+                Accessible.name: qsTr("Workspace name")
+                onTextChanged: if (createPrompt.showError && text.trim().length > 0) createPrompt.showError = false
+                onAccepted: createPrompt.submit()
+            }
+            Text {
+                visible: createPrompt.showError
+                text: qsTr("Enter a name.")
+                color: Theme.red
+                font.pixelSize: 12
+                font.family: Theme.fontFamily
+                Accessible.role: Accessible.AlertMessage
+            }
+            Item { width: 1; height: 6 }
+            PbSwitch {
+                id: safeSwitch
+                text: qsTr("Safe mode")
+            }
+            Text {
+                width: parent.width
+                text: qsTr("Shows only General-rated posts and albums marked “Show in safe mode”. It can't be changed later.")
+                color: Theme.textMuted
+                wrapMode: Text.Wrap
+                font.pixelSize: 11
+                font.family: Theme.fontFamily
+            }
         }
     }
 

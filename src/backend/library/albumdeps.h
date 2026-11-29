@@ -21,15 +21,17 @@ struct SearchedPosts {
 };
 
 /// The library post JSON of docs/api/collections.md ("Library post") for every member of an album,
-/// ordered by `sort` (a `core::collectionSort` name) and filtered by a tag query.
+/// ordered by `sort` (a `core::collectionSort` name) and filtered by a tag query. `safe`: only
+/// General posts (docs/SAFE-MODE-PLAN.md).
 SearchedPosts searchAlbumPosts(QSqlDatabase &db, const QString &albumId, const QString &query,
-                               const QString &sort);
+                               const QString &sort, bool safe);
 
-/// All members in "Date added" order, unfiltered (cover editor candidates).
-QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId);
+/// All members in "Date added" order (cover editor candidates); with `safe`, General ones only.
+QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId, bool safe);
 
 /// `[{name, count}]`: tags of the album's posts starting with `pattern`, by count then name.
-QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QString &pattern);
+QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QString &pattern,
+                            bool safe);
 
 /// Removes one album membership as an undoable action: replaces the open `removal_actions` row,
 /// holds the membership in `removal_memberships`, releases items nothing retains any more.

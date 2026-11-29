@@ -22,7 +22,7 @@ public:
 ///
 /// State (kept fresh from `Backend::changed("albums"|"items")`, no polling):
 ///   albums         list of album maps {id, name, itemCount, createdAt, updatedAt, pinned, pinOrder,
-///                  temporary, temporaryOpenedAt, cover}
+///                  temporary, temporaryOpenedAt, cover, showInSafeMode}
 ///   albumSidebar   {temporary: [ids], pinned: [ids]}
 ///   model          the same rows as an AlbumsModel
 ///   contentChanged()  emitted (debounced) whenever the backend reports album/item changes; pages
@@ -76,6 +76,12 @@ public:
     Q_INVOKABLE void setCover(const QString &id, const QVariantList &coverIds,
                               const QJSValue &callback = QJSValue());
     void setCover(const QString &id, const QVariantList &coverIds, Done done);
+    /// Marks an album "Show in safe mode" (POST /api/library/albums/:id/show-in-safe-mode,
+    /// `{showInSafeMode}`); `data` is the album map. Only possible in a normal workspace: a safe
+    /// workspace replies 403 `SAFE_MODE`. The list follows via `Backend::changed("albums")`.
+    Q_INVOKABLE void setShowInSafeMode(const QString &id, bool show,
+                                       const QJSValue &callback = QJSValue());
+    void setShowInSafeMode(const QString &id, bool show, Done done);
 
     /// Adds one post (a drag/library post map, see `QuickAlbum.dragPost`) to an album.
     Q_INVOKABLE void addPost(const QString &albumId, const QVariantMap &post,
