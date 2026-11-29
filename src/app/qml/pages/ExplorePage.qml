@@ -80,21 +80,12 @@ Item {
                                     ? posts[Math.min(furthest, posts.length - 1)] : null
     /// The post last opened in the viewer (either direction, whether or not tracking).
     readonly property string lastViewedId: Workspace.activeView.lastViewedId || ""
-    readonly property string frontierId: furthest > 0 && furthest <= posts.length ? posts[furthest - 1].id : ""
     /// Re-evaluated on scroll: the dock offers a jump back only when the tile is off-screen.
     readonly property bool lastViewedOffscreen: (gallery.scrollTop, gallery.height, gallery.rowCount,
                                                  lastViewedId !== "" && idSet[lastViewedId] === true
                                                  && !gallery.postVisible(lastViewedId))
     readonly property bool showJumpBack: !tracking && lastViewedOffscreen
     readonly property bool showDock: tracking || showJumpBack
-    readonly property string frontierText: {
-        if (furthest <= 0)
-            return "";
-        if (progress.leftText !== undefined)
-            return progress.left > 0 ? qsTr("Reviewed up to here · %1 left").arg(progress.leftText)
-                                     : qsTr("All reviewed");
-        return qsTr("Reviewed up to here");
-    }
 
     function syncTracking() {
         if (viewId !== "")
@@ -869,11 +860,9 @@ Item {
                    : page.safeFilterEmpty ? qsTr("This filter has no General ratings, and this is a safe workspace.")
                    : qsTr("No results")
         headerHeight: page.rowTop + search.height + 14
-        // When it is also the frontier tile, the boundary says enough.
-        lastViewedId: page.viewerCovers || page.lastViewedId === page.frontierId ? "" : page.lastViewedId
+        lastViewedId: page.viewerCovers ? "" : page.lastViewedId
         progressTracking: page.tracking
         frontierIndex: page.furthest > 0 && !page.viewerCovers ? page.furthest - 1 : -1
-        frontierText: page.frontierText
         totalCount: Workspace.activeView.total || 0
         onOpenPost: index => Workspace.showPost(page.posts[index].id)
         onLoadMore: page.loadMore()

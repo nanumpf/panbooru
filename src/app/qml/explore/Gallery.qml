@@ -10,10 +10,9 @@ import Panbooru
 //   the grid when there are no posts and nothing is loading), rowHeight, header (Component shown
 //   above the rows), headerHeight (blank space above the rows for an overlay, e.g. the floating
 //   search row), scope (applied query map for whole-query selection, see Selection.selectLoaded),
-//   lastViewedId (tile that gets the last-viewed ring), progressTracking (an album is armed: the
+//   lastViewedId (tile that gets the last-viewed badge), progressTracking (an album is armed: the
 //   menu offers "Mark reviewed up to here"), frontierIndex (0-based index of the last reviewed
-//   post, -1 for none: draws the reviewed boundary), frontierText (label on that boundary),
-//   totalCount (the query's total when known, 0 otherwise: sizes the scrollbar's not-loaded
+//   post, -1 for none: that tile gets the "Reviewed up to here" badge), totalCount (the query's total when known, 0 otherwise: sizes the scrollbar's not-loaded
 //   strip), scrollTop (read-only).
 // Signals: openPost(index), loadMore(), retry(), postsRemoved(ids), albumAdded(post) (the tile's
 //   album button added it to the armed album: counts as reviewed; selection clicks do not),
@@ -49,7 +48,6 @@ Item {
     property string lastViewedId: ""
     property bool progressTracking: false
     property int frontierIndex: -1
-    property string frontierText: ""
     property int totalCount: 0
     property real sidePadding: 26
     property bool dragEnabled: true
@@ -514,12 +512,6 @@ Item {
             width: list.width
             height: rowHeight + rowsModel.rowGap
 
-            readonly property int lastIndex: firstIndex + (tiles ? tiles.length : 0) - 1
-            readonly property bool holdsFrontier: root.frontierIndex >= row.firstIndex
-                                                  && root.frontierIndex <= row.lastIndex
-            // The boundary and its label reach into the neighbouring rows' gaps.
-            z: holdsFrontier ? 1 : 0
-
             function tileFor(postIndex) {
                 for (let i = 0; i < repeater.count; ++i) {
                     const t = repeater.itemAt(i);
@@ -547,6 +539,7 @@ Item {
                     favorite: !root.favoritesScope && Favorites.isFavorite(post)
                     heartFilled: root.favoritesScope || Favorites.isFavorite(post)
                     lastViewed: root.lastViewedId !== "" && root.lastViewedId === post.id
+                    frontier: postIndex === root.frontierIndex
                     inTarget: root.source === "gelbooru" && root.quickViewId !== ""
                               && QuickAlbum.target(root.quickViewId).id !== undefined
                               && QuickAlbum.target(root.quickViewId).id !== ""
@@ -574,24 +567,6 @@ Item {
                             tile.Drag.active = true;
                         }, Qt.size(Math.min(width, 220), Math.min(width, 220) * height / width));
                     }
-                }
-            }
-
-            // Reviewed boundary: everything before it in reading order has been reviewed. It runs
-            // under this row up to the frontier tile, up through the gap after that tile, and on
-            // along the gap above the rest of the row.
-            Loader {
-                active: row.holdsFrontier
-                z: 3
-                sourceComponent: FrontierLine {
-                    tiles: row.tiles
-                    frontierIndex: root.frontierIndex
-                    lastIndex: row.lastIndex
-                    sidePadding: root.sidePadding
-                    rowWidth: row.width
-                    rowHeight: row.rowHeight
-                    gap: rowsModel.rowGap
-                    text: root.frontierText
                 }
             }
         }

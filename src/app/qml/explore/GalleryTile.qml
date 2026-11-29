@@ -2,8 +2,10 @@ import QtQuick
 import QtQuick.Shapes
 import Panbooru
 
-// One gallery thumbnail: squircle image, outline rings (favorite, selected, last viewed), hover
-// actions (album, heart), media-type badge, selection badge and the failed-thumbnail retry.
+// One gallery thumbnail: squircle image, selection outline, actions (album, heart: shown on
+// hover, and kept visible while the post is in the armed album / a favorite), state badges on the
+// image (reviewed frontier, last viewed), media-type badge, selection badge and the
+// failed-thumbnail retry.
 // Dumb on purpose: Gallery decides what every gesture means and reacts to the signals.
 //
 // Retry policy (UI Decisions section 3): a failed thumbnail is retried once after 1 s; if that
@@ -12,11 +14,12 @@ Item {
     id: root
 
     required property var post
-    property bool favorite: false          // red outline (suppressed in Favorites by the gallery)
+    property bool favorite: false          // keeps the filled heart visible (off in Favorites)
     property bool heartFilled: favorite
     property bool selected: false
     property bool selecting: false
-    property bool lastViewed: false
+    property bool lastViewed: false        // eye badge
+    property bool frontier: false          // "Reviewed up to here" badge
     property bool inTarget: false          // in the view's armed album
     property string targetName: ""
     property bool library: false
@@ -96,29 +99,17 @@ Item {
         onTriggered: root._nonce += 1
     }
 
-    // Outline rings, outermost first (UI Decisions section 23: inset, follow the squircle).
+    // Selection outline (UI Decisions section 23: inset, follows the squircle). Other states are
+    // icon badges.
     Loader {
         anchors.fill: parent
-        active: root.favorite || root.selected || root.lastViewed
+        active: root.selected
         // A ShapePath only renders as a direct child of a Shape, so each ring is its own Shape.
         sourceComponent: Item {
             id: rings
-            readonly property var list: {
-                const outlines = [];
-                // A selected tile shows the selection outline alone, never a stack of rings.
-                if (root.selected)
-                    return MediaLogic.outlineRings(root.width, root.height,
-                                                   [{ key: "selected", color: "#bfd3f5" }],
-                                                   Theme.tileRadius);
-                // Neutral ring: gold belongs to the reviewed boundary.
-                if (root.lastViewed)
-                    outlines.push({ key: "last-viewed", color: "#eef1f6" });
-                if (root.favorite)
-                    outlines.push({ key: "favorite", color: "#d86d7d" });
-                if (root.selected)
-                    outlines.push({ key: "selected", color: "#bfd3f5" });
-                return MediaLogic.outlineRings(root.width, root.height, outlines, Theme.tileRadius);
-            }
+            readonly property var list: MediaLogic.outlineRings(root.width, root.height,
+                                                                 [{ key: "selected", color: "#bfd3f5" }],
+                                                                 Theme.tileRadius)
             Repeater {
                 model: rings.list
                 delegate: Shape {
@@ -193,25 +184,54 @@ Item {
         color: "white"
     }
 
-    // In the armed album.
-    Rectangle {
-        visible: root.inTarget
-        x: parent.width - width - 8; y: parent.height - height - 8
-        width: 20; height: 20; radius: 10
-        color: "#79c496"
-        Icon { anchors.centerIn: parent; name: "check"; size: 12; color: "#10261a" }
+    // State badges on the image (bottom-right): reviewed frontier, last viewed.
+    Row {
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 7
+        spacing: 5
+        visible: !root.broken
+        Rectangle {
+            visible: root.frontier
+            height: 24; radius: 8
+            width: Math.min(frontierText.implicitWidth + 16, root.width - 14 - (root.lastViewed ? 29 : 0))
+            color: "#b310131c"
+            Text {
+                id: frontierText
+                anchors.centerIn: parent
+                width: Math.min(implicitWidth, parent.width - 16)
+                elide: Text.ElideRight
+                text: qsTr("Reviewed up to here")
+                color: "#e2b84a"
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
+                font.family: Theme.fontFamily
+            }
+        }
+        Rectangle {
+            visible: root.lastViewed
+            width: 24; height: 24; radius: 8
+            color: "#b310131c"
+            Accessible.role: Accessible.StaticText
+            Accessible.name: qsTr("Last viewed")
+            Icon { anchors.centerIn: parent; name: "eye"; size: 14; color: "white" }
+        }
     }
 
     // Hover / focus actions: book-image, then heart (UI Decisions section 5). Shown instantly on
-    // hover, 29 px rounded squares on a dark glass fill.
+    // hover, 29 px rounded squares on a dark glass fill. Each stays visible while its state is on
+    // (in the armed album, a favorite); fading instead of hiding keeps the slots in place.
     component TileAction: Rectangle {
         id: action
         property string iconName
         property color iconColor: "white"
         property color fill: "#9c10131c"
         property color hoverFill: "#d9292e3b"
+        property bool kept: false
         signal activated()
         width: 29; height: 29; radius: 9
+        opacity: root.actionsShown || kept ? 1 : 0
+        enabled: opacity > 0
         activeFocusOnTab: true
         color: actionArea.containsMouse ? action.hoverFill : action.fill
         Accessible.role: Accessible.Button
@@ -234,7 +254,7 @@ Item {
         anchors.right: parent.right
         anchors.margins: 7
         spacing: 5
-        visible: root.actionsShown && !root.broken
+        visible: !root.broken
 
         TileAction {
             id: albumButton
@@ -242,6 +262,7 @@ Item {
             fill: root.inTarget ? "#79c496" : "#9c10131c"
             hoverFill: root.inTarget ? "#79c496" : "#d9292e3b"
             iconColor: root.inTarget ? "#10261a" : "white"
+            kept: root.inTarget
             Accessible.name: root.targetName ? qsTr("Toggle in %1").arg(root.targetName) : qsTr("Add to album")
             onActivated: root.albumClicked(albumButton)
         }
@@ -249,6 +270,7 @@ Item {
             id: heartButton
             iconName: root.heartFilled ? "heart-fill" : "heart"
             iconColor: root.heartFilled ? Theme.red : "white"
+            kept: root.favorite
             Accessible.name: root.heartFilled ? qsTr("Unfavorite") : qsTr("Favorite")
             onActivated: root.heartClicked()
         }
