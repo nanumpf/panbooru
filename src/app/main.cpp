@@ -16,11 +16,43 @@
 #include <QStandardPaths>
 #include <QTimer>
 
+#include <algorithm>
+#include <climits>
 #include <memory>
+
+#if defined(Q_OS_UNIX)
+#include <sys/resource.h>
+#endif
+
+namespace
+{
+/// macOS starts GUI processes with a soft limit of 256 descriptors. Every Qt worker thread holds
+/// a wakeup pipe and every transfer a socket, so a busy gallery can come close; past the limit
+/// Qt aborts when it starts the next thread. Raise the soft limit towards the hard one.
+void raiseOpenFileLimit()
+{
+#if defined(Q_OS_UNIX)
+    rlimit limit{};
+    if (getrlimit(RLIMIT_NOFILE, &limit) != 0)
+        return;
+    rlim_t wanted = 8192;
+#if defined(OPEN_MAX)
+    wanted = std::min<rlim_t>(wanted, OPEN_MAX); // macOS refuses more than OPEN_MAX
+#endif
+    if (limit.rlim_max != RLIM_INFINITY)
+        wanted = std::min(wanted, limit.rlim_max);
+    if (limit.rlim_cur >= wanted)
+        return;
+    limit.rlim_cur = wanted;
+    setrlimit(RLIMIT_NOFILE, &limit);
+#endif
+}
+} // namespace
 
 int main(int argc, char *argv[])
 {
     panbooru::backend::installRedactingMessageHandler();
+    raiseOpenFileLimit();
 
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName("Panbooru");

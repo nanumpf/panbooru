@@ -219,14 +219,14 @@ void GelbooruFetcher::begin(std::shared_ptr<Job> job)
 
 void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target)
 {
-    auto file = std::make_shared<QFile>();
-    if (!job->destFile.isEmpty()) {
-        file->setFileName(job->destFile);
-        if (!file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            fail(job, QStringLiteral("IO"), QStringLiteral("Cannot write the destination file"));
-            return;
-        }
-    }
+    // The destination is opened on the first data, not here: QNAM queues requests beyond its
+    // per-host connection limit, and a file per queued request runs the process out of
+    // descriptors when a gallery asks for a few hundred thumbnails at once.
+    auto file = std::make_shared<QFile>(job->destFile);
+    const bool toFile = !job->destFile.isEmpty();
+    auto openFile = [file] {
+        return file->isOpen() || file->open(QIODevice::WriteOnly | QIODevice::Truncate);
+    };
     QNetworkRequest request(target);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::ManualRedirectPolicy);
@@ -263,8 +263,8 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target)
             }
             return;
         }
-        if (file->isOpen()) {
-            if (file->write(chunk) != chunk.size() && aborted->isEmpty()) {
+        if (toFile) {
+            if ((!openFile() || file->write(chunk) != chunk.size()) && aborted->isEmpty()) {
                 *aborted = QStringLiteral("IO");
                 reply->abort();
             }
@@ -290,7 +290,8 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target)
     connect(reply, &QNetworkReply::finished, this, [=] {
         drain();
         reply->deleteLater();
-        if (file->isOpen())
+        const bool opened = file->isOpen();
+        if (opened)
             file->close();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         auto discardPartial = [&] {
@@ -350,6 +351,13 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target)
             r.error = QStringLiteral("Network error");
             finish(job, r);
             return;
+        }
+        if (toFile && !opened) { // empty body: create the (empty) file
+            if (!openFile()) {
+                fail(job, QStringLiteral("IO"), QStringLiteral("Cannot write the destination file"));
+                return;
+            }
+            file->close();
         }
         recordSuccess(job->kind);
         if (job->destFile.isEmpty())

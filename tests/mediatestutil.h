@@ -38,6 +38,7 @@ public:
     QSet<QString> stall;     ///< write half, then wait for cancellation
     QSet<QString> rejected;  ///< POLICY_REJECTED
     QHash<QString, int> status; ///< forced HTTP status
+    int cancelPollMs = 10;   ///< how often a stalled download looks at its cancel flag
     int fetches = 0;
     int downloads = 0;
 
@@ -96,7 +97,7 @@ public:
                     done(a);
                 }
             });
-            timer->start(10);
+            timer->start(cancelPollMs);
             return;
         }
         QFile f(destFile);

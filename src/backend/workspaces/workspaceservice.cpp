@@ -67,9 +67,11 @@ void rememberCheckpointRatings(RatingRegistry &ratings, const QJsonValue &checkp
             const QJsonObject post = item.toObject();
             const QString rating = post.value("rating").toString();
             ratings.rememberPost(post.value("id").toString(), rating);
-            const QString ref = post.value("mediaRef").toString();
-            if (ref.startsWith(QLatin1String("r:")))
-                ratings.rememberRef(ref, rating);
+            for (const char *key : {"mediaRef", "previewRef", "sampleRef"}) {
+                const QString ref = post.value(QLatin1String(key)).toString();
+                if (ref.startsWith(QLatin1String("r:")))
+                    ratings.rememberRef(ref, rating);
+            }
         }
     }
 }

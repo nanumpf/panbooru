@@ -293,6 +293,27 @@ private slots:
         QCOMPARE(lastReceived, qint64(payload.size()));
     }
 
+    // The destination is opened on the first data; a successful empty body still leaves a file.
+    void emptyDownloadCreatesEmptyFile()
+    {
+        FakeHttpServer server([&](const FakeRequest &) { return FakeResponse(); });
+        GelbooruFetcher f;
+        f.setTestHostOverride("img3.gelbooru.com", QUrl(server.baseUrl()));
+        QTemporaryDir dir;
+        const QString dest = dir.filePath("out.bin");
+        QEventLoop loop;
+        FetchResult res;
+        f.download(kMedia, FetchKind::Media, dest, &loop, {}, [&](const FetchResult &r) {
+            res = r;
+            loop.quit();
+        });
+        QTimer::singleShot(10000, &loop, &QEventLoop::quit);
+        loop.exec();
+        QVERIFY2(res.ok(), qPrintable(res.error));
+        QVERIFY(QFile::exists(dest));
+        QCOMPARE(QFileInfo(dest).size(), 0);
+    }
+
     void downloadCancelAndFailureLeaveNoFile()
     {
         FakeHttpServer server([&](const FakeRequest &) {

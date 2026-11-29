@@ -270,9 +270,16 @@ void DerivativeService::cancel(quint64 id)
         return;
     deliver(m_waiters.take(id), failure(QStringLiteral("CANCELLED"), QStringLiteral("Cancelled")));
     for (auto it = m_flights.begin(); it != m_flights.end(); ++it) {
-        if (it->removeAll(id) > 0 && it->isEmpty()) {
-            if (auto flag = m_abort.value(it.key()))
-                flag->store(true); // nobody waits: stop a raw download
+        if (it->removeAll(id) > 0) {
+            if (it->isEmpty()) {
+                if (auto flag = m_abort.value(it.key()))
+                    flag->store(true); // nobody waits: stop a raw download
+                // A request for the same media from now on starts a new flight instead of
+                // joining one that is being aborted.
+                const QString identity = it.key().section(QLatin1Char('#'), 0, -2);
+                if (m_live.value(identity) == it.key())
+                    m_live.remove(identity);
+            }
             break;
         }
     }
@@ -331,12 +338,16 @@ void DerivativeService::begin(quint64 id, const Request &req)
                 deliver(m_waiters.take(id), failure(plan->code, plan->error));
                 return;
             }
-            const QString key = recipeName(plan->recipe) + QLatin1Char('|') + plan->identity +
-                                (plan->recipe == Recipe::None ? QStringLiteral("|raw") : QString());
-            const bool running = m_flights.contains(key) && !m_flights.value(key).isEmpty();
-            m_flights[key].append(id);
-            if (running)
+            const QString identity = recipeName(plan->recipe) + QLatin1Char('|') + plan->identity +
+                                     (plan->recipe == Recipe::None ? QStringLiteral("|raw") : QString());
+            const QString live = m_live.value(identity);
+            if (!live.isEmpty() && m_flights.contains(live)) {
+                m_flights[live].append(id);
                 return;
+            }
+            const QString key = identity + QLatin1Char('#') + QString::number(++m_flightSeq);
+            m_live[identity] = key;
+            m_flights[key].append(id);
             m_abort[key] = std::make_shared<std::atomic_bool>(false);
             m_progress[key] = progress;
             execute(plan, key);
@@ -348,6 +359,9 @@ void DerivativeService::finishFlight(const QString &key, const Result &result)
     const QList<quint64> ids = m_flights.take(key);
     m_abort.remove(key);
     m_progress.remove(key);
+    const QString identity = key.section(QLatin1Char('#'), 0, -2);
+    if (m_live.value(identity) == key)
+        m_live.remove(identity);
     for (quint64 id : ids) {
         if (!m_waiters.contains(id))
             continue;
@@ -408,7 +422,9 @@ void DerivativeService::execute(const std::shared_ptr<Plan> &plan, const QString
             finishFlight(key, r);
             return;
         }
-        const QString part = file + QStringLiteral(".part");
+        // Per flight: an aborted flight for the same file may still be finishing.
+        const QString part = file + QLatin1Char('.') + key.section(QLatin1Char('#'), -1) +
+                             QStringLiteral(".part");
         auto abort = m_abort.value(key);
         auto progress = m_progress.value(key);
         fetcher->download(

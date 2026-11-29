@@ -80,7 +80,11 @@ private:
     void pruneCache();
 
     QHash<quint64, Waiter> m_waiters;
-    QHash<QString, QList<quint64>> m_flights; ///< flight key -> waiter ids
+    /// Flight key ("<identity>#<n>", unique per flight) -> waiter ids. A flight whose waiters all
+    /// cancelled stays here (empty) until its work ends, so a late finish reaches nobody.
+    QHash<QString, QList<quint64>> m_flights;
+    QHash<QString, QString> m_live;           ///< identity -> flight new requests may join
+    quint64 m_flightSeq = 0;
     QHash<QString, std::shared_ptr<std::atomic_bool>> m_abort;
     QHash<QString, std::function<void(qint64, qint64)>> m_progress;
     QCache<QString, Result> m_hits;           ///< ref|recipe -> last good result

@@ -194,6 +194,43 @@ private slots:
         QCOMPARE(env.fetcher->downloads, 1);
     }
 
+    // Closing a workspace cancels every tile; reopening asks for the same media while the
+    // cancelled download is still winding down. The late abort must not fail the new request.
+    void cancelledFlightDoesNotFailItsSuccessor()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/thumb.jpg";
+        env.fetcher->files[url] = QByteArray(2048, 'x');
+        env.fetcher->stall.insert(url);
+        env.fetcher->cancelPollMs = 200; // a queued transfer notices its abort late
+        auto *svc = env.svc<DerivativeService>();
+        const QString ref = MediaRef::remote(QUrl(url));
+        QObject context;
+
+        QString firstCode;
+        const quint64 first = svc->request({ref, Recipe::None}, &context,
+                                           [&](const DerivativeService::Result &r) { firstCode = r.code; });
+        QTRY_COMPARE(env.fetcher->downloads, 1);
+        svc->cancel(first);
+
+        bool secondDone = false;
+        DerivativeService::Result second;
+        const quint64 again = svc->request({ref, Recipe::None}, &context,
+                                           [&](const DerivativeService::Result &r) {
+                                               secondDone = true;
+                                               second = r;
+                                           });
+        QTRY_COMPARE(env.fetcher->downloads, 2); // a new flight, not the aborting one
+        QTRY_COMPARE(firstCode, QString("CANCELLED"));
+        QTest::qWait(500); // the first flight's abort lands in the meantime
+        QVERIFY2(!secondDone, qPrintable(second.code));
+
+        env.fetcher->stall.remove(url);
+        svc->cancel(again);
+        QTRY_VERIFY(secondDone);
+        QCOMPARE(second.code, QString("CANCELLED"));
+    }
+
     void policyRejectionSurfaces()
     {
         Env env(newDir());

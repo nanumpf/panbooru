@@ -118,6 +118,11 @@ std::optional<QJsonObject> postFrom(const QJsonValue &value)
         out.insert("kind", kind);
     if (post.value("mediaType").isString())
         out.insert("mediaType", post.value("mediaType"));
+    // Native-only (not in the TypeScript original): Gelbooru's own preview and sample files.
+    // Without them a restored tile would render its thumbnail from the full-size original.
+    for (const char *key : {"previewRef", "sampleRef"})
+        if (post.value(QLatin1String(key)).isString())
+            out.insert(QLatin1String(key), post.value(QLatin1String(key)));
     return out;
 }
 
@@ -239,6 +244,8 @@ QJsonObject persistedPost(const QJsonObject &post)
         out.insert("postedAt", post.value("postedAt"));
     truthyString("kind");
     truthyString("mediaType");
+    truthyString("previewRef"); // native-only, see postFrom
+    truthyString("sampleRef");
     return out;
 }
 

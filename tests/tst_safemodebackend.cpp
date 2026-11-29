@@ -260,20 +260,27 @@ private slots:
         const QString goodRef = MediaRef::remote(QUrl("https://img3.gelbooru.com/images/a/b/good.png"));
         const QString badRef = MediaRef::remote(QUrl("https://img3.gelbooru.com/images/a/b/bad.png"));
         const QString bareRef = MediaRef::remote(QUrl("https://img3.gelbooru.com/images/a/b/bare.png"));
+        const QString goodPreview = MediaRef::remote(QUrl("https://img3.gelbooru.com/thumbnails/a/b/good.jpg"));
+        const QString badPreview = MediaRef::remote(QUrl("https://img3.gelbooru.com/thumbnails/a/b/bad.jpg"));
         QJsonObject bare = checkpointPost("503", "", bareRef);
         bare.remove("rating");
+        QJsonObject good = checkpointPost("501", "general", goodRef);
+        good.insert("previewRef", goodPreview);
+        QJsonObject bad = checkpointPost("502", "explicit", badRef);
+        bad.insert("previewRef", badPreview);
         const QJsonObject body{
             {"updatedAt", double(QDateTime::currentMSecsSinceEpoch() + 60'000)},
-            {"checkpoint", checkpointWith(QJsonArray{checkpointPost("501", "general", goodRef),
-                                                     checkpointPost("502", "explicit", badRef), bare})}};
+            {"checkpoint", checkpointWith(QJsonArray{good, bad, bare})}};
         QVERIFY(obj(tb.call("PUT", "/api/workspaces/" + id + "/checkpoint", body)).value("applied").toBool());
         QVERIFY(!tb.backend->ratings().isSafeRef(goodRef));
         QVERIFY(tb.call("POST", "/api/workspaces/" + id + "/claim", QJsonObject{}).ok);
         RatingRegistry &r = tb.backend->ratings();
         QVERIFY(r.isSafePost("501"));
         QVERIFY(r.isSafeRef(goodRef));
+        QVERIFY(r.isSafeRef(goodPreview)); // restored tiles load Gelbooru's preview
         QVERIFY(!r.isSafePost("502"));
         QVERIFY(!r.isSafeRef(badRef));
+        QVERIFY(!r.isSafeRef(badPreview));
         QVERIFY(!r.isSafePost("503"));
         QVERIFY(!r.isSafeRef(bareRef));
     }

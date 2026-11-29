@@ -142,6 +142,25 @@ private slots:
         QCOMPARE(activeView(forward(back(changed))).query, QString("night"));
     }
 
+    // Native-only fields: restored remote tiles keep Gelbooru's preview and sample files.
+    void checkpointKeepsPreviewAndSampleRefs()
+    {
+        const QJsonObject post{{"id", "1"},           {"width", 4000},
+                               {"height", 6000},      {"tags", QJsonArray{"a"}},
+                               {"mediaRef", "r:file"}, {"previewRef", "r:preview"},
+                               {"sampleRef", "r:sample"}};
+        const QJsonObject draft{
+            {"views", QJsonArray{QJsonObject{{"id", "v"}, {"query", "a"}, {"posts", QJsonArray{post}}}}},
+            {"activeId", "v"}};
+        QList<ExplorationView> views = explorationViews(sanitizeCheckpoint(draft).views);
+        QCOMPARE(views.size(), 1);
+        const WorkspaceCheckpoint saved = sanitizeCheckpoint(checkpointFromViews(views, "v"));
+        const QJsonObject restored = jsonOf(saved).value("views").toArray().at(0).toObject()
+                                         .value("posts").toArray().at(0).toObject();
+        QCOMPARE(restored.value("previewRef").toString(), QString("r:preview"));
+        QCOMPARE(restored.value("sampleRef").toString(), QString("r:sample"));
+    }
+
     void checkpointKeepsNoNavigationHistoryOrViewerState()
     {
         const auto saved = sanitizeCheckpoint(
