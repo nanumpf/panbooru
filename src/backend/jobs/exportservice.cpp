@@ -221,7 +221,7 @@ QString cleanLabel(const QString &s)
 {
     QString out;
     for (const QChar c : s)
-        if (c.isLetterOrNumber() && c.unicode() < 128 || c == QLatin1Char('.') || c == QLatin1Char('_') ||
+        if ((c.isLetterOrNumber() && c.unicode() < 128) || c == QLatin1Char('.') || c == QLatin1Char('_') ||
             c == QLatin1Char('-'))
             out.append(c);
     return out.isEmpty() ? QStringLiteral("original") : out;

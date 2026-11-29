@@ -23,6 +23,13 @@
 #include <QUuid>
 #include <QtTest>
 
+/// Opens `f` for writing or aborts the test run (fixture setup has no QVERIFY context).
+inline void openForWrite(QFile &f)
+{
+    if (!f.open(QIODevice::WriteOnly))
+        qFatal("cannot open %s for writing", qPrintable(f.fileName()));
+}
+
 #define MUST(x) do { if (!(x)) qFatal("MUST failed: %s", #x); } while (0)
 
 namespace mt
@@ -83,7 +90,7 @@ public:
         const QByteArray bytes = files.value(key);
         if (stallAll || stall.contains(key)) {
             QFile f(destFile);
-            f.open(QIODevice::WriteOnly);
+            openForWrite(f);
             f.write(bytes.left(bytes.size() / 2));
             f.close();
             progress(bytes.size() / 2, bytes.size());
@@ -101,7 +108,7 @@ public:
             return;
         }
         QFile f(destFile);
-        f.open(QIODevice::WriteOnly);
+        openForWrite(f);
         f.write(bytes);
         f.close();
         r.status = 200;
@@ -213,7 +220,7 @@ struct Env {
         QString tmp = backend->paths().tmp() + "/seed-" + sha;
         QDir().mkpath(backend->paths().tmp());
         QFile f(tmp);
-        f.open(QIODevice::WriteOnly);
+        openForWrite(f);
         f.write(bytes);
         f.close();
         const QString rel = svc<OriginalStore>()->promoteFile(tmp, sha, ext);

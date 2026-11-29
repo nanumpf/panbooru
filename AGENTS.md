@@ -13,7 +13,8 @@ native services, but it is never modified, never built or run from here, and nev
 - `src/store/` — SQLite connection, versioned migrations, `DbThread`.
 - `src/backend/` — in-process services (`Backend` facade, router shim, source, library, media, jobs,
   workspaces, secret store, redacting logger). No QtQuick.
-- `src/app/` — executable and QML (`Panbooru` module).
+- `src/app/` — `panbooru_app` (controllers, models, the `Panbooru` QML module; tests link it) and the
+  executable (`main.cpp` only).
 - `tests/` — Qt Test. `tests/vectors/*.json` are generated from the TypeScript originals; do not edit by hand.
 - `tools/import-legacy/` — one-time, read-only importer for a legacy Node-server data directory.
 - `tools/export-vectors/` — regenerates vectors from a server checkout (`PANBOORU_DIR`).
@@ -27,6 +28,10 @@ Build and test need no server and no network:
 ```bash
 cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 ```
+
+The dev preset builds with `-Wall -Wextra -Wpedantic -Werror`. The `asan` (AddressSanitizer and
+UBSan) and `tsan` (ThreadSanitizer) presets build into `build/asan` and `build/tsan`; run them with
+`cmake --preset asan && cmake --build --preset asan && ctest --preset asan` (same for `tsan`).
 
 Run the app: `./build/dev/src/app/panbooru-qt` (Linux) or `open build/dev/src/app/panbooru-qt.app` (macOS).
 `PANBOORU_DATA_DIR` points it at another data directory.

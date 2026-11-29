@@ -510,7 +510,7 @@ void SourceService::dateBounds(const Request &request, Reply reply)
     };
     auto pending = std::make_shared<Pending>();
     pending->remaining = (from.isEmpty() ? 0 : 1) + (to.isEmpty() ? 0 : 1);
-    auto complete = [this, pending, failure, reply, hasFrom = !from.isEmpty(),
+    auto complete = [pending, failure, reply, hasFrom = !from.isEmpty(),
                      hasTo = !to.isEmpty()]() {
         if (--pending->remaining > 0)
             return;

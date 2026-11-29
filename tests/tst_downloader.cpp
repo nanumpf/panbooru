@@ -37,7 +37,8 @@ private slots:
     {
         QTemporaryDir dir;
         QCOMPARE(Downloader::uniquePath(dir.path(), "a.png"), dir.path() + "/a.png");
-        QFile(dir.path() + "/a.png").open(QIODevice::WriteOnly);
+        QFile file(dir.path() + "/a.png");
+        QVERIFY(file.open(QIODevice::WriteOnly));
         QCOMPARE(Downloader::uniquePath(dir.path(), "a.png"), dir.path() + "/a (1).png");
     }
 

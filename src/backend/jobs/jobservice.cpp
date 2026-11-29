@@ -327,7 +327,7 @@ void JobService::verify(Active *job)
     const qint64 announced = job->total;
     auto out = std::make_shared<Verified>();
 
-    QThreadPool::globalInstance()->start([=] {
+    QThreadPool::globalInstance()->start([=, this] {
         QFile file(tmp);
         if (!file.open(QIODevice::ReadOnly)) {
             out->error = QStringLiteral("verification failed");

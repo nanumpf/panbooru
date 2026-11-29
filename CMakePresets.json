@@ -1,6 +1,10 @@
 {
 	"version": 6,
-	"cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+	"cmakeMinimumRequired": {
+		"major": 3,
+		"minor": 25,
+		"patch": 0
+	},
 	"configurePresets": [
 		{
 			"name": "dev",
@@ -9,7 +13,8 @@
 			"binaryDir": "${sourceDir}/build/dev",
 			"cacheVariables": {
 				"CMAKE_BUILD_TYPE": "Debug",
-				"CMAKE_PREFIX_PATH": "$env{QT_ROOT_DIR}"
+				"CMAKE_PREFIX_PATH": "$env{QT_ROOT_DIR}",
+				"PANBOORU_WERROR": "ON"
 			}
 		},
 		{
@@ -21,18 +26,71 @@
 				"CMAKE_BUILD_TYPE": "Release",
 				"CMAKE_PREFIX_PATH": "$env{QT_ROOT_DIR}"
 			}
+		},
+		{
+			"name": "asan",
+			"displayName": "Debug + AddressSanitizer/UBSan (Ninja)",
+			"inherits": "dev",
+			"binaryDir": "${sourceDir}/build/asan",
+			"cacheVariables": {
+				"PANBOORU_SANITIZE": "address,undefined"
+			}
+		},
+		{
+			"name": "tsan",
+			"displayName": "Debug + ThreadSanitizer (Ninja)",
+			"inherits": "dev",
+			"binaryDir": "${sourceDir}/build/tsan",
+			"cacheVariables": {
+				"PANBOORU_SANITIZE": "thread"
+			}
 		}
 	],
 	"buildPresets": [
-		{ "name": "dev", "configurePreset": "dev" },
-		{ "name": "release", "configurePreset": "release" }
+		{
+			"name": "dev",
+			"configurePreset": "dev"
+		},
+		{
+			"name": "release",
+			"configurePreset": "release"
+		},
+		{
+			"name": "asan",
+			"configurePreset": "asan"
+		},
+		{
+			"name": "tsan",
+			"configurePreset": "tsan"
+		}
 	],
 	"testPresets": [
 		{
 			"name": "dev",
 			"configurePreset": "dev",
-			"output": { "outputOnFailure": true },
-			"environment": { "QT_QPA_PLATFORM": "offscreen" }
+			"output": {
+				"outputOnFailure": true
+			},
+			"environment": {
+				"QT_QPA_PLATFORM": "offscreen"
+			}
+		},
+		{
+			"name": "asan",
+			"inherits": "dev",
+			"configurePreset": "asan",
+			"environment": {
+				"ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1",
+				"UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"
+			}
+		},
+		{
+			"name": "tsan",
+			"inherits": "dev",
+			"configurePreset": "tsan",
+			"environment": {
+				"TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1"
+			}
 		}
 	]
 }

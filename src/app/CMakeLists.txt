@@ -1,9 +1,11 @@
-# The executable and the `Panbooru` QML module.
+# `panbooru_app`: the controllers, models and the `Panbooru` QML module, as a static library that
+# the executable and the tests both link. `panbooru-qt` is only main.cpp.
 # C++ sources (*.cpp/*.h here) and every file under qml/ and icons/ are picked up automatically.
 # A QML file is registered under its base name, so names must be unique across qml/ subfolders.
 # QML singletons: list them in PANBOORU_QML_SINGLETONS (paths relative to this directory).
 file(GLOB PANBOORU_APP_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/*.h)
+list(REMOVE_ITEM PANBOORU_APP_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
 file(GLOB_RECURSE PANBOORU_QML_ABS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/qml/*.qml)
 file(GLOB_RECURSE PANBOORU_ASSETS_ABS CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/icons/*.svg)
@@ -32,18 +34,19 @@ foreach(file IN LISTS PANBOORU_ASSETS_ABS)
 endforeach()
 set_source_files_properties(${PANBOORU_QML_SINGLETONS} PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
-qt_add_executable(panbooru-qt ${PANBOORU_APP_SOURCES})
+qt_add_library(panbooru_app STATIC ${PANBOORU_APP_SOURCES})
 
-qt_add_qml_module(panbooru-qt
+qt_add_qml_module(panbooru_app
     URI Panbooru
+    OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/Panbooru
     VERSION 1.0
     QML_FILES ${PANBOORU_QML_FILES}
     RESOURCES ${PANBOORU_ASSETS}
 )
 
-target_link_libraries(panbooru-qt PRIVATE
+target_include_directories(panbooru_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(panbooru_app PUBLIC
     panbooru_core
-   
     panbooru_store
     panbooru_backend
     Qt6::Sql
@@ -56,13 +59,15 @@ target_link_libraries(panbooru-qt PRIVATE
     Qt6::Svg
 )
 
+qt_add_executable(panbooru-qt main.cpp)
+target_link_libraries(panbooru-qt PRIVATE panbooru_app panbooru_appplugin)
 set_target_properties(panbooru-qt PROPERTIES
     MACOSX_BUNDLE ON
     WIN32_EXECUTABLE ON
 )
 
 # Shaders for the UI kit (squircle clip, icon tint). Compiled to .qsb at build time.
-qt_add_shaders(panbooru-qt "shaders"
+qt_add_shaders(panbooru_app "shaders"
     PREFIX "/shaders"
     BASE shaders
     FILES
@@ -104,7 +109,7 @@ endif()
 
 # Dev only: debug builds load QML from the source tree and take reload/quit commands from
 # build/<preset>/dev-reload/ (src/app/devreload.h, tools/dev/reload).
-target_compile_definitions(panbooru-qt PRIVATE
+target_compile_definitions(panbooru_app PUBLIC
     $<$<CONFIG:Debug>:PANBOORU_DEV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}">
     $<$<CONFIG:Debug>:PANBOORU_DEV_RELOAD_DIR="${CMAKE_BINARY_DIR}/dev-reload">
 )

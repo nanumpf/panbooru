@@ -610,7 +610,7 @@ void CollectionImportService::registerRoutes(Router &router)
                          {"timeZone", core::validTimeZone(draft.value(QStringLiteral("timeZone")).toString())}};
         backend().router().dispatch(
             QStringLiteral("POST"), QStringLiteral("/api/source/gelbooru/date-bounds"), body,
-            [this, create, reply = std::move(reply)](const Result &bounds) mutable {
+            [create, reply = std::move(reply)](const Result &bounds) mutable {
                 if (!bounds.ok) {
                     reply(bounds);
                     return;

@@ -201,7 +201,7 @@ private slots:
             {{"views", QJsonArray{QJsonObject{{"id", "a"}, {"query", "  raw  "}}}},
              {"activeId", "a"}});
         QCOMPARE(workspaceNameFor(checkpoint), QString("raw"));
-        checkpoint.views[0].applied = AppliedView{QString(200, 'x'), {}, {}, "Newest"};
+        checkpoint.views[0].applied = AppliedView{.query = QString(200, 'x'), .sort = "Newest"};
         QCOMPARE(workspaceNameFor(checkpoint).size(), 80);
         QCOMPARE(workspaceNameFor(emptyCheckpoint()), QString("Workspace"));
     }

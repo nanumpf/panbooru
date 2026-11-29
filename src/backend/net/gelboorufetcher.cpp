@@ -287,7 +287,7 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target)
         if (job->progress)
             deliver(job->context, job->hasContext, [job, got, total] { job->progress(got, total); });
     });
-    connect(reply, &QNetworkReply::finished, this, [=] {
+    connect(reply, &QNetworkReply::finished, this, [=, this] {
         drain();
         reply->deleteLater();
         const bool opened = file->isOpen();

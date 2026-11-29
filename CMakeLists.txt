@@ -10,6 +10,25 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS
     Core Gui Qml Quick QuickControls2 Network Multimedia Svg ShaderTools Sql Test)
 qt_standard_project_setup(REQUIRES 6.8)
 
+# Warnings for every target. PANBOORU_WERROR (on in the dev preset) turns them into errors.
+option(PANBOORU_WERROR "Treat compiler warnings as errors" OFF)
+if(MSVC)
+    add_compile_options(/W4)
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+if(PANBOORU_WERROR)
+    add_compile_options($<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>)
+endif()
+
+# PANBOORU_SANITIZE=address,undefined (or thread) builds everything with those sanitizers;
+# the asan and tsan presets set it.
+set(PANBOORU_SANITIZE "" CACHE STRING "Comma-separated -fsanitize= list, empty for none")
+if(PANBOORU_SANITIZE)
+    add_compile_options(-fsanitize=${PANBOORU_SANITIZE} -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=${PANBOORU_SANITIZE})
+endif()
+
 add_subdirectory(src/core)
 add_subdirectory(src/store)
 add_subdirectory(src/backend)

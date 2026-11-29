@@ -1,4 +1,4 @@
-# In-process backend: router, services, secret store. No QtGui/QtQuick.
+# In-process backend: services, secret store. zlib backs the archive reader and ZIP export. No QtGui/QtQuick.
 # Subdirectories hold one service each (source/, library/, media/, jobs/); they are globbed
 # recursively so a service owner only adds files inside their own folder.
 file(GLOB_RECURSE PANBOORU_BACKEND_SOURCES CONFIGURE_DEPENDS
@@ -10,6 +10,3 @@ target_link_libraries(panbooru_backend PUBLIC panbooru_core panbooru_store Qt6::
 if(APPLE)
     target_link_libraries(panbooru_backend PUBLIC "-framework Security" "-framework CoreFoundation")
 endif()
-# zlib: archive import (ZIP reader) and, in the media service, the ZIP exporter.
-find_package(ZLIB REQUIRED)
-target_link_libraries(panbooru_backend PUBLIC ZLIB::ZLIB)

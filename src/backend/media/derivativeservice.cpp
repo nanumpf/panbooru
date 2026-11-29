@@ -563,7 +563,7 @@ void DerivativeService::renderLocal(const std::shared_ptr<Plan> &plan, const QSt
     const int priority = 0;
     auto out = std::make_shared<RenderResult>();
     m_pool.start(
-        [=] {
+        [=, this] {
             *out = renderAndWrite(plan, root, tmp, [&] {
                 QFile file(plan->localPath);
                 if (!file.open(QIODevice::ReadOnly)) {
@@ -576,7 +576,7 @@ void DerivativeService::renderLocal(const std::shared_ptr<Plan> &plan, const QSt
             });
             QMetaObject::invokeMethod(
                 this,
-                [=] {
+                [=, this] {
                     if (!out->ok && plan->fallbackUrl.isValid() &&
                         (out->errorCode == QLatin1String("TOO_LARGE") ||
                          out->errorCode == QLatin1String("DECODE_FAILED"))) {
@@ -601,14 +601,14 @@ void DerivativeService::renderBytes(const std::shared_ptr<Plan> &plan, const QSt
     const QString root = backend().paths().root;
     const QString tmp = backend().paths().tmp();
     auto out = std::make_shared<RenderResult>();
-    m_pool.start([=] {
+    m_pool.start([=, this] {
         *out = renderAndWrite(plan, root, tmp, [&] {
             QBuffer buffer;
             buffer.setData(bytes);
             buffer.open(QIODevice::ReadOnly);
             return renderDerivative(&buffer, bytes.size(), plan->recipe);
         });
-        QMetaObject::invokeMethod(this, [=] { persist(plan, key, *out); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [=, this] { persist(plan, key, *out); }, Qt::QueuedConnection);
     });
 }
 

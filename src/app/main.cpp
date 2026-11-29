@@ -10,6 +10,7 @@
 #include <QGuiApplication>
 #include <QLockFile>
 #include <QQmlApplicationEngine>
+#include <QQmlExtensionPlugin>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -23,6 +24,9 @@
 #if defined(Q_OS_UNIX)
 #include <sys/resource.h>
 #endif
+
+// The `Panbooru` module lives in the panbooru_app static library.
+Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
 
 namespace
 {

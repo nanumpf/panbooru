@@ -250,14 +250,14 @@ private slots:
         QObject context;
 
         QString firstCode;
-        const quint64 first = svc->request({ref, Recipe::None}, &context,
+        const quint64 first = svc->request({ref, Recipe::None, 0, {}}, &context,
                                            [&](const DerivativeService::Result &r) { firstCode = r.code; });
         QTRY_COMPARE(env.fetcher->downloads, 1);
         svc->cancel(first);
 
         bool secondDone = false;
         DerivativeService::Result second;
-        const quint64 again = svc->request({ref, Recipe::None}, &context,
+        const quint64 again = svc->request({ref, Recipe::None, 0, {}}, &context,
                                            [&](const DerivativeService::Result &r) {
                                                secondDone = true;
                                                second = r;
