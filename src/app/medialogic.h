@@ -105,6 +105,12 @@ public:
     Q_INVOKABLE QString viewerSize() const;
     Q_INVOKABLE QList<int> neighborOffsets(double direction, double count) const;
     Q_INVOKABLE QString mediaBaseFor(const QVariantMap &post, bool library) const;
+    /// Gallery thumb / viewer preview path. Remote posts use Gelbooru's own thumbnail as-is
+    /// (`previewRef`), like the web client; library items keep the `thumb` derivative.
+    Q_INVOKABLE QString thumbPath(const QVariantMap &post, bool library) const;
+    /// Gelbooru's own sample image as-is (`sampleRef`) for remote posts; empty when the post has
+    /// no distinct sample (the caller then falls back to `?recipe=sample`).
+    Q_INVOKABLE QString samplePath(const QVariantMap &post, bool library) const;
     Q_INVOKABLE QVariantList warmPlan(const QVariantMap &post, bool library) const;
     Q_INVOKABLE QVariantList neighborWarmPlan(const QVariantList &posts, const QString &id,
                                               double direction, bool library) const;

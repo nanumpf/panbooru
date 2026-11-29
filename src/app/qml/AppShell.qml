@@ -107,5 +107,13 @@ FocusScope {
         }
     }
 
+    // The viewer overlay: above the sidebar and the page, below the workspace picker.
+    Item {
+        id: viewerHost
+        anchors.fill: parent
+        Component.onCompleted: Shell.viewerHost = viewerHost
+        Component.onDestruction: if (Shell.viewerHost === viewerHost) Shell.viewerHost = null
+    }
+
     WorkspacePicker {}
 }

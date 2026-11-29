@@ -16,6 +16,12 @@ Item {
     property bool fullscreen: false
     property real reservedRight: 0
     property bool leftSidebarOpen: false
+    /// Back button and icon bar slide in with the open morph and out on close (web `chrome-in`).
+    property bool chromeIn: true
+    /// The open/close morph is flying: edge buttons stay hidden.
+    property bool morphing: false
+    /// Off until the viewer has decided how it opens (no animation from defaults).
+    property bool motion: true
     /// Item the album picker anchors to.
     readonly property alias albumButton: albumBtn
 
@@ -49,10 +55,10 @@ Item {
         property string label
         signal clicked()
         width: 44; height: 44; radius: 22
-        color: "#b3101318"
+        color: Theme.viewerGlass
         border.width: 1
-        border.color: "#1affffff"
-        opacity: wanted && eb.enabled ? 1 : 0
+        border.color: Theme.glassBorder
+        opacity: wanted && eb.enabled && !root.morphing ? 1 : 0
         visible: opacity > 0.01
         Behavior on opacity { NumberAnimation { duration: 150 } }
         Accessible.role: Accessible.Button
@@ -86,14 +92,21 @@ Item {
         onClicked: root.nextClicked()
     }
 
+    component MorphNumber: NumberAnimation {
+        duration: Theme.viewerMorphMs
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Theme.viewerMorphCurve
+    }
+
     // Back button, top-left.
     Rectangle {
         id: back
-        x: 20; y: 20; width: 44; height: 44; radius: 22
-        color: "#b3101318"; border.width: 1; border.color: "#1affffff"
-        opacity: root.controlsShown ? 1 : 0
+        x: 20; y: 20 + (root.chromeIn ? 0 : -36); width: 44; height: 44; radius: 22
+        color: Theme.viewerGlass; border.width: 1; border.color: Theme.glassBorder
+        opacity: root.chromeIn && root.controlsShown ? 1 : 0
         visible: opacity > 0.01
-        Behavior on opacity { NumberAnimation { duration: Theme.fadeMs } }
+        Behavior on opacity { enabled: root.motion; MorphNumber {} }
+        Behavior on y { enabled: root.motion; MorphNumber {} }
         Accessible.role: Accessible.Button
         Accessible.onPressAction: root.backClicked()
         Accessible.name: qsTr("Back to gallery")
@@ -106,15 +119,16 @@ Item {
         id: bar
         anchors.top: parent.top
         anchors.right: parent.right
-        anchors.topMargin: 8
+        anchors.topMargin: 8 + (root.chromeIn ? 0 : -36)
         anchors.rightMargin: 8
         width: row.width + 10
-        height: 44 + 10
+        height: 38 + 10
         radius: 14
-        color: "#b3101318"; border.width: 1; border.color: "#1affffff"
-        opacity: (root.controlsShown || root.panelOpen) ? 1 : 0
+        color: Theme.viewerGlass; border.width: 1; border.color: Theme.glassBorder
+        opacity: root.chromeIn && (root.controlsShown || root.panelOpen) ? 1 : 0
         visible: opacity > 0.01
-        Behavior on opacity { NumberAnimation { duration: Theme.fadeMs } }
+        Behavior on opacity { enabled: root.motion; MorphNumber {} }
+        Behavior on anchors.topMargin { enabled: root.motion; MorphNumber {} }
 
         component BarButton: Rectangle {
             id: bb
@@ -124,7 +138,7 @@ Item {
             property color tint: "white"
             signal clicked()
             width: 38; height: 38; radius: 9
-            color: bma.pressed ? "#26ffffff" : (bma.containsMouse || active) ? "#1affffff" : "transparent"
+            color: bma.containsMouse ? "#14ffffff" : "transparent"
             Accessible.role: Accessible.Button
             Accessible.onPressAction: bb.clicked()
             Accessible.name: label
@@ -144,7 +158,7 @@ Item {
             anchors.centerIn: parent
             spacing: 2
             BarButton { id: albumBtn; iconName: "book-image"; label: qsTr("Album selector"); active: root.albumOpen; onClicked: root.albumClicked() }
-            BarButton { iconName: "heart"; label: qsTr("Favorite"); tint: root.favorite ? Theme.red : "white"; active: root.favorite; onClicked: root.favoriteClicked() }
+            BarButton { iconName: root.favorite ? "heart-fill" : "heart"; label: qsTr("Favorite"); tint: root.favorite ? "#ff899c" : "white"; onClicked: root.favoriteClicked() }
             BarButton { iconName: "download"; label: qsTr("Download original"); onClicked: root.downloadClicked() }
             BarButton { iconName: "external"; label: qsTr("Open Gelbooru page"); onClicked: root.externalClicked() }
             BarButton { iconName: "full"; label: qsTr("Fullscreen"); active: root.fullscreen; onClicked: root.fullscreenClicked() }

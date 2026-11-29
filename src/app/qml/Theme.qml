@@ -34,6 +34,8 @@ QtObject {
 
     // Motion
     readonly property int viewerMorphMs: 420
+    /// cubic-bezier(0.16, 1, 0.3, 1) as an Easing.BezierSpline curve.
+    readonly property var viewerMorphCurve: [0.16, 1, 0.3, 1, 1, 1]
     readonly property int fastMs: 150
 
     // --- UI kit tokens (from routes/layout.css) ---
@@ -53,6 +55,8 @@ QtObject {
     readonly property color tileBg: "#191e25"
     readonly property color glassBg: "#14171b"
     readonly property color glassBorder: "#12ffffff"
+    /// `.glass` fill (#14171b87) for controls floating over the viewer.
+    readonly property color viewerGlass: "#8714171b"
 
     // Controls
     readonly property color buttonBg: "#2c3442"

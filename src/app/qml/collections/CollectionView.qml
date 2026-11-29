@@ -1,11 +1,11 @@
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Panbooru
 
-// Shared body of the Album and Favorites pages: heading, local-library search (query, sort,
-// tag suggestions), the Gallery over the library posts, selection actions (album, favorite,
-// download, remove with undo) and the Viewer overlay.
+// Shared body of the Album and Favorites pages: an opaque floating header (page title over the
+// Explore SearchRow without save-search; hides while scrolling down, returns on scrolling up),
+// local-library search (query, sort, tag suggestions), the Gallery over the library posts,
+// selection actions (album, favorite, download, remove with undo) and the Viewer overlay.
 //
 //   CollectionView { kind: "album"; albumId: "..." }   or   CollectionView { kind: "favorites" }
 //
@@ -22,6 +22,10 @@ FocusScope {
     property var posts: []                  // gallery posts (queued downloads hidden)
     property string query: ""               // applied query
     property string sort: "Date added"      // applied sort
+    // Applied rating / media filters. The library search takes only a query and a sort, so these
+    // filter the loaded items locally (empty = everything).
+    property var ratingFilter: []
+    property var mediaFilter: []
     property string explanation: ""
     property bool searched: false
     property bool loading: true
@@ -69,14 +73,37 @@ FocusScope {
             view.items = p.items || [];
             view.explanation = p.explanation || "";
             view.searched = !!p.searched;
-            view.posts = CollectionData.galleryPosts(view.items);
+            view.posts = view.filtered(CollectionData.galleryPosts(view.items));
         });
+    }
+
+    readonly property var ratingNames: ({ g: "General", s: "Sensitive", q: "Questionable", e: "Explicit" })
+    function ratingOf(post) {
+        const r = String(post.rating || "").toLowerCase();
+        if (r === "safe")
+            return "General";
+        return ratingNames[r.charAt(0)] || "";
+    }
+    function mediaOf(post) {
+        if (post.kind === "video")
+            return "Videos";
+        if (post.kind === "animated" || MediaLogic.isAnimatedMedia(post.mediaType || ""))
+            return "Animated images";
+        return "Images";
+    }
+    function filtered(list) {
+        const rating = ratingFilter.length > 0 && ratingFilter.length < 4 ? ratingFilter : null;
+        const media = mediaFilter.length > 0 && mediaFilter.length < 3 ? mediaFilter : null;
+        if (!rating && !media)
+            return list;
+        return list.filter(p => (!rating || rating.indexOf(view.ratingOf(p)) >= 0)
+                                && (!media || media.indexOf(view.mediaOf(p)) >= 0));
     }
 
     function reload() { load(); }
 
     onAlbumIdChanged: if (isAlbum && albumId) { items = []; posts = []; album = null; load(""); }
-    Component.onCompleted: load()
+    Component.onCompleted: { syncSearchRow(); load(); }
     Component.onDestruction: Layers.remove(view)
 
     Connections {
@@ -107,9 +134,11 @@ FocusScope {
         });
     }
 
-    function search(text, nextSort) {
+    function search(text, nextSort, nextRating, nextMedia) {
         suggestions = [];
         Selection.exit(selectionKey);
+        if (nextRating !== undefined) ratingFilter = (nextRating || []).slice();
+        if (nextMedia !== undefined) mediaFilter = (nextMedia || []).slice();
         load(text.trim() === "" ? "" : text, nextSort !== undefined ? nextSort : sort);
     }
 
@@ -171,25 +200,43 @@ FocusScope {
         viewerIndex = i;
     }
 
+    readonly property Item galleryItem: gallery.item
+    // Keep the gallery on the viewer's post so the close morph lands on a visible tile.
+    onViewerIndexChanged: {
+        if (viewerIndex >= 0 && gallery.item)
+            gallery.item.scrollToIndex(Math.min(viewerIndex, posts.length - 1));
+    }
+
     function closeViewer() {
         const i = viewerIndex;
         viewerIndex = -1;
         if (i >= 0 && gallery.item) gallery.item.scrollToIndex(Math.min(i, posts.length - 1));
     }
 
-    function viewerTag(tag, mode) {
+    function viewerTag(tag, mode, anchor) {
         if (mode === "branch") {
-            Workspace.branchTag(tag);
+            const id = Workspace.branchTag(tag);
+            if (id)
+                Toasts.show(qsTr("Opened in background"), { id: "opened-in-background",
+                    anchorItem: anchor || null,
+                    action: { label: qsTr("Open"), run: function () { Shell.activateView(id); } } });
             return;
         }
         const next = mode === "append" && query.trim() !== "" ? query.trim() + " " + tag + " " : tag + " ";
         closeViewer();
-        pendingText = next;
         search(next);
-        Qt.callLater(function () { if (headerField) headerField.forceActiveFocus(); });
+        headerHidden = false;
+        Qt.callLater(function () { searchRow.focusEnd(); });
     }
-    property string pendingText: ""
-    property var headerField: null
+
+    // The search row's draft follows the applied query and sort.
+    function syncSearchRow() {
+        searchRow.reset(query, { rating: ratingFilter, media: mediaFilter, sort: sort });
+    }
+    onQueryChanged: syncSearchRow()
+    onSortChanged: syncSearchRow()
+    onRatingFilterChanged: syncSearchRow()
+    onMediaFilterChanged: syncSearchRow()
 
     // ---- keys ----
     Keys.onPressed: event => {
@@ -212,6 +259,26 @@ FocusScope {
 
     readonly property bool viewer: viewerIndex >= 0
 
+    // ---- scrolling ----
+    property bool headerHidden: false
+    property real _lastTop: 0
+    readonly property bool headerLocked: searchRow.fieldFocused || searchRow.menuOpen || selecting
+    onHeaderLockedChanged: if (headerLocked) headerHidden = false
+
+    function onScrolled(top) {
+        if (!viewer)
+            headerHidden = !headerLocked && top > _lastTop && top > 100;
+        _lastTop = top;
+    }
+
+    // Selection mode is a layer: Escape leaves it after any open popover.
+    onSelectingChanged: {
+        if (selecting)
+            Layers.push(view, function () { Selection.exit(view.selectionKey); });
+        else
+            Layers.remove(view);
+    }
+
     // ---- layout ----
     Loader {
         id: gallery
@@ -230,14 +297,102 @@ FocusScope {
             loading: view.loading
             exhausted: true
             errorText: view.errorText
-            header: headerComponent
+            headerHeight: headerBlock.height
             removable: true
             emptyText: view.emptyText
             onOpenPost: i => view.openViewer(i)
             onRetry: view.reload()
+            onScrolled: top => view.onScrolled(top)
             onPostsRemoved: ids => view.galleryRemoved(ids)
             onRemoveRequested: ids => view.removeIds(ids)
             onNotify: message => view.actionError = message
+        }
+    }
+
+    // Title and search row: opaque so the gallery scrolls out of sight underneath.
+    Rectangle {
+        id: headerBlock
+        width: view.width
+        height: headerColumn.implicitHeight + 24
+        y: view.headerHidden && !view.selecting ? -(height + 4) : 0
+        z: 5
+        color: Theme.background
+        visible: !notFound.visible
+        Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+        ColumnLayout {
+            id: headerColumn
+            x: 26
+            y: 10
+            width: parent.width - 52
+            spacing: 10
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 34
+                Text {
+                    Layout.fillWidth: true
+                    text: view.heading
+                    elide: Text.ElideRight
+                    color: Theme.text
+                    font.pixelSize: 22
+                    font.weight: Font.Medium
+                    font.family: Theme.fontFamily
+                    Accessible.role: Accessible.Heading
+                }
+                PbButton {
+                    visible: view.isAlbum && view.album !== null
+                    text: qsTr("Delete album")
+                    variant: "quiet"
+                    iconName: "trash"
+                    onClicked: confirmDelete.open()
+                }
+            }
+
+            SearchRow {
+                id: searchRow
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+                showSaveSearch: false
+                showDates: false
+                // Rating and media filter the loaded items locally; posted dates stay off.
+                sorts: CollectionData.sorts
+                suggestions: view.suggestions
+                selecting: view.selecting
+                selectedCount: view.selectedCount
+                allQuery: view.galleryItem ? view.galleryItem.selection.allQuery
+                                             && view.galleryItem.selection.excluded === 0 : false
+                removable: true
+
+                onQueryEdited: value => view.suggest(value)
+                onSearch: (text, filters) => view.search(text, filters.sort, filters.rating, filters.media)
+                onExitSelection: Selection.exit(view.selectionKey)
+                onSelectAllRequested: if (gallery.item) gallery.item.toggleSelectAll()
+                onDeselectRequested: Selection.deselectAll(view.selectionKey)
+                onAlbumRequested: anchor => { if (gallery.item) gallery.item.bulkAlbum(anchor); }
+                onFavoriteRequested: if (gallery.item) gallery.item.bulkFavorite()
+                onDownloadRequested: if (gallery.item) gallery.item.bulkDownload()
+                onRemoveRequested: view.removeSelection()
+            }
+
+            Text {
+                visible: view.actionError.length > 0
+                Layout.fillWidth: true
+                text: view.actionError
+                wrapMode: Text.Wrap
+                color: Theme.danger
+                font.pixelSize: Theme.fontSize
+                font.family: Theme.fontFamily
+            }
+            Text {
+                visible: view.explanation.length > 0
+                Layout.fillWidth: true
+                text: view.explanation
+                wrapMode: Text.Wrap
+                color: Theme.textMuted
+                font.pixelSize: Theme.fontSize
+                font.family: Theme.fontFamily
+            }
         }
     }
 
@@ -264,179 +419,6 @@ FocusScope {
         return isAlbum ? qsTr("No posts in this album.") : qsTr("No favorites yet");
     }
 
-    Component {
-        id: headerComponent
-        ColumnLayout {
-            id: head
-            width: view.width
-            spacing: 10
-
-            Item { Layout.preferredHeight: 6 }
-
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.leftMargin: 26
-                Layout.rightMargin: 26
-                Text {
-                    Layout.fillWidth: true
-                    text: view.heading
-                    elide: Text.ElideRight
-                    color: Theme.text
-                    font.pixelSize: 22
-                    font.weight: Font.Medium
-                    font.family: Theme.fontFamily
-                    Accessible.role: Accessible.Heading
-                }
-                PbButton {
-                    visible: view.isAlbum && view.album !== null
-                    text: qsTr("Delete album")
-                    variant: "quiet"
-                    iconName: "trash"
-                    onClicked: confirmDelete.open()
-                }
-            }
-
-            // Search row
-            RowLayout {
-                visible: !view.selecting
-                Layout.fillWidth: true
-                Layout.leftMargin: 26
-                Layout.rightMargin: 26
-                spacing: 8
-
-                PbTextField {
-                    id: searchField
-                    Layout.fillWidth: true
-                    Layout.maximumWidth: 640
-                    implicitHeight: 38
-                    leadingIcon: "search"
-                    placeholderText: view.isAlbum ? qsTr("Search this album…") : qsTr("Search favorites…")
-                    Accessible.name: qsTr("Collection search")
-                    text: view.pendingText !== "" ? view.pendingText : view.query
-                    Component.onCompleted: view.headerField = searchField
-                    onTextEdited: { view.pendingText = ""; view.suggest(text); suggestPopup.refresh(); }
-                    onAccepted: view.search(text)
-                    Keys.onDownPressed: if (suggestPopup.visible) suggestList.incrementCurrentIndex()
-                    Keys.onUpPressed: if (suggestPopup.visible) suggestList.decrementCurrentIndex()
-                    Keys.onTabPressed: event => {
-                        if (suggestPopup.visible && suggestList.currentIndex >= 0) {
-                            suggestPopup.choose(view.suggestions[suggestList.currentIndex].name);
-                            event.accepted = true;
-                        } else event.accepted = false;
-                    }
-                    Keys.onEscapePressed: event => { if (suggestPopup.visible) { view.suggestions = []; event.accepted = true; } else event.accepted = false; }
-
-                    Popup {
-                        id: suggestPopup
-                        y: searchField.height + 4
-                        width: searchField.width
-                        padding: 6
-                        focus: false
-                        closePolicy: Popup.CloseOnPressOutside
-                        visible: view.suggestions.length > 0 && searchField.activeFocus
-                        function refresh() { suggestList.currentIndex = -1; }
-                        function choose(name) {
-                            const t = searchField.text;
-                            const m = t.match(/(\S+)$/);
-                            const neg = m && m[1].charAt(0) === "-" ? "-" : "";
-                            searchField.text = (m ? t.slice(0, t.length - m[1].length) : t) + neg + name + " ";
-                            view.suggestions = [];
-                            searchField.forceActiveFocus();
-                        }
-                        background: PopupSurface { radius: Theme.radiusPopup; color: Theme.popupBg; border.color: Theme.popupBorder }
-                        contentItem: ListView {
-                            id: suggestList
-                            implicitHeight: Math.min(contentHeight, 260)
-                            model: view.suggestions
-                            clip: true
-                            currentIndex: -1
-                            delegate: Rectangle {
-                                required property var modelData
-                                required property int index
-                                width: suggestList.width
-                                height: 30
-                                radius: Theme.radiusMenuItem
-                                color: ListView.isCurrentItem || ma.containsMouse ? Theme.popupHover : "transparent"
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 10
-                                    anchors.rightMargin: 10
-                                    Text { Layout.fillWidth: true; text: modelData.name; elide: Text.ElideRight
-                                           color: Theme.text; font.pixelSize: Theme.fontSize; font.family: Theme.fontFamily }
-                                    Text { text: modelData.count; color: Theme.textFaint; font.pixelSize: 11; font.family: Theme.fontFamily }
-                                }
-                                MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; onClicked: suggestPopup.choose(modelData.name) }
-                            }
-                        }
-                    }
-                }
-                PbButton { text: qsTr("Search"); variant: "primary"; onClicked: view.search(searchField.text) }
-                PbComboBox {
-                    id: sortBox
-                    implicitWidth: 150
-                    model: CollectionData.sorts
-                    currentIndex: Math.max(0, CollectionData.sorts.indexOf(view.sort))
-                    Accessible.name: qsTr("Sort")
-                    onActivated: view.search(searchField.text, CollectionData.sorts[currentIndex])
-                }
-                Item { Layout.fillWidth: true }
-            }
-
-            // Selection bar
-            RowLayout {
-                visible: view.selecting
-                Layout.fillWidth: true
-                Layout.leftMargin: 26
-                Layout.rightMargin: 26
-                Layout.preferredHeight: 38
-                spacing: 8
-                IconButton { iconName: "x"; label: qsTr("Exit selection"); onClicked: Selection.exit(view.selectionKey) }
-                Text {
-                    text: qsTr("%1 selected").arg(view.selectedCount)
-                    color: Theme.text
-                    font.pixelSize: Theme.fontSize
-                    font.family: Theme.fontFamily
-                }
-                PbButton { text: qsTr("Deselect all"); variant: "quiet"; onClicked: Selection.deselectAll(view.selectionKey) }
-                Item { Layout.fillWidth: true }
-                IconButton {
-                    id: albumButton
-                    iconName: "book-image"
-                    label: qsTr("Add to album")
-                    onClicked: if (gallery.item) gallery.item.bulkAlbum(albumButton)
-                }
-                IconButton { iconName: "heart"; label: qsTr("Favorite"); onClicked: if (gallery.item) gallery.item.bulkFavorite() }
-                IconButton { iconName: "download"; label: qsTr("Download"); onClicked: if (gallery.item) gallery.item.bulkDownload() }
-                IconButton {
-                    iconName: "trash"
-                    label: view.isAlbum ? qsTr("Remove from album") : qsTr("Remove from Favorites")
-                    tone: "danger"
-                    onClicked: view.removeSelection()
-                }
-            }
-
-            Text {
-                visible: view.actionError.length > 0
-                Layout.leftMargin: 26
-                text: view.actionError
-                color: Theme.danger
-                font.pixelSize: Theme.fontSize
-                font.family: Theme.fontFamily
-            }
-            Text {
-                visible: view.explanation.length > 0
-                Layout.leftMargin: 26
-                Layout.rightMargin: 26
-                Layout.fillWidth: true
-                text: view.explanation
-                wrapMode: Text.Wrap
-                color: Theme.textMuted
-                font.pixelSize: Theme.fontSize
-                font.family: Theme.fontFamily
-            }
-        }
-    }
-
     ConfirmDialog {
         id: confirmDelete
         title: qsTr("Delete this album?")
@@ -461,6 +443,7 @@ FocusScope {
 
     // Not found / error full-page state.
     EmptyState {
+        id: notFound
         anchors.fill: parent
         visible: view.errorCode === "NOT_FOUND" || view.errorCode === "NOT_AUTHORIZED"
         iconName: "book-image"
@@ -471,9 +454,13 @@ FocusScope {
     // Viewer overlay
     Loader {
         id: viewerLoader
+        // Covers the whole window (sidebar included), like the web client's fixed viewer.
+        parent: Shell.viewerHost ? Shell.viewerHost : view
         anchors.fill: parent
         active: view.viewerIndex >= 0 && view.posts.length > 0
         sourceComponent: Viewer {
+            gallery: view.galleryItem
+            keyForward: [view]
             posts: view.posts
             index: Math.min(view.viewerIndex, view.posts.length - 1)
             source: view.kind
@@ -483,7 +470,7 @@ FocusScope {
             onIndexMoved: i => view.viewerIndex = i
             onCloseRequested: view.closeViewer()
             onRemoved: id => view.viewerRemoved(id)
-            onTagActivated: (tag, mode) => view.viewerTag(tag, mode)
+            onTagActivated: (tag, mode, anchor) => view.viewerTag(tag, mode, anchor)
             Component.onCompleted: forceActiveFocus()
         }
     }

@@ -8,6 +8,9 @@ import Panbooru
 // button (pending highlight, no layout shift) and, after a separator, Gallery options. While a
 // multi-selection exists the sticky selection bar replaces it.
 //
+// Collection pages (Favorites, albums) turn off the save-search button and the filters their
+// local search cannot apply: `showSaveSearch`, `showRating`, `showMedia` (and `showDates`).
+//
 // Draft state lives here; the page owns what is applied. Call `reset(query, applied, dates)`
 // when the view or its applied search changes. `search(query, filters)` carries
 // {rating[], media[], sort, postedFrom?, postedTo?} (dates only when `showDates`).
@@ -22,6 +25,9 @@ Item {
     readonly property var mediaChoices: ["Images", "Animated images", "Videos"]
     property var sorts: ["Newest", "Oldest", "Highest score", "Random"]
     property bool showDates: true
+    property bool showSaveSearch: true
+    property bool showRating: true         // also absorbs typed `rating:x` tokens into the filter
+    property bool showMedia: true
     property string initialQuery: ""
     property var applied: ({ rating: [], media: [], sort: "Newest" })
     property var dates: ({ from: "", to: "" })
@@ -124,6 +130,8 @@ Item {
     }
 
     function absorbRating(value, ratings) {
+        if (!showRating)
+            return { value: value, ratings: ratings };
         const re = /(^|\s)rating:([gsqe])(?=\s)/gi;
         if (!re.test(value))
             return { value: value, ratings: ratings };
@@ -262,6 +270,7 @@ Item {
         spacing: 8
 
         IconButton {
+            visible: root.showSaveSearch
             iconName: "saved"
             label: root.bookmarkLabel
             iconColor: root.saved ? Theme.blue : Theme.textMuted
@@ -339,6 +348,7 @@ Item {
                 // Embedded filters.
                 IconButton {
                     id: ratingButton
+                    visible: root.showRating
                     iconName: "rating"
                     label: qsTr("Rating")
                     iconSize: 17
@@ -377,6 +387,7 @@ Item {
                 }
                 IconButton {
                     id: mediaButton
+                    visible: root.showMedia
                     iconName: root.mediaIcon()
                     label: qsTr("Media type")
                     iconSize: 17
@@ -403,7 +414,6 @@ Item {
             Accessible.role: Accessible.Button
             Accessible.onPressAction: root.submit()
             Accessible.name: qsTr("Search")
-            Behavior on color { ColorAnimation { duration: Theme.hoverMs } }
             Text {
                 anchors.centerIn: parent
                 text: qsTr("Search")

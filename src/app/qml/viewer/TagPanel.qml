@@ -9,7 +9,8 @@ ViewerGlass {
     id: root
 
     property var groups: []
-    signal tagActivated(string tag, string mode)
+    /// `anchor`: the clicked tag label (a background-view toast sits left of it).
+    signal tagActivated(string tag, string mode, var anchor)
 
     radius: 14
     implicitHeight: col.implicitHeight + 36
@@ -22,7 +23,8 @@ ViewerGlass {
     ContextMenu {
         id: menu
         property string tag: ""
-        onTriggered: id => root.tagActivated(menu.tag, id)
+        property Item anchor: null
+        onTriggered: id => root.tagActivated(menu.tag, id, menu.anchor)
     }
 
     Column {
@@ -81,17 +83,17 @@ ViewerGlass {
                                 const mods = mouse.modifiers;
                                 const tag = row.modelData.name;
                                 if (mouse.button === Qt.MiddleButton)
-                                    root.tagActivated(tag, "branch");
+                                    root.tagActivated(tag, "branch", label);
                                 else if (mouse.button === Qt.RightButton)
-                                    root.openMenu(tag, area, mouse.x, mouse.y);
+                                    root.openMenu(tag, label, area, mouse.x, mouse.y);
                                 else if (mods & (Qt.ControlModifier | Qt.MetaModifier))
-                                    root.tagActivated(tag, "branch");
+                                    root.tagActivated(tag, "branch", label);
                                 else if (mods & Qt.ShiftModifier)
-                                    root.tagActivated(tag, "append");
+                                    root.tagActivated(tag, "append", label);
                             }
                             onDoubleClicked: mouse => {
                                 if (mouse.button === Qt.LeftButton && mouse.modifiers === Qt.NoModifier)
-                                    root.tagActivated(row.modelData.name, "replace");
+                                    root.tagActivated(row.modelData.name, "replace", label);
                             }
                         }
                     }
@@ -100,8 +102,9 @@ ViewerGlass {
         }
     }
 
-    function openMenu(tag, item, x, y) {
+    function openMenu(tag, anchor, item, x, y) {
         menu.tag = tag;
+        menu.anchor = anchor;
         menu.show(item, x, y, [
             { id: "replace", label: qsTr("Search"), icon: "search" },
             { id: "append", label: qsTr("Append to search"), icon: "plus" },

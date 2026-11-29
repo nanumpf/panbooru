@@ -275,24 +275,68 @@ QString MediaLogic::mediaBaseFor(const QVariantMap &post, bool library) const
                                         post.value("mediaRef").toString(), library);
 }
 
+QString MediaLogic::thumbPath(const QVariantMap &post, bool library) const
+{
+    const QString base = mediaBaseFor(post, library);
+    const QString preview = post.value("previewRef").toString();
+    if (!library && !preview.isEmpty() && preview != post.value("mediaRef").toString())
+        return QStringLiteral("/api/media/") + preview;
+    return base.isEmpty() ? QString() : panbooru::core::withRecipe(base, QStringLiteral("thumb"));
+}
+
+QString MediaLogic::samplePath(const QVariantMap &post, bool library) const
+{
+    const QString sample = post.value("sampleRef").toString();
+    if (library || sample.isEmpty() || sample == post.value("mediaRef").toString())
+        return {};
+    return QStringLiteral("/api/media/") + sample;
+}
+
+namespace
+{
+/// The core warm plan addresses derivatives of the original; point thumb/sample requests at
+/// Gelbooru's own preview and sample files instead (what the viewer actually loads).
+QList<WarmRequest> retarget(const MediaLogic &logic, const QVariantMap &post, bool library,
+                            QList<WarmRequest> requests)
+{
+    const QString base = logic.mediaBaseFor(post, library);
+    const QString thumb = panbooru::core::withRecipe(base, QStringLiteral("thumb"));
+    const QString sample = panbooru::core::withRecipe(base, QStringLiteral("sample"));
+    const QString samplePath = logic.samplePath(post, library);
+    for (WarmRequest &r : requests) {
+        if (r.url == thumb)
+            r.url = logic.thumbPath(post, library);
+        else if (r.url == sample && !samplePath.isEmpty())
+            r.url = samplePath;
+    }
+    return requests;
+}
+} // namespace
+
 QVariantList MediaLogic::warmPlan(const QVariantMap &post, bool library) const
 {
-    return requestList(warmPostPlan(prefetchPostOf(post), library, storedViewerSize()).requests);
+    return requestList(retarget(*this, post, library,
+                                warmPostPlan(prefetchPostOf(post), library, storedViewerSize()).requests));
 }
 
 QVariantList MediaLogic::neighborWarmPlan(const QVariantList &posts, const QString &id,
                                           double direction, bool library) const
 {
     QList<PrefetchPost> list;
+    QHash<QString, QVariantMap> byId;
     list.reserve(posts.size());
-    for (const QVariant &post : posts)
-        list.append(prefetchPostOf(post.toMap()));
+    for (const QVariant &post : posts) {
+        const QVariantMap map = post.toMap();
+        list.append(prefetchPostOf(map));
+        byId.insert(map.value("id").toString(), map);
+    }
     QVariantList out;
     for (const PostWarmPlan &plan :
          neighborPlan(list, id, direction, preloadCount(), library, storedViewerSize())) {
-        out.append(QVariantMap{{"postId", plan.postId},
-                               {"tags", plan.tags},
-                               {"requests", requestList(plan.requests)}});
+        out.append(QVariantMap{
+            {"postId", plan.postId},
+            {"tags", plan.tags},
+            {"requests", requestList(retarget(*this, byId.value(plan.postId), library, plan.requests))}});
     }
     return out;
 }

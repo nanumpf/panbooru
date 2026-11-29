@@ -16,7 +16,7 @@ Item {
     property bool open: false
     readonly property real minWidth: 160
     readonly property real maxWidth: 560
-    signal tagActivated(string tag, string mode)
+    signal tagActivated(string tag, string mode, var anchor)
     signal openOriginalPost()
     signal widthEdited(real width)
 
@@ -51,7 +51,7 @@ Item {
                 width: parent.width
                 groups: root.tagGroups
                 visible: root.tagGroups.length > 0
-                onTagActivated: (tag, mode) => root.tagActivated(tag, mode)
+                onTagActivated: (tag, mode, anchor) => root.tagActivated(tag, mode, anchor)
             }
         }
     }

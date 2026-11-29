@@ -11,7 +11,7 @@ import "viewer"
 //       onIndexMoved: i => index = i     // the viewer follows on its own if the host does not
 //       onCloseRequested: ...            // back button, Escape (via Layers)
 //       onLoadMoreRequested: ...         // within a few posts of the end of `posts`
-//       onTagActivated: (tag, mode) => ...   // mode: "replace" | "append" | "branch"
+//       onTagActivated: (tag, mode, anchor) => ...   // mode: "replace" | "append" | "branch"
 //       onRemoved: id => ...             // album/favorites removal succeeded (Cmd/Ctrl+Backspace)
 //       onLeftSidebarToggleRequested: ...// B
 //   }
@@ -30,11 +30,18 @@ FocusScope {
     property string viewKey: ""
     /// The shell's left sidebar is revealed (hides the previous-image edge button).
     property bool leftSidebarOpen: false
+    /// The gallery under the viewer (Gallery: tileItem(id)). Its tiles are the open/close morph's
+    /// origin and destination; without it the viewer just appears and fades out.
+    property Item gallery: null
+    /// The host page, which still gets the keys the viewer leaves alone (it sits in the window-wide
+    /// viewer layer, outside the page's item tree).
+    property var keyForward: []
+    Keys.forwardTo: keyForward
 
     signal closeRequested()
     signal indexMoved(int index)
     signal loadMoreRequested()
-    signal tagActivated(string tag, string mode)
+    signal tagActivated(string tag, string mode, var anchor)
     signal removed(string id)
     signal leftSidebarToggleRequested()
 
@@ -74,7 +81,14 @@ FocusScope {
             return;
         if (stage.videoPlayable)
             stage.videoSurface.remember();
+        stage.hold();
         current = p;
+        // Hosts may hand over `posts` and `gallery` right after creation (Loader.onLoaded), so the
+        // open morph is decided once the first post is known and the current call stack is done.
+        if (_enterPending) {
+            _enterPending = false;
+            Qt.callLater(beginEnter);
+        }
         probedSize = -1;
         onCurrentShown();
     }
@@ -89,7 +103,8 @@ FocusScope {
             indexMoved(i);
     }
     Component.onCompleted: {
-        panelOpen = ViewerSupport.panelOpen(viewKey);
+        // The details panel always starts closed; only its width is remembered.
+        panelOpen = false;
         panelWidth = ViewerSupport.panelWidth(viewKey);
         showIndex(index);
         pushLayers();
@@ -97,10 +112,11 @@ FocusScope {
         revealControls();
     }
     onViewKeyChanged: {
-        panelOpen = ViewerSupport.panelOpen(viewKey);
         panelWidth = ViewerSupport.panelWidth(viewKey);
     }
     Component.onDestruction: {
+        _alive = false;
+        setTileHidden(null);
         if (stage.videoPlayable)
             stage.videoSurface.remember();
         if (fullscreen && _weEnteredFullscreen)
@@ -119,7 +135,7 @@ FocusScope {
     }
 
     function move(delta, keyboard) {
-        if (!current || removing)
+        if (!current || removing || morphPhase !== "" || closing)
             return;
         const at = indexOfId(current.id);
         const next = postAt(at + delta);
@@ -293,8 +309,7 @@ FocusScope {
                 root.removing = false;
                 const i = nextId ? root.indexOfId(nextId) : -1;
                 if (i < 0) {
-                    root.current = null;
-                    root.closeRequested();
+                    root.requestClose();
                     return;
                 }
                 root.current = null;
@@ -310,7 +325,6 @@ FocusScope {
     // --- details panel --------------------------------------------------------------------------
     function toggleDetails() {
         panelOpen = !panelOpen;
-        ViewerSupport.setPanelOpen(viewKey, panelOpen);
     }
     function setPanelWidth(w) {
         panelWidth = w;
@@ -347,7 +361,7 @@ FocusScope {
     }
     function pushLayers() {
         if (hasLayers)
-            Layers.push(root, function () { root.closeRequested(); });
+            Layers.push(root, function () { root.requestClose(); });
     }
     function removeLayers() {
         if (hasLayers) {
@@ -413,7 +427,7 @@ FocusScope {
             else if (fullscreen)
                 setFullscreen(false);
             else
-                closeRequested();
+                requestClose();
         } else if (matches(event, "remove")) {
             removeCurrent();
         } else if (!focusedSlider() && (matches(event, "previous", Qt.Key_Left) || (!hasShortcuts && matches(event, "previous", Qt.Key_A)))) {
@@ -450,23 +464,262 @@ FocusScope {
     // Space on a focused button must activate the button, not toggle playback: buttons take
     // TabFocus only, so mouse clicks leave the viewer focused.
 
+    // --- open / close morph ------------------------------------------------------------------------
+    // Shared-element flight between the gallery tile and the fitted artwork (web viewer-morph.ts):
+    // a squircle-clipped, cover-cropped copy of the image flies from the tile box to the displayed
+    // image box (420 ms, cubic-bezier(0.16, 1, 0.3, 1)) while the black veil, the blurred backdrop
+    // and the top chrome fade in and the sidebar slides out. On landing the stage shows beneath the
+    // layer, which fades out over 200 ms. Close plays it backwards onto the (live) tile.
+    property bool _alive: true
+    property string morphPhase: ""          // "" | "enter" | "leave"
+    property bool closing: false
+    property bool _enterPending: true
+    /// Behaviors on the veil, backdrop and chrome are off until the open is decided, so the first
+    /// frame does not animate from defaults.
+    property bool motion: false
+    property bool chromeIn: false
+    property real veil: 0
+    property bool backdropIn: false
+    property var _morphFrom: null
+    property var _morphTo: null
+    property real morphT: 0
+    property Item _hiddenTile: null
+    readonly property bool reducedMotion: typeof ViewerSupport.reducedMotion === "function" && ViewerSupport.reducedMotion()
+
+    function setTileHidden(tile) {
+        if (_hiddenTile && _hiddenTile !== tile)
+            _hiddenTile.opacity = 1;
+        _hiddenTile = tile;
+        if (tile)
+            tile.opacity = 0;
+    }
+    function tileFor(post) {
+        if (!gallery || !post || typeof gallery.tileItem !== "function")
+            return null;
+        const tile = gallery.tileItem(post.id);
+        if (!tile || tile.width < 1 || tile.height < 1 || !tile.visible)
+            return null;
+        return tile;
+    }
+    function tileRect(tile) {
+        const p = tile.mapToItem(root, 0, 0);
+        const r = { left: p.x, top: p.y, width: tile.width, height: tile.height };
+        // A tile scrolled out of the gallery's viewport is no landing spot.
+        const g = gallery.mapToItem(root, 0, 0);
+        if (r.top + r.height < g.y || r.top > g.y + gallery.height || r.width < 1)
+            return null;
+        return r;
+    }
+    function displayRect() {
+        const r = stage.displayRect();
+        return r.width >= 1 && r.height >= 1 ? r : null;
+    }
+    /// Sharp still for the flying layer when it is already decoded (shares the stage's pixmap).
+    function morphSharp() {
+        if (!stage.post || stage.isVideo || stage.animated)
+            return { source: "", size: Qt.size(0, 0) };
+        return { source: stage.fgSource, size: Qt.size(Math.min(stage.pw, 4096), Math.min(stage.ph, 4096)) };
+    }
+
+    function beginEnter() {
+        if (!_alive || closing)
+            return;
+        const tile = tileFor(current);
+        const from = tile && !reducedMotion ? tileRect(tile) : null;
+        const to = from ? displayRect() : null;
+        if (!from || !to) {
+            finishEnter(true);
+            return;
+        }
+        // Start state, set while the Behaviors are still off: the gallery shows through, the
+        // chrome waits above the top edge and the tile's own decoded thumb stands in for it.
+        setTileHidden(tile);
+        morphThumb.sourceSize = tile.thumbSize;
+        morphThumb.source = tile.thumbSource;
+        const sharp = morphSharp();
+        morphSharpImage.sourceSize = sharp.size;
+        morphSharpImage.source = sharp.source;
+        _morphFrom = from;
+        _morphTo = to;
+        morphT = 0;
+        morphPhase = "enter";
+        // Flight, veil, backdrop and chrome start together on the next frame.
+        enterStart.start();
+    }
+    Timer {
+        id: enterStart
+        interval: 0
+        onTriggered: {
+            if (!root._alive || root.closing)
+                return;
+            root.motion = true;
+            root.chromeIn = true;
+            root.veil = 1;
+            root.backdropIn = true;
+            morphAnim.from = 0;
+            morphAnim.to = 1;
+            morphAnim.restart();
+        }
+    }
+    function finishEnter(snap) {
+        setTileHidden(null);
+        stage.mediaHidden = false;
+        chromeIn = true;
+        veil = 1;
+        backdropIn = true;
+        motion = true;
+        if (snap) {
+            morphPhase = "";
+            return;
+        }
+        handoff.restart();
+    }
+
+    function requestClose() {
+        if (closing)
+            return;
+        if (fullscreen && _weEnteredFullscreen)
+            setFullscreen(false);
+        enterStart.stop();
+        morphAnim.stop();
+        handoff.stop();
+        morphLayer.opacity = 1;
+        if (_pickerObj && _pickerObj.opened)
+            _pickerObj.close();
+        albumOpen = false;
+        closing = true;
+        chromeIn = false;
+        hideControls();
+        if (reducedMotion) {
+            setTileHidden(null);
+            closeRequested();
+            return;
+        }
+        const tile = tileFor(current);
+        const to = tile ? tileRect(tile) : null;
+        const from = displayRect();
+        stage.mediaHidden = true;
+        veil = 0;
+        backdropIn = false;
+        if (!to || !from) {
+            setTileHidden(null);
+            morphPhase = "";
+            closeFade.start();
+            return;
+        }
+        setTileHidden(tile);
+        const sharp = morphSharp();
+        morphThumb.source = stage.thumbUrl;
+        morphSharpImage.sourceSize = sharp.size;
+        morphSharpImage.source = stage.ready ? sharp.source : "";
+        _morphFrom = to;      // t = 0 is the tile, t = 1 the displayed image
+        _morphTo = from;
+        morphPhase = "leave";
+        morphAnim.from = 1;
+        morphAnim.to = 0;
+        morphAnim.restart();
+    }
+    Timer {
+        id: closeFade
+        interval: Theme.viewerMorphMs
+        onTriggered: root.closeRequested()
+    }
+
+    NumberAnimation {
+        id: morphAnim
+        target: root
+        property: "morphT"
+        duration: Theme.viewerMorphMs
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Theme.viewerMorphCurve
+        onFinished: {
+            if (!root._alive)
+                return;
+            if (root.morphPhase === "enter") {
+                root.finishEnter(false);
+            } else if (root.morphPhase === "leave") {
+                root.setTileHidden(null);
+                root.morphPhase = "";
+                root.closeRequested();
+            }
+        }
+    }
+    NumberAnimation {
+        id: handoff
+        target: morphLayer
+        property: "opacity"
+        from: 1; to: 0
+        duration: 200
+        easing.type: Easing.OutQuad
+        onFinished: {
+            root.morphPhase = "";
+            morphLayer.opacity = 1;
+        }
+    }
+
     // --- layers ----------------------------------------------------------------------------------------
-    Rectangle { anchors.fill: parent; color: "black" }
+    component MorphNumber: NumberAnimation {
+        duration: Theme.viewerMorphMs
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Theme.viewerMorphCurve
+    }
+
+    // Black veil: fades in with the open flight so the gallery shows through, out on close.
+    Rectangle {
+        anchors.fill: parent
+        color: "black"
+        opacity: root.veil
+        Behavior on opacity { enabled: root.motion; MorphNumber {} }
+    }
 
     ViewerBackdrop {
         anchors.fill: parent
         source: stage.backdropUrl
+        opacity: root.backdropIn ? 1 : 0
+        Behavior on opacity { enabled: root.motion; MorphNumber {} }
     }
 
     ViewerStage {
         id: stage
         anchors.fill: parent
+        // Hidden until the open is decided (the morph layer or finishEnter reveals it).
+        mediaHidden: true
         post: root.current
         library: root.library
         reservedRight: root.reserved
         cursorHidden: !root.controlsShown && !chrome.pointerOverControls
         onFullscreenToggle: root.toggleFullscreen()
         onInteracted: root.revealControls()
+    }
+
+    // The flying copy of the artwork for the open/close morph.
+    Item {
+        id: morphLayer
+        visible: root.morphPhase !== "" && root._morphFrom !== null && root._morphTo !== null
+        readonly property var a: root._morphFrom || { left: 0, top: 0, width: 0, height: 0 }
+        readonly property var b: root._morphTo || a
+        readonly property real t: root.morphT
+        x: a.left + (b.left - a.left) * t
+        y: a.top + (b.top - a.top) * t
+        width: Math.max(1, a.width + (b.width - a.width) * t)
+        height: Math.max(1, a.height + (b.height - a.height) * t)
+        readonly property real cornerRadius: Theme.squircleRadius * (1 - t)
+
+        SquircleImage {
+            id: morphThumb
+            anchors.fill: parent
+            radius: morphLayer.cornerRadius
+            sourceSize: Qt.size(320, 320)
+        }
+        // The sharper still fades in over the thumb once it is decoded (never pops).
+        SquircleImage {
+            id: morphSharpImage
+            anchors.fill: parent
+            radius: morphLayer.cornerRadius
+            placeholderColor: "transparent"
+            opacity: ready ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 240; easing.type: Easing.OutQuad } }
+        }
     }
 
     // Outgoing image after a removal: downward drift, slight tilt and shrink, fade (480 ms).
@@ -514,15 +767,15 @@ FocusScope {
         }
     }
     Rectangle {
-        visible: root.showSpinner && stage.loading
+        visible: root.showSpinner && stage.loading && !stage.mediaHidden
         x: (parent.width - root.reserved) / 2 - 26
         y: parent.height / 2 - 26
         width: 52; height: 52; radius: 16
-        color: "#b3101318"; border.width: 1; border.color: "#1affffff"
+        color: Theme.viewerGlass; border.width: 1; border.color: Theme.glassBorder
         Spinner { anchors.centerIn: parent; size: 22 }
     }
     IconButton {
-        visible: stage.failed
+        visible: stage.failed && !stage.mediaHidden
         x: (parent.width - root.reserved) / 2 - width / 2
         y: parent.height / 2 - height / 2
         iconName: "retry"
@@ -543,7 +796,10 @@ FocusScope {
         fullscreen: root.fullscreen
         reservedRight: root.reserved
         leftSidebarOpen: root.leftSidebarOpen
-        onBackClicked: root.closeRequested()
+        chromeIn: root.chromeIn
+        motion: root.motion
+        morphing: root.morphPhase !== "" || root.closing
+        onBackClicked: root.requestClose()
         onPrevClicked: root.move(-1, false)
         onNextClicked: root.move(1, false)
         onAlbumClicked: root.toggleAlbum(false)
@@ -562,7 +818,9 @@ FocusScope {
         panelWidth: root.panelWidth
         reserved: root.reserved
         open: root.panelOpen
-        onTagActivated: (tag, mode) => root.tagActivated(tag, mode)
+        opacity: root.morphPhase !== "" || root.closing ? 0 : 1
+        Behavior on opacity { MorphNumber {} }
+        onTagActivated: (tag, mode, anchor) => root.tagActivated(tag, mode, anchor)
         onOpenOriginalPost: root.openExternal()
         onWidthEdited: w => { root.resizing = true; root.setPanelWidth(w); resizeDone.restart(); }
     }
@@ -573,7 +831,7 @@ FocusScope {
         property bool hovered: barHover.hovered
         visible: stage.videoPlayable && opacity > 0.01
         surface: stage.videoSurface
-        shown: root.controlsShown || !stage.videoSurface.playing
+        shown: (root.controlsShown || !stage.videoSurface.playing) && root.morphPhase === "" && !root.closing
         width: Math.min(760, parent.width - root.reserved - 48)
         x: (parent.width - root.reserved - width) / 2
         y: parent.height - height - 20

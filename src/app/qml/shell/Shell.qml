@@ -8,6 +8,8 @@ QtObject {
     id: root
 
     property bool sidebarVisible: true
+    /** Window-wide layer above the sidebar that pages put the viewer in (set by AppShell). */
+    property Item viewerHost: null
     /** Set by Main.qml to the window; used by the View menu. */
     property var window: null
 

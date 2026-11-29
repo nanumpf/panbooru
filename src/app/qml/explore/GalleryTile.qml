@@ -30,6 +30,9 @@ Item {
     signal hoverStarted()
 
     readonly property bool hovered: hover.hovered
+    /// The decoded thumb (source + decode size), so the viewer's open morph reuses the cached pixmap.
+    readonly property url thumbSource: image.source
+    readonly property size thumbSize: image.sourceSize
     readonly property bool actionsShown: hover.hovered || activeFocus || albumButton.activeFocus
                                          || heartButton.activeFocus
     readonly property string kind: {
@@ -64,9 +67,15 @@ Item {
     SquircleImage {
         id: image
         anchors.fill: parent
-        source: root.broken ? "" : Api.image(MediaLogic.mediaBaseFor(root.post, root.library)
-                                              + "?recipe=thumb"
-                                              + (root._nonce > 0 ? "&retry=" + root._nonce : ""))
+        // Gelbooru's own thumbnail for remote posts (MediaLogic.thumbPath), never the original.
+        source: {
+            if (root.broken)
+                return "";
+            const path = MediaLogic.thumbPath(root.post, root.library);
+            if (!path)
+                return "";
+            return Api.image(root._nonce > 0 ? path + (path.indexOf("?") >= 0 ? "&" : "?") + "retry=" + root._nonce : path);
+        }
         sourceSize: Qt.size(root._decodeW, root._decodeH)
         onStatusChanged: {
             if (status !== Image.Error)
@@ -95,6 +104,10 @@ Item {
             id: rings
             readonly property var list: {
                 const outlines = [];
+                // A selected tile shows the selection outline alone, never a stack of rings.
+                if (root.selected)
+                    return MediaLogic.outlineRings(root.width, root.height,
+                                                   [{ key: "selected", color: "#bfd3f5" }]);
                 if (root.lastViewed)
                     outlines.push({ key: "last-viewed", color: "#e2b84a", label: qsTr("Last viewed") });
                 if (root.favorite)
@@ -187,97 +200,86 @@ Item {
         }
     }
 
-    // Media type badge (bottom-left; a "Last viewed" label would overlap, so it moves up).
-    Rectangle {
+    // Media type badge (bottom-left): a bare white glyph, like the web client's `.kind`.
+    Icon {
         visible: root.kind !== ""
-        x: 9; y: parent.height - height - 9 - (root.lastViewed ? 26 : 0)
-        width: 24; height: 24; radius: 12
-        color: "#a6101216"
-        Icon {
-            anchors.centerIn: parent
-            name: root.kind
-            size: 14
-            color: "#e9edf5"
-        }
+        x: 7; y: parent.height - height - 7 - (root.lastViewed ? 28 : 0)
+        name: root.kind
+        size: 16
+        color: "white"
     }
 
     // In the armed album.
     Rectangle {
         visible: root.inTarget
-        x: parent.width - width - 9; y: parent.height - height - 9
-        width: 22; height: 22; radius: 11
-        color: Theme.green
-        Icon { anchors.centerIn: parent; name: "check"; size: 13; color: "#10281a" }
+        x: parent.width - width - 8; y: parent.height - height - 8
+        width: 20; height: 20; radius: 10
+        color: "#79c496"
+        Icon { anchors.centerIn: parent; name: "check"; size: 12; color: "#10261a" }
     }
 
-    // Hover / focus actions: book-image, then heart (UI Decisions section 5).
+    // Hover / focus actions: book-image, then heart (UI Decisions section 5). Shown instantly on
+    // hover, 29 px rounded squares on a dark glass fill.
+    component TileAction: Rectangle {
+        id: action
+        property string iconName
+        property color iconColor: "white"
+        property color fill: "#9c10131c"
+        property color hoverFill: "#d9292e3b"
+        signal activated()
+        width: 29; height: 29; radius: 9
+        activeFocusOnTab: true
+        color: actionArea.containsMouse ? action.hoverFill : action.fill
+        Accessible.role: Accessible.Button
+        Accessible.onPressAction: action.activated()
+        Icon { anchors.centerIn: parent; name: action.iconName; size: 16; color: action.iconColor }
+        MouseArea {
+            id: actionArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: action.activated()
+        }
+        Keys.onReturnPressed: action.activated()
+        Keys.onSpacePressed: action.activated()
+        FocusRing { baseRadius: 9; shown: action.activeFocus }
+    }
     Row {
         id: actions
         anchors.top: parent.top
         anchors.right: parent.right
-        anchors.margins: 9
-        spacing: 6
-        opacity: root.actionsShown && !root.broken ? 1 : 0
-        visible: opacity > 0
-        Behavior on opacity { NumberAnimation { duration: Theme.hoverMs } }
+        anchors.margins: 7
+        spacing: 5
+        visible: root.actionsShown && !root.broken
 
-        Rectangle {
+        TileAction {
             id: albumButton
-            width: 30; height: 30; radius: 15
-            activeFocusOnTab: true
-            color: albumArea.pressed ? "#e61a1e26" : albumArea.containsMouse ? "#e6303848" : "#cc12151b"
-            border.width: root.inTarget ? 1 : 0
-            border.color: Theme.green
-            Accessible.role: Accessible.Button
+            iconName: "book-image"
+            fill: root.inTarget ? "#79c496" : "#9c10131c"
+            hoverFill: root.inTarget ? "#79c496" : "#d9292e3b"
+            iconColor: root.inTarget ? "#10261a" : "white"
             Accessible.name: root.targetName ? qsTr("Toggle in %1").arg(root.targetName) : qsTr("Add to album")
-            Accessible.onPressAction: root.albumClicked(albumButton)
-            Icon { anchors.centerIn: parent; name: "book-image"; size: 16
-                   color: root.inTarget ? Theme.green : "#eef0f5" }
-            MouseArea {
-                id: albumArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.albumClicked(albumButton)
-            }
-            Keys.onReturnPressed: root.albumClicked(albumButton)
-            Keys.onSpacePressed: root.albumClicked(albumButton)
-            FocusRing { baseRadius: 15; shown: albumButton.activeFocus }
+            onActivated: root.albumClicked(albumButton)
         }
-        Rectangle {
+        TileAction {
             id: heartButton
-            width: 30; height: 30; radius: 15
-            activeFocusOnTab: true
-            color: heartArea.pressed ? "#e61a1e26" : heartArea.containsMouse ? "#e6303848" : "#cc12151b"
-            Accessible.role: Accessible.Button
+            iconName: root.heartFilled ? "heart-fill" : "heart"
+            iconColor: root.heartFilled ? Theme.red : "white"
             Accessible.name: root.heartFilled ? qsTr("Unfavorite") : qsTr("Favorite")
-            Accessible.onPressAction: root.heartClicked()
-            Icon { anchors.centerIn: parent
-                   name: root.heartFilled ? "heart-fill" : "heart"; size: 16
-                   color: root.heartFilled ? Theme.red : "#eef0f5" }
-            MouseArea {
-                id: heartArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.heartClicked()
-            }
-            Keys.onReturnPressed: root.heartClicked()
-            Keys.onSpacePressed: root.heartClicked()
-            FocusRing { baseRadius: 15; shown: heartButton.activeFocus }
+            onActivated: root.heartClicked()
         }
     }
 
-    // Failed twice: retry icon on this tile only.
+    // Failed twice: retry button (bottom-right) on this tile only.
     Rectangle {
         visible: root.broken
-        anchors.centerIn: parent
-        width: 44; height: 44; radius: 22
-        color: retryArea.containsMouse ? "#e6303848" : "#cc12151b"
+        x: parent.width - width - 8; y: parent.height - height - 8
+        width: 36; height: 36; radius: 9
+        color: retryArea.containsMouse ? "#d9292e3b" : "#9c10131c"
         Accessible.role: Accessible.Button
         Accessible.onPressAction: { root._retries = 0; root._nonce += 1; root.broken = false; }
         Accessible.name: qsTr("Retry thumbnail")
-        Icon { anchors.centerIn: parent; name: "retry"; size: 20; color: "#eef0f5" }
+        Icon { anchors.centerIn: parent; name: "image"; size: 16; color: "white" }
         MouseArea {
             id: retryArea
             anchors.fill: parent

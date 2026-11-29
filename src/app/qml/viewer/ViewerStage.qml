@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 import Panbooru
 
 // The artwork: still image (display/sample recipe, upgraded to the original when zoom needs it),
@@ -18,6 +17,13 @@ Item {
     property real videoBarSpace: 84
     property bool cursorHidden: false
     property int direction: 1
+    /// Hidden while the open/close morph layer stands in for the artwork.
+    property bool mediaHidden: false
+    /// Box of the displayed artwork in this item's coordinates (the morph lands on it).
+    function displayRect() {
+        return { left: zoomCtl.imageLeft, top: zoomCtl.imageTop,
+                 width: zoomCtl.displayWidth, height: zoomCtl.displayHeight };
+    }
 
     readonly property alias zoom: zoomCtl
     readonly property alias player: videoSurface.player
@@ -27,7 +33,7 @@ Item {
     readonly property bool animated: post !== null && !isVideo && MediaLogic.isAnimatedMedia(post.mediaType || "")
     readonly property bool unsupported: isVideo && !videoPlayable
     readonly property string mediaBase: post ? MediaLogic.mediaBaseFor(post, library) : ""
-    readonly property string thumbUrl: mediaBase ? Api.image(withRecipe(mediaBase, "thumb")) : ""
+    readonly property string thumbUrl: post && mediaBase ? Api.image(MediaLogic.thumbPath(post, library)) : ""
     readonly property bool failed: videoPlayable ? videoSurface.failed : (fg.status === Image.Error || (animated && (anim.status === Image.Error || _animatedFailed)))
     readonly property bool loading: !unsupported && !failed && !ready
     readonly property bool ready: videoPlayable ? videoSurface.ready
@@ -74,7 +80,7 @@ Item {
     // Still-image sources: library items and the "original" setting load the original directly.
     readonly property bool wantOriginalFirst: library || viewerSize === "original"
     readonly property string fgSource: (!post || isVideo || animated || _retrying || !mediaBase) ? ""
-        : Api.image(wantOriginalFirst ? mediaBase : withRecipe(mediaBase, "sample"))
+        : Api.image(wantOriginalFirst ? mediaBase : (MediaLogic.samplePath(post, library) || withRecipe(mediaBase, "sample")))
     readonly property bool upgrade: !wantOriginalFirst && zoomCtl.needsOriginal && fg.status === Image.Ready
     readonly property string origSource: upgrade ? Api.image(mediaBase) : ""
 
@@ -104,10 +110,45 @@ Item {
     }
     Component.onCompleted: zoomCtl.syncArea()
 
+    // --- held still -------------------------------------------------------------------------
+    // The last painted still stays on screen, at its old box, while the next post's preview loads,
+    // so navigating never flashes black or slides (web client `held` / `ghost`).
+    readonly property int quickLoadMs: 120
+    readonly property bool animatedShown: animated && anim.status === Image.Ready
+    readonly property bool previewReady: preview.status === Image.Ready
+    function hold() {
+        heldImage.source = "";
+        if (!post || isVideo || animated)
+            return;
+        const src = orig.status === Image.Ready ? orig : fg.status === Image.Ready ? fg : null;
+        if (!src)
+            return;
+        heldImage.sourceSize = src.sourceSize;
+        heldImage.source = src.source;
+        heldImage.x = imageBox.x;
+        heldImage.y = imageBox.y;
+        heldImage.width = imageBox.width;
+        heldImage.height = imageBox.height;
+        heldImage.postId = post.id;
+    }
+    Image {
+        id: heldImage
+        property string postId: ""
+        visible: source.toString() !== "" && status === Image.Ready && !root.mediaHidden
+                 && root.post !== null && root.post.id !== postId
+                 && !root.ready && !root.previewReady
+        asynchronous: false
+        cache: true
+        smooth: true
+        fillMode: Image.Stretch
+    }
+    onReadyChanged: if (ready) heldImage.source = ""
+
     // --- content ---------------------------------------------------------------------------
     Item {
         id: content
         anchors.fill: parent
+        opacity: root.mediaHidden ? 0 : 1
 
         // Still / animated image box, positioned by the zoom controller.
         Item {
@@ -118,37 +159,58 @@ Item {
             width: zoomCtl.displayWidth
             height: zoomCtl.displayHeight
 
-            // Blurred low-resolution preview while the full image loads.
+            // Gallery thumb under the full image until the full image has faded in.
             Image {
                 id: preview
                 anchors.fill: parent
                 source: root.isVideo ? "" : root.thumbUrl
                 fillMode: Image.Stretch
-                visible: !root.ready
+                visible: !root.isVideo && fg.opacity < 1 && !root.animatedShown
                 sourceSize: Qt.size(320, 320)
-                layer.enabled: visible
-                layer.effect: MultiEffect {
-                    blurEnabled: true
-                    blur: 0.5
-                    blurMax: 24
-                }
             }
+            // The sample (or original): fades in over the preview unless it was already decoded
+            // (a cache hit within QUICK_LOAD_MS), which shows at once like the web client.
             Image {
                 id: fg
                 anchors.fill: parent
                 source: root.fgSource
                 asynchronous: true
-                cache: false
+                // Cached so the held copy on navigation reuses the decoded pixmap without a reload.
+                cache: true
                 smooth: true
                 fillMode: Image.Stretch
+                opacity: 0
                 sourceSize: Qt.size(Math.min(root.pw, 4096), Math.min(root.ph, 4096))
+                property double attachedAt: 0
+                onSourceChanged: {
+                    fgFade.stop();
+                    opacity = 0;
+                    attachedAt = Date.now();
+                    if (status === Image.Ready)
+                        opacity = 1;
+                }
+                onStatusChanged: {
+                    if (status !== Image.Ready)
+                        return;
+                    if (Date.now() - attachedAt < root.quickLoadMs) {
+                        fgFade.stop();
+                        opacity = 1;
+                    } else {
+                        fgFade.restart();
+                    }
+                }
+                NumberAnimation {
+                    id: fgFade
+                    target: fg; property: "opacity"; to: 1; duration: 360
+                    easing.type: Easing.BezierSpline; easing.bezierCurve: [0.16, 1, 0.3, 1, 1, 1]
+                }
             }
             Image {
                 id: orig
                 anchors.fill: parent
                 source: root.origSource
                 asynchronous: true
-                cache: false
+                cache: true
                 smooth: true
                 fillMode: Image.Stretch
                 opacity: status === Image.Ready ? 1 : 0
@@ -193,17 +255,7 @@ Item {
         font.pixelSize: Theme.fontSize + 1
     }
 
-    // Slide/fade in when the post changes.
-    ParallelAnimation {
-        id: enter
-        NumberAnimation { target: content; property: "x"; from: 48 * root.direction; to: 0; duration: 180; easing.type: Easing.OutCubic }
-        NumberAnimation { target: content; property: "opacity"; from: 0; to: 1; duration: 180 }
-    }
-    onPostChanged: {
-        zoomCtl.reset();
-        if (post)
-            enter.restart();
-    }
+    onPostChanged: zoomCtl.reset()
 
     // --- input (stills and animated media) -------------------------------------------------
     Item {

@@ -12,7 +12,7 @@ import Panbooru
 //   search row), scope (applied query map for whole-query selection, see Selection.selectLoaded),
 //   lastViewedId (tile that gets the "Last viewed" label), scrollTop (read-only).
 // Signals: openPost(index), loadMore(), retry(), postsRemoved(ids), postActed(post) (a tile action
-//   or selection click, counts as progress), removeRequested(ids), scrolled(scrollTop).
+//   counts as progress; selection clicks do not), removeRequested(ids), scrolled(scrollTop).
 // Functions: scrollToIndex(i), captureAnchor() -> {id, offset}|null, restoreAnchor(a), tileItem(id),
 //   tileRect(id) -> {left, top, width, height} in this item's coordinates (viewer morph origin),
 //   toggleSelectAll(), deselectAll(), exitSelection(), bulkAlbum(anchor), bulkFavorite(),
@@ -276,7 +276,7 @@ Item {
             openPost(rowsModel.indexOfId(post.id));
             return;
         }
-        postActed(post);
+        // Selection clicks (Shift / Cmd) never count as progress: "Last viewed" stays put.
     }
 
     // ---- actions ----

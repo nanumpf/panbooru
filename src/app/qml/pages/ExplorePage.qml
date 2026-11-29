@@ -406,12 +406,13 @@ Item {
         }
     }
 
-    function tagAction(tag, mode) {
+    function tagAction(tag, mode, anchor) {
         suggestions = [];
         if (mode === "branch") {
             const id = Workspace.branchTag(tag);
             if (id)
                 Toasts.show(qsTr("Opened in background"), { id: "opened-in-background",
+                    anchorItem: anchor || null,
                     action: { label: qsTr("Open"), run: function () { Workspace.chooseView(id); } } });
             return;
         }
@@ -942,6 +943,8 @@ Item {
 
     Loader {
         id: viewerLoader
+        // Covers the whole window (sidebar included), like the web client's fixed viewer.
+        parent: Shell.viewerHost ? Shell.viewerHost : page
         anchors.fill: parent
         active: page.viewing && page.ready && page.viewerAvailable
         sourceComponent: page.viewerComponent
@@ -952,6 +955,8 @@ Item {
             item.source = "gelbooru";
             item.albumId = "";
             item.viewKey = Qt.binding(() => page.viewId);
+            item.gallery = gallery;
+            item.keyForward = [page];
         }
     }
 
@@ -964,7 +969,7 @@ Item {
                 Workspace.showPost(page.posts[index].id);
         }
         function onLoadMoreRequested() { page.loadMore(); }
-        function onTagActivated(tag, mode) { page.tagAction(tag, mode); }
+        function onTagActivated(tag, mode, anchor) { page.tagAction(tag, mode, anchor); }
     }
 
     // Fallback while the viewer is not available.
