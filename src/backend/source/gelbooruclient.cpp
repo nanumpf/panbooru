@@ -58,8 +58,29 @@ void GelbooruClient::request(const Params &params, QObject *context,
         done(r);
         return;
     }
+    Credentials credentials;
+    if (override) {
+        credentials = *override;
+    } else {
+        credentials = storedCredentials();
+        const SecretStore &secrets = m_backend.secrets();
+        const bool unknown =
+            !secrets.readable(gelbooru_keys::userId) || !secrets.readable(gelbooru_keys::apiKey);
+        const bool partial = credentials.userId.isEmpty() != credentials.apiKey.isEmpty();
+        if (unknown || partial) {
+            QMetaObject::invokeMethod(
+                context ? context : this,
+                [done = std::move(done)] {
+                    UpstreamResult r;
+                    r.reason = UpstreamResult::Reason::Credentials;
+                    done(r);
+                },
+                Qt::QueuedConnection);
+            return;
+        }
+    }
     Params all = params;
-    appendCredentials(all, override ? *override : storedCredentials());
+    appendCredentials(all, credentials);
     const QUrl url = buildUrl(all);
     qCDebug(lcApi) << "gelbooru request" << redactedUrl(url);
 

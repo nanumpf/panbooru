@@ -61,6 +61,11 @@ public:
 
     QString get(const QString &key) const override
     {
+        return read(key).value_or(QString());
+    }
+
+    std::optional<QString> read(const QString &key) const override
+    {
         CFDictionaryRef base = baseQuery(key);
         CFMutableDictionaryRef query = CFDictionaryCreateMutableCopy(nullptr, 0, base);
         CFRelease(base);
@@ -69,6 +74,12 @@ public:
         CFTypeRef result = nullptr;
         const OSStatus status = SecItemCopyMatching(query, &result);
         CFRelease(query);
+        if (status != errSecSuccess && status != errSecItemNotFound) {
+            // Denied or cancelled (Escape) at the access prompt, locked, or no UI allowed.
+            if (result)
+                CFRelease(result);
+            return std::nullopt;
+        }
         QString out;
         if (status == errSecSuccess && result) {
             const CFDataRef data = static_cast<CFDataRef>(result);
@@ -128,10 +139,16 @@ public:
     }
     QString get(const QString &key) const override
     {
+        return read(key).value_or(QString());
+    }
+    std::optional<QString> read(const QString &key) const override
+    {
         QProcess p;
         p.start(m_exe, {"lookup", "service", "panbooru", "account", key});
-        if (!p.waitForFinished(5000) || p.exitCode() != 0)
-            return {};
+        if (!p.waitForFinished(5000) || p.exitStatus() != QProcess::NormalExit)
+            return std::nullopt;
+        if (p.exitCode() != 0)
+            return QString(); // not found
         return QString::fromUtf8(p.readAllStandardOutput());
     }
     bool remove(const QString &key) override
@@ -167,6 +184,16 @@ public:
     {
         const QString v = m_primary->get(key);
         return v.isEmpty() ? m_file->get(key) : v;
+    }
+    std::optional<QString> read(const QString &key) const override
+    {
+        const std::optional<QString> v = m_primary->read(key);
+        if (v && !v->isEmpty())
+            return v;
+        const QString file = m_file->get(key);
+        if (!file.isEmpty())
+            return file;
+        return v; // "" when not set anywhere, nothing when the keychain could not be read
     }
     bool remove(const QString &key) override
     {
@@ -222,8 +249,35 @@ class CachedSecretStore : public SecretStore
         QWaitCondition done;
         QHash<QString, QString> cache;
         QSet<QString> touched;
+        QSet<QString> failed; ///< Read failed (denied/cancelled prompt): value unknown, not "".
         bool ready = false;
+        bool reloading = false;
     };
+
+    static void load(std::shared_ptr<State> st, QStringList keys)
+    {
+        std::thread([st = std::move(st), keys = std::move(keys)] {
+            QHash<QString, std::optional<QString>> loaded;
+            for (const QString &key : keys)
+                loaded.insert(key, st->inner->read(key));
+            {
+                QMutexLocker lock(&st->mutex);
+                for (auto it = loaded.begin(); it != loaded.end(); ++it) {
+                    if (st->touched.contains(it.key())) // a set/remove during the load wins
+                        continue;
+                    if (it.value()) {
+                        st->cache.insert(it.key(), *it.value());
+                        st->failed.remove(it.key());
+                    } else {
+                        st->failed.insert(it.key());
+                    }
+                }
+                st->ready = true;
+                st->reloading = false;
+            }
+            st->done.wakeAll();
+        }).detach();
+    }
 
 public:
     explicit CachedSecretStore(std::unique_ptr<SecretStore> inner, QStringList preload)
@@ -231,28 +285,19 @@ public:
     {
         m_s->inner = std::move(inner);
         m_s->preload = std::move(preload);
-        std::thread([st = m_s] {
-            QHash<QString, QString> loaded;
-            for (const QString &key : std::as_const(st->preload))
-                loaded.insert(key, st->inner->get(key));
-            {
-                QMutexLocker lock(&st->mutex);
-                for (auto it = loaded.begin(); it != loaded.end(); ++it)
-                    if (!st->touched.contains(it.key())) // a set/remove during the load wins
-                        st->cache.insert(it.key(), it.value());
-                st->ready = true;
-            }
-            st->done.wakeAll();
-        }).detach();
+        load(m_s, m_s->preload);
     }
     bool set(const QString &key, const QString &value) override
     {
-        {
-            QMutexLocker lock(&m_s->mutex);
-            m_s->cache.insert(key, value);
-            m_s->touched.insert(key);
-        }
-        return m_s->inner->set(key, value);
+        // Only a value that reached the keychain replaces the cached one: a failed write must
+        // not leave the source using credentials that were never stored.
+        if (!m_s->inner->set(key, value))
+            return false;
+        QMutexLocker lock(&m_s->mutex);
+        m_s->cache.insert(key, value);
+        m_s->touched.insert(key);
+        m_s->failed.remove(key);
+        return true;
     }
     QString get(const QString &key) const override
     {
@@ -272,8 +317,28 @@ public:
             QMutexLocker lock(&m_s->mutex);
             m_s->cache.insert(key, QString());
             m_s->touched.insert(key);
+            m_s->failed.remove(key);
         }
         return m_s->inner->remove(key);
+    }
+    bool readable(const QString &key) const override
+    {
+        QMutexLocker lock(&m_s->mutex);
+        if (!m_s->preload.contains(key))
+            return true;
+        return m_s->cache.contains(key) && !m_s->failed.contains(key);
+    }
+    void retryUnreadable() override
+    {
+        QStringList keys;
+        {
+            QMutexLocker lock(&m_s->mutex);
+            if (!m_s->ready || m_s->reloading || m_s->failed.isEmpty())
+                return;
+            keys = QStringList(m_s->failed.begin(), m_s->failed.end());
+            m_s->reloading = true;
+        }
+        load(m_s, keys);
     }
 
 private:
@@ -281,6 +346,12 @@ private:
     std::shared_ptr<State> m_s;
 };
 } // namespace
+
+std::unique_ptr<SecretStore> makeCachedSecretStore(std::unique_ptr<SecretStore> inner,
+                                                   QStringList preload)
+{
+    return std::make_unique<CachedSecretStore>(std::move(inner), std::move(preload));
+}
 
 std::unique_ptr<SecretStore> makeDefaultSecretStore(const QString &dataRoot)
 

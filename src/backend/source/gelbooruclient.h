@@ -37,6 +37,7 @@ struct UpstreamResult {
         Invalid,     ///< HTML, malformed JSON, unexpected status
         RateLimited, ///< 429/5xx or the fetcher's backoff
         Unavailable, ///< network, timeout, policy
+        Credentials, ///< stored credentials partial or unreadable (keychain): nothing was sent
     };
     bool ok = false;
     QJsonValue json;
@@ -59,7 +60,9 @@ public:
 
     /// GET /index.php?page=dapi&json=1&<params>[&user_id&api_key]. Credentials come from
     /// `override` when given (validation probe), otherwise from the secret store. Calls `done`
-    /// on `context`'s thread.
+    /// on `context`'s thread. When the stored pair is only half there, or the keychain could not
+    /// be read (pending, denied or cancelled prompt), nothing is sent and `done` gets
+    /// Reason::Credentials: a configured account never silently falls back to anonymous.
     void request(const Params &params, QObject *context, std::function<void(UpstreamResult)> done,
                  const Credentials *override = nullptr);
 

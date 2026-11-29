@@ -10,8 +10,10 @@
 #include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QSqlQuery>
+#include <QTemporaryDir>
 #include <QUrlQuery>
 #include <QtTest>
+#include <atomic>
 
 using namespace panbooru::backend;
 
@@ -38,6 +40,66 @@ void captureHandler(QtMsgType, const QMessageLogContext &, const QString &msg)
 
 const QString kKey = QStringLiteral("KEYSECRET9f8e7d6c5b4a");
 const QString kUser = QStringLiteral("uid424242");
+
+/// In-memory store whose reads can be made to fail (a denied or cancelled keychain prompt) and
+/// whose writes of one key can be made to fail.
+struct FlakySecretStore : SecretStore {
+    QHash<QString, QString> *values;
+    bool *unreadable;
+    QString failWrite;
+    FlakySecretStore(QHash<QString, QString> *v, bool *u) : values(v), unreadable(u) {}
+    bool set(const QString &k, const QString &v) override
+    {
+        if (k == failWrite)
+            return false;
+        values->insert(k, v);
+        return true;
+    }
+    QString get(const QString &k) const override { return *unreadable ? QString() : values->value(k); }
+    bool remove(const QString &k) override
+    {
+        values->remove(k);
+        return true;
+    }
+    bool readable(const QString &) const override { return !*unreadable; }
+};
+
+struct FlakyBackend {
+    QTemporaryDir dir;
+    QHash<QString, QString> values;
+    bool unreadable = false;
+    FlakySecretStore *store = nullptr;
+    std::unique_ptr<Backend> backend;
+    FlakyBackend()
+    {
+        auto s = std::make_unique<FlakySecretStore>(&values, &unreadable);
+        store = s.get();
+        backend = std::make_unique<Backend>(DataPaths{dir.path() + "/data", dir.path() + "/cache"},
+                                            std::move(s));
+        QString err;
+        if (!backend->open(&err))
+            qFatal("backend open failed: %s", qPrintable(err));
+    }
+    Result call(const QString &m, const QString &p, const QJsonValue &b = QJsonValue::Undefined)
+    {
+        return backend->router().call(m, p, b);
+    }
+};
+
+/// Inner store for the cache test: reads fail until `allow` is set.
+struct PromptStore : SecretStore {
+    std::shared_ptr<std::atomic<bool>> allow;
+    explicit PromptStore(std::shared_ptr<std::atomic<bool>> a) : allow(std::move(a)) {}
+    bool set(const QString &, const QString &) override { return true; }
+    QString get(const QString &k) const override { return read(k).value_or(QString()); }
+    std::optional<QString> read(const QString &k) const override
+    {
+        if (!allow->load())
+            return std::nullopt;
+        return k == "a" ? QStringLiteral("va") : QString();
+    }
+    bool remove(const QString &) override { return true; }
+};
 } // namespace
 
 class TstSource : public QObject
@@ -491,6 +553,103 @@ private slots:
         // And the shared redactor strips them from anything else that slips through.
         QVERIFY(!redact("GET /index.php?api_key=" + kKey + "&user_id=" + kUser).contains(kKey));
         QVERIFY(!redact("GET /index.php?api_key=" + kKey + "&user_id=" + kUser).contains(kUser));
+    }
+
+    void failedValidationKeepsWorkingCredentials()
+    {
+        TestBackend tb;
+        const QString otherKey = QStringLiteral("OTHERKEY1234");
+        FakeHttpServer server([&](const FakeRequest &req) {
+            const QUrlQuery q = queryOf(req);
+            if (q.queryItemValue("api_key") == kKey && q.queryItemValue("user_id") == kUser)
+                return FakeResponse::json(200, fixture("posts.json"));
+            return FakeResponse::json(401, "{}");
+        });
+        attach(tb, server);
+        QVERIFY(tb.call("POST", "/api/settings/gelbooru/validate",
+                        QJsonObject{{"userId", kUser}, {"apiKey", kKey}}).ok);
+
+        // Partial entries and rejected pairs never touch the stored pair.
+        QCOMPARE(tb.call("POST", "/api/settings/gelbooru/validate", QJsonObject{{"userId", "77"}}).status, 400);
+        QCOMPARE(tb.call("POST", "/api/settings/gelbooru/validate", QJsonObject{{"apiKey", otherKey}}).status, 400);
+        QCOMPARE(tb.call("POST", "/api/settings/gelbooru/validate",
+                         QJsonObject{{"userId", "77"}, {"apiKey", otherKey}}).status, 502);
+        QCOMPARE(tb.backend->secrets().get(gelbooru_keys::userId), kUser);
+        QCOMPARE(tb.backend->secrets().get(gelbooru_keys::apiKey), kKey);
+
+        // ...and searches keep authenticating with it.
+        QVERIFY(tb.call("POST", "/api/source/gelbooru/search", QJsonObject{{"query", "a"}}).ok);
+        QCOMPARE(queryOf(server.requests().last()).queryItemValue("api_key"), kKey);
+    }
+
+    void partialStoredCredentialsSendNothing()
+    {
+        TestBackend tb;
+        FakeHttpServer server([&](const FakeRequest &) { return FakeResponse::json(200, fixture("posts.json")); });
+        attach(tb, server);
+        QVERIFY(tb.backend->secrets().set(gelbooru_keys::userId, kUser));
+        const auto r = tb.call("POST", "/api/source/gelbooru/search", QJsonObject{{"query", "a"}});
+        QCOMPARE(r.code, QString("SOURCE_AUTH_REQUIRED"));
+        QCOMPARE(server.requests().size(), 0);
+
+        // Nothing configured at all: anonymous requests are still allowed.
+        QVERIFY(tb.backend->secrets().remove(gelbooru_keys::userId));
+        QVERIFY(tb.call("POST", "/api/source/gelbooru/search", QJsonObject{{"query", "a"}}).ok);
+        QCOMPARE(queryOf(server.requests().last()).queryItemValue("api_key"), QString());
+    }
+
+    void unreadableKeychainSendsNothing()
+    {
+        FlakyBackend fb;
+        FakeHttpServer server([&](const FakeRequest &) { return FakeResponse::json(200, fixture("posts.json")); });
+        auto *f = qobject_cast<GelbooruFetcher *>(fb.backend->fetcher());
+        f->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        fb.values.insert(gelbooru_keys::userId, kUser);
+        fb.values.insert(gelbooru_keys::apiKey, kKey);
+        fb.unreadable = true; // e.g. Escape at the macOS keychain access prompt
+
+        const auto r = fb.call("POST", "/api/source/gelbooru/search", QJsonObject{{"query", "a"}});
+        QCOMPARE(r.code, QString("SOURCE_AUTH_REQUIRED"));
+        QCOMPARE(server.requests().size(), 0);
+        const QJsonObject st = fb.call("GET", "/api/settings/gelbooru").data.toObject();
+        QCOMPARE(st.value("unavailable").toBool(), true);
+        QCOMPARE(fb.call("POST", "/api/settings/gelbooru/validate", QJsonObject{}).status, 503);
+        QCOMPARE(fb.values.value(gelbooru_keys::apiKey), kKey); // untouched
+
+        fb.unreadable = false;
+        QVERIFY(fb.call("POST", "/api/source/gelbooru/search", QJsonObject{{"query", "a"}}).ok);
+        QCOMPARE(queryOf(server.requests().last()).queryItemValue("user_id"), kUser);
+    }
+
+    void failedSecondWriteRestoresFirst()
+    {
+        FlakyBackend fb;
+        FakeHttpServer server([&](const FakeRequest &) { return FakeResponse::json(200, fixture("posts.json")); });
+        auto *f = qobject_cast<GelbooruFetcher *>(fb.backend->fetcher());
+        f->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        fb.values.insert(gelbooru_keys::userId, kUser);
+        fb.values.insert(gelbooru_keys::apiKey, kKey);
+        fb.store->failWrite = gelbooru_keys::apiKey;
+        const auto r = fb.call("POST", "/api/settings/gelbooru/validate",
+                               QJsonObject{{"userId", "77"}, {"apiKey", "OTHERKEY1234"}});
+        QCOMPARE(r.code, QString("SECRET_UNAVAILABLE"));
+        QCOMPARE(fb.values.value(gelbooru_keys::userId), kUser);
+        QCOMPARE(fb.values.value(gelbooru_keys::apiKey), kKey);
+    }
+
+    void cachedStoreTreatsFailedReadAsUnknown()
+    {
+        auto allow = std::make_shared<std::atomic<bool>>(false);
+        auto store = makeCachedSecretStore(std::make_unique<PromptStore>(allow), {"a", "b"});
+        QCOMPARE(store->get("a"), QString());
+        QTRY_VERIFY(!store->readable("a")); // denied, not "not set"
+        QVERIFY(!store->readable("b"));
+        allow->store(true);
+        store->retryUnreadable();
+        QTRY_VERIFY(store->readable("a"));
+        QCOMPARE(store->get("a"), QString("va"));
+        QVERIFY(store->readable("b"));
+        QCOMPARE(store->get("b"), QString());
     }
 
     void redactedUrlHelper()

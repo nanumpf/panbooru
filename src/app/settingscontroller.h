@@ -3,6 +3,7 @@
 #include <QJsonValue>
 #include <QObject>
 #include <QQmlEngine>
+#include <QVariantMap>
 
 /// Gelbooru connection settings and the Gelbooru favorites import. Credentials only flow
 /// QML -> backend: the stored user id and API key are never exposed here (only whether they are
@@ -10,6 +11,10 @@
 ///
 ///   SettingsController { id: settings; onCredentialsValidated: ...; onValidationFailed: m => ... }
 ///   settings.refresh(); settings.validate(userId, apiKey); settings.clear()
+///   settings.parseCredentials("&api_key=..&user_id=..") -> {ok, userId, apiKey}
+///
+/// Stored credentials are only ever replaced by `validate` after Gelbooru accepted them; a failed
+/// or partial entry leaves the working ones untouched.
 class SettingsController : public QObject
 {
     Q_OBJECT
@@ -33,8 +38,14 @@ public:
     Q_INVOKABLE void refresh();
     /// Checks the credentials with Gelbooru and stores them when they work.
     Q_INVOKABLE void validate(const QString &userId, const QString &apiKey);
-    /// Stores credentials without checking them.
-    Q_INVOKABLE void save(const QString &userId, const QString &apiKey);
+    /// Stores credentials without checking them. Deliberately not callable from QML: the UI
+    /// replaces credentials only through `validate`.
+    void save(const QString &userId, const QString &apiKey);
+    /// True when `text` is (part of) Gelbooru's `&api_key=..&user_id=..` string.
+    Q_INVOKABLE bool looksLikeCredentials(const QString &text) const;
+    /// Splits Gelbooru's credential string into {ok, userId, apiKey}; ok=false when incomplete.
+    /// Only echoes what the user just entered; stored values are never returned.
+    Q_INVOKABLE QVariantMap parseCredentials(const QString &text) const;
     Q_INVOKABLE void clear();
     /// Starts the background import of the favorites of Gelbooru account `userId`.
     Q_INVOKABLE void importFavorites(const QString &userId);

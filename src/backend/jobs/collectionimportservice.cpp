@@ -217,6 +217,7 @@ QString CollectionImportService::errorFor(const UpstreamResult &u)
 {
     switch (u.reason) {
     case UpstreamResult::Reason::Auth:
+    case UpstreamResult::Reason::Credentials:
         return QStringLiteral("source auth required");
     case UpstreamResult::Reason::Invalid:
         return QStringLiteral("source response was unreadable");
@@ -399,7 +400,8 @@ void CollectionImportService::document(const Params &params, int attempt, int de
             return;
         }
         const QString error = errorFor(u);
-        if (u.reason == UpstreamResult::Reason::Auth || attempt >= 3 || m_interrupted) {
+        if (u.reason == UpstreamResult::Reason::Auth ||
+            u.reason == UpstreamResult::Reason::Credentials || attempt >= 3 || m_interrupted) {
             done(false, {}, error);
             return;
         }

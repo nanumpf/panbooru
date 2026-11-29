@@ -6,7 +6,7 @@ file(GLOB PANBOORU_APP_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/*.h)
 file(GLOB_RECURSE PANBOORU_QML_ABS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/qml/*.qml)
 file(GLOB_RECURSE PANBOORU_ASSETS_ABS CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/icons/*.svg ${CMAKE_CURRENT_SOURCE_DIR}/sounds/*.wav)
+    ${CMAKE_CURRENT_SOURCE_DIR}/icons/*.svg)
 
 set(PANBOORU_QML_SINGLETONS
     qml/Theme.qml
@@ -71,3 +71,18 @@ qt_add_shaders(panbooru-qt "shaders"
         shaders/tint.vert
         shaders/tint.frag
 )
+
+# macOS keychain "Always Allow" is bound to the app's code signature. The default ad-hoc signature
+# changes on every build, so the keychain prompt returns each launch. Set a stable signing identity
+# (e.g. a self-signed "Code Signing" certificate) to make the grant stick:
+#   cmake --preset dev -DPANBOORU_CODESIGN_IDENTITY="Panbooru Dev"
+if(APPLE)
+    set(PANBOORU_CODESIGN_IDENTITY "" CACHE STRING "macOS codesign identity for dev builds (keeps keychain access across rebuilds)")
+    if(PANBOORU_CODESIGN_IDENTITY)
+        add_custom_command(TARGET panbooru-qt POST_BUILD
+            COMMAND codesign --force --sign "${PANBOORU_CODESIGN_IDENTITY}"
+                    --identifier org.panbooru.qt "$<TARGET_BUNDLE_DIR:panbooru-qt>"
+            COMMENT "Signing panbooru-qt with '${PANBOORU_CODESIGN_IDENTITY}'"
+            VERBATIM)
+    endif()
+endif()

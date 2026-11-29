@@ -106,6 +106,10 @@ Result SourceService::failureFor(const UpstreamResult &u)
     }
     case Reason::Unavailable:
         return Result::failure(502, "UPSTREAM_UNAVAILABLE", "Gelbooru could not be reached", true);
+    case Reason::Credentials:
+        return Result::failure(502, "SOURCE_AUTH_REQUIRED",
+                               "The saved Gelbooru credentials could not be read. Open Settings to "
+                               "allow keychain access or validate them again.");
     default:
         return Result::failure(502, "UPSTREAM_INVALID", "Gelbooru returned an unreadable response");
     }
@@ -542,8 +546,18 @@ void SourceService::status(const Request &, Reply reply)
 
 // ---- settings ---------------------------------------------------------------------------
 
+namespace
+{
+bool credentialsReadable(SecretStore &s)
+{
+    return s.readable(gelbooru_keys::userId) && s.readable(gelbooru_keys::apiKey);
+}
+} // namespace
+
 QJsonObject SourceService::settingsJson() const
 {
+    if (!credentialsReadable(backend().secrets()))
+        return QJsonObject{{"configured", false}, {"validated", false}, {"unavailable", true}};
     const Credentials c = m_client.storedCredentials();
     if (!c.isComplete())
         return QJsonObject{{"configured", false}, {"validated", false}};
@@ -553,6 +567,8 @@ QJsonObject SourceService::settingsJson() const
 
 void SourceService::getSettings(const Request &, Reply reply)
 {
+    // Opening Settings retries a keychain read that was denied or cancelled (it may prompt).
+    backend().secrets().retryUnreadable();
     reply(Result::success(settingsJson()));
 }
 
@@ -565,6 +581,25 @@ bool credentialsValid(const QString &userId, const QString &apiKey)
 }
 } // namespace
 
+namespace
+{
+/// Writes both values or neither: a failed second write restores the first, so the source never
+/// pairs a new user id with an old key (or the reverse).
+bool replaceCredentials(SecretStore &s, const Credentials &next)
+{
+    const Credentials previous{s.get(gelbooru_keys::userId), s.get(gelbooru_keys::apiKey)};
+    if (!s.set(gelbooru_keys::userId, next.userId))
+        return false;
+    if (s.set(gelbooru_keys::apiKey, next.apiKey))
+        return true;
+    if (previous.userId.isEmpty())
+        s.remove(gelbooru_keys::userId);
+    else
+        s.set(gelbooru_keys::userId, previous.userId);
+    return false;
+}
+} // namespace
+
 void SourceService::saveSettings(const Request &request, Reply reply)
 {
     const QString userId = bodyString(request.body, QStringLiteral("userId")).trimmed();
@@ -573,8 +608,9 @@ void SourceService::saveSettings(const Request &request, Reply reply)
         reply(Result::badRequest(QStringLiteral("Credentials are invalid")));
         return;
     }
+    // Unvalidated store (legacy route, tests). The app UI only uses .../validate.
     SecretStore &s = backend().secrets();
-    if (!s.set(gelbooru_keys::userId, userId) || !s.set(gelbooru_keys::apiKey, apiKey) ||
+    if (!replaceCredentials(s, Credentials{userId, apiKey}) ||
         !s.set(gelbooru_keys::validated, QStringLiteral("0"))) {
         reply(Result::failure(500, "SECRET_UNAVAILABLE", "Credentials could not be stored"));
         return;
@@ -591,6 +627,7 @@ void SourceService::clearSettings(const Request &, Reply reply)
     reply(Result::success(settingsJson()));
 }
 
+
 void SourceService::validateSettings(const Request &request, Reply reply)
 {
     QString userId = bodyString(request.body, QStringLiteral("userId")).trimmed();
@@ -602,6 +639,12 @@ void SourceService::validateSettings(const Request &request, Reply reply)
             return;
         }
     } else {
+        if (!credentialsReadable(backend().secrets())) {
+            backend().secrets().retryUnreadable();
+            reply(Result::failure(503, "SECRET_UNAVAILABLE",
+                                  "The saved credentials could not be read from the keychain"));
+            return;
+        }
         const Credentials stored = m_client.storedCredentials();
         if (!stored.isComplete()) {
             reply(Result::badRequest(QStringLiteral("No credentials are saved")));
@@ -622,11 +665,10 @@ void SourceService::validateSettings(const Request &request, Reply reply)
                          }
                          SecretStore &s = backend().secrets();
                          if (u.ok && !rejected) {
-                             if (explicitCredentials &&
-                                 (!s.set(gelbooru_keys::userId, probe.userId) ||
-                                  !s.set(gelbooru_keys::apiKey, probe.apiKey))) {
+                             if (explicitCredentials && !replaceCredentials(s, probe)) {
                                  reply(Result::failure(500, "SECRET_UNAVAILABLE",
-                                                       "Credentials could not be stored"));
+                                                       "Credentials could not be stored. The "
+                                                       "saved ones are still in use"));
                                  return;
                              }
                              s.set(gelbooru_keys::validated, QStringLiteral("1"));

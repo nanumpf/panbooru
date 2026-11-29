@@ -232,15 +232,6 @@ Item {
                 sectionId: "appearance"
                 title: qsTr("Appearance")
                 Note { text: qsTr("Near-black gallery. The viewer backdrop is a blurred, dimmed rendition of the current image.") }
-                SettingRow {
-                    label: qsTr("Interface sounds")
-                    hint: qsTr("Restrained sounds for completed add, move and delete actions")
-                    PbSwitch {
-                        checked: Prefs.interfaceSounds
-                        Accessible.name: qsTr("Interface sounds")
-                        onToggled: { Prefs.interfaceSounds = checked; page.flashSaved(); }
-                    }
-                }
             }
 
             Section {
@@ -351,6 +342,8 @@ Item {
                         placeholderText: page.credConfigured ? qsTr("Enter to replace") : qsTr("User ID")
                         inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
                         Accessible.name: qsTr("Gelbooru user ID")
+                        // Gelbooru shows "&api_key=…&user_id=…": a paste of it fills both fields.
+                        onTextChanged: page.takeCredentialString(text)
                     }
                 }
                 SettingRow {
@@ -365,7 +358,10 @@ Item {
                             placeholderText: page.credConfigured ? qsTr("Enter to replace") : qsTr("API key")
                             inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                             Accessible.name: qsTr("Gelbooru API key")
-                            onTextChanged: if (text === "") showKey.checked = false
+                            onTextChanged: {
+                                if (text === "") showKey.checked = false;
+                                page.takeCredentialString(text);
+                            }
                         }
                         IconButton {
                             id: showKey
@@ -462,7 +458,7 @@ Item {
         id: settings
         onStateChanged: {
             if (unavailable) {
-                page.credStatus = qsTr("Master key is unavailable");
+                page.credStatus = qsTr("The keychain could not be read, so Gelbooru requests are not authenticated. Allow access and reopen Settings.");
                 page.credStatusError = true;
             } else if (configured && page.credStatus === "") {
                 page.credStatus = qsTr("Credentials saved");
@@ -476,7 +472,8 @@ Item {
             page.credStatusError = false;
         }
         onValidationFailed: message => {
-            page.credStatus = message || qsTr("Validation failed");
+            const base = message || qsTr("Validation failed");
+            page.credStatus = page.credConfigured ? qsTr("%1. The saved credentials were kept.").arg(base.replace(/\.$/, "")) : base;
             page.credStatusError = true;
         }
         onImportStarted: Library.refreshJobs()
@@ -490,10 +487,31 @@ Item {
         Library.refreshJobs();
     }
 
+    // Only `validate` replaces the stored credentials, and only after Gelbooru accepted them.
+    // Typing, focus changes and Escape just edit these fields; the saved pair stays in use.
     function validate(userField, keyField) {
         if (validating) return;
         credStatus = "";
-        settings.validate(userField.text.trim(), keyField.text);
+        settings.validate(userField.text.trim(), keyField.text.trim());
+    }
+
+    // A pasted "&api_key=…&user_id=…" (either order, either field) fills both fields and starts
+    // validation; nothing is stored unless that succeeds.
+    function takeCredentialString(text) {
+        if (!settings.looksLikeCredentials(text)) return;
+        const r = settings.parseCredentials(text);
+        if (!r.ok) {
+            credStatus = qsTr("Paste the whole “&api_key=…&user_id=…” line from Gelbooru's account options.");
+            credStatusError = true;
+            return;
+        }
+        userIdField.text = r.userId;
+        apiKeyField.text = r.apiKey;
+        credStatus = "";
+        Qt.callLater(function () {
+            if (/^\d+$/.test(userIdField.text.trim()) && apiKeyField.text.length > 0)
+                page.validate(userIdField, apiKeyField);
+        });
     }
 
     function importFavorites(accountId) {
@@ -589,6 +607,8 @@ Item {
                     sc.stopCapture();
                     page.flashSaved();
                 }
+                // Win over Shortcut items and other accelerators while recording.
+                Keys.onShortcutOverride: event => { if (sc.capturing) event.accepted = true; }
                 onActiveFocusChanged: if (!activeFocus && sc.capturing) sc.stopCapture()
                 Rectangle {
                     anchors.fill: parent
@@ -629,7 +649,20 @@ Item {
             }
         }
 
-        function startCapture() { conflictId = ""; capturing = true; capture.forceActiveFocus(); Layers.push(sc, stopCapture); }
-        function stopCapture() { capturing = false; Layers.remove(sc); }
+        // Shortcuts.capturing keeps global keys and the native menu accelerators (Cmd+T, Cmd+W,
+        // ...) from acting on the combination before it reaches the capture field.
+        function startCapture() {
+            conflictId = "";
+            capturing = true;
+            Shortcuts.capturing = true;
+            capture.forceActiveFocus();
+            Layers.push(sc, stopCapture);
+        }
+        function stopCapture() {
+            if (capturing) Shortcuts.capturing = false;
+            capturing = false;
+            Layers.remove(sc);
+        }
+        Component.onDestruction: if (capturing) Shortcuts.capturing = false
     }
 }

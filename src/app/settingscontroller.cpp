@@ -1,6 +1,7 @@
 #include "settingscontroller.h"
 
 #include "backendaccess.h"
+#include "core/gelboorucredentials.h"
 
 #include <QJsonObject>
 
@@ -70,6 +71,21 @@ void SettingsController::validate(const QString &userId, const QString &apiKey)
 void SettingsController::save(const QString &userId, const QString &apiKey)
 {
     post(QStringLiteral("/api/settings/gelbooru"), userId, apiKey, false);
+}
+
+bool SettingsController::looksLikeCredentials(const QString &text) const
+{
+    return core::looksLikeGelbooruCredentials(text);
+}
+
+QVariantMap SettingsController::parseCredentials(const QString &text) const
+{
+    const auto parsed = core::parseGelbooruCredentials(text);
+    if (!parsed)
+        return {{QStringLiteral("ok"), false}};
+    return {{QStringLiteral("ok"), true},
+            {QStringLiteral("userId"), parsed->userId},
+            {QStringLiteral("apiKey"), parsed->apiKey}};
 }
 
 void SettingsController::clear()
