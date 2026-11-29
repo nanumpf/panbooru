@@ -3,7 +3,9 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QCoreApplication>
 #include <QFileInfo>
+#include <QProcessEnvironment>
 #include <QQmlEngine>
 #include <QSaveFile>
 
@@ -40,6 +42,7 @@ DevReloader::DevReloader(QObject *parent) : QObject(parent)
     if (old.open(QIODevice::ReadOnly))
         m_lastId = QString::fromUtf8(old.readAll()).trimmed().section(QLatin1Char(' '), 1, 1);
 
+    writeInstance();
     m_commandWatcher.addPath(m_dir);
     connect(&m_commandWatcher, &QFileSystemWatcher::directoryChanged, this,
             &DevReloader::readCommand);
@@ -59,6 +62,56 @@ DevReloader::DevReloader(QObject *parent) : QObject(parent)
     }
     qInfo().noquote() << "Live QML from" << m_interceptor.root << "- commands in" << m_dir;
 #endif
+}
+
+DevReloader::~DevReloader()
+{
+    if (!m_enabled)
+        return;
+    // Only this process's record; a newer instance may have replaced it.
+    QFile file(m_dir + QStringLiteral("/instance"));
+    if (file.open(QIODevice::ReadOnly)
+        && file.readLine().trimmed()
+               == "pid " + QByteArray::number(QCoreApplication::applicationPid())) {
+        file.close();
+        file.remove();
+    }
+}
+
+void DevReloader::writeInstance()
+{
+    // tools/dev/reload finds the running app here, however it was started, and restarts it with
+    // the same PANBOORU_* environment and arguments (secrets left out). The file's age marks what
+    // the running binary was built from.
+    QByteArray text = "pid " + QByteArray::number(QCoreApplication::applicationPid()) + '\n';
+    const QStringList env = QProcessEnvironment::systemEnvironment().toStringList();
+    for (const QString &entry : env) {
+        const QString name = entry.section(QLatin1Char('='), 0, 0).toUpper();
+        if (!name.startsWith(QLatin1String("PANBOORU_")) || name.contains(QLatin1String("PASSWORD"))
+            || name.contains(QLatin1String("TOKEN")) || name.contains(QLatin1String("SECRET"))
+            || name.contains(QLatin1String("KEY")) || entry.contains(QLatin1Char('\n')))
+            continue;
+        text += "env " + entry.toUtf8() + '\n';
+    }
+    // The QML files compiled into this binary: one added or removed since needs a restart.
+    QStringList qml;
+    QDirIterator it(QStringLiteral(":") + kModulePrefix + QStringLiteral("qml"),
+                    {QStringLiteral("*.qml"), QStringLiteral("*.js")}, QDir::Files,
+                    QDirIterator::Subdirectories);
+    while (it.hasNext())
+        qml << it.next().mid(kModulePrefix.size() + 1);
+    qml.sort();
+    for (const QString &file : std::as_const(qml))
+        text += "qml " + file.toUtf8() + '\n';
+    const QStringList args = QCoreApplication::arguments().mid(1);
+    for (const QString &arg : args)
+        if (!arg.contains(QLatin1Char('\n')))
+            text += "arg " + arg.toUtf8() + '\n';
+    QSaveFile out(m_dir + QStringLiteral("/instance"));
+    if (out.open(QIODevice::WriteOnly)) {
+        out.write(text);
+        out.commit();
+    }
 }
 
 void DevReloader::attach(QQmlEngine *engine)

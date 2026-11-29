@@ -40,8 +40,10 @@ tools/dev/reload
 It builds the dev preset and then brings the running dev app up to date. If only QML changed, it
 hot-reloads the QML in place: the backend and the claimed workspace stay alive, and QML state
 starts over. If anything else changed, or a QML file was added or removed, it restarts the app.
-If the app is not running, it launches it. It exits non-zero and prints the errors when the build
-or the QML load fails. `--restart` forces a restart and `--quit` stops the app. The app log is
+It finds the running dev app however it was started, and a restart keeps that app's `PANBOORU_*`
+environment and arguments. If the app is not running, it launches it with this shell's
+`PANBOORU_*` variables. It exits non-zero and prints the errors when the build or the QML load
+fails. `--restart` forces a restart and `--quit` stops the app. The app log is
 `build/dev/dev-reload/app.log`.
 
 Debug builds load QML from `src/app/qml` instead of the compiled-in copy, so the running app

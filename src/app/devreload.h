@@ -17,7 +17,8 @@ class QQmlEngine;
 /// - Command channel: the app watches `<build>/dev-reload/`. A `command` file holding
 ///   `reload <id>` or `quit <id>` asks for a fresh QML engine or a clean exit; the app answers in
 ///   `status` as `<id> ok` or `<id> error` followed by the QML errors. The startup load answers
-///   with the id `launch`.
+///   with the id `launch`. `instance` records this process's pid, PANBOORU_* environment
+///   (secrets left out) and arguments so the script can find and restart it.
 ///
 /// Backend, database thread and process singletons (Workspace, ApiBridge) live on across a
 /// reload; per-engine QML singletons and all QML state start over.
@@ -27,6 +28,7 @@ class DevReloader : public QObject
 
 public:
     explicit DevReloader(QObject *parent = nullptr);
+    ~DevReloader() override;
 
     /// True when the binary is a debug build and live QML is not switched off.
     bool enabled() const { return m_enabled; }
@@ -48,6 +50,7 @@ private:
         QUrl intercept(const QUrl &url, DataType type) override;
     };
 
+    void writeInstance();
     void readCommand();
     void watchSources();
 

@@ -6,8 +6,10 @@
 #   tools/dev/reload --restart  build and always restart
 #   tools/dev/reload --quit     stop the running dev app
 #
-# Extra arguments after `--` go to the app on launch/restart. PANBOORU_* env vars (DATA_DIR,
-# AUTO_WORKSPACE, START_PAGE, QML_LIVE=watch, ...) pass through to a launched app.
+# The running app is found through build/dev/dev-reload/instance, however it was started. A
+# restart keeps that instance's PANBOORU_* environment and arguments; a fresh launch takes this
+# shell's PANBOORU_* env vars (DATA_DIR, AUTO_WORKSPACE, START_PAGE, QML_LIVE=watch, ...).
+# Arguments after `--` go to the app and replace the recorded ones.
 # Exit status is non-zero when the build or the QML load fails; QML errors are printed.
 # App output goes to build/dev/dev-reload/app.log.
 set -euo pipefail
@@ -23,12 +25,13 @@ fi
 
 mode=auto
 app_args=()
+have_args=0
 while (($#)); do
 	case "$1" in
 	--restart) mode=restart ;;
 	--quit) mode=quit ;;
-	--) shift; app_args=("$@"); break ;;
-	-h | --help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	--) shift; app_args=("$@"); have_args=1; break ;;
+	-h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	*) echo "reload: unknown option $1" >&2; exit 2 ;;
 	esac
 	shift
@@ -36,7 +39,32 @@ done
 
 mkdir -p "$state"
 
-running_pid() { pgrep -f -- "$app" | head -n1 || true; }
+# The pid from the instance record, if that process is still a panbooru-qt.
+running_pid() {
+	local line pid
+	[[ -f "$state/instance" ]] || return 0
+	read -r line <"$state/instance" || true
+	pid="${line#pid }"
+	[[ "$pid" =~ ^[0-9]+$ ]] || return 0
+	kill -0 "$pid" 2>/dev/null || return 0
+	[[ "$(ps -p "$pid" -o comm= 2>/dev/null)" == *panbooru-qt ]] && echo "$pid"
+	return 0
+}
+
+# Reads the running instance's environment and arguments before it is stopped.
+recorded_env=()
+recorded_args=()
+read_instance() {
+	local line
+	recorded_env=()
+	recorded_args=()
+	while IFS= read -r line; do
+		case "$line" in
+		"env "*) recorded_env+=("${line#env }") ;;
+		"arg "*) recorded_args+=("${line#arg }") ;;
+		esac
+	done <"$state/instance"
+}
 
 # Sends `<verb> <id>` and waits for the app's `<id> ok|error` answer in status.
 send() {
@@ -78,9 +106,17 @@ stop() {
 	kill -KILL "$pid" 2>/dev/null || true
 }
 
+# launch [recorded]: with `recorded`, the stopped instance's PANBOORU_* env replaces this shell's.
 launch() {
+	local cmd=(env) v
+	if [[ "${1:-}" == recorded ]]; then
+		for v in $(compgen -e | grep '^PANBOORU_' || true); do cmd+=(-u "$v"); done
+		cmd+=(${recorded_env[@]+"${recorded_env[@]}"})
+		((have_args)) || app_args=(${recorded_args[@]+"${recorded_args[@]}"})
+	fi
+	cmd+=("$app" ${app_args[@]+"${app_args[@]}"})
 	rm -f "$state/status"
-	nohup "$app" ${app_args[@]+"${app_args[@]}"} >"$state/app.log" 2>&1 </dev/null &
+	nohup "${cmd[@]}" >"$state/app.log" 2>&1 </dev/null &
 	local pid=$!
 	disown "$pid" 2>/dev/null || true
 	for _ in $(seq 300); do
@@ -100,15 +136,13 @@ launch() {
 }
 
 qml_list() { (cd "$root/src/app" && find qml -name '*.qml' -o -name '*.js' | LC_ALL=C sort); }
+# The QML files compiled into the running binary, from its instance record.
+running_qml() { sed -n 's/^qml //p' "$state/instance" | LC_ALL=C sort; }
 
 if [[ "$mode" == quit ]]; then
 	stop
 	exit 0
 fi
-
-# Anything newer than this stamp (other than QML) means the running binary is stale.
-stamp_next="$state/stamp.next"
-touch "$stamp_next"
 
 [[ -f "$build/build.ninja" ]] || cmake --preset dev >/dev/null
 if ! build_log="$(cmake --build --preset dev 2>&1)"; then
@@ -119,10 +153,12 @@ fi
 
 pid="$(running_pid)"
 if [[ "$mode" == auto && -n "$pid" ]]; then
-	if [[ ! -f "$state/stamp" ]] || ! qml_list | cmp -s - "$state/qml-files"; then
+	# The instance record is written at startup: anything but QML edited since means the running
+	# binary is stale.
+	if ! cmp -s <(qml_list) <(running_qml); then
 		mode=restart
 	elif [[ -n "$(find "$root/src" "$root/CMakeLists.txt" "$root/CMakePresets.json" -type f \
-		-newer "$state/stamp" ! -name '*.qml' ! -name '*.js' ! -name '.DS_Store' -print -quit)" ]]; then
+		-newer "$state/instance" ! -name '*.qml' ! -name '*.js' ! -name '.DS_Store' -print -quit)" ]]; then
 		mode=restart
 	else
 		mode=qml
@@ -134,7 +170,10 @@ if [[ "$mode" == qml ]]; then
 	exit
 fi
 
-[[ -n "$pid" ]] && stop
-mv "$stamp_next" "$state/stamp"
-qml_list >"$state/qml-files"
-launch
+if [[ -n "$pid" ]]; then
+	read_instance
+	stop
+	launch recorded
+else
+	launch
+fi
