@@ -24,6 +24,32 @@ Item {
     property bool savedFlash: false
     property string prefError: ""
 
+    // Settings search: every word of the query must appear in a row's label/hint (or the
+    // section's title/keywords, which then shows the whole section).
+    property string query: ""
+    readonly property var queryWords: query.trim().toLowerCase().split(/\s+/).filter(w => w.length > 0)
+    readonly property bool searching: queryWords.length > 0
+    function matches(text) {
+        if (!searching) return true;
+        const t = String(text || "").toLowerCase();
+        return queryWords.every(w => t.indexOf(w) >= 0);
+    }
+    function sectionShown(id) {
+        const item = sectionItem(id);
+        return !item || item.visible;
+    }
+    readonly property bool anyShown: {
+        queryWords;
+        for (let i = 0; i < sectionColumn.children.length; ++i)
+            if (sectionColumn.children[i].sectionId !== undefined && sectionColumn.children[i].visible)
+                return true;
+        return false;
+    }
+    onQueryChanged: {
+        flick.contentY = 0;
+        Qt.callLater(page.updateActive);
+    }
+
     function flashSaved() {
         prefError = "";
         savedFlash = true;
@@ -42,13 +68,15 @@ Item {
     function updateActive() {
         if (jumpTarget !== "") return;
         const y = flick.contentY + 80;
-        let current = sections[0].id;
-        for (const s of sections) {
+        const shown = sections.filter(s => sectionShown(s.id));
+        if (shown.length === 0) return;
+        let current = shown[0].id;
+        for (const s of shown) {
             const item = sectionItem(s.id);
             if (item && item.y <= y) current = s.id;
         }
         if (flick.contentY + flick.height >= flick.contentHeight - 4)
-            current = sections[sections.length - 1].id;
+            current = shown[shown.length - 1].id;
         activeSection = current;
     }
 
@@ -75,7 +103,10 @@ Item {
         id: sr
         property string label
         property string hint
+        property string searchText: label + " " + hint
+        readonly property bool sectionHit: parent && parent.parent ? parent.parent.titleHit === true : false
         default property alias control: holder.data
+        visible: sectionHit || page.matches(searchText)
         Layout.fillWidth: true
         implicitHeight: Math.max(44, textCol.implicitHeight + 16)
         Column {
@@ -98,6 +129,9 @@ Item {
     }
 
     component Note: Text {
+        readonly property string searchText: text
+        readonly property bool sectionHit: parent && parent.parent ? parent.parent.titleHit === true : false
+        visible: sectionHit || page.matches(searchText)
         Layout.fillWidth: true
         color: Theme.textMuted
         font.pixelSize: Theme.fontSize
@@ -109,6 +143,17 @@ Item {
         id: sec
         property string sectionId
         property string title
+        /// Extra words that match the whole section in a settings search.
+        property string keywords
+        readonly property bool titleHit: page.searching && page.matches(title + " " + keywords)
+        readonly property bool anyHit: {
+            if (!page.searching || titleHit) return true;
+            const kids = bodyCol.children;
+            for (let i = 0; i < kids.length; ++i)
+                if (kids[i].searchText !== undefined && page.matches(kids[i].searchText)) return true;
+            return false;
+        }
+        visible: anyHit
         default property alias body: bodyCol.data
         width: parent ? parent.width : 600
         implicitHeight: bodyCol.implicitHeight + 70
@@ -146,9 +191,28 @@ Item {
             font.pixelSize: 22
             font.weight: Font.DemiBold
         }
-        Text {
+        PbTextField {
+            id: searchField
             anchors.right: parent.right
             anchors.rightMargin: 32
+            anchors.verticalCenter: parent.verticalCenter
+            width: 260
+            leadingIcon: "search"
+            placeholderText: qsTr("Search settings")
+            Accessible.name: qsTr("Search settings")
+            onTextChanged: page.query = text
+            Keys.onEscapePressed: event => {
+                if (text !== "") { text = ""; event.accepted = true; }
+                else event.accepted = false;
+            }
+        }
+        Shortcut {
+            sequences: [StandardKey.Find]
+            onActivated: { searchField.forceActiveFocus(); searchField.selectAll(); }
+        }
+        Text {
+            anchors.right: searchField.left
+            anchors.rightMargin: 16
             anchors.verticalCenter: parent.verticalCenter
             text: page.prefError !== "" ? page.prefError : qsTr("Saved")
             color: page.prefError !== "" ? Theme.red : Theme.green
@@ -173,6 +237,7 @@ Item {
             height: 32
             radius: 8
             color: "#252a35"
+            visible: page.anyShown
             y: (navColumn.children[Math.max(0, page.sections.findIndex(s => s.id === page.activeSection))] || { y: 0 }).y
             Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         }
@@ -186,6 +251,7 @@ Item {
                     required property var modelData
                     width: navColumn.width
                     height: 32
+                    visible: page.sectionShown(modelData.id)
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
                     Accessible.onPressAction: page.jumpTo(navItem.modelData.id)
@@ -230,9 +296,20 @@ Item {
             width: Math.min(flick.width, 720)
             spacing: 14
 
+            Text {
+                visible: !page.anyShown
+                width: parent.width
+                topPadding: 24
+                text: qsTr("No settings match “%1”.").arg(page.query.trim())
+                color: Theme.textMuted
+                font.pixelSize: Theme.fontSize
+                wrapMode: Text.Wrap
+            }
+
             Section {
                 sectionId: "appearance"
                 title: qsTr("Appearance")
+                keywords: "theme dark backdrop"
                 Note { text: qsTr("Near-black gallery. The viewer backdrop is a blurred, dimmed rendition of the current image.") }
             }
 
@@ -304,6 +381,7 @@ Item {
             Section {
                 sectionId: "playback"
                 title: qsTr("Playback")
+                keywords: "video sound volume mute loop autoplay"
                 Note { text: qsTr("Videos play on first open, with sound unless they were muted, and loop at the end. Volume and mute stay with the player.") }
             }
 
@@ -351,6 +429,7 @@ Item {
             Section {
                 sectionId: "gelbooru"
                 title: qsTr("Gelbooru connection")
+                keywords: "credentials account login validate import favorites"
                 Text {
                     visible: page.credStatus !== ""
                     text: page.credStatus
@@ -573,6 +652,9 @@ Item {
         property string shortcutId
         property string label
         property string detail
+        readonly property string searchText: label + " " + detail + " shortcut"
+        readonly property bool sectionHit: parent && parent.parent ? parent.parent.titleHit === true : false
+        visible: sectionHit || page.matches(searchText)
         property bool capturing: false
         property string conflictId: ""
         readonly property int rev: Shortcuts.revision
