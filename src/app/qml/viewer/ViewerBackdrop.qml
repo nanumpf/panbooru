@@ -4,19 +4,32 @@ import Panbooru
 
 // The current post's gallery thumb, blurred, desaturated and darkened behind the artwork; it
 // crossfades on navigation. Mirrors the web client's `.backdrop`: blur(46px) brightness(0.23)
-// saturate(0.7) at 1.08x overscan, 800 ms ease-in-out crossfade.
+// saturate(0.7) at 1.08x overscan, 800 ms ease-in-out crossfade. Like the stage image, a thumb that
+// is ready within quickLoadMs (a cache hit) swaps in at once instead of crossfading.
 Item {
     id: root
     property url source
     property Item front: a
     property Item pending: null
+    property int quickLoadMs: 120
+    property double attachedAt: 0
+    property bool crossfade: true
+
+    function show(layer) {
+        crossfade = Date.now() - attachedAt >= quickLoadMs;
+        front = layer;
+        pending = null;
+    }
 
     onSourceChanged: {
         if (source.toString() === "")
             return;
         const next = front === a ? b : a;
-        next.source = source;
+        attachedAt = Date.now();
         pending = next;
+        next.source = source;
+        if (next.status === Image.Ready && pending === next)
+            show(next);
     }
 
     Item {
@@ -38,13 +51,12 @@ Item {
             asynchronous: true
             opacity: root.front === this ? 1 : 0
             Behavior on opacity {
+                enabled: root.crossfade
                 NumberAnimation { duration: 800; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.37, 0, 0.63, 1, 1, 1] }
             }
             onStatusChanged: {
-                if (status === Image.Ready && root.pending === this) {
-                    root.front = this;
-                    root.pending = null;
-                }
+                if (status === Image.Ready && root.pending === this)
+                    root.show(this);
             }
         }
         Layer { id: a }
