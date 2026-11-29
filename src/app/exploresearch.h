@@ -1,0 +1,158 @@
+#pragma once
+
+#include "core/exploresearch.h"
+#include "sourcecontroller.h"
+#include "workspacecontroller.h"
+
+#include <QHash>
+#include <QObject>
+#include <QPointer>
+#include <QQmlEngine>
+#include <QSet>
+#include <QTimer>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include <functional>
+#include <memory>
+
+/// The Explore page's search: the active view's result list, its paging and the requests behind
+/// it. One per page, created in QML:
+///
+///     ExploreSearch { id: results; source: SourceController; workspace: Workspace; ready: ... }
+///
+/// The page keeps layout and user-event wiring; this object owns the request token (a newer search
+/// supersedes every older one, whose replies are never applied), the posted-day window lookups
+/// (shared per range, failures not kept), the first page, later pages (one at a time, at least
+/// 250 ms apart) and the failed-batch state behind the bottom Retry. Results, paging, totals and
+/// the applied filters are written to `Workspace` per view, so switching views and restarting
+/// restore them. Transient upstream failures are retried inside `SourceController`.
+///
+/// Properties (read-only unless noted):
+/// - `source`, `workspace` (write once): the singletons it talks to
+/// - `ready` (writable): the workspace is ready; `loadMore` does nothing until then
+/// - `posts`: the loaded posts of the active view, in order
+/// - `loading` (first page), `paging` (a later page), `exhausted` (the last page arrived)
+/// - `error`: the first page failed (posts empty); `batchError`: a later page failed
+/// - `resolvingDates`, `resolvingFrom`, `resolvingTo`: posted days are being resolved to ids
+/// - `settledKey`: `"<viewId>:<query>"` of the last search whose first page arrived
+///
+/// Methods:
+/// - `restart(viewId, query, filters)`: a new search in the active view: clears the results and
+///   progress, records `filters` as applied, loads the first page
+/// - `load(viewId, query, filters)`: first page only (the list is replaced when it arrives)
+/// - `adopt(viewId)`: shows a view's stored results (view switch); returns false when it has none
+/// - `loadMore()`, `retry()`: next page / retry what failed, for the active view
+/// - `cancel()`: drops every outstanding request
+/// - `stageDates(from, to)`: starts resolving a staged posted range ahead of the search
+/// - `indexOf(postId)`, `contains(postId)`
+/// - filter helpers on `Workspace` view maps: `filtersOf(view)`, `defaultFilters()`,
+///   `scopeOf(view)`, `savedPayload(view)`, `safeFilterEmpty(view, safeMode)`, `loneTag(query)`,
+///   `submittedFilters(requested, view)`, `tagActionFilters(view, keep)`
+class ExploreSearch : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+
+    Q_PROPERTY(SourceController *source READ source WRITE setSource NOTIFY sourceChanged)
+    Q_PROPERTY(WorkspaceController *workspace READ workspace WRITE setWorkspace NOTIFY
+                   workspaceChanged)
+    Q_PROPERTY(bool ready READ ready WRITE setReady NOTIFY readyChanged)
+    Q_PROPERTY(int pageSize READ pageSize CONSTANT)
+    Q_PROPERTY(QVariantList posts READ posts NOTIFY postsChanged)
+    Q_PROPERTY(bool loading READ loading NOTIFY stateChanged)
+    Q_PROPERTY(bool paging READ paging NOTIFY stateChanged)
+    Q_PROPERTY(bool exhausted READ exhausted NOTIFY stateChanged)
+    Q_PROPERTY(QString error READ error NOTIFY stateChanged)
+    Q_PROPERTY(QString batchError READ batchError NOTIFY stateChanged)
+    Q_PROPERTY(bool resolvingDates READ resolvingDates NOTIFY stateChanged)
+    Q_PROPERTY(QString resolvingFrom READ resolvingFrom NOTIFY stateChanged)
+    Q_PROPERTY(QString resolvingTo READ resolvingTo NOTIFY stateChanged)
+    Q_PROPERTY(QString settledKey READ settledKey NOTIFY stateChanged)
+
+public:
+    explicit ExploreSearch(QObject *parent = nullptr);
+    ~ExploreSearch() override;
+
+    SourceController *source() const { return m_source; }
+    void setSource(SourceController *source);
+    WorkspaceController *workspace() const { return m_workspace; }
+    void setWorkspace(WorkspaceController *workspace);
+    bool ready() const { return m_ready; }
+    void setReady(bool ready);
+    int pageSize() const { return panbooru::core::explorePageSize; }
+    QVariantList posts() const { return m_posts; }
+    bool loading() const { return m_loading; }
+    bool paging() const { return m_paging; }
+    bool exhausted() const { return m_exhausted; }
+    QString error() const { return m_error; }
+    QString batchError() const { return m_batchError; }
+    bool resolvingDates() const { return m_resolvingDates; }
+    QString resolvingFrom() const { return m_resolvingFrom; }
+    QString resolvingTo() const { return m_resolvingTo; }
+    QString settledKey() const { return m_settledKey; }
+
+    Q_INVOKABLE void restart(const QString &viewId, const QString &query, const QVariantMap &filters);
+    Q_INVOKABLE void load(const QString &viewId, const QString &query, const QVariantMap &filters);
+    Q_INVOKABLE bool adopt(const QString &viewId);
+    Q_INVOKABLE void loadMore();
+    Q_INVOKABLE void retry();
+    Q_INVOKABLE void cancel();
+    Q_INVOKABLE void stageDates(const QString &from, const QString &to);
+    Q_INVOKABLE int indexOf(const QString &postId) const;
+    Q_INVOKABLE bool contains(const QString &postId) const { return m_ids.contains(postId); }
+
+    Q_INVOKABLE QVariantMap filtersOf(const QVariantMap &view) const;
+    Q_INVOKABLE QVariantMap defaultFilters() const;
+    Q_INVOKABLE QVariantMap scopeOf(const QVariantMap &view) const;
+    Q_INVOKABLE QVariantMap savedPayload(const QVariantMap &view) const;
+    Q_INVOKABLE bool safeFilterEmpty(const QVariantMap &view, bool safeMode) const;
+    Q_INVOKABLE QString loneTag(const QString &query) const;
+    Q_INVOKABLE QVariantMap submittedFilters(const QVariantMap &requested,
+                                             const QVariantMap &view) const;
+    Q_INVOKABLE QVariantMap tagActionFilters(const QVariantMap &view, bool keep) const;
+
+signals:
+    void sourceChanged();
+    void workspaceChanged();
+    void readyChanged();
+    void postsChanged();
+    void stateChanged();
+
+private:
+    using Filters = panbooru::core::SearchFilters;
+    using PageHandler = std::function<void(bool ok, const QVariantList &posts, double total)>;
+    using WindowHandler = std::function<void(bool ok, const Filters &window)>;
+    struct WindowEntry;
+
+    void fetchPage(const QString &tags, int page, const Filters &filters, PageHandler handler);
+    void resolveWindow(const Filters &filters, WindowHandler handler);
+    void onSearchFinished(int token, bool ok, const QVariantList &posts, double total);
+    void onDateBoundsFinished(int token, bool ok, const QVariantMap &bounds);
+    void cancelSearches();
+    void setPosts(const QVariantList &posts);
+    void changed() { emit stateChanged(); }
+
+    QPointer<SourceController> m_source;
+    QPointer<WorkspaceController> m_workspace;
+    bool m_ready = false;
+
+    QVariantList m_posts;
+    QSet<QString> m_ids;
+    bool m_loading = false;
+    bool m_paging = false;
+    bool m_exhausted = false;
+    QString m_error;
+    QString m_batchError;
+    bool m_resolvingDates = false;
+    QString m_resolvingFrom;
+    QString m_resolvingTo;
+    QString m_settledKey;
+
+    int m_requestId = 0;
+    qint64 m_lastPageAt = 0;
+    QTimer m_gapTimer;
+    QHash<int, PageHandler> m_searches;               // SourceController.search token -> handler
+    QHash<int, std::shared_ptr<WindowEntry>> m_bounds; // SourceController.dateBounds token -> entry
+    QHash<QString, std::shared_ptr<WindowEntry>> m_windows; // windowKey -> lookup
+};

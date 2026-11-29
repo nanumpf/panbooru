@@ -6,18 +6,15 @@ import Panbooru
 // Exploration page (UI Decisions sections 2-6, 16, 27): search row, justified gallery of the
 // active view's results, the viewer overlay and the floating progress/target pill.
 //
-// Searches run through POST /api/source/gelbooru/search (body {query, page, ratings?}); results,
-// paging and progress are stored per view in the `Workspace` singleton so switching views,
-// returning from the viewer and restarting restore them. Tag actions from the viewer arrive as
-// tagActivated(tag, "replace" | "append" | "branch").
+// The search itself (requests, paging, retry, posted-day windows, per-view storage in `Workspace`)
+// is `ExploreSearch` (src/app/exploresearch.h); this page wires it to the search row, the gallery
+// and the viewer. Tag actions from the viewer arrive as tagActivated(tag, "replace" | "append" |
+// "branch").
 Item {
     id: page
 
     property var params: ({})
 
-    readonly property int pageSize: 20
-    readonly property var ratingChoices: ["General", "Sensitive", "Questionable", "Explicit"]
-    readonly property var mediaChoices: ["Images", "Animated images", "Videos"]
     readonly property bool ready: Workspace.phase === "ready"
     readonly property string viewId: Workspace.activeId
     readonly property string viewMode: Workspace.activeView.mode || "gallery"
@@ -27,17 +24,10 @@ Item {
     /// the gallery's chrome stays up until then.
     readonly property bool viewerCovers: viewing && viewerLoader.item !== null && viewerLoader.item.coversGallery === true
 
-    property var posts: []
-    property bool loading: false
-    property bool paging: false
-    property string error: ""
-    property string batchError: ""
-    property bool exhausted: false
+    readonly property var posts: results.posts
     property var progress: ({})
     property bool searchHidden: false
     property bool floating: false
-    property bool resolvingDates: false
-    property string resolvingLabel: ""
     // Saved search state of the applied query.
     property bool savedMatch: false
     property string savedId: ""
@@ -47,30 +37,22 @@ Item {
 
     property string handledId: ""
     property string handledQuery: ""
-    property int requestId: 0
     property bool acceptScroll: false
     property real lastTop: 0
     property var pending: null          // filters for the next query change, consumed by sync()
-    property double lastPageAt: 0
-    property var idSet: ({})
-    property var windowCache: ({})
     property int suggestToken: 0
     property int savedToken: 0
-    property var searchCallbacks: ({})   // SourceController.search token -> callback
-    property var boundsCallbacks: ({})   // SourceController.dateBounds token -> callback
-    property string settledKey: ""
+
+    ExploreSearch {
+        id: results
+        source: SourceController
+        workspace: Workspace
+        ready: page.ready
+    }
 
     readonly property var viewerComponent: Qt.createComponent("Panbooru", "Viewer")
     readonly property bool viewerAvailable: viewerComponent && viewerComponent.status === Component.Ready
-    readonly property int viewerIndex: {
-        if (!viewing)
-            return -1;
-        for (let i = 0; i < posts.length; ++i) {
-            if (posts[i].id === viewPostId)
-                return i;
-        }
-        return -1;
-    }
+    readonly property int viewerIndex: viewing ? (posts, results.indexOf(viewPostId)) : -1
     readonly property var quickTarget: (Selection.quickRevision, Selection.quickTarget(viewId))
     /// Review progress is tracked (and shown) only while an album is armed for this view.
     readonly property bool tracking: quickTarget.id !== undefined && quickTarget.id !== ""
@@ -81,8 +63,8 @@ Item {
     /// The post last opened in the viewer (either direction, whether or not tracking).
     readonly property string lastViewedId: Workspace.activeView.lastViewedId || ""
     /// Re-evaluated on scroll: the dock offers a jump back only when the tile is off-screen.
-    readonly property bool lastViewedOffscreen: (gallery.scrollTop, gallery.height, gallery.rowCount,
-                                                 lastViewedId !== "" && idSet[lastViewedId] === true
+    readonly property bool lastViewedOffscreen: (gallery.scrollTop, gallery.height, gallery.rowCount, posts,
+                                                 lastViewedId !== "" && results.contains(lastViewedId)
                                                  && !gallery.postVisible(lastViewedId))
     readonly property bool showJumpBack: !tracking && lastViewedOffscreen
     readonly property bool showDock: tracking || showJumpBack
@@ -96,121 +78,12 @@ Item {
 
     focus: true
 
-    // ---- filters ----
-
-    function defaultFilters() {
-        return { rating: ratingChoices.slice(), media: mediaChoices.slice(), sort: "Newest", seed: 0,
-                 postedFrom: "", postedTo: "" };
-    }
-
-    function filtersOf(view) {
-        const a = view.applied;
-        if (a && a.query === view.query) {
-            const f = { rating: (a.rating || []).slice(), media: (a.media || []).slice(), sort: a.sort || "Newest",
-                        seed: a.seed || 0, postedFrom: a.postedFrom || "", postedTo: a.postedTo || "" };
-            if (a.fromId !== undefined) f.fromId = a.fromId;
-            if (a.toId !== undefined) f.toId = a.toId;
-            return f;
-        }
-        return defaultFilters();
-    }
-
-    function currentFilters() {
-        return filtersOf(Workspace.activeView);
-    }
-
     // A safe workspace intersects the view's own rating filter with General (never rewrites it);
     // a filter without General therefore has nothing to show.
-    readonly property bool safeFilterEmpty: {
-        if (!Workspace.safeMode)
-            return false;
-        const rating = filtersOf(Workspace.activeView).rating;
-        return rating.length > 0 && rating.length < ratingChoices.length && rating.indexOf("General") < 0;
-    }
-
-    function appliedMap(query, f) {
-        const m = { query: query, rating: f.rating.slice(), media: f.media.slice(), sort: f.sort };
-        if (f.sort === "Random") m.seed = f.seed;
-        if (f.postedFrom) m.postedFrom = f.postedFrom;
-        if (f.postedTo) m.postedTo = f.postedTo;
-        if (f.fromId !== undefined) m.fromId = f.fromId;
-        if (f.toId !== undefined) m.toId = f.toId;
-        return m;
-    }
-
-    function sortTag(sort, seed) {
-        if (sort === "Oldest") return "sort:id:asc";
-        if (sort === "Highest score") return "sort:score";
-        if (sort === "Random") return "sort:random:" + seed;
-        return "";
-    }
-
-    function mediaTag(selected) {
-        const images = selected.indexOf("Images") >= 0;
-        const animated = selected.indexOf("Animated images") >= 0;
-        const videos = selected.indexOf("Videos") >= 0;
-        if ((images && animated && videos) || (!images && !animated && !videos)) return "";
-        if (videos && !images && !animated) return "video";
-        if (animated && !images && !videos) return "animated";
-        if (!images) return "";
-        return [videos ? "" : "-video", animated ? "" : "-animated"].filter(Boolean).join(" ");
-    }
-
-    function upstreamQuery(query, f) {
-        const extra = MediaLogic.postedWindowTags(f.fromId === undefined ? null : f.fromId,
-                                                  f.toId === undefined ? null : f.toId)
-            .concat([sortTag(f.sort, f.seed), mediaTag(f.media)]).filter(Boolean);
-        return extra.length ? (query + " " + extra.join(" ")).trim() : query;
-    }
-
-    function loneTag(query) {
-        const tokens = query.trim().split(/\s+/).filter(Boolean);
-        if (tokens.length !== 1 || tokens[0].charAt(0) === "-" || tokens[0].indexOf(":") >= 0)
-            return "";
-        return tokens[0];
-    }
-
-    function currentScope() {
-        const v = Workspace.activeView;
-        const f = filtersOf(v);
-        const scope = { source: "gelbooru", sourceAlbumId: "", query: v.query.trim(), rating: f.rating,
-                        media: f.media, sort: f.sort, seed: f.seed || 0 };
-        if (f.postedFrom) scope.postedFrom = f.postedFrom;
-        if (f.postedTo) scope.postedTo = f.postedTo;
-        return scope;
-    }
-
-    // ---- network ----
-
-    // One page of results; transient failures are retried inside SourceController.
-    function fetchPage(tags, pageNumber, f, cb) {
-        const ratings = f.rating.length < ratingChoices.length ? f.rating : undefined;
-        const token = SourceController.search(tags, pageNumber, ratings);
-        searchCallbacks[token] = cb;
-    }
-
-    // A newer search supersedes every outstanding one: their replies are never delivered.
-    function cancelSearches() {
-        for (const t of Object.keys(searchCallbacks))
-            SourceController.cancel(Number(t));
-        searchCallbacks = ({});
-    }
+    readonly property bool safeFilterEmpty: results.safeFilterEmpty(Workspace.activeView, Workspace.safeMode)
 
     Connections {
         target: SourceController
-        function onSearchFinished(token, ok, posts, total, message) {
-            const cb = page.searchCallbacks[token];
-            if (!cb) return;
-            delete page.searchCallbacks[token];
-            if (ok) cb({ posts: posts, total: total });
-            else cb(null);
-        }
-        function onDateBoundsFinished(token, ok, bounds) {
-            const cb = page.boundsCallbacks[token];
-            if (!cb) return;
-            delete page.boundsCallbacks[token];
-            cb(ok, bounds);
-        }
         function onSuggestionsReady(token, list) {
             if (token === page.suggestToken)
                 page.suggestions = list;
@@ -244,190 +117,22 @@ Item {
         }
     }
 
-    function windowKey(f) {
-        return f.postedFrom + "|" + f.postedTo + "|" + MediaLogic.clientTimeZone();
-    }
-
-    // Resolve posted days to an id window (shared walk per range; failures are not kept).
-    function resolveWindow(f, cb) {
-        if (!f.postedFrom && !f.postedTo) { cb({}); return; }
-        if (f.fromId !== undefined || f.toId !== undefined) {
-            cb({ fromId: f.fromId, toId: f.toId });
-            return;
-        }
-        const key = windowKey(f);
-        let entry = windowCache[key];
-        if (!entry || (entry.done && !entry.result && Date.now() - entry.at > 0)) {
-            entry = { done: false, result: null, waiters: [], at: Date.now() };
-            windowCache[key] = entry;
-            const token = SourceController.dateBounds(f.postedFrom, f.postedTo);
-            boundsCallbacks[token] = function (ok, bounds) {
-                entry.done = true;
-                if (ok) {
-                    entry.result = {};
-                    if (typeof bounds.fromId === "number") entry.result.fromId = bounds.fromId;
-                    if (typeof bounds.toId === "number") entry.result.toId = bounds.toId;
-                } else {
-                    delete page.windowCache[key];
-                }
-                for (const w of entry.waiters) w(entry.result);
-                entry.waiters = [];
-            };
-        }
-        if (entry.done) cb(entry.result);
-        else entry.waiters.push(cb);
-    }
-
-    function stagedDates(from, to) {
-        if (!from && !to) return;
-        if ((from && !MediaLogic.isCivilDate(from)) || (to && !MediaLogic.isCivilDate(to))) return;
-        if (MediaLogic.rangeInverted(from, to)) return;
-        resolveWindow({ postedFrom: from, postedTo: to }, function () {});
-    }
-
-    function load(viewId, query, f) {
-        const id = ++requestId;
-        paging = false;
-        loading = true;
-        error = "";
-        batchError = "";
-        exhausted = false;
-        const dated = f.postedFrom || f.postedTo;
-        resolvingDates = !!dated && f.fromId === undefined && f.toId === undefined;
-        resolvingLabel = dated ? MediaLogic.postedSummary(f.postedFrom, f.postedTo).text : "";
-        resolveWindow(f, function (window) {
-            if (id !== requestId) return;
-            resolvingDates = false;
-            if (!window) {
-                error = qsTr("Posted dates could not be resolved");
-                loading = false;
-                return;
-            }
-            const resolved = Object.assign({}, f, window);
-            if (dated && (window.fromId !== undefined || window.toId !== undefined))
-                Workspace.setApplied(viewId, appliedMap(query, resolved));
-            const tags = upstreamQuery(query, resolved);
-            Workspace.rememberResultTags(viewId, tags);
-            Workspace.rememberResultPage(viewId, 0);
-            Workspace.rememberResultsFilled(viewId, false);
-            fetchPage(tags, 0, resolved, function (data) {
-                if (id !== requestId) return;
-                loading = false;
-                if (!data) {
-                    error = qsTr("Search failed");
-                    return;
-                }
-                Workspace.rememberTotal(viewId, data.total === undefined ? 0 : data.total);
-                const list = data.posts || [];
-                const seen = {};
-                for (const p of list) seen[p.id] = true;
-                idSet = seen;
-                Workspace.storePosts(list);
-                posts = list;
-                const filled = list.length < pageSize;
-                exhausted = filled;
-                Workspace.rememberResultsFilled(viewId, filled);
-                Workspace.rememberResultPage(viewId, filled ? 0 : 1);
-                settledKey = viewId + ":" + query;
-            });
-        });
-    }
-
-    function loadMore() {
-        if (paging || loading || error !== "" || exhausted || posts.length === 0 || !ready)
-            return;
-        if (Date.now() - lastPageAt < 250) {
-            gapTimer.restart();
-            return;
-        }
-        const id = requestId;
-        const viewId = page.viewId;
-        const v = Workspace.activeView;
-        const f = filtersOf(v);
-        const pageNumber = Workspace.resultPage(viewId, posts.length, pageSize);
-        const tags = Workspace.resultTagsFor(viewId) || upstreamQuery(v.query, f);
-        paging = true;
-        batchError = "";
-        fetchPage(tags, pageNumber, f, function (data) {
-            if (id !== requestId) return;
-            paging = false;
-            lastPageAt = Date.now();
-            if (!data) {
-                batchError = qsTr("Could not load more results");
-                return;
-            }
-            Workspace.rememberTotal(viewId, data.total === undefined ? 0 : data.total);
-            const fresh = [];
-            const seen = idSet;
-            for (const p of (data.posts || [])) {
-                if (!seen[p.id]) {
-                    seen[p.id] = true;
-                    fresh.push(p);
-                }
-            }
-            const filled = (data.posts || []).length < pageSize;
-            exhausted = filled;
-            Workspace.rememberResultsFilled(viewId, filled);
-            if (!filled) Workspace.rememberResultPage(viewId, pageNumber + 1);
-            if (fresh.length > 0) {
-                Workspace.appendPosts(fresh);
-                posts = posts.concat(fresh);
-            }
-        });
-    }
-
-    Timer {
-        id: gapTimer
-        interval: 250
-        onTriggered: page.loadMore()
-    }
-
-    function retry() {
-        if (posts.length === 0) {
-            const v = Workspace.activeView;
-            load(v.id, v.query, filtersOf(v));
-        } else {
-            batchError = "";
-            loadMore();
-        }
-    }
-
     // ---- searching ----
 
     function restartSearch(id, query, f) {
         Selection.exit(id);
         suggestions = [];
-        requestId++;
-        cancelSearches();
-        posts = [];
-        idSet = ({});
-        Workspace.storePosts([]);
-        Workspace.resetProgress(id);
-        error = "";
-        batchError = "";
-        exhausted = false;
+        results.restart(id, query, f);
         gallery.scrollToTop();
         searchHidden = false;
         floating = false;
-        Workspace.setApplied(id, appliedMap(query, f));
         syncRow();
         refreshSaved();
-        load(id, query, f);
     }
 
     function runSearch(draft, filters) {
         const id = viewId;
-        const sort = ["Newest", "Oldest", "Highest score", "Random"].indexOf(filters.sort) >= 0 ? filters.sort : "Newest";
-        const next = { rating: filters.rating, media: filters.media, sort: sort,
-                       seed: sort === "Random" ? Math.floor(Math.random() * 10001) : 0,
-                       postedFrom: filters.postedFrom || "", postedTo: filters.postedTo || "" };
-        // Keep ids that were already resolved for the same days.
-        const prev = currentFilters();
-        if (prev.postedFrom === next.postedFrom && prev.postedTo === next.postedTo) {
-            if (prev.fromId !== undefined) next.fromId = prev.fromId;
-            if (prev.toId !== undefined) next.toId = prev.toId;
-        }
-        pending = next;
+        pending = results.submittedFilters(filters, Workspace.activeView);
         Workspace.replaceTag(draft);
         if (pending) {
             const p = pending;
@@ -447,15 +152,7 @@ Item {
             return;
         }
         const keep = mode === "append";
-        const prev = currentFilters();
-        const next = defaultFilters();
-        if (keep) {
-            next.rating = prev.rating; next.media = prev.media; next.sort = prev.sort; next.seed = prev.seed;
-            next.postedFrom = prev.postedFrom; next.postedTo = prev.postedTo;
-            if (prev.fromId !== undefined) next.fromId = prev.fromId;
-            if (prev.toId !== undefined) next.toId = prev.toId;
-        }
-        pending = next;
+        pending = results.tagActionFilters(Workspace.activeView, keep);
         if (keep) Workspace.appendTag(tag);
         else Workspace.replaceTag(tag);
         if (pending) {
@@ -487,37 +184,26 @@ Item {
     }
 
     function switchTo(v) {
-        requestId++;
-        cancelSearches();
-        paging = false;
-        loading = false;
-        error = "";
-        batchError = "";
         suggestions = [];
         acceptScroll = false;
         searchHidden = false;
         pending = null;
-        const stored = Workspace.postsFor(v.id);
-        const seen = {};
-        for (const p of stored) seen[p.id] = true;
-        idSet = seen;
-        posts = stored;
-        exhausted = stored.length > 0 && Workspace.resultsFilled(v.id);
+        const stored = results.adopt(v.id);
         syncRow();
         refreshSaved();
-        if (stored.length > 0) {
+        if (stored) {
             restoreTimer.view = v;
             restoreTimer.restart();
         } else {
             gallery.scrollToTop();
             acceptScroll = true;
-            load(v.id, v.query, filtersOf(v));
+            results.load(v.id, v.query, results.filtersOf(v));
         }
     }
 
     function queryChanged(v) {
         // The query of the active view changed (tag action, back/forward, rename).
-        const f = pending || filtersOf(v);
+        const f = pending || results.filtersOf(v);
         pending = null;
         restartSearch(v.id, v.query, f);
     }
@@ -544,10 +230,10 @@ Item {
 
     function syncRow() {
         const v = Workspace.activeView;
-        const f = filtersOf(v);
+        const f = results.filtersOf(v);
         search.reset(v.query, { rating: f.rating, media: f.media, sort: f.sort },
                      { from: f.postedFrom, to: f.postedTo });
-        gallery.scope = currentScope();
+        gallery.scope = results.scopeOf(v);
     }
 
     Connections {
@@ -588,7 +274,7 @@ Item {
                 return;
             stop();
             if (Workspace.activeView.query !== query)
-                page.runSearch(query, page.defaultFilters());
+                page.runSearch(query, results.defaultFilters());
             query = "";
         }
     }
@@ -604,10 +290,10 @@ Item {
         interval: 500
         repeat: true
         onTriggered: {
-            if (!page.ready || page.posts.length === 0 || page.loading)
+            if (!page.ready || page.posts.length === 0 || results.loading)
                 return;
             if (fill >= 0 && page.posts.length < fill) {
-                if (!page.paging) page.loadMore();
+                if (!results.paging) results.loadMore();
                 return;
             }
             if (scroll >= 0 && step === 0) {
@@ -631,7 +317,7 @@ Item {
             return;
         }
         followedPost = viewPostId;
-        const index = posts.findIndex(p => p.id === viewPostId);
+        const index = results.indexOf(viewPostId);
         if (index < 0) return;
         gallery.scrollToIndex(index);
         Qt.callLater(function () {
@@ -644,22 +330,10 @@ Item {
 
     readonly property string bookmarkLabel: {
         if (savedMatch && savedLabel) return savedLabel;
-        if (!loneTag(Workspace.activeView.query || "")) return qsTr("Save search");
+        if (!results.loneTag(Workspace.activeView.query || "")) return qsTr("Save search");
         if (tagCategory === "artist") return qsTr("Save artist");
         if (tagCategory === "character") return qsTr("Save character");
         return qsTr("Save search");
-    }
-
-    function appliedPayload() {
-        const v = Workspace.activeView;
-        const f = filtersOf(v);
-        const out = { query: (v.query || "").trim() };
-        if (f.rating.length < ratingChoices.length) out.rating = f.rating;
-        if (f.media.length < mediaChoices.length) out.media = f.media;
-        if (f.sort !== "Newest") out.sort = f.sort;
-        if (f.postedFrom) out.postedFrom = f.postedFrom;
-        if (f.postedTo) out.postedTo = f.postedTo;
-        return out;
     }
 
     function refreshSaved() {
@@ -668,13 +342,13 @@ Item {
         savedId = "";
         savedLabel = "";
         tagCategory = "";
-        savedToken = SourceController.matchSaved(appliedPayload());
-        const token = loneTag(Workspace.activeView.query || "");
+        savedToken = SourceController.matchSaved(results.savedPayload(Workspace.activeView));
+        const token = results.loneTag(Workspace.activeView.query || "");
         if (token) {
             SourceController.tagCategories([token], function (r) {
                 if (!r.ok) return;
                 const category = r.categories[token];
-                if (category && loneTag(Workspace.activeView.query || "") === token)
+                if (category && results.loneTag(Workspace.activeView.query || "") === token)
                     page.tagCategory = category;
             });
         }
@@ -691,7 +365,7 @@ Item {
             if (savedId) confirmSaved.open();
             return;
         }
-        const body = appliedPayload();
+        const body = results.savedPayload(Workspace.activeView);
         body.type = saveType();
         body.name = body.query || qsTr("All posts");
         SourceController.saveSearch(body);
@@ -734,7 +408,7 @@ Item {
 
     // Adding a post to the armed album from its tile counts as reviewing it.
     function markPost(post) {
-        const index = posts.findIndex(p => p.id === post.id);
+        const index = results.indexOf(post.id);
         if (index >= 0)
             Workspace.markProgress(viewId, index + 1);
     }
@@ -753,7 +427,7 @@ Item {
     }
 
     function jumpToLastViewed() {
-        const index = posts.findIndex(p => p.id === lastViewedId);
+        const index = results.indexOf(lastViewedId);
         if (index >= 0)
             gallery.scrollToIndex(index);
     }
@@ -853,10 +527,10 @@ Item {
         source: "gelbooru"
         selectionKey: page.viewId
         viewId: page.viewId
-        loading: page.loading || page.paging
-        exhausted: page.exhausted
-        errorText: page.error !== "" ? page.error : page.batchError
-        emptyText: page.settledKey !== page.viewId + ":" + Workspace.activeView.query ? ""
+        loading: results.loading || results.paging
+        exhausted: results.exhausted
+        errorText: results.error !== "" ? results.error : results.batchError
+        emptyText: results.settledKey !== page.viewId + ":" + Workspace.activeView.query ? ""
                    : page.safeFilterEmpty ? qsTr("This filter has no General ratings, and this is a safe workspace.")
                    : qsTr("No results")
         headerHeight: page.rowTop + search.height + 14
@@ -865,12 +539,12 @@ Item {
         frontierIndex: page.furthest > 0 && !page.viewerCovers ? page.furthest - 1 : -1
         totalCount: Workspace.activeView.total || 0
         onOpenPost: index => Workspace.showPost(page.posts[index].id)
-        onLoadMore: page.loadMore()
-        onRetry: page.retry()
+        onLoadMore: results.loadMore()
+        onRetry: results.retry()
         onScrolled: top => page.onScrolled(top)
         onAlbumAdded: post => page.markPost(post)
         onProgressRequested: post => {
-            const index = page.posts.findIndex(p => p.id === post.id);
+            const index = results.indexOf(post.id);
             if (index >= 0) Workspace.setProgress(page.viewId, index + 1);
         }
         onNotify: message => Toasts.show(message, { tone: "info" })
@@ -879,13 +553,13 @@ Item {
 
     // Resolving posted days can take a few seconds the first time.
     Column {
-        visible: page.resolvingDates && page.loading
+        visible: results.resolvingDates && results.loading
         anchors.horizontalCenter: parent.horizontalCenter
         y: gallery.headerHeight + 40
         spacing: 10
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: qsTr("Finding posts from %1").arg(page.resolvingLabel)
+            text: qsTr("Finding posts from %1").arg(MediaLogic.postedSummary(results.resolvingFrom, results.resolvingTo).text)
             color: Theme.textMuted
             font.pixelSize: Theme.fontSize
             font.family: Theme.fontFamily
@@ -923,7 +597,7 @@ Item {
         onAlbumRequested: anchor => gallery.bulkAlbum(anchor)
         onFavoriteRequested: gallery.bulkFavorite()
         onDownloadRequested: gallery.bulkDownload()
-        onDatesStaged: (from, to) => page.stagedDates(from, to)
+        onDatesStaged: (from, to) => results.stageDates(from, to)
     }
 
     // Selection mode is a layer: Escape leaves it after any open popover.
@@ -1064,7 +738,7 @@ Item {
             if (index >= 0 && index < page.posts.length)
                 Workspace.showPost(page.posts[index].id);
         }
-        function onLoadMoreRequested() { page.loadMore(); }
+        function onLoadMoreRequested() { results.loadMore(); }
         function onTagActivated(tag, mode, anchor) { page.tagAction(tag, mode, anchor); }
     }
 
