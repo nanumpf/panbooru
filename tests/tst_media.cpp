@@ -138,6 +138,18 @@ private slots:
         QCOMPARE(r.code, QString("TOO_LARGE"));
     }
 
+    void largeJpegDecodesScaled()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/large.jpg";
+        QImage large(6200, 4800, QImage::Format_Grayscale8); // 29.8 MP, over the general cap
+        large.fill(90);
+        env.fetcher->files[url] = encode(large, "jpg");
+        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::Thumb);
+        QVERIFY2(r.ok, qPrintable(r.code));
+        QCOMPARE(sizeOf(r.path), QSize(320, 248));
+    }
+
     void animatedPngIsDetected()
     {
         QByteArray png("\x89PNG\r\n\x1a\n", 8);

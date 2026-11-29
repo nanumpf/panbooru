@@ -166,7 +166,12 @@ RenderResult renderDerivative(QIODevice *source, qint64 sourceBytes, Recipe reci
     reader.setAutoTransform(true);
     reader.setAllocationLimit(0); // pixel count is checked below, against our own limit
     const QSize size = reader.size();
-    if (size.isValid() && qint64(size.width()) * size.height() > kMaxSourcePixels)
+    const qint64 sourcePixels = size.isValid() ? qint64(size.width()) * size.height() : 0;
+    // A JPEG bigger than the recipe is decoded scaled down by libjpeg, never at full size.
+    const bool scaledJpeg = reader.format() == "jpeg" &&
+                            (size.width() > recipeBounds(recipe).width() ||
+                             size.height() > recipeBounds(recipe).height());
+    if (sourcePixels > (scaledJpeg ? kMaxScaledJpegPixels : kMaxSourcePixels))
         return failure(QStringLiteral("TOO_LARGE"), QStringLiteral("Image has too many pixels"));
     if (!size.isValid() && reader.canRead() == false)
         return failure(QStringLiteral("DECODE_FAILED"), QStringLiteral("Not a readable image"));

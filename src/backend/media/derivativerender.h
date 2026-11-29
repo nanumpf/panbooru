@@ -21,6 +21,9 @@ QSize recipeBounds(Recipe recipe);
 
 /// Sources over this many pixels or bytes are refused for derivative work.
 constexpr qint64 kMaxSourcePixels = 16'777'216;
+/// JPEG sources decode at 1/2..1/8 scale when a smaller size is requested, so the full image is
+/// never in memory; they get this higher cap instead (decoded pixels still obey kMaxSourcePixels).
+constexpr qint64 kMaxScaledJpegPixels = 268'435'456;
 constexpr qint64 kMaxSourceBytes = 32LL * 1024 * 1024;
 
 struct RenderResult {

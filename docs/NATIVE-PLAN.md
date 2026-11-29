@@ -115,7 +115,8 @@ The importer (section 10) is a table-to-table copy for the kept tables, because 
 Rules carried over:
 
 - Apply EXIF orientation. Never upscale.
-- Decode limits: refuse sources over 16.7 megapixels or 32 MiB for derivative work; never decode a full-size original into memory for a thumbnail. Use `QImageReader::setScaledSize` / `setAutoTransform`.
+- Decode limits: refuse sources over 16.7 megapixels (268 megapixels for JPEGs, which libjpeg decodes
+  scaled down) or 32 MiB for derivative work; never decode a full-size original into memory for a thumbnail. Use `QImageReader::setScaledSize` / `setAutoTransform`.
 - Animated GIF, animated WebP and APNG: thumbnails and previews use the first frame and carry a `static-preview` label. The viewer plays the original.
 - Failure policy from the spec: retry once after 1 s, then a per-tile retry state.
 
