@@ -123,7 +123,7 @@ private:
 ///
 /// ## Workspace management (picker)
 /// `start()`, `showPicker()`, `refreshWorkspaces()`, `openWorkspace(id, takeover = false)`,
-/// `createWorkspace(name, safeMode = false)` (safe mode is chosen here only), `renameWorkspace(id,
+/// `createWorkspace(name, safeMode = true)` (safe mode is chosen here only), `renameWorkspace(id,
 /// name)` (name only), `deleteWorkspace(id)`,
 /// `switchWorkspace()` (flush, release, back to the picker), `flushCheckpoint()`,
 /// `defaultWorkspaceName()`.
@@ -203,7 +203,7 @@ public:
     Q_INVOKABLE void showPicker(const QString &notice = {});
     Q_INVOKABLE void refreshWorkspaces();
     Q_INVOKABLE void openWorkspace(const QString &id, bool takeover = false);
-    Q_INVOKABLE void createWorkspace(const QString &name, bool safeMode = false);
+    Q_INVOKABLE void createWorkspace(const QString &name, bool safeMode = true);
     Q_INVOKABLE void renameWorkspace(const QString &id, const QString &name);
     Q_INVOKABLE void deleteWorkspace(const QString &id);
     Q_INVOKABLE void switchWorkspace();

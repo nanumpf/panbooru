@@ -33,7 +33,8 @@ FocusScope {
         }
     }
 
-    // Dev only (PANBOORU_AUTO_WORKSPACE=1): skip the picker for screenshots and scripted runs.
+    // Dev only (PANBOORU_AUTO_WORKSPACE=1): skip the picker for screenshots and scripted runs. A
+    // workspace created here is a safe one, like the picker's default.
     Connections {
         enabled: typeof panbooruAutoWorkspace === "string" && panbooruAutoWorkspace.length > 0
         target: Workspace
@@ -42,7 +43,7 @@ FocusScope {
                 return;
             const free = Workspace.workspaces.find(w => !w.heldByOther);
             if (free) Workspace.openWorkspace(free.id);
-            else if (Workspace.workspaces.length === 0) Workspace.createWorkspace("Dev");
+            else if (Workspace.workspaces.length === 0) Workspace.createWorkspace("Dev", true);
         }
     }
 
