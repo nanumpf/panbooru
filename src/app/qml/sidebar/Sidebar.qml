@@ -285,7 +285,10 @@ Item {
                 iconColor: root.viewIconColor(query, active)
                 active: model.active && Router.page === "explore"
                 closable: true
-                progress: progressKnown ? progressPercent : -1
+                // Review progress only shows while an album is armed for the view.
+                readonly property bool tracking: (Selection.quickRevision, Selection.quickTarget(viewRow.id).id !== undefined
+                                                  && Selection.quickTarget(viewRow.id).id !== "")
+                progress: tracking && progressKnown ? progressPercent : -1
                 onActivated: Shell.activateView(viewRow.id)
                 onCloseRequested: Shell.closeView(viewRow.id)
                 onMiddleClicked: Shell.closeView(viewRow.id)

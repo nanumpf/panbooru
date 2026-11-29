@@ -46,6 +46,43 @@ private slots:
         QCOMPARE(text.total, wantText.value("total").toString());
         QCOMPARE(text.title, wantText.value("title").toString());
     }
+
+    // --- native additions (no TypeScript counterpart) ---
+
+    void trackedFurthestOnlyAdvancesWhileTracking()
+    {
+        ExplorationView view;
+        view.posts = QJsonArray{QJsonObject{{"id", "a"}}, QJsonObject{{"id", "b"}},
+                                QJsonObject{{"id", "c"}}};
+        view.mode = ViewMode::Viewer;
+        view.postId = QStringLiteral("c");
+        view.furthest = 1;
+        QCOMPARE(trackedFurthest(view, true), qint64(3));
+        QCOMPARE(trackedFurthest(view, false), qint64(1));
+
+        // Moving back never lowers the frontier.
+        view.postId = QStringLiteral("a");
+        view.furthest = 2;
+        QCOMPARE(trackedFurthest(view, true), qint64(2));
+
+        // Not tracking and no frontier yet: nothing.
+        view.furthest.reset();
+        QCOMPARE(trackedFurthest(view, false), qint64(0));
+    }
+
+    void leftAndReviewedTitle()
+    {
+        Progress known{312, 477, true, 65};
+        QCOMPARE(progressLeft(known), std::optional<qint64>(165));
+        QCOMPARE(reviewedTitle(known), QStringLiteral("312 of 477 reviewed · 165 left"));
+
+        Progress done{477, 477, true, 100};
+        QCOMPARE(progressLeft(done), std::optional<qint64>(0));
+
+        Progress unknown{40, 40, false, 100};
+        QCOMPARE(progressLeft(unknown), std::nullopt);
+        QCOMPARE(reviewedTitle(unknown), QStringLiteral("40 reviewed"));
+    }
 };
 
 QTEST_APPLESS_MAIN(TstProgress)

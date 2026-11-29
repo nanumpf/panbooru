@@ -2,10 +2,10 @@ import QtQuick
 import QtQuick.Shapes
 import Panbooru
 
-// Compact "N / total viewed" readout with a progress ring and an optional Continue button
-// (UI Decisions section 27). `progress` is Workspace.progressFor(viewId):
-// {furthest, total, known, percent, count, totalText, title}. Used by the gallery's floating
-// pill and reusable by the viewer's top bar.
+// Compact review readout ("165 left of 477", or "312 reviewed" while the total is unknown) with a
+// progress ring and an optional Continue button. `progress` is Workspace.progressFor(viewId):
+// {furthest, total, known, percent, count, totalText, left, leftText, title}. Used by the
+// gallery's floating pill while an album is armed.
 Item {
     id: root
 
@@ -50,14 +50,15 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 4
             Text {
-                text: root.valid ? root.progress.count : ""
+                text: !root.valid ? "" : root.progress.known ? root.progress.leftText : root.progress.count
                 color: "#eef0f5"
                 font.pixelSize: Theme.fontSize
                 font.weight: Font.DemiBold
                 font.family: Theme.fontFamily
             }
             Text {
-                text: root.valid ? (root.progress.known ? "/ " + root.progress.totalText : qsTr("viewed")) : ""
+                text: !root.valid ? "" : root.progress.known ? qsTr("left of %1").arg(root.progress.totalText)
+                                                             : qsTr("reviewed")
                 color: "#9aa1b0"
                 font.pixelSize: Theme.fontSize
                 font.family: Theme.fontFamily

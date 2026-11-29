@@ -143,25 +143,6 @@ Item {
         }
     }
 
-    // "Last viewed" label next to the ring.
-    Rectangle {
-        visible: root.lastViewed
-        x: 9; y: parent.height - height - 9
-        radius: 9
-        color: "#cc12151b"
-        width: lastText.implicitWidth + 16
-        height: 20
-        Text {
-            id: lastText
-            anchors.centerIn: parent
-            text: qsTr("Last viewed")
-            color: "#e2b84a"
-            font.pixelSize: 11
-            font.weight: Font.DemiBold
-            font.family: Theme.fontFamily
-        }
-    }
-
     // Whole-tile click / context menu / drag. Sits below the action buttons.
     MouseArea {
         id: body
@@ -205,7 +186,7 @@ Item {
     // Media type badge (bottom-left): a bare white glyph, like the web client's `.kind`.
     Icon {
         visible: root.kind !== ""
-        x: 7; y: parent.height - height - 7 - (root.lastViewed ? 28 : 0)
+        x: 7; y: parent.height - height - 7
         name: root.kind
         size: 16
         color: "white"

@@ -34,4 +34,14 @@ std::optional<QJsonObject> furthestPost(const ExplorationView &view);
 std::optional<Progress> progressOf(const ExplorationView &view);
 ProgressText progressText(const Progress &progress);
 
+// --- native additions (not in progress.ts) ---------------------------------------------------
+
+/// The furthest position after the viewer moved: advances only while the view is tracking
+/// progress (an album is armed for it); otherwise the stored frontier is kept as it is.
+qint64 trackedFurthest(const ExplorationView &view, bool tracking);
+/// Posts left after the frontier, when the total is known.
+std::optional<qint64> progressLeft(const Progress &progress);
+/// "312 of 477 reviewed · 165 left", or "312 reviewed" when the total is unknown.
+QString reviewedTitle(const Progress &progress);
+
 } // namespace panbooru::core

@@ -10,9 +10,13 @@ import Panbooru
 //   the grid when there are no posts and nothing is loading), rowHeight, header (Component shown
 //   above the rows), headerHeight (blank space above the rows for an overlay, e.g. the floating
 //   search row), scope (applied query map for whole-query selection, see Selection.selectLoaded),
-//   lastViewedId (tile that gets the "Last viewed" label), scrollTop (read-only).
-// Signals: openPost(index), loadMore(), retry(), postsRemoved(ids), postActed(post) (a tile action
-//   counts as progress; selection clicks do not), removeRequested(ids), scrolled(scrollTop).
+//   lastViewedId (tile that gets the last-viewed ring), progressTracking (an album is armed: the
+//   menu offers "Mark reviewed up to here"), frontierIndex (0-based index of the last reviewed
+//   post, -1 for none: draws the reviewed boundary), frontierText (label on that boundary),
+//   scrollTop (read-only).
+// Signals: openPost(index), loadMore(), retry(), postsRemoved(ids), albumAdded(post) (the tile's
+//   album button added it to the armed album: counts as reviewed; selection clicks do not),
+//   progressRequested(post), removeRequested(ids), scrolled(scrollTop).
 // Functions: scrollToIndex(i), captureAnchor() -> {id, offset}|null, restoreAnchor(a), tileItem(id),
 //   tileRect(id) -> {left, top, width, height} in this item's coordinates (viewer morph origin),
 //   toggleSelectAll(), deselectAll(), exitSelection(), bulkAlbum(anchor), bulkFavorite(),
@@ -42,6 +46,9 @@ Item {
     property real headerHeight: 0
     property var scope: ({})
     property string lastViewedId: ""
+    property bool progressTracking: false
+    property int frontierIndex: -1
+    property string frontierText: ""
     property real sidePadding: 26
     property bool dragEnabled: true
     property bool removable: false          // album/Favorites galleries offer Remove
@@ -63,7 +70,7 @@ Item {
     signal loadMore()
     signal retry()
     signal postsRemoved(var ids)
-    signal postActed(var post)
+    signal albumAdded(var post)
     signal progressRequested(var post)
     signal removeRequested(var ids)
     signal scrolled(real top)
@@ -276,7 +283,7 @@ Item {
             openPost(rowsModel.indexOfId(post.id));
             return;
         }
-        // Selection clicks (Shift / Cmd) never count as progress: "Last viewed" stays put.
+        // Selection clicks (Shift / Cmd) never count as progress.
     }
 
     // ---- actions ----
@@ -285,8 +292,6 @@ Item {
         Favorites.toggle(post, function (result) {
             if (result === "failed")
                 root.notify(qsTr("Favorites could not be updated."));
-            else
-                root.postActed(post);
             if (result !== "failed" && root.favoritesScope && result === "remove")
                 root.postsRemoved([post.id]);
         });
@@ -309,7 +314,8 @@ Item {
                 root.openAlbumPicker(post, anchor);
                 return;
             }
-            root.postActed(post);
+            if (result === "add")
+                root.albumAdded(post);
             Library.refreshAlbums();
         });
     }
@@ -384,8 +390,8 @@ Item {
             { id: "album", label: qsTr("Add to album"), icon: "book-image" },
             { id: "favorite", label: fav ? qsTr("Unfavorite") : qsTr("Favorite"), icon: "heart" }
         ];
-        if (source === "gelbooru")
-            items.push({ id: "progress", label: qsTr("Set progress here"), icon: "check" });
+        if (source === "gelbooru" && progressTracking)
+            items.push({ id: "progress", label: qsTr("Mark reviewed up to here"), icon: "check" });
         items.push({ id: "download", label: qsTr("Download"), icon: "download" });
         if (post.remoteId || source === "gelbooru")
             items.push({ id: "source", label: qsTr("Open booru page"), icon: "external" });
@@ -512,6 +518,12 @@ Item {
             width: list.width
             height: rowHeight + rowsModel.rowGap
 
+            readonly property int lastIndex: firstIndex + (tiles ? tiles.length : 0) - 1
+            readonly property bool holdsFrontier: root.frontierIndex >= row.firstIndex
+                                                  && root.frontierIndex <= row.lastIndex
+            // The boundary and its label reach into the neighbouring rows' gaps.
+            z: holdsFrontier ? 1 : 0
+
             function tileFor(postIndex) {
                 for (let i = 0; i < repeater.count; ++i) {
                     const t = repeater.itemAt(i);
@@ -566,6 +578,24 @@ Item {
                             tile.Drag.active = true;
                         }, Qt.size(Math.min(width, 220), Math.min(width, 220) * height / width));
                     }
+                }
+            }
+
+            // Reviewed boundary: everything before it in reading order has been reviewed. It runs
+            // under this row up to the frontier tile, up through the gap after that tile, and on
+            // along the gap above the rest of the row.
+            Loader {
+                active: row.holdsFrontier
+                z: 3
+                sourceComponent: FrontierLine {
+                    tiles: row.tiles
+                    frontierIndex: root.frontierIndex
+                    lastIndex: row.lastIndex
+                    sidePadding: root.sidePadding
+                    rowWidth: row.width
+                    rowHeight: row.rowHeight
+                    gap: rowsModel.rowGap
+                    text: root.frontierText
                 }
             }
         }

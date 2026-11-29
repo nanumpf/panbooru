@@ -60,4 +60,26 @@ ProgressText progressText(const Progress &progress)
     return text;
 }
 
+qint64 trackedFurthest(const ExplorationView &view, bool tracking)
+{
+    return tracking ? advancedFurthest(view) : view.furthest.value_or(0);
+}
+
+std::optional<qint64> progressLeft(const Progress &progress)
+{
+    if (!progress.known)
+        return std::nullopt;
+    return std::max<qint64>(0, progress.total - progress.furthest);
+}
+
+QString reviewedTitle(const Progress &progress)
+{
+    const QString count = formatCount(double(progress.furthest));
+    const auto left = progressLeft(progress);
+    if (!left)
+        return QStringLiteral("%1 reviewed").arg(count);
+    return QStringLiteral("%1 of %2 reviewed · %3 left")
+        .arg(count, formatCount(double(progress.total)), formatCount(double(*left)));
+}
+
 } // namespace panbooru::core

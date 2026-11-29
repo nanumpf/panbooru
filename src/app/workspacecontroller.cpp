@@ -2,6 +2,7 @@
 
 #include "apibridge.h"
 #include "backendaccess.h"
+#include "core/numberformat.h"
 #include "core/progress.h"
 #include "core/safemode.h"
 
@@ -661,7 +662,7 @@ void WorkspaceController::trackProgress()
                 continue;
             m_heldBack.reset();
         }
-        const qint64 furthest = advancedFurthest(view);
+        const qint64 furthest = trackedFurthest(view, m_tracking.contains(view.id));
         const qint64 before = view.furthest.value_or(0);
         if (furthest == before)
             continue;
@@ -820,10 +821,20 @@ void WorkspaceController::setApplied(const QString &viewId, const QVariantMap &a
 
 // --- progress ----------------------------------------------------------------------------------
 
+void WorkspaceController::setProgressTracking(const QString &viewId, bool on)
+{
+    if (viewId.isEmpty() || m_tracking.contains(viewId) == on)
+        return;
+    if (on)
+        m_tracking.insert(viewId);
+    else
+        m_tracking.remove(viewId);
+}
+
 void WorkspaceController::markProgress(const QString &viewId, int position)
 {
     const int index = indexOfView(m_nav, viewId);
-    if (index < 0)
+    if (index < 0 || !m_tracking.contains(viewId))
         return;
     const qint64 before = m_nav.views.at(index).furthest.value_or(0);
     if (position <= before)
@@ -891,13 +902,16 @@ QVariantMap WorkspaceController::progressFor(const QString &viewId) const
     if (!progress)
         return {};
     const ProgressText text = progressText(*progress);
+    const auto left = progressLeft(*progress);
     return {{"furthest", double(progress->furthest)},
             {"total", double(progress->total)},
             {"known", progress->known},
             {"percent", progress->percent},
             {"count", text.count},
             {"totalText", text.hasTotal ? QVariant(text.total) : QVariant()},
-            {"title", text.title}};
+            {"left", left ? QVariant(double(*left)) : QVariant()},
+            {"leftText", left ? QVariant(formatCount(double(*left))) : QVariant()},
+            {"title", reviewedTitle(*progress)}};
 }
 
 void WorkspaceController::rememberGalleryScroll(double scroll, const QString &anchorId,

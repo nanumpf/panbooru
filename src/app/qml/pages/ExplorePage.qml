@@ -71,10 +71,29 @@ Item {
         }
         return -1;
     }
-    readonly property int furthest: progress && progress.furthest ? progress.furthest : 0
-    readonly property var stopPost: furthest > 0 && furthest <= posts.length ? posts[furthest - 1] : null
     readonly property var quickTarget: (Selection.quickRevision, Selection.quickTarget(viewId))
-    readonly property bool showDock: furthest > 0 || (quickTarget.id !== undefined && quickTarget.id !== "")
+    /// Review progress is tracked (and shown) only while an album is armed for this view.
+    readonly property bool tracking: quickTarget.id !== undefined && quickTarget.id !== ""
+    readonly property int furthest: tracking && progress && progress.furthest ? progress.furthest : 0
+    /// Continue goes to the first post after the frontier (the next one to review).
+    readonly property var nextPost: furthest > 0 && posts.length > 0
+                                    ? posts[Math.min(furthest, posts.length - 1)] : null
+    readonly property bool showDock: tracking
+    readonly property string frontierText: {
+        if (furthest <= 0)
+            return "";
+        if (progress.leftText !== undefined)
+            return progress.left > 0 ? qsTr("Reviewed up to here · %1 left").arg(progress.leftText)
+                                     : qsTr("All reviewed");
+        return qsTr("Reviewed up to here");
+    }
+
+    function syncTracking() {
+        if (viewId !== "")
+            Workspace.setProgressTracking(viewId, tracking);
+    }
+    onTrackingChanged: syncTracking()
+    onViewIdChanged: syncTracking()
 
     focus: true
 
@@ -542,6 +561,7 @@ Item {
         SourceController.refreshStatus();
         if (Workspace.phase === "booting")
             Workspace.start();
+        syncTracking();
         sync();
         forceActiveFocus();
         const q = Qt.application.arguments.indexOf("--explore-query");
@@ -713,14 +733,28 @@ Item {
 
     // ---- progress and tile actions ----
 
+    // Adding a post to the armed album from its tile counts as reviewing it.
     function markPost(post) {
         const index = posts.findIndex(p => p.id === post.id);
         if (index >= 0)
             Workspace.markProgress(viewId, index + 1);
     }
 
+    Connections {
+        target: Workspace
+        function onProgressMoved(id, from, to) {
+            if (id !== page.viewId)
+                return;
+            Toasts.show(qsTr("Marked reviewed up to #%1").arg(to), {
+                tone: "info",
+                id: "progress-moved",
+                action: { label: qsTr("Undo"), run: function () { Workspace.undoProgress(id, from); } }
+            });
+        }
+    }
+
     function continueAtFurthest(button) {
-        const post = stopPost;
+        const post = nextPost;
         if (!post) return;
         if (viewing) {
             Workspace.showPost(post.id);
@@ -821,12 +855,15 @@ Item {
                    : page.safeFilterEmpty ? qsTr("This filter has no General ratings, and this is a safe workspace.")
                    : qsTr("No results")
         headerHeight: page.rowTop + search.height + 14
-        lastViewedId: page.stopPost && !page.viewerCovers ? page.stopPost.id : ""
+        lastViewedId: ""
+        progressTracking: page.tracking
+        frontierIndex: page.furthest > 0 && !page.viewerCovers ? page.furthest - 1 : -1
+        frontierText: page.frontierText
         onOpenPost: index => Workspace.showPost(page.posts[index].id)
         onLoadMore: page.loadMore()
         onRetry: page.retry()
         onScrolled: top => page.onScrolled(top)
-        onPostActed: post => page.markPost(post)
+        onAlbumAdded: post => page.markPost(post)
         onProgressRequested: post => {
             const index = page.posts.findIndex(p => p.id === post.id);
             if (index >= 0) Workspace.setProgress(page.viewId, index + 1);
@@ -918,11 +955,11 @@ Item {
                 visible: page.furthest > 0
                 anchors.verticalCenter: parent.verticalCenter
                 progress: page.progress
-                showContinue: page.stopPost !== null
+                showContinue: page.nextPost !== null
                 onContinueClicked: button => page.continueAtFurthest(button)
             }
             Rectangle {
-                visible: page.furthest > 0 && page.quickTarget.id !== undefined && page.quickTarget.id !== ""
+                visible: page.furthest > 0
                 width: 1; height: 18
                 anchors.verticalCenter: parent.verticalCenter
                 color: Theme.separator

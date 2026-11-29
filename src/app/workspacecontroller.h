@@ -99,9 +99,10 @@ private:
 /// - `showPost(postId)`, `hideViewer()`
 /// - `setApplied(viewId, appliedMap)`: record the filters a search ran with
 ///   (`{query, rating[], media[], sort, seed?, postedFrom?, postedTo?, fromId?, toId?}`)
-/// - Progress: `markProgress(viewId, pos)`, `setProgress(viewId, pos)`, `undoProgress(viewId, to)`,
+/// - Progress: `setProgressTracking(viewId, on)` (the frontier only advances while on: the page
+///   turns it on while an album is armed for the view), `markProgress(viewId, pos)`, `setProgress(viewId, pos)`, `undoProgress(viewId, to)`,
 ///   `rememberTotal(viewId, total)`, `resetProgress(viewId)`, `progressFor(viewId)` returns
-///   `{furthest, total, known, percent, count, totalText, title}` or an empty map. Moves of 24 or
+///   `{furthest, total, known, percent, count, totalText, left, leftText, title}` or an empty map. Moves of 24 or
 ///   more positions emit `progressMoved(viewId, from, to)` so the UI can offer Undo
 /// - `rememberGalleryScroll(scroll, anchorId, anchorOffset)` for the active view
 ///
@@ -227,6 +228,7 @@ public:
     Q_INVOKABLE QVariantMap viewById(const QString &id) const;
 
     // --- progress and scroll ---
+    Q_INVOKABLE void setProgressTracking(const QString &viewId, bool on);
     Q_INVOKABLE void markProgress(const QString &viewId, int position);
     Q_INVOKABLE void setProgress(const QString &viewId, int position);
     Q_INVOKABLE void undoProgress(const QString &viewId, int to);
@@ -358,6 +360,8 @@ private:
         qint64 position = 0;
     };
     std::optional<HeldBack> m_heldBack;
+    /// Views whose frontier advances: those with an armed album (set from QML).
+    QSet<QString> m_tracking;
     QHash<QString, int> m_resultPages;
     QSet<QString> m_filledResults;
     QHash<QString, QString> m_resultTags;
