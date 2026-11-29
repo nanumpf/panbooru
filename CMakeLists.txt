@@ -21,8 +21,8 @@ if(PANBOORU_WERROR)
     add_compile_options($<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>)
 endif()
 
-# PANBOORU_SANITIZE=address,undefined (or thread) builds everything with those sanitizers;
-# the asan and tsan presets set it.
+# PANBOORU_SANITIZE=address,undefined builds everything with those sanitizers (the asan preset).
+# "thread" only works against a Qt built with ThreadSanitizer.
 set(PANBOORU_SANITIZE "" CACHE STRING "Comma-separated -fsanitize= list, empty for none")
 if(PANBOORU_SANITIZE)
     add_compile_options(-fsanitize=${PANBOORU_SANITIZE} -fno-omit-frame-pointer)

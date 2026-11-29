@@ -29,9 +29,10 @@ Build and test need no server and no network:
 cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 ```
 
-The dev preset builds with `-Wall -Wextra -Wpedantic -Werror`. The `asan` (AddressSanitizer and
-UBSan) and `tsan` (ThreadSanitizer) presets build into `build/asan` and `build/tsan`; run them with
-`cmake --preset asan && cmake --build --preset asan && ctest --preset asan` (same for `tsan`).
+The dev preset builds with `-Wall -Wextra -Wpedantic -Werror`. The `asan` preset (AddressSanitizer
+and UBSan) builds into `build/asan`: `cmake --preset asan && cmake --build --preset asan && ctest
+--preset asan`. ThreadSanitizer needs a TSan-built Qt (Qt's own synchronization is invisible to it
+otherwise); set `PANBOORU_SANITIZE=thread` only against such a Qt.
 
 Run the app: `./build/dev/src/app/panbooru-qt` (Linux) or `open build/dev/src/app/panbooru-qt.app` (macOS).
 `PANBOORU_DATA_DIR` points it at another data directory.

@@ -35,15 +35,6 @@
 			"cacheVariables": {
 				"PANBOORU_SANITIZE": "address,undefined"
 			}
-		},
-		{
-			"name": "tsan",
-			"displayName": "Debug + ThreadSanitizer (Ninja)",
-			"inherits": "dev",
-			"binaryDir": "${sourceDir}/build/tsan",
-			"cacheVariables": {
-				"PANBOORU_SANITIZE": "thread"
-			}
 		}
 	],
 	"buildPresets": [
@@ -58,10 +49,6 @@
 		{
 			"name": "asan",
 			"configurePreset": "asan"
-		},
-		{
-			"name": "tsan",
-			"configurePreset": "tsan"
 		}
 	],
 	"testPresets": [
@@ -82,14 +69,6 @@
 			"environment": {
 				"ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1",
 				"UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"
-			}
-		},
-		{
-			"name": "tsan",
-			"inherits": "dev",
-			"configurePreset": "tsan",
-			"environment": {
-				"TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1"
 			}
 		}
 	]
