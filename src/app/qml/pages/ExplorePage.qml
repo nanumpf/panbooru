@@ -956,12 +956,44 @@ Item {
             id: dockRow
             anchors.centerIn: parent
             spacing: 10
-            PbButton {
+            // Same accent pill as SearchProgress's Continue button.
+            Rectangle {
+                id: jumpBack
                 visible: page.showJumpBack
                 anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Back to last viewed")
-                implicitHeight: 28
-                onClicked: page.jumpToLastViewed()
+                height: 26
+                width: jumpBackRow.implicitWidth + 20
+                radius: 13
+                color: jumpBackArea.containsMouse ? "#428fb5e5" : "#298fb5e5"
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("Back to last viewed")
+                Accessible.onPressAction: page.jumpToLastViewed()
+                Row {
+                    id: jumpBackRow
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Icon { name: "eye"; size: 14; color: Theme.blue; anchors.verticalCenter: parent.verticalCenter }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Last viewed")
+                        color: Theme.blue
+                        font.pixelSize: Theme.fontSize
+                        font.weight: Font.DemiBold
+                        font.family: Theme.fontFamily
+                    }
+                }
+                MouseArea {
+                    id: jumpBackArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: page.jumpToLastViewed()
+                }
+                Keys.onReturnPressed: page.jumpToLastViewed()
+                Keys.onSpacePressed: page.jumpToLastViewed()
+                FocusRing { baseRadius: 13; shown: jumpBack.activeFocus }
+                PbToolTip { visible: jumpBackArea.containsMouse; text: qsTr("Back to last viewed") }
             }
             SearchProgress {
                 visible: page.furthest > 0
