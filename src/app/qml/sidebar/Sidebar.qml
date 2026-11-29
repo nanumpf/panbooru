@@ -143,57 +143,89 @@ Item {
         anchors.bottomMargin: 12
         spacing: 0
 
-        // Brand
+        // Brand on the left; the held workspace as a chip on the right. Clicking the chip closes the
+        // workspace and returns to the picker. A safe workspace carries a shield in the chip.
         Item {
             Layout.fillWidth: true
-            Layout.preferredHeight: 78
+            Layout.preferredHeight: 48
             Row {
+                id: brand
                 anchors.left: parent.left
-                anchors.leftMargin: 18
+                // Logo and the nav icons below share one column; labels share the next.
+                anchors.leftMargin: 9
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.verticalCenterOffset: 2
-                spacing: 10
+                spacing: 12
                 Rectangle {
-                    width: 21; height: 24; radius: 7
+                    width: 24; height: 24; radius: 7
                     color: "transparent"; border.width: 1; border.color: "#575c69"
                     anchors.verticalCenter: parent.verticalCenter
                 }
-                Column {
+                Text {
+                    text: "Panbooru"
+                    color: Theme.text
+                    font.pixelSize: 17
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: -0.5
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 1
+                }
+            }
+
+            Rectangle {
+                id: workspaceChip
+                visible: Workspace.currentName !== ""
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                // Room left of the brand; the name elides to fit it.
+                readonly property real room: parent.width - brand.anchors.leftMargin - brand.width - 10
+                width: chipRow.implicitWidth
+                height: 28
+                radius: 8
+                color: chipHover.hovered ? "#22252d" : "#1b1d24"
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("Close workspace “%1”").arg(Workspace.currentName)
+                Accessible.description: Workspace.safeMode ? qsTr("Safe workspace") : ""
+                Accessible.onPressAction: Workspace.switchWorkspace()
+                Keys.onReturnPressed: Workspace.switchWorkspace()
+                Keys.onSpacePressed: Workspace.switchWorkspace()
+
+                Row {
+                    id: chipRow
+                    anchors.verticalCenter: parent.verticalCenter
+                    leftPadding: 9
+                    rightPadding: 7
+                    spacing: 6
+                    Icon {
+                        visible: Workspace.safeMode
+                        name: "rating"
+                        size: 13
+                        color: Theme.green
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
                     Text {
-                        text: "Panbooru"
-                        color: Theme.text
-                        font.pixelSize: 17
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: -0.5
+                        id: chipName
+                        width: Math.max(0, Math.min(implicitWidth, workspaceChip.room - chipRow.leftPadding
+                                        - chipRow.rightPadding - chipRow.spacing - 14
+                                        - (Workspace.safeMode ? 13 + chipRow.spacing : 0)))
+                        text: Workspace.currentName
+                        color: Theme.textMuted
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                        anchors.verticalCenter: parent.verticalCenter
                     }
-                    // The held workspace; a safe workspace carries a shield (an indicator only).
-                    Row {
-                        visible: Workspace.currentName !== ""
-                        spacing: 4
-                        Icon {
-                            id: safeShield
-                            visible: Workspace.safeMode
-                            name: "rating"
-                            size: 12
-                            color: Theme.green
-                            anchors.verticalCenter: parent.verticalCenter
-                            Accessible.ignored: false
-                            Accessible.role: Accessible.Graphic
-                            Accessible.name: qsTr("Safe workspace")
-                            HoverHandler { id: shieldHover }
-                            PbToolTip { visible: shieldHover.hovered; text: qsTr("Safe workspace") }
-                        }
-                        Text {
-                            width: Math.min(implicitWidth, root.width - 100 - (safeShield.visible ? 16 : 0))
-                            text: Workspace.currentName
-                            color: Theme.textMuted
-                            font.pixelSize: 11
-                            elide: Text.ElideRight
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
+                    Icon {
+                        name: "log-out"
+                        size: 14
+                        color: chipHover.hovered ? Theme.text : Theme.textMuted
+                        anchors.verticalCenter: parent.verticalCenter
                     }
+                }
+                FocusRing { shown: workspaceChip.activeFocus; baseRadius: 8 }
+                HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: Workspace.switchWorkspace() }
+                PbToolTip {
+                    visible: chipHover.hovered
+                    text: Workspace.safeMode ? qsTr("Close safe workspace") : qsTr("Close workspace")
                 }
             }
         }
@@ -203,7 +235,7 @@ Item {
             id: newSearch
             Layout.fillWidth: true
             Layout.preferredHeight: 40
-            Layout.bottomMargin: 23
+            Layout.bottomMargin: 16
             radius: 9
             color: newHover.hovered ? "#22252d" : "#1b1d24"
             activeFocusOnTab: true
