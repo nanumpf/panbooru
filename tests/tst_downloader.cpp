@@ -86,7 +86,7 @@ private slots:
     {
         Env env(newDir());
         Downloader downloader(env.backend.get());
-        QVERIFY(!downloader.get("/api/auth/session", "x"));
+        QVERIFY(!downloader.get("/api/workspaces", "x"));
         QVERIFY(!downloader.get("/api/media/../x", "x"));
         QTemporaryDir out;
         downloader.setDirectory(out.path());

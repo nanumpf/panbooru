@@ -314,17 +314,4 @@ void WorkspaceService::writeCheckpoint(const Request &req, Reply reply)
     });
 }
 
-void BootService::registerRoutes(Router &router)
-{
-    router.add("GET", "/health", [](const Request &, Reply reply) {
-        reply(Result::success(QJsonObject{{"ok", true}}));
-    });
-    router.add("GET", "/api/ready", [](const Request &, Reply reply) {
-        reply(Result::success(QJsonObject{{"database", "ok"}, {"key", "ok"}, {"storage", "ok"}}));
-    });
-    router.add("GET", "/api/auth/session", [](const Request &, Reply reply) {
-        reply(Result::success(QJsonObject{{"authenticated", true}}));
-    });
-}
-
 } // namespace panbooru::backend

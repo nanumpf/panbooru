@@ -16,7 +16,6 @@ namespace panbooru::backend
 
 void installServices(Backend &backend)
 {
-    backend.addService<BootService>();
     backend.addService<SourceService>();
     backend.addService<library::ItemService>();
     backend.addService<AlbumService>();

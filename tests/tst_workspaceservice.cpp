@@ -28,13 +28,6 @@ class WorkspaceServiceTest : public QObject
 {
     Q_OBJECT
 private slots:
-    void probesAnswerReady()
-    {
-        TestBackend tb;
-        QVERIFY(tb.call("GET", "/api/auth/session").data.toObject()["authenticated"].toBool());
-        QCOMPARE(tb.call("GET", "/api/ready").data.toObject()["database"].toString(), "ok");
-        QVERIFY(tb.call("GET", "/health").ok);
-    }
     void lifecycle()
     {
         TestBackend tb;

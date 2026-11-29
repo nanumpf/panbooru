@@ -45,9 +45,6 @@ const QStringList kRoutes{
     "PAGEDATA /settings",
     "GET /api/workspaces",
     "GET /api/workspaces/:id",
-    "GET /health",
-    "GET /api/ready",
-    "GET /api/auth/session",
     "GET /api/library/imports/:id",
     "GET /api/library/jobs",
     "GET /api/library/originals/:id",
@@ -320,13 +317,10 @@ private slots:
         add(kRoutes[17], "GET", "/api/workspaces");
         for (const QString &id : {safeWs, plainWs})
             add(kRoutes[18], "GET", "/api/workspaces/" + id);
-        add(kRoutes[19], "GET", "/health");
-        add(kRoutes[20], "GET", "/api/ready");
-        add(kRoutes[21], "GET", "/api/auth/session");
-        add(kRoutes[22], "GET", "/api/library/imports/nope");
-        add(kRoutes[23], "GET", "/api/library/jobs");
+        add(kRoutes[19], "GET", "/api/library/imports/nope");
+        add(kRoutes[20], "GET", "/api/library/jobs");
         for (const QString &id : itemIds)
-            add(kRoutes[24], "GET", "/api/library/originals/" + id);
+            add(kRoutes[21], "GET", "/api/library/originals/" + id);
         QCOMPARE(calls.size(), kRoutes.size());
 
         QStringList leaks;

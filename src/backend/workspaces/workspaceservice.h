@@ -35,15 +35,4 @@ private:
     void writeCheckpoint(const Request &req, Reply reply);
 };
 
-/// Probes the QML boot sequence and dev tools still make (`/health`, `/api/ready`,
-/// `/api/auth/session`). There is no authentication: the backend is always ready and always
-/// "authenticated".
-class BootService : public Service
-{
-    Q_OBJECT
-public:
-    explicit BootService(Backend &backend) : Service(backend) {}
-    void registerRoutes(Router &router) override;
-};
-
 } // namespace panbooru::backend

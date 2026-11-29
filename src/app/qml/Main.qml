@@ -14,7 +14,7 @@ ApplicationWindow {
     color: Theme.background
     font.pixelSize: Theme.fontSize
 
-    readonly property bool signedIn: Router.page !== "boot"
+    readonly property bool booted: Router.page !== "boot"
 
     // Native menu bar (PORT-PLAN 5.8). Cmd/Ctrl+W closes the active view or collection context
     // (the same action as the configurable Shift+W binding); Close Window moves to
@@ -23,7 +23,7 @@ ApplicationWindow {
     // native accelerator would swallow the key before the focused page or a text field sees it.
     // The items call Shortcuts.trigger(id) (signal `triggered(id)`) and text fields keep their own
     // select-all/undo.
-    readonly property bool menuReady: signedIn && Workspace.phase === "ready"
+    readonly property bool menuReady: booted && Workspace.phase === "ready"
 
     // While Settings records a shortcut, the menu gives up its accelerators: a native key
     // equivalent fires before any QML key handler and would swallow the combination.

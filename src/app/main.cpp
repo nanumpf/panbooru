@@ -129,16 +129,15 @@ int main(int argc, char *argv[])
         // Dev only: PANBOORU_AUTO_WORKSPACE=1 opens (or creates) a workspace without the picker.
         context->setContextProperty("panbooruAutoWorkspace",
                                     qEnvironmentVariable("PANBOORU_AUTO_WORKSPACE"));
-        // Dev only: PANBOORU_START_PAGE=settings (etc.) opens that page after sign-in.
+        // Dev only: PANBOORU_START_PAGE=settings (etc.) opens that page once the library is up.
         context->setContextProperty("panbooruStartPage", qEnvironmentVariable("PANBOORU_START_PAGE"));
         context->setContextProperty("panbooruKit", qEnvironmentVariable("PANBOORU_KIT"));
         // Dev only: PANBOORU_VIEWER_TEST=<search query> opens the viewer standalone on those posts
-        // (optional PANBOORU_VIEWER_INDEX, PANBOORU_VIEWER_PASSWORD for a dev-server login).
+        // (optional PANBOORU_VIEWER_INDEX, PANBOORU_VIEWER_ACTIONS).
         context->setContextProperty(
             "panbooruViewerTest",
             QVariantMap{{"query", qEnvironmentVariable("PANBOORU_VIEWER_TEST")},
                         {"index", qEnvironmentVariable("PANBOORU_VIEWER_INDEX").toInt()},
-                        {"password", qEnvironmentVariable("PANBOORU_VIEWER_PASSWORD")},
                         {"actions", qEnvironmentVariable("PANBOORU_VIEWER_ACTIONS")}});
         engine->loadFromModule("Panbooru", "Main");
         return !engine->rootObjects().isEmpty();

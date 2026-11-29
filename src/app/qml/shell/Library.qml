@@ -14,7 +14,7 @@ import Panbooru
 //   signal libraryChanged(): background work that was running changed (job finished, import
 //       progressed state); also emitted after a drop into a collection or an undo.
 //
-// Library.start() begins following background work (called by AppShell once signed in); stop() ends it.
+// Library.start() begins following background work (called by AppShell once the shell is up); stop() ends it.
 QtObject {
     id: root
 

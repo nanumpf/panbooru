@@ -17,7 +17,7 @@ QString mediaRefForPath(const QString &path);
 ///
 ///
 /// Paths are server-relative. Images go through `Api.image(path)`, which yields an
-/// `image://api/...` URL served by MediaImageProvider with the session cookie.
+/// `image://api/...` URL served in-process by MediaImageProvider.
 class ApiBridge : public QObject
 {
     Q_OBJECT
