@@ -9,7 +9,7 @@ so no extra Qt installer is required. No server and no network are needed to bui
 ## 1. Install dependencies
 
 ```bash
-sudo pacman -S --needed base-devel git cmake ninja zlib \
+sudo pacman -S --needed base-devel git cmake ninja \
     qt6-base qt6-declarative qt6-multimedia qt6-multimedia-ffmpeg qt6-svg qt6-shadertools \
     libsecret
 ```
@@ -23,7 +23,7 @@ What each group is for:
 | `qt6-declarative` | Qml, Quick and Quick Controls 2. |
 | `qt6-multimedia`, `qt6-multimedia-ffmpeg` | Video and audio playback. `qt6-multimedia-gstreamer` also works as the backend. Install only one. |
 | `qt6-svg`, `qt6-shadertools` | SVG icons and shader compilation. |
-| `zlib` | Archive import and ZIP export. |
+| zlib | Archive import and ZIP export. Already installed with Qt; do not install it by hand (see below). |
 | `libsecret` | Provides the `secret-tool` command the app uses to keep credentials in the system keyring. |
 
 For a Wayland session, also install `qt6-wayland`. X11 works without it.
@@ -130,6 +130,11 @@ copy first, since the importer reads the source but is meant to be run carefully
 Then start the app with `PANBOORU_DATA_DIR=<new data dir>`.
 
 ## Troubleshooting
+
+- **`zlib-ng-compat` and `zlib` are in conflict** — current Arch ships zlib as `zlib-ng-compat`, which
+  provides `zlib`. Do not install the `zlib` package yourself and answer **no** if pacman offers to
+  replace `zlib-ng-compat`. The build and the PKGBUILD only need something that provides `zlib`, and
+  `zlib-ng-compat` does.
 
 - **`Could not find a package configuration file provided by "Qt6..."`** — a Qt module is missing.
   The error names it. Map it to its Arch package, for example `Qt6ShaderTools` is `qt6-shadertools`.
