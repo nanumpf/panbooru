@@ -73,12 +73,27 @@ qt_add_shaders(panbooru-qt "shaders"
 )
 
 # macOS keychain "Always Allow" is bound to the app's code signature. The default ad-hoc signature
-# changes on every build, so the keychain prompt returns each launch. Set a stable signing identity
-# (e.g. a self-signed "Code Signing" certificate) to make the grant stick:
+# changes on every build, so the keychain prompt returns each launch. A stable signing identity makes
+# the grant stick across rebuilds and build dirs. "auto" (the default) picks the first valid
+# "Apple Development" identity in the keychain; name another one (e.g. a self-signed "Panbooru Dev"
+# certificate) or set it to "" to keep the ad-hoc signature:
 #   cmake --preset dev -DPANBOORU_CODESIGN_IDENTITY="Panbooru Dev"
 if(APPLE)
-    set(PANBOORU_CODESIGN_IDENTITY "" CACHE STRING "macOS codesign identity for dev builds (keeps keychain access across rebuilds)")
-    if(PANBOORU_CODESIGN_IDENTITY)
+    set(PANBOORU_CODESIGN_IDENTITY "auto" CACHE STRING "macOS codesign identity for dev builds (keeps keychain access across rebuilds); auto, a name/hash, or empty")
+    set(_panbooru_sign_identity "${PANBOORU_CODESIGN_IDENTITY}")
+    if(_panbooru_sign_identity STREQUAL "auto")
+        set(_panbooru_sign_identity "")
+        execute_process(COMMAND security find-identity -v -p codesigning
+            OUTPUT_VARIABLE _panbooru_identities ERROR_QUIET)
+        # Sign by SHA-1 hash: names can be ambiguous when a certificate was renewed.
+        string(REGEX MATCH "([0-9A-F]+) \"Apple Development:" _panbooru_match "${_panbooru_identities}")
+        if(_panbooru_match)
+            set(_panbooru_sign_identity "${CMAKE_MATCH_1}")
+            message(STATUS "panbooru-qt: signing with Apple Development identity ${CMAKE_MATCH_1}")
+        endif()
+    endif()
+    if(_panbooru_sign_identity)
+        set(PANBOORU_CODESIGN_IDENTITY "${_panbooru_sign_identity}")
         add_custom_command(TARGET panbooru-qt POST_BUILD
             COMMAND codesign --force --sign "${PANBOORU_CODESIGN_IDENTITY}"
                     --identifier org.panbooru.qt "$<TARGET_BUNDLE_DIR:panbooru-qt>"
