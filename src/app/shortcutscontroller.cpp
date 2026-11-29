@@ -53,7 +53,8 @@ const ShortcutMap &appDefaults()
 {
     static const ShortcutMap map = [] {
         ShortcutMap m = defaultShortcuts();
-        m.insert("new-search", {c("t")});
+        // Cmd+T (Ctrl+T elsewhere), like the native File > New View item. Shift+T reopens.
+        m.insert("new-search", {c("t", true)});
         m.insert("reopen", {c("t", false, true)});
         m.insert("close", {c("w", false, true)});
         m.insert("previous", {c("ArrowLeft"), c("a")});
@@ -139,8 +140,9 @@ bool readInput(QObject *event, KeyInput &out)
     out.key = keyName(key);
     if (out.key.isEmpty())
         return false;
-    // Qt maps Command to ControlModifier on macOS and Control elsewhere.
-    out.modifier = mods & Qt::ControlModifier;
+    // Qt maps Command to ControlModifier on macOS (and the Control key to MetaModifier); the web
+    // client treats metaKey || ctrlKey as `mod`, so either counts.
+    out.modifier = mods & (Qt::ControlModifier | Qt::MetaModifier);
     out.shift = mods & Qt::ShiftModifier;
     out.alt = mods & Qt::AltModifier;
     return true;
@@ -192,6 +194,14 @@ QList<Chord> ShortcutsController::chordList(const QString &id) const
     return appDefaults().value(id);
 }
 
+void ShortcutsController::setCapturing(bool capturing)
+{
+    if (m_capturing == capturing)
+        return;
+    m_capturing = capturing;
+    emit capturingChanged();
+}
+
 bool ShortcutsController::isTextFocused() const
 {
     auto *item = qobject_cast<QQuickItem *>(QGuiApplication::focusObject());
@@ -200,6 +210,8 @@ bool ShortcutsController::isTextFocused() const
 
 bool ShortcutsController::matches(QObject *event, const QString &id) const
 {
+    if (m_capturing)
+        return false;
     KeyInput in;
     if (!readInput(event, in))
         return false;

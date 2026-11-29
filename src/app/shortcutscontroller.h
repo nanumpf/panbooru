@@ -17,7 +17,7 @@
 ///
 /// - `matches(event, id)`: true when the key event is bound to `id`. Always false while a text
 ///   field has focus, except for `dismiss` (Escape). So single-key bindings never fire while
-///   typing.
+///   typing. Always false while `capturing`.
 /// - `textFocused`-like check: `isTextFocused()`.
 /// - `sequence(id)`: first chord as a QKeySequence string for native menus, "" when the chord has
 ///   no Ctrl/Alt (a bare key would steal typing). `label(id)`: display text ("⌘A", "Ctrl+A", ...).
@@ -32,10 +32,15 @@ class ShortcutsController : public QObject
     QML_NAMED_ELEMENT(Shortcuts)
     QML_SINGLETON
     Q_PROPERTY(int revision READ revision NOTIFY changed)
+    /// True while Settings records a new binding: `matches` answers false for every id and the
+    /// native menu drops its accelerators, so the pressed combination reaches the capture field.
+    Q_PROPERTY(bool capturing READ capturing WRITE setCapturing NOTIFY capturingChanged)
 public:
     explicit ShortcutsController(QObject *parent = nullptr);
 
     int revision() const { return m_revision; }
+    bool capturing() const { return m_capturing; }
+    void setCapturing(bool capturing);
 
     Q_INVOKABLE bool matches(QObject *event, const QString &id) const;
     Q_INVOKABLE bool isTextFocused() const;
@@ -54,6 +59,7 @@ public:
 
 signals:
     void changed();
+    void capturingChanged();
     void triggered(const QString &id);
 
 private:
@@ -63,4 +69,5 @@ private:
 
     panbooru::core::ShortcutMap m_custom;
     int m_revision = 0;
+    bool m_capturing = false;
 };

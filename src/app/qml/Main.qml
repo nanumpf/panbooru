@@ -25,6 +25,12 @@ ApplicationWindow {
     // select-all/undo.
     readonly property bool menuReady: signedIn && Workspace.phase === "ready"
 
+    // While Settings records a shortcut, the menu gives up its accelerators: a native key
+    // equivalent fires before any QML key handler and would swallow the combination.
+    function accel(sequence) {
+        return Shortcuts.capturing ? "" : sequence;
+    }
+
     function editAction(id) {
         const item = window.activeFocusItem;
         if (item && Shortcuts.isTextFocused()) {
@@ -41,26 +47,27 @@ ApplicationWindow {
             title: qsTr("File")
             Platform.MenuItem {
                 text: qsTr("New View")
-                shortcut: "Ctrl+T"
+                // Follows the configurable binding (default Cmd/Ctrl+T); a bare key gets none.
+                shortcut: Shortcuts.revision >= 0 ? window.accel(Shortcuts.sequence("new-search")) : ""
                 enabled: window.menuReady
                 onTriggered: Shell.newSearch()
             }
             Platform.MenuItem {
                 text: qsTr("Reopen Closed View")
-                shortcut: "Ctrl+Shift+T"
+                shortcut: window.accel("Ctrl+Shift+T")
                 enabled: window.menuReady
                 onTriggered: Shell.reopenClosed()
             }
             Platform.MenuSeparator {}
             Platform.MenuItem {
                 text: qsTr("Close View")
-                shortcut: "Ctrl+W"
+                shortcut: window.accel("Ctrl+W")
                 enabled: window.menuReady
                 onTriggered: Shell.closeActive()
             }
             Platform.MenuItem {
                 text: qsTr("Close Window")
-                shortcut: "Ctrl+Shift+W"
+                shortcut: window.accel("Ctrl+Shift+W")
                 onTriggered: window.close()
             }
         }
@@ -77,37 +84,37 @@ ApplicationWindow {
             title: qsTr("View")
             Platform.MenuItem {
                 text: qsTr("Back")
-                shortcut: "Ctrl+["
+                shortcut: window.accel("Ctrl+[")
                 enabled: window.menuReady
                 onTriggered: Shell.back()
             }
             Platform.MenuItem {
                 text: qsTr("Forward")
-                shortcut: "Ctrl+]"
+                shortcut: window.accel("Ctrl+]")
                 enabled: window.menuReady
                 onTriggered: Shell.forward()
             }
             Platform.MenuSeparator {}
             Platform.MenuItem {
                 text: Shell.sidebarVisible ? qsTr("Hide Sidebar") : qsTr("Show Sidebar")
-                shortcut: "Ctrl+\\"
+                shortcut: window.accel("Ctrl+\\")
                 enabled: window.menuReady
                 onTriggered: Shell.toggleSidebar()
             }
             Platform.MenuItem {
                 text: window.visibility === Window.FullScreen ? qsTr("Exit Full Screen") : qsTr("Enter Full Screen")
-                shortcut: Qt.platform.os === "osx" ? "Ctrl+Meta+F" : "F11"
+                shortcut: window.accel(Qt.platform.os === "osx" ? "Ctrl+Meta+F" : "F11")
                 onTriggered: Shell.toggleFullscreen()
             }
         }
         Platform.Menu {
             title: qsTr("Go")
-            Platform.MenuItem { text: qsTr("Explore"); shortcut: "Ctrl+1"; enabled: window.menuReady; onTriggered: Shell.go("explore") }
-            Platform.MenuItem { text: qsTr("Albums"); shortcut: "Ctrl+2"; enabled: window.menuReady; onTriggered: Shell.go("albums") }
-            Platform.MenuItem { text: qsTr("Favorites"); shortcut: "Ctrl+3"; enabled: window.menuReady; onTriggered: Shell.go("favorites") }
-            Platform.MenuItem { text: qsTr("Saved Searches"); shortcut: "Ctrl+4"; enabled: window.menuReady; onTriggered: Shell.go("saved") }
+            Platform.MenuItem { text: qsTr("Explore"); shortcut: window.accel("Ctrl+1"); enabled: window.menuReady; onTriggered: Shell.go("explore") }
+            Platform.MenuItem { text: qsTr("Albums"); shortcut: window.accel("Ctrl+2"); enabled: window.menuReady; onTriggered: Shell.go("albums") }
+            Platform.MenuItem { text: qsTr("Favorites"); shortcut: window.accel("Ctrl+3"); enabled: window.menuReady; onTriggered: Shell.go("favorites") }
+            Platform.MenuItem { text: qsTr("Saved Searches"); shortcut: window.accel("Ctrl+4"); enabled: window.menuReady; onTriggered: Shell.go("saved") }
             Platform.MenuSeparator {}
-            Platform.MenuItem { text: qsTr("Settings"); shortcut: "Ctrl+,"; enabled: window.menuReady; onTriggered: Shell.go("settings") }
+            Platform.MenuItem { text: qsTr("Settings"); shortcut: window.accel("Ctrl+,"); enabled: window.menuReady; onTriggered: Shell.go("settings") }
         }
     }
 
