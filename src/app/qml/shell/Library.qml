@@ -102,27 +102,8 @@ QtObject {
     }
 
     // ---- removal undo ----
-    function noteLayout(layout) {
-        if (layout && layout.removalId !== undefined)
-            RemovalsController.note(layout.removalId || "");
-    }
-
-    property var _removalWaiters: []
-    readonly property SettingsController _settings: SettingsController {
-        onRemovalIdLoaded: (ok, id) => {
-            if (ok)
-                root.removalId = id;
-            const waiters = root._removalWaiters;
-            root._removalWaiters = [];
-            for (const waiter of waiters)
-                waiter(root.removalId);
-        }
-    }
-
     function refreshRemoval(cb) {
-        if (cb)
-            _removalWaiters.push(cb);
-        _settings.loadRemovalId();
+        RemovalsController.refresh(function (id) { if (cb) cb(id); });
     }
 
     function undoRemoval(cb) {
@@ -134,14 +115,14 @@ QtObject {
                 root.libraryChanged();
                 Toasts.show(qsTr("Restored"), { id: "removal-undo" });
             } else {
-                Toasts.show(r.status === 404 ? qsTr("Removal can no longer be undone")
+                Toasts.show(r.code === "NOT_FOUND" ? qsTr("Removal can no longer be undone")
                                              : qsTr("Could not restore"), { tone: "info" });
             }
             if (cb) cb(r.ok);
         });
     }
 
-    /** Offer Undo on a toast after a removal (id from the removal response or layout). */
+    /** Offer Undo on a toast after a removal (id from the removal response or RemovalsController). */
     function offerUndo(message, id) {
         if (id) RemovalsController.note(id);
         Toasts.show(message, { id: "removal", duration: 8000,

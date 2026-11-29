@@ -153,7 +153,7 @@ private slots:
         for (int i = 0; i < 30; ++i) {
             QJsonObject p = postBody(2000 + i);
             p.insert("tags", QJsonArray{(i % 2) ? "odd" : "even", "all"});
-            QVERIFY(backend->router().call("POST", "/api/library/favorites", p).ok);
+            QVERIFY(svc::addFavorite(svc::be(backend), p).ok);
         }
         const QString albumId = backend->router().call("POST", "/api/library/albums", QJsonObject{{"name", "Odd"}})
                                     .data.toObject().value("id").toString();

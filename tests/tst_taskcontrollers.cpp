@@ -58,7 +58,7 @@ private slots:
         panbooru::app::setAppBackend(nullptr);
     }
 
-    void removalIdComesFromLayout()
+    void removalIdLoads()
     {
         TestBackend t;
         panbooru::app::setAppBackend(t.backend.get());

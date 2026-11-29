@@ -1,6 +1,7 @@
 #include "favoritescontroller.h"
 
 #include "backendaccess.h"
+#include "backend/library/itemservice.h"
 
 using namespace panbooru::app;
 namespace backend = panbooru::backend;
@@ -19,12 +20,8 @@ FavoritesController::FavoritesController(QObject *parent) : QObject(parent)
 
 void FavoritesController::lookup(const QStringList &remoteIds, Done done)
 {
-    QStringList parts;
-    for (const QString &id : remoteIds)
-        parts.append(QStringLiteral("remoteId=") + encodeSegment(id));
-    dispatch(this, QStringLiteral("GET"),
-             QStringLiteral("/api/library/favorites/lookup?") + parts.join(QLatin1Char('&')),
-             QJsonValue::Undefined, std::move(done));
+    if (auto *items = service<backend::library::ItemService>())
+        items->lookupFavorites(remoteIds, replyOn(this, std::move(done)));
 }
 
 void FavoritesController::lookup(const QStringList &remoteIds, const QJSValue &callback)
@@ -34,8 +31,8 @@ void FavoritesController::lookup(const QStringList &remoteIds, const QJSValue &c
 
 void FavoritesController::add(const QVariantMap &post, Done done)
 {
-    dispatch(this, QStringLiteral("POST"), QStringLiteral("/api/library/favorites"),
-             library::favoriteBody(post), std::move(done));
+    if (auto *items = service<backend::library::ItemService>())
+        items->addFavorite(library::favoriteBody(post), replyOn(this, std::move(done)));
 }
 
 void FavoritesController::add(const QVariantMap &post, const QJSValue &callback)
@@ -45,9 +42,8 @@ void FavoritesController::add(const QVariantMap &post, const QJSValue &callback)
 
 void FavoritesController::remove(const QString &itemId, Done done)
 {
-    dispatch(this, QStringLiteral("DELETE"),
-             QStringLiteral("/api/library/favorites/") + encodeSegment(itemId),
-             QJsonValue::Undefined, std::move(done));
+    if (auto *items = service<backend::library::ItemService>())
+        items->removeFavorite(itemId, replyOn(this, std::move(done)));
 }
 
 void FavoritesController::remove(const QString &itemId, const QJSValue &callback)

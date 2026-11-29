@@ -4,6 +4,7 @@
 #include "backend/library/itemstore.h"
 #include "backend/library/removal.h"
 #include "backendtestutil.h"
+#include "svccall.h"
 
 #include <QDateTime>
 #include <QSignalSpy>
@@ -45,7 +46,7 @@ private slots:
     {
         TestBackend tb;
         QSignalSpy changed(tb.backend.get(), &Backend::changed);
-        const Result saved = tb.call("POST", "/api/library/favorites", post("100", "a.jpg"));
+        const Result saved = svc::addFavorite(svc::be(tb), post("100", "a.jpg"));
         QVERIFY(saved.ok);
         const QJsonObject data = saved.data.toObject();
         QCOMPARE(data.value("membership").toString(), QString("favorite"));
@@ -53,49 +54,49 @@ private slots:
         QVERIFY(!changed.isEmpty());
 
         // Same post again dedupes to the same item and one job.
-        const Result again = tb.call("POST", "/api/library/favorites", post("100", "a.jpg"));
+        const Result again = svc::addFavorite(svc::be(tb), post("100", "a.jpg"));
         QCOMPARE(again.data.toObject().value("itemId"), data.value("itemId"));
         QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 1);
         QCOMPARE(scalar(tb, "select count(*) from jobs").toInt(), 1);
 
-        const Result bad = tb.call("POST", "/api/library/favorites", QJsonObject{{"remoteId", "1"}});
+        const Result bad = svc::addFavorite(svc::be(tb), QJsonObject{{"remoteId", "1"}});
         QVERIFY(!bad.ok);
         QCOMPARE(bad.status, 400);
 
-        const Result lookup = tb.call("GET", "/api/library/favorites/lookup?remoteId=100&remoteId=999");
+        const Result lookup = svc::lookupFavorites(svc::be(tb), {"100", "999"});
         const QJsonArray found = lookup.data.toObject().value("favorites").toArray();
         QCOMPARE(found.size(), 1);
         QCOMPARE(found.at(0).toObject().value("itemId"), data.value("itemId"));
 
-        const Result sug = tb.call("GET", "/api/library/favorites/suggestions?pattern=so");
+        const Result sug = svc::favoriteSuggestions(svc::be(tb), "so");
         QCOMPARE(sug.data.toObject().value("suggestions").toArray().at(0).toObject().value("name").toString(),
                  QString("solo"));
 
         const QString id = data.value("itemId").toString();
-        QVERIFY(tb.call("DELETE", "/api/library/favorites/" + id).ok);
-        QCOMPARE(tb.call("DELETE", "/api/library/favorites/" + id).status, 404);
+        QVERIFY(svc::removeFavorite(svc::be(tb), id).ok);
+        QCOMPARE(svc::removeFavorite(svc::be(tb), id).status, 404);
         QCOMPARE(scalar(tb, "select count(*) from favorites").toInt(), 0);
     }
 
     void saveByItemIdAndMediaRef()
     {
         TestBackend tb;
-        const QString id = tb.call("POST", "/api/library/favorites", post("5", "e.png"))
+        const QString id = svc::addFavorite(svc::be(tb), post("5", "e.png"))
                                .data.toObject().value("itemId").toString();
-        QVERIFY(tb.call("DELETE", "/api/library/favorites/" + id).ok);
+        QVERIFY(svc::removeFavorite(svc::be(tb), id).ok);
         // Re-favorite the held item by id (and by "i:" mediaRef).
-        const Result r = tb.call("POST", "/api/library/favorites", QJsonObject{{"itemId", id}});
+        const Result r = svc::addFavorite(svc::be(tb), QJsonObject{{"itemId", id}});
         QVERIFY(r.ok);
         QCOMPARE(r.data.toObject().value("itemId").toString(), id);
-        QVERIFY(tb.call("DELETE", "/api/library/favorites/" + id).ok);
-        QVERIFY(tb.call("POST", "/api/library/favorites", QJsonObject{{"mediaRef", "i:" + id}}).ok);
-        QVERIFY(!tb.call("POST", "/api/library/favorites", QJsonObject{{"itemId", "nope"}}).ok);
+        QVERIFY(svc::removeFavorite(svc::be(tb), id).ok);
+        QVERIFY(svc::addFavorite(svc::be(tb), QJsonObject{{"mediaRef", "i:" + id}}).ok);
+        QVERIFY(!svc::addFavorite(svc::be(tb), QJsonObject{{"itemId", "nope"}}).ok);
     }
 
     void undoRestoresFavoriteAndAlbum()
     {
         TestBackend tb;
-        const QString id = tb.call("POST", "/api/library/favorites", post("7", "g.gif"))
+        const QString id = svc::addFavorite(svc::be(tb), post("7", "g.gif"))
                                .data.toObject().value("itemId").toString();
         // An album membership as the collections service writes it.
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
@@ -113,13 +114,13 @@ private slots:
         const QString removal = scalar(tb, "select id from removal_actions").toString();
         QVERIFY(!removal.isEmpty());
 
-        const Result page = tb.call("PAGEDATA", "/favorites?q=&sort=Newest");
+        const Result page = svc::favoritesPage(svc::be(tb), "", "Newest");
         QVERIFY(page.ok);
-        QCOMPARE(page.data.toObject().value("layout").toObject().value("removalId").toString(), removal);
-        QCOMPARE(page.data.toObject().value("page").toObject().value("favorites").toArray().size(), 0);
+        QCOMPARE(svc::currentRemoval(svc::be(tb)), removal);
+        QCOMPARE(page.data.toObject().value("favorites").toArray().size(), 0);
 
         QSignalSpy changed(tb.backend.get(), &Backend::changed);
-        const Result undo = tb.call("POST", "/api/library/removals/" + removal + "/undo");
+        const Result undo = svc::undoRemoval(svc::be(tb), removal);
         QVERIFY(undo.ok);
         QCOMPARE(scalar(tb, "select count(*) from favorites").toInt(), 1);
         QCOMPARE(scalar(tb, "select added_at from album_items where album_id = 'al'").toInt(), 42);
@@ -132,15 +133,15 @@ private slots:
     void expiredRemovalCannotBeUndone()
     {
         TestBackend tb;
-        const QString id = tb.call("POST", "/api/library/favorites", post("9", "i.png"))
+        const QString id = svc::addFavorite(svc::be(tb), post("9", "i.png"))
                                .data.toObject().value("itemId").toString();
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
             QStringList paths;
             QVERIFY(panbooru::backend::library::removeMemberships(db, {{id, "favorite", {}}}, 1000, &paths));
         });
         const QString removal = scalar(tb, "select id from removal_actions").toString();
-        QCOMPARE(tb.call("POST", "/api/library/removals/" + removal + "/undo").status, 404);
-        QCOMPARE(tb.call("POST", "/api/library/removals/unknown/undo").status, 404);
+        QCOMPARE(svc::undoRemoval(svc::be(tb), removal).status, 404);
+        QCOMPARE(svc::undoRemoval(svc::be(tb), "unknown").status, 404);
         // Expiry purged the orphaned item.
         QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 0);
     }
@@ -148,14 +149,14 @@ private slots:
     void undoWithinHold()
     {
         TestBackend tb;
-        const QString id = tb.call("POST", "/api/library/favorites", post("8", "h.mp4"))
+        const QString id = svc::addFavorite(svc::be(tb), post("8", "h.mp4"))
                                .data.toObject().value("itemId").toString();
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
             QSqlQuery q(db);
             QVERIFY(q.exec("insert into albums (id, name, created_at, updated_at) values ('al', 'A', 1, 1)"));
             QVERIFY(q.exec("insert into album_items (album_id, item_id, added_at) values ('al', '" + id + "', 42)"));
         });
-        QCOMPARE(tb.call("DELETE", "/api/library/favorites/" + id).status, 200);
+        QCOMPARE(svc::removeFavorite(svc::be(tb), id).status, 200);
         // Delete the album membership through the shared SQL path with the real clock, replacing
         // nothing: the first removal is replaced by this one (single open removal).
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
@@ -166,7 +167,7 @@ private slots:
         // The favorite removal was replaced, but the item is still held by the album removal.
         QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 1);
         const QString removal = scalar(tb, "select id from removal_actions").toString();
-        const Result undo = tb.call("POST", "/api/library/removals/" + removal + "/undo");
+        const Result undo = svc::undoRemoval(svc::be(tb), removal);
         QVERIFY(undo.ok);
         QVERIFY(undo.data.toObject().value("restored").toBool());
         QCOMPARE(scalar(tb, "select added_at from album_items where album_id = 'al'").toInt(), 42);
@@ -176,13 +177,13 @@ private slots:
     void newRemovalPurgesPreviousItems()
     {
         TestBackend tb;
-        const QString a = tb.call("POST", "/api/library/favorites", post("1", "1.png"))
+        const QString a = svc::addFavorite(svc::be(tb), post("1", "1.png"))
                               .data.toObject().value("itemId").toString();
-        const QString b = tb.call("POST", "/api/library/favorites", post("2", "2.png"))
+        const QString b = svc::addFavorite(svc::be(tb), post("2", "2.png"))
                               .data.toObject().value("itemId").toString();
-        QVERIFY(tb.call("DELETE", "/api/library/favorites/" + a).ok);
+        QVERIFY(svc::removeFavorite(svc::be(tb), a).ok);
         QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 2);
-        QVERIFY(tb.call("DELETE", "/api/library/favorites/" + b).ok);
+        QVERIFY(svc::removeFavorite(svc::be(tb), b).ok);
         // Removing b replaced the removal of a: a is gone for good.
         QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 1);
         QCOMPARE(scalar(tb, "select count(*) from jobs").toInt(), 1);
@@ -191,10 +192,10 @@ private slots:
     void searchQueryInPageData()
     {
         TestBackend tb;
-        tb.call("POST", "/api/library/favorites", post("1", "1.png", {"solo", "blue_hair"}));
-        tb.call("POST", "/api/library/favorites", post("2", "2.png", {"duo"}));
-        Result r = tb.call("PAGEDATA", "/favorites?q=solo&sort=Oldest");
-        QJsonObject page = r.data.toObject().value("page").toObject();
+        svc::addFavorite(svc::be(tb), post("1", "1.png", {"solo", "blue_hair"}));
+        svc::addFavorite(svc::be(tb), post("2", "2.png", {"duo"}));
+        Result r = svc::favoritesPage(svc::be(tb), "solo", "Oldest");
+        QJsonObject page = r.data.toObject();
         QCOMPARE(page.value("favorites").toArray().size(), 1);
         QVERIFY(page.value("searched").toBool());
         const QJsonObject item = page.value("favorites").toArray().at(0).toObject();
@@ -203,14 +204,14 @@ private slots:
         QVERIFY(!item.contains("fileUrl"));
         QVERIFY(!QJsonDocument(item).toJson().contains("gelbooru.com"));
 
-        r = tb.call("PAGEDATA", "/favorites?q=a%20or%20b");
-        page = r.data.toObject().value("page").toObject();
+        r = svc::favoritesPage(svc::be(tb), "a or b");
+        page = r.data.toObject();
         QCOMPARE(page.value("favorites").toArray().size(), 0);
         QVERIFY(!page.value("explanation").toString().isEmpty());
 
-        r = tb.call("PAGEDATA", "/favorites");
-        QVERIFY(!r.data.toObject().value("page").toObject().value("searched").toBool());
-        QCOMPARE(r.data.toObject().value("page").toObject().value("favorites").toArray().size(), 2);
+        r = svc::favoritesPage(svc::be(tb));
+        QVERIFY(!r.data.toObject().value("searched").toBool());
+        QCOMPARE(r.data.toObject().value("favorites").toArray().size(), 2);
     }
 
     void layoutProviders()
@@ -219,8 +220,13 @@ private slots:
         int owner = 0;
         panbooru::backend::registerLayoutProvider(
             "test", [](std::function<void(QJsonObject)> cb) { cb({{"albums", QJsonArray{1}}}); }, &owner);
-        const Result r = tb.call("PAGEDATA", "/favorites");
-        const QJsonObject layout = r.data.toObject().value("layout").toObject();
+        QJsonObject layout;
+        bool collected = false;
+        panbooru::backend::collectLayout([&](QJsonObject l) {
+            layout = l;
+            collected = true;
+        });
+        QTRY_VERIFY(collected);
         QVERIFY(layout.value("authenticated").toBool());
         QCOMPARE(layout.value("albums").toArray().size(), 1);
         QVERIFY(layout.contains("removalId"));

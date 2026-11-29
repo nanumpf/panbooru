@@ -36,7 +36,7 @@ joinResults(int count, std::function<void(const QList<backend::Result> &)> done)
 /// metadata with `remoteId`.
 QJsonObject dropBody(const QVariantMap &post);
 
-/// Body for adding a post to favorites (`POST /api/library/favorites`).
+/// Body for adding a post to favorites (`ItemService::addFavorite`).
 QJsonObject favoriteBody(const QVariantMap &post);
 
 /// List model over maps with a fixed set of keys (one role per key). `id` identifies rows: a
