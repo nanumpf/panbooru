@@ -1,5 +1,6 @@
 #pragma once
 
+#include "backend/library/albumservice.h"
 #include "backend/source/sourceservice.h"
 #include "backendaccess.h"
 
@@ -45,7 +46,7 @@ class QJsonObject;
 ///
 /// Saved-search probe of the applied query (the Library controllers own the full CRUD):
 ///   matchSaved(payload) -> token; savedMatchFinished(token, ok, matched, id, bookmarkLabel)
-///   saveSearch(payload) -> saveSearchFinished(ok, status, conflict, id, bookmarkLabel)
+///   saveSearch(payload) -> saveSearchFinished(ok, code, conflict, id, bookmarkLabel)
 ///   deleteSavedSearch(id) -> deleteSavedFinished(id, ok)
 class SourceController : public QObject
 {
@@ -86,7 +87,7 @@ signals:
     void rateLimitChanged();
     void savedMatchFinished(int token, bool ok, bool matched, const QString &id,
                             const QString &bookmarkLabel);
-    void saveSearchFinished(bool ok, int status, bool conflict, const QString &id,
+    void saveSearchFinished(bool ok, const QString &code, bool conflict, const QString &id,
                             const QString &bookmarkLabel);
     void deleteSavedFinished(const QString &id, bool ok);
 
@@ -103,6 +104,10 @@ private:
     static panbooru::backend::SourceService *source()
     {
         return panbooru::app::service<panbooru::backend::SourceService>();
+    }
+    static panbooru::backend::AlbumService *albums()
+    {
+        return panbooru::app::service<panbooru::backend::AlbumService>();
     }
     void applyStatus(bool limited, int retryAfterMs, int failures);
 

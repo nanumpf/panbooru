@@ -2,6 +2,7 @@
 
 #include "backend/library/albumservice.h"
 #include "backendtestutil.h"
+#include "svccall.h"
 
 #include <QImage>
 #include <QSignalSpy>
@@ -70,7 +71,7 @@ class TstAlbums : public QObject
 
     static QString createAlbum(TestBackend &t, const QString &name)
     {
-        const Result r = t.call("POST", "/api/library/albums", QJsonObject{{"name", name}});
+        const Result r = svc::createAlbum(svc::be(t), QJsonObject{{"name", name}});
         return data(r).value("id").toString();
     }
 
@@ -79,10 +80,10 @@ private slots:
     {
         TestBackend t;
         QSignalSpy changed(t.backend.get(), &Backend::changed);
-        QVERIFY(!t.call("POST", "/api/library/albums", QJsonObject{{"name", "  "}}).ok);
-        QCOMPARE(t.call("POST", "/api/library/albums", QJsonObject{{"name", QString(81, 'x')}}).status,
+        QVERIFY(!svc::createAlbum(svc::be(t), QJsonObject{{"name", "  "}}).ok);
+        QCOMPARE(svc::createAlbum(svc::be(t), QJsonObject{{"name", QString(81, 'x')}}).status,
                  400);
-        const Result created = t.call("POST", "/api/library/albums", QJsonObject{{"name", " One "}});
+        const Result created = svc::createAlbum(svc::be(t), QJsonObject{{"name", " One "}});
         QVERIFY(created.ok);
         const QString id = data(created).value("id").toString();
         QCOMPARE(data(created).value("name").toString(), QString("One"));
@@ -95,26 +96,26 @@ private slots:
         QVERIFY(changed.count() >= 1);
         QCOMPARE(changed.first().first().toString(), QString("albums"));
 
-        QCOMPARE(data(t.call("GET", "/api/library/albums/" + id)).value("name").toString(),
+        QCOMPARE(data(svc::album(svc::be(t), id)).value("name").toString(),
                  QString("One"));
-        QCOMPARE(t.call("GET", "/api/library/albums/nope").status, 404);
+        QCOMPARE(svc::album(svc::be(t), "nope").status, 404);
 
         const Result renamed =
-            t.call("POST", "/api/library/albums/" + id + "/name", QJsonObject{{"name", "Two"}});
+            svc::renameAlbum(svc::be(t), id, QJsonObject{{"name", "Two"}});
         QCOMPARE(data(renamed).value("name").toString(), QString("Two"));
-        QCOMPARE(t.call("POST", "/api/library/albums/" + id + "/name", QJsonObject{{"name", ""}})
+        QCOMPARE(svc::renameAlbum(svc::be(t), id, QJsonObject{{"name", ""}})
                      .status,
                  400);
-        QCOMPARE(t.call("POST", "/api/library/albums/nope/name", QJsonObject{{"name", "x"}}).status,
+        QCOMPARE(svc::renameAlbum(svc::be(t), "nope", QJsonObject{{"name", "x"}}).status,
                  404);
 
-        const QJsonObject list = data(t.call("GET", "/api/library/albums"));
+        const QJsonObject list = data(svc::listAlbums(svc::be(t)));
         QCOMPARE(list.value("albums").toArray().size(), 1);
         QVERIFY(list.value("albumSidebar").toObject().value("pinned").toArray().isEmpty());
 
-        QVERIFY(t.call("DELETE", "/api/library/albums/" + id).ok);
-        QCOMPARE(t.call("DELETE", "/api/library/albums/" + id).status, 404);
-        QCOMPARE(t.call("DELETE", "/api/library/albums/" + id).message,
+        QVERIFY(svc::deleteAlbum(svc::be(t), id).ok);
+        QCOMPARE(svc::deleteAlbum(svc::be(t), id).status, 404);
+        QCOMPARE(svc::deleteAlbum(svc::be(t), id).message,
                  QString("Album was not found"));
     }
 
@@ -125,13 +126,8 @@ private slots:
         const QString b = createAlbum(t, "B");
         const QString c = createAlbum(t, "C");
         const auto pin = [&](const QString &id, const QJsonObject &body) {
-            return data(t.call("POST", "/api/library/albums/" + id + "/pin", body));
+            return data(svc::pinAlbum(svc::be(t), id, body));
         };
-        QCOMPARE(t.call("POST", "/api/library/albums/" + a + "/pin", QJsonObject{}).status, 400);
-        QCOMPARE(t.call("POST", "/api/library/albums/" + a + "/pin",
-                        QJsonObject{{"pinned", true}, {"position", 1.5}})
-                     .status,
-                 400);
         pin(a, {{"pinned", true}});
         pin(b, {{"pinned", true}});
         QJsonObject placed = pin(c, {{"pinned", true}, {"position", 1}});
@@ -149,15 +145,15 @@ private slots:
         QCOMPARE(scalar(t, "select pin_order from albums where id = ?", {a}).toInt(), 1);
 
         // open/close of an unpinned album
-        QVERIFY(data(t.call("POST", "/api/library/albums/" + c + "/open")).isEmpty() == false);
+        QVERIFY(data(svc::openAlbum(svc::be(t), c)).isEmpty() == false);
         QCOMPARE(scalar(t, "select temporary_open from albums where id = ?", {c}).toInt(), 0);
         const QJsonObject unpinned = pin(c, {{"pinned", false}});
         QVERIFY(!unpinned.value("album").toObject().value("pinned").toBool());
-        const QJsonObject opened = data(t.call("POST", "/api/library/albums/" + c + "/open"));
+        const QJsonObject opened = data(svc::openAlbum(svc::be(t), c));
         QVERIFY(opened.value("album").toObject().value("temporary").toBool());
-        const QJsonObject closed = data(t.call("DELETE", "/api/library/albums/" + c + "/open"));
+        const QJsonObject closed = data(svc::closeAlbum(svc::be(t), c));
         QVERIFY(!closed.value("album").toObject().value("temporary").toBool());
-        QCOMPARE(t.call("POST", "/api/library/albums/nope/open").status, 404);
+        QCOMPARE(svc::openAlbum(svc::be(t), "nope").status, 404);
     }
 
     void membershipRemovalAndCover()
@@ -166,51 +162,44 @@ private slots:
         const QString album = createAlbum(t, "Pics");
         addItem(t, "item1", "100", "cat sky");
         addItem(t, "item2", "101", "cat sea");
-        QCOMPARE(t.call("POST", "/api/library/albums/" + album + "/items",
-                        QJsonObject{{"remoteId", "1"}})
+        QCOMPARE(svc::addAlbumItem(svc::be(t), album, QJsonObject{{"remoteId", "1"}})
                      .status,
                  400);
-        QCOMPARE(t.call("POST", "/api/library/albums/nope/items", QJsonObject{{"itemId", "item1"}})
+        QCOMPARE(svc::addAlbumItem(svc::be(t), "nope", QJsonObject{{"itemId", "item1"}})
                      .status,
                  404);
-        const Result added = t.call("POST", "/api/library/albums/" + album + "/items",
-                                    QJsonObject{{"itemId", "item1"}});
+        const Result added = svc::addAlbumItem(svc::be(t), album, QJsonObject{{"itemId", "item1"}});
         QVERIFY(added.ok);
         QCOMPARE(data(added).value("membership").toString(), QString("album"));
-        QVERIFY(t.call("POST", "/api/library/albums/" + album + "/items",
-                       QJsonObject{{"itemId", "item2"}})
+        QVERIFY(svc::addAlbumItem(svc::be(t), album, QJsonObject{{"itemId", "item2"}})
                     .ok);
-        QCOMPARE(data(t.call("GET", "/api/library/albums/" + album)).value("itemCount").toInt(), 2);
+        QCOMPARE(data(svc::album(svc::be(t), album)).value("itemCount").toInt(), 2);
 
         const QJsonObject members =
-            data(t.call("GET", "/api/library/albums/membership?remoteId=100"));
+            data(svc::memberships(svc::be(t), QString(), "100"));
         QCOMPARE(members.value("memberships").toArray().size(), 1);
         QCOMPARE(members.value("memberships").toArray()[0].toObject().value("itemId").toString(),
                  QString("item1"));
-        QVERIFY(!t.call("GET", "/api/library/albums/membership").ok);
-        const QJsonObject lookup = data(t.call(
-            "GET", "/api/library/album-lookup?albumId=" + album + "&remoteId=100&remoteId=999"));
+        QVERIFY(!svc::memberships(svc::be(t), QString(), QString()).ok);
+        const QJsonObject lookup = data(svc::albumLookup(svc::be(t), album, QStringList{"100", "999"}));
         QCOMPARE(lookup.value("members").toArray().size(), 1);
 
         const QJsonObject sugg = data(
-            t.call("GET", "/api/library/albums/" + album + "/suggestions?pattern=ca"));
+            svc::albumSuggestions(svc::be(t), album, "ca"));
         QCOMPARE(sugg.value("suggestions").toArray()[0].toObject().value("name").toString(),
                  QString("cat sky").split(' ').first());
         QCOMPARE(sugg.value("suggestions").toArray()[0].toObject().value("count").toInt(), 2);
 
         // cover
-        QCOMPARE(t.call("PUT", "/api/library/albums/" + album + "/cover",
-                        QJsonObject{{"slots", QJsonArray{QJsonValue::Null, QJsonValue::Null,
+        QCOMPARE(svc::albumCover(svc::be(t), album, QJsonObject{{"slots", QJsonArray{QJsonValue::Null, QJsonValue::Null,
                                                          QJsonValue::Null, QJsonValue::Null}}})
                      .status,
                  400);
-        QCOMPARE(t.call("PUT", "/api/library/albums/" + album + "/cover",
-                        QJsonObject{{"slots", QJsonArray{"stranger", QJsonValue::Null,
+        QCOMPARE(svc::albumCover(svc::be(t), album, QJsonObject{{"slots", QJsonArray{"stranger", QJsonValue::Null,
                                                          QJsonValue::Null, QJsonValue::Null}}})
                      .message,
                  QString("Cover image is not in this album"));
-        const Result cover = t.call("PUT", "/api/library/albums/" + album + "/cover",
-                                    QJsonObject{{"slots", QJsonArray{"item2", "item1",
+        const Result cover = svc::albumCover(svc::be(t), album, QJsonObject{{"slots", QJsonArray{"item2", "item1",
                                                                      QJsonValue::Null,
                                                                      QJsonValue::Null}}});
         QVERIFY(cover.ok);
@@ -223,8 +212,8 @@ private slots:
         QCOMPARE(face.value("src").toString(), QString("/api/library/originals/item2"));
 
         // remove one membership: undoable action rows
-        QVERIFY(t.call("DELETE", "/api/library/albums/" + album + "/items/item1").ok);
-        QCOMPARE(t.call("DELETE", "/api/library/albums/" + album + "/items/item1").status, 404);
+        QVERIFY(svc::removeAlbumItem(svc::be(t), album, "item1").ok);
+        QCOMPARE(svc::removeAlbumItem(svc::be(t), album, "item1").status, 404);
         QCOMPARE(scalar(t, "select count(*) from removal_actions").toInt(), 1);
         QCOMPARE(scalar(t, "select count(*) from removal_memberships where kind = 'album' and "
                            "album_id = ? and item_id = 'item1'",
@@ -232,8 +221,8 @@ private slots:
                      .toInt(),
                  1);
         // the held item is not retained by anything but the hold: its row was released
-        const QJsonObject page = data(t.call("PAGEDATA", "/albums"));
-        QVERIFY(!page.value("layout").toObject().value("removalId").toString().isEmpty());
+        const QJsonObject layout = data(t.call("PAGEDATA", "/settings")).value("layout").toObject();
+        QVERIFY(!layout.value("removalId").toString().isEmpty());
     }
 
     void deleteReleasesOrphans()
@@ -246,7 +235,7 @@ private slots:
         sql(t, "insert into album_items (album_id, item_id, added_at) values (?, 'shared', 1)",
             {album});
         sql(t, "insert into favorites (item_id, favorited_at) values ('shared', 1)");
-        QVERIFY(t.call("DELETE", "/api/library/albums/" + album).ok);
+        QVERIFY(svc::deleteAlbum(svc::be(t), album).ok);
         QCOMPARE(scalar(t, "select count(*) from saved_items where id = 'solo'").toInt(), 0);
         QCOMPARE(scalar(t, "select count(*) from saved_items where id = 'shared'").toInt(), 1);
         QCOMPARE(scalar(t, "select count(*) from album_items").toInt(), 0);
@@ -257,7 +246,7 @@ private slots:
         TestBackend t;
         QSignalSpy changed(t.backend.get(), &Backend::changed);
         const QJsonObject body{{"query", " cat "}, {"type", "Artist"}, {"name", "Cats"}};
-        const Result created = t.call("POST", "/api/library/saved-searches", body);
+        const Result created = svc::createSaved(svc::be(t), body);
         QVERIFY2(created.ok, qPrintable(QString::number(created.status) + created.message));
         const QJsonObject s = data(created);
         QCOMPARE(s.value("query").toString(), QString("cat"));
@@ -269,53 +258,47 @@ private slots:
                  QString("applied-query"));
         const QString id = s.value("id").toString();
 
-        const Result conflict = t.call("POST", "/api/library/saved-searches",
-                                       QJsonObject{{"query", "cat"}, {"rating", QJsonArray{"General", "Sensitive", "Questionable", "explicit"}}});
+        const Result conflict = svc::createSaved(svc::be(t), QJsonObject{{"query", "cat"}, {"rating", QJsonArray{"General", "Sensitive", "Questionable", "explicit"}}});
         QCOMPARE(conflict.status, 409);
         QCOMPARE(conflict.code, QString("CONFLICT"));
         QCOMPARE(conflict.extra.value("matchId").toString(), id);
 
-        QCOMPARE(t.call("POST", "/api/library/saved-searches", QJsonObject{{"query", 4}}).status,
+        QCOMPARE(svc::createSaved(svc::be(t), QJsonObject{{"query", 4}}).status,
                  400);
-        QCOMPARE(t.call("POST", "/api/library/saved-searches",
-                        QJsonObject{{"query", "a"}, {"type", "bogus"}})
+        QCOMPARE(svc::createSaved(svc::be(t), QJsonObject{{"query", "a"}, {"type", "bogus"}})
                      .status,
                  400);
 
         const Result matched =
-            t.call("POST", "/api/library/saved-searches/match", QJsonObject{{"query", "cat"}});
+            svc::matchSaved(svc::be(t), QJsonObject{{"query", "cat"}});
         QCOMPARE(data(matched).value("id").toString(), id);
-        QVERIFY(t.call("POST", "/api/library/saved-searches/match", QJsonObject{{"query", "dog"}})
+        QVERIFY(svc::matchSaved(svc::be(t), QJsonObject{{"query", "dog"}})
                     .data.isNull());
 
-        QVERIFY(t.call("POST", "/api/library/saved-searches",
-                       QJsonObject{{"query", ""}, {"sort", "oldest"}})
+        QVERIFY(svc::createSaved(svc::be(t), QJsonObject{{"query", ""}, {"sort", "oldest"}})
                     .ok);
-        QCOMPARE(data(t.call("GET", "/api/library/saved-searches"))
+        QCOMPARE(data(svc::listSaved(svc::be(t)))
                      .value("savedSearches").toArray().size(),
                  2);
-        QCOMPARE(data(t.call("GET", "/api/library/saved-searches?q=CAT&type=artist"))
+        QCOMPARE(data(svc::listSaved(svc::be(t), "CAT", "artist"))
                      .value("savedSearches").toArray().size(),
                  1);
-        QCOMPARE(t.call("GET", "/api/library/saved-searches?type=nope").status, 400);
+        QCOMPARE(svc::listSaved(svc::be(t), QString(), "nope").status, 400);
 
-        const Result renamed = t.call("POST", "/api/library/saved-searches/" + id,
-                                      QJsonObject{{"name", "Felines"}, {"type", "character"}});
+        const Result renamed = svc::updateSaved(svc::be(t), id, QJsonObject{{"name", "Felines"}, {"type", "character"}});
         QCOMPARE(data(renamed).value("name").toString(), QString("Felines"));
         QCOMPARE(data(renamed).value("type").toString(), QString("character"));
-        QCOMPARE(t.call("POST", "/api/library/saved-searches/" + id, QJsonObject{}).status, 400);
-        QCOMPARE(data(t.call("POST", "/api/library/saved-searches/" + id + "/open"))
+        QCOMPARE(svc::updateSaved(svc::be(t), id, QJsonObject{}).status, 400);
+        QCOMPARE(data(svc::openSaved(svc::be(t), id))
                      .value("exploration").toObject().value("query").toString(),
                  QString("cat"));
 
         // cover: slot ids are remote ids; no preview, so the face has no src
-        QCOMPARE(t.call("PUT", "/api/library/saved-searches/" + id + "/cover",
-                        QJsonObject{{"slots", QJsonArray{QJsonValue::Null, QJsonValue::Null,
+        QCOMPARE(svc::savedCover(svc::be(t), id, QJsonObject{{"slots", QJsonArray{QJsonValue::Null, QJsonValue::Null,
                                                          QJsonValue::Null, QJsonValue::Null}}})
                      .status,
                  400);
-        const Result cover = t.call("PUT", "/api/library/saved-searches/" + id + "/cover",
-                                    QJsonObject{{"slots", QJsonArray{"555", QJsonValue::Null,
+        const Result cover = svc::savedCover(svc::be(t), id, QJsonObject{{"slots", QJsonArray{"555", QJsonValue::Null,
                                                                      QJsonValue::Null,
                                                                      QJsonValue::Null}}});
         QVERIFY(cover.ok);
@@ -325,8 +308,8 @@ private slots:
         QVERIFY(!face.value("available").toBool());
         QVERIFY(face.value("src").isNull());
 
-        QVERIFY(t.call("DELETE", "/api/library/saved-searches/" + id).ok);
-        QCOMPARE(t.call("DELETE", "/api/library/saved-searches/" + id).status, 404);
+        QVERIFY(svc::deleteSaved(svc::be(t), id).ok);
+        QCOMPARE(svc::deleteSaved(svc::be(t), id).status, 404);
         bool sawSaved = false;
         for (const QList<QVariant> &args : changed)
             sawSaved = sawSaved || args.first().toString() == "saved";
@@ -342,18 +325,19 @@ private slots:
         sql(t, "insert into album_items (album_id, item_id, added_at) values (?, 'p1', 1), (?, "
                "'p2', 2)",
             {album, album});
-        QVERIFY(t.call("POST", "/api/library/saved-searches", QJsonObject{{"query", "x"}}).ok);
+        QVERIFY(svc::createSaved(svc::be(t), QJsonObject{{"query", "x"}}).ok);
 
-        const QJsonObject all = data(t.call("PAGEDATA", "/albums"));
-        const QJsonObject layout = all.value("layout").toObject();
+        const QJsonObject all = data(svc::albumsPage(svc::be(t)));
+        for (const char *key : {"albums", "albumSidebar", "albumPosts"})
+            QVERIFY2(all.contains(QLatin1String(key)), key);
+        QCOMPARE(all.value("albumPosts").toObject().value(album).toArray().size(), 2);
+        // The shared layout of the remaining page-data routes still carries the collections.
+        const QJsonObject layout = data(t.call("PAGEDATA", "/settings")).value("layout").toObject();
         for (const char *key : {"authenticated", "removalId", "albums", "albumSidebar", "savedSearches"})
             QVERIFY2(layout.contains(QLatin1String(key)), key);
         QCOMPARE(layout.value("savedSearches").toArray().size(), 1);
-        const QJsonObject pageObject = all.value("page").toObject();
-        QCOMPARE(pageObject.value("albumPosts").toObject().value(album).toArray().size(), 2);
 
-        const QJsonObject one = data(t.call("PAGEDATA", "/albums/" + album + "?q=cat&sort=Oldest"));
-        const QJsonObject page = one.value("page").toObject();
+        const QJsonObject page = data(svc::albumPage(svc::be(t), album, "cat", "Oldest"));
         QCOMPARE(page.value("posts").toArray().size(), 1);
         QCOMPARE(page.value("query").toString(), QString("cat"));
         QVERIFY(page.value("searched").toBool());
@@ -364,18 +348,17 @@ private slots:
         QCOMPARE(post.value("src").toString(), QString("/api/library/originals/p1"));
         QVERIFY(post.contains("availability"));
 
-        const QJsonObject plain = data(t.call("PAGEDATA", "/albums/" + album)).value("page").toObject();
+        const QJsonObject plain = data(svc::albumPage(svc::be(t), album));
         QCOMPARE(plain.value("posts").toArray().size(), 2);
         QVERIFY(!plain.value("searched").toBool());
         QCOMPARE(plain.value("sort").toString(), QString("Date added"));
 
-        const Result missing = t.call("PAGEDATA", "/albums/nope");
+        const Result missing = svc::albumPage(svc::be(t), "nope");
         QCOMPARE(missing.status, 404);
         QCOMPARE(missing.message, QString("Album was not found"));
 
-        const QJsonObject saved = data(t.call("PAGEDATA", "/saved"));
-        QCOMPARE(saved.value("page").toObject().value("savedSearches").toArray().size(), 1);
-        QVERIFY(saved.value("layout").toObject().contains("removalId"));
+        const QJsonObject saved = data(svc::listSaved(svc::be(t)));
+        QCOMPARE(saved.value("savedSearches").toArray().size(), 1);
     }
 
     void automaticCover()
@@ -414,15 +397,14 @@ private slots:
                 QFileInfo::exists(root + "/cover-previews/a0.png"));
 
         // The album JSON now shows stored slots, not the first-items fallback.
-        const QJsonObject json = data(t.call("GET", "/api/library/albums/" + album));
+        const QJsonObject json = data(svc::album(svc::be(t), album));
         const QJsonObject cover = json.value("cover").toObject();
         QVERIFY(cover.value("fallback").isNull());
         QCOMPARE(cover.value("slots").toArray()[0].toObject().value("itemId").toString(),
                  QString("a0"));
 
         // A manual cover locks automatic updates.
-        QVERIFY(t.call("PUT", "/api/library/albums/" + album + "/cover",
-                       QJsonObject{{"slots", QJsonArray{"a4", QJsonValue::Null, QJsonValue::Null,
+        QVERIFY(svc::albumCover(svc::be(t), album, QJsonObject{{"slots", QJsonArray{"a4", QJsonValue::Null, QJsonValue::Null,
                                                         QJsonValue::Null}}})
                     .ok);
         service->refreshAutomaticCover(album);
@@ -442,18 +424,16 @@ private slots:
         image.fill(Qt::blue);
         QVERIFY(image.save(root + "/originals/k.png"));
         addItem(t, "k1", "1", "x", "originals/k.png");
-        QVERIFY(t.call("POST", "/api/library/albums/" + album + "/items",
-                       QJsonObject{{"itemId", "k1"}})
+        QVERIFY(svc::addAlbumItem(svc::be(t), album, QJsonObject{{"itemId", "k1"}})
                     .ok);
-        QVERIFY(t.call("PUT", "/api/library/albums/" + album + "/cover",
-                       QJsonObject{{"slots", QJsonArray{"k1", QJsonValue::Null, QJsonValue::Null,
+        QVERIFY(svc::albumCover(svc::be(t), album, QJsonObject{{"slots", QJsonArray{"k1", QJsonValue::Null, QJsonValue::Null,
                                                         QJsonValue::Null}}})
                     .ok);
         QTRY_VERIFY_WITH_TIMEOUT(service->covers().idle(), 10000);
         QVERIFY(QFileInfo::exists(root + "/cover-previews/k1.webp") ||
                 QFileInfo::exists(root + "/cover-previews/k1.png"));
         // Deleting the album drops the item and the preview nothing references any more.
-        QVERIFY(t.call("DELETE", "/api/library/albums/" + album).ok);
+        QVERIFY(svc::deleteAlbum(svc::be(t), album).ok);
         QVERIFY(!QFileInfo::exists(root + "/cover-previews/k1.webp") &&
                 !QFileInfo::exists(root + "/cover-previews/k1.png"));
     }

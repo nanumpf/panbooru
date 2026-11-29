@@ -221,7 +221,7 @@ Item {
             page.savedId = id;
             page.savedLabel = label;
         }
-        function onSaveSearchFinished(ok, status, conflict, id, label) {
+        function onSaveSearchFinished(ok, code, conflict, id, label) {
             if (conflict) {
                 page.savedMatch = true;
                 return;

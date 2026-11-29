@@ -13,7 +13,7 @@
 
 /// Album persistence and presentation (port of the album half of `collections.ts`). Every
 /// function runs on the DbThread connection and returns the legacy JSON shapes documented in
-/// docs/api/collections.md. Results carry HTTP-style statuses so QML pages branch as before.
+/// docs/api/collections.md. Failures carry error codes (BAD_REQUEST, NOT_FOUND, SAFE_MODE).
 namespace panbooru::backend::collection
 {
 
@@ -33,10 +33,10 @@ Result createAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &name
                    bool safe);
 Result renameAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id,
                    const QString &name, qint64 now, bool safe);
-/// Body `{pinned, position?, keepOpen?}`. Replies `{album, albumSidebar}`. With `safe`,
-/// `position` counts only the pinned albums a safe workspace sees.
-Result pinAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id,
-                const QJsonValue &body, qint64 now, bool safe);
+/// Replies `{album, albumSidebar}`. With `safe`, `position` counts only the pinned albums a safe
+/// workspace sees; none pins first.
+Result pinAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool pinned,
+                std::optional<int> position, bool keepOpen, qint64 now, bool safe);
 Result openTemporaryAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, qint64 now,
                           bool safe);
 Result closeTemporaryAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe);
@@ -45,9 +45,9 @@ Result closeTemporaryAlbum(QSqlDatabase &db, const DataPaths &paths, const QStri
 Result saveAlbumCover(QSqlDatabase &db, const DataPaths &paths, const QString &id,
                       const std::array<QString, 4> &slotIds, qint64 now, bool safe,
                       std::array<QString, 4> *written = nullptr);
-/// Body `{showInSafeMode: bool}`. Refused (403 SAFE_MODE) in a safe workspace.
+/// Refused (SAFE_MODE) in a safe workspace.
 Result setAlbumShownInSafeMode(QSqlDatabase &db, const DataPaths &paths, const QString &id,
-                               const QJsonValue &body, qint64 now, bool safe);
+                               bool show, qint64 now, bool safe);
 /// Deletes the album and its memberships, then releases items nothing else retains. Not undoable
 /// (the legacy server did not hold album deletes either).
 Result deleteAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe);

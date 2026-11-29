@@ -4,6 +4,7 @@
 
 #include "backendaccess.h"
 #include "backendtestutil.h"
+#include "svccall.h"
 #include "importscontroller.h"
 #include "jobsmodel.h"
 #include "settingscontroller.h"
@@ -85,7 +86,7 @@ private slots:
         QCOMPARE(jobs.rowCount(), 0);
 
         const QJsonObject album =
-            t.call("POST", "/api/library/albums", QJsonObject{{"name", "Target"}}).data.toObject();
+            svc::createAlbum(svc::be(t), QJsonObject{{"name", "Target"}}).data.toObject();
         const QString albumId = album.value("id").toString();
         QVERIFY(!albumId.isEmpty());
 

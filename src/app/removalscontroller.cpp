@@ -1,6 +1,9 @@
 #include "removalscontroller.h"
 
+#include "backend/library/layout.h"
 #include "backendaccess.h"
+
+#include <QPointer>
 
 using namespace panbooru::app;
 namespace backend = panbooru::backend;
@@ -52,14 +55,15 @@ void RemovalsController::noteLayout(const QVariantMap &layout)
 
 void RemovalsController::refresh(std::function<void(const QString &)> done)
 {
-    // The removal id rides on every page-data layout; `/saved` is the cheapest page.
-    dispatch(this, QStringLiteral("PAGEDATA"), QStringLiteral("/saved"), QJsonValue::Undefined,
-             [this, done = std::move(done)](const backend::Result &r) {
-                 if (r.ok)
-                     noteLayout(r.data.toObject().value(QStringLiteral("layout")).toObject().toVariantMap());
-                 if (done)
-                     done(m_removalId);
-             });
+    // The removal id is part of the shared layout (`library/layout.h`).
+    QPointer<RemovalsController> self(this);
+    backend::collectLayout([self, done = std::move(done)](const QJsonObject &layout) {
+        if (!self)
+            return;
+        self->noteLayout(layout.toVariantMap());
+        if (done)
+            done(self->m_removalId);
+    });
 }
 
 void RemovalsController::refresh(const QJSValue &callback)

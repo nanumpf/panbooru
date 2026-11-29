@@ -8,6 +8,7 @@
 // the service headers in src/backend, so a new method fails until it is reviewed. Routes that are
 // still registered on the legacy Router are listed as "GET /path" and counted the same way.
 
+#include "backend/library/albumservice.h"
 #include "backend/media/mediaref.h"
 #include "svccall.h"
 #include "backend/net/gelboorufetcher.h"
@@ -32,16 +33,16 @@ const QStringList kRoutes{
     "SourceService::postById",
     "SourceService::status",
     "SourceService::settings",
-    "GET /api/library/albums",
-    "GET /api/library/albums/membership",
-    "GET /api/library/album-lookup",
-    "GET /api/library/albums/:id",
-    "GET /api/library/albums/:id/suggestions",
-    "GET /api/library/saved-searches",
-    "GET /api/library/saved-searches/:id",
-    "PAGEDATA /albums",
-    "PAGEDATA /albums/:id",
-    "PAGEDATA /saved",
+    "AlbumService::listAlbums",
+    "AlbumService::albumMemberships",
+    "AlbumService::albumLookup",
+    "AlbumService::getAlbum",
+    "AlbumService::albumSuggestions",
+    "AlbumService::listSavedSearches",
+    "AlbumService::getSavedSearch",
+    "AlbumService::albumsPage",
+    "AlbumService::albumPage",
+    "AlbumService::matchSavedSearch",
     "GET /api/library/favorites/lookup",
     "GET /api/library/favorites/suggestions",
     "PAGEDATA /favorites",
@@ -68,6 +69,21 @@ const QHash<QString, QString> kNotSwept{
     {"WorkspaceService::remove", "write"},
     {"WorkspaceService::open", "switches safe mode to the opened workspace's own"},
     {"WorkspaceService::writeCheckpoint", "write"},
+    {"AlbumService::openSavedSearch", "the same read as getSavedSearch (swept)"},
+    {"AlbumService::createAlbum", "write"},
+    {"AlbumService::renameAlbum", "write"},
+    {"AlbumService::pinAlbum", "write"},
+    {"AlbumService::setAlbumShownInSafeMode", "write; refused in a safe workspace"},
+    {"AlbumService::openTemporaryAlbum", "write"},
+    {"AlbumService::closeTemporaryAlbum", "write"},
+    {"AlbumService::setAlbumCover", "write"},
+    {"AlbumService::deleteAlbum", "write"},
+    {"AlbumService::addAlbumItem", "write"},
+    {"AlbumService::removeAlbumItem", "write"},
+    {"AlbumService::createSavedSearch", "write"},
+    {"AlbumService::updateSavedSearch", "write"},
+    {"AlbumService::deleteSavedSearch", "write"},
+    {"AlbumService::setSavedSearchCover", "write"},
 };
 
 /// `Class::method` of every `void method(..., Reply reply)` declared in a class derived from
@@ -374,30 +390,47 @@ private slots:
             });
         addTyped(kRoutes[1], "", [&b](Reply r) { b.service<SourceService>()->status(std::move(r)); });
         addTyped(kRoutes[2], "", [&b](Reply r) { b.service<SourceService>()->settings(std::move(r)); });
-        add(kRoutes[3], "GET", "/api/library/albums");
+        auto *albumService = b.service<AlbumService>();
+        addTyped(kRoutes[3], "", [albumService](Reply r) { albumService->listAlbums(std::move(r)); });
+        QStringList remoteIds;
         for (const Item &it : L.all()) {
-            add(kRoutes[4], "GET", "/api/library/albums/membership?itemId=" + it.id);
-            add(kRoutes[4], "GET", "/api/library/albums/membership?remoteId=" + it.remoteId);
+            remoteIds.append(it.remoteId);
+            addTyped(kRoutes[4], "itemId=" + it.id, [albumService, it](Reply r) {
+                albumService->albumMemberships(it.id, {}, std::move(r));
+            });
+            addTyped(kRoutes[4], "remoteId=" + it.remoteId, [albumService, it](Reply r) {
+                albumService->albumMemberships({}, it.remoteId, std::move(r));
+            });
         }
         for (const QString &id : albums) {
-            add(kRoutes[5], "GET", "/api/library/album-lookup?albumId=" + id + remoteQuery);
-            add(kRoutes[6], "GET", "/api/library/albums/" + id);
+            addTyped(kRoutes[5], id, [albumService, id, remoteIds](Reply r) {
+                albumService->albumLookup(id, remoteIds, std::move(r));
+            });
+            addTyped(kRoutes[6], id, [albumService, id](Reply r) { albumService->getAlbum(id, std::move(r)); });
             for (const QString &p : patterns)
-                add(kRoutes[7], "GET", "/api/library/albums/" + id + "/suggestions?pattern=" + p);
-            for (const QString &q : queries) {
-                add(kRoutes[11], "PAGEDATA", "/albums/" + id + "?q=" + enc(q));
-                add(kRoutes[11], "PAGEDATA", "/albums/" + id + "?q=" + enc(q) + "&sort=Oldest");
-            }
-            add(kRoutes[11], "PAGEDATA", "/albums/" + id);
+                addTyped(kRoutes[7], id + " " + p, [albumService, id, p](Reply r) {
+                    albumService->albumSuggestions(id, p, std::move(r));
+                });
+            for (const QString &q : queries)
+                for (const QString &sort : {"", "Oldest"})
+                    addTyped(kRoutes[11], id + " " + q + " " + sort, [albumService, id, q, sort](Reply r) {
+                        albumService->albumPage(id, q, sort, std::move(r));
+                    });
+            addTyped(kRoutes[11], id, [albumService, id](Reply r) { albumService->albumPage(id, {}, {}, std::move(r)); });
         }
-        add(kRoutes[8], "GET", "/api/library/saved-searches");
         for (const QString &q : {"", "cat", "dog", "fish", "rating"})
-            add(kRoutes[8], "GET", "/api/library/saved-searches?q=" + enc(q));
-        add(kRoutes[8], "GET", "/api/library/saved-searches?type=search");
+            addTyped(kRoutes[8], q, [albumService, q](Reply r) { albumService->listSavedSearches(q, {}, std::move(r)); });
+        addTyped(kRoutes[8], "type=search", [albumService](Reply r) {
+            albumService->listSavedSearches({}, "search", std::move(r));
+        });
         for (const QString &id : savedIds)
-            add(kRoutes[9], "GET", "/api/library/saved-searches/" + id);
-        add(kRoutes[10], "PAGEDATA", "/albums");
-        add(kRoutes[12], "PAGEDATA", "/saved");
+            addTyped(kRoutes[9], id, [albumService, id](Reply r) { albumService->getSavedSearch(id, std::move(r)); });
+        addTyped(kRoutes[10], "", [albumService](Reply r) { albumService->albumsPage(std::move(r)); });
+        // The saved searches of the fixture (safemodefixture.h) by their applied query.
+        for (const QString &q : {"cat", "dog", "bird", "fish", "rating:explicit"})
+            addTyped(kRoutes[12], q, [albumService, q](Reply r) {
+                albumService->matchSavedSearch(QJsonObject{{"query", q}}, std::move(r));
+            });
         add(kRoutes[13], "GET", "/api/library/favorites/lookup?" + remoteQuery.mid(1));
         for (const QString &p : patterns)
             add(kRoutes[14], "GET", "/api/library/favorites/suggestions?pattern=" + p);

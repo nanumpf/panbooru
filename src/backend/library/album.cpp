@@ -10,7 +10,6 @@
 #include <QUuid>
 
 #include <algorithm>
-#include <cmath>
 
 namespace panbooru::backend::collection
 {
@@ -274,31 +273,13 @@ Result renameAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id,
     return albumResult(db, paths, id, safe);
 }
 
-Result pinAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, const QJsonValue &body,
-                qint64 now, bool safe)
+Result pinAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool pinned,
+                std::optional<int> position, bool keepOpen, qint64 now, bool safe)
 {
-    const QJsonObject object = body.toObject();
-    const QJsonValue pinnedValue = object.value("pinned");
-    const QJsonValue positionValue = object.value("position");
-    const QJsonValue keepOpenValue = object.value("keepOpen");
-    const auto invalid = [] { return Result::badRequest(QStringLiteral("Pin state is invalid")); };
-    if (!pinnedValue.isBool())
-        return invalid();
-    if (!positionValue.isUndefined() && !positionValue.isDouble())
-        return invalid();
-    if (!keepOpenValue.isUndefined() && !keepOpenValue.isBool())
-        return invalid();
+    if (position && (*position < 0 || *position > 1'000'000'000))
+        return Result::badRequest(QStringLiteral("Pin state is invalid"));
     if (!albumExists(db, id, safe))
         return missing();
-    std::optional<int> position;
-    if (positionValue.isDouble()) {
-        const double raw = positionValue.toDouble();
-        if (raw != std::floor(raw) || raw < 0 || raw > 1e9)
-            return invalid();
-        position = int(raw);
-    }
-    const bool pinned = pinnedValue.toBool();
-    const bool keepOpen = keepOpenValue.toBool(false);
 
     db.transaction();
     if (pinned) {
@@ -391,18 +372,15 @@ Result saveAlbumCover(QSqlDatabase &db, const DataPaths &paths, const QString &i
 }
 
 Result setAlbumShownInSafeMode(QSqlDatabase &db, const DataPaths &paths, const QString &id,
-                               const QJsonValue &body, qint64 now, bool safe)
+                               bool show, qint64 now, bool safe)
 {
     if (safe)
-        return Result::failure(403, "SAFE_MODE",
-                               QStringLiteral("Albums can't be marked in a safe workspace"));
-    const QJsonValue show = body.toObject().value("showInSafeMode");
-    if (!show.isBool())
-        return Result::badRequest(QStringLiteral("showInSafeMode must be true or false"));
+        return Result::error("SAFE_MODE",
+                             QStringLiteral("Albums can't be marked in a safe workspace"));
     if (!albumExists(db, id, false))
         return missing();
     exec(db, "update albums set show_in_safe_mode = ?, updated_at = ? where id = ?",
-         {show.toBool() ? 1 : 0, now, id});
+         {show ? 1 : 0, now, id});
     return albumResult(db, paths, id, false);
 }
 

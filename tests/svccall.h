@@ -3,6 +3,7 @@
 // Adapters from the request bodies the tests were written with to the typed service methods.
 // They keep the tests' fixtures readable; each one calls exactly one service method and waits.
 
+#include "backend/library/albumservice.h"
 #include "backend/source/sourceservice.h"
 #include "backendtestutil.h"
 
@@ -69,5 +70,123 @@ inline Result validateSettings(Backend &b, const QJsonValue &body)
     return runOn(b, &SourceService::validateSettings, str(body, "userId"), str(body, "apiKey"));
 }
 inline Result clearSettings(Backend &b) { return runOn(b, &SourceService::clearSettings); }
+
+// ---- albums and saved searches -------------------------------------------------------------
+using panbooru::backend::AlbumService;
+
+/// A string field, null when absent.
+inline QString optStr(const QJsonValue &body, const char *key)
+{
+    const QJsonValue v = body.toObject().value(QLatin1String(key));
+    return v.isUndefined() || v.isNull() ? QString() : v.toVariant().toString();
+}
+/// Cover slots from `{slots}` or a bare array; null entries become empty ids.
+inline QStringList coverSlots(const QJsonValue &body)
+{
+    const QJsonValue input = body.isArray() ? body : body.toObject().value("slots");
+    QStringList out;
+    for (const QJsonValue &v : input.toArray())
+        out << (v.isObject() ? v.toObject().value("itemId").toString() : v.toString());
+    return out;
+}
+
+inline Result listAlbums(Backend &b) { return runOn(b, &AlbumService::listAlbums); }
+inline Result album(Backend &b, const QString &id) { return runOn(b, &AlbumService::getAlbum, id); }
+inline Result albumsPage(Backend &b) { return runOn(b, &AlbumService::albumsPage); }
+inline Result albumPage(Backend &b, const QString &id, const QString &q = {},
+                        const QString &sort = {})
+{
+    return runOn(b, &AlbumService::albumPage, id, q, sort);
+}
+inline Result memberships(Backend &b, const QString &itemId, const QString &remoteId)
+{
+    return runOn(b, &AlbumService::albumMemberships, itemId, remoteId);
+}
+inline Result albumLookup(Backend &b, const QString &albumId, const QStringList &remoteIds)
+{
+    return runOn(b, &AlbumService::albumLookup, albumId, remoteIds);
+}
+inline Result albumSuggestions(Backend &b, const QString &id, const QString &pattern)
+{
+    return runOn(b, &AlbumService::albumSuggestions, id, pattern);
+}
+inline Result createAlbum(Backend &b, const QJsonValue &body)
+{
+    return runOn(b, &AlbumService::createAlbum, str(body, "name"));
+}
+inline Result renameAlbum(Backend &b, const QString &id, const QJsonValue &body)
+{
+    return runOn(b, &AlbumService::renameAlbum, id, str(body, "name"));
+}
+inline Result pinAlbum(Backend &b, const QString &id, const QJsonValue &body)
+{
+    const QJsonObject o = body.toObject();
+    const QJsonValue position = o.value("position");
+    return runOn(b, &AlbumService::pinAlbum, id, o.value("pinned").toBool(),
+                 position.isDouble() ? position.toInt() : -1, o.value("keepOpen").toBool());
+}
+inline Result showInSafeMode(Backend &b, const QString &id, const QJsonValue &body)
+{
+    return runOn(b, &AlbumService::setAlbumShownInSafeMode, id,
+                 body.toObject().value("showInSafeMode").toBool());
+}
+inline Result openAlbum(Backend &b, const QString &id)
+{
+    return runOn(b, &AlbumService::openTemporaryAlbum, id);
+}
+inline Result closeAlbum(Backend &b, const QString &id)
+{
+    return runOn(b, &AlbumService::closeTemporaryAlbum, id);
+}
+inline Result albumCover(Backend &b, const QString &id, const QJsonValue &body)
+{
+    return runOn(b, &AlbumService::setAlbumCover, id, coverSlots(body));
+}
+inline Result deleteAlbum(Backend &b, const QString &id)
+{
+    return runOn(b, &AlbumService::deleteAlbum, id);
+}
+inline Result addAlbumItem(Backend &b, const QString &id, const QJsonValue &body)
+{
+    return runOn(b, &AlbumService::addAlbumItem, id, body.toObject());
+}
+inline Result removeAlbumItem(Backend &b, const QString &id, const QString &itemId)
+{
+    return runOn(b, &AlbumService::removeAlbumItem, id, itemId);
+}
+inline Result listSaved(Backend &b, const QString &q = {}, const QString &type = {})
+{
+    return runOn(b, &AlbumService::listSavedSearches, q, type);
+}
+inline Result savedSearch(Backend &b, const QString &id)
+{
+    return runOn(b, &AlbumService::getSavedSearch, id);
+}
+inline Result openSaved(Backend &b, const QString &id)
+{
+    return runOn(b, &AlbumService::openSavedSearch, id);
+}
+inline Result matchSaved(Backend &b, const QJsonValue &body)
+{
+    return runOn(b, &AlbumService::matchSavedSearch, body.toObject());
+}
+inline Result createSaved(Backend &b, const QJsonValue &body)
+{
+    return runOn(b, &AlbumService::createSavedSearch, body.toObject(), optStr(body, "type"),
+                 optStr(body, "name"));
+}
+inline Result updateSaved(Backend &b, const QString &id, const QJsonValue &body)
+{
+    return runOn(b, &AlbumService::updateSavedSearch, id, optStr(body, "name"),
+                 optStr(body, "type"));
+}
+inline Result deleteSaved(Backend &b, const QString &id)
+{
+    return runOn(b, &AlbumService::deleteSavedSearch, id);
+}
+inline Result savedCover(Backend &b, const QString &id, const QJsonValue &body)
+{
+    return runOn(b, &AlbumService::setSavedSearchCover, id, coverSlots(body));
+}
 
 } // namespace svc

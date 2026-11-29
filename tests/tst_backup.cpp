@@ -1,5 +1,6 @@
 #include "backend/jobs/backup.h"
 #include "jobsfakes.h"
+#include "svccall.h"
 
 #include <QFile>
 #include <QtTest>
@@ -54,7 +55,7 @@ class TstBackup : public QObject
                                    {"fileUrl", QString("https://img3.gelbooru.com/images/aa/bb/%1.jpg").arg(100 + i)}};
             QVERIFY(b.router().call("POST", "/api/library/favorites", post).ok);
         }
-        const Result album = b.router().call("POST", "/api/library/albums", QJsonObject{{"name", "Keep"}});
+        const Result album = svc::createAlbum(svc::be(b), QJsonObject{{"name", "Keep"}});
         QVERIFY(album.ok);
         exec(b, "insert into album_items (album_id, item_id, added_at) select '" +
                     album.data.toObject().value("id").toString() + "', id, 7 from saved_items limit 2");
@@ -137,7 +138,7 @@ private slots:
         DataDir other;
         {
             auto backend = other.open();
-            QVERIFY(backend->router().call("POST", "/api/library/albums", QJsonObject{{"name", "Mine"}}).ok);
+            QVERIFY(svc::createAlbum(svc::be(backend), QJsonObject{{"name", "Mine"}}).ok);
         }
         const BackupResult r = restoreBackup(backupFolder, other.paths());
         QVERIFY(!r.ok);
@@ -239,8 +240,7 @@ private slots:
         QVERIFY(backend->inMaintenance());
         // A mutation answers at once with 503; reads still work.
         Result blocked;
-        backend->router().dispatch("POST", "/api/library/albums", QJsonObject{{"name", "Late"}},
-                                   [&](const Result &r) { blocked = r; });
+        backend->service<AlbumService>()->createAlbum("Late", [&](const Result &r) { blocked = r; });
         QCOMPARE(blocked.status, 503);
         QCOMPARE(blocked.code, QString("UNAVAILABLE"));
         // A second backup is refused while the first runs.
@@ -255,7 +255,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(finished, 15000);
         QVERIFY(out.ok);
         QVERIFY(!backend->inMaintenance());
-        QVERIFY(backend->router().call("POST", "/api/library/albums", QJsonObject{{"name", "After"}}).ok);
+        QVERIFY(svc::createAlbum(svc::be(backend), QJsonObject{{"name", "After"}}).ok);
         QCOMPARE(scalar(*backend, "select count(*) from albums where name = 'Late'").toInt(), 0);
     }
 

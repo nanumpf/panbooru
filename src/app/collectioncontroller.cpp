@@ -1,5 +1,6 @@
 #include "collectioncontroller.h"
 
+#include "backend/library/albumservice.h"
 #include "backendaccess.h"
 #include "removalscontroller.h"
 
@@ -41,12 +42,30 @@ void CollectionController::setAlbumId(const QString &id)
 
 void CollectionController::load(const QString &query, const QString &sort, Done done)
 {
-    const QString route = isAlbum() ? QStringLiteral("/albums/") + encodeSegment(m_albumId)
-                                    : QStringLiteral("/favorites");
+    if (isAlbum()) {
+        service<backend::AlbumService>()->albumPage(
+            m_albumId, query, sort, replyOn(this, [done = std::move(done)](const Result &r) {
+                RemovalsController::instance()->refresh(std::function<void(const QString &)>());
+                if (!r.ok) {
+                    done(r);
+                    return;
+                }
+                const QJsonObject page = r.data.toObject();
+                Result out = r;
+                out.data = QJsonObject{{"query", page.value("query")},
+                                       {"searched", page.value("searched")},
+                                       {"explanation", page.value("explanation")},
+                                       {"sort", page.value("sort")},
+                                       {"album", page.value("album")},
+                                       {"items", page.value("posts")}};
+                done(out);
+            }));
+        return;
+    }
     const QString q = QStringLiteral("q=") + encodeSegment(query) + QStringLiteral("&sort=")
                       + encodeSegment(sort);
-    dispatch(this, QStringLiteral("PAGEDATA"), route + QLatin1Char('?') + q, QJsonValue::Undefined,
-             [this, done = std::move(done)](const Result &r) {
+    dispatch(this, QStringLiteral("PAGEDATA"), QStringLiteral("/favorites?") + q,
+             QJsonValue::Undefined, [done = std::move(done)](const Result &r) {
                  if (!r.ok) {
                      done(r);
                      return;
@@ -55,18 +74,12 @@ void CollectionController::load(const QString &query, const QString &sort, Done 
                  const QJsonObject page = root.value(QStringLiteral("page")).toObject();
                  RemovalsController::instance()->noteLayout(
                      root.value(QStringLiteral("layout")).toObject().toVariantMap());
-                 QJsonObject data{{"query", page.value("query")},
-                                  {"searched", page.value("searched")},
-                                  {"explanation", page.value("explanation")},
-                                  {"sort", page.value("sort")}};
-                 if (isAlbum()) {
-                     data.insert(QStringLiteral("album"), page.value("album"));
-                     data.insert(QStringLiteral("items"), page.value("posts"));
-                 } else {
-                     data.insert(QStringLiteral("items"), page.value("favorites"));
-                 }
                  Result out = r;
-                 out.data = data;
+                 out.data = QJsonObject{{"query", page.value("query")},
+                                        {"searched", page.value("searched")},
+                                        {"explanation", page.value("explanation")},
+                                        {"sort", page.value("sort")},
+                                        {"items", page.value("favorites")}};
                  done(out);
              });
 }
@@ -78,10 +91,13 @@ void CollectionController::load(const QString &query, const QString &sort, const
 
 void CollectionController::suggest(const QString &pattern, Done done)
 {
-    const QString base = isAlbum() ? QStringLiteral("/api/library/albums/") + encodeSegment(m_albumId)
-                                         + QStringLiteral("/suggestions")
-                                   : QStringLiteral("/api/library/favorites/suggestions");
-    dispatch(this, QStringLiteral("GET"), base + QStringLiteral("?pattern=") + encodeSegment(pattern),
+    if (isAlbum()) {
+        service<backend::AlbumService>()->albumSuggestions(m_albumId, pattern,
+                                                           replyOn(this, std::move(done)));
+        return;
+    }
+    dispatch(this, QStringLiteral("GET"),
+             QStringLiteral("/api/library/favorites/suggestions?pattern=") + encodeSegment(pattern),
              QJsonValue::Undefined, std::move(done));
 }
 
@@ -92,10 +108,14 @@ void CollectionController::suggest(const QString &pattern, const QJSValue &callb
 
 void CollectionController::removeItem(const QString &itemId, Done done)
 {
-    const QString path = isAlbum() ? QStringLiteral("/api/library/albums/") + encodeSegment(m_albumId)
-                                         + QStringLiteral("/items/") + encodeSegment(itemId)
-                                   : QStringLiteral("/api/library/favorites/") + encodeSegment(itemId);
-    dispatch(this, QStringLiteral("DELETE"), path, QJsonValue::Undefined, std::move(done));
+    if (isAlbum()) {
+        service<backend::AlbumService>()->removeAlbumItem(m_albumId, itemId,
+                                                          replyOn(this, std::move(done)));
+        return;
+    }
+    dispatch(this, QStringLiteral("DELETE"),
+             QStringLiteral("/api/library/favorites/") + encodeSegment(itemId),
+             QJsonValue::Undefined, std::move(done));
 }
 
 void CollectionController::removeItem(const QString &itemId, const QJSValue &callback)
