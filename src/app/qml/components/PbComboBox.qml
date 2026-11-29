@@ -18,7 +18,6 @@ ComboBox {
     background: Rectangle {
         radius: Theme.radiusControl
         color: root.down ? Theme.buttonPressed : root.hovered ? Theme.buttonHover : Theme.buttonBg
-        Behavior on color { ColorAnimation { duration: Theme.hoverMs } }
         FocusRing { shown: root.visualFocus }
     }
 

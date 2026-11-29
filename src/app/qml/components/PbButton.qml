@@ -34,7 +34,6 @@ Button {
             default: return down ? Theme.buttonPressed : hov ? Theme.buttonHover : Theme.buttonBg;
             }
         }
-        Behavior on color { ColorAnimation { duration: Theme.hoverMs } }
         FocusRing { shown: root.visualFocus }
     }
 

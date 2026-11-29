@@ -25,7 +25,6 @@ CheckBox {
         border.width: 1
         border.color: root.checkState === Qt.Unchecked
             ? (root.hovered ? "#5a6680" : "#46506a") : Theme.accent
-        Behavior on color { ColorAnimation { duration: Theme.hoverMs } }
 
         Icon {
             anchors.centerIn: parent

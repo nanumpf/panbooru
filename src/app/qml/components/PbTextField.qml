@@ -29,7 +29,6 @@ TextField {
         border.width: 1
         border.color: root.error ? Theme.red : root.activeFocus ? Theme.focus
             : root.hovered ? "#46506a" : Theme.fieldBorder
-        Behavior on border.color { ColorAnimation { duration: Theme.hoverMs } }
         Icon {
             visible: root.leadingIcon.length > 0
             name: root.leadingIcon

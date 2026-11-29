@@ -29,7 +29,6 @@ Button {
         color: root.down ? Theme.buttonPressed
             : (root.active || root.checked) ? Theme.popupActive
             : root.hovered ? Theme.iconHover : "transparent"
-        Behavior on color { ColorAnimation { duration: Theme.hoverMs } }
         FocusRing { shown: root.visualFocus }
     }
 

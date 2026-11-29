@@ -45,7 +45,6 @@ FocusScope {
         color: root.dropTarget ? "#34465a" : root.active ? "#252a35" : hover.hovered ? "#1b1e25" : "transparent"
         border.width: root.dropTarget || root.kind !== "" ? 1 : 0
         border.color: root.dropTarget ? "#90a9c5" : "#303641"
-        Behavior on color { ColorAnimation { duration: Theme.hoverMs } }
 
         // Dashed border for open-but-unpinned albums.
         Canvas {

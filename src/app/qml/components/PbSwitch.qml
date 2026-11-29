@@ -23,7 +23,6 @@ Switch {
         color: root.checked ? Theme.accent : Theme.trackBg
         border.width: 1
         border.color: root.checked ? Theme.accent : "#46506a"
-        Behavior on color { ColorAnimation { duration: Theme.hoverMs } }
 
         Rectangle {
             x: root.checked ? parent.width - width - 3 : 3
