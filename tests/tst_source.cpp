@@ -1,4 +1,5 @@
 #include "backend/log.h"
+#include "svccall.h"
 #include "backend/net/gelboorufetcher.h"
 #include "backend/source/gelbooruclient.h"
 #include "backendtestutil.h"
@@ -114,8 +115,7 @@ class TstSource : public QObject
     }
     static void saveCreds(TestBackend &tb)
     {
-        const auto r = tb.call("POST", "/api/settings/gelbooru",
-                               QJsonObject{{"userId", kUser}, {"apiKey", kKey}});
+        const auto r = svc::saveSettings(svc::be(tb), QJsonObject{{"userId", kUser}, {"apiKey", kKey}});
         QVERIFY2(r.ok, qPrintable(r.message));
     }
 
@@ -128,8 +128,7 @@ private slots:
         });
         attach(tb, server);
         saveCreds(tb);
-        const auto r = tb.call("POST", "/api/source/gelbooru/search",
-                               QJsonObject{{"query", "video"}, {"page", 2},
+        const auto r = svc::search(svc::be(tb), QJsonObject{{"query", "video"}, {"page", 2},
                                            {"ratings", QJsonArray{"general", "sensitive"}}});
         QVERIFY2(r.ok, qPrintable(r.message));
         const QJsonObject data = r.data.toObject();
@@ -180,7 +179,7 @@ private slots:
             return FakeResponse::json(200, fixture("posts.json"));
         });
         attach(tb, server);
-        const auto r = tb.call("POST", "/api/source/gelbooru/search", QJsonObject{{"page", "x"}});
+        const auto r = svc::search(svc::be(tb), QJsonObject{{"page", "x"}});
         QVERIFY(r.ok);
         const QUrlQuery q = queryOf(server.requests().first());
         QCOMPARE(q.queryItemValue("pid"), QString("0"));
@@ -210,16 +209,16 @@ private slots:
             }
         });
         attach(tb, server);
-        auto r = tb.call("POST", "/api/source/gelbooru/search", QJsonObject{{"query", "zzz"}});
+        auto r = svc::search(svc::be(tb), QJsonObject{{"query", "zzz"}});
         QVERIFY(r.ok);
         QCOMPARE(r.data.toObject().value("posts").toArray().size(), 0);
         QVERIFY(!r.data.toObject().contains("total"));
         mode = 1;
-        r = tb.call("POST", "/api/source/gelbooru/search", QJsonObject{});
+        r = svc::search(svc::be(tb), QJsonObject{});
         QCOMPARE(r.status, 502);
         QCOMPARE(r.code, QString("UPSTREAM_INVALID"));
         mode = 2;
-        r = tb.call("POST", "/api/source/gelbooru/search", QJsonObject{});
+        r = svc::search(svc::be(tb), QJsonObject{});
         QCOMPARE(r.code, QString("SOURCE_AUTH_REQUIRED"));
     }
 
@@ -237,7 +236,7 @@ private slots:
                       "('item-1','h',1,0,'snap','gelbooru','15355736','kept')");
             QVERIFY(q.exec());
         });
-        const auto r = tb.call("POST", "/api/source/gelbooru/search", QJsonObject{});
+        const auto r = svc::search(svc::be(tb), QJsonObject{});
         const QJsonArray posts = r.data.toObject().value("posts").toArray();
         QVERIFY(posts.at(0).toObject().value("mediaRef").toString().startsWith("r:"));
         QCOMPARE(posts.at(1).toObject().value("mediaRef").toString(), QString("i:item-1"));
@@ -251,17 +250,17 @@ private slots:
             return FakeResponse::json(200, empty ? fixture("empty.json") : fixture("post-single.json"));
         });
         attach(tb, server);
-        auto r = tb.call("GET", "/api/source/gelbooru/posts/15358368");
+        auto r = svc::post(svc::be(tb), "15358368");
         QVERIFY2(r.ok, qPrintable(r.message));
         const QJsonObject post = r.data.toObject().value("post").toObject();
         QCOMPARE(post.value("id").toString(), QString("15358368"));
         QCOMPARE(post.value("kind").toString(), QString("video"));
         QCOMPARE(queryOf(server.requests().first()).queryItemValue("id"), QString("15358368"));
         empty = true;
-        r = tb.call("GET", "/api/source/gelbooru/posts/1");
+        r = svc::post(svc::be(tb), "1");
         QCOMPARE(r.status, 404);
         const int before = server.requests().size();
-        r = tb.call("GET", "/api/source/gelbooru/posts/abc");
+        r = svc::post(svc::be(tb), "abc");
         QCOMPARE(r.status, 400);
         QCOMPARE(server.requests().size(), before);
     }
@@ -274,7 +273,7 @@ private slots:
         });
         attach(tb, server);
         const QJsonObject body{{"names", QJsonArray{"1girl", "video", "1girl"}}};
-        auto r = tb.call("POST", "/api/source/gelbooru/tags", body);
+        auto r = svc::tags(svc::be(tb), body);
         QVERIFY2(r.ok, qPrintable(r.message));
         QJsonArray tags = r.data.toObject().value("tags").toArray();
         QCOMPARE(tags.size(), 2);
@@ -284,7 +283,7 @@ private slots:
         QCOMPARE(QUrl::fromPercentEncoding(queryOf(server.requests().first()).queryItemValue("names").toUtf8()),
                  QString("1girl video"));
 
-        r = tb.call("POST", "/api/source/gelbooru/tags", body);
+        r = svc::tags(svc::be(tb), body);
         QVERIFY(r.ok);
         QCOMPARE(server.requests().size(), 1); // served from source_tags
 
@@ -293,16 +292,16 @@ private slots:
             QSqlQuery(db).exec("update source_tags set fetched_at = 1");
         });
         server.close();
-        r = tb.call("POST", "/api/source/gelbooru/tags", body);
+        r = svc::tags(svc::be(tb), body);
         QVERIFY(r.ok);
         QCOMPARE(r.data.toObject().value("tags").toArray().size(), 2);
 
         // Unknown tags with a dead upstream are an error, not an empty success.
-        r = tb.call("POST", "/api/source/gelbooru/tags", QJsonObject{{"names", QJsonArray{"nope"}}});
+        r = svc::tags(svc::be(tb), QJsonObject{{"names", QJsonArray{"nope"}}});
         QVERIFY(!r.ok);
         QCOMPARE(r.status, 502);
 
-        r = tb.call("POST", "/api/source/gelbooru/tags", QJsonObject{{"names", QJsonArray{}}});
+        r = svc::tags(svc::be(tb), QJsonObject{{"names", QJsonArray{}}});
         QVERIFY(r.ok);
         QCOMPARE(r.data.toObject().value("tags").toArray().size(), 0);
     }
@@ -314,8 +313,7 @@ private slots:
             return FakeResponse::json(200, fixture("autocomplete.json"));
         });
         attach(tb, server);
-        const auto r = tb.call("POST", "/api/source/gelbooru/autocomplete",
-                               QJsonObject{{"pattern", "ha_t%"}});
+        const auto r = svc::autocomplete(svc::be(tb), QJsonObject{{"pattern", "ha_t%"}});
         QVERIFY(r.ok);
         const QJsonArray s = r.data.toObject().value("suggestions").toArray();
         QCOMPARE(s.size(), 3);
@@ -367,8 +365,7 @@ private slots:
             const qint64 instant = QDateTime(d, QTime(0, 0), QTimeZone::UTC).toMSecsSinceEpoch();
             return qint64(std::ceil(double(instant - base) / 40000.0));
         };
-        const auto r = tb.call("POST", "/api/source/gelbooru/date-bounds",
-                               QJsonObject{{"from", "2026-01-10"}, {"to", "2026-01-12"}, {"timeZone", "UTC"}});
+        const auto r = svc::dateBounds(svc::be(tb), QJsonObject{{"from", "2026-01-10"}, {"to", "2026-01-12"}, {"timeZone", "UTC"}});
         QVERIFY2(r.ok, qPrintable(r.code + r.message));
         QCOMPARE(r.data.toObject().value("fromId").toInteger(), expectedId("2026-01-10", false));
         QCOMPARE(r.data.toObject().value("toId").toInteger(), expectedId("2026-01-12", true));
@@ -386,23 +383,19 @@ private slots:
 
         // Repeated bound costs no request.
         const int before = calls;
-        const auto again = tb.call("POST", "/api/source/gelbooru/date-bounds",
-                                   QJsonObject{{"from", "2026-01-10"}, {"timeZone", "UTC"}});
+        const auto again = svc::dateBounds(svc::be(tb), QJsonObject{{"from", "2026-01-10"}, {"timeZone", "UTC"}});
         QCOMPARE(calls, before);
         QCOMPARE(again.data.toObject().value("fromId").toInteger(), expectedId("2026-01-10", false));
 
         // A bound after the newest post: fromId = newest + 1, no toId.
-        const auto future = tb.call("POST", "/api/source/gelbooru/date-bounds",
-                                    QJsonObject{{"from", "2030-01-01"}, {"to", "2030-02-01"}, {"timeZone", "UTC"}});
+        const auto future = svc::dateBounds(svc::be(tb), QJsonObject{{"from", "2030-01-01"}, {"to", "2030-02-01"}, {"timeZone", "UTC"}});
         QVERIFY(future.ok);
         QCOMPARE(future.data.toObject().value("fromId").toInteger(), maxId + 1);
         QVERIFY(!future.data.toObject().contains("toId"));
 
         // Invalid / inverted ranges are rejected locally.
-        QCOMPARE(tb.call("POST", "/api/source/gelbooru/date-bounds",
-                         QJsonObject{{"from", "2026-02-01"}, {"to", "2026-01-01"}}).status, 400);
-        QCOMPARE(tb.call("POST", "/api/source/gelbooru/date-bounds",
-                         QJsonObject{{"from", "nope"}}).status, 400);
+        QCOMPARE(svc::dateBounds(svc::be(tb), QJsonObject{{"from", "2026-02-01"}, {"to", "2026-01-01"}}).status, 400);
+        QCOMPARE(svc::dateBounds(svc::be(tb), QJsonObject{{"from", "nope"}}).status, 400);
     }
 
     void rateLimitIsVisibleAndNotRetried()
@@ -415,15 +408,15 @@ private slots:
             return r;
         });
         attach(tb, server);
-        auto r = tb.call("POST", "/api/source/gelbooru/search", QJsonObject{});
+        auto r = svc::search(svc::be(tb), QJsonObject{});
         QCOMPARE(r.status, 429);
         QCOMPARE(r.code, QString("RATE_LIMITED"));
         QVERIFY(r.retryable);
         QVERIFY(r.extra.value("retryAfterMs").toDouble() > 15000);
-        r = tb.call("POST", "/api/source/gelbooru/autocomplete", QJsonObject{{"pattern", "a"}});
+        r = svc::autocomplete(svc::be(tb), QJsonObject{{"pattern", "a"}});
         QCOMPARE(r.status, 429);
         QCOMPARE(server.requests().size(), 1);
-        const auto st = tb.call("GET", "/api/source/gelbooru/status");
+        const auto st = svc::sourceStatus(svc::be(tb));
         QVERIFY(st.data.toObject().value("limited").toBool());
         QCOMPARE(st.data.toObject().value("consecutiveFailures").toInt(), 1);
     }
@@ -431,19 +424,17 @@ private slots:
     void settingsNeverLeakSecrets()
     {
         TestBackend tb;
-        QJsonObject empty = tb.call("GET", "/api/settings/gelbooru").data.toObject();
+        QJsonObject empty = svc::settings(svc::be(tb)).data.toObject();
         QCOMPARE(empty.value("configured").toBool(), false);
         QCOMPARE(empty.value("validated").toBool(), false);
         QVERIFY(!empty.contains("userId"));
 
-        QCOMPARE(tb.call("POST", "/api/settings/gelbooru", QJsonObject{{"userId", "x"}}).status, 400);
-        QCOMPARE(tb.call("POST", "/api/settings/gelbooru",
-                         QJsonObject{{"userId", "u"}, {"apiKey", QString(300, 'k')}}).status, 400);
+        QCOMPARE(svc::saveSettings(svc::be(tb), QJsonObject{{"userId", "x"}}).status, 400);
+        QCOMPARE(svc::saveSettings(svc::be(tb), QJsonObject{{"userId", "u"}, {"apiKey", QString(300, 'k')}}).status, 400);
 
-        const auto saved = tb.call("POST", "/api/settings/gelbooru",
-                                   QJsonObject{{"userId", kUser}, {"apiKey", kKey}});
+        const auto saved = svc::saveSettings(svc::be(tb), QJsonObject{{"userId", kUser}, {"apiKey", kKey}});
         QVERIFY(saved.ok);
-        const auto got = tb.call("GET", "/api/settings/gelbooru");
+        const auto got = svc::settings(svc::be(tb));
         // Same shape as docs/api/settings/gelbooru.json.
         QCOMPARE(got.data.toObject().keys(), QStringList({"configured", "userId", "validated"}));
         QCOMPARE(got.data.toObject().value("configured").toBool(), true);
@@ -453,8 +444,8 @@ private slots:
             QVERIFY(!all.contains(kKey.toUtf8()));
         }
 
-        QVERIFY(tb.call("DELETE", "/api/settings/gelbooru").ok);
-        QCOMPARE(tb.call("GET", "/api/settings/gelbooru").data.toObject().value("configured").toBool(), false);
+        QVERIFY(svc::clearSettings(svc::be(tb)).ok);
+        QCOMPARE(svc::settings(svc::be(tb)).data.toObject().value("configured").toBool(), false);
     }
 
     void validateProbesAndStoresFlag()
@@ -471,18 +462,16 @@ private slots:
 
         // Wrong key: rejected, nothing saved.
         good = false;
-        auto r = tb.call("POST", "/api/settings/gelbooru/validate",
-                         QJsonObject{{"userId", kUser}, {"apiKey", kKey}});
+        auto r = svc::validateSettings(svc::be(tb), QJsonObject{{"userId", kUser}, {"apiKey", kKey}});
         QCOMPARE(r.status, 502);
         QCOMPARE(r.code, QString("SOURCE_AUTH_REQUIRED"));
-        QCOMPARE(tb.call("GET", "/api/settings/gelbooru").data.toObject().value("configured").toBool(), false);
+        QCOMPARE(svc::settings(svc::be(tb)).data.toObject().value("configured").toBool(), false);
 
         // Nothing saved and nothing in the body: nothing to probe.
-        QCOMPARE(tb.call("POST", "/api/settings/gelbooru/validate", QJsonObject{}).status, 400);
+        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{}).status, 400);
 
         good = true;
-        r = tb.call("POST", "/api/settings/gelbooru/validate",
-                    QJsonObject{{"userId", kUser}, {"apiKey", kKey}});
+        r = svc::validateSettings(svc::be(tb), QJsonObject{{"userId", kUser}, {"apiKey", kKey}});
         QVERIFY2(r.ok, qPrintable(r.message));
         QCOMPARE(r.data.toObject().value("validated").toBool(), true);
         QCOMPARE(r.data.toObject().value("configured").toBool(), true);
@@ -492,10 +481,10 @@ private slots:
         QVERIFY(!QJsonDocument(r.data.toObject()).toJson().contains(kKey.toUtf8()));
 
         // Re-validate stored credentials; failure flips the flag.
-        QVERIFY(tb.call("POST", "/api/settings/gelbooru/validate", QJsonObject{}).ok);
+        QVERIFY(svc::validateSettings(svc::be(tb), QJsonObject{}).ok);
         good = false;
-        QCOMPARE(tb.call("POST", "/api/settings/gelbooru/validate", QJsonObject{}).status, 502);
-        QCOMPARE(tb.call("GET", "/api/settings/gelbooru").data.toObject().value("validated").toBool(), false);
+        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{}).status, 502);
+        QCOMPARE(svc::settings(svc::be(tb)).data.toObject().value("validated").toBool(), false);
     }
 
     void credentialsNeverReachLogs()
@@ -531,17 +520,15 @@ private slots:
             saveCreds(tb);
             for (mode = 0; mode < 4; ++mode) {
                 QTest::qWait(10);
-                tb.call("POST", "/api/source/gelbooru/search", QJsonObject{{"query", "a"}});
-                tb.call("POST", "/api/source/gelbooru/tags", QJsonObject{{"names", QJsonArray{"a"}}});
-                tb.call("POST", "/api/source/gelbooru/autocomplete", QJsonObject{{"pattern", "a"}});
-                tb.call("GET", "/api/source/gelbooru/posts/5");
-                tb.call("POST", "/api/source/gelbooru/date-bounds",
-                        QJsonObject{{"from", "2026-01-01"}, {"timeZone", "UTC"}});
-                tb.call("POST", "/api/settings/gelbooru/validate",
-                        QJsonObject{{"userId", kUser}, {"apiKey", kKey}});
-                tb.call("POST", "/api/settings/gelbooru/validate", QJsonObject{});
+                svc::search(svc::be(tb), QJsonObject{{"query", "a"}});
+                svc::tags(svc::be(tb), QJsonObject{{"names", QJsonArray{"a"}}});
+                svc::autocomplete(svc::be(tb), QJsonObject{{"pattern", "a"}});
+                svc::post(svc::be(tb), "5");
+                svc::dateBounds(svc::be(tb), QJsonObject{{"from", "2026-01-01"}, {"timeZone", "UTC"}});
+                svc::validateSettings(svc::be(tb), QJsonObject{{"userId", kUser}, {"apiKey", kKey}});
+                svc::validateSettings(svc::be(tb), QJsonObject{});
             }
-            tb.call("GET", "/api/settings/gelbooru");
+            svc::settings(svc::be(tb));
         }
         qInstallMessageHandler(previous);
         QLoggingCategory::setFilterRules(QString());
@@ -566,19 +553,17 @@ private slots:
             return FakeResponse::json(401, "{}");
         });
         attach(tb, server);
-        QVERIFY(tb.call("POST", "/api/settings/gelbooru/validate",
-                        QJsonObject{{"userId", kUser}, {"apiKey", kKey}}).ok);
+        QVERIFY(svc::validateSettings(svc::be(tb), QJsonObject{{"userId", kUser}, {"apiKey", kKey}}).ok);
 
         // Partial entries and rejected pairs never touch the stored pair.
-        QCOMPARE(tb.call("POST", "/api/settings/gelbooru/validate", QJsonObject{{"userId", "77"}}).status, 400);
-        QCOMPARE(tb.call("POST", "/api/settings/gelbooru/validate", QJsonObject{{"apiKey", otherKey}}).status, 400);
-        QCOMPARE(tb.call("POST", "/api/settings/gelbooru/validate",
-                         QJsonObject{{"userId", "77"}, {"apiKey", otherKey}}).status, 502);
+        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{{"userId", "77"}}).status, 400);
+        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{{"apiKey", otherKey}}).status, 400);
+        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{{"userId", "77"}, {"apiKey", otherKey}}).status, 502);
         QCOMPARE(tb.backend->secrets().get(gelbooru_keys::userId), kUser);
         QCOMPARE(tb.backend->secrets().get(gelbooru_keys::apiKey), kKey);
 
         // ...and searches keep authenticating with it.
-        QVERIFY(tb.call("POST", "/api/source/gelbooru/search", QJsonObject{{"query", "a"}}).ok);
+        QVERIFY(svc::search(svc::be(tb), QJsonObject{{"query", "a"}}).ok);
         QCOMPARE(queryOf(server.requests().last()).queryItemValue("api_key"), kKey);
     }
 
@@ -588,13 +573,13 @@ private slots:
         FakeHttpServer server([&](const FakeRequest &) { return FakeResponse::json(200, fixture("posts.json")); });
         attach(tb, server);
         QVERIFY(tb.backend->secrets().set(gelbooru_keys::userId, kUser));
-        const auto r = tb.call("POST", "/api/source/gelbooru/search", QJsonObject{{"query", "a"}});
+        const auto r = svc::search(svc::be(tb), QJsonObject{{"query", "a"}});
         QCOMPARE(r.code, QString("SOURCE_AUTH_REQUIRED"));
         QCOMPARE(server.requests().size(), 0);
 
         // Nothing configured at all: anonymous requests are still allowed.
         QVERIFY(tb.backend->secrets().remove(gelbooru_keys::userId));
-        QVERIFY(tb.call("POST", "/api/source/gelbooru/search", QJsonObject{{"query", "a"}}).ok);
+        QVERIFY(svc::search(svc::be(tb), QJsonObject{{"query", "a"}}).ok);
         QCOMPARE(queryOf(server.requests().last()).queryItemValue("api_key"), QString());
     }
 
@@ -608,16 +593,16 @@ private slots:
         fb.values.insert(gelbooru_keys::apiKey, kKey);
         fb.unreadable = true; // e.g. Escape at the macOS keychain access prompt
 
-        const auto r = fb.call("POST", "/api/source/gelbooru/search", QJsonObject{{"query", "a"}});
+        const auto r = svc::search(svc::be(fb), QJsonObject{{"query", "a"}});
         QCOMPARE(r.code, QString("SOURCE_AUTH_REQUIRED"));
         QCOMPARE(server.requests().size(), 0);
-        const QJsonObject st = fb.call("GET", "/api/settings/gelbooru").data.toObject();
+        const QJsonObject st = svc::settings(svc::be(fb)).data.toObject();
         QCOMPARE(st.value("unavailable").toBool(), true);
-        QCOMPARE(fb.call("POST", "/api/settings/gelbooru/validate", QJsonObject{}).status, 503);
+        QCOMPARE(svc::validateSettings(svc::be(fb), QJsonObject{}).status, 503);
         QCOMPARE(fb.values.value(gelbooru_keys::apiKey), kKey); // untouched
 
         fb.unreadable = false;
-        QVERIFY(fb.call("POST", "/api/source/gelbooru/search", QJsonObject{{"query", "a"}}).ok);
+        QVERIFY(svc::search(svc::be(fb), QJsonObject{{"query", "a"}}).ok);
         QCOMPARE(queryOf(server.requests().last()).queryItemValue("user_id"), kUser);
     }
 
@@ -630,8 +615,7 @@ private slots:
         fb.values.insert(gelbooru_keys::userId, kUser);
         fb.values.insert(gelbooru_keys::apiKey, kKey);
         fb.store->failWrite = gelbooru_keys::apiKey;
-        const auto r = fb.call("POST", "/api/settings/gelbooru/validate",
-                               QJsonObject{{"userId", "77"}, {"apiKey", "OTHERKEY1234"}});
+        const auto r = svc::validateSettings(svc::be(fb), QJsonObject{{"userId", "77"}, {"apiKey", "OTHERKEY1234"}});
         QCOMPARE(r.code, QString("SECRET_UNAVAILABLE"));
         QCOMPARE(fb.values.value(gelbooru_keys::userId), kUser);
         QCOMPARE(fb.values.value(gelbooru_keys::apiKey), kKey);

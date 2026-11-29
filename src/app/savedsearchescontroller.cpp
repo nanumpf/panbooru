@@ -1,5 +1,6 @@
 #include "savedsearchescontroller.h"
 
+#include "backend/source/sourceservice.h"
 #include "backendaccess.h"
 #include "removalscontroller.h"
 
@@ -168,12 +169,13 @@ void SavedSearchesController::loadPage(const QJSValue &callback)
 void SavedSearchesController::loadPreview(const QString &query, const QStringList &ratings,
                                           std::function<void(const QVariantList &)> done)
 {
-    QJsonArray lower;
+    QStringList lower;
     for (const QString &rating : ratings)
         lower.append(rating.toLower());
-    dispatch(this, QStringLiteral("POST"), QStringLiteral("/api/source/gelbooru/search"),
-             QJsonObject{{"query", query}, {"ratings", lower}},
-             [done = std::move(done)](const Result &r) {
+    auto *source = service<backend::SourceService>();
+    if (!source)
+        return;
+    source->search(query, lower, 0, replyOn(this, [done = std::move(done)](const Result &r) {
                  QVariantList picks;
                  if (r.ok) {
                      QStringList seen;
@@ -194,7 +196,7 @@ void SavedSearchesController::loadPreview(const QString &query, const QStringLis
                      }
                  }
                  done(picks);
-             });
+             }));
 }
 
 void SavedSearchesController::loadPreview(const QString &query, const QStringList &ratings,

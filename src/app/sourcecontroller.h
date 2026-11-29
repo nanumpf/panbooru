@@ -1,5 +1,8 @@
 #pragma once
 
+#include "backend/source/sourceservice.h"
+#include "backendaccess.h"
+
 #include <QJSValue>
 #include <QObject>
 #include <QQmlEngine>
@@ -23,7 +26,7 @@ class QJsonObject;
 ///
 ///   search(query, page, ratings)        -> token; searchFinished(token, ok, posts, total, message)
 ///       `ratings`: array of rating names ("General", ...) to restrict to, or undefined for all.
-///       Transient failures (status 0 or >= 500) are retried twice (600 ms, 1500 ms) before
+///       Transient failures (Gelbooru unreachable or unreadable) are retried twice (600 ms, 1500 ms) before
 ///       `ok` is false. Posts are the backend post objects (id, tags, width, height, rating, ...).
 ///   suggest(value)                      -> token; suggestionsReady(token, suggestions)
 ///       Completes the last whitespace-separated token of `value` (leading "-" ignored, at least 2
@@ -31,13 +34,13 @@ class QJsonObject;
 ///   dateBounds(from, to)                -> token; dateBoundsFinished(token, ok, bounds)
 ///       `bounds` holds `fromId` / `toId` (numbers) when resolved.
 ///   lookupTags(names)                   -> token; tagsFinished(token, ok, tags)  ({name, category, count})
-///   tagCategories(names, callback)      callback({ok, status, categories: {name: category}, tags,
+///   tagCategories(names, callback)      callback({ok, code, categories: {name: category}, tags,
 ///                                       data: {tags}}) on the GUI thread; returns the token.
-///   post(id)                            -> token; postFinished(token, ok, status, post)
+///   post(id)                            -> token; postFinished(token, ok, code, post)
 ///   cancel(token)
 ///
 /// Rate limit: `rateLimited`, `retryAfterMs`, `consecutiveFailures` mirror GET
-/// /api/source/gelbooru/status; `refreshStatus()` re-reads it (also done after failed searches) and
+/// SourceService::status; `refreshStatus()` re-reads it (also done after failed searches) and
 /// while limited it is polled every second. `rateLimitChanged` fires on any change.
 ///
 /// Saved-search probe of the applied query (the Library controllers own the full CRUD):
@@ -79,7 +82,7 @@ signals:
     void suggestionsReady(int token, const QVariantList &suggestions);
     void dateBoundsFinished(int token, bool ok, const QVariantMap &bounds);
     void tagsFinished(int token, bool ok, const QVariantList &tags);
-    void postFinished(int token, bool ok, int status, const QVariantMap &post);
+    void postFinished(int token, bool ok, const QString &code, const QVariantMap &post);
     void rateLimitChanged();
     void savedMatchFinished(int token, bool ok, bool matched, const QString &id,
                             const QString &bookmarkLabel);
@@ -90,7 +93,17 @@ signals:
 private:
     int begin();
     bool finish(int token) { return m_active.remove(token); }
-    void sendSearch(int token, const QJsonObject &body, int attempt);
+    struct SearchArgs {
+        QString query;
+        QStringList ratings;
+        qint64 page = 0;
+    };
+    void sendSearch(int token, const SearchArgs &args, int attempt);
+    static bool isTransient(const panbooru::backend::Result &r);
+    static panbooru::backend::SourceService *source()
+    {
+        return panbooru::app::service<panbooru::backend::SourceService>();
+    }
     void applyStatus(bool limited, int retryAfterMs, int failures);
 
     int m_nextToken = 0;

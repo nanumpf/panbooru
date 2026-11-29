@@ -25,14 +25,13 @@ void SettingsController::refresh()
 {
     if (!app::appBackend())
         return;
-    app::dispatch(this, QStringLiteral("GET"), QStringLiteral("/api/settings/gelbooru"), QJsonValue::Undefined,
-                  [this](const backend::Result &r) {
-                      if (r.ok)
-                          applyStatus(r.data);
-                  });
+    source()->settings(app::replyOn(this, [this](const backend::Result &r) {
+        if (r.ok)
+            applyStatus(r.data);
+    }));
 }
 
-void SettingsController::post(const QString &path, const QString &userId, const QString &apiKey, bool validate)
+void SettingsController::store(const QString &userId, const QString &apiKey, bool validate)
 {
     if (!app::appBackend())
         return;
@@ -42,8 +41,7 @@ void SettingsController::post(const QString &path, const QString &userId, const 
         m_validating = true;
         emit validatingChanged();
     }
-    const QJsonObject body{{QStringLiteral("userId"), userId.trimmed()}, {QStringLiteral("apiKey"), apiKey}};
-    app::dispatch(this, QStringLiteral("POST"), path, body, [this, validate](const backend::Result &r) {
+    auto done = app::replyOn(this, [this, validate](const backend::Result &r) {
         if (validate) {
             m_validating = false;
             emit validatingChanged();
@@ -61,16 +59,20 @@ void SettingsController::post(const QString &path, const QString &userId, const 
         else
             emit saved();
     });
+    if (validate)
+        source()->validateSettings(userId.trimmed(), apiKey, std::move(done));
+    else
+        source()->saveSettings(userId.trimmed(), apiKey, std::move(done));
 }
 
 void SettingsController::validate(const QString &userId, const QString &apiKey)
 {
-    post(QStringLiteral("/api/settings/gelbooru/validate"), userId, apiKey, true);
+    store(userId, apiKey, true);
 }
 
 void SettingsController::save(const QString &userId, const QString &apiKey)
 {
-    post(QStringLiteral("/api/settings/gelbooru"), userId, apiKey, false);
+    store(userId, apiKey, false);
 }
 
 bool SettingsController::looksLikeCredentials(const QString &text) const
@@ -92,13 +94,12 @@ void SettingsController::clear()
 {
     if (!app::appBackend())
         return;
-    app::dispatch(this, QStringLiteral("DELETE"), QStringLiteral("/api/settings/gelbooru"),
-                  QJsonValue::Undefined, [this](const backend::Result &r) {
-                      if (!r.ok)
-                          return;
-                      applyStatus(r.data);
-                      emit cleared();
-                  });
+    source()->clearSettings(app::replyOn(this, [this](const backend::Result &r) {
+        if (!r.ok)
+            return;
+        applyStatus(r.data);
+        emit cleared();
+    }));
 }
 
 void SettingsController::importFavorites(const QString &userId)

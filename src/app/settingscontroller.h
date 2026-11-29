@@ -1,5 +1,8 @@
 #pragma once
 
+#include "backend/source/sourceservice.h"
+#include "backendaccess.h"
+
 #include <QJsonValue>
 #include <QObject>
 #include <QQmlEngine>
@@ -67,7 +70,11 @@ signals:
 
 private:
     void applyStatus(const QJsonValue &data);
-    void post(const QString &path, const QString &userId, const QString &apiKey, bool validate);
+    void store(const QString &userId, const QString &apiKey, bool validate);
+    static panbooru::backend::SourceService *source()
+    {
+        return panbooru::app::service<panbooru::backend::SourceService>();
+    }
 
     bool m_configured = false;
     bool m_validated = false;

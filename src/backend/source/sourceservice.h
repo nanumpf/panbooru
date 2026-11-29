@@ -14,14 +14,11 @@ namespace panbooru::backend
 
 class GelbooruFetcher;
 
-/// Gelbooru source: search, tags, autocomplete, date bounds, post by id, and the credential
-/// settings routes (docs/NATIVE-PLAN.md sections 6, N3, N4).
+/// Gelbooru source: search, tags, autocomplete, date bounds, post by id, rate-limit status and the
+/// credential settings (docs/NATIVE-PLAN.md sections 6, N3, N4).
 ///
-/// Routes (legacy paths and shapes, see docs/api/source and docs/api/settings):
-///   POST /api/source/gelbooru/search | date-bounds | tags | autocomplete
-///   GET  /api/source/gelbooru/posts/:id
-///   GET  /api/source/gelbooru/status         rate-limit state (new)
-///   GET/POST/DELETE /api/settings/gelbooru   POST /api/settings/gelbooru/validate
+/// Upstream failures come back as SOURCE_AUTH_REQUIRED, RATE_LIMITED (with `retryAfterMs` in
+/// `extra`), UPSTREAM_UNAVAILABLE (retryable) or UPSTREAM_INVALID.
 ///
 /// Posts get `mediaRef` = MediaRef::item(itemId) when `(gelbooru, id)` is already a saved item,
 /// otherwise MediaRef::remote(fileUrl). They also carry `previewRef` and `sampleRef` (remote refs
@@ -32,7 +29,29 @@ class SourceService : public Service
     Q_OBJECT
 public:
     explicit SourceService(Backend &backend);
-    void registerRoutes(Router &router) override;
+
+    /// `{posts: [post], total?}`: one page of 20. In a safe workspace the rating filter is
+    /// intersected with General and the query's own rating terms are dropped.
+    void search(const QString &query, const QStringList &ratings, qint64 page, Reply reply);
+    /// `{fromId?, toId?}` for local `YYYY-MM-DD` days in `timeZone` (either may be empty).
+    /// BAD_REQUEST for invalid or inverted dates.
+    void dateBounds(const QString &from, const QString &to, const QString &timeZone, Reply reply);
+    /// `{post}`. BAD_REQUEST for a non-numeric id, NOT_FOUND (also for a hidden post in safe mode).
+    void postById(const QString &id, Reply reply);
+    /// `{tags: [{name, category, count}]}`.
+    void tags(const QStringList &names, Reply reply);
+    /// `{suggestions: [{name, category, count}]}` for the last typed term.
+    void autocomplete(const QString &pattern, Reply reply);
+    /// Rate-limit state: `{limited, retryAfterMs, consecutiveFailures, api, media}`.
+    void status(Reply reply);
+    /// `{configured, validated, userId?, unavailable?}`. Retries an unreadable keychain.
+    void settings(Reply reply);
+    /// Stores credentials without validating them (tests, tools). BAD_REQUEST, SECRET_UNAVAILABLE.
+    void saveSettings(const QString &userId, const QString &apiKey, Reply reply);
+    /// Validates `userId`/`apiKey` against Gelbooru and stores them, or with both empty validates
+    /// the stored ones. SOURCE_AUTH_REQUIRED when rejected.
+    void validateSettings(const QString &userId, const QString &apiKey, Reply reply);
+    void clearSettings(Reply reply);
 
     struct PostResult {
         enum class Status { Ok, NotFound, Failed } status = Status::Failed;
@@ -58,17 +77,6 @@ private:
         std::optional<qint64> fromId;
         std::optional<qint64> toId;
     };
-
-    void search(const Request &request, Reply reply);
-    void dateBounds(const Request &request, Reply reply);
-    void postById(const Request &request, Reply reply);
-    void tags(const Request &request, Reply reply);
-    void autocomplete(const Request &request, Reply reply);
-    void status(const Request &request, Reply reply);
-    void getSettings(const Request &request, Reply reply);
-    void saveSettings(const Request &request, Reply reply);
-    void validateSettings(const Request &request, Reply reply);
-    void clearSettings(const Request &request, Reply reply);
 
     /// Post JSON array with `mediaRef` (and preview/sample refs) filled in.
     /// Adds media refs, remembers every post's rating in `Backend::ratings()` and, in a safe

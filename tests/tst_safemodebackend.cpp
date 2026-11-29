@@ -3,6 +3,7 @@
 // and the media gate.
 
 #include "backend/media/derivativeservice.h"
+#include "svccall.h"
 #include "backend/net/gelboorufetcher.h"
 #include "backend/workspaces/workspaceservice.h"
 #include "backendtestutil.h"
@@ -102,7 +103,7 @@ QByteArray postsBody(const QList<QJsonObject> &posts, qint64 count)
 }
 
 /// Answers every search with one post per rating (ids 701..704), and `id=` lookups with that post.
-FakeResponse gelbooru(const FakeRequest &request)
+FakeResponse gelbooruServer(const FakeRequest &request)
 {
     const QUrlQuery q = queryOf(request);
     QList<QJsonObject> posts;
@@ -903,11 +904,10 @@ private slots:
         QFETCH(QStringList, ratings);
         QFETCH(QString, tags);
         TestBackend tb;
-        FakeHttpServer server(gelbooru);
+        FakeHttpServer server(gelbooruServer);
         attach(tb, server);
         tb.backend->setSafeMode(true);
-        const Result r = tb.call("POST", "/api/source/gelbooru/search",
-                                 QJsonObject{{"query", query}, {"ratings", QJsonArray::fromStringList(ratings)}});
+        const Result r = svc::search(svc::be(tb), QJsonObject{{"query", query}, {"ratings", QJsonArray::fromStringList(ratings)}});
         QVERIFY2(r.ok, qPrintable(r.message));
         QCOMPARE(server.requests().size(), 1);
         QCOMPARE(upstreamTags(server.requests().first()), tags);
@@ -930,13 +930,12 @@ private slots:
     void sourceSafeSearchWithoutGeneralSkipsUpstream()
     {
         TestBackend tb;
-        FakeHttpServer server(gelbooru);
+        FakeHttpServer server(gelbooruServer);
         attach(tb, server);
         tb.backend->setSafeMode(true);
         for (const QStringList &ratings :
              {QStringList{"explicit"}, QStringList{"sensitive", "questionable", "explicit"}}) {
-            const Result r = tb.call("POST", "/api/source/gelbooru/search",
-                                     QJsonObject{{"query", "cat"}, {"ratings", QJsonArray::fromStringList(ratings)}});
+            const Result r = svc::search(svc::be(tb), QJsonObject{{"query", "cat"}, {"ratings", QJsonArray::fromStringList(ratings)}});
             QVERIFY(r.ok);
             QVERIFY(obj(r).value("posts").toArray().isEmpty());
             QCOMPARE(obj(r).value("total").toInt(-1), 0);
@@ -947,10 +946,9 @@ private slots:
     void sourceNormalSearchUnchanged()
     {
         TestBackend tb;
-        FakeHttpServer server(gelbooru);
+        FakeHttpServer server(gelbooruServer);
         attach(tb, server);
-        const Result r = tb.call("POST", "/api/source/gelbooru/search",
-                                 QJsonObject{{"query", "cat rating:explicit"}, {"ratings", QJsonArray()}});
+        const Result r = svc::search(svc::be(tb), QJsonObject{{"query", "cat rating:explicit"}, {"ratings", QJsonArray()}});
         QVERIFY(r.ok);
         QCOMPARE(upstreamTags(server.requests().first()), QString("cat rating:explicit"));
         QCOMPARE(obj(r).value("posts").toArray().size(), 4);
@@ -973,16 +971,16 @@ private slots:
     void sourceSinglePost()
     {
         TestBackend tb;
-        FakeHttpServer server(gelbooru);
+        FakeHttpServer server(gelbooruServer);
         attach(tb, server);
         for (int i = 0; i < 4; ++i)
-            QVERIFY(tb.call("GET", QStringLiteral("/api/source/gelbooru/posts/%1").arg(701 + i)).ok);
+            QVERIFY(svc::post(svc::be(tb), QString::number(701 + i)).ok);
         tb.backend->setSafeMode(true);
-        const Result general = tb.call("GET", "/api/source/gelbooru/posts/701");
+        const Result general = svc::post(svc::be(tb), "701");
         QVERIFY(general.ok);
         QCOMPARE(obj(general).value("post").toObject().value("id").toString(), QString("701"));
         for (int i = 1; i < 4; ++i) {
-            const Result r = tb.call("GET", QStringLiteral("/api/source/gelbooru/posts/%1").arg(701 + i));
+            const Result r = svc::post(svc::be(tb), QString::number(701 + i));
             QCOMPARE(r.status, 404);
             QVERIFY(!jsonText(r).contains(QStringLiteral("%1").arg(701 + i)));
         }

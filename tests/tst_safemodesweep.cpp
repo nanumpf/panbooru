@@ -9,6 +9,7 @@
 // still registered on the legacy Router are listed as "GET /path" and counted the same way.
 
 #include "backend/media/mediaref.h"
+#include "svccall.h"
 #include "backend/net/gelboorufetcher.h"
 #include "backend/workspaces/workspaceservice.h"
 #include "backendtestutil.h"
@@ -28,9 +29,9 @@ namespace
 {
 /// Every GET and PAGEDATA route registered in src/backend (pattern as registered).
 const QStringList kRoutes{
-    "GET /api/source/gelbooru/posts/:id",
-    "GET /api/source/gelbooru/status",
-    "GET /api/settings/gelbooru",
+    "SourceService::postById",
+    "SourceService::status",
+    "SourceService::settings",
     "GET /api/library/albums",
     "GET /api/library/albums/membership",
     "GET /api/library/album-lookup",
@@ -54,6 +55,14 @@ const QStringList kRoutes{
 
 /// Typed service methods that are not swept, with the reason.
 const QHash<QString, QString> kNotSwept{
+    {"SourceService::search", "swept below in a normal workspace to collect refs; safe-mode "
+                              "search filtering is covered by tst_safemodebackend"},
+    {"SourceService::dateBounds", "returns post ids only"},
+    {"SourceService::tags", "tag metadata only, no posts"},
+    {"SourceService::autocomplete", "tag names only, no posts"},
+    {"SourceService::saveSettings", "write"},
+    {"SourceService::validateSettings", "write"},
+    {"SourceService::clearSettings", "write"},
     {"WorkspaceService::create", "write; returns the new, empty workspace"},
     {"WorkspaceService::rename", "write"},
     {"WorkspaceService::remove", "write"},
@@ -147,7 +156,7 @@ QByteArray body(const QList<QJsonObject> &posts)
         .toJson(QJsonDocument::Compact);
 }
 
-FakeResponse gelbooru(const FakeRequest &request)
+FakeResponse gelbooruServer(const FakeRequest &request)
 {
     QList<QJsonObject> posts;
     for (int i = 0; i < kRatings.size(); ++i)
@@ -249,13 +258,12 @@ private slots:
     {
         TestBackend tb;
         Backend &b = *tb.backend;
-        FakeHttpServer server(gelbooru);
+        FakeHttpServer server(gelbooruServer);
         qobject_cast<GelbooruFetcher *>(b.fetcher())
             ->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
 
         // Explore, in a normal workspace: refs of every rating are handed out and remembered.
-        const Result search = call(b, "POST", "/api/source/gelbooru/search",
-                                   QJsonObject{{"query", "cat"}, {"ratings", QJsonArray()}});
+        const Result search = svc::search(svc::be(b), QJsonObject{{"query", "cat"}, {"ratings", QJsonArray()}});
         QVERIFY2(search.ok, qPrintable(search.message));
         const QJsonArray found = search.data.toObject().value("posts").toArray();
         QCOMPARE(found.size(), 4);
@@ -361,9 +369,11 @@ private slots:
             calls[route].append({route + " " + label, [start] { return awaitReply(start); }});
         };
         for (int i = 0; i < kRatings.size(); ++i)
-            add(kRoutes[0], "GET", QStringLiteral("/api/source/gelbooru/posts/%1").arg(kFirstPost + i));
-        add(kRoutes[1], "GET", "/api/source/gelbooru/status");
-        add(kRoutes[2], "GET", "/api/settings/gelbooru");
+            addTyped(kRoutes[0], QString::number(kFirstPost + i), [&b, i](Reply r) {
+                b.service<SourceService>()->postById(QString::number(kFirstPost + i), std::move(r));
+            });
+        addTyped(kRoutes[1], "", [&b](Reply r) { b.service<SourceService>()->status(std::move(r)); });
+        addTyped(kRoutes[2], "", [&b](Reply r) { b.service<SourceService>()->settings(std::move(r)); });
         add(kRoutes[3], "GET", "/api/library/albums");
         for (const Item &it : L.all()) {
             add(kRoutes[4], "GET", "/api/library/albums/membership?itemId=" + it.id);

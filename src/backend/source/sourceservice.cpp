@@ -25,22 +25,6 @@ constexpr int kTagChunk = 100;
 constexpr int kMaxCredentialUserId = 64;
 constexpr int kMaxCredentialApiKey = 256;
 
-QString bodyString(const QJsonValue &body, const QString &key)
-{
-    const QJsonValue v = body.isObject() ? body.toObject().value(key) : QJsonValue();
-    return v.isString() ? v.toString() : QString();
-}
-
-QStringList stringList(const QJsonValue &v)
-{
-    QStringList out;
-    if (v.isArray())
-        for (const QJsonValue &item : v.toArray())
-            if (item.isString())
-                out << item.toString();
-    return out;
-}
-
 QString placeholders(int n)
 {
     QStringList p;
@@ -76,43 +60,26 @@ GelbooruFetcher *SourceService::gelbooruFetcher() const
     return qobject_cast<GelbooruFetcher *>(backend().fetcher());
 }
 
-void SourceService::registerRoutes(Router &router)
-{
-    auto bind = [this](void (SourceService::*fn)(const Request &, Reply)) {
-        return [this, fn](const Request &req, Reply reply) { (this->*fn)(req, std::move(reply)); };
-    };
-    router.add("POST", "/api/source/gelbooru/search", bind(&SourceService::search));
-    router.add("POST", "/api/source/gelbooru/date-bounds", bind(&SourceService::dateBounds));
-    router.add("POST", "/api/source/gelbooru/tags", bind(&SourceService::tags));
-    router.add("POST", "/api/source/gelbooru/autocomplete", bind(&SourceService::autocomplete));
-    router.add("GET", "/api/source/gelbooru/posts/:id", bind(&SourceService::postById));
-    router.add("GET", "/api/source/gelbooru/status", bind(&SourceService::status));
-    router.add("GET", "/api/settings/gelbooru", bind(&SourceService::getSettings));
-    router.add("POST", "/api/settings/gelbooru", bind(&SourceService::saveSettings));
-    router.add("DELETE", "/api/settings/gelbooru", bind(&SourceService::clearSettings));
-    router.add("POST", "/api/settings/gelbooru/validate", bind(&SourceService::validateSettings));
-}
-
 Result SourceService::failureFor(const UpstreamResult &u)
 {
     using Reason = UpstreamResult::Reason;
     switch (u.reason) {
     case Reason::Auth:
-        return Result::failure(502, "SOURCE_AUTH_REQUIRED", "Gelbooru rejected the request");
+        return Result::error("SOURCE_AUTH_REQUIRED", "Gelbooru rejected the request");
     case Reason::RateLimited: {
-        Result r = Result::failure(429, "RATE_LIMITED",
+        Result r = Result::error("RATE_LIMITED",
                                    "Gelbooru is rate limiting requests. Try again shortly.", true);
         r.extra.insert(QStringLiteral("retryAfterMs"), double(u.retryAfterMs));
         return r;
     }
     case Reason::Unavailable:
-        return Result::failure(502, "UPSTREAM_UNAVAILABLE", "Gelbooru could not be reached", true);
+        return Result::error("UPSTREAM_UNAVAILABLE", "Gelbooru could not be reached", true);
     case Reason::Credentials:
-        return Result::failure(502, "SOURCE_AUTH_REQUIRED",
+        return Result::error("SOURCE_AUTH_REQUIRED",
                                "The saved Gelbooru credentials could not be read. Open Settings to "
                                "allow keychain access or validate them again.");
     default:
-        return Result::failure(502, "UPSTREAM_INVALID", "Gelbooru returned an unreadable response");
+        return Result::error("UPSTREAM_INVALID", "Gelbooru returned an unreadable response");
     }
 }
 
@@ -177,18 +144,10 @@ void SourceService::annotate(const QList<gelbooru::Post> &posts,
         this, finish);
 }
 
-void SourceService::search(const Request &request, Reply reply)
+void SourceService::search(const QString &query, const QStringList &ratings, qint64 pageArg,
+                           Reply reply)
 {
-    const QString query = bodyString(request.body, QStringLiteral("query"));
-    const QStringList ratings =
-        stringList(request.body.isObject() ? request.body.toObject().value("ratings")
-                                           : QJsonValue());
-    const QJsonValue pageValue = request.body.isObject() ? request.body.toObject().value("page")
-                                                         : QJsonValue();
-    qint64 page = 0;
-    if (pageValue.isDouble() && pageValue.toDouble() >= 0 &&
-        pageValue.toDouble() == double(qint64(pageValue.toDouble())))
-        page = qint64(pageValue.toDouble());
+    const qint64 page = qMax<qint64>(0, pageArg);
     QString effectiveQuery = query;
     QStringList effectiveRatings = ratings;
     if (backend().safeMode()) {
@@ -250,9 +209,8 @@ void SourceService::fetchPost(const QString &id, QObject *context,
                      });
 }
 
-void SourceService::postById(const Request &request, Reply reply)
+void SourceService::postById(const QString &id, Reply reply)
 {
-    const QString id = request.params.value("id").toString();
     static const QRegularExpression digits(QStringLiteral("^\\d+$"));
     if (!digits.match(id).hasMatch()) {
         reply(Result::badRequest(QStringLiteral("Post id is invalid")));
@@ -399,10 +357,8 @@ void SourceService::lookupTags(const QStringList &names, QObject *context,
         });
 }
 
-void SourceService::tags(const Request &request, Reply reply)
+void SourceService::tags(const QStringList &names, Reply reply)
 {
-    const QStringList names = stringList(
-        request.body.isObject() ? request.body.toObject().value("names") : QJsonValue());
     lookupTags(names, this, [reply](TagsResult r) {
         if (!r.ok) {
             reply(failureFor(r.upstream));
@@ -415,9 +371,8 @@ void SourceService::tags(const Request &request, Reply reply)
     });
 }
 
-void SourceService::autocomplete(const Request &request, Reply reply)
+void SourceService::autocomplete(const QString &pattern, Reply reply)
 {
-    const QString pattern = bodyString(request.body, QStringLiteral("pattern"));
     m_client.request({{"s", "tag"}, {"q", "index"}, {"name_pattern", gelbooru::tagPrefix(pattern)},
                       {"orderby", "count"}, {"limit", "10"}},
                      this, [reply](UpstreamResult u) {
@@ -433,11 +388,10 @@ void SourceService::autocomplete(const Request &request, Reply reply)
                      });
 }
 
-void SourceService::dateBounds(const Request &request, Reply reply)
+void SourceService::dateBounds(const QString &from, const QString &to, const QString &timeZone,
+                               Reply reply)
 {
-    const QString from = bodyString(request.body, QStringLiteral("from"));
-    const QString to = bodyString(request.body, QStringLiteral("to"));
-    const QString tz = core::validTimeZone(bodyString(request.body, QStringLiteral("timeZone")));
+    const QString tz = core::validTimeZone(timeZone);
     if ((!from.isEmpty() && !core::isCivilDate(from)) || (!to.isEmpty() && !core::isCivilDate(to)) ||
         core::rangeInverted(from, to)) {
         reply(Result::badRequest(QStringLiteral("Posted dates are invalid or out of order")));
@@ -523,7 +477,7 @@ void SourceService::dateBounds(const Request &request, Reply reply)
                 failure->reason == UpstreamResult::Reason::Unavailable)
                 reply(failureFor(*failure));
             else
-                reply(Result::failure(502, "UPSTREAM_INVALID",
+                reply(Result::error("UPSTREAM_INVALID",
                                       "The posted date could not be resolved. Try again."));
             return;
         }
@@ -556,7 +510,7 @@ void SourceService::dateBounds(const Request &request, Reply reply)
     }
 }
 
-void SourceService::status(const Request &, Reply reply)
+void SourceService::status(Reply reply)
 {
     QJsonObject o{{"limited", false}, {"retryAfterMs", 0}, {"consecutiveFailures", 0}};
     if (GelbooruFetcher *f = gelbooruFetcher()) {
@@ -594,7 +548,7 @@ QJsonObject SourceService::settingsJson() const
     return QJsonObject{{"configured", true}, {"validated", validated}, {"userId", c.userId}};
 }
 
-void SourceService::getSettings(const Request &, Reply reply)
+void SourceService::settings(Reply reply)
 {
     // Opening Settings retries a keychain read that was denied or cancelled (it may prompt).
     backend().secrets().retryUnreadable();
@@ -629,25 +583,25 @@ bool replaceCredentials(SecretStore &s, const Credentials &next)
 }
 } // namespace
 
-void SourceService::saveSettings(const Request &request, Reply reply)
+void SourceService::saveSettings(const QString &rawUserId, const QString &rawApiKey, Reply reply)
 {
-    const QString userId = bodyString(request.body, QStringLiteral("userId")).trimmed();
-    const QString apiKey = bodyString(request.body, QStringLiteral("apiKey")).trimmed();
+    const QString userId = rawUserId.trimmed();
+    const QString apiKey = rawApiKey.trimmed();
     if (!credentialsValid(userId, apiKey)) {
         reply(Result::badRequest(QStringLiteral("Credentials are invalid")));
         return;
     }
-    // Unvalidated store (legacy route, tests). The app UI only uses .../validate.
+    // Unvalidated store (tests, tools). The app UI only uses validateSettings.
     SecretStore &s = backend().secrets();
     if (!replaceCredentials(s, Credentials{userId, apiKey}) ||
         !s.set(gelbooru_keys::validated, QStringLiteral("0"))) {
-        reply(Result::failure(500, "SECRET_UNAVAILABLE", "Credentials could not be stored"));
+        reply(Result::error("SECRET_UNAVAILABLE", "Credentials could not be stored"));
         return;
     }
     reply(Result::success(settingsJson()));
 }
 
-void SourceService::clearSettings(const Request &, Reply reply)
+void SourceService::clearSettings(Reply reply)
 {
     SecretStore &s = backend().secrets();
     s.remove(gelbooru_keys::userId);
@@ -657,10 +611,10 @@ void SourceService::clearSettings(const Request &, Reply reply)
 }
 
 
-void SourceService::validateSettings(const Request &request, Reply reply)
+void SourceService::validateSettings(const QString &rawUserId, const QString &rawApiKey, Reply reply)
 {
-    QString userId = bodyString(request.body, QStringLiteral("userId")).trimmed();
-    QString apiKey = bodyString(request.body, QStringLiteral("apiKey")).trimmed();
+    QString userId = rawUserId.trimmed();
+    QString apiKey = rawApiKey.trimmed();
     const bool explicitCredentials = !userId.isEmpty() || !apiKey.isEmpty();
     if (explicitCredentials) {
         if (!credentialsValid(userId, apiKey)) {
@@ -670,7 +624,7 @@ void SourceService::validateSettings(const Request &request, Reply reply)
     } else {
         if (!credentialsReadable(backend().secrets())) {
             backend().secrets().retryUnreadable();
-            reply(Result::failure(503, "SECRET_UNAVAILABLE",
+            reply(Result::error("SECRET_UNAVAILABLE",
                                   "The saved credentials could not be read from the keychain"));
             return;
         }
@@ -695,7 +649,7 @@ void SourceService::validateSettings(const Request &request, Reply reply)
                          SecretStore &s = backend().secrets();
                          if (u.ok && !rejected) {
                              if (explicitCredentials && !replaceCredentials(s, probe)) {
-                                 reply(Result::failure(500, "SECRET_UNAVAILABLE",
+                                 reply(Result::error("SECRET_UNAVAILABLE",
                                                        "Credentials could not be stored. The "
                                                        "saved ones are still in use"));
                                  return;
@@ -707,7 +661,7 @@ void SourceService::validateSettings(const Request &request, Reply reply)
                          if (!explicitCredentials)
                              s.set(gelbooru_keys::validated, QStringLiteral("0"));
                          if (rejected)
-                             reply(Result::failure(502, "SOURCE_AUTH_REQUIRED",
+                             reply(Result::error("SOURCE_AUTH_REQUIRED",
                                                    "Gelbooru rejected the credentials"));
                          else
                              reply(failureFor(u));

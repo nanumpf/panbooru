@@ -605,11 +605,14 @@ void CollectionImportService::registerRoutes(Router &router)
             create(std::nullopt, std::nullopt, std::move(reply));
             return;
         }
-        QJsonObject body{{"from", parsed.applied.postedFrom},
-                         {"to", parsed.applied.postedTo},
-                         {"timeZone", core::validTimeZone(draft.value(QStringLiteral("timeZone")).toString())}};
-        backend().router().dispatch(
-            QStringLiteral("POST"), QStringLiteral("/api/source/gelbooru/date-bounds"), body,
+        SourceService *gelbooru = backend().service<SourceService>();
+        if (!gelbooru) {
+            reply(Result::internal(QStringLiteral("The source is not available")));
+            return;
+        }
+        gelbooru->dateBounds(
+            parsed.applied.postedFrom, parsed.applied.postedTo,
+            core::validTimeZone(draft.value(QStringLiteral("timeZone")).toString()),
             [create, reply = std::move(reply)](const Result &bounds) mutable {
                 if (!bounds.ok) {
                     reply(bounds);

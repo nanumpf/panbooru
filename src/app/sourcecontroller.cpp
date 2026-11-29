@@ -44,30 +44,33 @@ void SourceController::cancel(int token)
 int SourceController::search(const QString &query, int page, const QVariant &ratings)
 {
     const int token = begin();
-    QJsonObject body{{"query", query}, {"page", page}};
+    SearchArgs args{query, {}, page};
     if (ratings.isValid() && !ratings.isNull()) {
-        QJsonArray list;
         const QVariantList values = ratings.toList();
         for (const QVariant &r : values)
-            list.append(r.toString().toLower());
-        body.insert("ratings", list);
+            args.ratings.append(r.toString().toLower());
     }
-    sendSearch(token, body, 0);
+    sendSearch(token, args, 0);
     return token;
 }
 
-void SourceController::sendSearch(int token, const QJsonObject &body, int attempt)
+bool SourceController::isTransient(const Result &r)
 {
-    panbooru::app::dispatch(
-        this, "POST", "/api/source/gelbooru/search", body,
-        [this, token, body, attempt](const Result &r) {
+    return !r.ok && (r.code == QLatin1String("UPSTREAM_UNAVAILABLE")
+                     || r.code == QLatin1String("UPSTREAM_INVALID")
+                     || r.code == QLatin1String("INTERNAL") || r.code == QLatin1String("TIMEOUT"));
+}
+
+void SourceController::sendSearch(int token, const SearchArgs &args, int attempt)
+{
+    source()->search(args.query, args.ratings, args.page, panbooru::app::replyOn(this,
+        [this, token, args, attempt](const Result &r) {
             if (!m_active.contains(token))
                 return;
-            const bool transient = !r.ok && (r.status == 0 || r.status >= 500);
-            if (transient && attempt < int(std::size(kRetryDelaysMs))) {
-                QTimer::singleShot(kRetryDelaysMs[attempt], this, [this, token, body, attempt]() {
+            if (isTransient(r) && attempt < int(std::size(kRetryDelaysMs))) {
+                QTimer::singleShot(kRetryDelaysMs[attempt], this, [this, token, args, attempt]() {
                     if (m_active.contains(token))
-                        sendSearch(token, body, attempt + 1);
+                        sendSearch(token, args, attempt + 1);
                 });
                 return;
             }
@@ -80,7 +83,7 @@ void SourceController::sendSearch(int token, const QJsonObject &body, int attemp
             const QJsonObject data = r.data.toObject();
             emit searchFinished(token, true, data.value("posts").toArray().toVariantList(),
                                 data.value("total").toDouble(0), QString());
-        });
+        }));
 }
 
 // ---- autocomplete ---------------------------------------------------------------------------
@@ -100,13 +103,11 @@ int SourceController::suggest(const QString &value)
         });
         return token;
     }
-    panbooru::app::dispatch(
-        this, "POST", "/api/source/gelbooru/autocomplete", QJsonObject{{"pattern", last}},
-        [this, token](const Result &r) {
-            if (!finish(token) || token != m_suggestToken || !r.ok)
-                return;
-            emit suggestionsReady(token, r.data.toObject().value("suggestions").toArray().toVariantList());
-        });
+    source()->autocomplete(last, panbooru::app::replyOn(this, [this, token](const Result &r) {
+        if (!finish(token) || token != m_suggestToken || !r.ok)
+            return;
+        emit suggestionsReady(token, r.data.toObject().value("suggestions").toArray().toVariantList());
+    }));
     return token;
 }
 
@@ -119,8 +120,9 @@ int SourceController::dateBounds(const QString &from, const QString &to)
         QJsonDocument::fromJson(
             panbooru::core::dateBoundsRequestBody(from, to, panbooru::core::clientTimeZone()))
             .object();
-    panbooru::app::dispatch(this, "POST", "/api/source/gelbooru/date-bounds", body,
-                            [this, token](const Result &r) {
+    source()->dateBounds(body.value("from").toString(), body.value("to").toString(),
+                         body.value("timeZone").toString(),
+                         panbooru::app::replyOn(this, [this, token](const Result &r) {
                                 if (!finish(token))
                                     return;
                                 QVariantMap bounds;
@@ -130,7 +132,7 @@ int SourceController::dateBounds(const QString &from, const QString &to)
                                 if (r.ok && d.value("toId").isDouble())
                                     bounds.insert("toId", d.value("toId").toDouble());
                                 emit dateBoundsFinished(token, r.ok && !r.data.isNull(), bounds);
-                            });
+                            }));
     return token;
 }
 
@@ -139,13 +141,11 @@ int SourceController::dateBounds(const QString &from, const QString &to)
 int SourceController::lookupTags(const QStringList &names)
 {
     const int token = begin();
-    panbooru::app::dispatch(
-        this, "POST", "/api/source/gelbooru/tags",
-        QJsonObject{{"names", QJsonArray::fromStringList(names)}}, [this, token](const Result &r) {
-            if (!finish(token))
-                return;
-            emit tagsFinished(token, r.ok, r.data.toObject().value("tags").toArray().toVariantList());
-        });
+    source()->tags(names, panbooru::app::replyOn(this, [this, token](const Result &r) {
+        if (!finish(token))
+            return;
+        emit tagsFinished(token, r.ok, r.data.toObject().value("tags").toArray().toVariantList());
+    }));
     return token;
 }
 
@@ -153,9 +153,7 @@ int SourceController::tagCategories(const QStringList &names, const QJSValue &ca
 {
     const int token = begin();
     QJSValue cb = callback;
-    panbooru::app::dispatch(
-        this, "POST", "/api/source/gelbooru/tags",
-        QJsonObject{{"names", QJsonArray::fromStringList(names)}},
+    source()->tags(names, panbooru::app::replyOn(this,
         [this, token, cb](const Result &r) mutable {
             if (!finish(token) || !cb.isCallable())
                 return;
@@ -170,29 +168,27 @@ int SourceController::tagCategories(const QStringList &names, const QJSValue &ca
                     categories.insert(m.value("name").toString(), m.value("category"));
             }
             const QVariantMap out{{"ok", r.ok},
-                                  {"status", r.status},
+                                  {"code", r.code},
                                   {"categories", categories},
                                   {"tags", tags},
                                   {"data", QVariantMap{{"tags", tags}}}};
             const QJSValue result = cb.call({engine->toScriptValue(out)});
             if (result.isError())
                 qWarning().noquote() << "tagCategories callback error:" << result.toString();
-        });
+        }));
     return token;
 }
 
 int SourceController::post(const QString &id)
 {
     const int token = begin();
-    panbooru::app::dispatch(
-        this, "GET", "/api/source/gelbooru/posts/" + panbooru::app::encodeSegment(id),
-        QJsonValue::Undefined, [this, token](const Result &r) {
-            if (!finish(token))
-                return;
-            emit postFinished(token, r.ok, r.status,
-                              r.ok ? r.data.toObject().value("post").toObject().toVariantMap()
-                                   : QVariantMap());
-        });
+    source()->postById(id, panbooru::app::replyOn(this, [this, token](const Result &r) {
+        if (!finish(token))
+            return;
+        emit postFinished(token, r.ok, r.code,
+                          r.ok ? r.data.toObject().value("post").toObject().toVariantMap()
+                               : QVariantMap());
+    }));
     return token;
 }
 
@@ -203,8 +199,7 @@ void SourceController::refreshStatus()
     if (m_statusInFlight)
         return;
     m_statusInFlight = true;
-    panbooru::app::dispatch(this, "GET", "/api/source/gelbooru/status", QJsonValue::Undefined,
-                            [this](const Result &r) {
+    source()->status(panbooru::app::replyOn(this, [this](const Result &r) {
                                 m_statusInFlight = false;
                                 if (!r.ok)
                                     return;
@@ -212,7 +207,7 @@ void SourceController::refreshStatus()
                                 applyStatus(o.value("limited").toBool(),
                                             int(o.value("retryAfterMs").toDouble()),
                                             o.value("consecutiveFailures").toInt());
-                            });
+                            }));
 }
 
 void SourceController::applyStatus(bool limited, int retryAfterMs, int failures)

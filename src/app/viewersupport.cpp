@@ -2,6 +2,7 @@
 
 #include "apibridge.h"
 #include "backend/media/derivativeservice.h"
+#include "backend/source/sourceservice.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -41,11 +42,9 @@ void ViewerSupport::ensureTags(const QStringList &names)
     auto *bridge = ApiBridge::create(nullptr, nullptr);
     const auto batches = m_cache.planFetch(names);
     for (const QStringList &batch : batches) {
-        const QJsonValue json = QJsonValue::fromVariant(QVariantMap{{"names", QVariant(batch)}});
         QPointer<ViewerSupport> self(this);
-        bridge->backend()->router().dispatch(
-            QStringLiteral("POST"), QStringLiteral("/api/source/gelbooru/tags"), json,
-            [self, batch](const panbooru::backend::Result &r) {
+        bridge->backend()->service<panbooru::backend::SourceService>()->tags(
+            batch, [self, batch](const panbooru::backend::Result &r) {
                 // Replies may come from any thread; the cache is touched on the GUI thread only.
                 if (!self)
                     return;

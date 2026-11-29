@@ -1,4 +1,5 @@
 #include "backend/jobs/collectionimportservice.h"
+#include "svccall.h"
 #include "jobsfakes.h"
 
 #include <QtTest>
@@ -333,8 +334,7 @@ private slots:
         auto *service = backend->service<CollectionImportService>();
         service->setRequestGapMs(0);
         service->setRetryDelayMs(1);
-        QVERIFY(backend->router().call("POST", "/api/settings/gelbooru",
-                                       QJsonObject{{"userId", "42"}, {"apiKey", "SECRETKEY"}}).ok);
+        QVERIFY(svc::saveSettings(svc::be(backend), QJsonObject{{"userId", "42"}, {"apiKey", "SECRETKEY"}}).ok);
         const int total = 25;
         FakeFetcher *fake = install(*backend, [total](const QUrlQuery &q) -> std::optional<QByteArray> {
             const QString s = q.queryItemValue("s");
