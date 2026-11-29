@@ -1,0 +1,421 @@
+#include "exploresearch.h"
+
+#include "core/posteddate.h"
+#include "core/postedwindow.h"
+#include "sourcecontroller.h"
+#include "workspacecontroller.h"
+
+#include <QDateTime>
+#include <QRandomGenerator>
+
+#include <utility>
+
+using namespace panbooru::core;
+
+/// One shared posted-window lookup. `done` with no `result` never stays in the cache.
+struct ExploreSearch::WindowEntry {
+    QString key;
+    bool done = false;
+    std::optional<SearchFilters> result; // only fromId / toId are meaningful
+    QList<WindowHandler> waiters;
+};
+
+namespace
+{
+qint64 nowMs()
+{
+    return QDateTime::currentMSecsSinceEpoch();
+}
+
+QString windowKey(const SearchFilters &f)
+{
+    return lookupKey(f.postedFrom, f.postedTo, clientTimeZone());
+}
+} // namespace
+
+ExploreSearch::ExploreSearch(QObject *parent) : QObject(parent)
+{
+    m_gapTimer.setSingleShot(true);
+    m_gapTimer.setInterval(int(explorePageGapMs));
+    connect(&m_gapTimer, &QTimer::timeout, this, &ExploreSearch::loadMore);
+}
+
+ExploreSearch::~ExploreSearch()
+{
+    cancelSearches();
+}
+
+void ExploreSearch::setSource(SourceController *source)
+{
+    if (m_source == source)
+        return;
+    cancelSearches();
+    if (m_source)
+        disconnect(m_source, nullptr, this, nullptr);
+    m_source = source;
+    m_bounds.clear();
+    m_windows.clear();
+    if (m_source) {
+        connect(m_source, &SourceController::searchFinished, this,
+                [this](int token, bool ok, const QVariantList &posts, double total, const QString &) {
+                    onSearchFinished(token, ok, posts, total);
+                });
+        connect(m_source, &SourceController::dateBoundsFinished, this,
+                &ExploreSearch::onDateBoundsFinished);
+    }
+    emit sourceChanged();
+}
+
+void ExploreSearch::setWorkspace(WorkspaceController *workspace)
+{
+    if (m_workspace == workspace)
+        return;
+    m_workspace = workspace;
+    emit workspaceChanged();
+}
+
+void ExploreSearch::setReady(bool ready)
+{
+    if (m_ready == ready)
+        return;
+    m_ready = ready;
+    emit readyChanged();
+}
+
+void ExploreSearch::setPosts(const QVariantList &posts)
+{
+    m_posts = posts;
+    emit postsChanged();
+}
+
+// ---- requests -------------------------------------------------------------------------------
+
+void ExploreSearch::fetchPage(const QString &tags, int page, const Filters &filters,
+                              PageHandler handler)
+{
+    if (!m_source)
+        return;
+    const QStringList ratings = ratingRestriction(filters);
+    const int token =
+        m_source->search(tags, page, ratings.isEmpty() ? QVariant() : QVariant(ratings));
+    m_searches.insert(token, std::move(handler));
+}
+
+void ExploreSearch::onSearchFinished(int token, bool ok, const QVariantList &posts, double total)
+{
+    const auto it = m_searches.find(token);
+    if (it == m_searches.end())
+        return;
+    const PageHandler handler = std::move(it.value());
+    m_searches.erase(it);
+    handler(ok, posts, total);
+}
+
+void ExploreSearch::cancelSearches()
+{
+    if (m_source) {
+        for (auto it = m_searches.cbegin(); it != m_searches.cend(); ++it)
+            m_source->cancel(it.key());
+    }
+    m_searches.clear();
+}
+
+void ExploreSearch::cancel()
+{
+    ++m_requestId;
+    cancelSearches();
+}
+
+void ExploreSearch::resolveWindow(const Filters &f, WindowHandler handler)
+{
+    if (!f.dated()) {
+        handler(true, Filters{});
+        return;
+    }
+    if (f.resolved()) {
+        Filters window;
+        window.fromId = f.fromId;
+        window.toId = f.toId;
+        handler(true, window);
+        return;
+    }
+    const QString key = windowKey(f);
+    std::shared_ptr<WindowEntry> entry = m_windows.value(key);
+    if (!entry && m_source) {
+        entry = std::make_shared<WindowEntry>();
+        entry->key = key;
+        m_windows.insert(key, entry);
+        m_bounds.insert(m_source->dateBounds(f.postedFrom, f.postedTo), entry);
+    }
+    if (!entry) {
+        handler(false, Filters{});
+        return;
+    }
+    if (entry->done)
+        handler(entry->result.has_value(), entry->result.value_or(Filters{}));
+    else
+        entry->waiters.append(std::move(handler));
+}
+
+void ExploreSearch::onDateBoundsFinished(int token, bool ok, const QVariantMap &bounds)
+{
+    const std::shared_ptr<WindowEntry> entry = m_bounds.take(token);
+    if (!entry)
+        return;
+    entry->done = true;
+    if (ok) {
+        Filters window;
+        const QVariant from = bounds.value("fromId");
+        const QVariant to = bounds.value("toId");
+        if (from.isValid() && !from.isNull())
+            window.fromId = qint64(from.toDouble());
+        if (to.isValid() && !to.isNull())
+            window.toId = qint64(to.toDouble());
+        entry->result = window;
+    } else if (m_windows.value(entry->key) == entry) {
+        m_windows.remove(entry->key);
+    }
+    const QList<WindowHandler> waiters = std::exchange(entry->waiters, {});
+    for (const WindowHandler &waiter : waiters)
+        waiter(entry->result.has_value(), entry->result.value_or(Filters{}));
+}
+
+void ExploreSearch::stageDates(const QString &from, const QString &to)
+{
+    if (!shouldPrefetchWindow(from, to))
+        return;
+    Filters f;
+    f.postedFrom = from;
+    f.postedTo = to;
+    resolveWindow(f, [](bool, const Filters &) {});
+}
+
+// ---- searching ------------------------------------------------------------------------------
+
+void ExploreSearch::restart(const QString &viewId, const QString &query, const QVariantMap &filters)
+{
+    ++m_requestId;
+    cancelSearches();
+    m_ids.clear();
+    setPosts({});
+    if (m_workspace) {
+        m_workspace->storePosts({});
+        m_workspace->resetProgress(viewId);
+    }
+    m_error.clear();
+    m_batchError.clear();
+    m_exhausted = false;
+    changed();
+    if (m_workspace)
+        m_workspace->setApplied(viewId, appliedMap(query, filtersFromMap(filters)));
+    load(viewId, query, filters);
+}
+
+void ExploreSearch::load(const QString &viewId, const QString &query, const QVariantMap &filters)
+{
+    const Filters f = filtersFromMap(filters);
+    const int id = ++m_requestId;
+    m_paging = false;
+    m_loading = true;
+    m_error.clear();
+    m_batchError.clear();
+    m_exhausted = false;
+    m_resolvingDates = f.dated() && !f.resolved();
+    m_resolvingFrom = f.dated() ? f.postedFrom : QString();
+    m_resolvingTo = f.dated() ? f.postedTo : QString();
+    changed();
+
+    const QPointer<ExploreSearch> self(this);
+    resolveWindow(f, [self, this, id, viewId, query, f](bool resolved, const Filters &window) {
+        if (!self || id != m_requestId)
+            return;
+        m_resolvingDates = false;
+        if (!resolved) {
+            m_error = tr("Posted dates could not be resolved");
+            m_loading = false;
+            changed();
+            return;
+        }
+        changed();
+        Filters full = f;
+        if (window.fromId)
+            full.fromId = window.fromId;
+        if (window.toId)
+            full.toId = window.toId;
+        if (f.dated() && window.resolved() && m_workspace)
+            m_workspace->setApplied(viewId, appliedMap(query, full));
+        const QString tags = upstreamQuery(query, full);
+        if (m_workspace) {
+            m_workspace->rememberResultTags(viewId, tags);
+            m_workspace->rememberResultPage(viewId, 0);
+            m_workspace->rememberResultsFilled(viewId, false);
+        }
+        fetchPage(tags, 0, full,
+                  [this, id, viewId, query](bool ok, const QVariantList &list, double total) {
+                      if (id != m_requestId)
+                          return;
+                      m_loading = false;
+                      if (!ok) {
+                          m_error = tr("Search failed");
+                          changed();
+                          return;
+                      }
+                      if (m_workspace)
+                          m_workspace->rememberTotal(viewId, total);
+                      // The first page is shown as delivered; later pages skip ids already here.
+                      m_ids.clear();
+                      for (const QVariant &post : list)
+                          m_ids.insert(post.toMap().value("id").toString());
+                      if (m_workspace)
+                          m_workspace->storePosts(list);
+                      setPosts(list);
+                      const bool filled = list.size() < explorePageSize;
+                      m_exhausted = filled;
+                      if (m_workspace) {
+                          m_workspace->rememberResultsFilled(viewId, filled);
+                          m_workspace->rememberResultPage(viewId, filled ? 0 : 1);
+                      }
+                      m_settledKey = viewId + QLatin1Char(':') + query;
+                      changed();
+                  });
+    });
+}
+
+bool ExploreSearch::adopt(const QString &viewId)
+{
+    ++m_requestId;
+    cancelSearches();
+    m_paging = false;
+    m_loading = false;
+    m_error.clear();
+    m_batchError.clear();
+    const QVariantList stored = m_workspace ? m_workspace->postsFor(viewId) : QVariantList();
+    m_ids.clear();
+    for (const QVariant &post : stored)
+        m_ids.insert(post.toMap().value("id").toString());
+    setPosts(stored);
+    m_exhausted = !stored.isEmpty() && m_workspace && m_workspace->resultsFilled(viewId);
+    changed();
+    return !stored.isEmpty();
+}
+
+void ExploreSearch::loadMore()
+{
+    const MoreDecision decision = decideMore({m_ready, m_loading, m_paging, !m_error.isEmpty(),
+                                              m_exhausted, int(m_posts.size()), nowMs(),
+                                              m_lastPageAt});
+    if (decision == MoreDecision::Skip || !m_workspace)
+        return;
+    if (decision == MoreDecision::Later) {
+        m_gapTimer.start();
+        return;
+    }
+    const int id = m_requestId;
+    const QString viewId = m_workspace->activeId();
+    const QVariantMap view = m_workspace->activeViewMap();
+    const Filters f = viewFilters(view);
+    const int page = m_workspace->resultPage(viewId, int(m_posts.size()), explorePageSize);
+    QString tags = m_workspace->resultTagsFor(viewId);
+    if (tags.isEmpty())
+        tags = upstreamQuery(view.value("query").toString(), f);
+    m_paging = true;
+    m_batchError.clear();
+    changed();
+    fetchPage(tags, page, f, [this, id, viewId, page](bool ok, const QVariantList &list, double total) {
+        if (id != m_requestId)
+            return;
+        m_paging = false;
+        m_lastPageAt = nowMs();
+        if (!ok) {
+            m_batchError = tr("Could not load more results");
+            changed();
+            return;
+        }
+        if (m_workspace)
+            m_workspace->rememberTotal(viewId, total);
+        const PageMerge merge = mergePage(list, m_ids);
+        m_exhausted = merge.filled;
+        if (m_workspace) {
+            m_workspace->rememberResultsFilled(viewId, merge.filled);
+            if (!merge.filled)
+                m_workspace->rememberResultPage(viewId, page + 1);
+        }
+        if (!merge.fresh.isEmpty()) {
+            if (m_workspace)
+                m_workspace->appendPosts(merge.fresh);
+            setPosts(m_posts + merge.fresh);
+        }
+        changed();
+    });
+}
+
+void ExploreSearch::retry()
+{
+    if (m_posts.isEmpty()) {
+        if (!m_workspace)
+            return;
+        const QVariantMap view = m_workspace->activeViewMap();
+        load(view.value("id").toString(), view.value("query").toString(),
+             filtersToMap(viewFilters(view)));
+    } else {
+        m_batchError.clear();
+        changed();
+        loadMore();
+    }
+}
+
+int ExploreSearch::indexOf(const QString &postId) const
+{
+    if (postId.isEmpty() || !m_ids.contains(postId))
+        return -1;
+    for (qsizetype i = 0; i < m_posts.size(); ++i) {
+        if (m_posts.at(i).toMap().value("id").toString() == postId)
+            return int(i);
+    }
+    return -1;
+}
+
+// ---- filter helpers -------------------------------------------------------------------------
+
+QVariantMap ExploreSearch::filtersOf(const QVariantMap &view) const
+{
+    return filtersToMap(viewFilters(view));
+}
+
+QVariantMap ExploreSearch::defaultFilters() const
+{
+    return filtersToMap(defaultSearchFilters());
+}
+
+QVariantMap ExploreSearch::scopeOf(const QVariantMap &view) const
+{
+    return searchScope(view.value("query").toString(), viewFilters(view));
+}
+
+QVariantMap ExploreSearch::savedPayload(const QVariantMap &view) const
+{
+    return savedSearchPayload(view.value("query").toString(), viewFilters(view));
+}
+
+bool ExploreSearch::safeFilterEmpty(const QVariantMap &view, bool safeMode) const
+{
+    return panbooru::core::safeFilterEmpty(viewFilters(view), safeMode);
+}
+
+QString ExploreSearch::loneTag(const QString &query) const
+{
+    return panbooru::core::loneTag(query);
+}
+
+QVariantMap ExploreSearch::submittedFilters(const QVariantMap &requested,
+                                            const QVariantMap &view) const
+{
+    // Same range as Math.floor(Math.random() * 10001).
+    const double seed = double(QRandomGenerator::global()->bounded(10001));
+    return filtersToMap(panbooru::core::submittedFilters(requested, viewFilters(view), seed));
+}
+
+QVariantMap ExploreSearch::tagActionFilters(const QVariantMap &view, bool keep) const
+{
+    return filtersToMap(panbooru::core::tagActionFilters(viewFilters(view), keep));
+}
