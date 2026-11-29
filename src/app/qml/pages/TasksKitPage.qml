@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import Panbooru
 
 // Dev-only gallery of every background-task state, with simulated progress. Start the app with
-// PANBOORU_KIT=tasks. Each scenario feeds raw `/api/library/jobs` snapshots into its own real
+// PANBOORU_KIT=tasks. Each scenario feeds raw `JobService::list` snapshots into its own real
 // TaskLogic, so every string and number comes from the same code as the live sidebar; only the
 // snapshots are made up. Actions are logged and change the simulation where it makes sense
 // (pause, resume, cancel, retry, dismiss). Pass --shot=<prefix> to save screenshots and quit.

@@ -4,6 +4,9 @@
 // They keep the tests' fixtures readable; each one calls exactly one service method and waits.
 
 #include "backend/source/sourceservice.h"
+#include "backend/jobs/collectionimportservice.h"
+#include "backend/jobs/jobservice.h"
+#include "backend/jobs/originalstore.h"
 #include "backendtestutil.h"
 
 #include <QJsonArray>
@@ -69,5 +72,56 @@ inline Result validateSettings(Backend &b, const QJsonValue &body)
     return runOn(b, &SourceService::validateSettings, str(body, "userId"), str(body, "apiKey"));
 }
 inline Result clearSettings(Backend &b) { return runOn(b, &SourceService::clearSettings); }
+
+// ---- jobs, imports, originals ----------------------------------------------------------------
+using panbooru::backend::CollectionImportService;
+using panbooru::backend::JobService;
+using panbooru::backend::OriginalStore;
+
+inline Result jobs(Backend &b) { return runOn(b, &JobService::list); }
+inline Result jobAction(Backend &b, const QString &id, const QString &action)
+{
+    if (action == "retry")
+        return runOn(b, &JobService::retry, id);
+    if (action == "dismiss")
+        return runOn(b, &JobService::dismiss, id);
+    if (action == "cancel")
+        return runOn(b, &JobService::cancel, id);
+    qFatal("unknown job action");
+}
+inline Result pauseJobs(Backend &b) { return runOn(b, &JobService::pauseAll); }
+inline Result resumeJobs(Backend &b) { return runOn(b, &JobService::resumeAll); }
+inline Result original(Backend &b, const QString &itemId) { return runOn(b, &OriginalStore::info, itemId); }
+
+inline Result createImport(Backend &b, const QJsonValue &body)
+{
+    return runOn(b, &CollectionImportService::create, body.toObject());
+}
+inline Result getImport(Backend &b, const QString &id) { return runOn(b, &CollectionImportService::get, id); }
+/// `action`: pause, resume, cancel, retry or dismiss.
+inline Result importAction(Backend &b, const QString &id, const QString &action)
+{
+    using S = CollectionImportService;
+    void (S::*m)(const QString &, panbooru::backend::Reply) =
+        action == "pause"    ? &S::pause
+        : action == "resume" ? &S::resume
+        : action == "cancel" ? &S::cancel
+        : action == "retry"  ? &S::retry
+        : action == "dismiss" ? &S::dismiss
+                             : nullptr;
+    if (!m)
+        qFatal("unknown import action");
+    return runOn(b, m, id);
+}
+inline Result pauseImports(Backend &b) { return runOn(b, &CollectionImportService::pauseAll); }
+inline Result resumeImports(Backend &b) { return runOn(b, &CollectionImportService::resumeAll); }
+inline Result importFavorites(Backend &b, const QJsonValue &body)
+{
+    return runOn(b, &CollectionImportService::importGelbooruFavorites, str(body, "userId"));
+}
+inline Result removeFavoriteImports(Backend &b)
+{
+    return runOn(b, &CollectionImportService::removeGelbooruFavorites);
+}
 
 } // namespace svc

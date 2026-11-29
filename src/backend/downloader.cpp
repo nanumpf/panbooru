@@ -22,16 +22,6 @@ namespace
 {
 constexpr qint64 kChunk = 1024 * 1024;
 
-int statusFor(const QString &code)
-{
-    if (code == QLatin1String("NOT_FOUND"))
-        return 404;
-    if (code == QLatin1String("POLICY_REJECTED"))
-        return 403;
-    if (code == QLatin1String("NETWORK"))
-        return 502;
-    return 500;
-}
 } // namespace
 
 double Download::progress() const
@@ -43,14 +33,13 @@ double Download::progress() const
     return qBound(0.0, double(m_received) / double(m_total), 1.0);
 }
 
-void Download::settle(State state, const QString &code, const QString &message, int status)
+void Download::settle(State state, const QString &code, const QString &message)
 {
     if (m_state != State::Running)
         return;
     m_state = state;
     m_errorCode = code;
     m_error = message;
-    m_httpStatus = status;
     emit changed();
     emit finished(state == State::Finished);
 }
@@ -141,7 +130,7 @@ Download *Downloader::get(const QString &pathAndQuery, const QString &suggestedN
             return;
         guard->m_request = 0;
         if (!r.ok) {
-            guard->settle(Download::State::Failed, r.code, r.error, statusFor(r.code));
+            guard->settle(Download::State::Failed, r.code, r.error);
             return;
         }
         copyFile(guard, r.path);
@@ -208,7 +197,7 @@ void Downloader::copyFile(Download *d, const QString &source)
                 if (!guard || !guard->isActive())
                     return;
                 if (!failure.isEmpty()) {
-                    guard->settle(Download::State::Failed, QStringLiteral("IO"), failure, 500);
+                    guard->settle(Download::State::Failed, QStringLiteral("IO"), failure);
                     return;
                 }
                 guard->m_path = target;
@@ -251,7 +240,7 @@ Download *Downloader::exportItems(const QJsonValue &body, const QString &suggest
             guard->m_omitted = int(o.omitted.size());
             guard->m_included = o.included;
             if (!o.ok) {
-                guard->settle(Download::State::Failed, o.code, o.message, o.status);
+                guard->settle(Download::State::Failed, o.code, o.message);
                 return;
             }
             guard->m_path = o.path;

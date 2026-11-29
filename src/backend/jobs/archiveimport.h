@@ -88,7 +88,7 @@ ArchiveApplied applyArchiveItem(QSqlDatabase &db, const ArchiveItem &item, bool 
 
 struct ArchiveImportResult {
     bool ok = false;
-    int status = 200;
+    QString code; ///< BAD_REQUEST for an unreadable archive or manifest; empty on success
     QString error;
     bool dryRun = false;
     QList<ArchiveKey> conflicts;
@@ -99,7 +99,7 @@ struct ArchiveImportResult {
     QStringList touchedAlbums; ///< Albums that gained items (for cover refresh).
 };
 
-/// Archive import as a backend service (no routes: the app calls it from a menu action).
+/// Archive import as a backend service (the app calls it from a menu action).
 /// Work runs on a private worker thread; the DB is reached through the DB thread. Emits
 /// `Backend::changed` for favorites, albums, items and jobs when something was stored.
 class ArchiveImportService : public Service
@@ -108,7 +108,6 @@ class ArchiveImportService : public Service
 public:
     explicit ArchiveImportService(Backend &backend);
     ~ArchiveImportService() override;
-    void registerRoutes(Router &) override {}
     void stop() override;
 
     /// `dryRun` only reports conflicts and missing files. `done` runs on `context`'s thread.

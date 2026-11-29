@@ -98,7 +98,7 @@ public:
                   std::function<void(int ok, int total)> done);
 
     /// Starts a background import of a query/selection into an album
-    /// (`POST /api/library/imports` with a body built by `Selection.importRequest`).
+    /// (`CollectionImportService::create` with a body built by `Selection.importRequest`).
     Q_INVOKABLE void importInto(const QVariantMap &body, const QJSValue &callback = QJSValue());
     void importInto(const QVariantMap &body, Done done);
 

@@ -16,7 +16,7 @@ namespace panbooru::backend
 
 struct FetchResult;
 
-/// One original-download job as shown in the task bar (see `GET /api/library/jobs`).
+/// One original-download job as shown in the task bar (see `JobService::list`).
 struct JobInfo {
     QString id;
     QString itemId;
@@ -54,7 +54,6 @@ public:
 
     explicit JobService(Backend &backend);
     ~JobService() override;
-    void registerRoutes(Router &router) override;
     void start() override;
     void stop() override;
 
@@ -66,22 +65,26 @@ public:
 
     /// Wakes the queue (after enqueue, after a fetcher was installed, after retry).
     Q_INVOKABLE void kick();
-    void pauseAll();
-    void resumeAll();
     bool paused() const { return m_paused; }
 
-    /// Async list for a `JobsModel`: jobs that are not done/dismissed, plus the transfer batch.
-    /// In a safe workspace (`Backend::safeMode()` when called) jobs of items not rated General are
-    /// left out; the transfer batch still counts their bytes.
-    void list(QObject *context,
-              std::function<void(const QList<JobInfo> &, const TransferInfo &)> done);
-    /// `done(true)` when a job in an eligible state was changed.
-    void retry(const QString &id, QObject *context, std::function<void(bool)> done);
-    void dismiss(const QString &id, QObject *context, std::function<void(bool)> done);
-    void cancel(const QString &id, QObject *context, std::function<void(bool)> done);
+    /// The task bar snapshot: `{jobs: [{id, state, progress, error, itemId}], transfer:
+    /// {loaded, total, bytesPerSecond} | null, paused, imports: [...]}`. Jobs that are done or
+    /// dismissed are left out. In a safe workspace (`Backend::safeMode()` when called) jobs of
+    /// items not rated General are left out too; the transfer batch still counts their bytes.
+    void list(Reply reply);
+    /// `{paused: true}`: the queue claims nothing new (in-flight transfers finish).
+    void pauseAll(Reply reply);
+    /// `{paused: false}`.
+    void resumeAll(Reply reply);
+    /// A failed or dismissed job is queued again with its attempts reset. `{jobs}`, NOT_FOUND.
+    void retry(const QString &id, Reply reply);
+    /// A failed job leaves the list. `{jobs}`, NOT_FOUND.
+    void dismiss(const QString &id, Reply reply);
+    /// A queued or running job is dropped (a transfer is aborted). `{jobs}`, NOT_FOUND.
+    void cancel(const QString &id, Reply reply);
 
     /// `collection_imports` live elsewhere: whoever owns them supplies the `imports` array of
-    /// `GET /api/library/jobs` (call `done` with it, on any thread).
+    /// `list` (call `done` with it, on any thread).
     using ImportsProvider = std::function<void(QObject *, std::function<void(QJsonArray)>)>;
     void setImportsProvider(ImportsProvider provider) { m_imports = std::move(provider); }
 
@@ -121,6 +124,10 @@ private:
     void emitChanged(bool throttled = false);
     void noteBytes(qint64 delta);
     TransferInfo transfer(bool queueActive) const;
+    void snapshot(std::function<void(const QList<JobInfo> &, const TransferInfo &)> done);
+    void replyJobs(Reply reply, bool withTransfer);
+    /// Runs `sql` (bound to `id`) on the DB thread; replies `{jobs}` when it changed a row.
+    void updateJob(const QString &id, const QString &sql, bool kickAfter, Reply reply);
 
     QHash<QString, Active *> m_active;
     bool m_paused = false;

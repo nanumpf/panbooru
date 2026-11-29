@@ -48,9 +48,9 @@ const QStringList kRoutes{
     "PAGEDATA /settings",
     "WorkspaceService::list",
     "WorkspaceService::get",
-    "GET /api/library/imports/:id",
-    "GET /api/library/jobs",
-    "GET /api/library/originals/:id",
+    "CollectionImportService::get",
+    "JobService::list",
+    "OriginalStore::info",
 };
 
 /// Typed service methods that are not swept, with the reason.
@@ -68,6 +68,22 @@ const QHash<QString, QString> kNotSwept{
     {"WorkspaceService::remove", "write"},
     {"WorkspaceService::open", "switches safe mode to the opened workspace's own"},
     {"WorkspaceService::writeCheckpoint", "write"},
+    {"JobService::pauseAll", "write; replies {paused}"},
+    {"JobService::resumeAll", "write; replies {paused}"},
+    {"JobService::retry", "write; the job list it replies is the same filtered list as JobService::list"},
+    {"JobService::dismiss", "write; replies the filtered job list"},
+    {"JobService::cancel", "write; replies the filtered job list"},
+    {"CollectionImportService::create", "write; returns the new import"},
+    {"CollectionImportService::importGelbooruFavorites", "write; returns the new import"},
+    {"CollectionImportService::removeGelbooruFavorites", "write; counts only (tst_safemodejobs)"},
+    {"CollectionImportService::pauseAll", "write; replies the filtered import list (tst_safemodejobs)"},
+    {"CollectionImportService::resumeAll", "write; replies the filtered import list"},
+    {"CollectionImportService::pause", "write; hidden imports answer NOT_FOUND (tst_safemodejobs)"},
+    {"CollectionImportService::resume", "write; hidden imports answer NOT_FOUND (tst_safemodejobs)"},
+    {"CollectionImportService::cancel", "write; hidden imports answer NOT_FOUND"},
+    {"CollectionImportService::retry", "write; hidden imports answer NOT_FOUND"},
+    {"CollectionImportService::dismiss", "write; hidden imports answer NOT_FOUND (tst_safemodejobs)"},
+    {"ExportService::exportItems", "writes a file; selection filtering is covered by tst_safemodejobs"},
 };
 
 /// `Class::method` of every `void method(..., Reply reply)` declared in a class derived from
@@ -410,10 +426,13 @@ private slots:
         addTyped(kRoutes[17], "", [workspaces](Reply r) { workspaces->list(std::move(r)); });
         for (const QString &id : {safeWs, plainWs})
             addTyped(kRoutes[18], id, [workspaces, id](Reply r) { workspaces->get(id, std::move(r)); });
-        add(kRoutes[19], "GET", "/api/library/imports/nope");
-        add(kRoutes[20], "GET", "/api/library/jobs");
+        auto *imports = b.service<CollectionImportService>();
+        addTyped(kRoutes[19], "nope", [imports](Reply r) { imports->get("nope", std::move(r)); });
+        auto *jobs = b.service<JobService>();
+        addTyped(kRoutes[20], "", [jobs](Reply r) { jobs->list(std::move(r)); });
+        auto *originals = b.service<OriginalStore>();
         for (const QString &id : itemIds)
-            add(kRoutes[21], "GET", "/api/library/originals/" + id);
+            addTyped(kRoutes[21], id, [originals, id](Reply r) { originals->info(id, std::move(r)); });
         QCOMPARE(calls.size(), kRoutes.size());
 
         QStringList leaks;

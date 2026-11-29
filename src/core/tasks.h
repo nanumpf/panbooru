@@ -9,7 +9,7 @@
 namespace panbooru::core
 {
 
-/// Port of `tasks.ts`: the client view of `GET /api/library/jobs` plus all display strings.
+/// Port of `tasks.ts`: the client view of the task snapshot (`JobService::list`) plus all display strings.
 /// Fetching and polling belong to the shell's task controller; this file is pure.
 
 struct DownloadJob {

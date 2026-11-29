@@ -6,6 +6,7 @@
 #include "backend/jobs/zipwriter.h"
 #include "backendtestutil.h"
 #include "safemodefixture.h"
+#include "svccall.h"
 
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -98,12 +99,11 @@ private slots:
         tb.backend->setSafeMode(true);
         QCOMPARE(exportRun(tb, album(L.marked)).omitted, labels({L.g1}));
         // A marked album with only unsafe members is an empty selection.
-        QCOMPARE(exportRun(tb, album(L.markedEmpty)).status, 400);
+        QCOMPARE(exportRun(tb, album(L.markedEmpty)).code, QString("BAD_REQUEST"));
         const ExportOutcome hidden = exportRun(tb, album(L.unmarked));
         QVERIFY(!hidden.ok);
-        QCOMPARE(hidden.status, 404);
         QCOMPARE(hidden.code, QString("NOT_FOUND"));
-        QCOMPARE(exportRun(tb, album(L.unmarkedEmpty)).status, 404);
+        QCOMPARE(exportRun(tb, album(L.unmarkedEmpty)).code, QString("NOT_FOUND"));
     }
 
     void explicitIdsAreFiltered()
@@ -134,7 +134,7 @@ private slots:
         const ExportOutcome hiddenOnly =
             exportRun(tb, QJsonObject{{"itemIds", QJsonArray{L.e.id, L.s.id, L.q.remoteId}}});
         QVERIFY(!hiddenOnly.ok);
-        QCOMPARE(hiddenOnly.status, 400);
+        QCOMPARE(hiddenOnly.code, QString("BAD_REQUEST"));
     }
 
     void archiveManifestNamesVisibleAlbumsOnly()
@@ -173,7 +173,7 @@ private slots:
                 "values (?, 'original', ?, ?, 'failed', 5, 0, 'unavailable', ?)",
                 {QString("job-%1").arg(++n), it.id, "original:" + it.id, it.fileUrl});
         const auto itemIds = [&] {
-            const Result r = tb.call("GET", "/api/library/jobs");
+            const Result r = svc::jobs(*tb.backend);
             return ids(r.data.toObject().value("jobs").toArray(), "itemId");
         };
         QCOMPARE(itemIds(), (QStringList{L.g1.id, L.e.id, L.blank.id}));
@@ -186,7 +186,7 @@ private slots:
         TestBackend tb;
         const Library L = buildLibrary(*tb.backend);
         const auto create = [&](const QJsonObject &draft) {
-            return tb.call("POST", "/api/library/imports", draft);
+            return svc::createImport(*tb.backend, draft);
         };
         const QJsonObject toUnmarked{{"destination", "album"}, {"albumId", L.unmarked}, {"source", "favorites"}};
         const QJsonObject toMarked{{"destination", "album"}, {"albumId", L.marked}, {"source", "favorites"}};
@@ -202,7 +202,7 @@ private slots:
         sql(*tb.backend, "update collection_imports set state = 'paused'");
 
         const auto listed = [&] {
-            QStringList out = ids(tb.call("GET", "/api/library/jobs").data.toObject().value("imports").toArray());
+            QStringList out = ids(svc::jobs(*tb.backend).data.toObject().value("imports").toArray());
             out.sort();
             return out;
         };
@@ -212,14 +212,14 @@ private slots:
 
         tb.backend->setSafeMode(true);
         QCOMPARE(listed(), QStringList{visibleImport});
-        QCOMPARE(tb.call("GET", "/api/library/imports/" + hiddenImport).status, 404);
-        QVERIFY(tb.call("GET", "/api/library/imports/" + visibleImport).ok);
-        QCOMPARE(tb.call("POST", "/api/library/imports/" + hiddenImport + "/resume").status, 404);
-        QCOMPARE(tb.call("POST", "/api/library/imports/" + hiddenImport + "/dismiss").status, 404);
+        QCOMPARE(svc::getImport(*tb.backend, hiddenImport).status, 404);
+        QVERIFY(svc::getImport(*tb.backend, visibleImport).ok);
+        QCOMPARE(svc::importAction(*tb.backend, hiddenImport, "resume").status, 404);
+        QCOMPARE(svc::importAction(*tb.backend, hiddenImport, "dismiss").status, 404);
         QCOMPARE(scalar(*tb.backend, "select state from collection_imports where id = ?", {hiddenImport})
                      .toString(),
                  QString("paused"));
-        const Result pausedAll = tb.call("POST", "/api/library/imports/pause-all");
+        const Result pausedAll = svc::pauseImports(*tb.backend);
         QCOMPARE(ids(pausedAll.data.toObject().value("imports").toArray()), QStringList{visibleImport});
 
         // Hidden albums are not found as source or destination of a new import.
@@ -237,7 +237,7 @@ private slots:
         const Library L = buildLibrary(*tb.backend);
         sql(*tb.backend, "update favorites set imported = 1 where item_id in (?, ?)", {L.g1.id, L.e.id});
         tb.backend->setSafeMode(true);
-        const Result r = tb.call("POST", "/api/library/gelbooru-favorite-imports/remove");
+        const Result r = svc::removeFavoriteImports(*tb.backend);
         QVERIFY2(r.ok, qPrintable(r.message));
         QCOMPARE(r.data.toObject().value("removed").toInt(), 1);
         QCOMPARE(scalar(*tb.backend, "select count(*) from favorites where item_id = ?", {L.g1.id}).toInt(), 0);
@@ -248,10 +248,10 @@ private slots:
     {
         TestBackend tb;
         const Library L = buildLibrary(*tb.backend);
-        QVERIFY(tb.call("GET", "/api/library/originals/" + L.e.id).ok);
+        QVERIFY(svc::original(*tb.backend, L.e.id).ok);
         tb.backend->setSafeMode(true);
-        QCOMPARE(tb.call("GET", "/api/library/originals/" + L.e.id).status, 404);
-        QVERIFY(tb.call("GET", "/api/library/originals/" + L.g1.id).ok);
+        QCOMPARE(svc::original(*tb.backend, L.e.id).status, 404);
+        QVERIFY(svc::original(*tb.backend, L.g1.id).ok);
     }
 };
 

@@ -59,19 +59,19 @@ struct ImportRow {
 
 struct CreateResult {
     bool ok = false;
-    int status = 400;
+    QString code; ///< BAD_REQUEST, NOT_FOUND or CONFLICT
     QString message;
     QJsonObject view;
     QString id;
 };
 
-/// Draft fields come from the request body; `fromId`/`toId` are resolved by the route from the
+/// Draft fields come from the request; `fromId`/`toId` are resolved by the service from the
 /// posted dates (never read from a request body). With `safe` (a safe workspace), an album not
 /// marked "Show in safe mode" reads as not found, as source or destination. What the import adds
 /// is never filtered (docs/SAFE-MODE-PLAN.md).
 CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optional<qint64> fromId,
                           std::optional<qint64> toId, qint64 now, bool safe = false);
-CreateResult createGelbooruFavoriteImport(QSqlDatabase &db, const QJsonValue &userId, qint64 now);
+CreateResult createGelbooruFavoriteImport(QSqlDatabase &db, const QString &userId, qint64 now);
 
 std::optional<ImportRow> readImport(QSqlDatabase &db, const QString &id);
 QJsonObject importView(QSqlDatabase &db, const ImportRow &row);
@@ -80,7 +80,7 @@ QJsonObject importView(QSqlDatabase &db, const ImportRow &row);
 bool importVisible(QSqlDatabase &db, const ImportRow &row, bool safe);
 /// The `{import}` payload of a stored row, or nullopt (also when not `importVisible`).
 std::optional<QJsonObject> readImportView(QSqlDatabase &db, const QString &id, bool safe = false);
-/// Open imports (queued, leased, paused, failed) for `GET /api/library/jobs` `imports`. Also
+/// Open imports (queued, leased, paused, failed) for `JobService::list` `imports`. Also
 /// drops failures superseded by a newer attempt, as the legacy listing did. With `safe`, only
 /// `importVisible` rows.
 QJsonArray listImports(QSqlDatabase &db, bool safe = false);

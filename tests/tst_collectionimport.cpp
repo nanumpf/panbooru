@@ -33,12 +33,12 @@ class TstCollectionImport : public QObject
 
     static QString stateOf(Backend &b, const QString &id)
     {
-        const Result r = b.router().call("GET", "/api/library/imports/" + id);
+        const Result r = svc::getImport(b, id);
         return r.data.toObject().value("import").toObject().value("state").toString();
     }
     static QString create(Backend &b, const QJsonObject &body)
     {
-        const Result r = b.router().call("POST", "/api/library/imports", body);
+        const Result r = svc::createImport(b, body);
         if (!r.ok)
             qWarning("create failed: %d %s", r.status, qPrintable(r.message));
         return r.data.toObject().value("import").toObject().value("id").toString();
@@ -82,7 +82,7 @@ private slots:
             sawImports |= args.at(0).toString() == "imports";
         QVERIFY(sawImports);
 
-        const Result view = backend->router().call("GET", "/api/library/imports/" + id);
+        const Result view = svc::getImport(*backend, id);
         const QJsonObject imp = view.data.toObject().value("import").toObject();
         QCOMPARE(imp.value("destinationName").toString(), QString("Favorites"));
         QCOMPARE(imp.value("addedCount").toInt(), 45);
@@ -129,7 +129,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
         QCOMPARE(scalar(*backend, "select count(*) from album_items").toInt(), 24);
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 0);
-        const QJsonObject view = backend->router().call("GET", "/api/library/imports/" + id)
+        const QJsonObject view = svc::getImport(*backend, id)
                                      .data.toObject().value("import").toObject();
         QCOMPARE(view.value("destinationName").toString(), QString("Cats"));
 
@@ -188,29 +188,29 @@ private slots:
     {
         DataDir data;
         auto backend = data.open();
-        Router &r = backend->router();
-        QCOMPARE(r.call("POST", "/api/library/imports", QJsonObject{}).status, 400);
-        QCOMPARE(r.call("POST", "/api/library/imports", importBody("album", "favorites")).status, 400); // no albumId
+        Backend &r = *backend;
+        QCOMPARE(svc::createImport(r, QJsonObject{}).status, 400);
+        QCOMPARE(svc::createImport(r, importBody("album", "favorites")).status, 400); // no albumId
         QJsonObject missing = importBody("album", "favorites");
         missing.insert("albumId", "nope");
-        QCOMPARE(r.call("POST", "/api/library/imports", missing).status, 404);
+        QCOMPARE(svc::createImport(r, missing).status, 404);
         QJsonObject dateAdded = importBody("favorite", "gelbooru");
         dateAdded.insert("sort", "Date added");
-        QCOMPARE(r.call("POST", "/api/library/imports", dateAdded).status, 400);
+        QCOMPARE(svc::createImport(r, dateAdded).status, 400);
         QJsonObject operation = importBody("favorite", "gelbooru");
         operation.insert("operation", "swap");
-        QCOMPARE(r.call("POST", "/api/library/imports", operation).status, 400);
-        QCOMPARE(r.call("POST", "/api/library/imports", importBody("favorite", "gelbooru-favorites")).status, 400);
+        QCOMPARE(svc::createImport(r, operation).status, 400);
+        QCOMPARE(svc::createImport(r, importBody("favorite", "gelbooru-favorites")).status, 400);
 
-        const Result get = r.call("GET", "/api/library/imports/does-not-exist");
+        const Result get = svc::getImport(r, "does-not-exist");
         QCOMPARE(get.status, 404);
         QCOMPARE(get.code, QString("NOT_FOUND"));
         QCOMPARE(get.message, QString("Import was not found"));
-        QCOMPARE(r.call("POST", "/api/library/imports/does-not-exist/pause").status, 404);
-        QCOMPARE(r.call("POST", "/api/library/imports/does-not-exist/dismiss").status, 404);
+        QCOMPARE(svc::importAction(r, "does-not-exist", "pause").status, 404);
+        QCOMPARE(svc::importAction(r, "does-not-exist", "dismiss").status, 404);
         // No credentials saved: a favorites import is refused.
         QJsonObject user{{"userId", "123"}};
-        QCOMPARE(r.call("POST", "/api/library/gelbooru-favorite-imports", user).status, 400);
+        QCOMPARE(svc::importFavorites(r, user).status, 400);
     }
 
     void pauseResumeCancel()
@@ -222,7 +222,7 @@ private slots:
         const QString id = create(*backend, importBody("favorite", "gelbooru", "cat"));
         QTRY_VERIFY(fake->requests.size() == 1 && fake->pending.size() == 1);
 
-        const Result paused = backend->router().call("POST", "/api/library/imports/" + id + "/pause");
+        const Result paused = svc::importAction(*backend, id, "pause");
         QVERIFY(paused.ok);
         QCOMPARE(paused.data.toObject().value("import").toObject().value("state").toString(), QString("paused"));
         fake->flush(); // the page already read is still applied, then the import stays paused
@@ -232,21 +232,21 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(fake->requests.size(), 1);
 
-        const Result all = backend->router().call("POST", "/api/library/imports/pause-all");
+        const Result all = svc::pauseImports(*backend);
         QCOMPARE(all.data.toObject().value("imports").toArray().size(), 1);
-        QVERIFY(backend->router().call("POST", "/api/library/imports/" + id + "/resume").ok);
+        QVERIFY(svc::importAction(*backend, id, "resume").ok);
         QTRY_VERIFY(fake->pending.size() == 1);
         // Cancelled mid-request: nothing from that page is written.
-        QVERIFY(backend->router().call("POST", "/api/library/imports/" + id + "/cancel").ok);
+        QVERIFY(svc::importAction(*backend, id, "cancel").ok);
         fake->flush();
         QTest::qWait(150);
         QCOMPARE(stateOf(*backend, id), QString("cancelled"));
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 20);
         QCOMPARE(fake->requests.size(), 2);
-        QVERIFY(backend->router().call("POST", "/api/library/imports/" + id + "/dismiss").ok);
-        QCOMPARE(backend->router().call("GET", "/api/library/imports/" + id).status, 404);
+        QVERIFY(svc::importAction(*backend, id, "dismiss").ok);
+        QCOMPARE(svc::getImport(*backend, id).status, 404);
         // Resume-all with nothing paused is fine.
-        QVERIFY(backend->router().call("POST", "/api/library/imports/resume-all").ok);
+        QVERIFY(svc::resumeImports(*backend).ok);
     }
 
     void failureCanBeRetried()
@@ -263,11 +263,11 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("failed"), 10000);
         QCOMPARE(scalar(*backend, "select error from collection_imports").toString(),
                  QString("source response was unreadable"));
-        QCOMPARE(backend->router().call("GET", "/api/library/imports/" + id).data.toObject()
+        QCOMPARE(svc::getImport(*backend, id).data.toObject()
                      .value("import").toObject().value("error").toString(),
                  QString("source response was unreadable"));
         *broken = false;
-        QVERIFY(backend->router().call("POST", "/api/library/imports/" + id + "/retry").ok);
+        QVERIFY(svc::importAction(*backend, id, "retry").ok);
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 5);
     }
@@ -315,14 +315,14 @@ private slots:
             fake->hold = true;
             id = create(*backend, importBody("favorite", "gelbooru", "cat"));
             QTRY_VERIFY(fake->pending.size() == 1);
-            QVERIFY(backend->router().call("POST", "/api/library/imports/" + id + "/pause").ok);
+            QVERIFY(svc::importAction(*backend, id, "pause").ok);
         }
         auto backend = data.open();
         FakeFetcher *fake = install(*backend, searchHandler(45));
         QTest::qWait(150);
         QCOMPARE(fake->requests.size(), 0);
         QCOMPARE(stateOf(*backend, id), QString("paused"));
-        QVERIFY(backend->router().call("POST", "/api/library/imports/resume-all").ok);
+        QVERIFY(svc::resumeImports(*backend).ok);
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 45);
     }
@@ -356,14 +356,12 @@ private slots:
                                              {"post", QJsonArray{gelbooruPost(id)}}})
                 .toJson(QJsonDocument::Compact);
         });
-        const Result created = backend->router().call("POST", "/api/library/gelbooru-favorite-imports",
-                                                      QJsonObject{{"userId", "42"}});
+        const Result created = svc::importFavorites(*backend, QJsonObject{{"userId", "42"}});
         QVERIFY2(created.ok, qPrintable(created.message));
         const QString id = created.data.toObject().value("import").toObject().value("id").toString();
         QCOMPARE(created.data.toObject().value("import").toObject().value("source").toString(),
                  QString("gelbooru-favorites"));
-        QCOMPARE(backend->router().call("POST", "/api/library/gelbooru-favorite-imports",
-                                        QJsonObject{{"userId", "42"}}).status, 409);
+        QCOMPARE(svc::importFavorites(*backend, QJsonObject{{"userId", "42"}}).status, 409);
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 15000);
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), total - 1);
         QCOMPARE(scalar(*backend, "select count(*) from favorites where imported = 1").toInt(), total - 1);
@@ -375,7 +373,7 @@ private slots:
         QVERIFY(!scalar(*backend, "select error from collection_imports").toString().contains("SECRETKEY"));
         QVERIFY(fake->requests.size() > 25);
 
-        const Result removed = backend->router().call("POST", "/api/library/gelbooru-favorite-imports/remove");
+        const Result removed = svc::removeFavoriteImports(*backend);
         QVERIFY(removed.ok);
         QCOMPARE(removed.data.toObject().value("removed").toInt(), total - 1);
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 0);
@@ -387,8 +385,8 @@ private slots:
         auto backend = data.open();
         FakeFetcher *fake = install(*backend, searchHandler(5));
         backend->setMaintenance(true);
-        QCOMPARE(backend->router().call("POST", "/api/library/imports", importBody("favorite", "gelbooru")).status, 503);
-        QCOMPARE(backend->router().call("GET", "/api/library/imports/x").status, 404);
+        QCOMPARE(svc::createImport(*backend, importBody("favorite", "gelbooru")).status, 503);
+        QCOMPARE(svc::getImport(*backend, "x").status, 404);
         backend->setMaintenance(false);
         const QString id = create(*backend, importBody("favorite", "gelbooru"));
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);

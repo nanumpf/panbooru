@@ -1,4 +1,5 @@
 #include "mediatestutil.h"
+#include "svccall.h"
 
 #include <QSignalSpy>
 
@@ -30,7 +31,7 @@ private slots:
         QVERIFY(QFileInfo::exists(expected));
         QVERIFY(expected.contains("/originals/" + sha.left(2) + "/" + sha.mid(2, 2) + "/"));
         QVERIFY(QDir(env.backend->paths().tmp()).entryList({"original-*"}, QDir::Files).isEmpty());
-        const Result r = env.backend->router().call("GET", "/api/library/originals/" + item);
+        const Result r = svc::original(*env.backend, item);
         QVERIFY(r.ok);
         QCOMPARE(r.data.toObject().value("original").toString(), QString("ready"));
         QVERIFY(waitFor([&] {
@@ -40,7 +41,7 @@ private slots:
             return false;
         }));
         // Finished jobs leave the list.
-        const Result list = env.backend->router().call("GET", "/api/library/jobs");
+        const Result list = svc::jobs(*env.backend);
         QVERIFY(list.ok);
         QCOMPARE(list.data.toObject().value("jobs").toArray().size(), 0);
         QVERIFY(list.data.toObject().value("transfer").isNull());
@@ -60,17 +61,17 @@ private slots:
         QCOMPARE(env.fetcher->downloads, int(JobService::kMaxAttempts));
         QVERIFY(!QDir(env.backend->paths().root + "/originals").entryList(QDir::Dirs | QDir::NoDotAndDotDot).size());
         // Failed jobs show up, can be dismissed, and retried after being dismissed.
-        const Result list = env.backend->router().call("GET", "/api/library/jobs");
+        const Result list = svc::jobs(*env.backend);
         QCOMPARE(list.data.toObject().value("jobs").toArray().size(), 1);
         const QString id = list.data.toObject().value("jobs").toArray().at(0).toObject().value("id").toString();
-        QVERIFY(env.backend->router().call("POST", "/api/library/jobs/" + id + "/dismiss").ok);
-        QCOMPARE(env.backend->router().call("GET", "/api/library/jobs").data.toObject().value("jobs").toArray().size(), 0);
+        QVERIFY(svc::jobAction(*env.backend, id, "dismiss").ok);
+        QCOMPARE(svc::jobs(*env.backend).data.toObject().value("jobs").toArray().size(), 0);
         env.fetcher->files[url] = png();
         env.backend->db().runBlocking([&](QSqlDatabase &c) {
             QSqlQuery q(c);
             q.exec("update jobs set expected_hash = null");
         });
-        QVERIFY(env.backend->router().call("POST", "/api/library/jobs/" + id + "/retry").ok);
+        QVERIFY(svc::jobAction(*env.backend, id, "retry").ok);
         QVERIFY(waitFor([&] { return env.jobState(item) == "done"; }));
     }
 
@@ -162,24 +163,24 @@ private slots:
         env.enqueue(item, url);
         env.svc<JobService>()->kick();
         QVERIFY(waitFor([&] { return env.svc<JobService>()->activeCount() == 1; }));
-        const Result list = env.backend->router().call("GET", "/api/library/jobs");
+        const Result list = svc::jobs(*env.backend);
         const QJsonObject job = list.data.toObject().value("jobs").toArray().at(0).toObject();
         QCOMPARE(job.value("state").toString(), QString("leased"));
         QVERIFY(list.data.toObject().value("transfer").isObject());
-        QVERIFY(env.backend->router().call("POST", "/api/library/jobs/" + job.value("id").toString() + "/cancel").ok);
+        QVERIFY(svc::jobAction(*env.backend, job.value("id").toString(), "cancel").ok);
         QVERIFY(waitFor([&] { return env.jobState(item) == "dismissed"; }));
-        QCOMPARE(env.backend->router().call("POST", "/api/library/jobs/nope/cancel").status, 404);
+        QCOMPARE(svc::jobAction(*env.backend, "nope", "cancel").status, 404);
         // Pause stops claiming; resume continues.
         env.fetcher->stall.clear();
         const QString url2 = "https://img.example/images/aa/bb/d.png";
         env.fetcher->files[url2] = encode(gradient(20, 20), "png");
         const QString item2 = env.seedItem(url2);
-        QVERIFY(env.backend->router().call("POST", "/api/library/jobs/pause-all").ok);
+        QVERIFY(svc::pauseJobs(*env.backend).ok);
         env.enqueue(item2, url2);
         env.svc<JobService>()->kick();
         QTest::qWait(150);
         QCOMPARE(env.jobState(item2), QString("queued"));
-        QVERIFY(env.backend->router().call("POST", "/api/library/jobs/resume-all").ok);
+        QVERIFY(svc::resumeJobs(*env.backend).ok);
         QVERIFY(waitFor([&] { return env.jobState(item2) == "done"; }));
     }
 };

@@ -124,7 +124,6 @@ double ApiBridge::finishWith(panbooru::backend::Download *download, const QJSVal
                     out.setProperty(QStringLiteral("name"), download->name());
                     out.setProperty(QStringLiteral("message"), download->error());
                     out.setProperty(QStringLiteral("code"), download->errorCode());
-                    out.setProperty(QStringLiteral("status"), download->httpStatus());
                     out.setProperty(QStringLiteral("omitted"), download->omitted());
                     out.setProperty(QStringLiteral("cancelled"),
                                     download->state() == panbooru::backend::Download::State::Cancelled);

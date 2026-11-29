@@ -219,7 +219,7 @@ void BackupService::backup(const QString &destination, QObject *context,
         });
 }
 
-BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths)
+BackupResult inspectBackup(const QString &backupFolder)
 {
     const QDir folder(backupFolder);
     QFile manifestFile(folder.filePath(QStringLiteral("backup.json")));
@@ -258,6 +258,26 @@ BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths)
     if (actual < 0 || !intact)
         return failure(QStringLiteral("The backup's database is damaged"));
 
+    BackupResult info;
+    info.ok = true;
+    info.folder = backupFolder;
+    info.schemaVersion = actual;
+    info.originals = manifest.value(QStringLiteral("originals")).toInt(-1); // -1: not described
+    info.bytes = qint64(manifest.value(QStringLiteral("bytes")).toDouble());
+    info.createdAt = qint64(manifest.value(QStringLiteral("createdAt")).toDouble());
+    return info;
+}
+
+BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths)
+{
+    const BackupResult info = inspectBackup(backupFolder);
+    if (!info.ok)
+        return info;
+    const QDir folder(backupFolder);
+    const QString source = folder.filePath(QStringLiteral("library.sqlite"));
+    const int actual = info.schemaVersion;
+    const int expected = info.originals;
+
     // Only an empty library may be replaced.
     if (QFileInfo::exists(paths.database())) {
         bool empty = true;
@@ -288,7 +308,6 @@ BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths)
         result.bytes += f.size;
         ++result.originals;
     }
-    const int expected = manifest.value(QStringLiteral("originals")).toInt(-1);
     if (expected >= 0 && expected != result.originals)
         return failure(QStringLiteral("The backup is incomplete: %1 of %2 originals found")
                            .arg(result.originals)
@@ -313,6 +332,107 @@ BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths)
     result.folder = backupFolder;
     result.schemaVersion = actual;
     return result;
+}
+
+namespace
+{
+QString pendingFile(const DataPaths &paths)
+{
+    return paths.root + QStringLiteral("/restore-pending.json");
+}
+bool writeJson(const QString &path, const QJsonObject &o)
+{
+    QFile f(path);
+    return f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(o).toJson()) >= 0;
+}
+/// What a restore replaces, relative to the data root.
+QStringList libraryEntries()
+{
+    return {QStringLiteral("library.sqlite"), QStringLiteral("library.sqlite-wal"),
+            QStringLiteral("library.sqlite-shm"), QStringLiteral("originals"),
+            QStringLiteral("derivatives"), QStringLiteral("cover-previews")};
+}
+} // namespace
+
+BackupResult scheduleRestore(const QString &backupFolder, const DataPaths &paths)
+{
+    BackupResult info = inspectBackup(backupFolder);
+    if (!info.ok)
+        return info;
+    QDir().mkpath(paths.root);
+    if (!writeJson(pendingFile(paths), QJsonObject{{"folder", QDir(backupFolder).absolutePath()}}))
+        return failure(QStringLiteral("The restore could not be scheduled"));
+    return info;
+}
+
+bool restorePending(const DataPaths &paths)
+{
+    return QFileInfo::exists(pendingFile(paths));
+}
+
+bool applyPendingRestore(const DataPaths &paths, BackupResult *outcome)
+{
+    QFile pending(pendingFile(paths));
+    if (!pending.open(QIODevice::ReadOnly))
+        return false;
+    const QString folder = QJsonDocument::fromJson(pending.readAll()).object().value("folder").toString();
+    pending.close();
+    // Gone before anything moves: a crash below never restores twice on the next start.
+    QFile::remove(pendingFile(paths));
+
+    const QDir root(paths.root);
+    QString name = QStringLiteral("Replaced-library-") +
+                   QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    QString aside = root.filePath(name);
+    for (int n = 2; QFileInfo::exists(aside); ++n)
+        aside = root.filePath(name + QStringLiteral("-%1").arg(n));
+
+    BackupResult result;
+    QStringList moved;
+    const auto putBack = [&] {
+        for (const QString &entry : libraryEntries()) {
+            const QString target = root.filePath(entry);
+            if (QFileInfo(target).isDir())
+                QDir(target).removeRecursively();
+            else
+                QFile::remove(target);
+        }
+        for (const QString &entry : std::as_const(moved))
+            QFile::rename(QDir(aside).filePath(entry), root.filePath(entry));
+        QDir(aside).removeRecursively(); // empty once everything went back
+    };
+    if (!QDir().mkpath(aside)) {
+        result = failure(QStringLiteral("The current library could not be moved aside"));
+    } else {
+        bool ok = true;
+        for (const QString &entry : libraryEntries()) {
+            const QString from = root.filePath(entry);
+            if (!QFileInfo::exists(from))
+                continue;
+            if (!QFile::rename(from, QDir(aside).filePath(entry))) {
+                ok = false;
+                break;
+            }
+            moved.append(entry);
+        }
+        if (!ok) {
+            putBack();
+            result = failure(QStringLiteral("The current library could not be moved aside"));
+        } else {
+            result = restoreBackup(folder, paths);
+            if (result.ok) {
+                result.replaced = moved.isEmpty() ? QString() : aside;
+                if (moved.isEmpty())
+                    QDir(aside).removeRecursively();
+            } else {
+                putBack();
+            }
+        }
+    }
+    result.folder = folder;
+    if (outcome)
+        *outcome = result;
+    return true;
 }
 
 } // namespace panbooru::backend::jobs

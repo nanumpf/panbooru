@@ -34,7 +34,6 @@ struct Row {
 
 struct Plan {
     bool ok = false;
-    int status = 400;
     QString code = QStringLiteral("BAD_REQUEST");
     QString message = QStringLiteral("Export selection is invalid");
     QList<Row> rows;
@@ -104,7 +103,6 @@ Plan gather(QSqlDatabase &conn, const QJsonObject &body, const QString &root, bo
                               !body.value("postedFrom").toString().isEmpty() ||
                               !body.value("postedTo").toString().isEmpty();
         if ((source != QLatin1String("favorites") && source != QLatin1String("album")) || filtered) {
-            plan.status = 501;
             plan.code = QStringLiteral("NOT_IMPLEMENTED");
             plan.message = QStringLiteral("Exporting a search needs the search service; export by "
                                           "selecting items instead");
@@ -122,7 +120,6 @@ Plan gather(QSqlDatabase &conn, const QJsonObject &body, const QString &root, bo
         } else {
             const QString albumId = body.value("sourceAlbumId").toString();
             if (safe && !collection::albumExists(conn, albumId, true)) {
-                plan.status = 404;
                 plan.code = QStringLiteral("NOT_FOUND");
                 plan.message = QStringLiteral("Album was not found");
                 return plan;
@@ -140,8 +137,7 @@ Plan gather(QSqlDatabase &conn, const QJsonObject &body, const QString &root, bo
     if (ids.isEmpty())
         return plan;
     if (ids.size() > ExportService::kMaxFiles) {
-        plan.status = 413;
-        plan.code = QStringLiteral("ZIP_TOO_LARGE");
+        plan.code = QStringLiteral("PAYLOAD_TOO_LARGE");
         plan.message = QStringLiteral("Selection has %1 files, over the limit of %2")
                            .arg(ids.size())
                            .arg(ExportService::kMaxFiles);
@@ -274,7 +270,6 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
             auto finish = [=](ExportOutcome o) { done(o); };
             if (!plan->ok) {
                 ExportOutcome o;
-                o.status = plan->status;
                 o.code = plan->code;
                 o.message = plan->message;
                 finish(o);
@@ -325,8 +320,7 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
                 }
                 o.included = int(picks.size());
                 if (total > kMaxBytes) {
-                    o.status = 413;
-                    o.code = QStringLiteral("ZIP_TOO_LARGE");
+                    o.code = QStringLiteral("PAYLOAD_TOO_LARGE");
                     o.message = QStringLiteral("Ready originals exceed the limit of 2 GiB");
                     QMetaObject::invokeMethod(context, [=] { finish(o); }, Qt::QueuedConnection);
                     return;
@@ -371,7 +365,6 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
                     zip.abort();
                     QFile::remove(part);
                     const bool cancelled = zip.error() == QLatin1String("cancelled");
-                    o.status = cancelled ? 499 : 500;
                     o.code = cancelled ? QStringLiteral("CANCELLED") : QStringLiteral("EXPORT_FAILED");
                     o.message = cancelled ? QStringLiteral("Export cancelled")
                                           : QStringLiteral("The download could not be prepared");
@@ -391,24 +384,23 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
         });
 }
 
-void ExportService::registerRoutes(Router &router)
+void ExportService::exportItems(const QJsonObject &selection, Reply reply)
 {
-    router.add("POST", "/api/library/exports", [this](const Request &req, Reply reply) {
-        const QJsonObject body = req.body.toObject();
-        const QString dir = defaultDirectory();
-        QString dest = dir + QStringLiteral("/panbooru.zip");
-        for (int i = 1; QFileInfo::exists(dest); ++i)
-            dest = dir + QStringLiteral("/panbooru (%1).zip").arg(i);
-        run(body, dest, this, [](qint64, qint64) {}, [reply](const ExportOutcome &o) {
-            if (!o.ok) {
-                reply(Result::failure(o.status, o.code, o.message));
-                return;
-            }
-            reply(Result::success(QJsonObject{{"name", QFileInfo(o.path).fileName()},
-                                              {"included", o.included},
-                                              {"omitted", QJsonArray::fromStringList(o.omitted)},
-                                              {"bytes", double(o.bytes)}}));
-        });
+    if (refuseWrite(reply))
+        return;
+    const QString dir = defaultDirectory();
+    QString dest = dir + QStringLiteral("/panbooru.zip");
+    for (int i = 1; QFileInfo::exists(dest); ++i)
+        dest = dir + QStringLiteral("/panbooru (%1).zip").arg(i);
+    run(selection, dest, this, [](qint64, qint64) {}, [reply = std::move(reply)](const ExportOutcome &o) {
+        if (!o.ok) {
+            reply(Result::error(o.code, o.message));
+            return;
+        }
+        reply(Result::success(QJsonObject{{"name", QFileInfo(o.path).fileName()},
+                                          {"included", o.included},
+                                          {"omitted", QJsonArray::fromStringList(o.omitted)},
+                                          {"bytes", double(o.bytes)}}));
     });
 }
 

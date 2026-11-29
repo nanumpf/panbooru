@@ -39,9 +39,9 @@ public:
     /// 0..1, or -1 when the total is unknown.
     double progress() const;
     QString error() const { return m_error; }
+    /// Failure code: NOT_FOUND, POLICY_REJECTED, NETWORK, IO, CANCELLED, or an export's
+    /// (BAD_REQUEST, PAYLOAD_TOO_LARGE, ...). Empty when none.
     QString errorCode() const { return m_errorCode; }
-    /// HTTP-style status of a failure (404, 413, 500, ...), 0 when none.
-    int httpStatus() const { return m_httpStatus; }
     /// Exports: items left out because they have no stored original; -1 when not an export.
     int omitted() const { return m_omitted; }
     int included() const { return m_included; }
@@ -56,7 +56,7 @@ signals:
 private:
     friend class Downloader;
     explicit Download(quint64 id, QObject *parent) : QObject(parent), m_id(id) {}
-    void settle(State state, const QString &code = {}, const QString &message = {}, int status = 0);
+    void settle(State state, const QString &code = {}, const QString &message = {});
 
     quint64 m_id;
     State m_state = State::Running;
@@ -66,7 +66,6 @@ private:
     QString m_errorCode;
     qint64 m_received = 0;
     qint64 m_total = -1;
-    int m_httpStatus = 0;
     int m_omitted = -1;
     int m_included = -1;
     QString m_directory;
@@ -82,7 +81,8 @@ private:
 ///   dl = downloader.get("/api/media/<ref>?download=1", "name");   // unsaved post: fetched first
 ///   dl = downloader.exportItems({{"itemIds", ids}});              // ZIP of stored originals
 ///
-/// Paths keep the legacy shape so QML call sites did not change; nothing touches HTTP.
+/// Paths keep the legacy shape so QML call sites did not change; nothing touches HTTP or the
+/// router: `get` asks DerivativeService for the file, `exportItems` runs ExportService.
 class Downloader : public QObject
 {
     Q_OBJECT

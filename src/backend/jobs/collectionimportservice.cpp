@@ -149,7 +149,7 @@ GelbooruClient *CollectionImportService::client() const
 
 void CollectionImportService::start()
 {
-    // GET /api/library/jobs embeds the import list.
+    // JobService::list embeds the import list.
     if (auto *jobs = backend().service<JobService>()) {
         jobs->setImportsProvider([this](QObject *context, std::function<void(QJsonArray)> done) {
             auto out = std::make_shared<QJsonArray>();
@@ -563,171 +563,199 @@ void CollectionImportService::runDb(Reply reply, std::function<Result(QSqlDataba
                        });
 }
 
-void CollectionImportService::registerRoutes(Router &router)
+namespace
 {
-    const QString imports = QStringLiteral("/api/library/imports");
-    const auto notFound = [] { return Result::notFound(QStringLiteral("Import was not found")); };
+Result importNotFound()
+{
+    return Result::notFound(QStringLiteral("Import was not found"));
+}
+} // namespace
 
-    // Safe mode (docs/SAFE-MODE-PLAN.md), read when a request arrives: imports whose source or
-    // destination album is hidden do not exist for it. What an import adds is never filtered.
-    router.add("POST", imports, [this](const Request &request, Reply reply) {
-        const QJsonObject draft = request.body.isObject() ? request.body.toObject() : QJsonObject();
-        const bool safe = backend().safeMode();
-        const auto create = [this, draft, safe](std::optional<qint64> fromId, std::optional<qint64> toId,
-                                                Reply reply) {
-            runDb(std::move(reply),
-                  [draft, fromId, toId, safe](QSqlDatabase &db) {
-                      const CreateResult r = createImport(db, draft, fromId, toId, nowMs(), safe);
-                      if (!r.ok)
-                          return Result::failure(r.status, r.status == 404 ? QStringLiteral("NOT_FOUND")
-                                                                           : QStringLiteral("BAD_REQUEST"),
-                                                 r.message);
-                      return Result::success(QJsonObject{{"import", r.view}});
-                  },
-                  true);
-        };
-        const QString source = draft.value(QStringLiteral("source")).toString();
-        if (source != QLatin1String("gelbooru") && source != QLatin1String("saved-search")) {
-            create(std::nullopt, std::nullopt, std::move(reply));
-            return;
-        }
-        // The posted dates become id bounds first (a walk over the upstream ids).
-        QJsonObject dates{{"query", QString()}};
-        for (const char *key : {"postedFrom", "postedTo"})
-            if (draft.contains(QLatin1String(key)))
-                dates.insert(QLatin1String(key), draft.value(QLatin1String(key)));
-        const collection::AppliedParse parsed = collection::readAppliedSearch(dates);
-        if (!parsed.ok) {
-            reply(Result::badRequest(parsed.message));
-            return;
-        }
-        if (parsed.applied.postedFrom.isEmpty() && parsed.applied.postedTo.isEmpty()) {
-            create(std::nullopt, std::nullopt, std::move(reply));
-            return;
-        }
-        SourceService *gelbooru = backend().service<SourceService>();
-        if (!gelbooru) {
-            reply(Result::internal(QStringLiteral("The source is not available")));
-            return;
-        }
-        gelbooru->dateBounds(
-            parsed.applied.postedFrom, parsed.applied.postedTo,
-            core::validTimeZone(draft.value(QStringLiteral("timeZone")).toString()),
-            [create, reply = std::move(reply)](const Result &bounds) mutable {
-                if (!bounds.ok) {
-                    reply(bounds);
-                    return;
-                }
-                const QJsonObject o = bounds.data.toObject();
-                std::optional<qint64> from;
-                std::optional<qint64> to;
-                if (o.contains(QStringLiteral("fromId")))
-                    from = o.value(QStringLiteral("fromId")).toInteger();
-                if (o.contains(QStringLiteral("toId")))
-                    to = o.value(QStringLiteral("toId")).toInteger();
-                create(from, to, std::move(reply));
-            });
-    });
-
-    router.add("POST", QStringLiteral("/api/library/gelbooru-favorite-imports"),
-               [this](const Request &request, Reply reply) {
-                   GelbooruClient *gelbooru = client();
-                   if (!gelbooru || !gelbooru->storedCredentials().isComplete()) {
-                       reply(Result::badRequest(QStringLiteral("Gelbooru credentials are not saved")));
-                       return;
-                   }
-                   const QJsonValue userId = request.body.isObject()
-                                                 ? request.body.toObject().value(QStringLiteral("userId"))
-                                                 : QJsonValue();
-                   runDb(std::move(reply),
-                         [userId](QSqlDatabase &db) {
-                             const CreateResult r = createGelbooruFavoriteImport(db, userId, nowMs());
-                             if (!r.ok)
-                                 return Result::failure(r.status,
-                                                        r.status == 409 ? QStringLiteral("CONFLICT")
-                                                                        : QStringLiteral("BAD_REQUEST"),
-                                                        r.message);
-                             return Result::success(QJsonObject{{"import", r.view}});
-                         },
-                         true);
-               });
-
-    router.add("POST", QStringLiteral("/api/library/gelbooru-favorite-imports/remove"),
-               [this](const Request &, Reply reply) {
-                   interruptIfCurrent({}); // cheap and safe: the pass re-reads state before committing
-                   auto paths = std::make_shared<QStringList>();
-                   const bool safe = backend().safeMode();
-                   runDb(std::move(reply), [paths, safe](QSqlDatabase &db) {
-                       const RemovedFavorites r = removeImportedFavorites(db, nowMs(), safe);
-                       *paths = r.releasedPaths;
-                       return Result::success(QJsonObject{{"removed", r.removed}, {"cancelled", r.cancelled}});
-                   });
-                   // Files go once the removal committed (the DB job above ran first).
-                   backend().db().run([](QSqlDatabase &) {}, this, [this, paths] {
-                       library::releaseFiles(backend().paths().root, *paths);
-                       emit backend().changed(QStringLiteral("favorites"));
-                       emit backend().changed(QStringLiteral("items"));
-                   });
-               });
-
-    router.add("POST", imports + QStringLiteral("/pause-all"), [this](const Request &, Reply reply) {
-        interruptIfCurrent({});
-        const bool safe = backend().safeMode();
-        runDb(std::move(reply), [safe](QSqlDatabase &db) {
-            pauseAllImports(db, nowMs());
-            return Result::success(QJsonObject{{"imports", listImports(db, safe)}});
-        });
-    });
-    router.add("POST", imports + QStringLiteral("/resume-all"), [this](const Request &, Reply reply) {
-        const bool safe = backend().safeMode();
+// Safe mode (docs/SAFE-MODE-PLAN.md), read when a call arrives: imports whose source or
+// destination album is hidden do not exist for it. What an import adds is never filtered.
+void CollectionImportService::create(const QJsonObject &draft, Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    const bool safe = backend().safeMode();
+    const auto store = [this, draft, safe](std::optional<qint64> fromId, std::optional<qint64> toId,
+                                           Reply reply) {
         runDb(std::move(reply),
-              [safe](QSqlDatabase &db) {
-                  resumeAllImports(db, nowMs());
-                  return Result::success(QJsonObject{{"imports", listImports(db, safe)}});
+              [draft, fromId, toId, safe](QSqlDatabase &db) {
+                  const CreateResult r = createImport(db, draft, fromId, toId, nowMs(), safe);
+                  if (!r.ok)
+                      return Result::error(r.code, r.message);
+                  return Result::success(QJsonObject{{"import", r.view}});
               },
               true);
-    });
-    router.add("GET", imports + QStringLiteral("/:id"), [this, notFound](const Request &request, Reply reply) {
-        const QString id = request.params.value(QStringLiteral("id")).toString();
-        auto out = std::make_shared<Result>();
-        const bool safe = backend().safeMode();
-        backend().db().run(
-            [id, out, notFound, safe](QSqlDatabase &db) {
-                const auto view = readImportView(db, id, safe);
-                *out = view ? Result::success(QJsonObject{{"import", *view}}) : notFound();
-            },
-            this, [out, reply] { reply(*out); });
-    });
-
-    for (const QString &action : {QStringLiteral("pause"), QStringLiteral("resume"), QStringLiteral("cancel"),
-                                  QStringLiteral("retry"), QStringLiteral("dismiss")}) {
-        router.add("POST", imports + QStringLiteral("/:id/") + action,
-                   [this, action, notFound](const Request &request, Reply reply) {
-                       const QString id = request.params.value(QStringLiteral("id")).toString();
-                       const bool safe = backend().safeMode();
-                       if (action == QLatin1String("pause") || action == QLatin1String("cancel"))
-                           interruptIfCurrent(id); // cheap: the pass re-reads state before committing
-                       runDb(std::move(reply),
-                             [id, action, notFound, safe](QSqlDatabase &db) {
-                                 if (safe && !readImportView(db, id, true))
-                                     return notFound();
-                                 const qint64 now = nowMs();
-                                 const bool changed =
-                                     action == QLatin1String("pause")    ? pauseImport(db, id, now)
-                                     : action == QLatin1String("resume") ? resumeImport(db, id, now)
-                                     : action == QLatin1String("cancel") ? cancelImport(db, id, now)
-                                     : action == QLatin1String("retry")  ? retryImport(db, id, now)
-                                                                         : dismissImport(db, id);
-                                 if (!changed)
-                                     return notFound();
-                                 if (action == QLatin1String("dismiss"))
-                                     return Result::success(QJsonObject{{"removed", true}});
-                                 return Result::success(
-                                     QJsonObject{{"import", readImportView(db, id).value_or(QJsonObject())}});
-                             },
-                             action == QLatin1String("resume") || action == QLatin1String("retry"));
-                   });
+    };
+    const QString source = draft.value(QStringLiteral("source")).toString();
+    if (source != QLatin1String("gelbooru") && source != QLatin1String("saved-search")) {
+        store(std::nullopt, std::nullopt, std::move(reply));
+        return;
     }
+    // The posted dates become id bounds first (a walk over the upstream ids).
+    QJsonObject dates{{"query", QString()}};
+    for (const char *key : {"postedFrom", "postedTo"})
+        if (draft.contains(QLatin1String(key)))
+            dates.insert(QLatin1String(key), draft.value(QLatin1String(key)));
+    const collection::AppliedParse parsed = collection::readAppliedSearch(dates);
+    if (!parsed.ok) {
+        reply(Result::badRequest(parsed.message));
+        return;
+    }
+    if (parsed.applied.postedFrom.isEmpty() && parsed.applied.postedTo.isEmpty()) {
+        store(std::nullopt, std::nullopt, std::move(reply));
+        return;
+    }
+    SourceService *gelbooru = backend().service<SourceService>();
+    if (!gelbooru) {
+        reply(Result::internal(QStringLiteral("The source is not available")));
+        return;
+    }
+    gelbooru->dateBounds(
+        parsed.applied.postedFrom, parsed.applied.postedTo,
+        core::validTimeZone(draft.value(QStringLiteral("timeZone")).toString()),
+        [store, reply = std::move(reply)](const Result &bounds) mutable {
+            if (!bounds.ok) {
+                reply(bounds);
+                return;
+            }
+            const QJsonObject o = bounds.data.toObject();
+            std::optional<qint64> from;
+            std::optional<qint64> to;
+            if (o.contains(QStringLiteral("fromId")))
+                from = o.value(QStringLiteral("fromId")).toInteger();
+            if (o.contains(QStringLiteral("toId")))
+                to = o.value(QStringLiteral("toId")).toInteger();
+            store(from, to, std::move(reply));
+        });
+}
+
+void CollectionImportService::importGelbooruFavorites(const QString &userId, Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    GelbooruClient *gelbooru = client();
+    if (!gelbooru || !gelbooru->storedCredentials().isComplete()) {
+        reply(Result::badRequest(QStringLiteral("Gelbooru credentials are not saved")));
+        return;
+    }
+    runDb(std::move(reply),
+          [userId](QSqlDatabase &db) {
+              const CreateResult r = createGelbooruFavoriteImport(db, userId, nowMs());
+              if (!r.ok)
+                  return Result::error(r.code, r.message);
+              return Result::success(QJsonObject{{"import", r.view}});
+          },
+          true);
+}
+
+void CollectionImportService::removeGelbooruFavorites(Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    interruptIfCurrent({}); // cheap and safe: the pass re-reads state before committing
+    auto paths = std::make_shared<QStringList>();
+    const bool safe = backend().safeMode();
+    runDb(std::move(reply), [paths, safe](QSqlDatabase &db) {
+        const RemovedFavorites r = removeImportedFavorites(db, nowMs(), safe);
+        *paths = r.releasedPaths;
+        return Result::success(QJsonObject{{"removed", r.removed}, {"cancelled", r.cancelled}});
+    });
+    // Files go once the removal committed (the DB job above ran first).
+    backend().db().run([](QSqlDatabase &) {}, this, [this, paths] {
+        library::releaseFiles(backend().paths().root, *paths);
+        emit backend().changed(QStringLiteral("favorites"));
+        emit backend().changed(QStringLiteral("items"));
+    });
+}
+
+void CollectionImportService::pauseAll(Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    interruptIfCurrent({});
+    const bool safe = backend().safeMode();
+    runDb(std::move(reply), [safe](QSqlDatabase &db) {
+        pauseAllImports(db, nowMs());
+        return Result::success(QJsonObject{{"imports", listImports(db, safe)}});
+    });
+}
+
+void CollectionImportService::resumeAll(Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    const bool safe = backend().safeMode();
+    runDb(std::move(reply),
+          [safe](QSqlDatabase &db) {
+              resumeAllImports(db, nowMs());
+              return Result::success(QJsonObject{{"imports", listImports(db, safe)}});
+          },
+          true);
+}
+
+void CollectionImportService::get(const QString &id, Reply reply)
+{
+    auto out = std::make_shared<Result>();
+    const bool safe = backend().safeMode();
+    backend().db().run(
+        [id, out, safe](QSqlDatabase &db) {
+            const auto view = readImportView(db, id, safe);
+            *out = view ? Result::success(QJsonObject{{"import", *view}}) : importNotFound();
+        },
+        this, [out, reply = std::move(reply)] { reply(*out); });
+}
+
+void CollectionImportService::act(const QString &id, Action action, Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    const bool safe = backend().safeMode();
+    if (action == Action::Pause || action == Action::Cancel)
+        interruptIfCurrent(id); // cheap: the pass re-reads state before committing
+    runDb(std::move(reply),
+          [id, action, safe](QSqlDatabase &db) {
+              if (safe && !readImportView(db, id, true))
+                  return importNotFound();
+              const qint64 now = nowMs();
+              bool changed = false;
+              switch (action) {
+              case Action::Pause: changed = pauseImport(db, id, now); break;
+              case Action::Resume: changed = resumeImport(db, id, now); break;
+              case Action::Cancel: changed = cancelImport(db, id, now); break;
+              case Action::Retry: changed = retryImport(db, id, now); break;
+              case Action::Dismiss: changed = dismissImport(db, id); break;
+              }
+              if (!changed)
+                  return importNotFound();
+              if (action == Action::Dismiss)
+                  return Result::success(QJsonObject{{"removed", true}});
+              return Result::success(QJsonObject{{"import", readImportView(db, id).value_or(QJsonObject())}});
+          },
+          action == Action::Resume || action == Action::Retry);
+}
+
+void CollectionImportService::pause(const QString &id, Reply reply)
+{
+    act(id, Action::Pause, std::move(reply));
+}
+void CollectionImportService::resume(const QString &id, Reply reply)
+{
+    act(id, Action::Resume, std::move(reply));
+}
+void CollectionImportService::cancel(const QString &id, Reply reply)
+{
+    act(id, Action::Cancel, std::move(reply));
+}
+void CollectionImportService::retry(const QString &id, Reply reply)
+{
+    act(id, Action::Retry, std::move(reply));
+}
+void CollectionImportService::dismiss(const QString &id, Reply reply)
+{
+    act(id, Action::Dismiss, std::move(reply));
 }
 
 } // namespace panbooru::backend

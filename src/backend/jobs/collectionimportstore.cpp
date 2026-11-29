@@ -76,10 +76,10 @@ QString newId()
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 
-CreateResult reject(int status, const QString &message)
+CreateResult reject(const QString &code, const QString &message)
 {
     CreateResult r;
-    r.status = status;
+    r.code = code;
     r.message = message;
     return r;
 }
@@ -288,18 +288,18 @@ CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optio
         if (v.isString() && v.toString() == QLatin1String("remove"))
             operation = QStringLiteral("remove");
         else if (!(v.isString() && v.toString() == QLatin1String("add")))
-            return reject(400, QStringLiteral("Import operation is invalid"));
+            return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Import operation is invalid"));
     }
     const QString destination = draft.value(QStringLiteral("destination")).toString();
     if (destination != QLatin1String("favorite") && destination != QLatin1String("album"))
-        return reject(400, QStringLiteral("Import destination is invalid"));
+        return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Import destination is invalid"));
     const QString source = draft.value(QStringLiteral("source")).toString();
     static const QStringList sources{"gelbooru", "favorites", "album", "saved-search"};
     if (!sources.contains(source))
-        return reject(400, QStringLiteral("Import source is invalid"));
+        return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Import source is invalid"));
     const bool dateAdded = draft.value(QStringLiteral("sort")).toString() == QLatin1String("Date added");
     if (dateAdded && source != QLatin1String("favorites") && source != QLatin1String("album"))
-        return reject(400, QStringLiteral("Sort is invalid"));
+        return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Sort is invalid"));
 
     QJsonObject appliedBody;
     appliedBody.insert(QStringLiteral("query"),
@@ -319,39 +319,39 @@ CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optio
         appliedBody.insert(QStringLiteral("postedTo"), draft.value(QStringLiteral("postedTo")));
     const collection::AppliedParse applied = collection::readAppliedSearch(appliedBody);
     if (!applied.ok)
-        return reject(400, applied.message);
+        return reject(QStringLiteral("BAD_REQUEST"), applied.message);
 
     QStringList excluded;
     const QJsonValue excludedValue = draft.value(QStringLiteral("excludedIds"));
     if (!excludedValue.isUndefined()) {
         if (!excludedValue.isArray())
-            return reject(400, QStringLiteral("Excluded posts are invalid"));
+            return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Excluded posts are invalid"));
         for (const QJsonValue &v : excludedValue.toArray()) {
             const QString id = readId(v);
             if (id.isEmpty())
-                return reject(400, QStringLiteral("Excluded posts are invalid"));
+                return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Excluded posts are invalid"));
             if (!excluded.contains(id))
                 excluded.append(id);
         }
         if (excluded.size() > 10'000)
-            return reject(400, QStringLiteral("Excluded posts are invalid"));
+            return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Excluded posts are invalid"));
     }
 
     QString albumId;
     if (destination == QLatin1String("album")) {
         albumId = readId(draft.value(QStringLiteral("albumId")));
         if (albumId.isEmpty())
-            return reject(400, QStringLiteral("Album is invalid"));
+            return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Album is invalid"));
         if (!albumExists(db, albumId, safe))
-            return reject(404, QStringLiteral("Album was not found"));
+            return reject(QStringLiteral("NOT_FOUND"), QStringLiteral("Album was not found"));
     }
     QString sourceAlbumId;
     if (source == QLatin1String("album")) {
         sourceAlbumId = readId(draft.value(QStringLiteral("sourceAlbumId")));
         if (sourceAlbumId.isEmpty())
-            return reject(400, QStringLiteral("Source album is invalid"));
+            return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Source album is invalid"));
         if (!albumExists(db, sourceAlbumId, safe))
-            return reject(404, QStringLiteral("Album was not found"));
+            return reject(QStringLiteral("NOT_FOUND"), QStringLiteral("Album was not found"));
     }
 
     qint64 seed = 0;
@@ -382,7 +382,7 @@ CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optio
          now},
         &insertQuery);
     if (!ok)
-        return reject(400, QStringLiteral("Import could not be stored ") + insertQuery.lastError().text());
+        return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Import could not be stored ") + insertQuery.lastError().text());
     CreateResult r;
     r.ok = true;
     r.id = id;
@@ -390,18 +390,18 @@ CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optio
     return r;
 }
 
-CreateResult createGelbooruFavoriteImport(QSqlDatabase &db, const QJsonValue &userValue, qint64 now)
+CreateResult createGelbooruFavoriteImport(QSqlDatabase &db, const QString &userValue, qint64 now)
 {
-    const QString userId = userValue.isString() ? userValue.toString().trimmed() : QString();
+    const QString userId = userValue.trimmed();
     static const QRegularExpression digits(QStringLiteral("^\\d{1,20}$"));
     if (!digits.match(userId).hasMatch())
-        return reject(400, QStringLiteral("Gelbooru user id is invalid"));
+        return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Gelbooru user id is invalid"));
     if (library::exists(db,
                         QStringLiteral("select 1 from collection_imports where source_kind = "
                                        "'gelbooru-favorites' and query = ? and state in ('queued', "
                                        "'leased', 'paused') limit 1"),
                         {userId}))
-        return reject(409, QStringLiteral("A favorites import for this account is already running"));
+        return reject(QStringLiteral("CONFLICT"), QStringLiteral("A favorites import for this account is already running"));
     const QString id = newId();
     if (!run(db,
              QStringLiteral(
@@ -412,7 +412,7 @@ CreateResult createGelbooruFavoriteImport(QSqlDatabase &db, const QJsonValue &us
                  "'gelbooru-favorites', null, ?, '[]', '[]', 'Newest', '', '', null, null, 0, '[]', 0, 0, "
                  "null, 'queued', null, null, ?, ?)"),
              {id, userId, now, now}))
-        return reject(400, QStringLiteral("Import could not be stored"));
+        return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Import could not be stored"));
     CreateResult r;
     r.ok = true;
     r.id = id;

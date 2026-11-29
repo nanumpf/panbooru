@@ -27,14 +27,16 @@ struct OriginalInfo {
 
 /// Originals on disk: `originals/ab/cd/<sha256>.<ext>` under the data root, with `media_objects`
 /// rows (`relative_path` is relative to the root). Owns the layout, the atomic promote of a
-/// verified temp file, and `GET /api/library/originals/:id` (metadata only: bytes are read from
-/// disk by the app, never over a route).
+/// verified temp file, and the metadata lookup `info` (bytes are read from disk by the app).
 class OriginalStore : public Service
 {
     Q_OBJECT
 public:
     explicit OriginalStore(Backend &backend);
-    void registerRoutes(Router &router) override;
+
+    /// `{itemId, original: "ready" | "queued", mime, byteSize, contentHash}`. NOT_FOUND, also for
+    /// an item a safe workspace does not see.
+    void info(const QString &itemId, Reply reply);
 
     /// "originals/ab/cd/<sha>.<ext>" (lower-case hex, extension without a dot, may be empty).
     /// The importer must use this layout when it hard-links legacy files.

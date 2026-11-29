@@ -1,4 +1,6 @@
 #include "backend/jobs/backup.h"
+#include "backend/workspaces/workspaceservice.h"
+#include "backendtestutil.h"
 #include "jobsfakes.h"
 
 #include <QFile>
@@ -154,6 +156,71 @@ private slots:
         DataDir opened;
         opened.open().reset();
         QVERIFY(restoreBackup(backupFolder, opened.paths()).ok);
+    }
+
+    void scheduledRestoreReplacesARunningLibrary()
+    {
+        DataDir source;
+        QString backupFolder;
+        {
+            auto backend = source.open();
+            populate(*backend);
+            QTemporaryDir target;
+            const BackupResult r = runBackup(*backend, target.path());
+            QVERIFY(r.ok);
+            backupFolder = source.dir.path() + "/kept";
+            QVERIFY(QDir().rename(r.folder, backupFolder));
+        }
+        // What the app looks like when Restore is chosen: a workspace, some originals.
+        DataDir app;
+        {
+            auto backend = app.open();
+            QVERIFY(runOn(*backend, &panbooru::backend::WorkspaceService::create, QString("Mine"), false).ok);
+            writeFile(backend->paths().originals() + "/mine.bin", "mine");
+
+            const BackupResult bad = scheduleRestore(source.dir.path() + "/nope", app.paths());
+            QVERIFY(!bad.ok);
+            QVERIFY(!restorePending(app.paths()));
+            const BackupResult info = scheduleRestore(backupFolder, app.paths());
+            QVERIFY2(info.ok, qPrintable(info.error));
+            QCOMPARE(info.originals, 5);
+            QVERIFY(info.createdAt > 0);
+            QVERIFY(restorePending(app.paths()));
+        }
+        BackupResult restored;
+        QVERIFY(applyPendingRestore(app.paths(), &restored));
+        QVERIFY2(restored.ok, qPrintable(restored.error));
+        QVERIFY(!restorePending(app.paths()));
+        QVERIFY(!applyPendingRestore(app.paths())); // once
+        QVERIFY(restored.replaced.startsWith(app.paths().root + "/Replaced-library-"));
+        QCOMPARE(readFile(restored.replaced + "/originals/mine.bin"), QByteArray("mine"));
+        QVERIFY(QFileInfo::exists(restored.replaced + "/library.sqlite"));
+        auto backend = app.open();
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items").toInt(), 5);
+        QCOMPARE(scalar(*backend, "select count(*) from workspaces where name = 'Mine'").toInt(), 0);
+        QVERIFY(!QFileInfo::exists(app.paths().originals() + "/mine.bin"));
+    }
+
+    void failedScheduledRestoreKeepsTheLibrary()
+    {
+        DataDir app;
+        {
+            auto backend = app.open();
+            QVERIFY(runOn(*backend, &panbooru::backend::WorkspaceService::create, QString("Mine"), false).ok);
+            writeFile(backend->paths().originals() + "/mine.bin", "mine");
+        }
+        // The backup vanished between scheduling and the restart.
+        writeFile(app.paths().root + "/restore-pending.json",
+                  QJsonDocument(QJsonObject{{"folder", app.dir.path() + "/gone"}}).toJson());
+        BackupResult restored;
+        QVERIFY(applyPendingRestore(app.paths(), &restored));
+        QVERIFY(!restored.ok);
+        QVERIFY(!restored.error.isEmpty());
+        QVERIFY(!restorePending(app.paths()));
+        QCOMPARE(readFile(app.paths().originals() + "/mine.bin"), QByteArray("mine"));
+        QCOMPARE(QDir(app.paths().root).entryList({"Replaced-library-*"}, QDir::Dirs).size(), 0);
+        auto backend = app.open();
+        QCOMPARE(scalar(*backend, "select count(*) from workspaces where name = 'Mine'").toInt(), 1);
     }
 
     void restoreRefusesNewerSchemasAndDamage()

@@ -17,6 +17,7 @@ Item {
         { id: "playback", label: qsTr("Playback") },
         { id: "downloads", label: qsTr("Downloads") },
         { id: "workspaces", label: qsTr("Workspaces") },
+        { id: "backup", label: qsTr("Backup") },
         { id: "shortcuts", label: qsTr("Keyboard shortcuts") },
         { id: "gelbooru", label: qsTr("Gelbooru connection") }
     ]
@@ -81,13 +82,28 @@ Item {
         activeSection = current;
     }
 
-    function jumpTo(id) {
+    function jumpTo(id, attempt) {
         const item = sectionItem(id);
         if (!item) return;
+        // Opened straight onto a section (at start-up): wait until the sections are laid out.
+        if (item.y <= 0 && id !== sections[0].id && (attempt || 0) < 20) {
+            jumpRetry.target = id;
+            jumpRetry.attempt = (attempt || 0) + 1;
+            jumpRetry.restart();
+            return;
+        }
         jumpTarget = id;
         activeSection = id;
         scrollAnim.to = Math.max(0, Math.min(item.y - 4, flick.contentHeight - flick.height));
         scrollAnim.restart();
+    }
+
+    Timer {
+        id: jumpRetry
+        property string target
+        property int attempt
+        interval: 50
+        onTriggered: page.jumpTo(target, attempt)
     }
 
     NumberAnimation {
@@ -431,6 +447,78 @@ Item {
             }
 
             Section {
+                sectionId: "backup"
+                title: qsTr("Backup")
+                keywords: "backup back up restore export copy library"
+                Note { text: qsTr("A backup is a folder with your library and every stored original. Credentials are not included: enter them again after a restore.") }
+                Text {
+                    visible: page.restoreNotice !== ""
+                    Layout.fillWidth: true
+                    text: page.restoreNotice
+                    color: backups.lastRestore.ok ? Theme.green : Theme.red
+                    font.pixelSize: Theme.fontSize
+                    wrapMode: Text.Wrap
+                    Accessible.role: Accessible.AlertMessage
+                }
+                SettingRow {
+                    label: qsTr("Back up library")
+                    hint: backups.lastBackup !== "" ? qsTr("Last backup: %1").arg(backups.lastBackup)
+                                                    : qsTr("Creates a new folder inside the folder you choose. Library changes wait until it is done.")
+                    searchText: label + " " + hint + " backup copy"
+                    PbButton {
+                        text: backups.phase === "backup" ? qsTr("Backing up…") : qsTr("Back up…")
+                        enabled: !backups.busy
+                        Accessible.name: qsTr("Back up library")
+                        onClicked: {
+                            page.backupError = "";
+                            backupDialog.currentFolder = page.fileUrl(backups.defaultFolder);
+                            backupDialog.open();
+                        }
+                    }
+                }
+                ColumnLayout {
+                    visible: backups.phase === "backup"
+                    Layout.fillWidth: true
+                    spacing: 6
+                    PbProgressBar {
+                        Layout.fillWidth: true
+                        indeterminate: backups.total === 0
+                        value: backups.total > 0 ? backups.copied / backups.total : 0
+                    }
+                    Text {
+                        text: backups.total > 0 ? qsTr("Copying originals: %1 of %2").arg(backups.copied).arg(backups.total)
+                                                : qsTr("Copying the library…")
+                        color: Theme.textMuted
+                        font.pixelSize: 12
+                    }
+                }
+                SettingRow {
+                    label: qsTr("Restore from a backup")
+                    hint: qsTr("Replaces the current library with a backup. The current library is kept in a folder next to it, and Panbooru restarts.")
+                    searchText: label + " " + hint + " restore"
+                    PbButton {
+                        text: backups.phase === "inspect" ? qsTr("Checking…") : backups.phase === "restore" ? qsTr("Restoring…") : qsTr("Restore…")
+                        enabled: !backups.busy
+                        Accessible.name: qsTr("Restore from a backup")
+                        onClicked: {
+                            page.backupError = "";
+                            restoreDialog.currentFolder = page.fileUrl(backups.defaultFolder);
+                            restoreDialog.open();
+                        }
+                    }
+                }
+                Text {
+                    visible: page.backupStatus !== "" || page.backupError !== ""
+                    Layout.fillWidth: true
+                    text: page.backupError !== "" ? page.backupError : page.backupStatus
+                    color: page.backupError !== "" ? Theme.red : Theme.green
+                    font.pixelSize: Theme.fontSize
+                    wrapMode: Text.Wrap
+                    Accessible.role: Accessible.AlertMessage
+                }
+            }
+
+            Section {
                 sectionId: "shortcuts"
                 title: qsTr("Keyboard shortcuts")
                 Note { text: qsTr("Switching views has no shortcut. Click a binding, then press the new combination. Escape cancels.") }
@@ -576,6 +664,72 @@ Item {
             else
                 page.prefError = qsTr("That folder can't be written to.");
         }
+    }
+
+    FolderDialog {
+        id: backupDialog
+        title: qsTr("Choose where to put the backup")
+        onAccepted: {
+            page.backupStatus = "";
+            backups.backup(selectedFolder);
+        }
+    }
+
+    FolderDialog {
+        id: restoreDialog
+        title: qsTr("Choose a Panbooru backup folder")
+        onAccepted: {
+            page.backupStatus = "";
+            page.restoreFolder = selectedFolder;
+            backups.inspect(selectedFolder);
+        }
+    }
+
+    ConfirmDialog {
+        id: confirmRestore
+        property var info: ({})
+        title: qsTr("Restore this backup?")
+        message: qsTr("The backup from %1 has %2 originals (%3). It replaces the current library, which is moved to a “Replaced-library” folder in the data folder. Panbooru restarts to restore it.")
+                 .arg(info.createdAt ? new Date(info.createdAt).toLocaleString(Qt.locale(), Locale.ShortFormat) : qsTr("an unknown date"))
+                 .arg(info.originals >= 0 ? info.originals : "?")
+                 .arg(page.formatBytes(info.bytes || 0))
+        confirmText: qsTr("Restore and restart")
+        danger: true
+        onAccepted: backups.restore(page.restoreFolder)
+    }
+
+    BackupController {
+        id: backups
+        onBackedUp: (folder, originals, bytes) => {
+            page.backupStatus = qsTr("Backed up %1 originals (%2) to %3").arg(originals).arg(page.formatBytes(bytes)).arg(folder);
+        }
+        onInspected: info => {
+            confirmRestore.info = info;
+            confirmRestore.open();
+        }
+        onRestoreScheduled: restartNow()
+        onFailed: message => page.backupError = message || qsTr("That did not work.")
+    }
+
+    property string backupStatus: ""
+    property string backupError: ""
+    property var restoreFolder
+    // A function, not a binding block: qmlcachegen (Qt 6.12) crashes compiling this as a binding.
+    readonly property string restoreNotice: restoreNoticeFor(backups.lastRestore)
+    function restoreNoticeFor(r) {
+        if (!r || r.ok === undefined) return "";
+        if (!r.ok) return qsTr("The restore did not finish: %1 The library was left as it was.").arg(r.error);
+        return r.replaced ? qsTr("Restored %1 originals from %2. The previous library is in %3.").arg(r.originals).arg(r.folder).arg(r.replaced)
+                          : qsTr("Restored %1 originals from %2.").arg(r.originals).arg(r.folder);
+    }
+    function fileUrl(path) {
+        return (path.startsWith("/") ? "file://" : "file:///") + path;
+    }
+    function formatBytes(n) {
+        const units = ["B", "KB", "MB", "GB", "TB"];
+        let i = 0;
+        while (n >= 1024 && i < units.length - 1) { n /= 1024; ++i; }
+        return (i === 0 ? n : n.toFixed(1)) + " " + units[i];
     }
 
     // ---------- state and actions ----------

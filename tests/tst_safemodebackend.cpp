@@ -790,7 +790,7 @@ private slots:
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
         for (const Item &it : L.unsafeItems())
-            QCOMPARE(tb.call("GET", "/api/library/originals/" + it.id).status, 404);
+            QCOMPARE(svc::original(*tb.backend, it.id).status, 404);
     }
 
     // ---------------------------------------------------------------- saved searches

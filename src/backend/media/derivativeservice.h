@@ -52,7 +52,6 @@ public:
 
     explicit DerivativeService(Backend &backend);
     ~DerivativeService() override;
-    void registerRoutes(Router &) override {}
     void start() override;
     void stop() override;
 
