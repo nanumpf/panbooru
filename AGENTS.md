@@ -31,6 +31,23 @@ cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 Run the app: `./build/dev/src/app/panbooru-qt` (Linux) or `open build/dev/src/app/panbooru-qt.app` (macOS).
 `PANBOORU_DATA_DIR` points it at another data directory.
 
+Live reload while developing. When you finish a change (not after every edit), run:
+
+```bash
+tools/dev/reload
+```
+
+It builds the dev preset and then brings the running dev app up to date. If only QML changed, it
+hot-reloads the QML in place: the backend and the claimed workspace stay alive, and QML state
+starts over. If anything else changed, or a QML file was added or removed, it restarts the app.
+If the app is not running, it launches it. It exits non-zero and prints the errors when the build
+or the QML load fails. `--restart` forces a restart and `--quit` stops the app. The app log is
+`build/dev/dev-reload/app.log`.
+
+Debug builds load QML from `src/app/qml` instead of the compiled-in copy, so the running app
+always shows the source tree. Set `PANBOORU_QML_LIVE=0` to turn this off, or
+`PANBOORU_QML_LIVE=watch` to also reload on every QML save.
+
 Import a legacy library (read-only against the source; run against a copy first):
 
 ```bash

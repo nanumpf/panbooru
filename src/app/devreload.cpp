@@ -1,0 +1,121 @@
+#include "devreload.h"
+
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QQmlEngine>
+#include <QSaveFile>
+
+namespace {
+const QString kModulePrefix = QStringLiteral("/qt/qml/Panbooru/");
+}
+
+QUrl DevReloader::SourceInterceptor::intercept(const QUrl &url, DataType type)
+{
+    if (type == QmldirFile || url.scheme() != QLatin1String("qrc"))
+        return url;
+    const QString path = url.path();
+    if (!path.startsWith(kModulePrefix))
+        return url;
+    const QString local = root + QLatin1Char('/') + path.mid(kModulePrefix.size());
+    if (!QFileInfo::exists(local))
+        return url;
+    return QUrl::fromLocalFile(local);
+}
+
+DevReloader::DevReloader(QObject *parent) : QObject(parent)
+{
+#if defined(PANBOORU_DEV_SOURCE_DIR) && defined(PANBOORU_DEV_RELOAD_DIR)
+    const QString mode = qEnvironmentVariable("PANBOORU_QML_LIVE");
+    m_enabled = mode != QLatin1String("0");
+    if (!m_enabled)
+        return;
+    m_interceptor.root = QStringLiteral(PANBOORU_DEV_SOURCE_DIR);
+    m_dir = QStringLiteral(PANBOORU_DEV_RELOAD_DIR);
+    QDir().mkpath(m_dir);
+
+    // A command left over from an earlier run is not replayed.
+    QFile old(m_dir + QStringLiteral("/command"));
+    if (old.open(QIODevice::ReadOnly))
+        m_lastId = QString::fromUtf8(old.readAll()).trimmed().section(QLatin1Char(' '), 1, 1);
+
+    m_commandWatcher.addPath(m_dir);
+    connect(&m_commandWatcher, &QFileSystemWatcher::directoryChanged, this,
+            &DevReloader::readCommand);
+
+    if (mode == QLatin1String("watch")) {
+        m_debounce.setSingleShot(true);
+        m_debounce.setInterval(300);
+        connect(&m_debounce, &QTimer::timeout, this, [this]() {
+            watchSources(); // atomic saves replace the file and drop its watch
+            emit reloadRequested(QStringLiteral("watch"));
+        });
+        connect(&m_sourceWatcher, &QFileSystemWatcher::fileChanged, &m_debounce,
+                qOverload<>(&QTimer::start));
+        connect(&m_sourceWatcher, &QFileSystemWatcher::directoryChanged, &m_debounce,
+                qOverload<>(&QTimer::start));
+        watchSources();
+    }
+    qInfo().noquote() << "Live QML from" << m_interceptor.root << "- commands in" << m_dir;
+#endif
+}
+
+void DevReloader::attach(QQmlEngine *engine)
+{
+    m_errors.clear();
+    if (!m_enabled)
+        return;
+    engine->addUrlInterceptor(&m_interceptor);
+    connect(engine, &QQmlEngine::warnings, this,
+            [this](const QList<QQmlError> &warnings) { m_errors += warnings; });
+}
+
+void DevReloader::report(const QString &id, bool ok)
+{
+    if (!m_enabled)
+        return;
+    QString text = id + (ok ? QStringLiteral(" ok\n") : QStringLiteral(" error\n"));
+    for (const QQmlError &e : std::as_const(m_errors))
+        text += e.toString() + QLatin1Char('\n');
+    QSaveFile out(m_dir + QStringLiteral("/status"));
+    if (out.open(QIODevice::WriteOnly)) {
+        out.write(text.toUtf8());
+        out.commit();
+    }
+}
+
+void DevReloader::readCommand()
+{
+    QFile file(m_dir + QStringLiteral("/command"));
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    const QString line = QString::fromUtf8(file.readAll()).trimmed();
+    const QString verb = line.section(QLatin1Char(' '), 0, 0);
+    const QString id = line.section(QLatin1Char(' '), 1, 1);
+    if (id.isEmpty() || id == m_lastId)
+        return;
+    m_lastId = id;
+    if (verb == QLatin1String("reload"))
+        emit reloadRequested(id);
+    else if (verb == QLatin1String("quit"))
+        emit quitRequested(id);
+}
+
+void DevReloader::watchSources()
+{
+    const QString qmlRoot = m_interceptor.root + QStringLiteral("/qml");
+    QStringList paths{qmlRoot};
+    QDirIterator it(qmlRoot, {QStringLiteral("*.qml"), QStringLiteral("*.js")},
+                    QDir::Files | QDir::AllDirs | QDir::NoDotAndDotDot,
+                    QDirIterator::Subdirectories);
+    while (it.hasNext())
+        paths << it.next();
+    const QStringList watched = m_sourceWatcher.files() + m_sourceWatcher.directories();
+    QStringList fresh;
+    for (const QString &p : std::as_const(paths))
+        if (!watched.contains(p))
+            fresh << p;
+    if (!fresh.isEmpty())
+        m_sourceWatcher.addPaths(fresh);
+}

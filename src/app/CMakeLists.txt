@@ -86,3 +86,10 @@ if(APPLE)
             VERBATIM)
     endif()
 endif()
+
+# Dev only: debug builds load QML from the source tree and take reload/quit commands from
+# build/<preset>/dev-reload/ (src/app/devreload.h, tools/dev/reload).
+target_compile_definitions(panbooru-qt PRIVATE
+    $<$<CONFIG:Debug>:PANBOORU_DEV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}">
+    $<$<CONFIG:Debug>:PANBOORU_DEV_RELOAD_DIR="${CMAKE_BINARY_DIR}/dev-reload">
+)

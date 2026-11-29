@@ -1,4 +1,5 @@
 #include "apibridge.h"
+#include "devreload.h"
 #include "mediaimageprovider.h"
 
 #include "backend/backend.h"
@@ -14,6 +15,8 @@
 #include <QQuickWindow>
 #include <QStandardPaths>
 #include <QTimer>
+
+#include <memory>
 
 int main(int argc, char *argv[])
 {
@@ -78,28 +81,66 @@ int main(int argc, char *argv[])
                          bridge.downloader()->clearFinished();
                      });
 
-    QQmlApplicationEngine engine;
-    engine.addImageProvider("api", new MediaImageProvider(&backend));
-    QObject::connect(
-        &engine, &QQmlApplicationEngine::objectCreationFailed, &app,
-        []() { QCoreApplication::exit(1); }, Qt::QueuedConnection);
-    // Dev only: PANBOORU_KIT=1 (or a demo name) opens the component gallery instead of booting.
-    // Dev only: PANBOORU_AUTO_WORKSPACE=1 opens (or creates) a workspace without the picker.
-    engine.rootContext()->setContextProperty("panbooruAutoWorkspace",
-                                             qEnvironmentVariable("PANBOORU_AUTO_WORKSPACE"));
-    // Dev only: PANBOORU_START_PAGE=settings (etc.) opens that page after sign-in.
-    engine.rootContext()->setContextProperty("panbooruStartPage",
-                                             qEnvironmentVariable("PANBOORU_START_PAGE"));
-    engine.rootContext()->setContextProperty("panbooruKit", qEnvironmentVariable("PANBOORU_KIT"));
-    // Dev only: PANBOORU_VIEWER_TEST=<search query> opens the viewer standalone on those posts
-    // (optional PANBOORU_VIEWER_INDEX, PANBOORU_VIEWER_PASSWORD for a dev-server login).
-    engine.rootContext()->setContextProperty(
-        "panbooruViewerTest",
-        QVariantMap{{"query", qEnvironmentVariable("PANBOORU_VIEWER_TEST")},
-                    {"index", qEnvironmentVariable("PANBOORU_VIEWER_INDEX").toInt()},
-                    {"password", qEnvironmentVariable("PANBOORU_VIEWER_PASSWORD")},
-                    {"actions", qEnvironmentVariable("PANBOORU_VIEWER_ACTIONS")}});
-    engine.loadFromModule("Panbooru", "Main");
+    // Dev only: live QML and the reload/quit command channel (tools/dev/reload).
+    DevReloader dev;
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    const auto loadEngine = [&engine, &dev, &backend](bool exitOnFailure) {
+        engine = std::make_unique<QQmlApplicationEngine>();
+        dev.attach(engine.get());
+        engine->addImageProvider("api", new MediaImageProvider(&backend));
+        if (exitOnFailure)
+            QObject::connect(
+                engine.get(), &QQmlApplicationEngine::objectCreationFailed, qApp,
+                []() { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+        QQmlContext *context = engine->rootContext();
+        // Dev only: PANBOORU_KIT=1 (or a demo name) opens the component gallery instead of booting.
+        // Dev only: PANBOORU_AUTO_WORKSPACE=1 opens (or creates) a workspace without the picker.
+        context->setContextProperty("panbooruAutoWorkspace",
+                                    qEnvironmentVariable("PANBOORU_AUTO_WORKSPACE"));
+        // Dev only: PANBOORU_START_PAGE=settings (etc.) opens that page after sign-in.
+        context->setContextProperty("panbooruStartPage", qEnvironmentVariable("PANBOORU_START_PAGE"));
+        context->setContextProperty("panbooruKit", qEnvironmentVariable("PANBOORU_KIT"));
+        // Dev only: PANBOORU_VIEWER_TEST=<search query> opens the viewer standalone on those posts
+        // (optional PANBOORU_VIEWER_INDEX, PANBOORU_VIEWER_PASSWORD for a dev-server login).
+        context->setContextProperty(
+            "panbooruViewerTest",
+            QVariantMap{{"query", qEnvironmentVariable("PANBOORU_VIEWER_TEST")},
+                        {"index", qEnvironmentVariable("PANBOORU_VIEWER_INDEX").toInt()},
+                        {"password", qEnvironmentVariable("PANBOORU_VIEWER_PASSWORD")},
+                        {"actions", qEnvironmentVariable("PANBOORU_VIEWER_ACTIONS")}});
+        engine->loadFromModule("Panbooru", "Main");
+        return !engine->rootObjects().isEmpty();
+    };
+    dev.report(QStringLiteral("launch"), loadEngine(true));
+
+    // A reload replaces the whole engine so QML singletons start over too; the window keeps its
+    // place. A failed load leaves no window (the errors go to the status file and the log) until
+    // the next reload.
+    QObject::connect(&dev, &DevReloader::reloadRequested, &app, [&](const QString &id) {
+        QRect geometry;
+        Qt::WindowStates states;
+        if (auto *w = qobject_cast<QQuickWindow *>(engine->rootObjects().value(0))) {
+            geometry = w->geometry();
+            states = w->windowStates();
+        }
+        const bool quitOnClose = QGuiApplication::quitOnLastWindowClosed();
+        QGuiApplication::setQuitOnLastWindowClosed(false);
+        engine.reset();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        const bool ok = loadEngine(false);
+        if (auto *w = qobject_cast<QQuickWindow *>(engine->rootObjects().value(0));
+            w && geometry.isValid()) {
+            w->setGeometry(geometry);
+            w->setWindowStates(states);
+        }
+        QGuiApplication::setQuitOnLastWindowClosed(quitOnClose);
+        dev.report(id, ok);
+        qInfo().noquote() << (ok ? "QML reloaded" : "QML reload failed");
+    });
+    QObject::connect(&dev, &DevReloader::quitRequested, &app, [&dev](const QString &id) {
+        dev.report(id, true);
+        QCoreApplication::quit();
+    });
 
     // Dev only: `--screenshot <file> [--screenshot-delay <ms>]` saves the window and quits.
     const QStringList args = app.arguments();
@@ -109,10 +150,12 @@ int main(int argc, char *argv[])
         if (const int d = args.indexOf("--screenshot-delay"); d >= 0 && d + 1 < args.size())
             delay = args.at(d + 1).toInt();
         QTimer::singleShot(delay, &app, [&engine, file]() {
-            if (auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0)))
+            if (auto *w = qobject_cast<QQuickWindow *>(engine->rootObjects().value(0)))
                 w->grabWindow().save(file);
             QCoreApplication::quit();
         });
     }
-    return app.exec();
+    const int code = app.exec();
+    engine.reset(); // before the backend and the reloader it uses
+    return code;
 }

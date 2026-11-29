@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Rebuild the dev app and bring the running instance up to date, once, at the end of a change.
+#
+#   tools/dev/reload            build; hot-reload QML if only QML changed, else restart; launch if
+#                               not running
+#   tools/dev/reload --restart  build and always restart
+#   tools/dev/reload --quit     stop the running dev app
+#
+# Extra arguments after `--` go to the app on launch/restart. PANBOORU_* env vars (DATA_DIR,
+# AUTO_WORKSPACE, START_PAGE, QML_LIVE=watch, ...) pass through to a launched app.
+# Exit status is non-zero when the build or the QML load fails; QML errors are printed.
+# App output goes to build/dev/dev-reload/app.log.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+build="$root/build/dev"
+state="$build/dev-reload"
+if [[ "$(uname)" == Darwin ]]; then
+	app="$build/src/app/panbooru-qt.app/Contents/MacOS/panbooru-qt"
+else
+	app="$build/src/app/panbooru-qt"
+fi
+
+mode=auto
+app_args=()
+while (($#)); do
+	case "$1" in
+	--restart) mode=restart ;;
+	--quit) mode=quit ;;
+	--) shift; app_args=("$@"); break ;;
+	-h | --help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	*) echo "reload: unknown option $1" >&2; exit 2 ;;
+	esac
+	shift
+done
+
+mkdir -p "$state"
+
+running_pid() { pgrep -f -- "$app" | head -n1 || true; }
+
+# Sends `<verb> <id>` and waits for the app's `<id> ok|error` answer in status.
+send() {
+	local verb="$1" id="$$-$RANDOM-$(date +%s)" waited=0
+	printf '%s %s\n' "$verb" "$id" >"$state/command.tmp"
+	mv "$state/command.tmp" "$state/command"
+	while ((waited < 150)); do
+		if [[ -f "$state/status" ]] && head -n1 "$state/status" | grep -q "^$id "; then
+			report
+			return
+		fi
+		sleep 0.1
+		waited=$((waited + 1))
+	done
+	echo "reload: no answer from the app to '$verb' after 15s" >&2
+	return 1
+}
+
+# Prints the status of the last load; fails when it was an error.
+report() {
+	if head -n1 "$state/status" | grep -q ' ok$'; then
+		return 0
+	fi
+	echo "reload: QML load failed:" >&2
+	tail -n +2 "$state/status" >&2
+	return 1
+}
+
+stop() {
+	local pid
+	pid="$(running_pid)"
+	[[ -z "$pid" ]] && return 0
+	send quit >/dev/null || kill -TERM "$pid" 2>/dev/null || true
+	for _ in $(seq 100); do
+		kill -0 "$pid" 2>/dev/null || return 0
+		sleep 0.1
+	done
+	echo "reload: app $pid did not exit; killing it" >&2
+	kill -KILL "$pid" 2>/dev/null || true
+}
+
+launch() {
+	rm -f "$state/status"
+	nohup "$app" ${app_args[@]+"${app_args[@]}"} >"$state/app.log" 2>&1 </dev/null &
+	local pid=$!
+	disown "$pid" 2>/dev/null || true
+	for _ in $(seq 300); do
+		if [[ -f "$state/status" ]]; then
+			report && echo "reload: launched (pid $pid)"
+			return
+		fi
+		if ! kill -0 "$pid" 2>/dev/null; then
+			echo "reload: app exited during startup; last log lines:" >&2
+			tail -n 30 "$state/app.log" >&2
+			return 1
+		fi
+		sleep 0.1
+	done
+	echo "reload: app started (pid $pid) but did not report a load; see $state/app.log" >&2
+	return 1
+}
+
+qml_list() { (cd "$root/src/app" && find qml -name '*.qml' -o -name '*.js' | LC_ALL=C sort); }
+
+if [[ "$mode" == quit ]]; then
+	stop
+	exit 0
+fi
+
+# Anything newer than this stamp (other than QML) means the running binary is stale.
+stamp_next="$state/stamp.next"
+touch "$stamp_next"
+
+[[ -f "$build/build.ninja" ]] || cmake --preset dev >/dev/null
+if ! build_log="$(cmake --build --preset dev 2>&1)"; then
+	echo "$build_log" | grep -v '^\[' | tail -n 60 >&2
+	echo "reload: build failed; the running app was left alone" >&2
+	exit 1
+fi
+
+pid="$(running_pid)"
+if [[ "$mode" == auto && -n "$pid" ]]; then
+	if [[ ! -f "$state/stamp" ]] || ! qml_list | cmp -s - "$state/qml-files"; then
+		mode=restart
+	elif [[ -n "$(find "$root/src" "$root/CMakeLists.txt" "$root/CMakePresets.json" -type f \
+		-newer "$state/stamp" ! -name '*.qml' ! -name '*.js' ! -name '.DS_Store' -print -quit)" ]]; then
+		mode=restart
+	else
+		mode=qml
+	fi
+fi
+
+if [[ "$mode" == qml ]]; then
+	send reload && echo "reload: QML reloaded (pid $pid)"
+	exit
+fi
+
+[[ -n "$pid" ]] && stop
+mv "$stamp_next" "$state/stamp"
+qml_list >"$state/qml-files"
+launch
