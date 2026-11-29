@@ -83,6 +83,10 @@ Item {
         : Api.image(wantOriginalFirst ? mediaBase : (MediaLogic.samplePath(post, library) || withRecipe(mediaBase, "sample")))
     readonly property bool upgrade: !wantOriginalFirst && zoomCtl.needsOriginal && fg.status === Image.Ready
     readonly property string origSource: upgrade ? Api.image(mediaBase) : ""
+    // The original file has been fetched (or read from the library): its size is known on disk.
+    readonly property bool originalOnDisk: videoPlayable ? videoSurface.resolved
+        : animated ? animatedFile !== ""
+        : (orig.status === Image.Ready || (wantOriginalFirst && fg.status === Image.Ready))
 
     ZoomController {
         id: zoomCtl

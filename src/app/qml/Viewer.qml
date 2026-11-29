@@ -183,6 +183,14 @@ FocusScope {
         });
     }
     onPanelOpenChanged: probeFileSize()
+    // Remote posts carry no size; it becomes known once the viewer has downloaded the original.
+    Connections {
+        target: stage
+        function onOriginalOnDiskChanged() {
+            if (stage.originalOnDisk)
+                root.probeFileSize();
+        }
+    }
 
     // --- favorites / albums / download ---------------------------------------------------------
     readonly property bool hasFavorites: typeof Favorites !== "undefined"

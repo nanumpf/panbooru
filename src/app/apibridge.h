@@ -9,6 +9,10 @@
 #include "backend/backend.h"
 #include "backend/downloader.h"
 
+/// `/api/media/<ref>` or `/api/library/originals/<id>` (query ignored) -> MediaRef string;
+/// empty when the path is neither.
+QString mediaRefForPath(const QString &path);
+
 /// QML face of the in-process backend router, available as the `Api` singleton in the Panbooru module.
 ///
 ///

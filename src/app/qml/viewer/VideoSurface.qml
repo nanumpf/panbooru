@@ -18,6 +18,8 @@ Item {
     readonly property bool ready: player.mediaStatus === MediaPlayer.LoadedMedia
         || player.mediaStatus === MediaPlayer.BufferedMedia
         || player.mediaStatus === MediaPlayer.EndOfMedia
+    /// The source file has been resolved to a local file (fetched or read from the library).
+    readonly property bool resolved: player.source.toString() !== ""
     readonly property bool failed: player.error !== MediaPlayer.NoError || _resolveFailed
     readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
     property real volume: 1

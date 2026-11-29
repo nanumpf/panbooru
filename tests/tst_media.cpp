@@ -32,6 +32,13 @@ class TstMedia : public QObject
         return out;
     }
     static QSize sizeOf(const QString &path) { return QImage(path).size(); }
+    static qint64 localSize(Env &env, const QString &ref)
+    {
+        qint64 out = -2;
+        env.svc<Svc>()->localSize(ref, env.backend.get(), [&](qint64 bytes) { out = bytes; });
+        waitFor([&] { return out != -2; });
+        return out;
+    }
 
 private slots:
     void formatIsReported()
@@ -203,6 +210,29 @@ private slots:
         QCOMPARE(QFileInfo(r.path).size(), 2048);
         QCOMPARE(derive(env, MediaRef::remote(QUrl(url)), Recipe::Thumb).code, QString("UNSUPPORTED"));
         derive(env, MediaRef::remote(QUrl(url)), Recipe::None);
+        QCOMPARE(env.fetcher->downloads, 1);
+    }
+
+    // The size of an original is known once it is on disk, and asking never fetches anything.
+    void localSizeOnlyFromDisk()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/pic.png";
+        const QString remote = MediaRef::remote(QUrl(url));
+        env.fetcher->files[url] = QByteArray(3000, 'x');
+        QCOMPARE(localSize(env, remote), qint64(-1));
+        QCOMPARE(env.fetcher->downloads + env.fetcher->fetches, 0);
+        QVERIFY(derive(env, remote, Recipe::None).ok);
+        QCOMPARE(localSize(env, remote), qint64(3000));
+
+        // A saved item: from the cached upstream file until its original is stored.
+        const QString item = env.seedItem(url, QString());
+        QCOMPARE(localSize(env, MediaRef::item(item)), qint64(3000));
+        const QByteArray png = encode(gradient(40, 20), "png");
+        env.storeOriginal(item, png, "png");
+        QCOMPARE(localSize(env, MediaRef::item(item)), qint64(png.size()));
+        QCOMPARE(localSize(env, "i:missing"), qint64(-1));
+        QCOMPARE(localSize(env, "garbage"), qint64(-1));
         QCOMPARE(env.fetcher->downloads, 1);
     }
 

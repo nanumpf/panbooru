@@ -11,6 +11,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMimeDatabase>
+#include <QPointer>
 #include <QSqlQuery>
 #include <QUrl>
 #include <QUuid>
@@ -208,6 +209,64 @@ void DerivativeService::stop()
 QString DerivativeService::cacheDir() const
 {
     return backend().paths().cache + QStringLiteral("/media");
+}
+
+QString DerivativeService::cacheFileFor(const QUrl &url) const
+{
+    const QString hash = QString::fromLatin1(
+        QCryptographicHash::hash(identityOf(url).toUtf8(), QCryptographicHash::Sha1).toHex());
+    const QString ext = QFileInfo(url.path()).suffix().toLower();
+    return cacheDir() + QLatin1Char('/') + hash + (ext.isEmpty() ? QString() : QLatin1Char('.') + ext);
+}
+
+void DerivativeService::localSize(const QString &refString, QObject *context,
+                                  std::function<void(qint64)> done)
+{
+    QPointer<QObject> ctx(context);
+    auto reply = [ctx, done](qint64 bytes) {
+        if (!ctx)
+            return;
+        QMetaObject::invokeMethod(ctx.data(), [done, bytes] { done(bytes); }, Qt::QueuedConnection);
+    };
+    auto sizeOf = [](const QString &path) -> qint64 {
+        const QFileInfo info(path);
+        return !path.isEmpty() && info.isFile() ? info.size() : -1;
+    };
+    const MediaRef ref = MediaRef::parse(refString);
+    const bool safe = backend().safeMode();
+    if (ref.kind == MediaRef::Kind::Remote) {
+        if (safe && !backend().ratings().isSafeRef(refString)) {
+            reply(-1);
+            return;
+        }
+        reply(sizeOf(cacheFileFor(ref.url)));
+        return;
+    }
+    if (ref.kind != MediaRef::Kind::Item) {
+        reply(-1);
+        return;
+    }
+    const QString root = backend().paths().root;
+    auto bytes = std::make_shared<qint64>(-1);
+    auto fileUrl = std::make_shared<QString>();
+    backend().db().run(
+        [=](QSqlDatabase &conn) {
+            if (safe && !library::isSafeItem(conn, ref.itemId))
+                return;
+            const OriginalInfo info = OriginalStore::readInfo(conn, root, ref.itemId);
+            if (!info.found)
+                return;
+            if (info.ready)
+                *bytes = info.byteSize > 0 ? info.byteSize : sizeOf(info.absolutePath);
+            else
+                *fileUrl = info.fileUrl;
+        },
+        this, [this, bytes, fileUrl, reply, sizeOf] {
+            // An item whose original is not saved yet may still have been viewed from upstream.
+            if (*bytes < 0 && !fileUrl->isEmpty() && QUrl(*fileUrl).isValid())
+                *bytes = sizeOf(cacheFileFor(QUrl(*fileUrl)));
+            reply(*bytes);
+        });
 }
 
 void DerivativeService::pruneCache()
@@ -409,10 +468,7 @@ void DerivativeService::execute(const std::shared_ptr<Plan> &plan, const QString
     }
     if (plan->recipe == Recipe::None) {
         QDir().mkpath(cacheDir());
-        const QString hash = QString::fromLatin1(
-            QCryptographicHash::hash(plan->identity.toUtf8(), QCryptographicHash::Sha1).toHex());
-        const QString ext = QFileInfo(plan->remoteUrl.path()).suffix().toLower();
-        const QString file = cacheDir() + QLatin1Char('/') + hash + (ext.isEmpty() ? QString() : QLatin1Char('.') + ext);
+        const QString file = cacheFileFor(plan->remoteUrl);
         if (QFileInfo::exists(file)) {
             QFile(file).setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime);
             Result r;

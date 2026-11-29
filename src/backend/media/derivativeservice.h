@@ -60,6 +60,11 @@ public:
     quint64 request(const Request &request, QObject *context, Done done);
     void cancel(quint64 id);
 
+    /// Size in bytes of the original behind `ref` when it is already on disk (a saved original,
+    /// or a remote file in the media cache), else -1. Never touches the network. `done` runs on
+    /// `context`'s thread, exactly once.
+    void localSize(const QString &ref, QObject *context, std::function<void(qint64)> done);
+
     /// Remote raw files are cached under `<cache>/media/`; pruned at startup to this size.
     void setMaxCacheBytes(qint64 bytes) { m_maxCacheBytes = bytes; }
     QThreadPool &pool() { return m_pool; }
@@ -77,6 +82,7 @@ private:
     void finishFlight(const QString &key, const Result &result);
     void deliver(const Waiter &waiter, const Result &result);
     QString cacheDir() const;
+    QString cacheFileFor(const QUrl &url) const;
     void pruneCache();
 
     QHash<quint64, Waiter> m_waiters;

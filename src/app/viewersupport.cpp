@@ -1,6 +1,7 @@
 #include "viewersupport.h"
 
 #include "apibridge.h"
+#include "backend/media/derivativeservice.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -90,18 +91,20 @@ void ViewerSupport::setPanelWidth(const QString &viewKey, int width)
 
 void ViewerSupport::probeSize(const QString &path, const QJSValue &callback)
 {
-    // Only stored originals have a known size without fetching; anything else is unknown.
+    // The size of the original once it is on disk (saved, or downloaded for viewing); -1 before.
+    // Never downloads anything itself.
     QJSValue cb = callback;
-    if (!path.contains(QLatin1String("/api/library/originals/"))) {
+    auto *backend = ApiBridge::create(nullptr, nullptr)->backend();
+    auto *svc = backend ? backend->service<panbooru::backend::DerivativeService>() : nullptr;
+    const QString ref = mediaRefForPath(path);
+    if (!svc || ref.isEmpty()) {
         if (cb.isCallable())
             cb.call({-1});
         return;
     }
-    QPointer<ViewerSupport> self(this);
-    ApiBridge::create(nullptr, nullptr)->resolveFile(path, [cb, self](const QString &url) mutable {
-        const QFileInfo info(QUrl(url).toLocalFile());
-        if (self && cb.isCallable())
-            cb.call({info.exists() ? double(info.size()) : -1.0});
+    svc->localSize(ref, this, [cb](qint64 bytes) mutable {
+        if (cb.isCallable())
+            cb.call({double(bytes)});
     });
 }
 

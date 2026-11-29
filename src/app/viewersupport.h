@@ -9,13 +9,14 @@
 #include "core/tagmeta.h"
 
 /// Viewer helpers that need C++: the shared tag-metadata cache (POST /api/source/gelbooru/tags),
-/// per-view panel preferences and a Content-Length probe.
+/// per-view panel preferences and an on-disk size probe.
 ///
 ///   ViewerSupport.tagMeta(names)      -> {name: {category, count}} for cached names
 ///   ViewerSupport.ensureTags(names)   fetches missing names; `tagsChanged()` fires when rows land
 ///   ViewerSupport.panelOpen(viewKey) / setPanelOpen(viewKey, open)   (default closed)
 ///   ViewerSupport.panelWidth(viewKey) / setPanelWidth(viewKey, px)   (default 310)
-///   ViewerSupport.probeSize(path, cb)  size of a stored original; cb(bytes) or cb(-1)
+///   ViewerSupport.probeSize(path, cb)  size of the original once on disk (saved or downloaded
+///                                      for viewing); cb(bytes) or cb(-1). No network.
 class ViewerSupport : public QObject
 {
     Q_OBJECT
