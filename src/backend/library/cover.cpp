@@ -114,7 +114,7 @@ Match selectSupports(const Rgb &primary, const QList<Scored> &others)
     };
     QList<Entry> scored;
     for (int i = 0; i < others.size(); ++i)
-        scored.append({others[i].id, rgbDistance(primary, others[i].color), i});
+        scored.push_back({others[i].id, rgbDistance(primary, others[i].color), i});
     std::stable_sort(scored.begin(), scored.end(), [](const Entry &a, const Entry &b) {
         if (a.distance != b.distance)
             return a.distance < b.distance;
@@ -122,7 +122,7 @@ Match selectSupports(const Rgb &primary, const QList<Scored> &others)
     });
     Match match;
     for (int i = 0; i < scored.size() && i < 3; ++i)
-        match.supports.append({scored[i].id, scored[i].distance});
+        match.supports.push_back({scored[i].id, scored[i].distance});
     const qsizetype distinct = others.size() + 1;
     const bool withinStop =
         !match.supports.isEmpty() &&
@@ -154,7 +154,7 @@ std::optional<Match> matchCoverColors(const Candidate &primary, const QList<Cand
         const auto color = sampleBorderColor(*candidate);
         if (!color)
             return std::nullopt;
-        scored.append({candidate->id, *color});
+        scored.push_back({candidate->id, *color});
     }
     return selectSupports(*primaryColor, scored);
 }

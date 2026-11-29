@@ -18,7 +18,7 @@ QList<GalleryPost> randomPosts(int count, unsigned seed, int firstId = 0)
         return double(state) / 4294967296.0;
     };
     for (int i = 0; i < count; ++i)
-        posts.append({QStringLiteral("p%1").arg(firstId + i), 200 + std::floor(next() * 3800),
+        posts.push_back({QStringLiteral("p%1").arg(firstId + i), 200 + std::floor(next() * 3800),
                       200 + std::floor(next() * 3800)});
     return posts;
 }
@@ -72,7 +72,7 @@ private slots:
 
         QList<JustifiedItem> items;
         for (const GalleryPost &p : posts)
-            items.append({p.id, p.width, p.height});
+            items.push_back({p.id, p.width, p.height});
         const QList<JustifiedRow> expected = justifyRows(items, 900, 140);
 
         QCOMPARE(layout.rowCount(), expected.size());

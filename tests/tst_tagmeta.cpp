@@ -34,7 +34,7 @@ QList<TagRow> rowsOf(const QJsonArray &array)
     QList<TagRow> rows;
     for (const QJsonValue &value : array) {
         const QJsonObject o = value.toObject();
-        rows.append({o.value("name").toString(), o.value("category").toString(),
+        rows.push_back({o.value("name").toString(), o.value("category").toString(),
                      o.value("count").toDouble()});
     }
     return rows;

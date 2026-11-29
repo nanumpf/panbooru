@@ -91,7 +91,7 @@ void JobsModel::apply(const QJsonValue &data)
     QList<Job> jobs;
     for (const QJsonValue &v : data.toObject().value(QStringLiteral("jobs")).toArray()) {
         const QJsonObject o = v.toObject();
-        jobs.append({o.value(QStringLiteral("id")).toString(), o.value(QStringLiteral("state")).toString(),
+        jobs.push_back({o.value(QStringLiteral("id")).toString(), o.value(QStringLiteral("state")).toString(),
                      o.value(QStringLiteral("error")).toString(), o.value(QStringLiteral("itemId")).toString(),
                      o.value(QStringLiteral("progress")).toDouble()});
     }

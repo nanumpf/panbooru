@@ -114,7 +114,7 @@ private slots:
         QList<MatchCandidate> posts;
         for (const QJsonValue &p : m.value("posts").toArray()) {
             const QJsonObject o = p.toObject();
-            posts.append({vectors::strings(o.value("tags")), o.value("rating").toString()});
+            posts.push_back({vectors::strings(o.value("tags")), o.value("rating").toString()});
         }
         const QJsonArray cases = m.value("cases").toArray();
         QVERIFY(!cases.isEmpty());

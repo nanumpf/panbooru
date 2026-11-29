@@ -94,7 +94,7 @@ QList<TagRow> parseTagsResponse(const QByteArray &json)
     QList<TagRow> rows;
     for (const QJsonValue &value : tags) {
         const QJsonObject tag = value.toObject();
-        rows.append({tag.value(QStringLiteral("name")).toString(),
+        rows.push_back({tag.value(QStringLiteral("name")).toString(),
                      tag.value(QStringLiteral("category")).toString(),
                      tag.value(QStringLiteral("count")).toDouble()});
     }
@@ -134,7 +134,7 @@ QList<TagGroup> groupTags(const QStringList &names, const QHash<QString, TagMeta
         std::optional<double> count;
         if (meta != known.constEnd() && std::isfinite(meta->count))
             count = meta->count;
-        buckets[category].append({name, tagDisplayName(name), count});
+        buckets[category].push_back({name, tagDisplayName(name), count});
     }
     const QCollator collator{QLocale(QLocale::English)};
     QList<TagGroup> groups;
@@ -145,7 +145,7 @@ QList<TagGroup> groupTags(const QStringList &names, const QHash<QString, TagMeta
         std::stable_sort(tags.begin(), tags.end(), [&](const GroupedTag &a, const GroupedTag &b) {
             return collator.compare(a.name, b.name) < 0;
         });
-        groups.append({category, label, tags});
+        groups.push_back({category, label, tags});
     }
     return groups;
 }

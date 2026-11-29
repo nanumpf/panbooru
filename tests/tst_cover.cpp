@@ -67,7 +67,7 @@ private slots:
             cover::Candidate primary{p.value("id").toString(), {}, png(p.value("png"))};
             QList<cover::Candidate> others;
             for (const QJsonValue &o : c.value("candidates").toArray())
-                others.append({o.toObject().value("id").toString(), {},
+                others.push_back({o.toObject().value("id").toString(), {},
                                png(o.toObject().value("png"))});
             const auto match = cover::matchCoverColors(primary, others);
             QVERIFY2(match.has_value(), qPrintable(name));

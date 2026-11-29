@@ -217,11 +217,11 @@ ArchiveReport previewArchive(QSqlDatabase &db, const ArchiveManifest &manifest, 
     const QSet<QString> declared(manifest.files.cbegin(), manifest.files.cend());
     for (const ArchiveItem &item : manifest.items) {
         if (conflicts(db, item))
-            report.conflicts.append({item.source, item.remoteId, {}});
+            report.conflicts.push_back({item.source, item.remoteId, {}});
         const bool bytes = !item.originalSha256.isEmpty() && declared.contains(item.originalSha256) &&
                            present.contains(item.originalSha256);
         if (!bytes || !isImportItem(item))
-            report.missing.append({item.source, item.remoteId, item.originalSha256});
+            report.missing.push_back({item.source, item.remoteId, item.originalSha256});
     }
     return report;
 }
@@ -424,7 +424,7 @@ ArchiveImportResult ArchiveImportService::run(const QString &zipPath, bool dryRu
             }
             if (!bytesOk) {
                 QFile::remove(temp);
-                result.missing.append({item.source, item.remoteId, item.originalSha256});
+                result.missing.push_back({item.source, item.remoteId, item.originalSha256});
                 continue;
             }
             ++result.originals;
@@ -432,7 +432,7 @@ ArchiveImportResult ArchiveImportService::run(const QString &zipPath, bool dryRu
         ArchiveApplied applied;
         backend().db().runBlocking([&](QSqlDatabase &db) { applied = applyArchiveItem(db, stored, true); });
         if (!applied.ok) {
-            result.conflicts.append({item.source, item.remoteId, {}});
+            result.conflicts.push_back({item.source, item.remoteId, {}});
             continue;
         }
         for (const QString &id : applied.albumIds)

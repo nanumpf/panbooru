@@ -57,7 +57,7 @@ QList<GalleryPost> JustifiedRowsModel::convert(const QVariantList &posts)
     out.reserve(posts.size());
     for (const QVariant &value : posts) {
         const QVariantMap post = value.toMap();
-        out.append({post.value("id").toString(), post.value("width").toDouble(),
+        out.push_back({post.value("id").toString(), post.value("width").toDouble(),
                     post.value("height").toDouble()});
     }
     return out;

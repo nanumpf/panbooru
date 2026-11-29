@@ -56,7 +56,7 @@ void ViewerSupport::ensureTags(const QStringList &names)
                         const auto tags = r.data.toObject().value("tags").toArray();
                         for (const auto &t : tags) {
                             const auto o = t.toObject();
-                            rows.append({o.value("name").toString(), o.value("category").toString(),
+                            rows.push_back({o.value("name").toString(), o.value("category").toString(),
                                          o.value("count").toDouble()});
                         }
                         self->m_cache.write(rows);

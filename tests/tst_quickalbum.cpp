@@ -65,7 +65,7 @@ struct Driver {
         QStringList sorted(members.begin(), members.end());
         sorted.sort();
         for (const QString &itemId : members)
-            rows.append({"a1", itemId});
+            rows.push_back({"a1", itemId});
         return rows;
     }
 
@@ -247,7 +247,7 @@ private slots:
             posts.append(postFrom(item.toObject()));
         QList<AlbumMembership> memberships;
         for (const QJsonValue &item : testCase.value("memberships").toArray())
-            memberships.append({item.toObject().value("albumId").toString(),
+            memberships.push_back({item.toObject().value("albumId").toString(),
                                 item.toObject().value("itemId").toString()});
         const AlbumPlan plan = planAlbumChange(albumId, posts.size(), memberships);
         QJsonArray calls;

@@ -57,7 +57,7 @@ QList<DatePost> parseDatePosts(const QJsonValue &json)
         const qint64 id = p.id.toLongLong(&ok);
         const QJsonValue at = p.json.value(QStringLiteral("postedAt"));
         if (ok && id > 0 && !at.isUndefined())
-            out.append({id, qint64(at.toDouble())});
+            out.push_back({id, qint64(at.toDouble())});
     }
     std::sort(out.begin(), out.end(), [](const DatePost &a, const DatePost &b) { return a.id < b.id; });
     return out;
@@ -327,7 +327,7 @@ void SourceService::lookupTags(const QStringList &names, QObject *context,
                     if (fresh.contains(n))
                         out.append(fresh.value(n));
                     else if (cached->contains(n))
-                        out.append({n, cached->value(n).category, cached->value(n).count});
+                        out.push_back({n, cached->value(n).category, cached->value(n).count});
                 }
                 return out;
             };

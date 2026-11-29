@@ -207,7 +207,7 @@ QVariantMap SelectionController::planAlbumChange(const QString &albumId, int pos
     QList<AlbumMembership> rows;
     for (const QVariant &v : memberships) {
         const QVariantMap m = v.toMap();
-        rows.append({m.value("albumId").toString(), m.value("itemId").toString()});
+        rows.push_back({m.value("albumId").toString(), m.value("itemId").toString()});
     }
     const AlbumPlan plan = panbooru::core::planAlbumChange(albumId, postCount, rows);
     QString kind = QStringLiteral("noop");

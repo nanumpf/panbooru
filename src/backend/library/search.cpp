@@ -92,7 +92,7 @@ SearchResult searchItems(QSqlDatabase &db, const SearchSpec &spec)
     QList<MatchCandidate> candidates;
     candidates.reserve(rows.size());
     for (const SavedRow &row : rows)
-        candidates.append({tagsOf(row), ratingOf(row)});
+        candidates.push_back({tagsOf(row), ratingOf(row)});
     const MatchOutcome matched = matchSavedPosts(candidates, spec.query, spec.ratings);
     result.explanation = matched.explanation;
 
@@ -182,7 +182,7 @@ QList<TagSuggestion> suggestTags(QSqlDatabase &db, SearchSpec::Scope scope, cons
     }
     QList<TagSuggestion> out;
     for (auto it = counts.cbegin(); it != counts.cend(); ++it)
-        out.append({it.key(), it.value()});
+        out.push_back({it.key(), it.value()});
     QCollator collator(QLocale(QStringLiteral("en_US")));
     std::sort(out.begin(), out.end(), [&](const TagSuggestion &a, const TagSuggestion &b) {
         if (a.count != b.count)

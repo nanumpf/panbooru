@@ -82,17 +82,17 @@ Pairs optionalPairs(const PostMetadata &m, const QString &canonicalUrl, bool wit
         if (!preview.isEmpty()) {
             const QString canonical = canonicalFileUrl(preview);
             if (!canonical.isEmpty() && canonical != canonicalUrl)
-                out.append({QStringLiteral("previewUrl"), jsQuote(canonical)});
+                out.push_back({QStringLiteral("previewUrl"), jsQuote(canonical)});
         }
     }
     if (!m.rating.isEmpty())
-        out.append({QStringLiteral("rating"), jsQuote(m.rating)});
+        out.push_back({QStringLiteral("rating"), jsQuote(m.rating)});
     if (m.score && std::isfinite(*m.score))
-        out.append({QStringLiteral("score"), jsNumber(*m.score)});
+        out.push_back({QStringLiteral("score"), jsNumber(*m.score)});
     if (m.fileSize && std::isfinite(*m.fileSize) && *m.fileSize >= 0)
-        out.append({QStringLiteral("fileSize"), jsNumber(*m.fileSize)});
+        out.push_back({QStringLiteral("fileSize"), jsNumber(*m.fileSize)});
     if (m.postedAt && std::isfinite(*m.postedAt))
-        out.append({QStringLiteral("postedAt"), jsNumber(*m.postedAt)});
+        out.push_back({QStringLiteral("postedAt"), jsNumber(*m.postedAt)});
     return out;
 }
 

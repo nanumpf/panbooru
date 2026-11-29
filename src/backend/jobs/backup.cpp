@@ -47,7 +47,7 @@ QList<FileCopy> listFiles(const QString &root)
     QDirIterator it(root, QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         it.next();
-        out.append({base.relativeFilePath(it.filePath()), it.fileInfo().size()});
+        out.push_back({base.relativeFilePath(it.filePath()), it.fileInfo().size()});
     }
     return out;
 }

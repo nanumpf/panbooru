@@ -34,7 +34,7 @@ QList<JustifiedRow> justifyRows(const QList<JustifiedItem> &items, double contai
         JustifiedRow last;
         last.reserve(row.size());
         for (const JustifiedItem &entry : std::as_const(row)) {
-            last.append({entry.id, (entry.width / std::max(entry.height, 1.0)) * targetHeight,
+            last.push_back({entry.id, (entry.width / std::max(entry.height, 1.0)) * targetHeight,
                          targetHeight});
         }
         rows.append(last);

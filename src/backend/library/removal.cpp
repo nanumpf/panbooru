@@ -89,7 +89,7 @@ UndoResult undoRemoval(QSqlDatabase &db, const QString &actionId, qint64 now)
                            "where action_id = ?"),
             {actionId}, &q);
         while (q.next())
-            rows.append({q.value(0).toString(), q.value(1).toString(), q.value(2).toString(),
+            rows.push_back({q.value(0).toString(), q.value(1).toString(), q.value(2).toString(),
                          q.value(3).toLongLong(), q.value(4).toInt()});
     }
     Transaction tx(db);

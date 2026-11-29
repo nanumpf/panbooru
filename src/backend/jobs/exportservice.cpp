@@ -309,7 +309,7 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
                         items.append(manifestItem(r, true));
                         if (!seenHashes.contains(r.hash)) {
                             seenHashes.insert(r.hash);
-                            picks.append({QStringLiteral("files/") + r.hash, abs, size});
+                            picks.push_back({QStringLiteral("files/") + r.hash, abs, size});
                             files.append(QJsonObject{{"path", QStringLiteral("files/") + r.hash},
                                                      {"sha256", r.hash}});
                         }
@@ -320,7 +320,7 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
                                                         .toString());
                         if (base.isEmpty())
                             base = cleanLabel(r.itemId);
-                        picks.append({uniqueName(used, base), abs, size});
+                        picks.push_back({uniqueName(used, base), abs, size});
                     }
                 }
                 o.included = int(picks.size());

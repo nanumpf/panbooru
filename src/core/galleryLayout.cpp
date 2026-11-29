@@ -82,7 +82,7 @@ void GalleryLayout::relayoutFrom(int firstIndex, int firstRow)
     QList<JustifiedItem> items;
     items.reserve(m_posts.size() - firstIndex);
     for (qsizetype i = firstIndex; i < m_posts.size(); ++i)
-        items.append({m_posts[i].id, m_posts[i].width, m_posts[i].height});
+        items.push_back({m_posts[i].id, m_posts[i].width, m_posts[i].height});
 
     const QList<JustifiedRow> justified = justifyRows(items, m_containerWidth, m_targetHeight);
 
@@ -96,7 +96,7 @@ void GalleryLayout::relayoutFrom(int firstIndex, int firstRow)
         out.firstIndex = index;
         double x = 0;
         for (const JustifiedItem &item : row) {
-            out.tiles.append({index, item.id, x, item.width, item.height});
+            out.tiles.push_back({index, item.id, x, item.width, item.height});
             x += item.width + thumbnailGap;
             ++index;
         }

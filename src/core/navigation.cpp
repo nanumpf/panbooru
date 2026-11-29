@@ -33,7 +33,7 @@ int activeIndex(const NavigationState &state)
 NavigationState remember(NavigationState state)
 {
     const ExplorationView &current = state.views.at(activeIndex(state));
-    state.past.append({current.id, current.query});
+    state.past.push_back({current.id, current.query});
     state.future.clear();
     return state;
 }
@@ -171,7 +171,7 @@ NavigationState back(const NavigationState &state)
     const ExplorationView &current = activeView(state);
     NavigationState next = state;
     next.past.removeLast();
-    next.future.prepend({current.id, current.query});
+    next.future.push_front({current.id, current.query});
     return setQuery(next, previous.query);
 }
 
@@ -183,7 +183,7 @@ NavigationState forward(const NavigationState &state)
     const ExplorationView &current = activeView(state);
     NavigationState next = state;
     next.future.removeFirst();
-    next.past.append({current.id, current.query});
+    next.past.push_back({current.id, current.query});
     return setQuery(next, following.query);
 }
 

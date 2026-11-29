@@ -406,7 +406,7 @@ bool run(const Options &options, Report *report, QString *error)
         while (q.next()) {
             if (q.value(0).isNull() || q.value(0).toString().isEmpty())
                 continue;
-            files.append({q.value(0).toString(), q.value(1).toString(), q.value(2).toString(),
+            files.push_back({q.value(0).toString(), q.value(1).toString(), q.value(2).toString(),
                           q.value(3).isNull() ? -1 : q.value(3).toLongLong()});
         }
     }

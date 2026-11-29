@@ -27,8 +27,8 @@ void GelbooruClient::appendCredentials(Params &params, const Credentials &creden
 {
     if (!credentials.isComplete())
         return;
-    params.append({QStringLiteral("user_id"), credentials.userId});
-    params.append({QStringLiteral("api_key"), credentials.apiKey});
+    params.push_back({QStringLiteral("user_id"), credentials.userId});
+    params.push_back({QStringLiteral("api_key"), credentials.apiKey});
 }
 
 QUrl GelbooruClient::buildUrl(const Params &params)

@@ -772,7 +772,7 @@ RemovedFavorites removeImportedFavorites(QSqlDatabase &db, qint64 now, bool safe
         select += QStringLiteral(" and ") + library::safeItemSql(QStringLiteral("favorites.item_id"));
     if (run(db, select, {}, &q))
         while (q.next())
-            removals.append({q.value(0).toString(), QStringLiteral("favorite"), {}});
+            removals.push_back({q.value(0).toString(), QStringLiteral("favorite"), {}});
     q.finish();
     if (!removals.isEmpty()) {
         library::removeMemberships(db, removals, now, &out.releasedPaths);

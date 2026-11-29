@@ -29,7 +29,7 @@ QList<WarmRequest> requestsOf(const QJsonArray &array)
     QList<WarmRequest> out;
     for (const QJsonValue &value : array) {
         const QJsonObject o = value.toObject();
-        out.append({o.value("method").toString(), o.value("url").toString()});
+        out.push_back({o.value("method").toString(), o.value("url").toString()});
     }
     return out;
 }
@@ -166,7 +166,7 @@ private slots:
                 QStringList tags;
                 for (const QJsonValue &t : o.value("tags").toArray())
                     tags.append(t.toString());
-                posts.append({o.value("id").toString(), o.value("mediaRef").toString(),
+                posts.push_back({o.value("id").toString(), o.value("mediaRef").toString(),
                               o.value("kind").toString(), o.value("mediaType").toString(), tags});
             }
             const int count = parsePreloadCount(optionalString(c.value("preloadCount")));

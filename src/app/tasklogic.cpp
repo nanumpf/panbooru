@@ -55,9 +55,9 @@ QVariantMap TaskLogic::update(const QVariant &data)
     // Change tracking for page reloads.
     QList<JobChangeTracker::Entry> entries;
     for (const auto &j : snap.jobs)
-        entries.append({j.id, j.state});
+        entries.push_back({j.id, j.state});
     for (const auto &i : snap.imports)
-        entries.append({i.id, i.state});
+        entries.push_back({i.id, i.state});
     const bool reload = m_tracker.update(entries);
 
     // Imports that vanished since the last snapshot.

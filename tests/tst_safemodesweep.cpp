@@ -195,11 +195,11 @@ private slots:
                 if (safe)
                     safeRefs.append(ref);
                 else
-                    needles.append({ref, QStringLiteral("unsafe remote %1 of post %2").arg(key, p.value("id").toString())});
+                    needles.push_back({ref, QStringLiteral("unsafe remote %1 of post %2").arg(key, p.value("id").toString())});
             }
             if (!safe) {
-                needles.append({QStringLiteral("\"%1\"").arg(p.value("id").toString()), "unsafe remote post id"});
-                needles.append({p.value("rating").toString() + "_upstream_only", "tag of an unsafe remote post"});
+                needles.push_back({QStringLiteral("\"%1\"").arg(p.value("id").toString()), "unsafe remote post id"});
+                needles.push_back({p.value("rating").toString() + "_upstream_only", "tag of an unsafe remote post"});
             }
         }
 
@@ -227,16 +227,16 @@ private slots:
 
         const Library L = buildLibrary(b);
         for (const Item &it : L.unsafeItems()) {
-            needles.append({it.id, "unsafe item id (" + it.rating + ")"});
-            needles.append({QStringLiteral("\"%1\"").arg(it.remoteId), "remote id of an unsafe item"});
-            needles.append({it.tag, "tag only an unsafe item carries"});
+            needles.push_back({it.id, "unsafe item id (" + it.rating + ")"});
+            needles.push_back({QStringLiteral("\"%1\"").arg(it.remoteId), "remote id of an unsafe item"});
+            needles.push_back({it.tag, "tag only an unsafe item carries"});
         }
         for (const QString &id : L.unmarkedAlbums())
-            needles.append({id, "unmarked album id"});
-        needles.append({L.remoteUnsafeA, "unsafe remote post in a saved cover"});
-        needles.append({L.remoteUnsafeB, "unknown remote post in a saved cover"});
+            needles.push_back({id, "unmarked album id"});
+        needles.push_back({L.remoteUnsafeA, "unsafe remote post in a saved cover"});
+        needles.push_back({L.remoteUnsafeB, "unknown remote post in a saved cover"});
         for (const char *name : {"Unmarked", "Unmarked open", "Unmarked empty"})
-            needles.append({QStringLiteral("\"%1\"").arg(name), "unmarked album name"});
+            needles.push_back({QStringLiteral("\"%1\"").arg(name), "unmarked album name"});
 
         // Download jobs for every item (failed, so nothing runs).
         for (const Item &it : L.all())

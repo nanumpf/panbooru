@@ -26,7 +26,7 @@ struct FakeResponse {
     bool closeWithoutAnswer = false;
     qint64 declaredLength = -1; ///< overrides Content-Length (truncation tests)
 
-    void add(const QByteArray &name, const QByteArray &value) { headers.append({name, value}); }
+    void add(const QByteArray &name, const QByteArray &value) { headers.push_back({name, value}); }
 
     static FakeResponse json(int status, const QByteArray &body)
     {

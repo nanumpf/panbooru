@@ -133,7 +133,7 @@ void AlbumMembershipController::applyChoice(const QString &albumId, const QVaria
     QList<panbooru::core::AlbumMembership> rows;
     for (const QVariant &v : memberships) {
         const QVariantMap m = v.toMap();
-        rows.append({m.value("albumId").toString(), m.value("itemId").toString()});
+        rows.push_back({m.value("albumId").toString(), m.value("itemId").toString()});
     }
     const auto plan = panbooru::core::planAlbumChange(albumId, posts.size(), rows);
     using Kind = panbooru::core::AlbumPlan::Kind;
@@ -147,13 +147,13 @@ void AlbumMembershipController::applyChoice(const QString &albumId, const QVaria
     if (plan.kind == Kind::Remove) {
         kind = QStringLiteral("remove");
         for (const QString &itemId : plan.removeItemIds)
-            calls.append({QStringLiteral("DELETE"), albumItemsPath(albumId) + QLatin1Char('/')
+            calls.push_back({QStringLiteral("DELETE"), albumItemsPath(albumId) + QLatin1Char('/')
                                                         + encodeSegment(itemId),
                           QJsonValue::Undefined});
     } else if (plan.kind == Kind::Add) {
         kind = QStringLiteral("add");
         for (const QVariant &post : posts)
-            calls.append({QStringLiteral("POST"), albumItemsPath(albumId),
+            calls.push_back({QStringLiteral("POST"), albumItemsPath(albumId),
                           panbooru::core::membershipPayload(dragFrom(post.toMap()))});
     }
     if (calls.isEmpty()) {

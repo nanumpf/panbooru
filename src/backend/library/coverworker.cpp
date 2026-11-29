@@ -198,7 +198,7 @@ void CoverWorker::refreshAlbum(const QString &albumId)
                     if (path.isEmpty())
                         continue;
                     seen.insert(id);
-                    plan->others.append({id, path, {}});
+                    plan->others.push_back({id, path, {}});
                 }
                 plan->ok = plan->others.size() + 1 >= 4;
             },
@@ -289,7 +289,7 @@ void CoverWorker::persistManualPreviews(CoverTable table, const QString &id, con
                                 continue;
                             const QString path = itemImagePath(db, paths, itemId);
                             if (!path.isEmpty())
-                                wanted->append({itemId, path, {}});
+                                wanted->push_back({itemId, path, {}});
                         }
                     },
                     this, [this, wanted, paths, done] {

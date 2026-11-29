@@ -43,7 +43,7 @@ public:
         if (!body)
             return;
         if (hold) {
-            pending.append({context, std::move(done), *body});
+            pending.push_back({context, std::move(done), *body});
             return;
         }
         deliver(context, std::move(done), *body);

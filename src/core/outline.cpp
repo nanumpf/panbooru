@@ -25,7 +25,7 @@ QList<OutlineRing> outlineRings(double width, double height, const QList<TileOut
         const TileOutline &outline = outlines[index];
         const double colored = double(index) * step + outlineBand / 2;
         const double shaded = colored + outlineBand;
-        rings.append({outline.key, outline.label, outline.color, ring(width, height, colored, radius),
+        rings.push_back({outline.key, outline.label, outline.color, ring(width, height, colored, radius),
                       ring(width, height, shaded, radius)});
     }
     return rings;

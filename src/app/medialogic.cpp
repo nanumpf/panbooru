@@ -346,7 +346,7 @@ QVariantList MediaLogic::claimWarm(const QVariantList &requests)
     QList<WarmRequest> list;
     for (const QVariant &value : requests) {
         const QVariantMap map = value.toMap();
-        list.append({map.value("method").toString(), map.value("url").toString()});
+        list.push_back({map.value("method").toString(), map.value("url").toString()});
     }
     return requestList(m_warmed.claimAll(list));
 }

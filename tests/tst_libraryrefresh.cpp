@@ -35,7 +35,7 @@ private slots:
             const QJsonObject data = poll.value("data").toObject();
             for (const char *list : {"jobs", "imports"})
                 for (const QJsonValue &entry : data.value(QLatin1String(list)).toArray())
-                    entries.append({entry.toObject().value("id").toString(),
+                    entries.push_back({entry.toObject().value("id").toString(),
                                     entry.toObject().value("state").toString()});
             QVERIFY2(tracker.update(entries) == step.value("reload").toBool(),
                      qPrintable(QStringLiteral("poll %1").arg(index)));
