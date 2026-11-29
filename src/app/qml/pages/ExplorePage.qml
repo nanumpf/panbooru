@@ -51,9 +51,10 @@ Item {
     property double lastPageAt: 0
     property var idSet: ({})
     property var windowCache: ({})
-    property int suggestRequest: 0
-    property double suggestCall: 0
-    property double savedCall: 0
+    property int suggestToken: 0
+    property int savedToken: 0
+    property var searchCallbacks: ({})   // SourceController.search token -> callback
+    property var boundsCallbacks: ({})   // SourceController.dateBounds token -> callback
     property string settledKey: ""
 
     readonly property var viewerComponent: Qt.createComponent("Panbooru", "Viewer")
@@ -151,29 +152,65 @@ Item {
 
     // ---- network ----
 
-    function fetchPage(tags, pageNumber, f, cb, attempt) {
-        const body = { query: tags, page: pageNumber };
-        if (f.rating.length < ratingChoices.length)
-            body.ratings = f.rating.map(r => r.toLowerCase());
-        const delays = [600, 1500];
-        const tries = attempt || 0;
-        Api.call("POST", "/api/source/gelbooru/search", body, function (r) {
-            if (r.ok)
-                cb(r.data);
-            else if ((r.status === 0 || r.status >= 500) && tries < delays.length)
-                retryTimer.schedule(delays[tries], function () { page.fetchPage(tags, pageNumber, f, cb, tries + 1); });
-            else
-                cb(null, r);
-        });
+    // One page of results; transient failures are retried inside SourceController.
+    function fetchPage(tags, pageNumber, f, cb) {
+        const ratings = f.rating.length < ratingChoices.length ? f.rating : undefined;
+        const token = SourceController.search(tags, pageNumber, ratings);
+        searchCallbacks[token] = cb;
     }
 
-    QtObject {
-        id: retryTimer
-        function schedule(ms, fn) {
-            const t = Qt.createQmlObject('import QtQuick; Timer { repeat: false }', page);
-            t.interval = ms;
-            t.triggered.connect(function () { fn(); t.destroy(); });
-            t.start();
+    // A newer search supersedes every outstanding one: their replies are never delivered.
+    function cancelSearches() {
+        for (const t of Object.keys(searchCallbacks))
+            SourceController.cancel(Number(t));
+        searchCallbacks = ({});
+    }
+
+    Connections {
+        target: SourceController
+        function onSearchFinished(token, ok, posts, total, message) {
+            const cb = page.searchCallbacks[token];
+            if (!cb) return;
+            delete page.searchCallbacks[token];
+            if (ok) cb({ posts: posts, total: total });
+            else cb(null);
+        }
+        function onDateBoundsFinished(token, ok, bounds) {
+            const cb = page.boundsCallbacks[token];
+            if (!cb) return;
+            delete page.boundsCallbacks[token];
+            cb(ok, bounds);
+        }
+        function onSuggestionsReady(token, list) {
+            if (token === page.suggestToken)
+                page.suggestions = list;
+        }
+        function onSavedMatchFinished(token, ok, matched, id, label) {
+            if (token !== page.savedToken) return;
+            page.savedMatch = matched;
+            page.savedId = id;
+            page.savedLabel = label;
+        }
+        function onSaveSearchFinished(ok, status, conflict, id, label) {
+            if (conflict) {
+                page.savedMatch = true;
+                return;
+            }
+            if (!ok) {
+                Toasts.show(qsTr("The search could not be saved."), { tone: "info" });
+                return;
+            }
+            page.savedMatch = true;
+            page.savedId = id;
+            page.savedLabel = label;
+            Library.refreshSavedSearches();
+        }
+        function onDeleteSavedFinished(id, ok) {
+            if (!ok) return;
+            page.savedMatch = false;
+            page.savedId = "";
+            page.savedLabel = "";
+            Library.refreshSavedSearches();
         }
     }
 
@@ -193,19 +230,19 @@ Item {
         if (!entry || (entry.done && !entry.result && Date.now() - entry.at > 0)) {
             entry = { done: false, result: null, waiters: [], at: Date.now() };
             windowCache[key] = entry;
-            const body = JSON.parse(MediaLogic.dateBoundsRequestBody(f.postedFrom, f.postedTo));
-            Api.call("POST", "/api/source/gelbooru/date-bounds", body, function (r) {
+            const token = SourceController.dateBounds(f.postedFrom, f.postedTo);
+            boundsCallbacks[token] = function (ok, bounds) {
                 entry.done = true;
-                if (r.ok && r.data) {
+                if (ok) {
                     entry.result = {};
-                    if (typeof r.data.fromId === "number") entry.result.fromId = r.data.fromId;
-                    if (typeof r.data.toId === "number") entry.result.toId = r.data.toId;
+                    if (typeof bounds.fromId === "number") entry.result.fromId = bounds.fromId;
+                    if (typeof bounds.toId === "number") entry.result.toId = bounds.toId;
                 } else {
                     delete page.windowCache[key];
                 }
                 for (const w of entry.waiters) w(entry.result);
                 entry.waiters = [];
-            });
+            };
         }
         if (entry.done) cb(entry.result);
         else entry.waiters.push(cb);
@@ -331,6 +368,7 @@ Item {
         Selection.exit(id);
         suggestions = [];
         requestId++;
+        cancelSearches();
         posts = [];
         idSet = ({});
         Workspace.storePosts([]);
@@ -419,6 +457,7 @@ Item {
 
     function switchTo(v) {
         requestId++;
+        cancelSearches();
         paging = false;
         loading = false;
         error = "";
@@ -487,6 +526,7 @@ Item {
     }
 
     Component.onCompleted: {
+        SourceController.refreshStatus();
         if (Workspace.phase === "booting")
             Workspace.start();
         sync();
@@ -591,24 +631,19 @@ Item {
     }
 
     function refreshSaved() {
-        if (savedCall) Api.cancel(savedCall);
+        if (savedToken) SourceController.cancel(savedToken);
         savedMatch = false;
         savedId = "";
         savedLabel = "";
         tagCategory = "";
-        savedCall = Api.callQuiet("POST", "/api/library/saved-searches/match", appliedPayload(), function (r) {
-            if (!r.ok) return;
-            savedMatch = r.data !== null && r.data !== undefined;
-            savedId = r.data && r.data.id ? r.data.id : "";
-            savedLabel = r.data && r.data.bookmarkLabel ? r.data.bookmarkLabel : "";
-        });
+        savedToken = SourceController.matchSaved(appliedPayload());
         const token = loneTag(Workspace.activeView.query || "");
         if (token) {
-            Api.callQuiet("POST", "/api/source/gelbooru/tags", { names: [token] }, function (r) {
-                if (!r.ok || !r.data) return;
-                const match = (r.data.tags || []).find(t => t.name === token);
-                if (match && loneTag(Workspace.activeView.query || "") === token)
-                    page.tagCategory = match.category || "";
+            SourceController.tagCategories([token], function (r) {
+                if (!r.ok) return;
+                const category = r.categories[token];
+                if (category && loneTag(Workspace.activeView.query || "") === token)
+                    page.tagCategory = category;
             });
         }
     }
@@ -627,31 +662,12 @@ Item {
         const body = appliedPayload();
         body.type = saveType();
         body.name = body.query || qsTr("All posts");
-        Api.call("POST", "/api/library/saved-searches", body, function (r) {
-            if (r.status === 409) {
-                page.savedMatch = true;
-                return;
-            }
-            if (!r.ok) {
-                Toasts.show(qsTr("The search could not be saved."), { tone: "info" });
-                return;
-            }
-            page.savedMatch = true;
-            page.savedId = r.data && r.data.id ? r.data.id : "";
-            page.savedLabel = r.data && r.data.bookmarkLabel ? r.data.bookmarkLabel : "";
-            Library.refreshSavedSearches();
-        });
+        SourceController.saveSearch(body);
     }
 
     function deleteSaved() {
         if (!savedId) return;
-        Api.call("DELETE", "/api/library/saved-searches/" + Api.encode(savedId), undefined, function (r) {
-            if (!r.ok) return;
-            page.savedMatch = false;
-            page.savedId = "";
-            page.savedLabel = "";
-            Library.refreshSavedSearches();
-        });
+        SourceController.deleteSavedSearch(savedId);
     }
 
     ConfirmDialog {
@@ -676,13 +692,10 @@ Item {
         const last = (value.split(/\s+/).pop() || "").replace(/^-/, "");
         if (last.length < 2) {
             suggestions = [];
+            SourceController.cancel(suggestToken);
             return;
         }
-        if (suggestCall) Api.cancel(suggestCall);
-        suggestCall = Api.callQuiet("POST", "/api/source/gelbooru/autocomplete", { pattern: last }, function (r) {
-            if (r.ok && r.data)
-                page.suggestions = r.data.suggestions || [];
-        });
+        suggestToken = SourceController.suggest(value);
     }
 
     // ---- progress and tile actions ----

@@ -11,3 +11,12 @@ foreach(source IN LISTS PANBOORU_TESTS)
     add_test(NAME ${name} COMMAND ${target})
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endforeach()
+
+# Tests of src/app controllers compile the controller sources directly (the app is an executable).
+if(TARGET tst_sourcecontroller)
+    target_sources(tst_sourcecontroller PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/app/sourcecontroller.cpp
+        ${CMAKE_SOURCE_DIR}/src/app/backendaccess.cpp)
+    target_include_directories(tst_sourcecontroller PRIVATE ${CMAKE_SOURCE_DIR}/src/app ${CMAKE_SOURCE_DIR}/src)
+    target_link_libraries(tst_sourcecontroller PRIVATE Qt6::Qml)
+endif()
