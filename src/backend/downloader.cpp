@@ -68,12 +68,21 @@ void Download::cancel()
 Downloader::Downloader(panbooru::backend::Backend *backend, QObject *parent)
     : QObject(parent), m_backend(backend)
 {
+    m_directory = defaultDirectory();
+}
+
+QString Downloader::defaultDirectory()
+{
     const QString override = qEnvironmentVariable("PANBOORU_DOWNLOAD_DIR");
-    m_directory = !override.isEmpty()
-                      ? override
-                      : QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
-    if (m_directory.isEmpty())
-        m_directory = QDir::homePath();
+    if (!override.isEmpty())
+        return override;
+    const QString d = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    return d.isEmpty() ? QDir::homePath() : d;
+}
+
+bool Downloader::directoryOverridden()
+{
+    return !qEnvironmentVariableIsEmpty("PANBOORU_DOWNLOAD_DIR");
 }
 
 Download *Downloader::find(quint64 id) const

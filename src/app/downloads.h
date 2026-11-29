@@ -28,7 +28,12 @@ class Downloads : public QAbstractListModel
     Q_PROPERTY(int activeCount READ activeCount NOTIFY activeCountChanged)
     /// Mean progress of running downloads, -1 when none are running or a size is unknown.
     Q_PROPERTY(double activeProgress READ activeProgress NOTIFY activeProgressChanged)
+    /// Where new downloads go. Saved in QSettings ("panbooru-download-dir"); an empty value means
+    /// the default. `PANBOORU_DOWNLOAD_DIR` overrides any saved folder (`directoryLocked`).
     Q_PROPERTY(QString directory READ directory WRITE setDirectory NOTIFY directoryChanged)
+    Q_PROPERTY(QString defaultDirectory READ defaultDirectory CONSTANT)
+    Q_PROPERTY(bool customDirectory READ customDirectory NOTIFY directoryChanged)
+    Q_PROPERTY(bool directoryLocked READ directoryLocked CONSTANT)
 public:
     enum Role {
         IdRole = Qt::UserRole + 1,
@@ -55,6 +60,18 @@ public:
     double activeProgress() const;
     QString directory() const;
     void setDirectory(const QString &directory);
+    QString defaultDirectory() const;
+    bool customDirectory() const;
+    bool directoryLocked() const;
+
+    /// Applies the saved download folder to `downloader` (unless the environment overrides it).
+    static void restoreDirectory(panbooru::backend::Downloader *downloader);
+
+    /// Sets the download folder from a picked folder URL (or local path). Creates it if needed;
+    /// returns false, changing nothing, when it is not a writable directory.
+    Q_INVOKABLE bool chooseDirectory(const QUrl &folder);
+    /// Back to the default folder.
+    Q_INVOKABLE void resetDirectory();
 
     Q_INVOKABLE void cancel(double id);
     Q_INVOKABLE void cancelAll();

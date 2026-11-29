@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import Panbooru
 
@@ -391,8 +392,27 @@ Item {
                 Note { text: qsTr("Saving one image downloads the original file. A selection of originals downloads as one ZIP.") }
                 SettingRow {
                     label: qsTr("Download folder")
-                    hint: Downloads.directory
-                    Item { width: 1; height: 1 }
+                    hint: Downloads.directoryLocked
+                          ? qsTr("%1 (set by PANBOORU_DOWNLOAD_DIR)").arg(Downloads.directory)
+                          : Downloads.directory
+                    searchText: label + " path location directory save"
+                    RowLayout {
+                        spacing: 6
+                        PbButton {
+                            text: qsTr("Reset")
+                            visible: Downloads.customDirectory && !Downloads.directoryLocked
+                            onClicked: { Downloads.resetDirectory(); page.flashSaved(); }
+                        }
+                        PbButton {
+                            text: qsTr("Change…")
+                            enabled: !Downloads.directoryLocked
+                            Accessible.name: qsTr("Change download folder")
+                            onClicked: {
+                                folderDialog.currentFolder = (Downloads.directory.startsWith("/") ? "file://" : "file:///") + Downloads.directory;
+                                folderDialog.open();
+                            }
+                        }
+                    }
                 }
             }
 
@@ -544,6 +564,17 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    FolderDialog {
+        id: folderDialog
+        title: qsTr("Choose download folder")
+        onAccepted: {
+            if (Downloads.chooseDirectory(selectedFolder))
+                page.flashSaved();
+            else
+                page.prefError = qsTr("That folder can't be written to.");
         }
     }
 

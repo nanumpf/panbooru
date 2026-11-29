@@ -4,10 +4,18 @@
 #include "backend/downloader.h"
 
 #include <QDesktopServices>
+#include <QDir>
 #include <QFileInfo>
 #include <QProcess>
+#include <QSettings>
 
 using panbooru::backend::Download;
+using panbooru::backend::Downloader;
+
+namespace
+{
+constexpr auto dirKey = "panbooru-download-dir";
+} // namespace
 
 Downloads::Downloads(panbooru::backend::Downloader *downloader, QObject *parent)
     : QAbstractListModel(parent), m_downloader(downloader)
@@ -168,10 +176,62 @@ QString Downloads::directory() const
 
 void Downloads::setDirectory(const QString &directory)
 {
-    if (directory == m_downloader->directory())
+    if (directoryLocked())
         return;
-    m_downloader->setDirectory(directory);
+    const QString target =
+        directory.isEmpty() ? Downloader::defaultDirectory() : QDir::cleanPath(directory);
+    QSettings settings;
+    if (target == Downloader::defaultDirectory())
+        settings.remove(QLatin1String(dirKey));
+    else
+        settings.setValue(QLatin1String(dirKey), target);
+    if (target == m_downloader->directory())
+        return;
+    m_downloader->setDirectory(target);
     emit directoryChanged();
+}
+
+QString Downloads::defaultDirectory() const
+{
+    return Downloader::defaultDirectory();
+}
+
+bool Downloads::customDirectory() const
+{
+    return m_downloader->directory() != Downloader::defaultDirectory();
+}
+
+bool Downloads::directoryLocked() const
+{
+    return Downloader::directoryOverridden();
+}
+
+void Downloads::restoreDirectory(Downloader *downloader)
+{
+    if (Downloader::directoryOverridden())
+        return;
+    const QString saved = QSettings().value(QLatin1String(dirKey)).toString();
+    if (!saved.isEmpty())
+        downloader->setDirectory(saved);
+}
+
+bool Downloads::chooseDirectory(const QUrl &folder)
+{
+    const QString path = folder.isLocalFile() ? folder.toLocalFile() : folder.toString();
+    if (path.isEmpty() || directoryLocked())
+        return false;
+    if (!QDir().mkpath(path))
+        return false;
+    const QFileInfo info(path);
+    if (!info.isDir() || !info.isWritable())
+        return false;
+    setDirectory(info.absoluteFilePath());
+    return true;
+}
+
+void Downloads::resetDirectory()
+{
+    setDirectory(QString());
 }
 
 void Downloads::cancel(double id)

@@ -1,6 +1,7 @@
 #include "apibridge.h"
 
 #include "backend/downloader.h"
+#include "downloads.h"
 #include "backend/media/derivativeservice.h"
 #include "backend/media/mediaref.h"
 
@@ -47,8 +48,10 @@ QString ApiBridge::encode(const QString &value) const
 
 panbooru::backend::Downloader *ApiBridge::downloader()
 {
-    if (!m_downloader)
+    if (!m_downloader) {
         m_downloader = new panbooru::backend::Downloader(m_backend, this);
+        Downloads::restoreDirectory(m_downloader);
+    }
     return m_downloader;
 }
 

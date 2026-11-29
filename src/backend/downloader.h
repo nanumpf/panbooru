@@ -93,6 +93,10 @@ public:
     /// overrides it (tests, CI).
     QString directory() const { return m_directory; }
     void setDirectory(const QString &directory) { m_directory = directory; }
+    /// `PANBOORU_DOWNLOAD_DIR`, else the user's Downloads folder, else home.
+    static QString defaultDirectory();
+    /// True when `PANBOORU_DOWNLOAD_DIR` is set; it then wins over a saved folder.
+    static bool directoryOverridden();
 
     /// Only `/api/media/` and `/api/library/originals/` paths are accepted (null otherwise).
     Download *get(const QString &pathAndQuery, const QString &suggestedName);
