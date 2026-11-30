@@ -34,6 +34,10 @@ and UBSan) builds into `build/asan`: `cmake --preset asan && cmake --build --pre
 --preset asan`. ThreadSanitizer needs a TSan-built Qt (Qt's own synchronization is invisible to it
 otherwise); set `PANBOORU_SANITIZE=thread` only against such a Qt.
 
+Performance budgets (docs/NATIVE-PLAN.md section 14) are measured on synthetic data by
+`tests/bench_*.cpp`, which the dev preset skips: `ctest --preset bench` prints each measurement
+next to its budget and warns when one is over.
+
 Run the app: `./build/dev/src/app/panbooru-qt` (Linux) or `open build/dev/src/app/panbooru-qt.app` (macOS).
 `PANBOORU_DATA_DIR` points it at another data directory.
 

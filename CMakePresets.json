@@ -60,6 +60,11 @@
 			},
 			"environment": {
 				"QT_QPA_PLATFORM": "offscreen"
+			},
+			"filter": {
+				"exclude": {
+					"label": "bench"
+				}
 			}
 		},
 		{
@@ -69,6 +74,27 @@
 			"environment": {
 				"ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1",
 				"UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"
+			},
+			"filter": {
+				"exclude": {
+					"label": "bench"
+				}
+			}
+		},
+		{
+			"name": "bench",
+			"configurePreset": "dev",
+			"output": {
+				"outputOnFailure": true,
+				"verbosity": "verbose"
+			},
+			"environment": {
+				"QT_QPA_PLATFORM": "offscreen"
+			},
+			"filter": {
+				"include": {
+					"label": "bench"
+				}
 			}
 		}
 	]

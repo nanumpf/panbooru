@@ -11,3 +11,16 @@ foreach(source IN LISTS PANBOORU_TESTS)
     add_test(NAME ${name} COMMAND ${target})
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endforeach()
+
+# Benchmarks (tests/bench_<name>.cpp): built with the tests, registered under the "bench" label,
+# which the dev test preset excludes. Run them with `ctest --preset bench`.
+file(GLOB PANBOORU_BENCHES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/bench_*.cpp)
+foreach(source IN LISTS PANBOORU_BENCHES)
+    get_filename_component(target ${source} NAME_WE)
+    qt_add_executable(${target} ${source})
+    target_link_libraries(${target} PRIVATE panbooru_core panbooru_store panbooru_backend panbooru_app Qt6::Test)
+    target_compile_definitions(${target} PRIVATE VECTORS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/vectors")
+    add_test(NAME ${target} COMMAND ${target})
+    set_tests_properties(${target} PROPERTIES LABELS bench TIMEOUT 600
+                         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endforeach()
