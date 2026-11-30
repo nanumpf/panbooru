@@ -43,6 +43,8 @@ signals:
     void quitRequested(const QString &id);
 
 private:
+    /// Pid of another live process that owns the reload channel, else 0.
+    qint64 channelHolder() const;
     class SourceInterceptor : public QQmlAbstractUrlInterceptor
     {
     public:
@@ -55,6 +57,7 @@ private:
     void watchSources();
 
     bool m_enabled = false;
+    bool m_ownsChannel = false; ///< This process answers tools/dev/reload.
     QString m_dir;
     QString m_lastId;
     QList<QQmlError> m_errors;

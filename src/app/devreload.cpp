@@ -1,5 +1,9 @@
 #include "devreload.h"
 
+#if defined(Q_OS_UNIX)
+#include <signal.h>
+#endif
+
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -26,6 +30,24 @@ QUrl DevReloader::SourceInterceptor::intercept(const QUrl &url, DataType type)
     return QUrl::fromLocalFile(local);
 }
 
+qint64 DevReloader::channelHolder() const
+{
+#if defined(Q_OS_UNIX)
+    QFile file(m_dir + QStringLiteral("/instance"));
+    if (!file.open(QIODevice::ReadOnly))
+        return 0;
+    const QByteArray line = file.readLine().trimmed();
+    if (!line.startsWith("pid "))
+        return 0;
+    const qint64 pid = line.mid(4).toLongLong();
+    if (pid <= 0 || pid == QCoreApplication::applicationPid())
+        return 0;
+    return ::kill(pid_t(pid), 0) == 0 ? pid : 0;
+#else
+    return 0;
+#endif
+}
+
 DevReloader::DevReloader(QObject *parent) : QObject(parent)
 {
 #if defined(PANBOORU_DEV_SOURCE_DIR) && defined(PANBOORU_DEV_RELOAD_DIR)
@@ -42,10 +64,18 @@ DevReloader::DevReloader(QObject *parent) : QObject(parent)
     if (old.open(QIODevice::ReadOnly))
         m_lastId = QString::fromUtf8(old.readAll()).trimmed().section(QLatin1Char(' '), 1, 1);
 
-    writeInstance();
-    m_commandWatcher.addPath(m_dir);
-    connect(&m_commandWatcher, &QFileSystemWatcher::directoryChanged, this,
-            &DevReloader::readCommand);
+    // One process owns the reload channel. A second debug launch (a --screenshot run, another
+    // data dir) keeps live QML but leaves the channel to the running dev app, so tools/dev/reload
+    // keeps finding the right process.
+    if (const qint64 holder = channelHolder(); holder > 0) {
+        qInfo().noquote() << "Reload channel held by pid" << holder << "- not taking it over";
+    } else {
+        m_ownsChannel = true;
+        writeInstance();
+        m_commandWatcher.addPath(m_dir);
+        connect(&m_commandWatcher, &QFileSystemWatcher::directoryChanged, this,
+                &DevReloader::readCommand);
+    }
 
     if (mode == QLatin1String("watch")) {
         m_debounce.setSingleShot(true);
@@ -66,7 +96,7 @@ DevReloader::DevReloader(QObject *parent) : QObject(parent)
 
 DevReloader::~DevReloader()
 {
-    if (!m_enabled)
+    if (!m_enabled || !m_ownsChannel)
         return;
     // Only this process's record; a newer instance may have replaced it.
     QFile file(m_dir + QStringLiteral("/instance"));
@@ -126,7 +156,7 @@ void DevReloader::attach(QQmlEngine *engine)
 
 void DevReloader::report(const QString &id, bool ok)
 {
-    if (!m_enabled)
+    if (!m_enabled || !m_ownsChannel)
         return;
     QString text = id + (ok ? QStringLiteral(" ok\n") : QStringLiteral(" error\n"));
     for (const QQmlError &e : std::as_const(m_errors))
