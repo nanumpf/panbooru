@@ -1,6 +1,7 @@
 #include "jobsmodel.h"
 
 #include "backendaccess.h"
+#include "backend/jobs/jobservice.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -67,23 +68,23 @@ void JobsModel::setActive(bool active)
 
 void JobsModel::refresh()
 {
-    if (!m_active || !app::appBackend())
+    auto *jobs = app::service<backend::JobService>();
+    if (!m_active || !jobs)
         return;
     if (m_inflight) {
         m_dirty = true;
         return;
     }
     m_inflight = true;
-    app::dispatch(this, QStringLiteral("GET"), QStringLiteral("/api/library/jobs"),
-                  QJsonValue::Undefined, [this](const backend::Result &r) {
-                      m_inflight = false;
-                      if (m_active && r.ok)
-                          apply(r.data);
-                      if (m_dirty) {
-                          m_dirty = false;
-                          refresh();
-                      }
-                  });
+    jobs->list(app::replyOn(this, [this](const backend::Result &r) {
+        m_inflight = false;
+        if (m_active && r.ok)
+            apply(r.data);
+        if (m_dirty) {
+            m_dirty = false;
+            refresh();
+        }
+    }));
 }
 
 void JobsModel::apply(const QJsonValue &data)
@@ -117,20 +118,38 @@ void JobsModel::cancel(const QString &id)
     act(id, QStringLiteral("cancel"));
 }
 
-void JobsModel::act(const QString &id, const QString &action)
+std::function<void(const backend::Result &)> JobsModel::refreshOnSuccess()
 {
-    post(QStringLiteral("/api/library/jobs/") + app::encodeSegment(id) + QLatin1Char('/') + action);
+    return [this](const backend::Result &r) {
+        if (r.ok)
+            refresh();
+    };
 }
 
-void JobsModel::post(const QString &path)
+void JobsModel::act(const QString &id, const QString &action)
 {
-    if (!app::appBackend())
+    auto *jobs = app::service<backend::JobService>();
+    if (!jobs)
         return;
-    app::dispatch(this, QStringLiteral("POST"), path, QJsonValue::Undefined,
-                  [this](const backend::Result &r) {
-                      if (r.ok)
-                          refresh();
-                  });
+    auto done = app::replyOn(this, refreshOnSuccess());
+    if (action == QLatin1String("retry"))
+        jobs->retry(id, std::move(done));
+    else if (action == QLatin1String("dismiss"))
+        jobs->dismiss(id, std::move(done));
+    else if (action == QLatin1String("cancel"))
+        jobs->cancel(id, std::move(done));
+}
+
+void JobsModel::pauseAll()
+{
+    if (auto *jobs = app::service<backend::JobService>())
+        jobs->pauseAll(app::replyOn(this, refreshOnSuccess()));
+}
+
+void JobsModel::resumeAll()
+{
+    if (auto *jobs = app::service<backend::JobService>())
+        jobs->resumeAll(app::replyOn(this, refreshOnSuccess()));
 }
 
 void JobsModel::actOnFailed(const QString &action)

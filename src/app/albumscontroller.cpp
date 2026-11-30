@@ -3,6 +3,7 @@
 #include "backend/library/albumservice.h"
 #include "backend/library/itemservice.h"
 #include "backendaccess.h"
+#include "backend/jobs/collectionimportservice.h"
 #include "removalscontroller.h"
 
 #include <QJsonArray>
@@ -260,8 +261,8 @@ void AlbumsController::addPosts(const QString &target, const QVariantList &posts
 
 void AlbumsController::importInto(const QVariantMap &body, Done done)
 {
-    dispatch(this, QStringLiteral("POST"), QStringLiteral("/api/library/imports"),
-             QJsonObject::fromVariantMap(body), std::move(done));
+    if (auto *imports = service<backend::CollectionImportService>())
+        imports->create(QJsonObject::fromVariantMap(body), replyOn(this, std::move(done)));
 }
 
 void AlbumsController::importInto(const QVariantMap &body, const QJSValue &callback)

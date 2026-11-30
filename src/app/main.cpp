@@ -1,8 +1,10 @@
 #include "apibridge.h"
+#include "backupcontroller.h"
 #include "devreload.h"
 #include "mediaimageprovider.h"
 
 #include "backend/backend.h"
+#include "backend/jobs/backup.h"
 #include "backendaccess.h"
 #include "backend/log.h"
 
@@ -75,10 +77,11 @@ int main(int argc, char *argv[])
     paths.cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
 
     // One process owns the library (there are no workspace leases any more). The lock goes
-    // before the database is opened.
+    // before the database is opened. A restart for a restore waits for the old process to let go.
     QDir().mkpath(paths.root);
+    const bool restoring = panbooru::backend::jobs::restorePending(paths);
     QLockFile instanceLock(paths.root + "/panbooru.lock");
-    if (!instanceLock.tryLock(0)) {
+    if (!instanceLock.tryLock(restoring ? 30000 : 0)) {
         const QString message = QStringLiteral(
             "Panbooru is already running with this library. Close the other window first.");
         qCritical().noquote() << message;
@@ -91,6 +94,19 @@ int main(int argc, char *argv[])
         if (!notice.rootObjects().isEmpty())
             app.exec(); // until the dialog is dismissed
         return 1;
+    }
+
+    // A restore scheduled from Settings replaces the library before anything opens it.
+    if (restoring) {
+        panbooru::backend::jobs::BackupResult restored;
+        if (panbooru::backend::jobs::applyPendingRestore(paths, &restored)) {
+            if (restored.ok)
+                qInfo().noquote() << "Restored the library from a backup;" << restored.originals
+                                  << "originals";
+            else
+                qWarning().noquote() << "Restore failed:" << restored.error;
+            BackupController::setStartupRestore(restored);
+        }
     }
 
     panbooru::backend::Backend backend(paths);
@@ -120,7 +136,7 @@ int main(int argc, char *argv[])
     // Dev only: live QML and the reload/quit command channel (tools/dev/reload).
     DevReloader dev;
     std::unique_ptr<QQmlApplicationEngine> engine;
-    const auto loadEngine = [&engine, &dev, &backend](bool exitOnFailure) {
+    const auto loadEngine = [&engine, &dev, &backend, restoring](bool exitOnFailure) {
         engine = std::make_unique<QQmlApplicationEngine>();
         dev.attach(engine.get());
         engine->addImageProvider("api", new MediaImageProvider(&backend));
@@ -134,7 +150,11 @@ int main(int argc, char *argv[])
         context->setContextProperty("panbooruAutoWorkspace",
                                     qEnvironmentVariable("PANBOORU_AUTO_WORKSPACE"));
         // Dev only: PANBOORU_START_PAGE=settings (etc.) opens that page once the library is up.
-        context->setContextProperty("panbooruStartPage", qEnvironmentVariable("PANBOORU_START_PAGE"));
+        // After a restore the app opens on its outcome in Settings.
+        context->setContextProperty("panbooruStartPage",
+                                    qEnvironmentVariableIsSet("PANBOORU_START_PAGE")
+                                        ? qEnvironmentVariable("PANBOORU_START_PAGE")
+                                        : restoring ? QStringLiteral("settings#backup") : QString());
         context->setContextProperty("panbooruKit", qEnvironmentVariable("PANBOORU_KIT"));
         // Dev only: PANBOORU_VIEWER_TEST=<search query> opens the viewer standalone on those posts
         // (optional PANBOORU_VIEWER_INDEX, PANBOORU_VIEWER_ACTIONS).

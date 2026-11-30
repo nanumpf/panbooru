@@ -343,13 +343,13 @@ ArchiveImportResult ArchiveImportService::run(const QString &zipPath, bool dryRu
     ZipReader zip;
     QString error;
     if (!zip.open(zipPath, &error)) {
-        result.status = 400;
+        result.code = QStringLiteral("BAD_REQUEST");
         result.error = error;
         return result;
     }
     const auto manifest = readManifest(zip, &error);
     if (!manifest) {
-        result.status = 400;
+        result.code = QStringLiteral("BAD_REQUEST");
         result.error = error.isEmpty() ? QStringLiteral("Archive manifest is invalid") : error;
         return result;
     }

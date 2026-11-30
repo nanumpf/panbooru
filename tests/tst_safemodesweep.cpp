@@ -49,9 +49,9 @@ const QStringList kRoutes{
     "ItemService::currentRemoval",
     "WorkspaceService::list",
     "WorkspaceService::get",
-    "GET /api/library/imports/:id",
-    "GET /api/library/jobs",
-    "GET /api/library/originals/:id",
+    "CollectionImportService::get",
+    "JobService::list",
+    "OriginalStore::info",
 };
 
 /// Typed service methods that are not swept, with the reason.
@@ -67,6 +67,22 @@ const QHash<QString, QString> kNotSwept{
     {"ItemService::addFavorite", "write; returns the item id only"},
     {"ItemService::removeFavorite", "write"},
     {"ItemService::undoRemoval", "write; safe-mode previews are covered by tst_safemodebackend"},
+    {"JobService::pauseAll", "write; replies {paused}"},
+    {"JobService::resumeAll", "write; replies {paused}"},
+    {"JobService::retry", "write; the job list it replies is the same filtered list as JobService::list"},
+    {"JobService::dismiss", "write; replies the filtered job list"},
+    {"JobService::cancel", "write; replies the filtered job list"},
+    {"CollectionImportService::create", "write; returns the new import"},
+    {"CollectionImportService::importGelbooruFavorites", "write; returns the new import"},
+    {"CollectionImportService::removeGelbooruFavorites", "write; counts only (tst_safemodejobs)"},
+    {"CollectionImportService::pauseAll", "write; replies the filtered import list (tst_safemodejobs)"},
+    {"CollectionImportService::resumeAll", "write; replies the filtered import list"},
+    {"CollectionImportService::pause", "write; hidden imports answer NOT_FOUND (tst_safemodejobs)"},
+    {"CollectionImportService::resume", "write; hidden imports answer NOT_FOUND (tst_safemodejobs)"},
+    {"CollectionImportService::cancel", "write; hidden imports answer NOT_FOUND"},
+    {"CollectionImportService::retry", "write; hidden imports answer NOT_FOUND"},
+    {"CollectionImportService::dismiss", "write; hidden imports answer NOT_FOUND (tst_safemodejobs)"},
+    {"ExportService::exportItems", "writes a file; selection filtering is covered by tst_safemodejobs"},
     {"WorkspaceService::create", "write; returns the new, empty workspace"},
     {"WorkspaceService::rename", "write"},
     {"WorkspaceService::remove", "write"},
@@ -376,9 +392,6 @@ private slots:
 
         // route -> calls: label and the call itself
         QHash<QString, QList<QPair<QString, std::function<Result()>>>> calls;
-        const auto add = [&](const QString &route, const QString &method, const QString &path) {
-            calls[route].append({method + " " + path, [&b, method, path] { return call(b, method, path); }});
-        };
         const auto addTyped = [&](const QString &route, const QString &label,
                                   std::function<void(Reply)> start) {
             calls[route].append({route + " " + label, [start] { return awaitReply(start); }});
@@ -447,10 +460,13 @@ private slots:
         addTyped("WorkspaceService::list", "", [workspaces](Reply r) { workspaces->list(std::move(r)); });
         for (const QString &id : {safeWs, plainWs})
             addTyped("WorkspaceService::get", id, [workspaces, id](Reply r) { workspaces->get(id, std::move(r)); });
-        add("GET /api/library/imports/:id", "GET", "/api/library/imports/nope");
-        add("GET /api/library/jobs", "GET", "/api/library/jobs");
+        auto *imports = b.service<CollectionImportService>();
+        addTyped("CollectionImportService::get", "nope", [imports](Reply r) { imports->get("nope", std::move(r)); });
+        auto *jobs = b.service<JobService>();
+        addTyped("JobService::list", "", [jobs](Reply r) { jobs->list(std::move(r)); });
+        auto *originals = b.service<OriginalStore>();
         for (const QString &id : itemIds)
-            add("GET /api/library/originals/:id", "GET", "/api/library/originals/" + id);
+            addTyped("OriginalStore::info", id, [originals, id](Reply r) { originals->info(id, std::move(r)); });
         for (auto it = calls.begin(); it != calls.end(); ++it)
             QVERIFY2(kRoutes.contains(it.key()), qPrintable("not in kRoutes: " + it.key()));
         QCOMPARE(calls.size(), kRoutes.size());

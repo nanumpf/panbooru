@@ -1,6 +1,7 @@
 #include "importscontroller.h"
 
 #include "backendaccess.h"
+#include "backend/jobs/collectionimportservice.h"
 
 #include <QJsonObject>
 #include <QTimer>
@@ -89,11 +90,10 @@ void ImportsController::noteFinished(const QVariantList &views)
         const QString id = view.toMap().value(QStringLiteral("id")).toString();
         ids << id;
         // The last list entry predates the final counts: read the finished import once.
-        if (!app::appBackend())
+        auto *imports = app::service<backend::CollectionImportService>();
+        if (!imports)
             continue;
-        app::dispatch(this, QStringLiteral("GET"),
-                      QStringLiteral("/api/library/imports/") + app::encodeSegment(id), QJsonValue::Undefined,
-                      [this, id](const backend::Result &r) {
+        imports->get(id, app::replyOn(this, [this, id](const backend::Result &r) {
                           const QJsonValue imported = r.data.toObject().value(QStringLiteral("import"));
                           if (!r.ok || !m_source || imported.isUndefined())
                               return;
@@ -105,7 +105,7 @@ void ImportsController::noteFinished(const QVariantList &views)
                                   break;
                               }
                           }
-                      });
+                      }));
     }
     QTimer::singleShot(kFinishedShownMs, this, [this, ids]() {
         QVariantList kept;
@@ -119,17 +119,17 @@ void ImportsController::noteFinished(const QVariantList &views)
 
 void ImportsController::start(const QVariantMap &body)
 {
-    if (!app::appBackend())
+    auto *imports = app::service<backend::CollectionImportService>();
+    if (!imports)
         return;
-    app::dispatch(this, QStringLiteral("POST"), QStringLiteral("/api/library/imports"),
-                  QJsonObject::fromVariantMap(body), [this](const backend::Result &r) {
-                      if (!r.ok) {
-                          emit startFailed(r.message);
-                          return;
-                      }
-                      refreshSource();
-                      emit started(r.data.toObject().value(QStringLiteral("import")).toObject().toVariantMap());
-                  });
+    imports->create(QJsonObject::fromVariantMap(body), app::replyOn(this, [this](const backend::Result &r) {
+        if (!r.ok) {
+            emit startFailed(r.message);
+            return;
+        }
+        refreshSource();
+        emit started(r.data.toObject().value(QStringLiteral("import")).toObject().toVariantMap());
+    }));
 }
 
 void ImportsController::cancel(const QString &id)
@@ -141,25 +141,34 @@ void ImportsController::cancel(const QString &id)
 
 void ImportsController::act(const QString &id, const QString &action)
 {
-    if (!app::appBackend())
+    using S = backend::CollectionImportService;
+    static const QHash<QString, void (S::*)(const QString &, backend::Reply)> actions{
+        {QStringLiteral("pause"), &S::pause},   {QStringLiteral("resume"), &S::resume},
+        {QStringLiteral("cancel"), &S::cancel}, {QStringLiteral("retry"), &S::retry},
+        {QStringLiteral("dismiss"), &S::dismiss}};
+    S *imports = app::service<S>();
+    const auto method = actions.value(action);
+    if (!imports || !method)
         return;
-    app::dispatch(this, QStringLiteral("POST"),
-                  QStringLiteral("/api/library/imports/") + app::encodeSegment(id) + QLatin1Char('/') + action,
-                  QJsonValue::Undefined, [this](const backend::Result &r) {
-                      if (r.ok)
-                          refreshSource();
-                  });
+    (imports->*method)(id, app::replyOn(this, [this](const backend::Result &r) {
+        if (r.ok)
+            refreshSource();
+    }));
 }
 
 void ImportsController::all(const QString &action)
 {
-    if (!app::appBackend())
+    auto *imports = app::service<backend::CollectionImportService>();
+    if (!imports || (action != QLatin1String("pause-all") && action != QLatin1String("resume-all")))
         return;
-    app::dispatch(this, QStringLiteral("POST"), QStringLiteral("/api/library/imports/") + action,
-                  QJsonValue::Undefined, [this](const backend::Result &r) {
-                      if (r.ok)
-                          refreshSource();
-                  });
+    auto done = app::replyOn(this, [this](const backend::Result &r) {
+        if (r.ok)
+            refreshSource();
+    });
+    if (action == QLatin1String("pause-all"))
+        imports->pauseAll(std::move(done));
+    else
+        imports->resumeAll(std::move(done));
 }
 
 void ImportsController::refreshSource()

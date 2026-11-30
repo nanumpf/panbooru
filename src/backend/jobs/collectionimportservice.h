@@ -5,6 +5,7 @@
 #include "backend/net/safefetcher.h"
 #include "backend/source/gelbooruclient.h"
 
+#include <QJsonObject>
 #include <QJsonValue>
 #include <functional>
 #include <memory>
@@ -16,16 +17,8 @@ namespace panbooru::backend
 /// or an album) or a Gelbooru favorites list into Favorites or an album (docs/NATIVE-PLAN.md
 /// section 7, item 2). Port of `collection-import.ts`.
 ///
-/// Routes (legacy paths and shapes, docs/api/imports):
-///   POST /api/library/imports                       {operation?, destination, albumId?, source,
-///        sourceAlbumId?, query?, rating?, media?, sort?, postedFrom?, postedTo?, timeZone?,
-///        excludedIds?, seed?}                       -> {import}
-///   POST /api/library/gelbooru-favorite-imports     {userId}          -> {import}
-///   POST /api/library/gelbooru-favorite-imports/remove                -> {removed, cancelled}
-///   POST /api/library/imports/pause-all | resume-all                  -> {imports}
-///   GET  /api/library/imports/:id                                     -> {import}
-///   POST /api/library/imports/:id/(pause|resume|cancel|retry|dismiss) -> {import} | {removed}
-/// There is no list route; `GET /api/library/jobs` embeds `jobs::listImports(db)` as `imports`.
+/// Replies carry `{import}` (the import's view) unless noted. NOT_FOUND for an unknown id, also
+/// for one a safe workspace does not see. The import list itself is part of `JobService::list`.
 ///
 /// Execution: one page (20 posts) at a time, oldest queued import first. The page's effects and
 /// its cursor are committed in ONE transaction after the upstream read, so a crash anywhere
@@ -40,7 +33,6 @@ public:
     explicit CollectionImportService(Backend &backend);
     ~CollectionImportService() override;
 
-    void registerRoutes(Router &router) override;
     void start() override;
     void stop() override;
 
@@ -51,6 +43,27 @@ public:
     bool busy() const { return m_busy; }
     /// Looks for work now (after a create/resume, or once maintenance ended).
     void kick();
+
+    /// Creates an import from a request document: `{operation?, destination, albumId?, source,
+    /// sourceAlbumId?, query?, rating?, media?, sort?, postedFrom?, postedTo?, timeZone?,
+    /// excludedIds?, seed?}` (see Selection.importRequest). BAD_REQUEST, NOT_FOUND (album).
+    void create(const QJsonObject &request, Reply reply);
+    /// Imports the Gelbooru favorites list of `userId` into Favorites. BAD_REQUEST without saved
+    /// credentials or for a non-numeric id, CONFLICT when one is already running.
+    void importGelbooruFavorites(const QString &userId, Reply reply);
+    /// Removes every favorite a Gelbooru favorites import added and cancels running ones:
+    /// `{removed, cancelled}`.
+    void removeGelbooruFavorites(Reply reply);
+    /// `{imports}` (the open imports after the change).
+    void pauseAll(Reply reply);
+    void resumeAll(Reply reply);
+    void get(const QString &id, Reply reply);
+    void pause(const QString &id, Reply reply);
+    void resume(const QString &id, Reply reply);
+    void cancel(const QString &id, Reply reply);
+    void retry(const QString &id, Reply reply);
+    /// `{removed: true}`.
+    void dismiss(const QString &id, Reply reply);
 
     /// Emitted when a pump found nothing left to claim.
     Q_SIGNAL void idle();
@@ -81,6 +94,8 @@ private:
     static QString errorFor(const UpstreamResult &upstream);
     void noteChanged(const jobs::ImportRow &row, const jobs::PageEffects &effects);
 
+    enum class Action { Pause, Resume, Cancel, Retry, Dismiss };
+    void act(const QString &id, Action action, Reply reply);
     void runDb(Reply reply, std::function<Result(QSqlDatabase &)> work, bool kickAfter = false);
     void interruptIfCurrent(const QString &id);
     GelbooruClient *client() const;

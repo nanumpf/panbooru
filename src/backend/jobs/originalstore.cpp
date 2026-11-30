@@ -211,21 +211,18 @@ void OriginalStore::resolve(const QString &itemId, QObject *context,
                        [out, done = std::move(done)] { done(*out); });
 }
 
-void OriginalStore::registerRoutes(Router &router)
+void OriginalStore::info(const QString &itemId, Reply reply)
 {
-    // Metadata only (the old route streamed bytes; the app reads the file from disk).
-    router.add("GET", "/api/library/originals/:id", [this](const Request &req, Reply reply) {
-        resolve(req.params.value("id").toString(), this, [reply](const OriginalInfo &info) {
-            if (!info.found) {
-                reply(Result::notFound(QStringLiteral("Original was not found")));
-                return;
-            }
-            reply(Result::success(QJsonObject{{"itemId", info.itemId},
-                                              {"original", info.ready ? "ready" : "queued"},
-                                              {"mime", info.mime},
-                                              {"byteSize", double(info.byteSize)},
-                                              {"contentHash", info.contentHash}}));
-        });
+    resolve(itemId, this, [reply = std::move(reply)](const OriginalInfo &info) {
+        if (!info.found) {
+            reply(Result::notFound(QStringLiteral("Original was not found")));
+            return;
+        }
+        reply(Result::success(QJsonObject{{"itemId", info.itemId},
+                                          {"original", info.ready ? "ready" : "queued"},
+                                          {"mime", info.mime},
+                                          {"byteSize", double(info.byteSize)},
+                                          {"contentHash", info.contentHash}}));
     });
 }
 

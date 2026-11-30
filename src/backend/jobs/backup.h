@@ -18,7 +18,11 @@
 /// Derivatives, cover previews, credentials and the cache are not part of it: images are
 /// regenerated lazily and the user re-enters their Gelbooru credentials once.
 ///
-/// No routes: the UI has no backup page yet, so this is a C++ API for the future menu action.
+/// Restoring replaces the library the app runs on, so it happens at startup, before a Backend
+/// opens the data directory: the running app validates the backup (`inspectBackup`), records it
+/// (`scheduleRestore`) and restarts; `main` then calls `applyPendingRestore`, which moves the
+/// current library aside into `Replaced-library-<yyyyMMdd-HHmmss>` and restores into the emptied
+/// folder. The app's Settings page drives both through `BackupController`.
 namespace panbooru::backend::jobs
 {
 
@@ -28,9 +32,11 @@ struct BackupResult {
     bool ok = false;
     QString error;
     QString folder; ///< The backup folder created (backup) or read (restore).
-    int originals = 0;
+    int originals = 0; ///< Copied (backup, restore) or described (inspectBackup; -1 when not).
     qint64 bytes = 0;
     int schemaVersion = 0;
+    qint64 createdAt = 0;  ///< Backup time (ms since epoch), from its description.
+    QString replaced;      ///< applyPendingRestore: where the previous library was moved.
 };
 
 class BackupService : public Service
@@ -39,7 +45,6 @@ class BackupService : public Service
 public:
     explicit BackupService(Backend &backend);
     ~BackupService() override;
-    void registerRoutes(Router &) override {}
     void stop() override;
 
     bool running() const { return m_running; }
@@ -62,5 +67,22 @@ private:
 /// Refuses a backup written by a newer schema than this build knows. Missing or truncated
 /// original files abort the restore.
 BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths);
+
+/// Checks that `backupFolder` is a backup this build can restore (description, schema version,
+/// database intact) without touching any library. Fills `originals`, `bytes`, `createdAt` and
+/// `schemaVersion` from the description. Reads the whole database once (quick_check): call it
+/// off the GUI thread for large libraries.
+BackupResult inspectBackup(const QString &backupFolder);
+
+/// Records `backupFolder` to be restored into `paths` on the next start. Fails (and records
+/// nothing) when `inspectBackup` does.
+BackupResult scheduleRestore(const QString &backupFolder, const DataPaths &paths);
+/// True when a restore is recorded for `paths`.
+bool restorePending(const DataPaths &paths);
+/// At startup, before a Backend opens `paths`: performs a scheduled restore. The current library
+/// (database, originals, derivatives, cover previews) is moved into a new `Replaced-library-...`
+/// folder inside `paths.root` first and put back when the restore fails; `outcome` says which.
+/// Returns false (and leaves everything alone) when nothing was scheduled.
+bool applyPendingRestore(const DataPaths &paths, BackupResult *outcome = nullptr);
 
 } // namespace panbooru::backend::jobs

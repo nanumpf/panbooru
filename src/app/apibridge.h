@@ -13,7 +13,7 @@
 /// empty when the path is neither.
 QString mediaRefForPath(const QString &path);
 
-/// QML face of the in-process backend router, available as the `Api` singleton in the Panbooru module.
+/// QML face of the in-process backend media and downloads, available as the `Api` singleton in the Panbooru module.
 ///
 ///
 /// Paths are server-relative. Images go through `Api.image(path)`, which yields an
@@ -51,13 +51,13 @@ public:
 
     /// Streams `GET path` (e.g. `/api/media/<ref>?download=1`,
     /// `/api/library/originals/<id>?download=1`) into the Downloads folder. Returns the download id
-    /// (0 when the path is not allowed). `callback({ok, path, message, code, status})` runs once
+    /// (0 when the path is not allowed). `callback({ok, path, name, message, code, omitted, cancelled})` runs once
     /// when it ends; progress lives in the `Downloads` model. Cancel with `Downloads.cancel(id)`.
     Q_INVOKABLE double download(const QString &path, const QString &suggestedName,
                                 const QJSValue &callback = QJSValue());
-    /// POST /api/library/exports with `body` ({itemIds: [...]} or a query descriptor); the
-    /// server answers with the ZIP, which is streamed to Downloads. Same callback as `download`
-    /// plus `omitted` (items the server left out).
+    /// Exports `body` ({itemIds: [...]} or a query descriptor) as a ZIP into Downloads
+    /// (ExportService::run). Same callback as `download`; `omitted` counts items without a stored
+    /// original, `code` is PAYLOAD_TOO_LARGE for a selection over the limits.
     Q_INVOKABLE double exportItems(const QJSValue &body,
                                    const QString &suggestedName = QStringLiteral("panbooru.zip"),
                                    const QJSValue &callback = QJSValue());

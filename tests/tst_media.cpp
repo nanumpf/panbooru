@@ -378,12 +378,12 @@ private slots:
             waitFor([&] { return done; });
             return o;
         };
-        QCOMPARE(run(QJsonObject{{"itemIds", QJsonArray()}}).status, 400);
-        QCOMPARE(run(QJsonObject{{"source", "gelbooru"}, {"query", "cat"}}).status, 501);
+        QCOMPARE(run(QJsonObject{{"itemIds", QJsonArray()}}).code, QString("BAD_REQUEST"));
+        QCOMPARE(run(QJsonObject{{"source", "gelbooru"}, {"query", "cat"}}).code, QString("NOT_IMPLEMENTED"));
         QJsonArray many;
         for (int i = 0; i < 501; ++i)
             many.append(QString::number(i));
-        QCOMPARE(run(QJsonObject{{"itemIds", many}}).status, 413);
+        QCOMPARE(run(QJsonObject{{"itemIds", many}}).code, QString("PAYLOAD_TOO_LARGE"));
     }
 
     void zipRejectsUnsafeNames()

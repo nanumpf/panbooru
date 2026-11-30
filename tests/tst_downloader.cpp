@@ -95,7 +95,6 @@ private slots:
         QVERIFY(d);
         QVERIFY(waitFinished(d));
         QCOMPARE(d->state(), Download::State::Failed);
-        QCOMPARE(d->httpStatus(), 404);
         QCOMPARE(d->errorCode(), QString("NOT_FOUND"));
     }
 
@@ -122,7 +121,7 @@ private slots:
         Download *bad = downloader.exportItems(QJsonObject{{"itemIds", QJsonArray()}});
         QVERIFY(waitFinished(bad));
         QCOMPARE(bad->state(), Download::State::Failed);
-        QCOMPARE(bad->httpStatus(), 400);
+        QCOMPARE(bad->errorCode(), QString("BAD_REQUEST"));
     }
 
     void cancelStopsTheDownload()

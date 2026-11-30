@@ -4,11 +4,14 @@
 #include <QQmlEngine>
 #include <QVariantList>
 #include <QVariantMap>
+#include <functional>
+
+#include "backend/result.h"
 
 #include "tasklogic.h"
 
 /// Original-download jobs plus the aggregate task state, kept current without polling: while
-/// `active`, every `Backend::changed("jobs" | "imports")` triggers one `GET /api/library/jobs`
+/// `active`, every `Backend::changed("jobs" | "imports")` triggers one `JobService::list`
 /// (requests that arrive meanwhile coalesce into one follow-up).
 ///
 /// Rows (roles): jobId, state ("queued" | "leased" | "failed" | ...), progress (0..1), error
@@ -50,8 +53,8 @@ public:
     Q_INVOKABLE void cancel(const QString &id);
     /// `action` is "retry" or "dismiss"; applies to every failed original download.
     Q_INVOKABLE void actOnFailed(const QString &action);
-    Q_INVOKABLE void pauseAll() { post(QStringLiteral("/api/library/jobs/pause-all")); }
-    Q_INVOKABLE void resumeAll() { post(QStringLiteral("/api/library/jobs/resume-all")); }
+    Q_INVOKABLE void pauseAll();
+    Q_INVOKABLE void resumeAll();
 
 signals:
     void activeChanged();
@@ -67,7 +70,8 @@ private:
         double progress = 0;
     };
     void act(const QString &id, const QString &action);
-    void post(const QString &path);
+    /// Calls back into refresh once a job action succeeded.
+    std::function<void(const panbooru::backend::Result &)> refreshOnSuccess();
     void apply(const QJsonValue &data);
 
     bool m_active = false;

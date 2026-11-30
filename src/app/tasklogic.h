@@ -7,7 +7,7 @@
 #include "core/libraryrefresh.h"
 #include "core/tasks.h"
 
-/// Display model for the task bar, computed from `GET /api/library/jobs` with the core tasks port.
+/// Display model for the task bar, computed from `JobService::list` with the core tasks port.
 /// An instance keeps the state the web sidebar kept (previous snapshot, imports cancelled here,
 /// job-change tracker). QML does the polling and the timers.
 ///

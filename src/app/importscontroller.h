@@ -53,7 +53,7 @@ public:
     void setSource(JobsModel *source);
     QVariantList finished() const { return m_finished; }
 
-    /// POST /api/library/imports with a request body (see Selection.importRequest).
+    /// Creates an import from a request body (see Selection.importRequest).
     Q_INVOKABLE void start(const QVariantMap &body);
     Q_INVOKABLE void pause(const QString &id) { act(id, QStringLiteral("pause")); }
     Q_INVOKABLE void resume(const QString &id) { act(id, QStringLiteral("resume")); }

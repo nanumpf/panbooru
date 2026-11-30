@@ -158,19 +158,6 @@ void JobService::kick()
         pump();
 }
 
-void JobService::pauseAll()
-{
-    m_paused = true;
-    emitChanged();
-}
-
-void JobService::resumeAll()
-{
-    m_paused = false;
-    emitChanged();
-    pump();
-}
-
 void JobService::emitChanged(bool throttled)
 {
     if (throttled && m_lastEmit.isValid() && m_lastEmit.elapsed() < 200)
@@ -481,8 +468,7 @@ TransferInfo JobService::transfer(bool queueActive) const
     return t;
 }
 
-void JobService::list(QObject *context,
-                      std::function<void(const QList<JobInfo> &, const TransferInfo &)> done)
+void JobService::snapshot(std::function<void(const QList<JobInfo> &, const TransferInfo &)> done)
 {
     auto rows = std::make_shared<QList<JobInfo>>();
     auto hidden = std::make_shared<QSet<QString>>(); // job ids of items a safe workspace does not see
@@ -511,7 +497,7 @@ void JobService::list(QObject *context,
                     if (!library::isSafeItem(conn, j.itemId))
                         hidden->insert(j.id);
         },
-        context, [this, rows, hidden, done = std::move(done)] {
+        this, [this, rows, hidden, done = std::move(done)] {
             bool queueActive = false;
             for (JobInfo &j : *rows) {
                 if (const Active *a = m_active.value(j.id)) {
@@ -528,127 +514,122 @@ void JobService::list(QObject *context,
         });
 }
 
-void JobService::retry(const QString &id, QObject *context, std::function<void(bool)> done)
+void JobService::replyJobs(Reply reply, bool withTransfer)
+{
+    snapshot([this, reply = std::move(reply), withTransfer](const QList<JobInfo> &jobs,
+                                                            const TransferInfo &t) {
+        QJsonArray array;
+        for (const JobInfo &j : jobs)
+            array.append(QJsonObject{{"id", j.id},
+                                     {"state", j.state},
+                                     {"progress", j.progress},
+                                     {"error", j.error.isEmpty() ? QJsonValue(QJsonValue::Null)
+                                                                 : QJsonValue(j.error)},
+                                     {"itemId", j.itemId}});
+        QJsonObject data{{"jobs", array}};
+        if (!withTransfer) {
+            reply(Result::success(data));
+            return;
+        }
+        data.insert("transfer", t.active ? QJsonValue(QJsonObject{{"loaded", t.loaded},
+                                                                  {"total", t.total},
+                                                                  {"bytesPerSecond", t.bytesPerSecond}})
+                                         : QJsonValue(QJsonValue::Null));
+        data.insert("paused", m_paused);
+        if (!m_imports) {
+            data.insert("imports", QJsonArray());
+            reply(Result::success(data));
+            return;
+        }
+        m_imports(this, [reply, data](QJsonArray imports) mutable {
+            data.insert("imports", imports);
+            reply(Result::success(data));
+        });
+    });
+}
+
+void JobService::list(Reply reply)
+{
+    replyJobs(std::move(reply), true);
+}
+
+void JobService::pauseAll(Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    m_paused = true;
+    emitChanged();
+    reply(Result::success(QJsonObject{{"paused", true}}));
+}
+
+void JobService::resumeAll(Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    m_paused = false;
+    emitChanged();
+    pump();
+    reply(Result::success(QJsonObject{{"paused", false}}));
+}
+
+void JobService::updateJob(const QString &id, const QString &sql, bool kickAfter, Reply reply)
 {
     auto changed = std::make_shared<bool>(false);
     backend().db().run(
         [=](QSqlDatabase &conn) {
             QSqlQuery q(conn);
-            q.prepare(QStringLiteral(
-                "update jobs set state = 'queued', error = null, next_attempt_at = null, lease_until = null, "
-                "attempts = 0 where id = ? and kind = 'original' and state in ('failed', 'dismissed')"));
+            q.prepare(sql);
             q.addBindValue(id);
             *changed = q.exec() && q.numRowsAffected() > 0;
         },
-        context, [this, changed, done = std::move(done)] {
-            if (*changed) {
-                emitChanged();
-                kick();
+        this, [this, changed, kickAfter, reply = std::move(reply)] {
+            if (!*changed) {
+                reply(Result::notFound(QStringLiteral("Download job was not found")));
+                return;
             }
-            done(*changed);
+            emitChanged();
+            if (kickAfter)
+                kick();
+            replyJobs(reply, false);
         });
 }
 
-void JobService::dismiss(const QString &id, QObject *context, std::function<void(bool)> done)
+void JobService::retry(const QString &id, Reply reply)
 {
-    auto changed = std::make_shared<bool>(false);
-    backend().db().run(
-        [=](QSqlDatabase &conn) {
-            QSqlQuery q(conn);
-            q.prepare(QStringLiteral("update jobs set state = 'dismissed', lease_until = null where id = ? "
-                                     "and kind = 'original' and state in ('failed', 'dismissed')"));
-            q.addBindValue(id);
-            *changed = q.exec() && q.numRowsAffected() > 0;
-        },
-        context, [this, changed, done = std::move(done)] {
-            if (*changed)
-                emitChanged();
-            done(*changed);
-        });
+    if (refuseWrite(reply))
+        return;
+    updateJob(id,
+              QStringLiteral("update jobs set state = 'queued', error = null, next_attempt_at = null, "
+                             "lease_until = null, attempts = 0 where id = ? and kind = 'original' "
+                             "and state in ('failed', 'dismissed')"),
+              true, std::move(reply));
 }
 
-void JobService::cancel(const QString &id, QObject *context, std::function<void(bool)> done)
+void JobService::dismiss(const QString &id, Reply reply)
 {
+    if (refuseWrite(reply))
+        return;
+    updateJob(id,
+              QStringLiteral("update jobs set state = 'dismissed', lease_until = null where id = ? "
+                             "and kind = 'original' and state in ('failed', 'dismissed')"),
+              false, std::move(reply));
+}
+
+void JobService::cancel(const QString &id, Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
     if (Active *job = m_active.value(id)) { // in flight: abort, the transfer end settles the row
         job->userCancelled = true;
         job->abort->store(true);
-        QMetaObject::invokeMethod(context, [done = std::move(done)] { done(true); }, Qt::QueuedConnection);
+        replyJobs(std::move(reply), false);
         return;
     }
-    auto changed = std::make_shared<bool>(false);
-    backend().db().run(
-        [=](QSqlDatabase &conn) {
-            QSqlQuery q(conn);
-            q.prepare(QStringLiteral("update jobs set state = 'dismissed', lease_until = null, "
-                                     "next_attempt_at = null where id = ? and kind = 'original' "
-                                     "and state in ('queued', 'leased')"));
-            q.addBindValue(id);
-            *changed = q.exec() && q.numRowsAffected() > 0;
-        },
-        context, [this, changed, done = std::move(done)] {
-            if (*changed)
-                emitChanged();
-            done(*changed);
-        });
-}
-
-void JobService::registerRoutes(Router &router)
-{
-    auto listReply = [this](Reply reply, bool withTransfer) {
-        list(this, [this, reply, withTransfer](const QList<JobInfo> &jobs, const TransferInfo &t) {
-            QJsonArray array;
-            for (const JobInfo &j : jobs)
-                array.append(QJsonObject{{"id", j.id},
-                                         {"state", j.state},
-                                         {"progress", j.progress},
-                                         {"error", j.error.isEmpty() ? QJsonValue(QJsonValue::Null)
-                                                                     : QJsonValue(j.error)},
-                                         {"itemId", j.itemId}});
-            QJsonObject data{{"jobs", array}};
-            if (!withTransfer) {
-                reply(Result::success(data));
-                return;
-            }
-            data.insert("transfer", t.active ? QJsonValue(QJsonObject{{"loaded", t.loaded},
-                                                                      {"total", t.total},
-                                                                      {"bytesPerSecond", t.bytesPerSecond}})
-                                             : QJsonValue(QJsonValue::Null));
-            data.insert("paused", m_paused);
-            if (!m_imports) {
-                data.insert("imports", QJsonArray());
-                reply(Result::success(data));
-                return;
-            }
-            m_imports(this, [reply, data](QJsonArray imports) mutable {
-                data.insert("imports", imports);
-                reply(Result::success(data));
-            });
-        });
-    };
-    router.add("GET", "/api/library/jobs", [listReply](const Request &, Reply reply) {
-        listReply(std::move(reply), true);
-    });
-    router.add("POST", "/api/library/jobs/pause-all", [this](const Request &, Reply reply) {
-        pauseAll();
-        reply(Result::success(QJsonObject{{"paused", true}}));
-    });
-    router.add("POST", "/api/library/jobs/resume-all", [this](const Request &, Reply reply) {
-        resumeAll();
-        reply(Result::success(QJsonObject{{"paused", false}}));
-    });
-    auto action = [this, listReply](auto method) {
-        return [this, listReply, method](const Request &req, Reply reply) {
-            (this->*method)(req.params.value("id").toString(), this, [listReply, reply](bool changed) {
-                if (!changed)
-                    reply(Result::notFound(QStringLiteral("Download job was not found")));
-                else
-                    listReply(reply, false);
-            });
-        };
-    };
-    router.add("POST", "/api/library/jobs/:id/retry", action(&JobService::retry));
-    router.add("POST", "/api/library/jobs/:id/dismiss", action(&JobService::dismiss));
-    router.add("POST", "/api/library/jobs/:id/cancel", action(&JobService::cancel));
+    updateJob(id,
+              QStringLiteral("update jobs set state = 'dismissed', lease_until = null, "
+                             "next_attempt_at = null where id = ? and kind = 'original' "
+                             "and state in ('queued', 'leased')"),
+              false, std::move(reply));
 }
 
 } // namespace panbooru::backend

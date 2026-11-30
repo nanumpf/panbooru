@@ -388,7 +388,7 @@ Item {
             return;
         Api.exportItems(body, "panbooru.zip", function (r) {
             if (!r.ok)
-                root.notify(r.status === 413 ? qsTr("That selection is too large to download.")
+                root.notify(r.code === "PAYLOAD_TOO_LARGE" ? qsTr("That selection is too large to download.")
                                              : qsTr("The download could not be prepared."));
         });
     }

@@ -1,6 +1,7 @@
 #include "settingscontroller.h"
 
 #include "backendaccess.h"
+#include "backend/jobs/collectionimportservice.h"
 #include "backend/library/itemservice.h"
 #include "core/gelboorucredentials.h"
 
@@ -105,19 +106,19 @@ void SettingsController::clear()
 
 void SettingsController::importFavorites(const QString &userId)
 {
-    if (!app::appBackend() || m_importing)
+    auto *imports = app::service<backend::CollectionImportService>();
+    if (!imports || m_importing)
         return;
     m_importing = true;
     emit importingChanged();
-    app::dispatch(this, QStringLiteral("POST"), QStringLiteral("/api/library/gelbooru-favorite-imports"),
-                  QJsonObject{{QStringLiteral("userId"), userId}}, [this](const backend::Result &r) {
-                      m_importing = false;
-                      emit importingChanged();
-                      if (r.ok)
-                          emit importStarted();
-                      else
-                          emit importFailed(r.message);
-                  });
+    imports->importGelbooruFavorites(userId, app::replyOn(this, [this](const backend::Result &r) {
+        m_importing = false;
+        emit importingChanged();
+        if (r.ok)
+            emit importStarted();
+        else
+            emit importFailed(r.message);
+    }));
 }
 
 void SettingsController::loadRemovalId()
