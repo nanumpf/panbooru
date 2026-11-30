@@ -201,7 +201,7 @@ void OriginalStore::resolve(const QString &itemId, QObject *context,
     const QString root = backend().paths().root;
     // Safe mode (docs/SAFE-MODE-PLAN.md): an item that is not rated General reads as not found.
     const bool safe = backend().safeMode();
-    backend().db().run(
+    backend().db().read(
         [=](QSqlDatabase &conn) {
             if (safe && !library::isSafeItem(conn, itemId))
                 return;

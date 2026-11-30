@@ -154,7 +154,7 @@ void CollectionImportService::start()
         jobs->setImportsProvider([this](QObject *context, std::function<void(QJsonArray)> done) {
             auto out = std::make_shared<QJsonArray>();
             const bool safe = backend().safeMode();
-            backend().db().run([out, safe](QSqlDatabase &db) { *out = listImports(db, safe); }, context,
+            backend().db().read([out, safe](QSqlDatabase &db) { *out = listImports(db, safe); }, context,
                                [out, done = std::move(done)] { done(*out); });
         });
     }

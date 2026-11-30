@@ -250,7 +250,7 @@ void DerivativeService::localSize(const QString &refString, QObject *context,
     const QString root = backend().paths().root;
     auto bytes = std::make_shared<qint64>(-1);
     auto fileUrl = std::make_shared<QString>();
-    backend().db().run(
+    backend().db().read(
         [=](QSqlDatabase &conn) {
             if (safe && !library::isSafeItem(conn, ref.itemId))
                 return;
@@ -374,7 +374,9 @@ void DerivativeService::begin(quint64 id, const Request &req)
     const QString root = backend().paths().root;
     const Recipe recipe = req.recipe;
     const auto progress = req.progress;
-    backend().db().run(
+    // Reader connection: a thumbnail lookup must not wait behind imports and downloads. Missing a
+    // derivative written a moment ago only costs a re-render; its insert is an upsert.
+    backend().db().read(
         [=](QSqlDatabase &conn) {
             if (ref.kind == MediaRef::Kind::Item && safe && !library::isSafeItem(conn, ref.itemId)) {
                 plan->failed = true;

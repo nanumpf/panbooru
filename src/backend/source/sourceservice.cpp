@@ -130,7 +130,7 @@ void SourceService::annotate(const QList<gelbooru::Post> &posts,
         finish();
         return;
     }
-    backend().db().run(
+    backend().db().read(
         [ids, saved](QSqlDatabase &db) {
             QSqlQuery q(db);
             q.prepare(QStringLiteral("select remote_id, id from saved_items where source = "
@@ -257,7 +257,7 @@ void SourceService::lookupTags(const QStringList &names, QObject *context,
         qint64 fetchedAt = 0;
     };
     auto cached = std::make_shared<QHash<QString, Cached>>();
-    backend().db().run(
+    backend().db().read(
         [unique, cached](QSqlDatabase &db) {
             QSqlQuery q(db);
             q.prepare(QStringLiteral("select name, category, count, fetched_at from source_tags "
@@ -424,6 +424,8 @@ void SourceService::dateBounds(const QString &from, const QString &to, const QSt
                               std::function<void(std::optional<DatePost>, std::optional<DatePost>)> cb) {
         auto before = std::make_shared<std::optional<DatePost>>();
         auto after = std::make_shared<std::optional<DatePost>>();
+        // Stays on the writer: it must see samples `putSamples` queued just before, or the date
+        // search asks upstream again.
         backend().db().run(
             [instant, before, after](QSqlDatabase &db) {
                 QSqlQuery q(db);

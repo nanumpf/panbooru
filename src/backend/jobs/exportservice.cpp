@@ -264,7 +264,7 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
     // Read when the request arrives: a workspace switch after this cannot widen the selection.
     const bool safe = backend().safeMode();
     auto plan = std::make_shared<Plan>();
-    backend().db().run(
+    backend().db().read(
         [=](QSqlDatabase &conn) { *plan = gather(conn, body, root, safe); }, context,
         [=] {
             auto finish = [=](ExportOutcome o) { done(o); };

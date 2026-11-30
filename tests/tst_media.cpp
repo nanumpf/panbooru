@@ -205,6 +205,28 @@ private slots:
         QCOMPARE(derive(env, "garbage", Recipe::Thumb).code, QString("BAD_REQUEST"));
     }
 
+    void cachedThumbDoesNotWaitForTheWriter()
+    {
+        const QString dir = newDir();
+        const QString preview = "https://img.example/thumbnails/aa/bb/thumbnail_busy.jpg";
+        QString item;
+        {
+            Env env(dir);
+            env.fetcher->files[preview] = encode(gradient(250, 125), "jpg");
+            item = env.seedItem("https://img.example/images/aa/bb/busy.png", preview);
+            QVERIFY(derive(env, MediaRef::item(item), Recipe::Thumb).ok);
+        }
+        // A fresh backend has no in-memory hits, so the lookup goes to the database.
+        Env env(dir);
+        env.backend->db().run([](QSqlDatabase &) { QThread::msleep(3000); }); // a long write
+        QElapsedTimer timer;
+        timer.start();
+        const auto r = derive(env, MediaRef::item(item), Recipe::Thumb);
+        QVERIFY2(r.ok, qPrintable(r.code + r.error));
+        QVERIFY2(timer.elapsed() < 1500, qPrintable(QString::number(timer.elapsed())));
+        QCOMPARE(env.fetcher->fetches, 0);
+    }
+
     void remoteRawIsCachedOnDisk()
     {
         Env env(newDir());
