@@ -122,6 +122,38 @@ bool isVideoUrl(const QUrl &url)
     return url.isValid() && re.match(url.path()).hasMatch();
 }
 
+QString decodeEntities(const QString &text)
+{
+    if (!text.contains(QLatin1Char('&')))
+        return text;
+    static const QRegularExpression entity(QStringLiteral("&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|amp|quot|apos|lt|gt);"));
+    QString out;
+    qsizetype at = 0;
+    auto it = entity.globalMatch(text);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        out += QStringView(text).mid(at, m.capturedStart() - at);
+        const QString e = m.captured(1);
+        char32_t code = 0;
+        if (e == QLatin1String("amp")) code = '&';
+        else if (e == QLatin1String("quot")) code = '"';
+        else if (e == QLatin1String("apos")) code = '\'';
+        else if (e == QLatin1String("lt")) code = '<';
+        else if (e == QLatin1String("gt")) code = '>';
+        else if (e.startsWith(QLatin1String("#x")) || e.startsWith(QLatin1String("#X")))
+            code = char32_t(e.mid(2).toUInt(nullptr, 16));
+        else
+            code = char32_t(e.mid(1).toUInt());
+        if (code == 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF))
+            out += m.captured(0);
+        else
+            out += QString::fromUcs4(&code, 1);
+        at = m.capturedEnd();
+    }
+    out += QStringView(text).mid(at);
+    return out;
+}
+
 QList<Post> normalizePosts(const QJsonValue &json)
 {
     QList<Post> out;
@@ -141,7 +173,7 @@ QList<Post> normalizePosts(const QJsonValue &json)
         for (const QString &t : str(p.value(QStringLiteral("tags")))
                                     .split(QRegularExpression(QStringLiteral("\\s+")),
                                            Qt::SkipEmptyParts))
-            tags.append(t);
+            tags.append(decodeEntities(t));
 
         QJsonObject o;
         o.insert(QStringLiteral("id"), post.id);
@@ -172,7 +204,7 @@ QList<Tag> normalizeTags(const QJsonValue &json)
         return out;
     for (const QJsonObject &t : records(json.toObject().value(QStringLiteral("tag")))) {
         Tag tag;
-        tag.name = str(t.value(QStringLiteral("name")));
+        tag.name = decodeEntities(str(t.value(QStringLiteral("name"))));
         tag.category = tagCategory(str(t.value(QStringLiteral("type"))));
         tag.count = qint64(num(t.value(QStringLiteral("count"))).value_or(0));
         out.append(tag);

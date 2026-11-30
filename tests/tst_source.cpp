@@ -636,6 +636,21 @@ private slots:
         QVERIFY(!shown.contains(kUser));
         QVERIFY(url.toEncoded().contains("tags=a%20b%2Bc"));
     }
+
+    void tagEntitiesAreDecoded()
+    {
+        using panbooru::backend::gelbooru::decodeEntities;
+        QCOMPARE(decodeEntities("girls&#039;_frontline"), QString("girls'_frontline"));
+        QCOMPARE(decodeEntities("a&amp;b &quot;c&quot; &lt;d&gt; &#x27;e"), QString("a&b \"c\" <d> 'e"));
+        QCOMPARE(decodeEntities("plain_tag"), QString("plain_tag"));
+        QCOMPARE(decodeEntities("&bogus; &#0; &#xD800;"), QString("&bogus; &#0; &#xD800;"));
+        const QJsonObject json{{"post", QJsonArray{QJsonObject{
+                                    {"id", 1}, {"tags", "girls&#039;_frontline solo"},
+                                    {"file_url", "https://img3.gelbooru.com/images/aa/bb/x.png"}}}}};
+        const auto posts = panbooru::backend::gelbooru::normalizePosts(json);
+        QCOMPARE(posts.size(), 1);
+        QCOMPARE(posts.first().json.value("tags").toArray().first().toString(), QString("girls'_frontline"));
+    }
 };
 
 QTEST_MAIN(TstSource)

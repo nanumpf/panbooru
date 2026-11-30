@@ -28,6 +28,11 @@ struct Tag {
 
 /// `created_at` such as "Sat Dec 14 04:00:44 -0600 2024" (or ISO 8601) to Unix ms.
 std::optional<qint64> postedAtMs(const QString &value);
+
+/// Gelbooru HTML-escapes tag names in a post's `tags` field (`girls&#039;_frontline`), while its
+/// tag API answers with the plain name. Decodes `&#NN;`, `&#xHH;`, `&amp;`, `&quot;`, `&apos;`,
+/// `&lt;` and `&gt;`; anything else is left as it is.
+QString decodeEntities(const QString &text);
 /// `@attributes.count` when it is a positive integer.
 std::optional<qint64> totalCount(const QJsonValue &json);
 /// Gelbooru tag `type` code to category name ("unknown" for anything else).
