@@ -5,6 +5,7 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonArray>
+#include <QThreadPool>
 #include <QTimer>
 #include <atomic>
 #include <deque>
@@ -56,6 +57,7 @@ public:
     ~JobService() override;
     void start() override;
     void stop() override;
+    void stopGracefully(std::function<void()> done) override;
 
     /// Inserts a queued job for an item unless one exists (dedup key `original:<itemId>`). Runs on
     /// the DB thread (`conn` from `DbThread::run`), so the library can call it inside its own
@@ -88,7 +90,7 @@ public:
     using ImportsProvider = std::function<void(QObject *, std::function<void(QJsonArray)>)>;
     void setImportsProvider(ImportsProvider provider) { m_imports = std::move(provider); }
 
-    /// Tests: how long `stop()` lets in-flight transfers finish before aborting them.
+    /// How long `stopGracefully()` lets in-flight transfers finish before aborting them.
     void setGraceMs(int ms) { m_graceMs = ms; }
     /// Tests: base of the retry backoff (default 1000 ms; doubles per attempt, capped at 60 s).
     void setBackoffMs(qint64 ms) { m_backoffMs = ms; }
@@ -129,7 +131,14 @@ private:
     /// Runs `sql` (bound to `id`) on the DB thread; replies `{jobs}` when it changed a row.
     void updateJob(const QString &id, const QString &sql, bool kickAfter, Reply reply);
 
+    /// Aborts what runs, requeues it in the DB (the attempt is not charged), forgets it.
+    void abortAndPersist(bool blocking, std::function<void()> done = {});
+    void maybeFinishGracefulStop();
+
     QHash<QString, Active *> m_active;
+    QThreadPool m_pool; ///< Transfer verification and promotion work.
+    std::function<void()> m_stopDone; ///< Pending stopGracefully.
+    QTimer m_graceTimer;
     bool m_paused = false;
     bool m_stopping = false;
     bool m_pumpAgain = false;

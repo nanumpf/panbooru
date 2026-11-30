@@ -183,6 +183,30 @@ private slots:
         QVERIFY(svc::resumeJobs(*env.backend).ok);
         QVERIFY(waitFor([&] { return env.jobState(item2) == "done"; }));
     }
+
+    void gracefulStopRequeuesAfterGrace()
+    {
+        Env env(newDir());
+        const QByteArray bytes = png();
+        const QString url = "https://img.example/images/aa/bb/graceful.png";
+        env.fetcher->files[url] = bytes;
+        env.fetcher->stall.insert(url);
+        const QString item = env.seedItem(url);
+        env.enqueue(item, url, sha256(bytes));
+        auto *jobs = env.svc<JobService>();
+        jobs->setGraceMs(200);
+        jobs->kick();
+        QVERIFY(waitFor([&] { return jobs->activeCount() == 1; }));
+        bool done = false;
+        QElapsedTimer t;
+        t.start();
+        env.backend->shutdownGracefully([&] { done = true; });
+        QVERIFY(!done);
+        QVERIFY(waitFor([&] { return done; }));
+        QVERIFY(t.elapsed() >= 150);
+        QCOMPARE(jobs->activeCount(), 0);
+        QCOMPARE(env.jobState(item), QString("queued"));
+    }
 };
 
 QTEST_MAIN(TstJobs)

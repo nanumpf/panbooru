@@ -55,9 +55,31 @@ void Backend::setSafeMode(bool on)
 
 void Backend::shutdown()
 {
-    for (Service *s : m_services)
-        s->stop();
+    if (!m_servicesStopped) {
+        m_servicesStopped = true;
+        for (Service *s : m_services)
+            s->stop();
+    }
     m_db.close();
+}
+
+void Backend::shutdownGracefully(std::function<void()> done)
+{
+    if (m_servicesStopped) {
+        done();
+        return;
+    }
+    // One service after another, in installation order.
+    auto next = std::make_shared<std::function<void(int)>>();
+    *next = [this, next, done = std::move(done)](int index) {
+        if (index >= int(m_services.size())) {
+            m_servicesStopped = true;
+            done();
+            return;
+        }
+        m_services.at(index)->stopGracefully([next, index] { (*next)(index + 1); });
+    };
+    (*next)(0);
 }
 
 } // namespace panbooru::backend

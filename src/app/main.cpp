@@ -133,6 +133,19 @@ int main(int argc, char *argv[])
                          bridge.downloader()->clearFinished();
                      });
 
+    // Closing the last window quits gracefully: running downloads get a grace period, the rest
+    // are requeued, then the app quits. (A direct quit, such as Cmd+Q, stops them at once when
+    // the backend is destroyed.)
+    bool reloadingQml = false;
+    bool quitting = false;
+    QGuiApplication::setQuitOnLastWindowClosed(false);
+    QObject::connect(&app, &QGuiApplication::lastWindowClosed, &app, [&]() {
+        if (reloadingQml || quitting)
+            return;
+        quitting = true;
+        backend.shutdownGracefully([] { QCoreApplication::quit(); });
+    });
+
     // Dev only: live QML and the reload/quit command channel (tools/dev/reload).
     DevReloader dev;
     std::unique_ptr<QQmlApplicationEngine> engine;
@@ -178,8 +191,7 @@ int main(int argc, char *argv[])
             geometry = w->geometry();
             states = w->windowStates();
         }
-        const bool quitOnClose = QGuiApplication::quitOnLastWindowClosed();
-        QGuiApplication::setQuitOnLastWindowClosed(false);
+        reloadingQml = true; // the old window closing is not a quit
         engine.reset();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         const bool ok = loadEngine(false);
@@ -188,7 +200,7 @@ int main(int argc, char *argv[])
             w->setGeometry(geometry);
             w->setWindowStates(states);
         }
-        QGuiApplication::setQuitOnLastWindowClosed(quitOnClose);
+        reloadingQml = false;
         dev.report(id, ok);
         qInfo().noquote() << (ok ? "QML reloaded" : "QML reload failed");
     });

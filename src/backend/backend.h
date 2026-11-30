@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QObject>
 #include <atomic>
+#include <functional>
 #include <memory>
 
 namespace panbooru::backend
@@ -38,8 +39,16 @@ class Service : public QObject
 public:
     explicit Service(Backend &backend);
     virtual void start() {}
-    /// Stop claiming new work; let in-flight work finish. Called at quit.
+    /// Stop now: no new work; abort what runs and persist it for the next start. Called when the
+    /// Backend is destroyed (the event loop may be gone). Must not spin an event loop.
     virtual void stop() {}
+    /// Graceful stop while the event loop still runs: let in-flight work finish for a while,
+    /// then stop. Calls `done` once, on this thread. The default stops at once.
+    virtual void stopGracefully(std::function<void()> done)
+    {
+        stop();
+        done();
+    }
 
 protected:
     Backend &backend() const { return m_backend; }
@@ -66,6 +75,9 @@ public:
     bool open(QString *error = nullptr);
     /// Stops services, drains the DB thread.
     void shutdown();
+    /// Graceful shutdown on a running event loop: services finish or persist their work, then
+    /// `done` runs (the app quits there). `shutdown()` afterwards only drains the DB thread.
+    void shutdownGracefully(std::function<void()> done);
 
     const DataPaths &paths() const { return m_paths; }
     store::DbThread &db() { return m_db; }
@@ -125,6 +137,7 @@ private:
     std::unique_ptr<SafeFetcher> m_fetcher;
     QList<Service *> m_services;
     bool m_maintenance = false;
+    bool m_servicesStopped = false;
     std::atomic_bool m_safeMode{false};
     RatingRegistry m_ratings;
     RemoteMedia m_remote{m_db};

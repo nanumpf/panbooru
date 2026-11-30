@@ -9,7 +9,6 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
-#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
@@ -117,29 +116,46 @@ void JobService::stop()
 {
     m_stopping = true;
     m_wake.stop();
-    auto waitUntilIdle = [this](int ms) {
-        if (m_active.isEmpty() || ms <= 0)
-            return;
-        QEventLoop loop;
-        QTimer limit;
-        limit.setSingleShot(true);
-        connect(&limit, &QTimer::timeout, &loop, &QEventLoop::quit);
-        QTimer poll;
-        connect(&poll, &QTimer::timeout, &loop, [&] {
-            if (m_active.isEmpty() && !m_claiming)
-                loop.quit();
-        });
-        limit.start(ms);
-        poll.start(10);
-        loop.exec();
-    };
-    waitUntilIdle(m_graceMs); // in-flight transfers may finish
+    m_graceTimer.stop();
+    abortAndPersist(true);
+}
+
+void JobService::stopGracefully(std::function<void()> done)
+{
+    m_stopping = true;
+    m_wake.stop();
+    m_stopDone = std::move(done);
+    if (m_active.isEmpty() && !m_claiming) {
+        abortAndPersist(false, std::exchange(m_stopDone, {}));
+        return;
+    }
+    // In-flight transfers may finish; after the grace period the rest are aborted.
+    m_graceTimer.setSingleShot(true);
+    m_graceTimer.callOnTimeout(this, [this] { maybeFinishGracefulStop(); }, Qt::SingleShotConnection);
+    m_graceTimer.start(m_graceMs);
+}
+
+void JobService::maybeFinishGracefulStop()
+{
+    if (!m_stopDone)
+        return;
+    if (!m_active.isEmpty() && m_graceTimer.isActive())
+        return; // still within the grace period
+    m_graceTimer.stop();
+    abortAndPersist(false, std::exchange(m_stopDone, {}));
+}
+
+void JobService::abortAndPersist(bool blocking, std::function<void()> done)
+{
     for (Active *job : std::as_const(m_active))
         job->abort->store(true);
-    waitUntilIdle(500); // the fetcher reports aborts
-    // Persist: anything still active goes back to queued (the attempt is not charged).
-    QStringList leftovers = m_active.keys();
-    backend().db().runBlocking([leftovers](QSqlDatabase &conn) {
+    // Workers check the abort flag; give the running ones a moment to wind down, so nothing they
+    // post arrives after the jobs are gone.
+    m_pool.waitForDone(1000);
+    const QStringList leftovers = m_active.keys();
+    qDeleteAll(m_active);
+    m_active.clear();
+    auto persist = [leftovers](QSqlDatabase &conn) {
         for (const QString &id : leftovers) {
             QSqlQuery q(conn);
             q.prepare(QStringLiteral("update jobs set state = 'queued', lease_until = null, "
@@ -147,9 +163,14 @@ void JobService::stop()
             q.addBindValue(id);
             q.exec();
         }
-    });
-    qDeleteAll(m_active);
-    m_active.clear();
+    };
+    if (blocking) {
+        backend().db().runBlocking(persist);
+        if (done)
+            done();
+    } else {
+        backend().db().run(persist, this, done ? std::move(done) : std::function<void()>([] {}));
+    }
 }
 
 void JobService::kick()
@@ -217,6 +238,8 @@ void JobService::pump()
             if (m_stopping) {
                 if (claim->found)
                     settle(claim->id, QStringLiteral("queued"), {}, 0, true);
+                if (m_active.isEmpty())
+                    maybeFinishGracefulStop();
                 return;
             }
             if (claim->found) {
@@ -314,7 +337,7 @@ void JobService::verify(Active *job)
     const qint64 announced = job->total;
     auto out = std::make_shared<Verified>();
 
-    QThreadPool::globalInstance()->start([=, this] {
+    m_pool.start([=, this] {
         QFile file(tmp);
         if (!file.open(QIODevice::ReadOnly)) {
             out->error = QStringLiteral("verification failed");
@@ -429,6 +452,8 @@ void JobService::release(const QString &id, bool completed)
         emit backend().changed(QStringLiteral("items"));
     if (!m_stopping)
         pump();
+    else if (m_active.isEmpty())
+        maybeFinishGracefulStop();
 }
 
 void JobService::noteBytes(qint64 delta)
