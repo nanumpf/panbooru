@@ -25,6 +25,11 @@ QSqlDatabase openConnection(const QString &path, const QString &connectionName, 
         return db;
     QSqlQuery q(db);
     q.exec(QStringLiteral("pragma foreign_keys = on"));
+    // Map the file instead of copying pages through read(), keep more pages cached, and build
+    // sort and group temporaries in memory.
+    q.exec(QStringLiteral("pragma mmap_size = 268435456"));
+    q.exec(QStringLiteral("pragma cache_size = -32000"));
+    q.exec(QStringLiteral("pragma temp_store = memory"));
     if (!readOnly) {
         q.exec(QStringLiteral("pragma journal_mode = wal"));
         q.exec(QStringLiteral("pragma synchronous = normal"));
@@ -152,8 +157,11 @@ void DbThread::close()
             [conn]() {
                 {
                     QSqlDatabase db = QSqlDatabase::database(conn, false);
-                    if (db.isOpen())
+                    if (db.isOpen()) {
+                        // Refresh query planner statistics where they have drifted (cheap).
+                        QSqlQuery(db).exec(QStringLiteral("pragma optimize"));
                         db.close();
+                    }
                 }
                 QSqlDatabase::removeDatabase(conn);
             },

@@ -208,6 +208,17 @@ const char *const kV4 = R"SQL(
 ALTER TABLE removal_actions ADD COLUMN album text;
 )SQL";
 
+// Version 5: indexes for lookups that scanned whole tables (EXPLAIN QUERY PLAN): album
+// membership by item, saved items by upstream id (every search page), snapshots and jobs by item,
+// and the download queue's claim.
+const char *const kV5 = R"SQL(
+CREATE INDEX album_items_item ON album_items (item_id);
+CREATE INDEX saved_items_remote ON saved_items (source, remote_id);
+CREATE INDEX post_snapshots_item ON post_snapshots (item_id);
+CREATE INDEX jobs_item ON jobs (item_id);
+CREATE INDEX jobs_queue ON jobs (kind, state);
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -215,6 +226,7 @@ const QList<Migration> &all()
         {2, QString::fromUtf8(kV2)},
         {3, QString::fromUtf8(kV3)},
         {4, QString::fromUtf8(kV4)},
+        {5, QString::fromUtf8(kV5)},
     };
     return list;
 }
