@@ -10,7 +10,7 @@ import Panbooru
 //   CollectionView { kind: "album"; albumId: "..." }   or   CollectionView { kind: "favorites" }
 //
 // Data comes from a CollectionController (album contents or favorites, with query and sort);
-// see docs/api/collections.md for the post shape.
+// see docs/library-shapes.md for the post shape.
 FocusScope {
     id: view
 

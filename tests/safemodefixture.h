@@ -46,12 +46,6 @@ inline QVariant scalar(Backend &b, const QString &statement, const QVariantList 
     return out;
 }
 
-inline Result call(Backend &b, const QString &method, const QString &path,
-                   const QJsonValue &body = QJsonValue::Undefined)
-{
-    return b.router().call(method, path, body);
-}
-
 struct Item {
     QString id;
     QString remoteId;

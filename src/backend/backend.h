@@ -1,6 +1,6 @@
 #pragma once
 
-#include "backend/router.h"
+#include "backend/result.h"
 #include "backend/net/safefetcher.h"
 #include "backend/ratingregistry.h"
 #include "backend/secretstore.h"
@@ -36,8 +36,6 @@ class Service : public QObject
     Q_OBJECT
 public:
     explicit Service(Backend &backend);
-    /// Legacy: services not yet converted to typed calls still register router paths.
-    virtual void registerRoutes(Router &) {}
     virtual void start() {}
     /// Stop claiming new work; let in-flight work finish. Called at quit.
     virtual void stop() {}
@@ -52,7 +50,7 @@ private:
     Backend &m_backend;
 };
 
-/// In-process facade that owns the DB thread, router, secret store and services. No HTTP.
+/// In-process facade that owns the DB thread, secret store and services. No HTTP.
 /// Services are added by `Backend::addService<T>()`; `src/backend/services.cpp` is the single
 /// list of services (`installServices`) — each service owner adds one line there.
 class Backend : public QObject
@@ -63,14 +61,13 @@ public:
                      QObject *parent = nullptr);
     ~Backend() override;
 
-    /// Opens and migrates the database, constructs services, registers routes, starts services.
+    /// Opens and migrates the database, constructs services, starts services.
     bool open(QString *error = nullptr);
     /// Stops services, drains the DB thread.
     void shutdown();
 
     const DataPaths &paths() const { return m_paths; }
     store::DbThread &db() { return m_db; }
-    Router &router() { return m_router; }
     SecretStore &secrets() { return *m_secrets; }
     /// The one network gateway. Installed by the source service; tests may replace it.
     SafeFetcher *fetcher() const { return m_fetcher.get(); }
@@ -91,7 +88,7 @@ public:
         return s;
     }
 
-    /// True while a backup or restore runs: library writes are refused (router gate) and job
+    /// True while a backup or restore runs: library writes are refused (Service::refuseWrite) and job
     /// queues must not start new work. Services watch `maintenanceChanged`.
     bool inMaintenance() const { return m_maintenance; }
     void setMaintenance(bool on)
@@ -121,7 +118,6 @@ public:
 private:
     DataPaths m_paths;
     store::DbThread m_db;
-    Router m_router;
     std::unique_ptr<SecretStore> m_secrets;
     std::unique_ptr<SafeFetcher> m_fetcher;
     QList<Service *> m_services;

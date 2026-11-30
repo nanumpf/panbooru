@@ -57,9 +57,4 @@ struct TestBackend {
         return runOn(*backend, method, std::forward<A>(args)...);
     }
     template <class S> S *svc() const { return backend->service<S>(); }
-    panbooru::backend::Result call(const QString &method, const QString &path,
-                                   const QJsonValue &body = QJsonValue::Undefined)
-    {
-        return backend->router().call(method, path, body);
-    }
 };

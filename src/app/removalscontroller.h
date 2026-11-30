@@ -31,8 +31,6 @@ public:
     static RemovalsController *create(QQmlEngine *, QJSEngine *);
 
     QString removalId() const { return m_removalId; }
-    /// Records the id from a layout object (`{removalId: string|null}`); other layouts are ignored.
-    void noteLayout(const QVariantMap &layout);
 
     Q_INVOKABLE void note(const QString &id);
     Q_INVOKABLE void refresh(const QJSValue &callback = QJSValue());

@@ -1,4 +1,4 @@
-// Safe mode through the Router (docs/SAFE-MODE-PLAN.md sections 2, 4, 5 and 8): workspace rules,
+// Safe mode through the services (docs/SAFE-MODE-PLAN.md sections 2, 4, 5 and 8): workspace rules,
 // library visibility (albums, favorites, saved searches, covers), Explore rewriting and filtering,
 // and the media gate.
 
@@ -365,18 +365,18 @@ private slots:
         b.setSafeMode(true);
         for (const QString &id : L.unmarkedAlbums()) {
             Backend &be = svc::be(tb);
-            QCOMPARE(svc::album(be, id).status, 404);
-            QCOMPARE(svc::albumPage(svc::be(tb), id).status, 404);
-            QCOMPARE(svc::albumSuggestions(be, id, "only").status, 404);
-            QCOMPARE(svc::addAlbumItem(be, id, QJsonObject{{"itemId", L.g2.id}}).status, 404);
-            QCOMPARE(svc::removeAlbumItem(be, id, L.g1.id).status, 404);
-            QCOMPARE(svc::albumCover(be, id, QJsonObject{{"slots", slots4(L.g1.id)}}).status, 404);
-            QCOMPARE(svc::pinAlbum(be, id, QJsonObject{{"pinned", true}}).status, 404);
-            QCOMPARE(svc::pinAlbum(be, id, QJsonObject{{"pinned", false}}).status, 404);
-            QCOMPARE(svc::renameAlbum(be, id, QJsonObject{{"name", "x"}}).status, 404);
-            QCOMPARE(svc::openAlbum(be, id).status, 404);
-            QCOMPARE(svc::closeAlbum(be, id).status, 404);
-            QCOMPARE(svc::deleteAlbum(be, id).status, 404);
+            QCOMPARE(svc::album(be, id).code, QString("NOT_FOUND"));
+            QCOMPARE(svc::albumPage(svc::be(tb), id).code, QString("NOT_FOUND"));
+            QCOMPARE(svc::albumSuggestions(be, id, "only").code, QString("NOT_FOUND"));
+            QCOMPARE(svc::addAlbumItem(be, id, QJsonObject{{"itemId", L.g2.id}}).code, QString("NOT_FOUND"));
+            QCOMPARE(svc::removeAlbumItem(be, id, L.g1.id).code, QString("NOT_FOUND"));
+            QCOMPARE(svc::albumCover(be, id, QJsonObject{{"slots", slots4(L.g1.id)}}).code, QString("NOT_FOUND"));
+            QCOMPARE(svc::pinAlbum(be, id, QJsonObject{{"pinned", true}}).code, QString("NOT_FOUND"));
+            QCOMPARE(svc::pinAlbum(be, id, QJsonObject{{"pinned", false}}).code, QString("NOT_FOUND"));
+            QCOMPARE(svc::renameAlbum(be, id, QJsonObject{{"name", "x"}}).code, QString("NOT_FOUND"));
+            QCOMPARE(svc::openAlbum(be, id).code, QString("NOT_FOUND"));
+            QCOMPARE(svc::closeAlbum(be, id).code, QString("NOT_FOUND"));
+            QCOMPARE(svc::deleteAlbum(be, id).code, QString("NOT_FOUND"));
             QVERIFY(obj(svc::albumLookup(svc::be(tb), id, QStringList{L.g1.remoteId, L.g2.remoteId}))
                         .value("members")
                         .toArray()
@@ -491,8 +491,8 @@ private slots:
         b.setSafeMode(true);
         // Unsafe items can't be added (they don't exist here); a General one can.
         for (const Item &it : L.unsafeItems())
-            QCOMPARE(svc::addAlbumItem(svc::be(tb), L.marked, QJsonObject{{"itemId", it.id}}).status, 404);
-        QCOMPARE(svc::addAlbumItem(svc::be(tb), L.marked, QJsonObject{{"mediaRef", "i:" + L.s.id}}).status, 404);
+            QCOMPARE(svc::addAlbumItem(svc::be(tb), L.marked, QJsonObject{{"itemId", it.id}}).code, QString("NOT_FOUND"));
+        QCOMPARE(svc::addAlbumItem(svc::be(tb), L.marked, QJsonObject{{"mediaRef", "i:" + L.s.id}}).code, QString("NOT_FOUND"));
         QVERIFY(svc::addAlbumItem(svc::be(tb), L.marked, QJsonObject{{"itemId", L.g2.id}}).ok);
         // A new post from Explore must be General.
         const QJsonObject explicitPost{{"remoteId", "99000000900"},
@@ -501,15 +501,15 @@ private slots:
                                        {"height", 10},
                                        {"rating", "explicit"},
                                        {"fileUrl", "https://img3.gelbooru.com/images/aa/bb/x.png"}};
-        QCOMPARE(svc::addAlbumItem(svc::be(tb), L.marked, explicitPost).status, 404);
+        QCOMPARE(svc::addAlbumItem(svc::be(tb), L.marked, explicitPost).code, QString("NOT_FOUND"));
         QJsonObject noRating = explicitPost;
         noRating.remove("rating");
-        QCOMPARE(svc::addAlbumItem(svc::be(tb), L.marked, noRating).status, 404);
+        QCOMPARE(svc::addAlbumItem(svc::be(tb), L.marked, noRating).code, QString("NOT_FOUND"));
         QCOMPARE(scalar(b, "select count(*) from saved_items where remote_id = '99000000900'").toInt(), 0);
 
         // Hidden members can't be removed; visible ones can.
-        QCOMPARE(svc::removeAlbumItem(svc::be(tb), L.marked, L.e.id).status, 404);
-        QCOMPARE(svc::removeAlbumItem(svc::be(tb), L.marked, L.q.id).status, 404);
+        QCOMPARE(svc::removeAlbumItem(svc::be(tb), L.marked, L.e.id).code, QString("NOT_FOUND"));
+        QCOMPARE(svc::removeAlbumItem(svc::be(tb), L.marked, L.q.id).code, QString("NOT_FOUND"));
         QVERIFY(svc::removeAlbumItem(svc::be(tb), L.marked, L.g2.id).ok);
         QCOMPARE(scalar(b, "select count(*) from album_items where album_id = ?", {L.marked}).toInt(), 3);
     }
@@ -539,8 +539,7 @@ private slots:
         Backend &b = *tb.backend;
         const QString id = createAlbum(b, "A");
         QCOMPARE(svc::showInSafeMode(svc::be(tb), "nope", QJsonObject{{"showInSafeMode", true}})
-                     .status,
-                 404);
+                     .code, QString("NOT_FOUND"));
         const Result on = svc::showInSafeMode(svc::be(tb), id, QJsonObject{{"showInSafeMode", true}});
         QVERIFY(on.ok);
         QCOMPARE(obj(on).value("showInSafeMode").toBool(), true);
@@ -548,7 +547,6 @@ private slots:
         b.setSafeMode(true);
         for (bool show : {false, true}) {
             const Result refused = svc::showInSafeMode(svc::be(tb), id, QJsonObject{{"showInSafeMode", show}});
-            QCOMPARE(refused.status, 403);
             QCOMPARE(refused.code, QString("SAFE_MODE"));
         }
         // Also for an album the safe workspace can't see: no hint either way.
@@ -559,8 +557,7 @@ private slots:
             return h;
         }();
         QCOMPARE(svc::showInSafeMode(svc::be(tb), hidden, QJsonObject{{"showInSafeMode", true}})
-                     .status,
-                 403);
+                     .code, QString("SAFE_MODE"));
         QCOMPARE(scalar(b, "select show_in_safe_mode from albums where id = ?", {hidden}).toInt(), 0);
         QCOMPARE(scalar(b, "select show_in_safe_mode from albums where id = ?", {id}).toInt(), 1);
 
@@ -600,8 +597,8 @@ private slots:
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
         // The editor can't pick hidden members.
-        QCOMPARE(svc::albumCover(svc::be(tb), L.marked, QJsonObject{{"slots", slots4(L.e.id)}}).status, 400);
-        QCOMPARE(svc::albumCover(svc::be(tb), L.marked, QJsonObject{{"slots", slots4(L.g1.id, L.q.id)}}).status, 400);
+        QCOMPARE(svc::albumCover(svc::be(tb), L.marked, QJsonObject{{"slots", slots4(L.e.id)}}).code, QString("BAD_REQUEST"));
+        QCOMPARE(svc::albumCover(svc::be(tb), L.marked, QJsonObject{{"slots", slots4(L.g1.id, L.q.id)}}).code, QString("BAD_REQUEST"));
         // Stored [e, g1, q, -]; the editor saw [-, g1, -, -] and sends [g1, -, -, -].
         const Result saved = svc::albumCover(svc::be(tb), L.marked, QJsonObject{{"slots", slots4(L.g1.id)}});
         QVERIFY2(saved.ok, qPrintable(saved.message));
@@ -627,7 +624,7 @@ private slots:
         Backend &b = *tb.backend;
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
-        QCOMPARE(svc::deleteAlbum(svc::be(tb), L.unmarked).status, 404);
+        QCOMPARE(svc::deleteAlbum(svc::be(tb), L.unmarked).code, QString("NOT_FOUND"));
         QVERIFY(svc::deleteAlbum(svc::be(tb), L.markedSecond).ok);
         QCOMPARE(scalar(b, "select count(*) from albums").toInt(), 5);
         QCOMPARE(scalar(b, "select count(*) from albums where id = ?", {L.unmarked}).toInt(), 1);
@@ -705,7 +702,7 @@ private slots:
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
         for (const Item &it : L.unsafeItems())
-            QCOMPARE(svc::removeFavorite(svc::be(tb), it.id).status, 404);
+            QCOMPARE(svc::removeFavorite(svc::be(tb), it.id).code, QString("NOT_FOUND"));
         QCOMPARE(scalar(b, "select count(*) from favorites").toInt(), 8);
         QVERIFY(svc::removeFavorite(svc::be(tb), L.g2.id).ok);
         QCOMPARE(scalar(b, "select count(*) from favorites").toInt(), 7);
@@ -766,7 +763,7 @@ private slots:
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
         for (const Item &it : L.unsafeItems())
-            QCOMPARE(svc::original(*tb.backend, it.id).status, 404);
+            QCOMPARE(svc::original(*tb.backend, it.id).code, QString("NOT_FOUND"));
     }
 
     // ---------------------------------------------------------------- saved searches
@@ -819,10 +816,10 @@ private slots:
         Backend &b = *tb.backend;
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
-        QCOMPARE(svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.remoteUnsafeA)}}).status, 400);
-        QCOMPARE(svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.remoteUnsafeB)}}).status, 400);
-        QCOMPARE(svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.e.id)}}).status, 400);
-        QCOMPARE(svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.remoteSafeA, L.s.id)}}).status, 400);
+        QCOMPARE(svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.remoteUnsafeA)}}).code, QString("BAD_REQUEST"));
+        QCOMPARE(svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.remoteUnsafeB)}}).code, QString("BAD_REQUEST"));
+        QCOMPARE(svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.e.id)}}).code, QString("BAD_REQUEST"));
+        QCOMPARE(svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.remoteSafeA, L.s.id)}}).code, QString("BAD_REQUEST"));
         QCOMPARE(scalar(b, "select cover_saved from saved_searches where id = ?", {L.savedPlain}).toInt(), 0);
         const Result ok = svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.remoteSafeA, L.g1.id)}});
         QVERIFY2(ok.ok, qPrintable(ok.message));
@@ -951,7 +948,7 @@ private slots:
         QCOMPARE(obj(general).value("post").toObject().value("id").toString(), QString("701"));
         for (int i = 1; i < 4; ++i) {
             const Result r = svc::post(svc::be(tb), QString::number(701 + i));
-            QCOMPARE(r.status, 404);
+            QCOMPARE(r.code, QString("NOT_FOUND"));
             QVERIFY(!jsonText(r).contains(QStringLiteral("%1").arg(701 + i)));
         }
         // Still remembered as unsafe after the safe lookup.

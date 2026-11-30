@@ -3,7 +3,6 @@
 #include "backend/library/album.h"
 #include "backend/library/albumdeps.h"
 #include "backend/library/collectioninput.h"
-#include "backend/library/layout.h"
 #include "backend/library/saved.h"
 #include "backend/library/tagrefresh.h"
 #include "core/collectionsort.h"
@@ -65,27 +64,8 @@ AlbumService::AlbumService(Backend &backend)
 {
     connect(&m_covers, &CoverWorker::coverChanged, this,
             [this](const QString &kind) { emit this->backend().changed(kind); });
-    // `albums`, `albumSidebar` and `savedSearches` of every PAGEDATA layout.
-    registerLayoutProvider(
-        QStringLiteral("collections"),
-        [this](std::function<void(QJsonObject)> done) {
-            auto out = std::make_shared<QJsonObject>();
-            const DataPaths paths = this->backend().paths();
-            const bool safe = this->backend().safeMode();
-            this->backend().db().run(
-                [out, paths, safe](QSqlDatabase &db) {
-                    *out = collectionLayoutParts(db, paths, safe);
-                },
-                this,
-                [out, done = std::move(done)] { done(*out); });
-        },
-        this);
 }
 
-AlbumService::~AlbumService()
-{
-    unregisterLayoutProviders(this);
-}
 
 void AlbumService::runDb(Reply reply, std::function<Result(QSqlDatabase &)> work,
                          const QStringList &kinds, std::function<void(const Result &)> after)

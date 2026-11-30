@@ -212,10 +212,10 @@ private slots:
 
         tb.backend->setSafeMode(true);
         QCOMPARE(listed(), QStringList{visibleImport});
-        QCOMPARE(svc::getImport(*tb.backend, hiddenImport).status, 404);
+        QCOMPARE(svc::getImport(*tb.backend, hiddenImport).code, QString("NOT_FOUND"));
         QVERIFY(svc::getImport(*tb.backend, visibleImport).ok);
-        QCOMPARE(svc::importAction(*tb.backend, hiddenImport, "resume").status, 404);
-        QCOMPARE(svc::importAction(*tb.backend, hiddenImport, "dismiss").status, 404);
+        QCOMPARE(svc::importAction(*tb.backend, hiddenImport, "resume").code, QString("NOT_FOUND"));
+        QCOMPARE(svc::importAction(*tb.backend, hiddenImport, "dismiss").code, QString("NOT_FOUND"));
         QCOMPARE(scalar(*tb.backend, "select state from collection_imports where id = ?", {hiddenImport})
                      .toString(),
                  QString("paused"));
@@ -223,8 +223,8 @@ private slots:
         QCOMPARE(ids(pausedAll.data.toObject().value("imports").toArray()), QStringList{visibleImport});
 
         // Hidden albums are not found as source or destination of a new import.
-        QCOMPARE(create(toUnmarked).status, 404);
-        QCOMPARE(create(fromUnmarked).status, 404);
+        QCOMPARE(create(toUnmarked).code, QString("NOT_FOUND"));
+        QCOMPARE(create(fromUnmarked).code, QString("NOT_FOUND"));
         QVERIFY(create(toMarked).ok);
 
         tb.backend->setSafeMode(false);
@@ -250,7 +250,7 @@ private slots:
         const Library L = buildLibrary(*tb.backend);
         QVERIFY(svc::original(*tb.backend, L.e.id).ok);
         tb.backend->setSafeMode(true);
-        QCOMPARE(svc::original(*tb.backend, L.e.id).status, 404);
+        QCOMPARE(svc::original(*tb.backend, L.e.id).code, QString("NOT_FOUND"));
         QVERIFY(svc::original(*tb.backend, L.g1.id).ok);
     }
 };

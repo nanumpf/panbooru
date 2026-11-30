@@ -45,12 +45,6 @@ void RemovalsController::note(const QString &id)
     emit removalIdChanged();
 }
 
-void RemovalsController::noteLayout(const QVariantMap &layout)
-{
-    if (layout.contains(QStringLiteral("removalId")))
-        note(layout.value(QStringLiteral("removalId")).toString());
-}
-
 void RemovalsController::refresh(std::function<void(const QString &)> done)
 {
     auto *items = service<backend::library::ItemService>();

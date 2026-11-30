@@ -55,7 +55,7 @@ private slots:
         QVERIFY(await([&](auto cb) { albums.remove(id, cb); }).ok);
         QTRY_VERIFY(albums.albums().isEmpty());
         QCOMPARE(albums.model()->rowCount(), 0);
-        QCOMPARE(await([&](auto cb) { albums.remove(id, cb); }).status, 404);
+        QCOMPARE(await([&](auto cb) { albums.remove(id, cb); }).code, QString("NOT_FOUND"));
     }
 
     void itemsAndDrops()
@@ -137,7 +137,7 @@ private slots:
         QTRY_COMPARE(flagOf(plain), QVariant(true));
         QVERIFY(await([&](auto cb) { albums.setShowInSafeMode(plain, false, cb); }).ok);
         QTRY_COMPARE(flagOf(plain), QVariant(false));
-        QCOMPARE(await([&](auto cb) { albums.setShowInSafeMode("missing", true, cb); }).status, 404);
+        QCOMPARE(await([&](auto cb) { albums.setShowInSafeMode("missing", true, cb); }).code, QString("NOT_FOUND"));
 
         // A safe workspace hides the unmarked album and refuses marking.
         tb.backend->setSafeMode(true);
@@ -146,7 +146,6 @@ private slots:
         QCOMPARE(albums.model()->rowCount(), 1);
         const Result refused = await([&](auto cb) { albums.setShowInSafeMode(plain, true, cb); });
         QVERIFY(!refused.ok);
-        QCOMPARE(refused.status, 403);
         QCOMPARE(refused.code, QString("SAFE_MODE"));
         const Result refusedMarked =
             await([&](auto cb) { albums.setShowInSafeMode(marked, false, cb); });

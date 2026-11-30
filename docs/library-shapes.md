@@ -1,0 +1,53 @@
+# Library reply shapes
+
+The JSON that `ItemService` and `AlbumService` (`src/backend/library/`) hand to the controllers and
+QML. Errors come back as `Result::code` (`BAD_REQUEST`, `NOT_FOUND`, `CONFLICT` with `matchId` in
+`extra`, `SAFE_MODE`, `UNAVAILABLE` during a backup or restore).
+
+## Library post (favorites list and album contents)
+
+```
+{ id,            // library item id
+  remoteId,      // Gelbooru id, string
+  rating, score, postedAt, addedAt,
+  tags,          // ONE space-separated string
+  tagList,       // [{name, category}]
+  src,           // media path for Api.image / Api.download; thumbnails: src + "?recipe=thumb"
+  width, height, // 0 when unknown
+  availability,  // "ready" | "queued" (original still downloading) | "unavailable"
+  kind,          // "image" | "video" | ...
+  mediaType }    // "" for images
+```
+
+Queued posts are hidden from the gallery until their original is stored (web client does the
+same); galleries convert with `CollectionData.toPost` (tags to array, `mediaRef = id`).
+
+## Pages
+
+| Call | Reply |
+|---|---|
+| `ItemService::favoritesPage(query, sort)` | `{favorites: [post], query, searched, explanation, sort}` |
+| `AlbumService::albumPage(id, query, sort)` | `{album, posts: [post], query, searched, explanation, sort}`; unknown id: `NOT_FOUND` |
+| `AlbumService::albumsPage()` | `{albums, albumSidebar: {temporary, pinned}, albumPosts: {<albumId>: [post]}}` (albumPosts feeds the cover editor candidates) |
+| `AlbumService::listSavedSearches(q, type)` | `{savedSearches: [saved]}` |
+
+`query` is free text (tag terms); `sort` is one of Date added / Newest / Oldest / Highest score /
+Random. `explanation` is a non-empty string when the query could not be applied (show it instead of
+results).
+
+## Album
+
+`{id, name, createdAt, updatedAt, itemCount, pinned, pinOrder, temporary, temporaryOpenedAt,
+cover}`. Cover: `{saved, fallback: "first-items"|null, fallbackSource: "album-membership"|"applied-query",
+primaryIndex: 0, slots: [face|null x4], firstItems: [face]}`, face = `{itemId, available, src}`.
+Fan slots: if `saved` or no fallback use `slots`, else the first four distinct `firstItems`
+(saved searches with `applied-query` take faces from a live search, see below).
+
+## Removals
+
+`removeFavorite` and `removeAlbumItem` reply `{removed: true}`. The removal they opened is read with
+`ItemService::currentRemoval()` (`{removalId}`, empty when none; a removal can be undone for 60 s)
+and restored with `undoRemoval(id)` (`NOT_FOUND` once expired).
+
+Suggestions (`favoriteSuggestions`, `albumSuggestions`) reply `{suggestions: [{name, count}]}` for
+patterns of 2 or more characters.

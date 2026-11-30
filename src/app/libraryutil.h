@@ -10,14 +10,14 @@
 #include <QVariantMap>
 #include <functional>
 
-#include "backend/router.h"
+#include "backend/result.h"
 
 namespace panbooru::app::library
 {
 
 using Done = std::function<void(const backend::Result &)>;
 
-/// `{ok, status, data, code, message, retryable, ...extra}` as seen by QML callbacks.
+/// `{ok, data, code, message, retryable, ...extra}` as seen by QML callbacks.
 QVariantMap resultMap(const backend::Result &r);
 
 /// Wraps a JS callback as a `Done`: calls `cb(resultMap(r))` on the GUI thread. A callback that is

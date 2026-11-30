@@ -308,7 +308,6 @@ private slots:
         // A mutation answers at once with 503; reads still work.
         Result blocked;
         backend->service<AlbumService>()->createAlbum("Late", [&](const Result &r) { blocked = r; });
-        QCOMPARE(blocked.status, 503);
         QCOMPARE(blocked.code, QString("UNAVAILABLE"));
         // A second backup is refused while the first runs.
         BackupResult second;

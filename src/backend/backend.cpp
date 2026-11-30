@@ -24,7 +24,6 @@ Backend::Backend(const DataPaths &paths, std::unique_ptr<SecretStore> secrets, Q
 {
     if (!m_secrets)
         m_secrets = makeDefaultSecretStore(paths.root);
-    m_router.setMutationGate([this] { return m_maintenance; });
 }
 
 Backend::~Backend()
@@ -38,8 +37,6 @@ bool Backend::open(QString *error)
     if (!m_db.open(m_paths.database(), error))
         return false;
     installServices(*this);
-    for (Service *s : m_services)
-        s->registerRoutes(m_router);
     for (Service *s : m_services)
         s->start();
     return true;

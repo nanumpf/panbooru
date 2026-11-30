@@ -7,7 +7,7 @@ and is not needed to build or run.
 
 - Plan: [docs/NATIVE-PLAN.md](docs/NATIVE-PLAN.md) (see its Status section for what is done)
 - Product behavior (snapshot): [docs/spec/](docs/spec/) (see [docs/spec/SOURCE.md](docs/spec/SOURCE.md))
-- Historical: [docs/PORT-PLAN.md](docs/PORT-PLAN.md), [docs/API.md](docs/API.md), [docs/WORK-PACKAGES.md](docs/WORK-PACKAGES.md)
+- Historical: [docs/PORT-PLAN.md](docs/PORT-PLAN.md), [docs/WORK-PACKAGES.md](docs/WORK-PACKAGES.md); reply shapes: [docs/library-shapes.md](docs/library-shapes.md)
 
 ## Layout
 

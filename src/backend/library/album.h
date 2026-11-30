@@ -13,7 +13,7 @@
 
 /// Album persistence and presentation (port of the album half of `collections.ts`). Every
 /// function runs on the DbThread connection and returns the legacy JSON shapes documented in
-/// docs/api/collections.md. Failures carry error codes (BAD_REQUEST, NOT_FOUND, SAFE_MODE).
+/// docs/library-shapes.md. Failures carry error codes (BAD_REQUEST, NOT_FOUND, SAFE_MODE).
 namespace panbooru::backend::collection
 {
 
@@ -61,10 +61,5 @@ Result albumLookup(QSqlDatabase &db, const QString &albumId, const QStringList &
 
 /// Member item ids in membership order (added_at, id). Unfiltered.
 QStringList albumMemberIds(QSqlDatabase &db, const QString &albumId);
-
-/// The layout keys the collections own: `{albums, albumSidebar, savedSearches}`. AlbumService
-/// registers them as a layout provider (`library/layout.h`); `authenticated` and `removalId` come
-/// from the shared layout and the item service.
-QJsonObject collectionLayoutParts(QSqlDatabase &db, const DataPaths &paths, bool safe);
 
 } // namespace panbooru::backend::collection

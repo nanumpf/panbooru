@@ -467,12 +467,4 @@ QStringList albumMemberIds(QSqlDatabase &db, const QString &albumId)
     return ids;
 }
 
-QJsonObject collectionLayoutParts(QSqlDatabase &db, const DataPaths &paths, bool safe)
-{
-    const QJsonObject albums = listAlbumCollection(db, paths, safe);
-    return {{"albums", albums.value("albums")},
-            {"albumSidebar", albums.value("albumSidebar")},
-            {"savedSearches", listSavedSearches(db, paths, {}, {}, safe)}};
-}
-
 } // namespace panbooru::backend::collection

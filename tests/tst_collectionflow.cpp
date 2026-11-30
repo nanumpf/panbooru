@@ -3,7 +3,6 @@
 #include "backend/library/albumservice.h"
 #include "backendtestutil.h"
 #include "svccall.h"
-#include "core/devalue.h"
 
 #include <QFile>
 #include <QJsonArray>
@@ -38,23 +37,17 @@ QStringList keys(const QJsonObject &o)
     return k;
 }
 
-/// The key set of the `layout` (node 0) and `page` (node 1) objects of a recorded page-data reply.
-QPair<QStringList, QStringList> recordedKeys(const QString &name)
+/// Page keys as the web client's page data had them (formerly checked against captured
+/// SvelteKit replies).
+QStringList recordedPageKeys(const QString &page)
 {
-    QFile file(QStringLiteral(VECTORS_DIR "/../../docs/api/pagedata/") + name);
-    if (!file.open(QIODevice::ReadOnly))
-        return {};
-    const QJsonArray nodes =
-        QJsonDocument::fromJson(file.readAll()).object().value("response").toObject().value("nodes").toArray();
-    QList<QStringList> out;
-    for (const QJsonValue &node : nodes) {
-        if (node.toObject().value("type").toString() != "data")
-            continue;
-        const auto decoded = panbooru::core::devalueUnflatten(node.toObject().value("data"));
-        out.append(keys(decoded.value.toObject()));
-    }
-    return out.size() >= 2 ? QPair<QStringList, QStringList>{out[0], out[1]}
-                           : QPair<QStringList, QStringList>{};
+    static const QHash<QString, QStringList> keys{
+        {"favorites", {"explanation", "favorites", "query", "searched", "sort"}},
+        {"album", {"album", "explanation", "posts", "query", "searched", "sort"}},
+        {"albums", {"albumPosts", "albumSidebar", "albums"}},
+        {"saved", {"savedSearches"}},
+    };
+    return keys.value(page);
 }
 } // namespace
 
@@ -109,8 +102,7 @@ private slots:
         QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 2);
         QCOMPARE(scalar(tb, "select count(*) from jobs").toInt(), 2);
         QCOMPARE(scalar(tb, "select count(*) from album_items").toInt(), 2);
-        QCOMPARE(svc::addAlbumItem(svc::be(tb), album, QJsonObject{{"remoteId", "9"}}).status,
-                 400);
+        QCOMPARE(svc::addAlbumItem(svc::be(tb), album, QJsonObject{{"remoteId", "9"}}).code, QString("BAD_REQUEST"));
 
         // Album search and suggestions go through the shared code.
         const auto page = [&](const QString &query) {
@@ -129,11 +121,11 @@ private slots:
                                    .value("suggestions").toArray();
         QCOMPARE(sug.first().toObject().value("name").toString(), QString("sky"));
         QCOMPARE(sug.first().toObject().value("count").toInt(), 2);
-        QCOMPARE(svc::albumSuggestions(svc::be(tb), "nope", "s").status, 404);
+        QCOMPARE(svc::albumSuggestions(svc::be(tb), "nope", "s").code, QString("NOT_FOUND"));
 
         // Remove from the album: undoable.
         QVERIFY(svc::removeAlbumItem(svc::be(tb), album, secondId).ok);
-        QCOMPARE(svc::removeAlbumItem(svc::be(tb), album, secondId).status, 404);
+        QCOMPARE(svc::removeAlbumItem(svc::be(tb), album, secondId).code, QString("NOT_FOUND"));
         QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 2); // held, not purged yet
         const QString removalId = svc::currentRemoval(svc::be(tb));
         QVERIFY(!removalId.isEmpty());
@@ -161,7 +153,7 @@ private slots:
                  id);
         const Result conflict =
             svc::createSaved(svc::be(tb), QJsonObject{{"query", "cat sky"}});
-        QCOMPARE(conflict.status, 409);
+        QCOMPARE(conflict.code, QString("CONFLICT"));
         QCOMPARE(conflict.extra.value("matchId").toString(), id);
         // The saved search shows in the list until it is deleted.
         const QJsonObject saved = object(svc::listSaved(svc::be(tb)));
@@ -182,15 +174,15 @@ private slots:
         // The typed page calls answer with the recorded page keys (the albums page also carries
         // the sidebar, which used to come from the layout).
         QCOMPARE(keys(object(svc::favoritesPage(svc::be(tb), "", "Newest"))),
-                 recordedKeys("favorites.json").second);
-        QCOMPARE(keys(object(svc::albumPage(svc::be(tb), album))), recordedKeys("album.json").second);
-        QStringList albums = recordedKeys("albums.json").second;
+                 recordedPageKeys("favorites"));
+        QCOMPARE(keys(object(svc::albumPage(svc::be(tb), album))), recordedPageKeys("album"));
+        QStringList albums = recordedPageKeys("albums");
         albums.append("albumSidebar");
         albums.removeDuplicates();
         albums.sort();
         QCOMPARE(keys(object(svc::albumsPage(svc::be(tb)))), albums);
-        QCOMPARE(keys(object(svc::listSaved(svc::be(tb)))), recordedKeys("saved.json").second);
-        QCOMPARE(svc::albumPage(svc::be(tb), "nope").status, 404);
+        QCOMPARE(keys(object(svc::listSaved(svc::be(tb)))), recordedPageKeys("saved"));
+        QCOMPARE(svc::albumPage(svc::be(tb), "nope").code, QString("NOT_FOUND"));
     }
 
     void favoritesPageSurvivesTagRefreshWithoutCredentials()

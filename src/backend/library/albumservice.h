@@ -11,7 +11,7 @@
 namespace panbooru::backend
 {
 
-/// Albums, saved searches and their covers (docs/api/collections.md for the reply shapes). Emits
+/// Albums, saved searches and their covers (docs/library-shapes.md for the reply shapes). Emits
 /// `Backend::changed("albums"|"saved")`.
 ///
 /// Every call reads safe mode when it arrives (docs/SAFE-MODE-PLAN.md): in a safe workspace only
@@ -22,7 +22,7 @@ class AlbumService : public Service
     Q_OBJECT
 public:
     explicit AlbumService(Backend &backend);
-    ~AlbumService() override;
+    ~AlbumService() override = default;
 
     // ---- albums ----
     /// `{albums: [album], albumSidebar: {temporary, pinned}}`.

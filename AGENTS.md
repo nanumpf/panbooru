@@ -11,7 +11,7 @@ native services, but it is never modified, never built or run from here, and nev
 
 - `src/core/` — pure logic ported from TypeScript, QtCore only. No QtGui/QtQuick includes.
 - `src/store/` — SQLite connection, versioned migrations, `DbThread`.
-- `src/backend/` — in-process services (`Backend` facade, router shim, source, library, media, jobs,
+- `src/backend/` — in-process services (`Backend` facade, source, library, media, jobs,
   workspaces, secret store, redacting logger). No QtQuick.
 - `src/app/` — `panbooru_app` (controllers, models, the `Panbooru` QML module; tests link it) and the
   executable (`main.cpp` only).

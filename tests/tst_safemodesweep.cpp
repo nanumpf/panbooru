@@ -1,12 +1,11 @@
-// Phase 5 of docs/SAFE-MODE-PLAN.md: claim a safe workspace on a fixture library with every rating,
-// call every GET and PAGEDATA route, and check that nothing hidden appears in any reply: no unsafe
+// Phase 5 of docs/SAFE-MODE-PLAN.md: open a safe workspace on a fixture library with every rating,
+// call every read method of every service, and check that nothing hidden appears in any reply: no unsafe
 // item id, unsafe remote post id, unsafe mediaRef, tag that only hidden posts carry, or album that
 // is not marked "Show in safe mode".
 //
 // Every service method that takes a Reply is listed here, either in kRoutes (swept: a read that
 // hands out library content) or in kNotSwept (writes and mode changes). `routeListIsComplete` scans
-// the service headers in src/backend, so a new method fails until it is reviewed. Routes that are
-// still registered on the legacy Router are listed as "GET /path" and counted the same way.
+// the service headers in src/backend, so a new method fails until it is reviewed.
 
 #include "backend/library/albumservice.h"
 #include "backend/media/mediaref.h"
@@ -28,7 +27,7 @@ using namespace safefx;
 
 namespace
 {
-/// Every GET and PAGEDATA route registered in src/backend (pattern as registered).
+/// Every swept read method, as `Class::method`.
 const QStringList kRoutes{
     "SourceService::postById",
     "SourceService::status",
@@ -234,37 +233,9 @@ class TstSafeModeSweep : public QObject
     };
 
 private slots:
-    void routeListIsComplete()
+    void methodListIsComplete()
     {
         const QString root = QFileInfo(QStringLiteral(__FILE__)).absolutePath() + "/../src/backend";
-        static const QRegularExpression add(
-            QStringLiteral(R"re(\badd\(\s*(?:QStringLiteral\(\s*)?"(GET|PAGEDATA)")re"));
-        QStringList found;
-        QDirIterator it(root, {"*.cpp"}, QDir::Files, QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            const QString path = it.next();
-            if (path.endsWith("/router.cpp"))
-                continue;
-            QFile f(path);
-            QVERIFY(f.open(QIODevice::ReadOnly));
-            const QString text = QString::fromUtf8(f.readAll());
-            auto matches = add.globalMatch(text);
-            while (matches.hasNext()) {
-                const auto m = matches.next();
-                const int line = int(text.left(m.capturedStart()).count(QLatin1Char('\n'))) + 1;
-                found.append(QStringLiteral("%1:%2 %3").arg(QFileInfo(path).fileName()).arg(line).arg(m.captured(1)));
-            }
-        }
-        const qsizetype routes =
-            std::count_if(kRoutes.begin(), kRoutes.end(), [](const QString &r) { return r.contains(' '); });
-        QVERIFY2(found.size() == routes,
-                 qPrintable(QStringLiteral("src/backend registers %1 GET/PAGEDATA routes, the sweep "
-                                           "knows %2. Review the new route for safe mode and add it "
-                                           "to kRoutes and sweep():\n  %3")
-                                .arg(found.size())
-                                .arg(routes)
-                                .arg(found.join("\n  "))));
-
         QStringList unreviewed;
         QStringList known;
         for (const QString &m : typedServiceMethods(root)) {
@@ -277,7 +248,7 @@ private slots:
                             "sweep(), or to kNotSwept with a reason):\n  " + unreviewed.join("\n  ")));
         QStringList stale;
         for (const QString &r : kRoutes)
-            if (!r.contains(' ') && !known.contains(r))
+            if (!known.contains(r))
                 stale.append(r);
         for (auto it = kNotSwept.begin(); it != kNotSwept.end(); ++it)
             if (!known.contains(it.key()))
@@ -476,7 +447,7 @@ private slots:
         for (const QString &route : kRoutes) {
             for (const auto &[c, run] : calls.value(route)) {
                 const Result r = run();
-                QVERIFY2(r.status != 500 && r.code != "INTERNAL", qPrintable(c + " -> " + r.message));
+                QVERIFY2(r.code != "INTERNAL", qPrintable(c + " -> " + r.message));
                 const QString text = jsonText(r);
                 everything += text;
                 for (const Needle &n : needles)

@@ -3,7 +3,6 @@
 #include "backend/library/albumservice.h"
 #include "backend/media/mediaref.h"
 #include "itemjson.h"
-#include "layout.h"
 #include "removal.h"
 #include "search.h"
 #include "sqlutil.h"
@@ -138,33 +137,7 @@ bool isSafeSaveRequest(QSqlDatabase &db, const QJsonValue &body)
     return core::isSafeRating(request.metadata.rating);
 }
 
-ItemService::ItemService(Backend &backend) : Service(backend)
-{
-    // `removalId` of the PAGEDATA layout: the open removal the global Undo can still restore.
-    registerLayoutProvider(
-        QStringLiteral("removal"),
-        [this](std::function<void(QJsonObject)> cb) {
-            auto out = std::make_shared<QJsonObject>();
-            auto released = std::make_shared<QStringList>();
-            this->backend().db().run(
-                [out, released](QSqlDatabase &db) {
-                    *released = expireRemovals(db, QDateTime::currentMSecsSinceEpoch());
-                    const QString id = openRemoval(db);
-                    out->insert(QStringLiteral("removalId"), id.isEmpty() ? QJsonValue() : QJsonValue(id));
-                },
-                this,
-                [this, out, released, cb = std::move(cb)] {
-                    releaseFiles(this->backend().paths().root, *released);
-                    cb(*out);
-                });
-        },
-        this);
-}
-
-ItemService::~ItemService()
-{
-    unregisterLayoutProviders(this);
-}
+ItemService::ItemService(Backend &backend) : Service(backend) {}
 
 void ItemService::addFavorite(const QJsonObject &post, Reply reply)
 {

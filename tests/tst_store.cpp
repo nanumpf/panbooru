@@ -30,16 +30,6 @@ private slots:
         });
         QCOMPARE(tables, 6);
     }
-    void routerMatchesAndMisses()
-    {
-        backend::Router r;
-        r.add("GET", "/api/x/:id", [](const backend::Request &req, backend::Reply reply) {
-            reply(backend::Result::success(QJsonObject{{"id", req.params["id"].toString()}}));
-        });
-        QCOMPARE(r.call("GET", "/api/x/a%20b?q=1").data.toObject()["id"].toString(), "a b");
-        QCOMPARE(r.call("GET", "/api/y").status, 404);
-        QCOMPARE(r.call("POST", "/api/x/1").code, "NOT_FOUND");
-    }
 };
 
 QTEST_MAIN(StoreTest)

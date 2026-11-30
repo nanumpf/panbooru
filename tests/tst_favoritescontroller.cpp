@@ -44,7 +44,7 @@ private slots:
         QVERIFY2(added.ok, qPrintable(added.message));
         QCOMPARE(added.data.toObject().value("itemId").toString(), item);
 
-        QCOMPARE(await([&](auto cb) { favorites.remove("missing", cb); }).status, 404);
+        QCOMPARE(await([&](auto cb) { favorites.remove("missing", cb); }).code, QString("NOT_FOUND"));
     }
 
     void removalUndo()
@@ -71,20 +71,10 @@ private slots:
                      .data.toObject().value("favorites").toArray().size(), 1);
 
         // A used removal cannot be undone again.
-        QCOMPARE(await([&](auto cb) { removals.undo(id, cb); }).status, 404);
-        QCOMPARE(await([&](auto cb) { removals.undo("", cb); }).status, 404);
+        QCOMPARE(await([&](auto cb) { removals.undo(id, cb); }).code, QString("NOT_FOUND"));
+        QCOMPARE(await([&](auto cb) { removals.undo("", cb); }).code, QString("NOT_FOUND"));
     }
 
-    void noteLayout()
-    {
-        RemovalsController removals;
-        removals.noteLayout({{"removalId", "abc"}});
-        QCOMPARE(removals.removalId(), QString("abc"));
-        removals.noteLayout({{"removalId", QVariant()}});
-        QVERIFY(removals.removalId().isEmpty());
-        removals.noteLayout({{"other", 1}});
-        QVERIFY(removals.removalId().isEmpty());
-    }
 };
 
 QTEST_MAIN(TstFavoritesController)

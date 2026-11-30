@@ -12,7 +12,7 @@
 #include <optional>
 
 /// Saved-search persistence and presentation (port of the saved-search half of `collections.ts`).
-/// Runs on the DbThread connection; replies use the shapes of docs/api/collections.md.
+/// Runs on the DbThread connection; replies use the shapes of docs/library-shapes.md.
 namespace panbooru::backend::collection
 {
 

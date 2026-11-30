@@ -16,7 +16,7 @@ namespace panbooru::backend::library
 ///    previewUrl?}            a post from exploration. `mediaRef` is the remote ref ("r:...") the
 ///                            source service handed out; or send `fileUrl` explicitly (wins).
 ///   {itemId} or {mediaRef: "i:<id>"}   an item already in the library (e.g. add it to an album).
-/// The body is the normalized post snapshot of the source service (docs/api/source/search.json);
+/// The body is the normalized post snapshot of the source service (SourceService::search);
 /// nothing here talks to the network.
 struct SaveRequest {
     bool valid = false;
@@ -43,14 +43,13 @@ bool isSafeSaveRequest(QSqlDatabase &db, const QJsonValue &body);
 ///
 /// For other services: `saveAlbumMembership`, `removeMemberships` (itemstore.h), `searchItems`
 /// (search.h), `itemToJson` (itemjson.h) and the removal functions (removal.h) are plain functions
-/// to call on the DB thread. The "removal" provider of the legacy page-data layout (layout.h) is
-/// registered here until that layout is gone.
+/// to call on the DB thread.
 class ItemService : public Service
 {
     Q_OBJECT
 public:
     explicit ItemService(Backend &backend);
-    ~ItemService() override;
+    ~ItemService() override = default;
 
     /// Favorites a post (a SaveRequest body, see parseSaveRequest):
     /// `{itemId, membership: "favorite", original}`. BAD_REQUEST for invalid metadata, an unknown

@@ -13,7 +13,6 @@ namespace panbooru::backend
 /// human-readable `message`. `extra` carries additional error fields (for example `matchId` on a
 /// saved-search conflict).
 struct Result {
-    int status = 200; ///< Legacy HTTP-style status; removed once the router is gone.
     bool ok = true;
     QJsonValue data;
     QString code;
@@ -21,10 +20,7 @@ struct Result {
     bool retryable = false;
     QJsonObject extra;
 
-    static Result success(QJsonValue data = QJsonObject(), int status = 200);
-    static Result failure(int status, const QString &code, const QString &message,
-                          bool retryable = false);
-    /// A failure identified by `code` alone.
+    static Result success(QJsonValue data = QJsonObject());
     static Result error(const QString &code, const QString &message, bool retryable = false);
     static Result badRequest(const QString &message) { return error("BAD_REQUEST", message); }
     static Result notFound(const QString &message = "Not found")

@@ -40,7 +40,7 @@ class TstCollectionImport : public QObject
     {
         const Result r = svc::createImport(b, body);
         if (!r.ok)
-            qWarning("create failed: %d %s", r.status, qPrintable(r.message));
+            qWarning("create failed: %s %s", qPrintable(r.code), qPrintable(r.message));
         return r.data.toObject().value("import").toObject().value("id").toString();
     }
     static FakeFetcher *install(Backend &b, FetchHandler h)
@@ -189,28 +189,27 @@ private slots:
         DataDir data;
         auto backend = data.open();
         Backend &r = *backend;
-        QCOMPARE(svc::createImport(r, QJsonObject{}).status, 400);
-        QCOMPARE(svc::createImport(r, importBody("album", "favorites")).status, 400); // no albumId
+        QCOMPARE(svc::createImport(r, QJsonObject{}).code, QString("BAD_REQUEST"));
+        QCOMPARE(svc::createImport(r, importBody("album", "favorites")).code, QString("BAD_REQUEST")); // no albumId
         QJsonObject missing = importBody("album", "favorites");
         missing.insert("albumId", "nope");
-        QCOMPARE(svc::createImport(r, missing).status, 404);
+        QCOMPARE(svc::createImport(r, missing).code, QString("NOT_FOUND"));
         QJsonObject dateAdded = importBody("favorite", "gelbooru");
         dateAdded.insert("sort", "Date added");
-        QCOMPARE(svc::createImport(r, dateAdded).status, 400);
+        QCOMPARE(svc::createImport(r, dateAdded).code, QString("BAD_REQUEST"));
         QJsonObject operation = importBody("favorite", "gelbooru");
         operation.insert("operation", "swap");
-        QCOMPARE(svc::createImport(r, operation).status, 400);
-        QCOMPARE(svc::createImport(r, importBody("favorite", "gelbooru-favorites")).status, 400);
+        QCOMPARE(svc::createImport(r, operation).code, QString("BAD_REQUEST"));
+        QCOMPARE(svc::createImport(r, importBody("favorite", "gelbooru-favorites")).code, QString("BAD_REQUEST"));
 
         const Result get = svc::getImport(r, "does-not-exist");
-        QCOMPARE(get.status, 404);
         QCOMPARE(get.code, QString("NOT_FOUND"));
         QCOMPARE(get.message, QString("Import was not found"));
-        QCOMPARE(svc::importAction(r, "does-not-exist", "pause").status, 404);
-        QCOMPARE(svc::importAction(r, "does-not-exist", "dismiss").status, 404);
+        QCOMPARE(svc::importAction(r, "does-not-exist", "pause").code, QString("NOT_FOUND"));
+        QCOMPARE(svc::importAction(r, "does-not-exist", "dismiss").code, QString("NOT_FOUND"));
         // No credentials saved: a favorites import is refused.
         QJsonObject user{{"userId", "123"}};
-        QCOMPARE(svc::importFavorites(r, user).status, 400);
+        QCOMPARE(svc::importFavorites(r, user).code, QString("BAD_REQUEST"));
     }
 
     void pauseResumeCancel()
@@ -244,7 +243,7 @@ private slots:
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 20);
         QCOMPARE(fake->requests.size(), 2);
         QVERIFY(svc::importAction(*backend, id, "dismiss").ok);
-        QCOMPARE(svc::getImport(*backend, id).status, 404);
+        QCOMPARE(svc::getImport(*backend, id).code, QString("NOT_FOUND"));
         // Resume-all with nothing paused is fine.
         QVERIFY(svc::resumeImports(*backend).ok);
     }
@@ -361,7 +360,7 @@ private slots:
         const QString id = created.data.toObject().value("import").toObject().value("id").toString();
         QCOMPARE(created.data.toObject().value("import").toObject().value("source").toString(),
                  QString("gelbooru-favorites"));
-        QCOMPARE(svc::importFavorites(*backend, QJsonObject{{"userId", "42"}}).status, 409);
+        QCOMPARE(svc::importFavorites(*backend, QJsonObject{{"userId", "42"}}).code, QString("CONFLICT"));
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 15000);
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), total - 1);
         QCOMPARE(scalar(*backend, "select count(*) from favorites where imported = 1").toInt(), total - 1);
@@ -385,8 +384,8 @@ private slots:
         auto backend = data.open();
         FakeFetcher *fake = install(*backend, searchHandler(5));
         backend->setMaintenance(true);
-        QCOMPARE(svc::createImport(*backend, importBody("favorite", "gelbooru")).status, 503);
-        QCOMPARE(svc::getImport(*backend, "x").status, 404);
+        QCOMPARE(svc::createImport(*backend, importBody("favorite", "gelbooru")).code, QString("UNAVAILABLE"));
+        QCOMPARE(svc::getImport(*backend, "x").code, QString("NOT_FOUND"));
         backend->setMaintenance(false);
         const QString id = create(*backend, importBody("favorite", "gelbooru"));
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);

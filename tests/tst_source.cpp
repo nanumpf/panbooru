@@ -81,10 +81,6 @@ struct FlakyBackend {
         if (!backend->open(&err))
             qFatal("backend open failed: %s", qPrintable(err));
     }
-    Result call(const QString &m, const QString &p, const QJsonValue &b = QJsonValue::Undefined)
-    {
-        return backend->router().call(m, p, b);
-    }
 };
 
 /// Inner store for the cache test: reads fail until `allow` is set.
@@ -215,7 +211,6 @@ private slots:
         QVERIFY(!r.data.toObject().contains("total"));
         mode = 1;
         r = svc::search(svc::be(tb), QJsonObject{});
-        QCOMPARE(r.status, 502);
         QCOMPARE(r.code, QString("UPSTREAM_INVALID"));
         mode = 2;
         r = svc::search(svc::be(tb), QJsonObject{});
@@ -258,10 +253,10 @@ private slots:
         QCOMPARE(queryOf(server.requests().first()).queryItemValue("id"), QString("15358368"));
         empty = true;
         r = svc::post(svc::be(tb), "1");
-        QCOMPARE(r.status, 404);
+        QCOMPARE(r.code, QString("NOT_FOUND"));
         const int before = server.requests().size();
         r = svc::post(svc::be(tb), "abc");
-        QCOMPARE(r.status, 400);
+        QCOMPARE(r.code, QString("BAD_REQUEST"));
         QCOMPARE(server.requests().size(), before);
     }
 
@@ -299,7 +294,7 @@ private slots:
         // Unknown tags with a dead upstream are an error, not an empty success.
         r = svc::tags(svc::be(tb), QJsonObject{{"names", QJsonArray{"nope"}}});
         QVERIFY(!r.ok);
-        QCOMPARE(r.status, 502);
+        QCOMPARE(r.code, QString("UPSTREAM_UNAVAILABLE"));
 
         r = svc::tags(svc::be(tb), QJsonObject{{"names", QJsonArray{}}});
         QVERIFY(r.ok);
@@ -394,8 +389,8 @@ private slots:
         QVERIFY(!future.data.toObject().contains("toId"));
 
         // Invalid / inverted ranges are rejected locally.
-        QCOMPARE(svc::dateBounds(svc::be(tb), QJsonObject{{"from", "2026-02-01"}, {"to", "2026-01-01"}}).status, 400);
-        QCOMPARE(svc::dateBounds(svc::be(tb), QJsonObject{{"from", "nope"}}).status, 400);
+        QCOMPARE(svc::dateBounds(svc::be(tb), QJsonObject{{"from", "2026-02-01"}, {"to", "2026-01-01"}}).code, QString("BAD_REQUEST"));
+        QCOMPARE(svc::dateBounds(svc::be(tb), QJsonObject{{"from", "nope"}}).code, QString("BAD_REQUEST"));
     }
 
     void rateLimitIsVisibleAndNotRetried()
@@ -409,12 +404,11 @@ private slots:
         });
         attach(tb, server);
         auto r = svc::search(svc::be(tb), QJsonObject{});
-        QCOMPARE(r.status, 429);
         QCOMPARE(r.code, QString("RATE_LIMITED"));
         QVERIFY(r.retryable);
         QVERIFY(r.extra.value("retryAfterMs").toDouble() > 15000);
         r = svc::autocomplete(svc::be(tb), QJsonObject{{"pattern", "a"}});
-        QCOMPARE(r.status, 429);
+        QCOMPARE(r.code, QString("RATE_LIMITED"));
         QCOMPARE(server.requests().size(), 1);
         const auto st = svc::sourceStatus(svc::be(tb));
         QVERIFY(st.data.toObject().value("limited").toBool());
@@ -429,13 +423,12 @@ private slots:
         QCOMPARE(empty.value("validated").toBool(), false);
         QVERIFY(!empty.contains("userId"));
 
-        QCOMPARE(svc::saveSettings(svc::be(tb), QJsonObject{{"userId", "x"}}).status, 400);
-        QCOMPARE(svc::saveSettings(svc::be(tb), QJsonObject{{"userId", "u"}, {"apiKey", QString(300, 'k')}}).status, 400);
+        QCOMPARE(svc::saveSettings(svc::be(tb), QJsonObject{{"userId", "x"}}).code, QString("BAD_REQUEST"));
+        QCOMPARE(svc::saveSettings(svc::be(tb), QJsonObject{{"userId", "u"}, {"apiKey", QString(300, 'k')}}).code, QString("BAD_REQUEST"));
 
         const auto saved = svc::saveSettings(svc::be(tb), QJsonObject{{"userId", kUser}, {"apiKey", kKey}});
         QVERIFY(saved.ok);
         const auto got = svc::settings(svc::be(tb));
-        // Same shape as docs/api/settings/gelbooru.json.
         QCOMPARE(got.data.toObject().keys(), QStringList({"configured", "userId", "validated"}));
         QCOMPARE(got.data.toObject().value("configured").toBool(), true);
         QCOMPARE(got.data.toObject().value("validated").toBool(), false);
@@ -463,12 +456,11 @@ private slots:
         // Wrong key: rejected, nothing saved.
         good = false;
         auto r = svc::validateSettings(svc::be(tb), QJsonObject{{"userId", kUser}, {"apiKey", kKey}});
-        QCOMPARE(r.status, 502);
         QCOMPARE(r.code, QString("SOURCE_AUTH_REQUIRED"));
         QCOMPARE(svc::settings(svc::be(tb)).data.toObject().value("configured").toBool(), false);
 
         // Nothing saved and nothing in the body: nothing to probe.
-        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{}).status, 400);
+        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{}).code, QString("BAD_REQUEST"));
 
         good = true;
         r = svc::validateSettings(svc::be(tb), QJsonObject{{"userId", kUser}, {"apiKey", kKey}});
@@ -483,7 +475,7 @@ private slots:
         // Re-validate stored credentials; failure flips the flag.
         QVERIFY(svc::validateSettings(svc::be(tb), QJsonObject{}).ok);
         good = false;
-        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{}).status, 502);
+        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{}).code, QString("SOURCE_AUTH_REQUIRED"));
         QCOMPARE(svc::settings(svc::be(tb)).data.toObject().value("validated").toBool(), false);
     }
 
@@ -556,9 +548,9 @@ private slots:
         QVERIFY(svc::validateSettings(svc::be(tb), QJsonObject{{"userId", kUser}, {"apiKey", kKey}}).ok);
 
         // Partial entries and rejected pairs never touch the stored pair.
-        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{{"userId", "77"}}).status, 400);
-        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{{"apiKey", otherKey}}).status, 400);
-        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{{"userId", "77"}, {"apiKey", otherKey}}).status, 502);
+        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{{"userId", "77"}}).code, QString("BAD_REQUEST"));
+        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{{"apiKey", otherKey}}).code, QString("BAD_REQUEST"));
+        QCOMPARE(svc::validateSettings(svc::be(tb), QJsonObject{{"userId", "77"}, {"apiKey", otherKey}}).code, QString("SOURCE_AUTH_REQUIRED"));
         QCOMPARE(tb.backend->secrets().get(gelbooru_keys::userId), kUser);
         QCOMPARE(tb.backend->secrets().get(gelbooru_keys::apiKey), kKey);
 
@@ -598,7 +590,7 @@ private slots:
         QCOMPARE(server.requests().size(), 0);
         const QJsonObject st = svc::settings(svc::be(fb)).data.toObject();
         QCOMPARE(st.value("unavailable").toBool(), true);
-        QCOMPARE(svc::validateSettings(svc::be(fb), QJsonObject{}).status, 503);
+        QCOMPARE(svc::validateSettings(svc::be(fb), QJsonObject{}).code, QString("SECRET_UNAVAILABLE"));
         QCOMPARE(fb.values.value(gelbooru_keys::apiKey), kKey); // untouched
 
         fb.unreadable = false;

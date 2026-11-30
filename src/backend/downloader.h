@@ -81,8 +81,8 @@ private:
 ///   dl = downloader.get("/api/media/<ref>?download=1", "name");   // unsaved post: fetched first
 ///   dl = downloader.exportItems({{"itemIds", ids}});              // ZIP of stored originals
 ///
-/// Paths keep the legacy shape so QML call sites did not change; nothing touches HTTP or the
-/// router: `get` asks DerivativeService for the file, `exportItems` runs ExportService.
+/// Paths keep the legacy shape so QML call sites did not change; nothing touches HTTP: `get` asks
+/// DerivativeService for the file, `exportItems` runs ExportService.
 class Downloader : public QObject
 {
     Q_OBJECT

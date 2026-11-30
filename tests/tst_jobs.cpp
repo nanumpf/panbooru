@@ -169,7 +169,7 @@ private slots:
         QVERIFY(list.data.toObject().value("transfer").isObject());
         QVERIFY(svc::jobAction(*env.backend, job.value("id").toString(), "cancel").ok);
         QVERIFY(waitFor([&] { return env.jobState(item) == "dismissed"; }));
-        QCOMPARE(svc::jobAction(*env.backend, "nope", "cancel").status, 404);
+        QCOMPARE(svc::jobAction(*env.backend, "nope", "cancel").code, QString("NOT_FOUND"));
         // Pause stops claiming; resume continues.
         env.fetcher->stall.clear();
         const QString url2 = "https://img.example/images/aa/bb/d.png";

@@ -53,12 +53,6 @@ backend::Reply replyOn(QObject *context, std::function<void(const backend::Resul
     };
 }
 
-void dispatch(QObject *context, const QString &method, const QString &pathAndQuery,
-              const QJsonValue &body, std::function<void(const backend::Result &)> done)
-{
-    s_backend->router().dispatch(method, pathAndQuery, body, replyOn(context, std::move(done)));
-}
-
 QString encodeSegment(const QString &value)
 {
     return QString::fromLatin1(QUrl::toPercentEncoding(value));

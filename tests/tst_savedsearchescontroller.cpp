@@ -32,7 +32,7 @@ private slots:
         QCOMPARE(saved.model()->get(0).value("name").toString(), QString("Sky"));
 
         // The same search again is a conflict.
-        QCOMPARE(await([&](auto cb) { saved.create(body, cb); }).status, 409);
+        QCOMPARE(await([&](auto cb) { saved.create(body, cb); }).code, QString("CONFLICT"));
 
         const Result match = await([&](auto cb) { saved.match({{"query", "blue_sky"}}, cb); });
         QVERIFY(match.ok);
@@ -53,7 +53,7 @@ private slots:
 
         QVERIFY(await([&](auto cb) { saved.remove(id, cb); }).ok);
         QTRY_VERIFY(saved.savedSearches().isEmpty());
-        QCOMPARE(await([&](auto cb) { saved.open(id, cb); }).status, 404);
+        QCOMPARE(await([&](auto cb) { saved.open(id, cb); }).code, QString("NOT_FOUND"));
     }
 
     void invalidInput()

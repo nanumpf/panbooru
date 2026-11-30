@@ -12,7 +12,6 @@ QVariantMap resultMap(const backend::Result &r)
 {
     QVariantMap out;
     out.insert(QStringLiteral("ok"), r.ok);
-    out.insert(QStringLiteral("status"), r.status);
     out.insert(QStringLiteral("data"), r.data.toVariant());
     out.insert(QStringLiteral("code"), r.code);
     out.insert(QStringLiteral("message"), r.message);

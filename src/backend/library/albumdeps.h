@@ -20,7 +20,7 @@ struct SearchedPosts {
     QString explanation; ///< Non-empty when the query could not be applied.
 };
 
-/// The library post JSON of docs/api/collections.md ("Library post") for every member of an album,
+/// The library post JSON of docs/library-shapes.md ("Library post") for every member of an album,
 /// ordered by `sort` (a `core::collectionSort` name) and filtered by a tag query. `safe`: only
 /// General posts (docs/SAFE-MODE-PLAN.md).
 SearchedPosts searchAlbumPosts(QSqlDatabase &db, const QString &albumId, const QString &query,

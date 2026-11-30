@@ -5,7 +5,7 @@ import Panbooru
 // Shared helpers for the collection pages (albums, album, favorites, saved searches).
 // Library posts come from page data: `{id, remoteId, rating, score, postedAt, addedAt, tags: "a b c",
 // tagList: [{name, category}], src, width, height, availability: "ready"|"queued"|"unavailable",
-// kind, mediaType}` (see docs/api/collections.md).
+// kind, mediaType}` (see docs/library-shapes.md).
 QtObject {
     id: root
 

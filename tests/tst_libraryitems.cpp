@@ -1,6 +1,5 @@
 #include <QtTest>
 
-#include "backend/library/layout.h"
 #include "backend/library/itemstore.h"
 #include "backend/library/removal.h"
 #include "backendtestutil.h"
@@ -61,7 +60,7 @@ private slots:
 
         const Result bad = svc::addFavorite(svc::be(tb), QJsonObject{{"remoteId", "1"}});
         QVERIFY(!bad.ok);
-        QCOMPARE(bad.status, 400);
+        QCOMPARE(bad.code, QString("BAD_REQUEST"));
 
         const Result lookup = svc::lookupFavorites(svc::be(tb), {"100", "999"});
         const QJsonArray found = lookup.data.toObject().value("favorites").toArray();
@@ -74,7 +73,7 @@ private slots:
 
         const QString id = data.value("itemId").toString();
         QVERIFY(svc::removeFavorite(svc::be(tb), id).ok);
-        QCOMPARE(svc::removeFavorite(svc::be(tb), id).status, 404);
+        QCOMPARE(svc::removeFavorite(svc::be(tb), id).code, QString("NOT_FOUND"));
         QCOMPARE(scalar(tb, "select count(*) from favorites").toInt(), 0);
     }
 
@@ -140,8 +139,8 @@ private slots:
             QVERIFY(panbooru::backend::library::removeMemberships(db, {{id, "favorite", {}}}, 1000, &paths));
         });
         const QString removal = scalar(tb, "select id from removal_actions").toString();
-        QCOMPARE(svc::undoRemoval(svc::be(tb), removal).status, 404);
-        QCOMPARE(svc::undoRemoval(svc::be(tb), "unknown").status, 404);
+        QCOMPARE(svc::undoRemoval(svc::be(tb), removal).code, QString("NOT_FOUND"));
+        QCOMPARE(svc::undoRemoval(svc::be(tb), "unknown").code, QString("NOT_FOUND"));
         // Expiry purged the orphaned item.
         QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 0);
     }
@@ -156,7 +155,7 @@ private slots:
             QVERIFY(q.exec("insert into albums (id, name, created_at, updated_at) values ('al', 'A', 1, 1)"));
             QVERIFY(q.exec("insert into album_items (album_id, item_id, added_at) values ('al', '" + id + "', 42)"));
         });
-        QCOMPARE(svc::removeFavorite(svc::be(tb), id).status, 200);
+        QCOMPARE(svc::removeFavorite(svc::be(tb), id).ok, true);
         // Delete the album membership through the shared SQL path with the real clock, replacing
         // nothing: the first removal is replaced by this one (single open removal).
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
@@ -214,24 +213,6 @@ private slots:
         QCOMPARE(r.data.toObject().value("favorites").toArray().size(), 2);
     }
 
-    void layoutProviders()
-    {
-        TestBackend tb;
-        int owner = 0;
-        panbooru::backend::registerLayoutProvider(
-            "test", [](std::function<void(QJsonObject)> cb) { cb({{"albums", QJsonArray{1}}}); }, &owner);
-        QJsonObject layout;
-        bool collected = false;
-        panbooru::backend::collectLayout([&](QJsonObject l) {
-            layout = l;
-            collected = true;
-        });
-        QTRY_VERIFY(collected);
-        QVERIFY(layout.value("authenticated").toBool());
-        QCOMPARE(layout.value("albums").toArray().size(), 1);
-        QVERIFY(layout.contains("removalId"));
-        panbooru::backend::unregisterLayoutProviders(&owner);
-    }
 };
 
 QTEST_MAIN(TstLibraryItems)
