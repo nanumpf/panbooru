@@ -15,7 +15,7 @@ and is not needed to build or run.
 src/core/            Pure logic ported from the TypeScript client (QtCore only)
 src/store/           SQLite, migrations, DbThread
 src/backend/         In-process services: source, library, media, jobs, workspaces, secrets, logging
-src/app/             Executable and QML (module `Panbooru`)
+src/app/             panbooru_app (controllers, models, QML module `Panbooru`) and main.cpp
 tests/               Qt Test; tests/vectors/ holds JSON generated from the TypeScript originals
 tools/import-legacy  One-time importer for a legacy Node-server data directory
 tools/export-vectors TypeScript to JSON test vectors

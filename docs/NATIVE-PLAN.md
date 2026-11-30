@@ -71,6 +71,8 @@ Rules:
 Phase A keeps `Api.call(method, path, body, cb)`, but its transport becomes an in-process `LocalRouter` mapping the current paths to service calls. Pages keep working while services are built.
 Phase B replaces each page's `Api.call` use with a typed controller or model (`FavoritesModel`, `AlbumModel`, `SearchController`, `JobsModel`, `SettingsController`). Phase C deletes `LocalRouter` and the shim.
 
+Done (30 November 2026): services expose typed methods (`void op(args..., Reply)`, `backend/result.h`), controllers call them directly, and the router, the page-data layout and HTTP status codes are gone. Errors carry a `code` only. Library writes check `Service::refuseWrite` during backup and restore.
+
 Polling disappears: jobs, imports and library changes emit signals. The 2 s timers in `library-refresh` and the task bar go away.
 
 ---
@@ -276,15 +278,15 @@ Also update `README.md` (build and run without a server), `docs/spec/SOURCE.md` 
 
 ## 17. Status
 
-Updated 28 November 2026 from the git history and the test suites in `tests/`. "Implemented" means code and
+Updated 30 November 2026 from the git history and the test suites in `tests/`. "Implemented" means code and
 Qt Test coverage exist; it does not mean hand-driven in the app unless said so.
 
 | Phase | Implemented | Remaining |
 |---|---|---|
 | 0. Spike | Nothing separate; the pieces were built directly in later phases. | Performance measurements (thumbnail decode, 10k-item scroll budget, cold start, cache-hit latency). Image-quality gate against the Node server's output (section 5). |
-| 1. Foundation | `src/store` (SQLite, migrations, `DbThread`), `Backend` facade, in-process router, `SecretStore` (Keychain / secret-tool / 0600 file), redacting logger, single-instance lock. Login and Setup pages removed. Tests: `tst_store`, `tst_secretstore`, `tst_redact`. | Typed controllers and models replacing the `Api.call` shim (phases B and C of section 3); the router and shim are still in use. |
-| 2. Source | `GelbooruFetcher` and destination policy, Gelbooru client, settings routes. Tests: `tst_source`, `tst_gelboorufetcher`, `tst_destinationpolicy`. | Query-descriptor export for search sources; streaming date-bounds; DNS pinning (the policy checks resolved addresses but does not pin the connection to them). Not run against live Gelbooru in this status. |
-| 3. Library | Items (save, dedupe, favorites, local search, removals and undo), albums, saved searches, covers (golden vectors), workspaces. Tests: `tst_libraryitems`, `tst_albums`, `tst_cover`, `tst_workspaceservice`, `tst_libraryvectors`, others. | Album delete undo needs a schema addition. Typed models (see phase 1). |
-| 4. Media and jobs | Derivatives, in-process image provider, originals store, job queue, collection imports, archive import, ZIP export, backup and restore. Tests: `tst_media`, `tst_jobs`, `tst_collectionimport`, `tst_archiveimport`, `tst_backup`. | Quality gate and the libvips decision (open decision 3). Crash-and-resume test of both queues is not confirmed. Backup and restore have no UI. |
+| 1. Foundation | `src/store` (SQLite, migrations, `DbThread` with a writer and a read-only reader thread), `Backend` facade, typed service calls (no router), `SecretStore` (Keychain / secret-tool / 0600 file; the keychain probe and reads run off the GUI thread), redacting logger, single-instance lock. Tests: `tst_store`, `tst_secretstore`, `tst_redact`. | — |
+| 2. Source | `GelbooruFetcher` and destination policy, Gelbooru client, settings. Tag names are HTML-entity decoded. Tests: `tst_source`, `tst_gelboorufetcher`, `tst_destinationpolicy`. | Query-descriptor export for search sources; streaming date-bounds; DNS pinning (the policy checks resolved addresses but does not pin the connection to them). |
+| 3. Library | Items (save, dedupe, favorites, local search, removals and undo), albums, saved searches, covers (golden vectors), workspaces (no leases; checkpoint written synchronously on quit). Remote media refs are opaque hashes (`RemoteMedia`, `remote_media` table); QML never holds upstream URLs. Tests: `tst_libraryitems`, `tst_albums`, `tst_cover`, `tst_workspaceservice`, `tst_libraryvectors`, `tst_safemodesweep`, others. | Album delete undo needs a schema addition. Change notifications are coarse (`changed(kind)` reloads whole lists). |
+| 4. Media and jobs | Derivatives, in-process image provider, originals store, job queue, collection imports, archive import, ZIP export, backup and restore (with a Settings UI). Tests: `tst_media`, `tst_jobs`, `tst_collectionimport`, `tst_archiveimport`, `tst_backup`, `tst_crashresume`. | Quality gate and the libvips decision (open decision 3). |
 | 5. Importer | `tools/import-legacy` with `--verify-only`, `--copy` and a verification report. Test: `tst_importlegacy`. | A run against a copy of the real library, with counts checked against the legacy server, is not recorded here. |
-| 6. Cutover | Docs, AGENTS.md and README updated for the no-server model. | `src/net`, `tools/server`, `tools/stream-probe`, `tools/capture-fixtures` and `tests/contract` are deleted. `docs/API.md`, `docs/api/` and `core/devalue` are kept (page-data shape tests and the collection-flow test use them). The `Api.call` shim and router remain. Packaging and signing. Linux has not been run. |
+| 6. Cutover | Docs, AGENTS.md and README updated for the no-server model. `src/net`, the router, `core/devalue`, `docs/API.md` and the captured `docs/api` fixtures are deleted (reply shapes: `docs/library-shapes.md`). The dev preset builds with `-Werror`; an `asan` preset exists. | Packaging and signing. Linux has not been run. |
