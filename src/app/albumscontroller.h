@@ -9,7 +9,7 @@
 
 #include "libraryutil.h"
 
-/// Rows of the album list; roles mirror the album maps of `GET /api/library/albums`.
+/// Rows of the album list; roles mirror the album maps of `AlbumService::listAlbums`.
 class AlbumsModel : public panbooru::app::library::VariantMapListModel
 {
     Q_OBJECT
@@ -28,7 +28,7 @@ public:
 ///   contentChanged()  emitted (debounced) whenever the backend reports album/item changes; pages
 ///                  that show album data reload from it.
 ///
-/// Every operation takes an optional JS callback that receives `{ok, status, data, code, message}`
+/// Every operation takes an optional JS callback that receives `{ok, data, code, message}`
 /// and has a C++ overload taking a `Done` (used by tests and other controllers).
 class AlbumsController : public QObject
 {
@@ -50,7 +50,7 @@ public:
     AlbumsModel *model() const { return m_model; }
     bool loaded() const { return m_loaded; }
 
-    /// Reloads `albums`/`albumSidebar` (GET /api/library/albums).
+    /// Reloads `albums`/`albumSidebar` (AlbumService::listAlbums).
     Q_INVOKABLE void refresh(const QJSValue &callback = QJSValue());
     void refresh(Done done);
 
@@ -76,9 +76,9 @@ public:
     Q_INVOKABLE void setCover(const QString &id, const QVariantList &coverIds,
                               const QJSValue &callback = QJSValue());
     void setCover(const QString &id, const QVariantList &coverIds, Done done);
-    /// Marks an album "Show in safe mode" (POST /api/library/albums/:id/show-in-safe-mode,
-    /// `{showInSafeMode}`); `data` is the album map. Only possible in a normal workspace: a safe
-    /// workspace replies 403 `SAFE_MODE`. The list follows via `Backend::changed("albums")`.
+    /// Marks an album "Show in safe mode"; `data` is the album map. Only possible in a normal
+    /// workspace: a safe workspace replies `SAFE_MODE`. The list follows via
+    /// `Backend::changed("albums")`.
     Q_INVOKABLE void setShowInSafeMode(const QString &id, bool show,
                                        const QJSValue &callback = QJSValue());
     void setShowInSafeMode(const QString &id, bool show, Done done);
@@ -102,8 +102,8 @@ public:
     Q_INVOKABLE void importInto(const QVariantMap &body, const QJSValue &callback = QJSValue());
     void importInto(const QVariantMap &body, Done done);
 
-    /// Page data of the albums grid: `data` is `{albums, albumPosts}` (`albumPosts`: album id ->
-    /// library posts for the cover editor).
+    /// Page data of the albums grid: `data` is `{albums, albumSidebar, albumPosts}` (`albumPosts`:
+    /// album id -> library posts for the cover editor). Also refreshes the removal id.
     Q_INVOKABLE void loadPage(const QJSValue &callback = QJSValue());
     void loadPage(Done done);
 

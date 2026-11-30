@@ -9,7 +9,7 @@
 
 #include "libraryutil.h"
 
-/// Rows of the saved-search list; roles mirror `GET /api/library/saved-searches`.
+/// Rows of the saved-search list; roles mirror `AlbumService::listSavedSearches`.
 class SavedSearchesModel : public panbooru::app::library::VariantMapListModel
 {
     Q_OBJECT
@@ -23,7 +23,7 @@ public:
 ///   savedSearches / model     the saved searches (kept fresh from `Backend::changed("saved")`)
 ///   contentChanged()          debounced; pages showing saved searches reload from it
 ///
-/// Operations take an optional JS callback `{ok, status, data, code, message}` and have a C++
+/// Operations take an optional JS callback `{ok, data, code, message}` and have a C++
 /// overload taking a `Done`.
 class SavedSearchesController : public QObject
 {
@@ -45,7 +45,7 @@ public:
     void refresh(Done done);
 
     /// `body` is an applied search plus `{type, name}`: {query, rating[], media[], sort, postedFrom,
-    /// postedTo, ...}. 409 means the same search is already saved (`data`/extra carry `matchId`).
+    /// postedTo, ...}. Code CONFLICT means the same search is already saved (`matchId` names it).
     Q_INVOKABLE void create(const QVariantMap &body, const QJSValue &callback = QJSValue());
     void create(const QVariantMap &body, Done done);
     /// `body`: {name, type}.
@@ -60,7 +60,7 @@ public:
     Q_INVOKABLE void setCover(const QString &id, const QVariantList &coverIds,
                               const QJSValue &callback = QJSValue());
     void setCover(const QString &id, const QVariantList &coverIds, Done done);
-    /// The saved search equal to an applied search, if any (`data` is that search or 404).
+    /// The saved search equal to an applied search, if any (`data` is that search or null).
     Q_INVOKABLE void match(const QVariantMap &appliedSearch, const QJSValue &callback = QJSValue());
     void match(const QVariantMap &appliedSearch, Done done);
 

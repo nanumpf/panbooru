@@ -4,14 +4,19 @@
 #include "backend/library/cover.h"
 #include "backend/library/coverworker.h"
 
+#include <QJsonObject>
+#include <QStringList>
 #include <functional>
 
 namespace panbooru::backend
 {
 
-/// Albums, saved searches and their covers. Registers the legacy `/api/library/albums*`,
-/// `/api/library/album-lookup`, `/api/library/saved-searches*` routes and the `/albums`,
-/// `/albums/:id` and `/saved` page-data routes. Emits `Backend::changed("albums"|"saved")`.
+/// Albums, saved searches and their covers (docs/api/collections.md for the reply shapes). Emits
+/// `Backend::changed("albums"|"saved")`.
+///
+/// Every call reads safe mode when it arrives (docs/SAFE-MODE-PLAN.md): in a safe workspace only
+/// albums marked "Show in safe mode" exist (others are NOT_FOUND) and only General members are
+/// counted, listed or used as covers. Writes are refused with UNAVAILABLE during maintenance.
 class AlbumService : public Service
 {
     Q_OBJECT
@@ -19,7 +24,70 @@ public:
     explicit AlbumService(Backend &backend);
     ~AlbumService() override;
 
-    void registerRoutes(Router &router) override;
+    // ---- albums ----
+    /// `{albums: [album], albumSidebar: {temporary, pinned}}`.
+    void listAlbums(Reply reply);
+    /// The album map. NOT_FOUND.
+    void getAlbum(const QString &id, Reply reply);
+    /// `{albums, albumSidebar, albumPosts}`; `albumPosts` maps album id -> library posts in
+    /// "Date added" order (cover editor candidates). The albums grid.
+    void albumsPage(Reply reply);
+    /// `{album, posts, query, searched, explanation, sort}`: one album's posts matching the tag
+    /// `query`, ordered by `sort` (a `core::collectionSort` name). `searched` is true when `query`
+    /// is not empty. NOT_FOUND.
+    void albumPage(const QString &id, const QString &query, const QString &sort, Reply reply);
+    /// `{memberships: [{albumId, itemId}]}` for one post, by library `itemId` or `remoteId`.
+    void albumMemberships(const QString &itemId, const QString &remoteId, Reply reply);
+    /// `{members: [remoteId]}`: which of `remoteIds` are in album `albumId`.
+    void albumLookup(const QString &albumId, const QStringList &remoteIds, Reply reply);
+    /// `{suggestions: [{name, count}]}`: tags of the album's posts starting with `pattern`.
+    void albumSuggestions(const QString &id, const QString &pattern, Reply reply);
+
+    /// The new album map (`id`). BAD_REQUEST for an invalid name. In a safe workspace the album is
+    /// marked "Show in safe mode".
+    void createAlbum(const QString &name, Reply reply);
+    void renameAlbum(const QString &id, const QString &name, Reply reply);
+    /// `{album, albumSidebar}`. `position` (< 0: none) counts the pinned albums the caller sees;
+    /// unpinning with `keepOpen` leaves a temporary sidebar entry.
+    void pinAlbum(const QString &id, bool pinned, int position, bool keepOpen, Reply reply);
+    /// The album map. SAFE_MODE in a safe workspace.
+    void setAlbumShownInSafeMode(const QString &id, bool show, Reply reply);
+    /// `{album, albumSidebar}`: opens or closes a temporary sidebar entry.
+    void openTemporaryAlbum(const QString &id, Reply reply);
+    void closeTemporaryAlbum(const QString &id, Reply reply);
+    /// Manual cover: four item ids (empty for an unset slot), each a member. BAD_REQUEST.
+    void setAlbumCover(const QString &id, const QStringList &slotIds, Reply reply);
+    /// Deletes the album and releases items nothing else retains.
+    void deleteAlbum(const QString &id, Reply reply);
+    /// Saves `post` (post metadata, any shape the item service's save accepts) and adds it to the
+    /// album; queues the original download. NOT_FOUND for a missing album, or for a post that is
+    /// not General in a safe workspace.
+    void addAlbumItem(const QString &albumId, const QJsonObject &post, Reply reply);
+    /// `{removed: true}`. Undoable (the removal id of the item service). NOT_FOUND.
+    void removeAlbumItem(const QString &albumId, const QString &itemId, Reply reply);
+
+    // ---- saved searches ----
+    /// `{savedSearches: [savedSearch]}`, newest first; `q` filters by name, `type` by kind (empty:
+    /// all). BAD_REQUEST for an unknown type.
+    void listSavedSearches(const QString &q, const QString &type, Reply reply);
+    /// The saved search map. NOT_FOUND.
+    void getSavedSearch(const QString &id, Reply reply);
+    /// Same as getSavedSearch; called when a saved search is opened.
+    void openSavedSearch(const QString &id, Reply reply);
+    /// The saved search with exactly this applied search (`{query, rating, media, sort,
+    /// postedFrom?, postedTo?}`), or null data.
+    void matchSavedSearch(const QJsonObject &applied, Reply reply);
+    /// Saves `applied`. `type` empty means "search"; `name` null means "use the query".
+    /// CONFLICT with `matchId` in `extra` when the same applied search is already saved.
+    void createSavedSearch(const QJsonObject &applied, const QString &type, const QString &name,
+                           Reply reply);
+    /// Renames and/or retypes (null name / empty type: unchanged; not both).
+    void updateSavedSearch(const QString &id, const QString &name, const QString &type,
+                           Reply reply);
+    void deleteSavedSearch(const QString &id, Reply reply);
+    /// Manual cover: four remote post (or item) ids, empty for an unset slot. In a safe workspace
+    /// a slot that is not known to be General is refused.
+    void setSavedSearchCover(const QString &id, const QStringList &slotIds, Reply reply);
 
     /// Call after a post was added to an album: recalculates the automatic cover (no-op for manual
     /// or stopped covers).
@@ -33,8 +101,6 @@ public:
     qint64 now() const { return m_clock(); }
 
 private:
-    /// Wraps a page reply into `{layout, page}` using the shared layout providers.
-    static Reply withLayout(Reply reply);
     /// Runs `work` on the DbThread, then replies on this thread. A successful result emits
     /// `Backend::changed` for each of `kinds`.
     void runDb(Reply reply, std::function<Result(QSqlDatabase &)> work,

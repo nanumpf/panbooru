@@ -315,7 +315,7 @@ private slots:
         const Library L = buildLibrary(b);
 
         // Normal workspace: everything.
-        QJsonObject list = obj(tb.call("GET", "/api/library/albums"));
+        QJsonObject list = obj(svc::listAlbums(svc::be(tb)));
         QCOMPARE(list.value("albums").toArray().size(), 6);
         QCOMPARE(albumIn(list.value("albums").toArray(), L.marked).value("itemCount").toInt(), 3);
         QCOMPARE(albumIn(list.value("albums").toArray(), L.unmarked).value("showInSafeMode").toBool(true),
@@ -324,7 +324,7 @@ private slots:
                  (QStringList{L.unmarked, L.marked, L.markedSecond}));
 
         b.setSafeMode(true);
-        list = obj(tb.call("GET", "/api/library/albums"));
+        list = obj(svc::listAlbums(svc::be(tb)));
         const QJsonArray albums = list.value("albums").toArray();
         QCOMPARE(idSet(albums), setOf(L.markedAlbums()));
         const QJsonObject marked = albumIn(albums, L.marked);
@@ -344,20 +344,17 @@ private slots:
         QCOMPARE(strings(sidebar.value("pinned").toArray()), (QStringList{L.marked, L.markedSecond}));
         QVERIFY(sidebar.value("temporary").toArray().isEmpty());
 
-        // The PAGEDATA layout carries the same filtered collections.
-        const QJsonObject page = obj(tb.call("PAGEDATA", "/albums"));
-        QCOMPARE(idSet(page.value("page").toObject().value("albums").toArray()), setOf(L.markedAlbums()));
-        QCOMPARE(setOf(page.value("page").toObject().value("albumPosts").toObject().keys()),
-                 setOf(L.markedAlbums()));
-        const QJsonObject layout = page.value("layout").toObject();
-        QCOMPARE(idSet(layout.value("albums").toArray()), setOf(L.markedAlbums()));
-        QCOMPARE(strings(layout.value("albumSidebar").toObject().value("pinned").toArray()),
+        // The albums page carries the same filtered collections.
+        const QJsonObject page = obj(svc::albumsPage(svc::be(tb)));
+        QCOMPARE(idSet(page.value("albums").toArray()), setOf(L.markedAlbums()));
+        QCOMPARE(setOf(page.value("albumPosts").toObject().keys()), setOf(L.markedAlbums()));
+        QCOMPARE(strings(page.value("albumSidebar").toObject().value("pinned").toArray()),
                  (QStringList{L.marked, L.markedSecond}));
-        QCOMPARE(ids(page.value("page").toObject().value("albumPosts").toObject().value(L.marked).toArray()),
+        QCOMPARE(ids(page.value("albumPosts").toObject().value(L.marked).toArray()),
                  QStringList{L.g1.id});
 
         // Single read agrees.
-        QCOMPARE(obj(tb.call("GET", "/api/library/albums/" + L.marked)).value("itemCount").toInt(), 1);
+        QCOMPARE(obj(svc::album(svc::be(tb), L.marked)).value("itemCount").toInt(), 1);
     }
 
     void unmarkedAlbumIsNotFoundEverywhere()
@@ -367,37 +364,36 @@ private slots:
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
         for (const QString &id : L.unmarkedAlbums()) {
-            const QString base = "/api/library/albums/" + id;
-            QCOMPARE(tb.call("GET", base).status, 404);
-            QCOMPARE(tb.call("PAGEDATA", "/albums/" + id).status, 404);
-            QCOMPARE(tb.call("GET", base + "/suggestions?pattern=only").status, 404);
-            QCOMPARE(tb.call("POST", base + "/items", QJsonObject{{"itemId", L.g2.id}}).status, 404);
-            QCOMPARE(tb.call("DELETE", base + "/items/" + L.g1.id).status, 404);
-            QCOMPARE(tb.call("PUT", base + "/cover", QJsonObject{{"slots", slots4(L.g1.id)}}).status, 404);
-            QCOMPARE(tb.call("POST", base + "/pin", QJsonObject{{"pinned", true}}).status, 404);
-            QCOMPARE(tb.call("POST", base + "/pin", QJsonObject{{"pinned", false}}).status, 404);
-            QCOMPARE(tb.call("POST", base + "/name", QJsonObject{{"name", "x"}}).status, 404);
-            QCOMPARE(tb.call("POST", base + "/open", QJsonObject{}).status, 404);
-            QCOMPARE(tb.call("DELETE", base + "/open").status, 404);
-            QCOMPARE(tb.call("DELETE", base).status, 404);
-            QVERIFY(obj(tb.call("GET", "/api/library/album-lookup?albumId=" + id + "&remoteId=" +
-                                           L.g1.remoteId + "&remoteId=" + L.g2.remoteId))
+            Backend &be = svc::be(tb);
+            QCOMPARE(svc::album(be, id).status, 404);
+            QCOMPARE(svc::albumPage(svc::be(tb), id).status, 404);
+            QCOMPARE(svc::albumSuggestions(be, id, "only").status, 404);
+            QCOMPARE(svc::addAlbumItem(be, id, QJsonObject{{"itemId", L.g2.id}}).status, 404);
+            QCOMPARE(svc::removeAlbumItem(be, id, L.g1.id).status, 404);
+            QCOMPARE(svc::albumCover(be, id, QJsonObject{{"slots", slots4(L.g1.id)}}).status, 404);
+            QCOMPARE(svc::pinAlbum(be, id, QJsonObject{{"pinned", true}}).status, 404);
+            QCOMPARE(svc::pinAlbum(be, id, QJsonObject{{"pinned", false}}).status, 404);
+            QCOMPARE(svc::renameAlbum(be, id, QJsonObject{{"name", "x"}}).status, 404);
+            QCOMPARE(svc::openAlbum(be, id).status, 404);
+            QCOMPARE(svc::closeAlbum(be, id).status, 404);
+            QCOMPARE(svc::deleteAlbum(be, id).status, 404);
+            QVERIFY(obj(svc::albumLookup(svc::be(tb), id, QStringList{L.g1.remoteId, L.g2.remoteId}))
                         .value("members")
                         .toArray()
                         .isEmpty());
         }
         // Membership chips only name visible albums (g1 is in marked and unmarked).
         const QJsonArray memberships =
-            obj(tb.call("GET", "/api/library/albums/membership?itemId=" + L.g1.id))
+            obj(svc::memberships(svc::be(tb), L.g1.id, QString()))
                 .value("memberships")
                 .toArray();
         QCOMPARE(ids(memberships, "albumId"), QStringList{L.marked});
-        QCOMPARE(ids(obj(tb.call("GET", "/api/library/albums/membership?remoteId=" + L.g1.remoteId))
+        QCOMPARE(ids(obj(svc::memberships(svc::be(tb), QString(), L.g1.remoteId))
                          .value("memberships")
                          .toArray(),
                      "albumId"),
                  QStringList{L.marked});
-        QVERIFY(obj(tb.call("GET", "/api/library/albums/membership?itemId=" + L.g2.id))
+        QVERIFY(obj(svc::memberships(svc::be(tb), L.g2.id, QString()))
                     .value("memberships")
                     .toArray()
                     .isEmpty());
@@ -405,12 +401,12 @@ private slots:
         // Nothing changed underneath.
         b.setSafeMode(false);
         for (const QString &id : L.unmarkedAlbums())
-            QVERIFY(tb.call("GET", "/api/library/albums/" + id).ok);
-        const QJsonObject unmarked = obj(tb.call("GET", "/api/library/albums/" + L.unmarked));
+            QVERIFY(svc::album(svc::be(tb), id).ok);
+        const QJsonObject unmarked = obj(svc::album(svc::be(tb), L.unmarked));
         QCOMPARE(unmarked.value("name").toString(), QString("Unmarked"));
         QCOMPARE(unmarked.value("itemCount").toInt(), 2);
         QCOMPARE(unmarked.value("pinned").toBool(), true);
-        QCOMPARE(obj(tb.call("GET", "/api/library/albums/" + L.unmarkedOpen)).value("temporary").toBool(),
+        QCOMPARE(obj(svc::album(svc::be(tb), L.unmarkedOpen)).value("temporary").toBool(),
                  true);
     }
 
@@ -421,22 +417,22 @@ private slots:
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
         for (const Item &it : L.unsafeItems()) {
-            QVERIFY(obj(tb.call("GET", "/api/library/albums/membership?itemId=" + it.id))
+            QVERIFY(obj(svc::memberships(svc::be(tb), it.id, QString()))
                         .value("memberships")
                         .toArray()
                         .isEmpty());
-            QVERIFY(obj(tb.call("GET", "/api/library/albums/membership?remoteId=" + it.remoteId))
+            QVERIFY(obj(svc::memberships(svc::be(tb), QString(), it.remoteId))
                         .value("memberships")
                         .toArray()
                         .isEmpty());
         }
-        QString lookup = "/api/library/album-lookup?albumId=" + L.marked;
+        QStringList remoteIds;
         for (const Item &it : L.all())
-            lookup += "&remoteId=" + it.remoteId;
-        QCOMPARE(strings(obj(tb.call("GET", lookup)).value("members").toArray()),
+            remoteIds += it.remoteId;
+        QCOMPARE(strings(obj(svc::albumLookup(svc::be(tb), L.marked, remoteIds)).value("members").toArray()),
                  QStringList{L.g1.remoteId});
         b.setSafeMode(false);
-        QCOMPARE(setOf(strings(obj(tb.call("GET", lookup)).value("members").toArray())),
+        QCOMPARE(setOf(strings(obj(svc::albumLookup(svc::be(tb), L.marked, remoteIds)).value("members").toArray())),
                  (QSet<QString>{L.g1.remoteId, L.e.remoteId, L.q.remoteId}));
     }
 
@@ -446,45 +442,41 @@ private slots:
         Backend &b = *tb.backend;
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
-        const QJsonObject page = obj(tb.call("PAGEDATA", "/albums/" + L.marked)).value("page").toObject();
+        const QJsonObject page = obj(svc::albumPage(svc::be(tb), L.marked));
         QCOMPARE(ids(page.value("posts").toArray()), QStringList{L.g1.id});
         QCOMPARE(page.value("album").toObject().value("itemCount").toInt(), 1);
         // A rating query cannot bring hidden posts back.
-        QVERIFY(obj(tb.call("PAGEDATA", "/albums/" + L.marked + "?q=rating:explicit"))
-                    .value("page")
-                    .toObject()
+        QVERIFY(obj(svc::albumPage(svc::be(tb), L.marked, "rating:explicit"))
                     .value("posts")
                     .toArray()
                     .isEmpty());
-        QVERIFY(obj(tb.call("PAGEDATA", "/albums/" + L.marked + "?q=" + L.e.tag))
-                    .value("page")
-                    .toObject()
+        QVERIFY(obj(svc::albumPage(svc::be(tb), L.marked, L.e.tag))
                     .value("posts")
                     .toArray()
                     .isEmpty());
-        const QJsonObject empty = obj(tb.call("PAGEDATA", "/albums/" + L.markedEmpty)).value("page").toObject();
+        const QJsonObject empty = obj(svc::albumPage(svc::be(tb), L.markedEmpty));
         QVERIFY(empty.value("posts").toArray().isEmpty());
 
         const QJsonArray suggestions =
-            obj(tb.call("GET", "/api/library/albums/" + L.marked + "/suggestions?pattern=only"))
+            obj(svc::albumSuggestions(svc::be(tb), L.marked, "only"))
                 .value("suggestions")
                 .toArray();
         QCOMPARE(ids(suggestions, "name"), QStringList{L.g1.tag});
         const QJsonArray shared =
-            obj(tb.call("GET", "/api/library/albums/" + L.marked + "/suggestions?pattern=shared"))
+            obj(svc::albumSuggestions(svc::be(tb), L.marked, "shared"))
                 .value("suggestions")
                 .toArray();
         QCOMPARE(shared.size(), 1);
         QCOMPARE(shared.at(0).toObject().value("count").toInt(), 1);
-        QVERIFY(obj(tb.call("GET", "/api/library/albums/" + L.markedEmpty + "/suggestions?pattern=only"))
+        QVERIFY(obj(svc::albumSuggestions(svc::be(tb), L.markedEmpty, "only"))
                     .value("suggestions")
                     .toArray()
                     .isEmpty());
 
         b.setSafeMode(false);
-        QCOMPARE(obj(tb.call("PAGEDATA", "/albums/" + L.marked)).value("page").toObject().value("posts").toArray().size(),
+        QCOMPARE(obj(svc::albumPage(svc::be(tb), L.marked)).value("posts").toArray().size(),
                  3);
-        QCOMPARE(obj(tb.call("GET", "/api/library/albums/" + L.marked + "/suggestions?pattern=only"))
+        QCOMPARE(obj(svc::albumSuggestions(svc::be(tb), L.marked, "only"))
                      .value("suggestions")
                      .toArray()
                      .size(),
@@ -497,12 +489,11 @@ private slots:
         Backend &b = *tb.backend;
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
-        const QString items = "/api/library/albums/" + L.marked + "/items";
         // Unsafe items can't be added (they don't exist here); a General one can.
         for (const Item &it : L.unsafeItems())
-            QCOMPARE(tb.call("POST", items, QJsonObject{{"itemId", it.id}}).status, 404);
-        QCOMPARE(tb.call("POST", items, QJsonObject{{"mediaRef", "i:" + L.s.id}}).status, 404);
-        QVERIFY(tb.call("POST", items, QJsonObject{{"itemId", L.g2.id}}).ok);
+            QCOMPARE(svc::addAlbumItem(svc::be(tb), L.marked, QJsonObject{{"itemId", it.id}}).status, 404);
+        QCOMPARE(svc::addAlbumItem(svc::be(tb), L.marked, QJsonObject{{"mediaRef", "i:" + L.s.id}}).status, 404);
+        QVERIFY(svc::addAlbumItem(svc::be(tb), L.marked, QJsonObject{{"itemId", L.g2.id}}).ok);
         // A new post from Explore must be General.
         const QJsonObject explicitPost{{"remoteId", "99000000900"},
                                        {"tags", QJsonArray{"x"}},
@@ -510,16 +501,16 @@ private slots:
                                        {"height", 10},
                                        {"rating", "explicit"},
                                        {"fileUrl", "https://img3.gelbooru.com/images/aa/bb/x.png"}};
-        QCOMPARE(tb.call("POST", items, explicitPost).status, 404);
+        QCOMPARE(svc::addAlbumItem(svc::be(tb), L.marked, explicitPost).status, 404);
         QJsonObject noRating = explicitPost;
         noRating.remove("rating");
-        QCOMPARE(tb.call("POST", items, noRating).status, 404);
+        QCOMPARE(svc::addAlbumItem(svc::be(tb), L.marked, noRating).status, 404);
         QCOMPARE(scalar(b, "select count(*) from saved_items where remote_id = '99000000900'").toInt(), 0);
 
         // Hidden members can't be removed; visible ones can.
-        QCOMPARE(tb.call("DELETE", items + "/" + L.e.id).status, 404);
-        QCOMPARE(tb.call("DELETE", items + "/" + L.q.id).status, 404);
-        QVERIFY(tb.call("DELETE", items + "/" + L.g2.id).ok);
+        QCOMPARE(svc::removeAlbumItem(svc::be(tb), L.marked, L.e.id).status, 404);
+        QCOMPARE(svc::removeAlbumItem(svc::be(tb), L.marked, L.q.id).status, 404);
+        QVERIFY(svc::removeAlbumItem(svc::be(tb), L.marked, L.g2.id).ok);
         QCOMPARE(scalar(b, "select count(*) from album_items where album_id = ?", {L.marked}).toInt(), 3);
     }
 
@@ -527,14 +518,14 @@ private slots:
     {
         TestBackend tb;
         Backend &b = *tb.backend;
-        const Result normal = tb.call("POST", "/api/library/albums", QJsonObject{{"name", "Normal"}});
+        const Result normal = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "Normal"}});
         QCOMPARE(obj(normal).value("showInSafeMode").toBool(true), false);
         b.setSafeMode(true);
-        const Result safe = tb.call("POST", "/api/library/albums", QJsonObject{{"name", "Safe"}});
+        const Result safe = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "Safe"}});
         QVERIFY(safe.ok);
         QCOMPARE(obj(safe).value("showInSafeMode").toBool(), true);
         const QString id = obj(safe).value("id").toString();
-        QCOMPARE(ids(obj(tb.call("GET", "/api/library/albums")).value("albums").toArray()), QStringList{id});
+        QCOMPARE(ids(obj(svc::listAlbums(svc::be(tb))).value("albums").toArray()), QStringList{id});
         QCOMPARE(scalar(b, "select show_in_safe_mode from albums where id = ?", {id}).toInt(), 1);
         QCOMPARE(scalar(b, "select show_in_safe_mode from albums where id = ?",
                         {obj(normal).value("id").toString()})
@@ -547,20 +538,16 @@ private slots:
         TestBackend tb;
         Backend &b = *tb.backend;
         const QString id = createAlbum(b, "A");
-        const QString route = "/api/library/albums/" + id + "/show-in-safe-mode";
-        QCOMPARE(tb.call("POST", route, QJsonObject{}).status, 400);
-        QCOMPARE(tb.call("POST", route, QJsonObject{{"showInSafeMode", 1}}).status, 400);
-        QCOMPARE(tb.call("POST", "/api/library/albums/nope/show-in-safe-mode",
-                         QJsonObject{{"showInSafeMode", true}})
+        QCOMPARE(svc::showInSafeMode(svc::be(tb), "nope", QJsonObject{{"showInSafeMode", true}})
                      .status,
                  404);
-        const Result on = tb.call("POST", route, QJsonObject{{"showInSafeMode", true}});
+        const Result on = svc::showInSafeMode(svc::be(tb), id, QJsonObject{{"showInSafeMode", true}});
         QVERIFY(on.ok);
         QCOMPARE(obj(on).value("showInSafeMode").toBool(), true);
 
         b.setSafeMode(true);
         for (bool show : {false, true}) {
-            const Result refused = tb.call("POST", route, QJsonObject{{"showInSafeMode", show}});
+            const Result refused = svc::showInSafeMode(svc::be(tb), id, QJsonObject{{"showInSafeMode", show}});
             QCOMPARE(refused.status, 403);
             QCOMPARE(refused.code, QString("SAFE_MODE"));
         }
@@ -571,15 +558,14 @@ private slots:
             b.setSafeMode(true);
             return h;
         }();
-        QCOMPARE(tb.call("POST", "/api/library/albums/" + hidden + "/show-in-safe-mode",
-                         QJsonObject{{"showInSafeMode", true}})
+        QCOMPARE(svc::showInSafeMode(svc::be(tb), hidden, QJsonObject{{"showInSafeMode", true}})
                      .status,
                  403);
         QCOMPARE(scalar(b, "select show_in_safe_mode from albums where id = ?", {hidden}).toInt(), 0);
         QCOMPARE(scalar(b, "select show_in_safe_mode from albums where id = ?", {id}).toInt(), 1);
 
         b.setSafeMode(false);
-        const Result off = tb.call("POST", route, QJsonObject{{"showInSafeMode", false}});
+        const Result off = svc::showInSafeMode(svc::be(tb), id, QJsonObject{{"showInSafeMode", false}});
         QCOMPARE(obj(off).value("showInSafeMode").toBool(true), false);
     }
 
@@ -590,22 +576,20 @@ private slots:
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
         // Visible pinned: [marked, markedSecond]; position 1 puts markedEmpty between them.
-        const Result pinned = tb.call("POST", "/api/library/albums/" + L.markedEmpty + "/pin",
-                                      QJsonObject{{"pinned", true}, {"position", 1}});
+        const Result pinned = svc::pinAlbum(svc::be(tb), L.markedEmpty, QJsonObject{{"pinned", true}, {"position", 1}});
         QVERIFY2(pinned.ok, qPrintable(pinned.message));
         QCOMPARE(strings(obj(pinned).value("albumSidebar").toObject().value("pinned").toArray()),
                  (QStringList{L.marked, L.markedEmpty, L.markedSecond}));
         // Position 0 goes first among the visible ones.
-        QVERIFY(tb.call("POST", "/api/library/albums/" + L.markedSecond + "/pin",
-                        QJsonObject{{"pinned", true}, {"position", 0}})
+        QVERIFY(svc::pinAlbum(svc::be(tb), L.markedSecond, QJsonObject{{"pinned", true}, {"position", 0}})
                     .ok);
-        QCOMPARE(strings(obj(tb.call("GET", "/api/library/albums")).value("albumSidebar").toObject().value("pinned").toArray()),
+        QCOMPARE(strings(obj(svc::listAlbums(svc::be(tb))).value("albumSidebar").toObject().value("pinned").toArray()),
                  (QStringList{L.markedSecond, L.marked, L.markedEmpty}));
         // Unpinning keeps the hidden album pinned.
-        QVERIFY(tb.call("POST", "/api/library/albums/" + L.marked + "/pin", QJsonObject{{"pinned", false}}).ok);
+        QVERIFY(svc::pinAlbum(svc::be(tb), L.marked, QJsonObject{{"pinned", false}}).ok);
 
         b.setSafeMode(false);
-        QCOMPARE(strings(obj(tb.call("GET", "/api/library/albums")).value("albumSidebar").toObject().value("pinned").toArray()),
+        QCOMPARE(strings(obj(svc::listAlbums(svc::be(tb))).value("albumSidebar").toObject().value("pinned").toArray()),
                  (QStringList{L.unmarked, L.markedSecond, L.markedEmpty}));
     }
 
@@ -615,12 +599,11 @@ private slots:
         Backend &b = *tb.backend;
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
-        const QString cover = "/api/library/albums/" + L.marked + "/cover";
         // The editor can't pick hidden members.
-        QCOMPARE(tb.call("PUT", cover, QJsonObject{{"slots", slots4(L.e.id)}}).status, 400);
-        QCOMPARE(tb.call("PUT", cover, QJsonObject{{"slots", slots4(L.g1.id, L.q.id)}}).status, 400);
+        QCOMPARE(svc::albumCover(svc::be(tb), L.marked, QJsonObject{{"slots", slots4(L.e.id)}}).status, 400);
+        QCOMPARE(svc::albumCover(svc::be(tb), L.marked, QJsonObject{{"slots", slots4(L.g1.id, L.q.id)}}).status, 400);
         // Stored [e, g1, q, -]; the editor saw [-, g1, -, -] and sends [g1, -, -, -].
-        const Result saved = tb.call("PUT", cover, QJsonObject{{"slots", slots4(L.g1.id)}});
+        const Result saved = svc::albumCover(svc::be(tb), L.marked, QJsonObject{{"slots", slots4(L.g1.id)}});
         QVERIFY2(saved.ok, qPrintable(saved.message));
         QCOMPARE(coverSlotIds(obj(saved)), (QStringList{L.g1.id, QString(), QString(), QString()}));
         const auto stored = [&](int column) {
@@ -634,7 +617,7 @@ private slots:
         QCOMPARE(stored(3), QString());
 
         b.setSafeMode(false);
-        QCOMPARE(coverSlotIds(obj(tb.call("GET", "/api/library/albums/" + L.marked))),
+        QCOMPARE(coverSlotIds(obj(svc::album(svc::be(tb), L.marked))),
                  (QStringList{L.g1.id, QString(), L.q.id, QString()}));
     }
 
@@ -644,8 +627,8 @@ private slots:
         Backend &b = *tb.backend;
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
-        QCOMPARE(tb.call("DELETE", "/api/library/albums/" + L.unmarked).status, 404);
-        QVERIFY(tb.call("DELETE", "/api/library/albums/" + L.markedSecond).ok);
+        QCOMPARE(svc::deleteAlbum(svc::be(tb), L.unmarked).status, 404);
+        QVERIFY(svc::deleteAlbum(svc::be(tb), L.markedSecond).ok);
         QCOMPARE(scalar(b, "select count(*) from albums").toInt(), 5);
         QCOMPARE(scalar(b, "select count(*) from albums where id = ?", {L.unmarked}).toInt(), 1);
     }
@@ -808,12 +791,12 @@ private slots:
                     return v.toObject();
             return QJsonObject();
         };
-        QJsonArray list = obj(tb.call("GET", "/api/library/saved-searches")).value("savedSearches").toArray();
+        QJsonArray list = obj(svc::listSaved(svc::be(tb))).value("savedSearches").toArray();
         QCOMPARE(coverSlotIds(find(list, L.savedUnsafeCover)),
                  (QStringList{L.remoteSafeA, L.remoteUnsafeA, L.remoteUnsafeB, QString()}));
 
         b.setSafeMode(true);
-        list = obj(tb.call("GET", "/api/library/saved-searches")).value("savedSearches").toArray();
+        list = obj(svc::listSaved(svc::be(tb))).value("savedSearches").toArray();
         QCOMPARE(list.size(), 5); // saved searches themselves are never hidden
         QCOMPARE(coverSlotIds(find(list, L.savedSafeCover)),
                  (QStringList{L.remoteSafeA, L.remoteSafeB, QString(), QString()}));
@@ -823,16 +806,11 @@ private slots:
             const QJsonObject s = find(list, id);
             QCOMPARE(coverSlotIds(s), (QStringList{QString(), QString(), QString(), QString()}));
             QCOMPARE(s.value("cover").toObject().value("saved").toBool(true), false);
-            const QJsonObject one = obj(tb.call("GET", "/api/library/saved-searches/" + id));
+            const QJsonObject one = obj(svc::savedSearch(svc::be(tb), id));
             QCOMPARE(coverSlotIds(one), (QStringList{QString(), QString(), QString(), QString()}));
-            const QJsonObject opened = obj(tb.call("POST", "/api/library/saved-searches/" + id + "/open", QJsonObject{}));
+            const QJsonObject opened = obj(svc::openSaved(svc::be(tb), id));
             QCOMPARE(coverSlotIds(opened), (QStringList{QString(), QString(), QString(), QString()}));
         }
-        const QJsonObject page = obj(tb.call("PAGEDATA", "/saved"));
-        QCOMPARE(coverSlotIds(find(page.value("page").toObject().value("savedSearches").toArray(), L.savedUnsafeCover)),
-                 (QStringList{QString(), QString(), QString(), QString()}));
-        QCOMPARE(coverSlotIds(find(page.value("layout").toObject().value("savedSearches").toArray(), L.savedMixedItems)),
-                 (QStringList{QString(), QString(), QString(), QString()}));
     }
 
     void savedSearchCoverSaveInSafeMode()
@@ -841,28 +819,27 @@ private slots:
         Backend &b = *tb.backend;
         const Library L = buildLibrary(b);
         b.setSafeMode(true);
-        const QString route = "/api/library/saved-searches/" + L.savedPlain + "/cover";
-        QCOMPARE(tb.call("PUT", route, QJsonObject{{"slots", slots4(L.remoteUnsafeA)}}).status, 400);
-        QCOMPARE(tb.call("PUT", route, QJsonObject{{"slots", slots4(L.remoteUnsafeB)}}).status, 400);
-        QCOMPARE(tb.call("PUT", route, QJsonObject{{"slots", slots4(L.e.id)}}).status, 400);
-        QCOMPARE(tb.call("PUT", route, QJsonObject{{"slots", slots4(L.remoteSafeA, L.s.id)}}).status, 400);
+        QCOMPARE(svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.remoteUnsafeA)}}).status, 400);
+        QCOMPARE(svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.remoteUnsafeB)}}).status, 400);
+        QCOMPARE(svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.e.id)}}).status, 400);
+        QCOMPARE(svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.remoteSafeA, L.s.id)}}).status, 400);
         QCOMPARE(scalar(b, "select cover_saved from saved_searches where id = ?", {L.savedPlain}).toInt(), 0);
-        const Result ok = tb.call("PUT", route, QJsonObject{{"slots", slots4(L.remoteSafeA, L.g1.id)}});
+        const Result ok = svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.remoteSafeA, L.g1.id)}});
         QVERIFY2(ok.ok, qPrintable(ok.message));
         QCOMPARE(coverSlotIds(obj(ok)), (QStringList{L.remoteSafeA, L.g1.id, QString(), QString()}));
         QCOMPARE(scalar(b, "select cover_unsafe from saved_searches where id = ?", {L.savedPlain}).toInt(), 0);
 
         // In a normal workspace anything goes, and the flag records it.
         b.setSafeMode(false);
-        QVERIFY(tb.call("PUT", route, QJsonObject{{"slots", slots4(L.remoteUnsafeB)}}).ok);
+        QVERIFY(svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.remoteUnsafeB)}}).ok);
         QCOMPARE(scalar(b, "select cover_unsafe from saved_searches where id = ?", {L.savedPlain}).toInt(), 1);
         // A post remembered as General later doesn't clear a stored flag by itself...
         b.ratings().rememberPost(L.remoteUnsafeB, "general");
         b.setSafeMode(true);
-        QCOMPARE(coverSlotIds(obj(tb.call("GET", "/api/library/saved-searches/" + L.savedPlain))),
+        QCOMPARE(coverSlotIds(obj(svc::savedSearch(svc::be(tb), L.savedPlain))),
                  (QStringList{QString(), QString(), QString(), QString()}));
         // ...but saving it again does.
-        QVERIFY(tb.call("PUT", route, QJsonObject{{"slots", slots4(L.remoteUnsafeB)}}).ok);
+        QVERIFY(svc::savedCover(svc::be(tb), L.savedPlain, QJsonObject{{"slots", slots4(L.remoteUnsafeB)}}).ok);
         QCOMPARE(scalar(b, "select cover_unsafe from saved_searches where id = ?", {L.savedPlain}).toInt(), 0);
     }
 

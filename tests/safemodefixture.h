@@ -5,6 +5,7 @@
 
 #include "backend/backend.h"
 #include "backend/media/mediaref.h"
+#include "svccall.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -95,7 +96,7 @@ inline Item seedItem(Backend &b, const QString &rating, const QString &remoteId,
 
 inline QString createAlbum(Backend &b, const QString &name)
 {
-    const Result r = call(b, "POST", "/api/library/albums", QJsonObject{{"name", name}});
+    const Result r = svc::createAlbum(svc::be(b), QJsonObject{{"name", name}});
     if (!r.ok)
         qFatal("createAlbum failed: %s", qPrintable(r.message));
     return r.data.toObject().value("id").toString();
@@ -103,16 +104,14 @@ inline QString createAlbum(Backend &b, const QString &name)
 
 inline void addToAlbum(Backend &b, const QString &albumId, const QString &itemId)
 {
-    const Result r = call(b, "POST", "/api/library/albums/" + albumId + "/items",
-                          QJsonObject{{"itemId", itemId}});
+    const Result r = svc::addAlbumItem(svc::be(b), albumId, QJsonObject{{"itemId", itemId}});
     if (!r.ok)
         qFatal("addToAlbum failed: %s", qPrintable(r.message));
 }
 
 inline void markAlbum(Backend &b, const QString &albumId, bool show)
 {
-    const Result r = call(b, "POST", "/api/library/albums/" + albumId + "/show-in-safe-mode",
-                          QJsonObject{{"showInSafeMode", show}});
+    const Result r = svc::showInSafeMode(svc::be(b), albumId, QJsonObject{{"showInSafeMode", show}});
     if (!r.ok)
         qFatal("markAlbum failed: %s", qPrintable(r.message));
 }
@@ -183,16 +182,14 @@ inline Library buildLibrary(Backend &b)
     addToAlbum(b, L.unmarkedOpen, L.g2.id);
     // Pinned (in this order): unmarked, marked, markedSecond. A pin goes to the top.
     for (const QString &id : {L.markedSecond, L.marked, L.unmarked})
-        if (!call(b, "POST", "/api/library/albums/" + id + "/pin", QJsonObject{{"pinned", true}}).ok)
+        if (!svc::pinAlbum(svc::be(b), id, QJsonObject{{"pinned", true}}).ok)
             qFatal("pin failed");
-    if (!call(b, "POST", "/api/library/albums/" + L.unmarkedOpen + "/open", QJsonObject{}).ok)
+    if (!svc::openAlbum(svc::be(b), L.unmarkedOpen).ok)
         qFatal("open failed");
-    if (!call(b, "PUT", "/api/library/albums/" + L.marked + "/cover",
-              QJsonObject{{"slots", slots4(L.e.id, L.g1.id, L.q.id)}})
+    if (!svc::albumCover(svc::be(b), L.marked, QJsonObject{{"slots", slots4(L.e.id, L.g1.id, L.q.id)}})
              .ok)
         qFatal("album cover failed");
-    if (!call(b, "PUT", "/api/library/albums/" + L.unmarked + "/cover",
-              QJsonObject{{"slots", slots4(L.g1.id)}})
+    if (!svc::albumCover(svc::be(b), L.unmarked, QJsonObject{{"slots", slots4(L.g1.id)}})
              .ok)
         qFatal("unmarked cover failed");
 
@@ -203,8 +200,7 @@ inline Library buildLibrary(Backend &b)
     // remoteUnsafeB was never seen: unknown, so unsafe.
 
     const auto saved = [&](const QString &query) {
-        const Result r = call(b, "POST", "/api/library/saved-searches",
-                              QJsonObject{{"query", query},
+        const Result r = svc::createSaved(svc::be(b), QJsonObject{{"query", query},
                                           {"rating", QJsonArray()},
                                           {"media", QJsonArray()},
                                           {"sort", "Newest"},
@@ -215,8 +211,7 @@ inline Library buildLibrary(Backend &b)
         return r.data.toObject().value("id").toString();
     };
     const auto cover = [&](const QString &id, const QJsonArray &cells) {
-        const Result r = call(b, "PUT", "/api/library/saved-searches/" + id + "/cover",
-                              QJsonObject{{"slots", cells}});
+        const Result r = svc::savedCover(svc::be(b), id, QJsonObject{{"slots", cells}});
         if (!r.ok)
             qFatal("saved cover failed: %s", qPrintable(r.message));
     };

@@ -1,10 +1,12 @@
 #include "albummembershipcontroller.h"
 
+#include "backend/library/albumservice.h"
 #include "backendaccess.h"
 #include "core/selection.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QUrlQuery>
 #include <memory>
 
 using namespace panbooru::app;
@@ -36,9 +38,9 @@ DragPost dragFrom(const QVariantMap &map)
     return post;
 }
 
-QString albumItemsPath(const QString &albumId)
+backend::AlbumService *albumService()
 {
-    return QStringLiteral("/api/library/albums/") + encodeSegment(albumId) + QStringLiteral("/items");
+    return service<backend::AlbumService>();
 }
 } // namespace
 
@@ -57,12 +59,7 @@ AlbumMembershipController::AlbumMembershipController(QObject *parent) : QObject(
 void AlbumMembershipController::lookup(const QString &albumId, const QStringList &remoteIds,
                                        Done done)
 {
-    QStringList parts{QStringLiteral("albumId=") + encodeSegment(albumId)};
-    for (const QString &id : remoteIds)
-        parts.append(QStringLiteral("remoteId=") + encodeSegment(id));
-    dispatch(this, QStringLiteral("GET"),
-             QStringLiteral("/api/library/album-lookup?") + parts.join(QLatin1Char('&')),
-             QJsonValue::Undefined, std::move(done));
+    albumService()->albumLookup(albumId, remoteIds, replyOn(this, std::move(done)));
 }
 
 void AlbumMembershipController::lookup(const QString &albumId, const QStringList &remoteIds,
@@ -75,42 +72,45 @@ void AlbumMembershipController::loadChoices(
     const QVariantList &posts,
     std::function<void(bool, const QVariantList &, const QVariantList &)> done)
 {
-    dispatch(this, QStringLiteral("GET"), QStringLiteral("/api/library/albums"),
-             QJsonValue::Undefined, [this, posts, done = std::move(done)](const Result &list) {
-                 if (!list.ok) {
-                     done(false, {}, {});
-                     return;
-                 }
-                 const QVariantList albums =
-                     list.data.toObject().value(QStringLiteral("albums")).toArray().toVariantList();
-                 QStringList queries;
-                 for (const QVariant &post : posts) {
-                     const QString query = panbooru::core::membershipQuery(dragFrom(post.toMap()));
-                     if (!query.isEmpty())
-                         queries.append(query);
-                 }
-                 if (queries.isEmpty()) {
-                     done(true, albums, {});
-                     return;
-                 }
-                 auto join = library::joinResults(
-                     int(queries.size()), [albums, done](const QList<Result> &all) {
-                         QVariantList memberships;
-                         for (const Result &r : all) {
-                             if (!r.ok)
-                                 continue;
-                             const QJsonArray rows =
-                                 r.data.toObject().value(QStringLiteral("memberships")).toArray();
-                             for (const QJsonValue &row : rows)
-                                 memberships.append(row.toObject().toVariantMap());
-                         }
-                         done(true, albums, memberships);
-                     });
-                 for (const QString &query : std::as_const(queries))
-                     dispatch(this, QStringLiteral("GET"),
-                              QStringLiteral("/api/library/albums/membership?") + query,
-                              QJsonValue::Undefined, join);
-             });
+    albumService()->listAlbums(
+        replyOn(this, [this, posts, done = std::move(done)](const Result &list) {
+            if (!list.ok) {
+                done(false, {}, {});
+                return;
+            }
+            const QVariantList albums =
+                list.data.toObject().value(QStringLiteral("albums")).toArray().toVariantList();
+            QStringList queries;
+            for (const QVariant &post : posts) {
+                const QString query = panbooru::core::membershipQuery(dragFrom(post.toMap()));
+                if (!query.isEmpty())
+                    queries.append(query);
+            }
+            if (queries.isEmpty()) {
+                done(true, albums, {});
+                return;
+            }
+            auto join = library::joinResults(
+                int(queries.size()), [albums, done](const QList<Result> &all) {
+                    QVariantList memberships;
+                    for (const Result &r : all) {
+                        if (!r.ok)
+                            continue;
+                        const QJsonArray rows =
+                            r.data.toObject().value(QStringLiteral("memberships")).toArray();
+                        for (const QJsonValue &row : rows)
+                            memberships.append(row.toObject().toVariantMap());
+                    }
+                    done(true, albums, memberships);
+                });
+            for (const QString &query : std::as_const(queries)) {
+                // `itemId=...` or `remoteId=...` (core::membershipQuery).
+                const QUrlQuery q(query);
+                albumService()->albumMemberships(
+                    q.queryItemValue("itemId", QUrl::FullyDecoded),
+                    q.queryItemValue("remoteId", QUrl::FullyDecoded), replyOn(this, join));
+            }
+        }));
 }
 
 void AlbumMembershipController::loadChoices(const QVariantList &posts, const QJSValue &callback)
@@ -137,24 +137,23 @@ void AlbumMembershipController::applyChoice(const QString &albumId, const QVaria
     }
     const auto plan = panbooru::core::planAlbumChange(albumId, posts.size(), rows);
     using Kind = panbooru::core::AlbumPlan::Kind;
-    struct Call {
-        QString method;
-        QString path;
-        QJsonValue body;
-    };
-    QList<Call> calls;
+    // Each call starts one service request with the reply it is given.
+    QList<std::function<void(backend::Reply)>> calls;
     QString kind = QStringLiteral("noop");
     if (plan.kind == Kind::Remove) {
         kind = QStringLiteral("remove");
         for (const QString &itemId : plan.removeItemIds)
-            calls.push_back({QStringLiteral("DELETE"), albumItemsPath(albumId) + QLatin1Char('/')
-                                                        + encodeSegment(itemId),
-                          QJsonValue::Undefined});
+            calls.push_back([albumId, itemId](backend::Reply reply) {
+                albumService()->removeAlbumItem(albumId, itemId, std::move(reply));
+            });
     } else if (plan.kind == Kind::Add) {
         kind = QStringLiteral("add");
-        for (const QVariant &post : posts)
-            calls.push_back({QStringLiteral("POST"), albumItemsPath(albumId),
-                          panbooru::core::membershipPayload(dragFrom(post.toMap()))});
+        for (const QVariant &post : posts) {
+            const QJsonObject payload = panbooru::core::membershipPayload(dragFrom(post.toMap()));
+            calls.push_back([albumId, payload](backend::Reply reply) {
+                albumService()->addAlbumItem(albumId, payload, std::move(reply));
+            });
+        }
     }
     if (calls.isEmpty()) {
         QMetaObject::invokeMethod(this, [done] { done(QStringLiteral("noop")); },
@@ -167,8 +166,8 @@ void AlbumMembershipController::applyChoice(const QString &albumId, const QVaria
             bad = bad || !r.ok;
         done(bad ? QStringLiteral("failed") : kind);
     });
-    for (const Call &call : std::as_const(calls))
-        dispatch(this, call.method, call.path, call.body, join);
+    for (const auto &call : std::as_const(calls))
+        call(replyOn(this, join));
 }
 
 void AlbumMembershipController::applyChoice(const QString &albumId, const QVariantList &posts,

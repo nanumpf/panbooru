@@ -138,7 +138,7 @@ QJsonObject membershipPayload(const DragPost &post);
 struct AlbumPlan {
     enum class Kind { Noop, Remove, Add };
     Kind kind = Kind::Noop;
-    /// Remove: one `DELETE /api/library/albums/:albumId/items/:itemId` per entry (the memberships
+    /// Remove: one `AlbumService::removeAlbumItem` per entry (the memberships
     /// of this album in order, duplicates included). Add: unused.
     QStringList removeItemIds;
 };
@@ -147,7 +147,8 @@ struct AlbumPlan {
 AlbumPlan planAlbumChange(const QString &albumId, qsizetype postCount,
                           const QList<AlbumMembership> &memberships);
 
-/// Query for `GET /api/library/albums/membership` for one post, empty when it has no id.
+/// Query (`itemId=` or `remoteId=`) for `AlbumService::albumMemberships` for one post, empty when
+/// it has no id.
 QString membershipQuery(const DragPost &post);
 
 } // namespace panbooru::core

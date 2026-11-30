@@ -118,7 +118,7 @@ private slots:
         DataDir data;
         auto backend = data.open();
         install(*backend, searchHandler(25));
-        const Result album = backend->router().call("POST", "/api/library/albums", QJsonObject{{"name", "Cats"}});
+        const Result album = svc::createAlbum(svc::be(backend), QJsonObject{{"name", "Cats"}});
         QVERIFY(album.ok);
         const QString albumId = album.data.toObject().value("id").toString();
 
@@ -155,7 +155,7 @@ private slots:
             p.insert("tags", QJsonArray{(i % 2) ? "odd" : "even", "all"});
             QVERIFY(svc::addFavorite(svc::be(backend), p).ok);
         }
-        const QString albumId = backend->router().call("POST", "/api/library/albums", QJsonObject{{"name", "Odd"}})
+        const QString albumId = svc::createAlbum(svc::be(backend), QJsonObject{{"name", "Odd"}})
                                     .data.toObject().value("id").toString();
         QJsonObject body = importBody("album", "favorites", "odd");
         body.insert("albumId", albumId);

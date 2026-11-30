@@ -89,7 +89,7 @@ private slots:
 
     void harmlessTextSurvives()
     {
-        const QString text = QStringLiteral("GET /api/library/albums?limit=20 -> 200 OK in 12 ms");
+        const QString text = QStringLiteral("GET /api/library/items?limit=20 -> 200 OK in 12 ms");
         QCOMPARE(redact(text), text);
         const QString uuid =
             QStringLiteral("GET /api/library/originals/0f96fa9f-5f4c-4c1c-a6ee-45ce40fbf9c8");

@@ -1,7 +1,8 @@
 #include "albumscontroller.h"
 
-#include "backendaccess.h"
+#include "backend/library/albumservice.h"
 #include "backend/library/itemservice.h"
+#include "backendaccess.h"
 #include "removalscontroller.h"
 
 #include <QJsonArray>
@@ -14,11 +15,17 @@ using panbooru::backend::Result;
 
 namespace
 {
-const QString kAlbums = QStringLiteral("/api/library/albums");
-
-QString albumPath(const QString &id)
+backend::AlbumService *albumService()
 {
-    return kAlbums + QLatin1Char('/') + encodeSegment(id);
+    return service<backend::AlbumService>();
+}
+
+QStringList slotIds(const QVariantList &coverIds)
+{
+    QStringList out;
+    for (const QVariant &slot : coverIds)
+        out.append(slot.toString());
+    return out;
 }
 } // namespace
 
@@ -82,14 +89,13 @@ void AlbumsController::apply(const QJsonObject &data)
 
 void AlbumsController::refresh(Done done)
 {
-    dispatch(this, QStringLiteral("GET"), kAlbums, QJsonValue::Undefined,
-             [this, done = std::move(done)](const Result &r) {
-                 if (r.ok) {
-                     apply(r.data.toObject());
-                     emit albumsLoaded();
-                 }
-                 done(r);
-             });
+    albumService()->listAlbums(replyOn(this, [this, done = std::move(done)](const Result &r) {
+        if (r.ok) {
+            apply(r.data.toObject());
+            emit albumsLoaded();
+        }
+        done(r);
+    }));
 }
 
 void AlbumsController::refresh(const QJSValue &callback)
@@ -99,12 +105,12 @@ void AlbumsController::refresh(const QJSValue &callback)
 
 void AlbumsController::open(const QString &id, Done done)
 {
-    dispatch(this, QStringLiteral("POST"), albumPath(id) + QStringLiteral("/open"),
-             QJsonValue::Undefined, [this, done = std::move(done)](const Result &r) {
-                 if (r.ok)
-                     apply(r.data.toObject());
-                 done(r);
-             });
+    albumService()->openTemporaryAlbum(
+        id, replyOn(this, [this, done = std::move(done)](const Result &r) {
+            if (r.ok)
+                apply(r.data.toObject());
+            done(r);
+        }));
 }
 
 void AlbumsController::open(const QString &id, const QJSValue &callback)
@@ -114,12 +120,12 @@ void AlbumsController::open(const QString &id, const QJSValue &callback)
 
 void AlbumsController::close(const QString &id, Done done)
 {
-    dispatch(this, QStringLiteral("DELETE"), albumPath(id) + QStringLiteral("/open"),
-             QJsonValue::Undefined, [this, done = std::move(done)](const Result &r) {
-                 if (r.ok)
-                     apply(r.data.toObject());
-                 done(r);
-             });
+    albumService()->closeTemporaryAlbum(
+        id, replyOn(this, [this, done = std::move(done)](const Result &r) {
+            if (r.ok)
+                apply(r.data.toObject());
+            done(r);
+        }));
 }
 
 void AlbumsController::close(const QString &id, const QJSValue &callback)
@@ -129,17 +135,12 @@ void AlbumsController::close(const QString &id, const QJSValue &callback)
 
 void AlbumsController::pin(const QString &id, bool pinned, int position, bool keepOpen, Done done)
 {
-    QJsonObject body{{"pinned", pinned}};
-    if (position >= 0)
-        body.insert(QStringLiteral("position"), position);
-    if (keepOpen)
-        body.insert(QStringLiteral("keepOpen"), true);
-    dispatch(this, QStringLiteral("POST"), albumPath(id) + QStringLiteral("/pin"), body,
-             [this, done = std::move(done)](const Result &r) {
-                 if (r.ok)
-                     apply(r.data.toObject());
-                 done(r);
-             });
+    albumService()->pinAlbum(id, pinned, position, keepOpen,
+                       replyOn(this, [this, done = std::move(done)](const Result &r) {
+                           if (r.ok)
+                               apply(r.data.toObject());
+                           done(r);
+                       }));
 }
 
 void AlbumsController::pin(const QString &id, bool pinned, int position, bool keepOpen,
@@ -150,7 +151,7 @@ void AlbumsController::pin(const QString &id, bool pinned, int position, bool ke
 
 void AlbumsController::create(const QString &name, Done done)
 {
-    dispatch(this, QStringLiteral("POST"), kAlbums, QJsonObject{{"name", name}}, std::move(done));
+    albumService()->createAlbum(name, replyOn(this, std::move(done)));
 }
 
 void AlbumsController::create(const QString &name, const QJSValue &callback)
@@ -160,8 +161,7 @@ void AlbumsController::create(const QString &name, const QJSValue &callback)
 
 void AlbumsController::rename(const QString &id, const QString &name, Done done)
 {
-    dispatch(this, QStringLiteral("POST"), albumPath(id) + QStringLiteral("/name"),
-             QJsonObject{{"name", name}}, std::move(done));
+    albumService()->renameAlbum(id, name, replyOn(this, std::move(done)));
 }
 
 void AlbumsController::rename(const QString &id, const QString &name, const QJSValue &callback)
@@ -171,7 +171,7 @@ void AlbumsController::rename(const QString &id, const QString &name, const QJSV
 
 void AlbumsController::remove(const QString &id, Done done)
 {
-    dispatch(this, QStringLiteral("DELETE"), albumPath(id), QJsonValue::Undefined, std::move(done));
+    albumService()->deleteAlbum(id, replyOn(this, std::move(done)));
 }
 
 void AlbumsController::remove(const QString &id, const QJSValue &callback)
@@ -181,13 +181,7 @@ void AlbumsController::remove(const QString &id, const QJSValue &callback)
 
 void AlbumsController::setCover(const QString &id, const QVariantList &coverIds, Done done)
 {
-    QJsonArray array;
-    for (const QVariant &slot : coverIds) {
-        const QString s = slot.toString();
-        array.append(s.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(s));
-    }
-    dispatch(this, QStringLiteral("PUT"), albumPath(id) + QStringLiteral("/cover"),
-             QJsonObject{{"slots", array}}, std::move(done));
+    albumService()->setAlbumCover(id, slotIds(coverIds), replyOn(this, std::move(done)));
 }
 
 void AlbumsController::setCover(const QString &id, const QVariantList &coverIds,
@@ -198,8 +192,7 @@ void AlbumsController::setCover(const QString &id, const QVariantList &coverIds,
 
 void AlbumsController::setShowInSafeMode(const QString &id, bool show, Done done)
 {
-    dispatch(this, QStringLiteral("POST"), albumPath(id) + QStringLiteral("/show-in-safe-mode"),
-             QJsonObject{{"showInSafeMode", show}}, std::move(done));
+    albumService()->setAlbumShownInSafeMode(id, show, replyOn(this, std::move(done)));
 }
 
 void AlbumsController::setShowInSafeMode(const QString &id, bool show, const QJSValue &callback)
@@ -209,8 +202,7 @@ void AlbumsController::setShowInSafeMode(const QString &id, bool show, const QJS
 
 void AlbumsController::addPost(const QString &albumId, const QVariantMap &post, Done done)
 {
-    dispatch(this, QStringLiteral("POST"), albumPath(albumId) + QStringLiteral("/items"),
-             library::dropBody(post), std::move(done));
+    albumService()->addAlbumItem(albumId, library::dropBody(post), replyOn(this, std::move(done)));
 }
 
 void AlbumsController::addPost(const QString &albumId, const QVariantMap &post,
@@ -221,9 +213,7 @@ void AlbumsController::addPost(const QString &albumId, const QVariantMap &post,
 
 void AlbumsController::removeItem(const QString &albumId, const QString &itemId, Done done)
 {
-    dispatch(this, QStringLiteral("DELETE"),
-             albumPath(albumId) + QStringLiteral("/items/") + encodeSegment(itemId),
-             QJsonValue::Undefined, std::move(done));
+    albumService()->removeAlbumItem(albumId, itemId, replyOn(this, std::move(done)));
 }
 
 void AlbumsController::removeItem(const QString &albumId, const QString &itemId,
@@ -240,8 +230,6 @@ void AlbumsController::addPosts(const QString &target, const QVariantList &posts
         QMetaObject::invokeMethod(this, [done] { if (done) done(0, 0); }, Qt::QueuedConnection);
         return;
     }
-    const bool favorites = target == QLatin1String("favorites");
-    const QString path = favorites ? QString() : albumPath(target) + QStringLiteral("/items");
     auto join = library::joinResults(total, [done, total](const QList<Result> &all) {
         int ok = 0;
         for (const Result &r : all)
@@ -249,12 +237,16 @@ void AlbumsController::addPosts(const QString &target, const QVariantList &posts
         if (done)
             done(ok, total);
     });
+    const bool favorites = target == QLatin1String("favorites");
     auto *items = service<backend::library::ItemService>();
     for (const QVariant &post : posts) {
-        if (favorites && items)
-            items->addFavorite(library::dropBody(post.toMap()), replyOn(this, join));
-        else
-            dispatch(this, QStringLiteral("POST"), path, library::dropBody(post.toMap()), join);
+        if (favorites) {
+            if (items)
+                items->addFavorite(library::dropBody(post.toMap()), replyOn(this, join));
+        } else {
+            albumService()->addAlbumItem(target, library::dropBody(post.toMap()),
+                                         replyOn(this, join));
+        }
     }
 }
 
@@ -279,22 +271,12 @@ void AlbumsController::importInto(const QVariantMap &body, const QJSValue &callb
 
 void AlbumsController::loadPage(Done done)
 {
-    dispatch(this, QStringLiteral("PAGEDATA"), QStringLiteral("/albums"), QJsonValue::Undefined,
-             [this, done = std::move(done)](const Result &r) {
-                 if (!r.ok) {
-                     done(r);
-                     return;
-                 }
-                 const QJsonObject root = r.data.toObject();
-                 const QJsonObject layout = root.value(QStringLiteral("layout")).toObject();
-                 const QJsonObject page = root.value(QStringLiteral("page")).toObject();
-                 apply(layout);
-                 apply(page);
-                 RemovalsController::instance()->noteLayout(layout.toVariantMap());
-                 Result out = r;
-                 out.data = page;
-                 done(out);
-             });
+    albumService()->albumsPage(replyOn(this, [this, done = std::move(done)](const Result &r) {
+        if (r.ok)
+            apply(r.data.toObject());
+        RemovalsController::instance()->refresh(std::function<void(const QString &)>());
+        done(r);
+    }));
 }
 
 void AlbumsController::loadPage(const QJSValue &callback)

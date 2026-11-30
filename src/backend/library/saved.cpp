@@ -109,8 +109,7 @@ QSqlQuery findApplied(QSqlDatabase &db, const AppliedSearch &applied)
 
 Result conflict(const QString &matchId)
 {
-    Result r = Result::failure(409, "CONFLICT",
-                               "A saved search already matches this applied query");
+    Result r = Result::error("CONFLICT", "A saved search already matches this applied query");
     r.extra.insert("matchId", matchId);
     return r;
 }
@@ -194,11 +193,11 @@ Result createSavedSearch(QSqlDatabase &db, const DataPaths &paths, const Applied
         QSqlQuery match = findApplied(db, applied);
         if (match.next())
             return conflict(match.value(0).toString());
-        return Result::failure(500, "INTERNAL", "Saved search was not stored");
+        return Result::internal("Saved search was not stored");
     }
     const auto saved = readSavedSearch(db, paths, id, safe);
     if (!saved)
-        return Result::failure(500, "INTERNAL", "Saved search was not stored");
+        return Result::internal("Saved search was not stored");
     return Result::success(*saved);
 }
 

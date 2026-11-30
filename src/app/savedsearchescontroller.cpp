@@ -1,5 +1,6 @@
 #include "savedsearchescontroller.h"
 
+#include "backend/library/albumservice.h"
 #include "backend/source/sourceservice.h"
 #include "backendaccess.h"
 #include "removalscontroller.h"
@@ -13,11 +14,16 @@ using panbooru::backend::Result;
 
 namespace
 {
-const QString kSaved = QStringLiteral("/api/library/saved-searches");
-
-QString savedPath(const QString &id)
+backend::AlbumService *albumService()
 {
-    return kSaved + QLatin1Char('/') + encodeSegment(id);
+    return service<backend::AlbumService>();
+}
+
+/// A string field, null when absent (the service then keeps or derives the value).
+QString optionalField(const QVariantMap &body, const char *key)
+{
+    const QVariant v = body.value(QLatin1String(key));
+    return v.isValid() && !v.isNull() ? v.toString() : QString();
 }
 } // namespace
 
@@ -56,13 +62,13 @@ void SavedSearchesController::setSearches(const QVariantList &list)
 
 void SavedSearchesController::refresh(Done done)
 {
-    dispatch(this, QStringLiteral("GET"), kSaved, QJsonValue::Undefined,
-             [this, done = std::move(done)](const Result &r) {
-                 const QJsonValue list = r.data.toObject().value(QStringLiteral("savedSearches"));
-                 if (r.ok && list.isArray())
-                     setSearches(list.toArray().toVariantList());
-                 done(r);
-             });
+    albumService()->listSavedSearches(
+        {}, {}, replyOn(this, [this, done = std::move(done)](const Result &r) {
+            const QJsonValue list = r.data.toObject().value(QStringLiteral("savedSearches"));
+            if (r.ok && list.isArray())
+                setSearches(list.toArray().toVariantList());
+            done(r);
+        }));
 }
 
 void SavedSearchesController::refresh(const QJSValue &callback)
@@ -72,8 +78,9 @@ void SavedSearchesController::refresh(const QJSValue &callback)
 
 void SavedSearchesController::create(const QVariantMap &body, Done done)
 {
-    dispatch(this, QStringLiteral("POST"), kSaved, QJsonObject::fromVariantMap(body),
-             std::move(done));
+    albumService()->createSavedSearch(QJsonObject::fromVariantMap(body),
+                                      optionalField(body, "type"), optionalField(body, "name"),
+                                      replyOn(this, std::move(done)));
 }
 
 void SavedSearchesController::create(const QVariantMap &body, const QJSValue &callback)
@@ -83,8 +90,8 @@ void SavedSearchesController::create(const QVariantMap &body, const QJSValue &ca
 
 void SavedSearchesController::update(const QString &id, const QVariantMap &body, Done done)
 {
-    dispatch(this, QStringLiteral("POST"), savedPath(id), QJsonObject::fromVariantMap(body),
-             std::move(done));
+    albumService()->updateSavedSearch(id, optionalField(body, "name"), optionalField(body, "type"),
+                                replyOn(this, std::move(done)));
 }
 
 void SavedSearchesController::update(const QString &id, const QVariantMap &body,
@@ -95,7 +102,7 @@ void SavedSearchesController::update(const QString &id, const QVariantMap &body,
 
 void SavedSearchesController::remove(const QString &id, Done done)
 {
-    dispatch(this, QStringLiteral("DELETE"), savedPath(id), QJsonValue::Undefined, std::move(done));
+    albumService()->deleteSavedSearch(id, replyOn(this, std::move(done)));
 }
 
 void SavedSearchesController::remove(const QString &id, const QJSValue &callback)
@@ -105,8 +112,7 @@ void SavedSearchesController::remove(const QString &id, const QJSValue &callback
 
 void SavedSearchesController::open(const QString &id, Done done)
 {
-    dispatch(this, QStringLiteral("POST"), savedPath(id) + QStringLiteral("/open"),
-             QJsonValue::Undefined, std::move(done));
+    albumService()->openSavedSearch(id, replyOn(this, std::move(done)));
 }
 
 void SavedSearchesController::open(const QString &id, const QJSValue &callback)
@@ -116,13 +122,10 @@ void SavedSearchesController::open(const QString &id, const QJSValue &callback)
 
 void SavedSearchesController::setCover(const QString &id, const QVariantList &coverIds, Done done)
 {
-    QJsonArray array;
-    for (const QVariant &slot : coverIds) {
-        const QString s = slot.toString();
-        array.append(s.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(s));
-    }
-    dispatch(this, QStringLiteral("PUT"), savedPath(id) + QStringLiteral("/cover"),
-             QJsonObject{{"slots", array}}, std::move(done));
+    QStringList slotIds;
+    for (const QVariant &slot : coverIds)
+        slotIds.append(slot.toString());
+    albumService()->setSavedSearchCover(id, slotIds, replyOn(this, std::move(done)));
 }
 
 void SavedSearchesController::setCover(const QString &id, const QVariantList &coverIds,
@@ -133,8 +136,8 @@ void SavedSearchesController::setCover(const QString &id, const QVariantList &co
 
 void SavedSearchesController::match(const QVariantMap &appliedSearch, Done done)
 {
-    dispatch(this, QStringLiteral("POST"), kSaved + QStringLiteral("/match"),
-             QJsonObject::fromVariantMap(appliedSearch), std::move(done));
+    albumService()->matchSavedSearch(QJsonObject::fromVariantMap(appliedSearch),
+                               replyOn(this, std::move(done)));
 }
 
 void SavedSearchesController::match(const QVariantMap &appliedSearch, const QJSValue &callback)
@@ -144,21 +147,16 @@ void SavedSearchesController::match(const QVariantMap &appliedSearch, const QJSV
 
 void SavedSearchesController::loadPage(Done done)
 {
-    dispatch(this, QStringLiteral("PAGEDATA"), QStringLiteral("/saved"), QJsonValue::Undefined,
-             [this, done = std::move(done)](const Result &r) {
-                 if (!r.ok) {
-                     done(r);
-                     return;
-                 }
-                 const QJsonObject root = r.data.toObject();
-                 const QJsonObject page = root.value(QStringLiteral("page")).toObject();
-                 setSearches(page.value(QStringLiteral("savedSearches")).toArray().toVariantList());
-                 RemovalsController::instance()->noteLayout(
-                     root.value(QStringLiteral("layout")).toObject().toVariantMap());
-                 Result out = r;
-                 out.data = page;
-                 done(out);
-             });
+    albumService()->listSavedSearches(
+        {}, {}, replyOn(this, [this, done = std::move(done)](const Result &r) {
+            if (r.ok)
+                setSearches(r.data.toObject()
+                                .value(QStringLiteral("savedSearches"))
+                                .toArray()
+                                .toVariantList());
+            RemovalsController::instance()->refresh(std::function<void(const QString &)>());
+            done(r);
+        }));
 }
 
 void SavedSearchesController::loadPage(const QJSValue &callback)

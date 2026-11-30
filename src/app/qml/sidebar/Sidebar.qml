@@ -119,7 +119,8 @@ Item {
                 Library.refreshSavedSearches();
                 Toasts.show(qsTr("Search saved"));
             } else {
-                Toasts.show(r.status === 409 ? qsTr("Already saved") : qsTr("Could not save the search"),
+                Toasts.show(r.code === "CONFLICT" ? qsTr("Already saved")
+                                                  : qsTr("Could not save the search"),
                             { tone: "info" });
             }
         });

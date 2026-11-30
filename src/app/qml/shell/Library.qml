@@ -5,10 +5,10 @@ import Panbooru
 // Library state shared by the shell: albums, sidebar album lists, saved searches, background
 // tasks and the last removal id. Pages listen to `libraryChanged` to reload after jobs finish.
 //
-//   albums: all albums (maps from GET /api/library/albums)
+//   albums: all albums (maps from AlbumService::listAlbums)
 //   albumSidebar: {temporary: [ids], pinned: [ids]}
 //   sidebarAlbums: album maps in sidebar order (temporary first, then pinned) with `kind`
-//   savedSearches: list from GET /api/library/saved-searches
+//   savedSearches: list from AlbumService::listSavedSearches
 //   removalId: id of the last removal still undoable ("" when none); undoRemoval() restores it
 //   tasks / taskTone / taskVisible: task bar state (see TaskLogic for the map shape)
 //   signal libraryChanged(): background work that was running changed (job finished, import

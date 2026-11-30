@@ -231,32 +231,36 @@ int SourceController::matchSaved(const QVariantMap &payload)
 {
     const int token = begin();
     m_matchToken = token;
-    panbooru::app::dispatch(
-        this, "POST", "/api/library/saved-searches/match", QJsonObject::fromVariantMap(payload),
-        [this, token](const Result &r) {
+    albums()->matchSavedSearch(
+        QJsonObject::fromVariantMap(payload),
+        panbooru::app::replyOn(this, [this, token](const Result &r) {
             if (!finish(token) || token != m_matchToken || !r.ok)
                 return;
             const QJsonObject d = r.data.toObject();
             emit savedMatchFinished(token, true, r.data.isObject(), d.value("id").toString(),
                                     d.value("bookmarkLabel").toString());
-        });
+        }));
     return token;
 }
 
 void SourceController::saveSearch(const QVariantMap &payload)
 {
-    panbooru::app::dispatch(
-        this, "POST", "/api/library/saved-searches", QJsonObject::fromVariantMap(payload),
-        [this](const Result &r) {
+    const auto field = [&](const char *key) {
+        const QVariant v = payload.value(QLatin1String(key));
+        return v.isValid() && !v.isNull() ? v.toString() : QString();
+    };
+    albums()->createSavedSearch(
+        QJsonObject::fromVariantMap(payload), field("type"), field("name"),
+        panbooru::app::replyOn(this, [this](const Result &r) {
             const QJsonObject d = r.data.toObject();
-            emit saveSearchFinished(r.ok, r.status, r.status == 409, d.value("id").toString(),
-                                    d.value("bookmarkLabel").toString());
-        });
+            emit saveSearchFinished(r.ok, r.code, r.code == QLatin1String("CONFLICT"),
+                                    d.value("id").toString(), d.value("bookmarkLabel").toString());
+        }));
 }
 
 void SourceController::deleteSavedSearch(const QString &id)
 {
-    panbooru::app::dispatch(
-        this, "DELETE", "/api/library/saved-searches/" + panbooru::app::encodeSegment(id),
-        QJsonValue::Undefined, [this, id](const Result &r) { emit deleteSavedFinished(id, r.ok); });
+    albums()->deleteSavedSearch(id, panbooru::app::replyOn(this, [this, id](const Result &r) {
+        emit deleteSavedFinished(id, r.ok);
+    }));
 }
