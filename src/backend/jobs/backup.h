@@ -2,6 +2,8 @@
 
 #include "backend/backend.h"
 
+#include <QJsonObject>
+#include <QSettings>
 #include <QString>
 #include <QThreadPool>
 #include <atomic>
@@ -15,6 +17,8 @@
 ///   library.sqlite      a consistent copy made with SQLite's `VACUUM INTO`
 ///   originals/<file>    the stored originals, copied byte for byte
 ///   backup.json         {format: "panbooru-backup-1", schemaVersion, createdAt, originals, bytes}
+///   settings.json       the interface preferences (QSettings: thumbnail size, viewer options,
+///                       shortcuts, ...); restored over the current ones, other keys are kept
 /// Derivatives, cover previews, credentials and the cache are not part of it: images are
 /// regenerated lazily and the user re-enters their Gelbooru credentials once.
 ///
@@ -52,10 +56,18 @@ public:
     /// is already running or the backend is in maintenance. `done` runs on `context`'s thread.
     void backup(const QString &destination, QObject *context, std::function<void(const BackupResult &)> done);
 
+    /// Where interface preferences are read from (default: the app's QSettings). Tests point it
+    /// at a file so they never touch the user's preferences.
+    void setSettingsSource(std::function<std::unique_ptr<QSettings>()> source)
+    {
+        m_settings = std::move(source);
+    }
+
     /// (copied, total) originals while a backup runs.
     Q_SIGNAL void progress(int done, int total);
 
 private:
+    std::function<std::unique_ptr<QSettings>()> m_settings = [] { return std::make_unique<QSettings>(); };
     bool m_running = false;
     std::atomic<bool> m_cancel{false};
     QThreadPool m_pool;
@@ -66,7 +78,14 @@ private:
 /// no originals. Call it BEFORE a Backend is opened on `paths` (it replaces `library.sqlite`).
 /// Refuses a backup written by a newer schema than this build knows. Missing or truncated
 /// original files abort the restore.
-BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths);
+/// With `settings`, the backup's interface preferences are written into it as well.
+BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths,
+                           QSettings *settings = nullptr);
+
+/// Every key of `settings` as JSON (values converted with QJsonValue::fromVariant).
+QJsonObject exportSettings(const QSettings &settings);
+/// Writes the keys of `values` into `settings` (other keys stay).
+void importSettings(QSettings &settings, const QJsonObject &values);
 
 /// Checks that `backupFolder` is a backup this build can restore (description, schema version,
 /// database intact) without touching any library. Fills `originals`, `bytes`, `createdAt` and
@@ -83,6 +102,7 @@ bool restorePending(const DataPaths &paths);
 /// (database, originals, derivatives, cover previews) is moved into a new `Replaced-library-...`
 /// folder inside `paths.root` first and put back when the restore fails; `outcome` says which.
 /// Returns false (and leaves everything alone) when nothing was scheduled.
-bool applyPendingRestore(const DataPaths &paths, BackupResult *outcome = nullptr);
+bool applyPendingRestore(const DataPaths &paths, BackupResult *outcome = nullptr,
+                         QSettings *settings = nullptr);
 
 } // namespace panbooru::backend::jobs

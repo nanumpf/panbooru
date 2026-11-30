@@ -148,6 +148,8 @@ void BackupService::backup(const QString &destination, QObject *context,
     m_running = true;
     m_cancel = false;
     backend().setMaintenance(true); // writes are refused from here on
+    // Preferences are read here, on the GUI thread; the pool only writes the file.
+    const QJsonObject settings = exportSettings(*m_settings());
 
     auto finish = [this, folder, reply](BackupResult r) {
         r.folder = folder;
@@ -166,13 +168,13 @@ void BackupService::backup(const QString &destination, QObject *context,
             if (!q.exec(QStringLiteral("vacuum into ") + sqlQuote(target)))
                 *snapshotError = q.lastError().text();
         },
-        this, [this, folder, snapshotError, finish] {
+        this, [this, folder, snapshotError, finish, settings] {
             if (!snapshotError->isEmpty()) {
                 finish(failure(QStringLiteral("The library database could not be copied")));
                 return;
             }
             const DataPaths paths = backend().paths();
-            m_pool.start([this, folder, paths, finish] {
+            m_pool.start([this, folder, paths, finish, settings] {
                 auto result = std::make_shared<BackupResult>();
                 const QList<FileCopy> files = listFiles(paths.originals());
                 qint64 bytes = 0;
@@ -195,6 +197,14 @@ void BackupService::backup(const QString &destination, QObject *context,
                     const int total = int(files.size());
                     QMetaObject::invokeMethod(this, [this, copied, total] { emit progress(copied, total); },
                                               Qt::QueuedConnection);
+                }
+                if (ok) {
+                    QFile prefs(folder + QStringLiteral("/settings.json"));
+                    if (!prefs.open(QIODevice::WriteOnly) ||
+                        prefs.write(QJsonDocument(settings).toJson()) < 0) {
+                        error = QStringLiteral("The preferences could not be written");
+                        ok = false;
+                    }
                 }
                 if (ok) {
                     QJsonObject manifest{{"format", QLatin1String(kBackupFormat)},
@@ -268,7 +278,25 @@ BackupResult inspectBackup(const QString &backupFolder)
     return info;
 }
 
-BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths)
+QJsonObject exportSettings(const QSettings &settings)
+{
+    QJsonObject out;
+    for (const QString &key : settings.allKeys()) {
+        const QJsonValue v = QJsonValue::fromVariant(settings.value(key));
+        if (!v.isNull() && !v.isUndefined())
+            out.insert(key, v);
+    }
+    return out;
+}
+
+void importSettings(QSettings &settings, const QJsonObject &values)
+{
+    for (auto it = values.begin(); it != values.end(); ++it)
+        settings.setValue(it.key(), it.value().toVariant());
+    settings.sync();
+}
+
+BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths, QSettings *settings)
 {
     const BackupResult info = inspectBackup(backupFolder);
     if (!info.ok)
@@ -328,6 +356,11 @@ BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths)
     });
     if (!cleaned)
         return failure(QStringLiteral("The restored library could not be opened"));
+    if (settings) {
+        QFile prefs(folder.filePath(QStringLiteral("settings.json")));
+        if (prefs.open(QIODevice::ReadOnly)) // older backups have none
+            importSettings(*settings, QJsonDocument::fromJson(prefs.readAll()).object());
+    }
     result.ok = true;
     result.folder = backupFolder;
     result.schemaVersion = actual;
@@ -370,7 +403,7 @@ bool restorePending(const DataPaths &paths)
     return QFileInfo::exists(pendingFile(paths));
 }
 
-bool applyPendingRestore(const DataPaths &paths, BackupResult *outcome)
+bool applyPendingRestore(const DataPaths &paths, BackupResult *outcome, QSettings *settings)
 {
     QFile pending(pendingFile(paths));
     if (!pending.open(QIODevice::ReadOnly))
@@ -419,7 +452,7 @@ bool applyPendingRestore(const DataPaths &paths, BackupResult *outcome)
             putBack();
             result = failure(QStringLiteral("The current library could not be moved aside"));
         } else {
-            result = restoreBackup(folder, paths);
+            result = restoreBackup(folder, paths, settings);
             if (result.ok) {
                 result.replaced = moved.isEmpty() ? QString() : aside;
                 if (moved.isEmpty())

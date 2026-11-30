@@ -5,6 +5,7 @@
 #include "svccall.h"
 
 #include <QFile>
+#include <QSettings>
 #include <QtTest>
 
 using namespace panbooru::backend;
@@ -122,6 +123,42 @@ private slots:
         QCOMPARE(readFile(paths.originals() + "/" + hash2), QByteArray(3017, 'c'));
         QCOMPARE(readFile(paths.originals() + "/nested/deeper/file.bin"), QByteArray("nested"));
         QVERIFY(svc::favoriteSuggestions(svc::be(backend), "ca").ok);
+    }
+
+    void preferencesTravelWithTheBackup()
+    {
+        DataDir source;
+        QTemporaryDir prefs;
+        const QString before = prefs.path() + "/before.ini";
+        {
+            QSettings s(before, QSettings::IniFormat);
+            s.setValue("panbooru-row-height", 230);
+            s.setValue("quick/advance", false);
+            s.setValue("shortcuts/next", QStringList{"J", "Right"});
+        }
+        QString backupFolder;
+        {
+            auto backend = source.open();
+            backend->service<BackupService>()->setSettingsSource(
+                [before] { return std::make_unique<QSettings>(before, QSettings::IniFormat); });
+            QTemporaryDir target;
+            const BackupResult r = runBackup(*backend, target.path());
+            QVERIFY2(r.ok, qPrintable(r.error));
+            const QJsonObject saved =
+                QJsonDocument::fromJson(readFile(r.folder + "/settings.json")).object();
+            QCOMPARE(saved.value("panbooru-row-height").toInt(), 230);
+            backupFolder = source.dir.path() + "/kept";
+            QVERIFY(QDir().rename(r.folder, backupFolder));
+        }
+        DataDir fresh;
+        QSettings after(prefs.path() + "/after.ini", QSettings::IniFormat);
+        after.setValue("panbooru-row-height", 150);
+        after.setValue("local/only", "kept");
+        QVERIFY(restoreBackup(backupFolder, fresh.paths(), &after).ok);
+        QCOMPARE(after.value("panbooru-row-height").toInt(), 230);
+        QCOMPARE(after.value("quick/advance").toBool(), false);
+        QCOMPARE(after.value("shortcuts/next").toStringList(), (QStringList{"J", "Right"}));
+        QCOMPARE(after.value("local/only").toString(), QString("kept"));
     }
 
     void restoreRefusesANonEmptyLibrary()

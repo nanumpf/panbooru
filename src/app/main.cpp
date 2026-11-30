@@ -16,6 +16,7 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
 
@@ -99,7 +100,8 @@ int main(int argc, char *argv[])
     // A restore scheduled from Settings replaces the library before anything opens it.
     if (restoring) {
         panbooru::backend::jobs::BackupResult restored;
-        if (panbooru::backend::jobs::applyPendingRestore(paths, &restored)) {
+        QSettings settings; // the backup's interface preferences come back too
+        if (panbooru::backend::jobs::applyPendingRestore(paths, &restored, &settings)) {
             if (restored.ok)
                 qInfo().noquote() << "Restored the library from a backup;" << restored.originals
                                   << "originals";
