@@ -55,7 +55,6 @@ FocusScope {
     property real probedSize: -1
     property bool albumOpen: false
     property int favTick: 0
-    property string fallbackFavId: ""
     property bool removing: false
     property int _prevVisibility: Window.Windowed
 
@@ -66,11 +65,7 @@ FocusScope {
 
     // --- current post ------------------------------------------------------------------------
     function postAt(i) { return i >= 0 && i < posts.length ? posts[i] : null; }
-    function indexOfId(id) {
-        for (let i = 0; i < posts.length; ++i)
-            if (posts[i].id === id) return i;
-        return -1;
-    }
+    function indexOfId(id) { return ViewerLogic.indexOfId(posts, id); }
     function showIndex(i) {
         const p = postAt(i);
         if (!p || (current && current.id === p.id))
@@ -124,22 +119,20 @@ FocusScope {
         albumOpen = false;
         refreshTags();
         probeFileSize();
-        lookupFallbackFavorite();
         prefetch();
-        if (index >= posts.length - 6 && posts.length > 0)
+        if (ViewerLogic.wantsMore(index, posts.length))
             loadMoreRequested();
     }
 
     function move(delta, keyboard) {
         if (!current || removing || morphPhase !== "" || closing)
             return;
-        const at = indexOfId(current.id);
-        const next = postAt(at + delta);
-        if (!next)
+        const target = ViewerLogic.step(posts, current.id, delta);
+        if (target < 0)
             return;
         direction = delta > 0 ? 1 : -1;
         stage.direction = direction;
-        goTo(at + delta);
+        goTo(target);
         if (keyboard)
             hideControls();
     }
@@ -193,51 +186,17 @@ FocusScope {
     }
 
     // --- favorites / albums / download ---------------------------------------------------------
-    readonly property bool hasFavorites: typeof Favorites !== "undefined"
     Connections {
-        target: root.hasFavorites ? Favorites : null
-        ignoreUnknownSignals: true
+        target: Favorites
         function onChanged() { root.favTick++; }
     }
     function isFavorite() {
         favTick;
-        if (!current)
-            return false;
-        if (hasFavorites)
-            return Favorites.isFavorite(current);
-        return source === "favorites" || fallbackFavId !== "";
-    }
-    function lookupFallbackFavorite() {
-        fallbackFavId = "";
-        if (hasFavorites || !current || source === "favorites")
-            return;
-        const id = current.id;
-        FavoritesController.lookup([String(current.remoteId || id)], function (r) {
-            if (r.ok && root.current && root.current.id === id && r.data.favorites && r.data.favorites.length)
-                root.fallbackFavId = r.data.favorites[0].itemId;
-        });
+        return current !== null && Favorites.isFavorite(current);
     }
     function toggleFavorite() {
-        if (!current)
-            return;
-        if (hasFavorites) {
+        if (current)
             Favorites.toggle(current, function () {});
-            return;
-        }
-        const p = current;
-        if (fallbackFavId) {
-            const old = fallbackFavId;
-            fallbackFavId = "";
-            FavoritesController.remove(old, function (r) {
-                if (!r.ok) { root.fallbackFavId = old; root.notify(r.message); }
-            });
-        } else {
-            fallbackFavId = "pending";
-            FavoritesController.add(p, function (r) {
-                if (r.ok) root.fallbackFavId = r.data.itemId;
-                else { root.fallbackFavId = ""; root.notify(r.message); }
-            });
-        }
     }
     function notify(message) {
         Toasts.show(message || qsTr("Something went wrong."), { tone: "info" });
@@ -245,8 +204,6 @@ FocusScope {
     function toggleAlbum(full) {
         if (!current)
             return;
-        if (typeof AlbumPicker === "undefined" && !_pickerComponent())
-            return notify(qsTr("Album picker is not available yet."));
         const picker = _picker();
         if (picker && picker.opened) {
             picker.close();
@@ -277,9 +234,7 @@ FocusScope {
     function download() {
         if (!current)
             return;
-        const types = { "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp",
-                        "video/mp4": ".mp4", "video/webm": ".webm" };
-        const name = (current.remoteId || current.id) + (types[current.mediaType] || "");
+        const name = ViewerLogic.downloadName(current);
         Api.download(stage.mediaBase + "?download=1", name, function (r) {
             if (!r.ok)
                 root.notify(r.message || qsTr("Download failed."));
@@ -287,7 +242,7 @@ FocusScope {
     }
     function openExternal() {
         if (current)
-            Qt.openUrlExternally("https://gelbooru.com/index.php?page=post&s=view&id=" + Api.encode(current.remoteId || current.id));
+            Qt.openUrlExternally(ViewerLogic.externalUrl(current));
     }
 
     // --- removal (album / favorites), section 26 ----------------------------------------------
@@ -295,9 +250,8 @@ FocusScope {
         if (!library || !current || removing)
             return;
         const id = current.id;
-        const at = indexOfId(id);
-        const nextPost = postAt(at + 1) || postAt(at - 1);
-        const nextId = nextPost ? nextPost.id : "";
+        const after = ViewerLogic.afterRemoval(posts, id);
+        const nextId = after.nextId;
         removing = true;
         const done = function (r) {
             if (!r.ok) {
@@ -306,7 +260,7 @@ FocusScope {
                 return;
             }
             departure.start(stage);
-            root.direction = nextPost && at + 1 < root.posts.length ? 1 : -1;
+            root.direction = after.direction;
             stage.direction = root.direction;
             root.removed(id);
             Qt.callLater(function () {
@@ -352,26 +306,19 @@ FocusScope {
     }
     function toggleFullscreen() { setFullscreen(!fullscreen); }
 
-    readonly property bool hasLayers: typeof Layers !== "undefined"
-    readonly property bool hasShortcuts: typeof Shortcuts !== "undefined"
     QtObject { id: fsOwner }
     onFullscreenChanged: {
-        if (!hasLayers)
-            return;
         if (fullscreen)
             Layers.push(fsOwner, function () { root.setFullscreen(false); });
         else
             Layers.remove(fsOwner);
     }
     function pushLayers() {
-        if (hasLayers)
-            Layers.push(root, function () { root.requestClose(); });
+        Layers.push(root, function () { root.requestClose(); });
     }
     function removeLayers() {
-        if (hasLayers) {
-            Layers.remove(root);
-            Layers.remove(fsOwner);
-        }
+        Layers.remove(root);
+        Layers.remove(fsOwner);
     }
 
     // --- controls fade / cursor ---------------------------------------------------------------------
@@ -406,13 +353,11 @@ FocusScope {
         const f = Window.activeFocusItem;
         return f !== null && f !== undefined && /Slider/.test(String(f));
     }
+    // Configurable actions match through Shortcuts; the others (and unbound ones) by their
+    // fixed plain key.
     function matches(event, id, plainKey) {
-        if (typeof Shortcuts !== "undefined") {
-            try {
-                return Shortcuts.matches(event, id);
-            } catch (e) {
-            }
-        }
+        if (Shortcuts.matches(event, id))
+            return true;
         return plainKey !== undefined && event.key === plainKey
             && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier | Qt.ShiftModifier));
     }
@@ -423,20 +368,12 @@ FocusScope {
         const mods = event.modifiers;
         let handled = true;
         if (k === Qt.Key_Escape) {
-            // With the shell, Escape arrives through Layers.closeTop(); this is the standalone path.
-            if (hasLayers)
-                handled = false;
-            else if (albumOpen && _pickerObj)
-                _pickerObj.close();
-            else if (fullscreen)
-                setFullscreen(false);
-            else
-                requestClose();
+            handled = false; // Escape arrives through Layers.closeTop()
         } else if (matches(event, "remove")) {
             removeCurrent();
-        } else if (!focusedSlider() && (matches(event, "previous", Qt.Key_Left) || (!hasShortcuts && matches(event, "previous", Qt.Key_A)))) {
+        } else if (!focusedSlider() && matches(event, "previous", Qt.Key_Left)) {
             move(-1, true);
-        } else if (!focusedSlider() && (matches(event, "next", Qt.Key_Right) || (!hasShortcuts && matches(event, "next", Qt.Key_D)))) {
+        } else if (!focusedSlider() && matches(event, "next", Qt.Key_Right)) {
             move(1, true);
         } else if (event.isAutoRepeat) {
             handled = false;
