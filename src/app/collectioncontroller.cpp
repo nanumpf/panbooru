@@ -65,8 +65,22 @@ void CollectionController::onDelta(const backend::LibraryDelta &change)
                     emit postsUpdated(rows);
             }));
         break;
+    case Kind::FavoriteAdded:
+    case Kind::AlbumItemAdded:
+        if (!mine || (isAlbum() != (change.kind == Kind::AlbumItemAdded)))
+            return; // another collection; its own `changed` may still reload this one
+        // The view decides where the post goes (it knows its query and sort), or reloads.
+        if (auto *items = service<backend::library::ItemService>())
+            items->itemsById({change.itemId}, replyOn(this, [this](const Result &r) {
+                const QVariantList rows = r.data.toObject().value("items").toArray().toVariantList();
+                if (r.ok && !rows.isEmpty())
+                    emit postsAdded(rows);
+                else
+                    m_debounce.start(); // not readable here (e.g. hidden in safe mode): reload
+            }));
+        break;
     default:
-        return; // additions reload: where a new post lands depends on the query and sort
+        return;
     }
     // The coarse `changed` of this same event is covered.
     m_patched = true;

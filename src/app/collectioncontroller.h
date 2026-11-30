@@ -22,8 +22,9 @@
 ///
 /// Changes arrive in two grades. Removals and item updates are patched in place:
 /// `postsRemoved(ids)` (drop those rows) and `postsUpdated(items)` (replace those rows; same shape
-/// as `load`'s items). Anything else (an added post, bulk imports) fires `contentChanged()`
-/// (debounced) and the view reloads.
+/// as `load`'s items), and an added post arrives as `postsAdded(items)` (same shape; the view
+/// places it, or reloads when its query or sort leaves the position open). Anything else (bulk
+/// imports, other changes) fires `contentChanged()` (debounced) and the view reloads.
 class CollectionController : public QObject, public panbooru::app::BackendClient, public QQmlParserStatus
 {
     Q_OBJECT
@@ -64,6 +65,7 @@ signals:
     void contentChanged();
     void postsRemoved(const QStringList &ids);
     void postsUpdated(const QVariantList &items);
+    void postsAdded(const QVariantList &items);
 
 protected:
     void backendChanged() override;

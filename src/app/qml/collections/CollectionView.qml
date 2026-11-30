@@ -52,6 +52,7 @@ FocusScope {
         // Patched in place, no reload: removed rows go, updated rows (an original arrived) swap.
         onPostsRemoved: ids => view.dropLocal(ids)
         onPostsUpdated: rows => view.replaceLocal(rows)
+        onPostsAdded: rows => view.addLocal(rows)
     }
 
     function load(applyQuery, applySort) {
@@ -110,7 +111,7 @@ FocusScope {
     Component.onDestruction: Layers.remove(view)
 
     // No Library.libraryChanged reload: every change to this collection reaches `store` as a
-    // patch (postsRemoved/postsUpdated) or as contentChanged.
+    // patch (postsRemoved/postsUpdated/postsAdded) or as contentChanged.
 
     // ---- suggestions ----
     property var suggestions: []
@@ -172,6 +173,22 @@ FocusScope {
             return; // not in this view
         items = next;
         posts = filtered(CollectionData.galleryPosts(items));
+    }
+
+    /// A post was just added. With no query and the "Date added" sort it goes first (filters
+    /// still apply); any other query or sort decides its place on the backend, so reload.
+    function addLocal(rows) {
+        if (query.trim() !== "" || sort !== "Date added" || items.length === 0) {
+            reload();
+            return;
+        }
+        const fresh = {};
+        rows.forEach(r => fresh[r.id] = true);
+        const added = rows.filter(r => !items.some(i => i.id === r.id)).length;
+        items = rows.concat(items.filter(i => !fresh[i.id]));
+        posts = filtered(CollectionData.galleryPosts(rows)).concat(posts.filter(p => !fresh[p.id]));
+        if (isAlbum && album && added > 0)
+            album = Object.assign({}, album, { itemCount: album.itemCount + added });
     }
 
     function offerUndo(count) {

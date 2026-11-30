@@ -22,8 +22,13 @@ private slots:
         QVERIFY(empty.ok);
         QVERIFY(empty.data.toObject().value("items").toArray().isEmpty());
 
+        // A new favorite arrives as a patch with its row, without a reload.
+        QSignalSpy added(&favorites, &CollectionController::postsAdded);
         const QString item = makeItem(tb, "100", "a.jpg");
-        QTRY_VERIFY(content.count() >= 1);
+        QTRY_COMPARE(added.count(), 1);
+        QCOMPARE(added.first().first().toList().first().toMap().value("id").toString(), item);
+        QTest::qWait(150);
+        QCOMPARE(content.count(), 0);
         const Result loaded = await([&](auto cb) { favorites.load("solo", "Newest", cb); });
         QVERIFY(loaded.ok);
         const QJsonObject data = loaded.data.toObject();
@@ -69,6 +74,20 @@ private slots:
         CollectionController collection(tb.backend.get());
         collection.setKind("album");
         collection.setAlbumId(album);
+        CollectionController favorites(tb.backend.get());
+
+        // Adding to this album patches it; the favorites view is not told about it.
+        QSignalSpy added(&collection, &CollectionController::postsAdded);
+        QSignalSpy favoritesAdded(&favorites, &CollectionController::postsAdded);
+        const QString second = makeItem(tb, "6", "c.jpg");
+        QTRY_COMPARE(favoritesAdded.count(), 1); // makeItem favorites it
+        favoritesAdded.clear();
+        QVERIFY(await([&](auto cb) { albums.addPost(album, {{"itemId", second}}, cb); }).ok);
+        QTRY_COMPARE(added.count(), 1);
+        QCOMPARE(added.first().first().toList().first().toMap().value("id").toString(), second);
+        QTest::qWait(100);
+        QCOMPARE(favoritesAdded.count(), 0);
+        QVERIFY(await([&](auto cb) { collection.removeItem(second, cb); }).ok);
         const Result loaded = await([&](auto cb) { collection.load("", "Date added", cb); });
         QVERIFY(loaded.ok);
         const QJsonObject data = loaded.data.toObject();
