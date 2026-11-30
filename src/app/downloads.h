@@ -50,7 +50,7 @@ public:
     Q_ENUM(Role)
 
     explicit Downloads(panbooru::backend::Downloader *downloader, QObject *parent = nullptr);
-    static Downloads *create(QQmlEngine *, QJSEngine *);
+    static Downloads *create(QQmlEngine *engine, QJSEngine *);
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;

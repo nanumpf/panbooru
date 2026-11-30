@@ -1,4 +1,5 @@
 #include "albummembershipcontroller.h"
+#include "appcontext.h"
 
 #include "backend/library/albumservice.h"
 #include "backendaccess.h"
@@ -38,10 +39,6 @@ DragPost dragFrom(const QVariantMap &map)
     return post;
 }
 
-backend::AlbumService *albumService()
-{
-    return service<backend::AlbumService>();
-}
 } // namespace
 
 AlbumMembershipController::AlbumMembershipController(QObject *parent) : QObject(parent)
@@ -49,6 +46,20 @@ AlbumMembershipController::AlbumMembershipController(QObject *parent) : QObject(
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(40);
     connect(&m_debounce, &QTimer::timeout, this, &AlbumMembershipController::membershipChanged);
+}
+
+AlbumMembershipController::AlbumMembershipController(panbooru::backend::Backend *backend, QObject *parent) : AlbumMembershipController(parent)
+{
+    setBackend(backend);
+}
+
+AlbumMembershipController *AlbumMembershipController::create(QQmlEngine *engine, QJSEngine *)
+{
+    return new AlbumMembershipController(panbooru::app::AppContext::backendOf(engine));
+}
+
+void AlbumMembershipController::backendChanged()
+{
     if (backend::Backend *be = appBackend())
         connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
             if (kind == QLatin1String("albums"))
@@ -143,14 +154,14 @@ void AlbumMembershipController::applyChoice(const QString &albumId, const QVaria
     if (plan.kind == Kind::Remove) {
         kind = QStringLiteral("remove");
         for (const QString &itemId : plan.removeItemIds)
-            calls.push_back([albumId, itemId](backend::Reply reply) {
+            calls.push_back([this, albumId, itemId](backend::Reply reply) {
                 albumService()->removeAlbumItem(albumId, itemId, std::move(reply));
             });
     } else if (plan.kind == Kind::Add) {
         kind = QStringLiteral("add");
         for (const QVariant &post : posts) {
             const QJsonObject payload = panbooru::core::membershipPayload(dragFrom(post.toMap()));
-            calls.push_back([albumId, payload](backend::Reply reply) {
+            calls.push_back([this, albumId, payload](backend::Reply reply) {
                 albumService()->addAlbumItem(albumId, payload, std::move(reply));
             });
         }
@@ -177,4 +188,9 @@ void AlbumMembershipController::applyChoice(const QString &albumId, const QVaria
     applyChoice(albumId, posts, memberships, [this, callback](const QString &kind) {
         library::callJs(this, callback, {kind});
     });
+}
+
+backend::AlbumService *AlbumMembershipController::albumService() const
+{
+    return service<backend::AlbumService>();
 }

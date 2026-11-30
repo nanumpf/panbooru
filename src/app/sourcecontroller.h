@@ -48,7 +48,7 @@ class QJsonObject;
 ///   matchSaved(payload) -> token; savedMatchFinished(token, ok, matched, id, bookmarkLabel)
 ///   saveSearch(payload) -> saveSearchFinished(ok, code, conflict, id, bookmarkLabel)
 ///   deleteSavedSearch(id) -> deleteSavedFinished(id, ok)
-class SourceController : public QObject
+class SourceController : public QObject, public panbooru::app::BackendClient
 {
     Q_OBJECT
     QML_NAMED_ELEMENT(SourceController)
@@ -58,7 +58,11 @@ class SourceController : public QObject
     Q_PROPERTY(int consecutiveFailures READ consecutiveFailures NOTIFY rateLimitChanged)
 
 public:
-    explicit SourceController(QObject *parent = nullptr);
+    /// Not default-constructible on purpose: QML must use `create` (which supplies the backend).
+    explicit SourceController(QObject *parent);
+    explicit SourceController(panbooru::backend::Backend *backend, QObject *parent = nullptr);
+    /// The engine's backend (AppContext).
+    static SourceController *create(QQmlEngine *engine, QJSEngine *);
 
     bool rateLimited() const { return m_limited; }
     int retryAfterMs() const { return m_retryAfterMs; }
@@ -91,6 +95,9 @@ signals:
                             const QString &bookmarkLabel);
     void deleteSavedFinished(const QString &id, bool ok);
 
+protected:
+    void backendChanged() override;
+
 private:
     int begin();
     bool finish(int token) { return m_active.remove(token); }
@@ -101,13 +108,13 @@ private:
     };
     void sendSearch(int token, const SearchArgs &args, int attempt);
     static bool isTransient(const panbooru::backend::Result &r);
-    static panbooru::backend::SourceService *source()
+    panbooru::backend::SourceService *source() const
     {
-        return panbooru::app::service<panbooru::backend::SourceService>();
+        return service<panbooru::backend::SourceService>();
     }
-    static panbooru::backend::AlbumService *albums()
+    panbooru::backend::AlbumService *albums() const
     {
-        return panbooru::app::service<panbooru::backend::AlbumService>();
+        return service<panbooru::backend::AlbumService>();
     }
     void applyStatus(bool limited, int retryAfterMs, int failures);
 

@@ -1,5 +1,9 @@
 #pragma once
 
+#include <QQmlParserStatus>
+
+#include "backendaccess.h"
+
 #include "backend/jobs/backup.h"
 
 #include <QObject>
@@ -18,9 +22,10 @@
 /// A restore replaces the library the app is running on, so it happens on the next start (see
 /// `jobs::applyPendingRestore`); `restartNow` quits and starts the app again. `lastRestore`
 /// describes the restore done at this start, if any: `{ok, error, folder, replaced, originals}`.
-class BackupController : public QObject
+class BackupController : public QObject, public panbooru::app::BackendClient, public QQmlParserStatus
 {
     Q_OBJECT
+    Q_INTERFACES(QQmlParserStatus)
     QML_ELEMENT
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
     Q_PROPERTY(QString phase READ phase NOTIFY stateChanged)
@@ -31,6 +36,10 @@ class BackupController : public QObject
     Q_PROPERTY(QString defaultFolder READ defaultFolder CONSTANT)
 public:
     explicit BackupController(QObject *parent = nullptr);
+    explicit BackupController(panbooru::backend::Backend *backend, QObject *parent = nullptr);
+    void classBegin() override {}
+    /// Created by QML: works on the engine's backend unless one was set.
+    void componentComplete() override;
 
     /// "" (idle), "backup", "inspect" or "restore".
     QString phase() const { return m_phase; }
@@ -58,6 +67,9 @@ signals:
     /// The restore is recorded; `restartNow` performs it.
     void restoreScheduled();
     void failed(const QString &message);
+
+protected:
+    void backendChanged() override;
 
 private:
     void setPhase(const QString &phase);

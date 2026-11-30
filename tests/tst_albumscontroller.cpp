@@ -16,16 +16,14 @@ class TstAlbumsController : public QObject
     }
 
 private slots:
-    void cleanup() { panbooru::app::setAppBackend(nullptr); }
 
     void createRenamePinOpenCloseRemove()
     {
         TestBackend tb;
-        panbooru::app::setAppBackend(tb.backend.get());
-        AlbumsController albums;
+        AlbumsController albums(tb.backend.get());
         QSignalSpy sidebar(&albums, &AlbumsController::albumSidebarChanged);
 
-        const Result created = await([&](auto cb) { albums.create("First", cb); });
+        const Result created = await([&](auto cb) { albums.createAlbum("First", cb); });
         QVERIFY(created.ok);
         const QString id = created.data.toObject().value("id").toString();
         QVERIFY(!id.isEmpty());
@@ -61,11 +59,10 @@ private slots:
     void itemsAndDrops()
     {
         TestBackend tb;
-        panbooru::app::setAppBackend(tb.backend.get());
-        AlbumsController albums;
+        AlbumsController albums(tb.backend.get());
         const QString item = makeItem(tb, "100", "a.jpg");
         const QString album =
-            await([&](auto cb) { albums.create("A", cb); }).data.toObject().value("id").toString();
+            await([&](auto cb) { albums.createAlbum("A", cb); }).data.toObject().value("id").toString();
 
         QVERIFY(await([&](auto cb) { albums.addPost(album, {{"itemId", item}}, cb); }).ok);
         QTRY_COMPARE(firstAlbum(albums).value("itemCount").toInt(), 1);
@@ -92,27 +89,25 @@ private slots:
     void coverAndErrors()
     {
         TestBackend tb;
-        panbooru::app::setAppBackend(tb.backend.get());
-        AlbumsController albums;
+        AlbumsController albums(tb.backend.get());
         const QString item = makeItem(tb, "7", "c.jpg");
         const QString album =
-            await([&](auto cb) { albums.create("C", cb); }).data.toObject().value("id").toString();
+            await([&](auto cb) { albums.createAlbum("C", cb); }).data.toObject().value("id").toString();
         QVERIFY(await([&](auto cb) { albums.addPost(album, {{"itemId", item}}, cb); }).ok);
         QVERIFY(await([&](auto cb) { albums.setCover(album, {item, QVariant(), QVariant(), QVariant()}, cb); }).ok);
         QTRY_VERIFY(firstAlbum(albums).value("cover").toMap().value("saved").toBool());
         QVERIFY(!await([&](auto cb) { albums.setCover(album, {QVariant(), QVariant()}, cb); }).ok);
-        QVERIFY(!await([&](auto cb) { albums.create("", cb); }).ok);
+        QVERIFY(!await([&](auto cb) { albums.createAlbum("", cb); }).ok);
     }
 
     void showInSafeMode()
     {
         TestBackend tb;
-        panbooru::app::setAppBackend(tb.backend.get());
-        AlbumsController albums;
+        AlbumsController albums(tb.backend.get());
         const QString marked =
-            await([&](auto cb) { albums.create("Marked", cb); }).data.toObject().value("id").toString();
+            await([&](auto cb) { albums.createAlbum("Marked", cb); }).data.toObject().value("id").toString();
         const QString plain =
-            await([&](auto cb) { albums.create("Plain", cb); }).data.toObject().value("id").toString();
+            await([&](auto cb) { albums.createAlbum("Plain", cb); }).data.toObject().value("id").toString();
         QTRY_COMPARE(albums.albums().size(), 2);
         for (const QVariant &a : albums.albums())
             QCOMPARE(a.toMap().value("showInSafeMode").toBool(), false);

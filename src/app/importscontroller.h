@@ -1,5 +1,9 @@
 #pragma once
 
+#include <QQmlParserStatus>
+
+#include "backendaccess.h"
+
 #include <QAbstractListModel>
 #include <QPointer>
 #include <QQmlEngine>
@@ -19,9 +23,10 @@
 ///   ImportsController { id: imports; source: jobs
 ///       onStarted: ...; onStartFailed: message => ... }
 ///   imports.start(Selection.importRequest(...)); imports.pause(id); imports.pauseAll()
-class ImportsController : public QAbstractListModel
+class ImportsController : public QAbstractListModel, public panbooru::app::BackendClient, public QQmlParserStatus
 {
     Q_OBJECT
+    Q_INTERFACES(QQmlParserStatus)
     QML_ELEMENT
     Q_PROPERTY(JobsModel *source READ source WRITE setSource NOTIFY sourceChanged)
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
@@ -44,6 +49,10 @@ public:
     };
 
     explicit ImportsController(QObject *parent = nullptr);
+    explicit ImportsController(panbooru::backend::Backend *backend, QObject *parent = nullptr);
+    void classBegin() override {}
+    /// Created by QML: works on the engine's backend unless one was set.
+    void componentComplete() override;
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -71,6 +80,9 @@ signals:
     void finishedChanged();
     void started(const QVariantMap &importView);
     void startFailed(const QString &message);
+
+protected:
+    void backendChanged() override;
 
 private:
     void onTasks(const QVariantMap &tasks);

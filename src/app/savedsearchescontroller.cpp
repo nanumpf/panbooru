@@ -1,4 +1,5 @@
 #include "savedsearchescontroller.h"
+#include "appcontext.h"
 
 #include "backend/library/albumservice.h"
 #include "backend/source/sourceservice.h"
@@ -14,10 +15,6 @@ using panbooru::backend::Result;
 
 namespace
 {
-backend::AlbumService *albumService()
-{
-    return service<backend::AlbumService>();
-}
 
 /// A string field, null when absent (the service then keeps or derives the value).
 QString optionalField(const QVariantMap &body, const char *key)
@@ -43,6 +40,20 @@ SavedSearchesController::SavedSearchesController(QObject *parent)
         refresh([](const Result &) {});
         emit contentChanged();
     });
+}
+
+SavedSearchesController::SavedSearchesController(panbooru::backend::Backend *backend, QObject *parent) : SavedSearchesController(parent)
+{
+    setBackend(backend);
+}
+
+SavedSearchesController *SavedSearchesController::create(QQmlEngine *engine, QJSEngine *)
+{
+    return new SavedSearchesController(panbooru::app::AppContext::backendOf(engine));
+}
+
+void SavedSearchesController::backendChanged()
+{
     if (backend::Backend *be = appBackend())
         connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
             if (kind == QLatin1String("saved"))
@@ -76,16 +87,16 @@ void SavedSearchesController::refresh(const QJSValue &callback)
     refresh(library::jsDone(this, callback));
 }
 
-void SavedSearchesController::create(const QVariantMap &body, Done done)
+void SavedSearchesController::createSaved(const QVariantMap &body, Done done)
 {
     albumService()->createSavedSearch(QJsonObject::fromVariantMap(body),
                                       optionalField(body, "type"), optionalField(body, "name"),
                                       replyOn(this, std::move(done)));
 }
 
-void SavedSearchesController::create(const QVariantMap &body, const QJSValue &callback)
+void SavedSearchesController::createSaved(const QVariantMap &body, const QJSValue &callback)
 {
-    create(body, library::jsDone(this, callback));
+    createSaved(body, library::jsDone(this, callback));
 }
 
 void SavedSearchesController::update(const QString &id, const QVariantMap &body, Done done)
@@ -154,7 +165,6 @@ void SavedSearchesController::loadPage(Done done)
                                 .value(QStringLiteral("savedSearches"))
                                 .toArray()
                                 .toVariantList());
-            RemovalsController::instance()->refresh(std::function<void(const QString &)>());
             done(r);
         }));
 }
@@ -203,4 +213,9 @@ void SavedSearchesController::loadPreview(const QString &query, const QStringLis
     loadPreview(query, ratings, [this, callback](const QVariantList &picks) {
         library::callJs(this, callback, {QVariant(picks)});
     });
+}
+
+backend::AlbumService *SavedSearchesController::albumService() const
+{
+    return service<backend::AlbumService>();
 }

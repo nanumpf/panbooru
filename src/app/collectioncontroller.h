@@ -1,5 +1,9 @@
 #pragma once
 
+#include <QQmlParserStatus>
+
+#include "backendaccess.h"
+
 #include <QJSValue>
 #include <QObject>
 #include <QQmlEngine>
@@ -18,9 +22,10 @@
 ///
 /// `contentChanged()` fires (debounced) when the backend reports changes to what the view shows
 /// (favorites, album membership, item availability); the view reloads from it.
-class CollectionController : public QObject
+class CollectionController : public QObject, public panbooru::app::BackendClient, public QQmlParserStatus
 {
     Q_OBJECT
+    Q_INTERFACES(QQmlParserStatus)
     QML_NAMED_ELEMENT(CollectionController)
     Q_PROPERTY(QString kind READ kind WRITE setKind NOTIFY kindChanged)
     Q_PROPERTY(QString albumId READ albumId WRITE setAlbumId NOTIFY albumIdChanged)
@@ -29,6 +34,10 @@ public:
     using Done = panbooru::app::library::Done;
 
     explicit CollectionController(QObject *parent = nullptr);
+    explicit CollectionController(panbooru::backend::Backend *backend, QObject *parent = nullptr);
+    void classBegin() override {}
+    /// Created by QML: works on the engine's backend unless one was set.
+    void componentComplete() override;
 
     QString kind() const { return m_kind; }
     void setKind(const QString &kind);
@@ -51,6 +60,9 @@ signals:
     void kindChanged();
     void albumIdChanged();
     void contentChanged();
+
+protected:
+    void backendChanged() override;
 
 private:
     bool isAlbum() const { return m_kind == QLatin1String("album"); }

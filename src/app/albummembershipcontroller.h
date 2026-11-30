@@ -1,5 +1,12 @@
 #pragma once
 
+#include "backendaccess.h"
+
+namespace panbooru::backend
+{
+class AlbumService;
+}
+
 #include <QJSValue>
 #include <QObject>
 #include <QQmlEngine>
@@ -20,7 +27,7 @@
 ///   applyChoice(albumId, posts, memberships, cb)   cb("add" | "remove" | "failed" | "noop"):
 ///       removes the posts from the album when all are in it, else adds the missing ones
 ///   membershipChanged()                  debounced `Backend::changed("albums")`
-class AlbumMembershipController : public QObject
+class AlbumMembershipController : public QObject, public panbooru::app::BackendClient
 {
     Q_OBJECT
     QML_NAMED_ELEMENT(AlbumMembershipController)
@@ -29,7 +36,11 @@ class AlbumMembershipController : public QObject
 public:
     using Done = panbooru::app::library::Done;
 
-    explicit AlbumMembershipController(QObject *parent = nullptr);
+    /// Not default-constructible on purpose: QML must use `create` (which supplies the backend).
+    explicit AlbumMembershipController(QObject *parent);
+    explicit AlbumMembershipController(panbooru::backend::Backend *backend, QObject *parent = nullptr);
+    /// The engine's backend (AppContext).
+    static AlbumMembershipController *create(QQmlEngine *engine, QJSEngine *);
 
     Q_INVOKABLE void lookup(const QString &albumId, const QStringList &remoteIds,
                             const QJSValue &callback = QJSValue());
@@ -48,6 +59,10 @@ public:
 
 signals:
     void membershipChanged();
+
+protected:
+    void backendChanged() override;
+    panbooru::backend::AlbumService *albumService() const;
 
 private:
     QTimer m_debounce;

@@ -1,5 +1,9 @@
 #pragma once
 
+#include <QQmlParserStatus>
+
+#include "backendaccess.h"
+
 #include <QAbstractListModel>
 #include <QQmlEngine>
 #include <QVariantList>
@@ -22,9 +26,10 @@
 ///
 ///   JobsModel { id: jobs; active: true }
 ///   jobs.retry(id); jobs.dismiss(id); jobs.cancel(id); jobs.pauseAll(); jobs.resumeAll()
-class JobsModel : public QAbstractListModel
+class JobsModel : public QAbstractListModel, public panbooru::app::BackendClient, public QQmlParserStatus
 {
     Q_OBJECT
+    Q_INTERFACES(QQmlParserStatus)
     QML_ELEMENT
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
@@ -34,6 +39,10 @@ public:
     enum Role { IdRole = Qt::UserRole + 1, StateRole, ProgressRole, ErrorRole, ItemIdRole };
 
     explicit JobsModel(QObject *parent = nullptr);
+    explicit JobsModel(panbooru::backend::Backend *backend, QObject *parent = nullptr);
+    void classBegin() override {}
+    /// Created by QML: works on the engine's backend unless one was set.
+    void componentComplete() override;
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -63,6 +72,9 @@ signals:
     void tasksChanged();
     /// A new snapshot was applied (`tasks` is current).
     void tasksUpdated(const QVariantMap &tasks);
+
+protected:
+    void backendChanged() override;
 
 private:
     struct Job {

@@ -159,8 +159,7 @@ public:
     explicit WorkspaceController(panbooru::backend::Backend *backend, QObject *parent = nullptr);
     ~WorkspaceController() override;
 
-    static WorkspaceController *create(QQmlEngine *, QJSEngine *);
-    static void setInstance(WorkspaceController *controller);
+    static WorkspaceController *create(QQmlEngine *engine, QJSEngine *);
 
     static constexpr int kRetryMs = 15'000; ///< after a failed checkpoint write
     static constexpr int kCheckpointDebounceMs = 750;

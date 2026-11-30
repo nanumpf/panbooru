@@ -11,13 +11,11 @@ class TstFavoritesController : public QObject
     Q_OBJECT
 
 private slots:
-    void cleanup() { panbooru::app::setAppBackend(nullptr); }
 
     void lookupAddRemove()
     {
         TestBackend tb;
-        panbooru::app::setAppBackend(tb.backend.get());
-        FavoritesController favorites;
+        FavoritesController favorites(tb.backend.get());
         QSignalSpy changed(&favorites, &FavoritesController::favoritesChanged);
 
         const QString item = makeItem(tb, "100", "a.jpg");
@@ -50,9 +48,8 @@ private slots:
     void removalUndo()
     {
         TestBackend tb;
-        panbooru::app::setAppBackend(tb.backend.get());
-        FavoritesController favorites;
-        RemovalsController removals;
+        FavoritesController favorites(tb.backend.get());
+        RemovalsController removals(tb.backend.get());
         QSignalSpy undone(&removals, &RemovalsController::undone);
         const QString item = makeItem(tb, "7", "g.gif");
         QVERIFY(await([&](auto cb) { favorites.remove(item, cb); }).ok);

@@ -1,5 +1,7 @@
 #include "downloads.h"
 
+#include "appcontext.h"
+
 #include "apibridge.h"
 #include "backend/downloader.h"
 
@@ -44,9 +46,9 @@ Downloads::Downloads(panbooru::backend::Downloader *downloader, QObject *parent)
     });
 }
 
-Downloads *Downloads::create(QQmlEngine *, QJSEngine *)
+Downloads *Downloads::create(QQmlEngine *engine, QJSEngine *)
 {
-    auto *bridge = ApiBridge::create(nullptr, nullptr);
+    auto *bridge = panbooru::app::AppContext::of(engine)->bridge();
     auto *model = new Downloads(bridge->downloader(), bridge);
     QJSEngine::setObjectOwnership(model, QJSEngine::CppOwnership);
     return model;

@@ -1,4 +1,5 @@
 #include "importscontroller.h"
+#include "appcontext.h"
 
 #include "backendaccess.h"
 #include "backend/jobs/collectionimportservice.h"
@@ -18,6 +19,21 @@ ImportsController::ImportsController(QObject *parent) : QAbstractListModel(paren
 int ImportsController::rowCount(const QModelIndex &parent) const
 {
     return parent.isValid() ? 0 : int(m_views.size());
+}
+
+ImportsController::ImportsController(panbooru::backend::Backend *backend, QObject *parent) : ImportsController(parent)
+{
+    setBackend(backend);
+}
+
+void ImportsController::componentComplete()
+{
+    if (!appBackend())
+        setBackend(panbooru::app::AppContext::backendOf(this));
+}
+
+void ImportsController::backendChanged()
+{
 }
 
 QVariant ImportsController::data(const QModelIndex &index, int role) const
@@ -90,7 +106,7 @@ void ImportsController::noteFinished(const QVariantList &views)
         const QString id = view.toMap().value(QStringLiteral("id")).toString();
         ids << id;
         // The last list entry predates the final counts: read the finished import once.
-        auto *imports = app::service<backend::CollectionImportService>();
+        auto *imports = service<backend::CollectionImportService>();
         if (!imports)
             continue;
         imports->get(id, app::replyOn(this, [this, id](const backend::Result &r) {
@@ -119,7 +135,7 @@ void ImportsController::noteFinished(const QVariantList &views)
 
 void ImportsController::start(const QVariantMap &body)
 {
-    auto *imports = app::service<backend::CollectionImportService>();
+    auto *imports = service<backend::CollectionImportService>();
     if (!imports)
         return;
     imports->create(QJsonObject::fromVariantMap(body), app::replyOn(this, [this](const backend::Result &r) {
@@ -146,7 +162,7 @@ void ImportsController::act(const QString &id, const QString &action)
         {QStringLiteral("pause"), &S::pause},   {QStringLiteral("resume"), &S::resume},
         {QStringLiteral("cancel"), &S::cancel}, {QStringLiteral("retry"), &S::retry},
         {QStringLiteral("dismiss"), &S::dismiss}};
-    S *imports = app::service<S>();
+    S *imports = service<S>();
     const auto method = actions.value(action);
     if (!imports || !method)
         return;
@@ -158,7 +174,7 @@ void ImportsController::act(const QString &id, const QString &action)
 
 void ImportsController::all(const QString &action)
 {
-    auto *imports = app::service<backend::CollectionImportService>();
+    auto *imports = service<backend::CollectionImportService>();
     if (!imports || (action != QLatin1String("pause-all") && action != QLatin1String("resume-all")))
         return;
     auto done = app::replyOn(this, [this](const backend::Result &r) {

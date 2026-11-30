@@ -1,4 +1,5 @@
 #include "collectioncontroller.h"
+#include "appcontext.h"
 
 #include "backend/library/albumservice.h"
 #include "backend/library/itemservice.h"
@@ -17,6 +18,21 @@ CollectionController::CollectionController(QObject *parent) : QObject(parent)
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(60);
     connect(&m_debounce, &QTimer::timeout, this, &CollectionController::contentChanged);
+}
+
+CollectionController::CollectionController(panbooru::backend::Backend *backend, QObject *parent) : CollectionController(parent)
+{
+    setBackend(backend);
+}
+
+void CollectionController::componentComplete()
+{
+    if (!appBackend())
+        setBackend(panbooru::app::AppContext::backendOf(this));
+}
+
+void CollectionController::backendChanged()
+{
     if (backend::Backend *be = appBackend())
         connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
             if (kind == QLatin1String("favorites") || kind == QLatin1String("albums")
@@ -56,7 +72,6 @@ void CollectionController::load(const QString &query, const QString &sort, Done 
     };
     auto finish = [done = std::move(done), shape](const Result &r, const QString &itemsKey,
                                                   bool album) {
-        RemovalsController::instance()->refresh(std::function<void(const QString &)>());
         if (!r.ok) {
             done(r);
             return;

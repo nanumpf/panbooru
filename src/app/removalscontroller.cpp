@@ -1,4 +1,5 @@
 #include "removalscontroller.h"
+#include "appcontext.h"
 
 #include "backendaccess.h"
 #include "backend/library/itemservice.h"
@@ -6,35 +7,35 @@
 using namespace panbooru::app;
 namespace backend = panbooru::backend;
 
-namespace
-{
-RemovalsController *s_instance = nullptr;
-}
-
 RemovalsController::RemovalsController(QObject *parent) : QObject(parent)
 {
-    if (!s_instance)
-        s_instance = this;
+    m_refresh.setSingleShot(true);
+    m_refresh.setInterval(60);
+    connect(&m_refresh, &QTimer::timeout, this, [this] { refresh(std::function<void(const QString &)>()); });
 }
 
-RemovalsController::~RemovalsController()
+RemovalsController::RemovalsController(panbooru::backend::Backend *backend, QObject *parent) : RemovalsController(parent)
 {
-    if (s_instance == this)
-        s_instance = nullptr;
+    setBackend(backend);
 }
 
-RemovalsController *RemovalsController::instance()
+void RemovalsController::backendChanged()
 {
-    if (!s_instance)
-        s_instance = new RemovalsController();
-    return s_instance;
+    // Removals and undos announce themselves as favorite, album or item changes.
+    if (backend::Backend *be = appBackend())
+        connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
+            if (kind == QLatin1String("favorites") || kind == QLatin1String("albums")
+                || kind == QLatin1String("items"))
+                m_refresh.start();
+        });
+    m_refresh.start();
 }
 
-RemovalsController *RemovalsController::create(QQmlEngine *, QJSEngine *)
+RemovalsController::~RemovalsController() = default;
+
+RemovalsController *RemovalsController::create(QQmlEngine *engine, QJSEngine *)
 {
-    RemovalsController *self = instance();
-    QJSEngine::setObjectOwnership(self, QJSEngine::CppOwnership);
-    return self;
+    return new RemovalsController(panbooru::app::AppContext::backendOf(engine));
 }
 
 void RemovalsController::note(const QString &id)

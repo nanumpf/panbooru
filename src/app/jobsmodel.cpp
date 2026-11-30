@@ -1,4 +1,5 @@
 #include "jobsmodel.h"
+#include "appcontext.h"
 
 #include "backendaccess.h"
 #include "backend/jobs/jobservice.h"
@@ -13,6 +14,21 @@ JobsModel::JobsModel(QObject *parent) : QAbstractListModel(parent) {}
 int JobsModel::rowCount(const QModelIndex &parent) const
 {
     return parent.isValid() ? 0 : int(m_jobs.size());
+}
+
+JobsModel::JobsModel(panbooru::backend::Backend *backend, QObject *parent) : JobsModel(parent)
+{
+    setBackend(backend);
+}
+
+void JobsModel::componentComplete()
+{
+    if (!appBackend())
+        setBackend(panbooru::app::AppContext::backendOf(this));
+}
+
+void JobsModel::backendChanged()
+{
 }
 
 QVariant JobsModel::data(const QModelIndex &index, int role) const
@@ -42,9 +58,9 @@ void JobsModel::setActive(bool active)
         return;
     m_active = active;
     if (active) {
-        if (auto *backend = app::appBackend()) {
+        if (auto *be = appBackend()) {
             m_changedConnection =
-                connect(backend, &backend::Backend::changed, this, [this](const QString &kind) {
+                connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
                     if (kind == QLatin1String("jobs") || kind == QLatin1String("imports"))
                         refresh();
                 });
@@ -68,7 +84,7 @@ void JobsModel::setActive(bool active)
 
 void JobsModel::refresh()
 {
-    auto *jobs = app::service<backend::JobService>();
+    auto *jobs = service<backend::JobService>();
     if (!m_active || !jobs)
         return;
     if (m_inflight) {
@@ -128,7 +144,7 @@ std::function<void(const backend::Result &)> JobsModel::refreshOnSuccess()
 
 void JobsModel::act(const QString &id, const QString &action)
 {
-    auto *jobs = app::service<backend::JobService>();
+    auto *jobs = service<backend::JobService>();
     if (!jobs)
         return;
     auto done = app::replyOn(this, refreshOnSuccess());
@@ -142,13 +158,13 @@ void JobsModel::act(const QString &id, const QString &action)
 
 void JobsModel::pauseAll()
 {
-    if (auto *jobs = app::service<backend::JobService>())
+    if (auto *jobs = service<backend::JobService>())
         jobs->pauseAll(app::replyOn(this, refreshOnSuccess()));
 }
 
 void JobsModel::resumeAll()
 {
-    if (auto *jobs = app::service<backend::JobService>())
+    if (auto *jobs = service<backend::JobService>())
         jobs->resumeAll(app::replyOn(this, refreshOnSuccess()));
 }
 

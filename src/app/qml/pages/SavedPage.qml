@@ -171,7 +171,7 @@ Item {
     function createAlbumFrom(sourceId, name) {
         const s = searchById(sourceId);
         if (!s) return;
-        AlbumsController.create(name, function (r) {
+        AlbumsController.createAlbum(name, function (r) {
             if (!r.ok || !r.data || !r.data.id) {
                 Toasts.show(r.message || qsTr("Album could not be created"), { tone: "info" });
                 return;

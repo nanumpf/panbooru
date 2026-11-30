@@ -1,5 +1,12 @@
 #pragma once
 
+#include "backendaccess.h"
+
+namespace panbooru::backend
+{
+class AlbumService;
+}
+
 #include <QJSValue>
 #include <QObject>
 #include <QQmlEngine>
@@ -25,7 +32,7 @@ public:
 ///
 /// Operations take an optional JS callback `{ok, data, code, message}` and have a C++
 /// overload taking a `Done`.
-class SavedSearchesController : public QObject
+class SavedSearchesController : public QObject, public panbooru::app::BackendClient
 {
     Q_OBJECT
     QML_NAMED_ELEMENT(SavedSearchesController)
@@ -36,7 +43,11 @@ class SavedSearchesController : public QObject
 public:
     using Done = panbooru::app::library::Done;
 
-    explicit SavedSearchesController(QObject *parent = nullptr);
+    /// Not default-constructible on purpose: QML must use `create` (which supplies the backend).
+    explicit SavedSearchesController(QObject *parent);
+    explicit SavedSearchesController(panbooru::backend::Backend *backend, QObject *parent = nullptr);
+    /// The engine's backend (AppContext).
+    static SavedSearchesController *create(QQmlEngine *engine, QJSEngine *);
 
     QVariantList savedSearches() const { return m_searches; }
     SavedSearchesModel *model() const { return m_model; }
@@ -46,8 +57,8 @@ public:
 
     /// `body` is an applied search plus `{type, name}`: {query, rating[], media[], sort, postedFrom,
     /// postedTo, ...}. Code CONFLICT means the same search is already saved (`matchId` names it).
-    Q_INVOKABLE void create(const QVariantMap &body, const QJSValue &callback = QJSValue());
-    void create(const QVariantMap &body, Done done);
+    Q_INVOKABLE void createSaved(const QVariantMap &body, const QJSValue &callback = QJSValue());
+    void createSaved(const QVariantMap &body, Done done);
     /// `body`: {name, type}.
     Q_INVOKABLE void update(const QString &id, const QVariantMap &body,
                             const QJSValue &callback = QJSValue());
@@ -78,6 +89,10 @@ public:
 signals:
     void savedSearchesChanged();
     void contentChanged();
+
+protected:
+    void backendChanged() override;
+    panbooru::backend::AlbumService *albumService() const;
 
 private:
     void setSearches(const QVariantList &list);

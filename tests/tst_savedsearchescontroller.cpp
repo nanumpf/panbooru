@@ -10,17 +10,15 @@ class TstSavedSearchesController : public QObject
     Q_OBJECT
 
 private slots:
-    void cleanup() { panbooru::app::setAppBackend(nullptr); }
 
     void lifecycle()
     {
         TestBackend tb;
-        panbooru::app::setAppBackend(tb.backend.get());
-        SavedSearchesController saved;
+        SavedSearchesController saved(tb.backend.get());
         QSignalSpy content(&saved, &SavedSearchesController::contentChanged);
 
         const QVariantMap body{{"query", "blue_sky"}, {"type", "search"}, {"name", "Sky"}};
-        const Result created = await([&](auto cb) { saved.create(body, cb); });
+        const Result created = await([&](auto cb) { saved.createSaved(body, cb); });
         QVERIFY(created.ok);
         const QString id = created.data.toObject().value("id").toString();
         QVERIFY(!id.isEmpty());
@@ -32,7 +30,7 @@ private slots:
         QCOMPARE(saved.model()->get(0).value("name").toString(), QString("Sky"));
 
         // The same search again is a conflict.
-        QCOMPARE(await([&](auto cb) { saved.create(body, cb); }).code, QString("CONFLICT"));
+        QCOMPARE(await([&](auto cb) { saved.createSaved(body, cb); }).code, QString("CONFLICT"));
 
         const Result match = await([&](auto cb) { saved.match({{"query", "blue_sky"}}, cb); });
         QVERIFY(match.ok);
@@ -59,9 +57,8 @@ private slots:
     void invalidInput()
     {
         TestBackend tb;
-        panbooru::app::setAppBackend(tb.backend.get());
-        SavedSearchesController saved;
-        QVERIFY(!await([&](auto cb) { saved.create({{"type", "nonsense"}, {"query", "x"}}, cb); }).ok);
+        SavedSearchesController saved(tb.backend.get());
+        QVERIFY(!await([&](auto cb) { saved.createSaved({{"type", "nonsense"}, {"query", "x"}}, cb); }).ok);
         QVERIFY(!await([&](auto cb) { saved.setCover("nope", {QVariant()}, cb); }).ok);
     }
 };

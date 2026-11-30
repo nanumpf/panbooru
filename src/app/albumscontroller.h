@@ -1,5 +1,12 @@
 #pragma once
 
+#include "backendaccess.h"
+
+namespace panbooru::backend
+{
+class AlbumService;
+}
+
 #include <QJSValue>
 #include <QObject>
 #include <QQmlEngine>
@@ -30,7 +37,7 @@ public:
 ///
 /// Every operation takes an optional JS callback that receives `{ok, data, code, message}`
 /// and has a C++ overload taking a `Done` (used by tests and other controllers).
-class AlbumsController : public QObject
+class AlbumsController : public QObject, public panbooru::app::BackendClient
 {
     Q_OBJECT
     QML_NAMED_ELEMENT(AlbumsController)
@@ -43,7 +50,11 @@ class AlbumsController : public QObject
 public:
     using Done = panbooru::app::library::Done;
 
-    explicit AlbumsController(QObject *parent = nullptr);
+    /// Not default-constructible on purpose: QML must use `create` (which supplies the backend).
+    explicit AlbumsController(QObject *parent);
+    explicit AlbumsController(panbooru::backend::Backend *backend, QObject *parent = nullptr);
+    /// The engine's backend (AppContext).
+    static AlbumsController *create(QQmlEngine *engine, QJSEngine *);
 
     QVariantList albums() const { return m_albums; }
     QVariantMap albumSidebar() const { return m_sidebar; }
@@ -65,8 +76,8 @@ public:
     void pin(const QString &id, bool pinned, int position, bool keepOpen, Done done);
 
     /// `data.id` is the new album's id.
-    Q_INVOKABLE void create(const QString &name, const QJSValue &callback = QJSValue());
-    void create(const QString &name, Done done);
+    Q_INVOKABLE void createAlbum(const QString &name, const QJSValue &callback = QJSValue());
+    void createAlbum(const QString &name, Done done);
     Q_INVOKABLE void rename(const QString &id, const QString &name,
                             const QJSValue &callback = QJSValue());
     void rename(const QString &id, const QString &name, Done done);
@@ -113,6 +124,10 @@ signals:
     /// After a successful `refresh`.
     void albumsLoaded();
     void contentChanged();
+
+protected:
+    void backendChanged() override;
+    panbooru::backend::AlbumService *albumService() const;
 
 private:
     void apply(const QJsonObject &data);

@@ -1,4 +1,5 @@
 #include "sourcecontroller.h"
+#include "appcontext.h"
 
 #include "backendaccess.h"
 #include "core/posteddate.h"
@@ -21,6 +22,20 @@ SourceController::SourceController(QObject *parent) : QObject(parent)
     m_statusTimer.setInterval(1000);
     m_statusTimer.setSingleShot(true);
     connect(&m_statusTimer, &QTimer::timeout, this, &SourceController::refreshStatus);
+}
+
+SourceController::SourceController(panbooru::backend::Backend *backend, QObject *parent) : SourceController(parent)
+{
+    setBackend(backend);
+}
+
+SourceController *SourceController::create(QQmlEngine *engine, QJSEngine *)
+{
+    return new SourceController(panbooru::app::AppContext::backendOf(engine));
+}
+
+void SourceController::backendChanged()
+{
 }
 
 int SourceController::begin()

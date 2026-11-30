@@ -1,4 +1,5 @@
 #include "apibridge.h"
+#include "appcontext.h"
 #include "backupcontroller.h"
 #include "devreload.h"
 #include "mediaimageprovider.h"
@@ -112,7 +113,6 @@ int main(int argc, char *argv[])
     }
 
     panbooru::backend::Backend backend(paths);
-    panbooru::app::setAppBackend(&backend);
     QString backendError;
     if (!backend.open(&backendError)) {
         qCritical().noquote() << "Cannot open library:" << backendError;
@@ -124,7 +124,8 @@ int main(int argc, char *argv[])
     backend.setSafeMode(true);
 
     ApiBridge bridge(&backend);
-    ApiBridge::setInstance(&bridge);
+    // What every QML engine below works on (no process-wide singletons).
+    panbooru::app::AppContext context(&backend, &bridge);
     // Nothing from one mode may show in the other: decoded media cached under one mode (cache hits
     // skip the backend's safe-mode check) and finished downloads (their file names name posts).
     QObject::connect(&backend, &panbooru::backend::Backend::changed, &app,
@@ -151,8 +152,9 @@ int main(int argc, char *argv[])
     // Dev only: live QML and the reload/quit command channel (tools/dev/reload).
     DevReloader dev;
     std::unique_ptr<QQmlApplicationEngine> engine;
-    const auto loadEngine = [&engine, &dev, &backend, restoring](bool exitOnFailure) {
+    const auto loadEngine = [&engine, &dev, &backend, &context, restoring](bool exitOnFailure) {
         engine = std::make_unique<QQmlApplicationEngine>();
+        panbooru::app::AppContext::attach(engine.get(), &context);
         dev.attach(engine.get());
         engine->addImageProvider("api", new MediaImageProvider(&backend));
         if (exitOnFailure)

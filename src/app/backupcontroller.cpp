@@ -1,4 +1,5 @@
 #include "backupcontroller.h"
+#include "appcontext.h"
 
 #include "backendaccess.h"
 
@@ -29,14 +30,28 @@ QVariantMap infoOf(const BackupResult &r)
 } // namespace
 
 BackupController::BackupController(QObject *parent) : QObject(parent)
+{}
+
+BackupController::BackupController(panbooru::backend::Backend *backend, QObject *parent) : BackupController(parent)
 {
-    if (auto *service = app::service<BackupService>()) {
-        connect(service, &BackupService::progress, this, [this](int done, int total) {
+    setBackend(backend);
+}
+
+void BackupController::componentComplete()
+{
+    if (!appBackend())
+        setBackend(panbooru::app::AppContext::backendOf(this));
+}
+
+void BackupController::backendChanged()
+{
+    if (auto *svc = service<BackupService>()) {
+        connect(svc, &BackupService::progress, this, [this](int done, int total) {
             m_copied = done;
             m_total = total;
             emit stateChanged();
         });
-        if (service->running())
+        if (svc->running())
             m_phase = QStringLiteral("backup"); // started from another page instance
     }
 }
@@ -71,14 +86,14 @@ void BackupController::setPhase(const QString &phase)
 
 void BackupController::backup(const QUrl &folder)
 {
-    auto *service = app::service<BackupService>();
-    if (busy() || !service)
+    auto *svc = service<BackupService>();
+    if (busy() || !svc)
         return;
     const QString path = folder.isLocalFile() ? folder.toLocalFile() : folder.toString();
     m_copied = 0;
     m_total = 0;
     setPhase(QStringLiteral("backup"));
-    service->backup(path, this, [this](const BackupResult &r) {
+    svc->backup(path, this, [this](const BackupResult &r) {
         setPhase({});
         if (!r.ok) {
             emit failed(r.error);
@@ -117,7 +132,7 @@ void BackupController::inspect(const QUrl &folder)
 
 void BackupController::restore(const QUrl &folder)
 {
-    backend::Backend *b = app::appBackend();
+    backend::Backend *b = appBackend();
     if (busy() || !b)
         return;
     const QString path = folder.isLocalFile() ? folder.toLocalFile() : folder.toString();

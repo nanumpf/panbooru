@@ -1,5 +1,7 @@
 #include "workspacecontroller.h"
 
+#include "appcontext.h"
+
 #include "apibridge.h"
 #include "backendaccess.h"
 #include "core/numberformat.h"
@@ -20,7 +22,6 @@ using namespace panbooru::core;
 namespace
 {
 
-WorkspaceController *s_instance = nullptr;
 
 const QString kGoneNotice = QStringLiteral("That workspace no longer exists.");
 
@@ -165,18 +166,12 @@ WorkspaceController::WorkspaceController(panbooru::backend::Backend *backend, QO
 
 WorkspaceController::~WorkspaceController() = default;
 
-WorkspaceController *WorkspaceController::create(QQmlEngine *, QJSEngine *)
+WorkspaceController *WorkspaceController::create(QQmlEngine *engine, QJSEngine *)
 {
-    if (!s_instance)
-        s_instance = new WorkspaceController(ApiBridge::create(nullptr, nullptr)->backend(),
-                                             QCoreApplication::instance());
-    QJSEngine::setObjectOwnership(s_instance, QJSEngine::CppOwnership);
-    return s_instance;
-}
-
-void WorkspaceController::setInstance(WorkspaceController *controller)
-{
-    s_instance = controller;
+    // One per app context, not per engine: the open workspace survives QML reloads.
+    WorkspaceController *controller = panbooru::app::AppContext::of(engine)->workspace();
+    QJSEngine::setObjectOwnership(controller, QJSEngine::CppOwnership);
+    return controller;
 }
 
 void WorkspaceController::rememberLast(const QString &id)

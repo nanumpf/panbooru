@@ -1,7 +1,10 @@
 #pragma once
 
+#include "backendaccess.h"
+
 #include <QJSValue>
 #include <QObject>
+#include <QTimer>
 #include <QQmlEngine>
 
 #include "libraryutil.h"
@@ -15,7 +18,7 @@
 ///   RemovalsController.undo(id, cb)        restore it; cb({ok, code, message, ...})
 /// `undone()` is emitted after a successful restore; the library models refresh on their own
 /// through `Backend::changed`.
-class RemovalsController : public QObject
+class RemovalsController : public QObject, public panbooru::app::BackendClient
 {
     Q_OBJECT
     QML_NAMED_ELEMENT(RemovalsController)
@@ -23,12 +26,12 @@ class RemovalsController : public QObject
     Q_PROPERTY(QString removalId READ removalId WRITE note NOTIFY removalIdChanged)
 
 public:
-    explicit RemovalsController(QObject *parent = nullptr);
+    /// Not default-constructible on purpose: QML must use `create` (which supplies the backend).
+    explicit RemovalsController(QObject *parent);
+    explicit RemovalsController(panbooru::backend::Backend *backend, QObject *parent = nullptr);
     ~RemovalsController() override;
 
-    /// The one instance (created on first use, also by other C++ controllers).
-    static RemovalsController *instance();
-    static RemovalsController *create(QQmlEngine *, QJSEngine *);
+    static RemovalsController *create(QQmlEngine *engine, QJSEngine *);
 
     QString removalId() const { return m_removalId; }
 
@@ -43,6 +46,10 @@ signals:
     void removalIdChanged();
     void undone();
 
+protected:
+    void backendChanged() override;
+
 private:
     QString m_removalId;
+    QTimer m_refresh; ///< Coalesces refreshes after library changes.
 };

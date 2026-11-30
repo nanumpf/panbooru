@@ -11,19 +11,17 @@ class TstAlbumMembershipController : public QObject
     Q_OBJECT
 
 private slots:
-    void cleanup() { panbooru::app::setAppBackend(nullptr); }
 
     void choicesAndApply()
     {
         TestBackend tb;
-        panbooru::app::setAppBackend(tb.backend.get());
-        AlbumsController albums;
-        AlbumMembershipController membership;
+        AlbumsController albums(tb.backend.get());
+        AlbumMembershipController membership(tb.backend.get());
         QSignalSpy changed(&membership, &AlbumMembershipController::membershipChanged);
 
         const QString item = makeItem(tb, "100", "a.jpg");
         const QString album =
-            await([&](auto cb) { albums.create("Pick", cb); }).data.toObject().value("id").toString();
+            await([&](auto cb) { albums.createAlbum("Pick", cb); }).data.toObject().value("id").toString();
         const QVariantMap post{{"remoteId", "100"}, {"itemId", item}};
 
         QVariantList seenAlbums, seenMemberships;
@@ -78,8 +76,7 @@ private slots:
     void failingAddReportsFailed()
     {
         TestBackend tb;
-        panbooru::app::setAppBackend(tb.backend.get());
-        AlbumMembershipController membership;
+        AlbumMembershipController membership(tb.backend.get());
         QString kind;
         membership.applyChoice("no-such-album", {QVariantMap{{"itemId", "nope"}, {"remoteId", "1"}}}, {},
                                [&](const QString &k) { kind = k; });

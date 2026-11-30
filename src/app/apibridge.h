@@ -26,8 +26,8 @@ class ApiBridge : public QObject
 public:
     explicit ApiBridge(panbooru::backend::Backend *backend, QObject *parent = nullptr);
 
-    static ApiBridge *create(QQmlEngine *, QJSEngine *);
-    static void setInstance(ApiBridge *bridge);
+    /// The bridge of the engine's AppContext.
+    static ApiBridge *create(QQmlEngine *engine, QJSEngine *);
 
     panbooru::backend::Backend *backend() const { return m_backend; }
 

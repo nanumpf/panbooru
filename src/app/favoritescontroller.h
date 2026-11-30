@@ -1,5 +1,7 @@
 #pragma once
 
+#include "backendaccess.h"
+
 #include <QJSValue>
 #include <QObject>
 #include <QQmlEngine>
@@ -16,7 +18,7 @@
 ///                           fileSize, postedAt}; cb({ok, data: {itemId}})
 ///   remove(itemId, cb)      unfavorite by library item id
 ///   favoritesChanged()      debounced `Backend::changed("favorites")`
-class FavoritesController : public QObject
+class FavoritesController : public QObject, public panbooru::app::BackendClient
 {
     Q_OBJECT
     QML_NAMED_ELEMENT(FavoritesController)
@@ -25,7 +27,11 @@ class FavoritesController : public QObject
 public:
     using Done = panbooru::app::library::Done;
 
-    explicit FavoritesController(QObject *parent = nullptr);
+    /// Not default-constructible on purpose: QML must use `create` (which supplies the backend).
+    explicit FavoritesController(QObject *parent);
+    explicit FavoritesController(panbooru::backend::Backend *backend, QObject *parent = nullptr);
+    /// The engine's backend (AppContext).
+    static FavoritesController *create(QQmlEngine *engine, QJSEngine *);
 
     Q_INVOKABLE void lookup(const QStringList &remoteIds, const QJSValue &callback = QJSValue());
     void lookup(const QStringList &remoteIds, Done done);
@@ -36,6 +42,9 @@ public:
 
 signals:
     void favoritesChanged();
+
+protected:
+    void backendChanged() override;
 
 private:
     QTimer m_debounce;

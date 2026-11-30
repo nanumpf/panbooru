@@ -1,4 +1,5 @@
 #include "albumscontroller.h"
+#include "appcontext.h"
 
 #include "backend/library/albumservice.h"
 #include "backend/library/itemservice.h"
@@ -16,10 +17,6 @@ using panbooru::backend::Result;
 
 namespace
 {
-backend::AlbumService *albumService()
-{
-    return service<backend::AlbumService>();
-}
 
 QStringList slotIds(const QVariantList &coverIds)
 {
@@ -46,6 +43,20 @@ AlbumsController::AlbumsController(QObject *parent)
         refresh([](const Result &) {});
         emit contentChanged();
     });
+}
+
+AlbumsController::AlbumsController(panbooru::backend::Backend *backend, QObject *parent) : AlbumsController(parent)
+{
+    setBackend(backend);
+}
+
+AlbumsController *AlbumsController::create(QQmlEngine *engine, QJSEngine *)
+{
+    return new AlbumsController(panbooru::app::AppContext::backendOf(engine));
+}
+
+void AlbumsController::backendChanged()
+{
     if (backend::Backend *be = appBackend())
         connect(be, &backend::Backend::changed, this, &AlbumsController::onBackendChanged);
 }
@@ -150,14 +161,14 @@ void AlbumsController::pin(const QString &id, bool pinned, int position, bool ke
     pin(id, pinned, position, keepOpen, library::jsDone(this, callback));
 }
 
-void AlbumsController::create(const QString &name, Done done)
+void AlbumsController::createAlbum(const QString &name, Done done)
 {
     albumService()->createAlbum(name, replyOn(this, std::move(done)));
 }
 
-void AlbumsController::create(const QString &name, const QJSValue &callback)
+void AlbumsController::createAlbum(const QString &name, const QJSValue &callback)
 {
-    create(name, library::jsDone(this, callback));
+    createAlbum(name, library::jsDone(this, callback));
 }
 
 void AlbumsController::rename(const QString &id, const QString &name, Done done)
@@ -275,7 +286,6 @@ void AlbumsController::loadPage(Done done)
     albumService()->albumsPage(replyOn(this, [this, done = std::move(done)](const Result &r) {
         if (r.ok)
             apply(r.data.toObject());
-        RemovalsController::instance()->refresh(std::function<void(const QString &)>());
         done(r);
     }));
 }
@@ -283,4 +293,9 @@ void AlbumsController::loadPage(Done done)
 void AlbumsController::loadPage(const QJSValue &callback)
 {
     loadPage(library::jsDone(this, callback));
+}
+
+backend::AlbumService *AlbumsController::albumService() const
+{
+    return service<backend::AlbumService>();
 }

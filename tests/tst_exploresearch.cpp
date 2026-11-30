@@ -81,11 +81,10 @@ class TstExploreSearch : public QObject
         ExploreSearch search;
 
         explicit Fixture(FakeHttpServer::Handler handler)
-            : server(std::move(handler)), workspace(tb.backend.get())
+            : server(std::move(handler)), source(tb.backend.get()), workspace(tb.backend.get())
         {
             auto *f = qobject_cast<GelbooruFetcher *>(tb.backend->fetcher());
             f->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
-            panbooru::app::setAppBackend(tb.backend.get());
             search.setSource(&source);
             search.setWorkspace(&workspace);
         }

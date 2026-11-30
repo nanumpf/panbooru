@@ -1,4 +1,5 @@
 #include "viewersupport.h"
+#include "appcontext.h"
 
 #include "apibridge.h"
 #include "backend/media/derivativeservice.h"
@@ -41,11 +42,13 @@ QVariantMap ViewerSupport::tagMeta(const QStringList &names) const
 
 void ViewerSupport::ensureTags(const QStringList &names)
 {
-    auto *bridge = ApiBridge::create(nullptr, nullptr);
+    auto *source = service<panbooru::backend::SourceService>();
+    if (!source)
+        return;
     const auto batches = m_cache.planFetch(names);
     for (const QStringList &batch : batches) {
         QPointer<ViewerSupport> self(this);
-        bridge->backend()->service<panbooru::backend::SourceService>()->tags(
+        source->tags(
             batch, [self, batch](const panbooru::backend::Result &r) {
                 // Replies may come from any thread; the cache is touched on the GUI thread only.
                 if (!self)
@@ -104,8 +107,7 @@ void ViewerSupport::probeSize(const QString &path, const QJSValue &callback)
     // The size of the original once it is on disk (saved, or downloaded for viewing); -1 before.
     // Never downloads anything itself.
     QJSValue cb = callback;
-    auto *backend = ApiBridge::create(nullptr, nullptr)->backend();
-    auto *svc = backend ? backend->service<panbooru::backend::DerivativeService>() : nullptr;
+    auto *svc = service<panbooru::backend::DerivativeService>();
     const QString ref = mediaRefForPath(path);
     if (!svc || ref.isEmpty()) {
         if (cb.isCallable())
@@ -126,5 +128,18 @@ void ViewerSupport::warm(const QVariantList &)
 void ViewerSupport::fetchToFile(const QString &path, const QJSValue &callback)
 {
     // The original is a local file (stored, or cached after a policy-checked fetch).
-    ApiBridge::create(nullptr, nullptr)->resolveFile(path, callback);
+    if (m_bridge)
+        m_bridge->resolveFile(path, callback);
+}
+
+ViewerSupport *ViewerSupport::create(QQmlEngine *engine, QJSEngine *)
+{
+    auto *context = panbooru::app::AppContext::of(engine);
+    auto *support = new ViewerSupport(context ? context->backend() : nullptr);
+    support->m_bridge = context ? context->bridge() : nullptr;
+    return support;
+}
+
+void ViewerSupport::backendChanged()
+{
 }

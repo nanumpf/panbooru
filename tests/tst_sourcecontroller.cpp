@@ -30,7 +30,6 @@ class TstSourceController : public QObject
     {
         auto *f = qobject_cast<GelbooruFetcher *>(tb.backend->fetcher());
         f->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
-        panbooru::app::setAppBackend(tb.backend.get());
     }
 
 private slots:
@@ -40,7 +39,7 @@ private slots:
         FakeHttpServer server(
             [](const FakeRequest &) { return FakeResponse::json(200, fixture("posts.json")); });
         attach(tb, server);
-        SourceController c;
+        SourceController c(tb.backend.get());
         QSignalSpy spy(&c, &SourceController::searchFinished);
         const int token = c.search("video", 0, QVariantList{"General", "Sensitive"});
         QVERIFY(spy.wait(5000));
@@ -59,7 +58,7 @@ private slots:
         FakeHttpServer server(
             [](const FakeRequest &) { return FakeResponse::json(200, fixture("posts.json")); });
         attach(tb, server);
-        SourceController c;
+        SourceController c(tb.backend.get());
         QSignalSpy spy(&c, &SourceController::searchFinished);
         const int stale = c.search("a", 0);
         c.cancel(stale);
@@ -76,7 +75,7 @@ private slots:
         FakeHttpServer server(
             [](const FakeRequest &) { return FakeResponse::json(400, "{}"); });
         attach(tb, server);
-        SourceController c;
+        SourceController c(tb.backend.get());
         QSignalSpy spy(&c, &SourceController::searchFinished);
         c.search("x", 0);
         QVERIFY(spy.wait(5000));
@@ -90,7 +89,7 @@ private slots:
             return FakeResponse::json(200, fixture("autocomplete.json"));
         });
         attach(tb, server);
-        SourceController c;
+        SourceController c(tb.backend.get());
         QSignalSpy spy(&c, &SourceController::suggestionsReady);
         c.suggest("1girl -h");
         QVERIFY(spy.wait(2000));
@@ -113,7 +112,7 @@ private slots:
             return FakeResponse::json(200, fixture("post-single.json"));
         });
         attach(tb, server);
-        SourceController c;
+        SourceController c(tb.backend.get());
         QSignalSpy post(&c, &SourceController::postFinished);
         c.post("15358368");
         QVERIFY(post.wait(5000));
@@ -126,7 +125,7 @@ private slots:
         TestBackend tb;
         FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(200, "{}"); });
         attach(tb, server);
-        SourceController c;
+        SourceController c(tb.backend.get());
         QVERIFY(!c.rateLimited());
         c.refreshStatus();
         QTest::qWait(200);

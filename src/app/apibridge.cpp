@@ -1,5 +1,7 @@
 #include "apibridge.h"
 
+#include "appcontext.h"
+
 #include "backend/downloader.h"
 #include "downloads.h"
 #include "backend/media/derivativeservice.h"
@@ -9,26 +11,18 @@
 #include <QJsonDocument>
 #include <QUrl>
 
-namespace
-{
-ApiBridge *s_instance = nullptr;
-}
-
 ApiBridge::ApiBridge(panbooru::backend::Backend *backend, QObject *parent)
     : QObject(parent), m_backend(backend)
 {
 }
 
-ApiBridge *ApiBridge::create(QQmlEngine *, QJSEngine *)
+ApiBridge *ApiBridge::create(QQmlEngine *engine, QJSEngine *)
 {
-    Q_ASSERT(s_instance);
-    QJSEngine::setObjectOwnership(s_instance, QJSEngine::CppOwnership);
-    return s_instance;
-}
-
-void ApiBridge::setInstance(ApiBridge *bridge)
-{
-    s_instance = bridge;
+    auto *context = panbooru::app::AppContext::of(engine);
+    Q_ASSERT(context);
+    ApiBridge *bridge = context->bridge();
+    QJSEngine::setObjectOwnership(bridge, QJSEngine::CppOwnership);
+    return bridge;
 }
 
 QString ApiBridge::image(const QString &path) const

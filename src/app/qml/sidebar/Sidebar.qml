@@ -113,7 +113,7 @@ Item {
     }
 
     function saveSearch(query) {
-        SavedSearchesController.create({ query: query, type: "search", name: viewTitle(query) },
+        SavedSearchesController.createSaved({ query: query, type: "search", name: viewTitle(query) },
                                        function (r) {
             if (r.ok) {
                 Library.refreshSavedSearches();

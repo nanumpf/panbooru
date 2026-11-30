@@ -17,8 +17,7 @@ private slots:
     void settingsNeverExposeCredentials()
     {
         TestBackend t;
-        panbooru::app::setAppBackend(t.backend.get());
-        SettingsController s;
+        SettingsController s(t.backend.get());
         QSignalSpy state(&s, &SettingsController::stateChanged);
         s.refresh();
         QTest::qWait(100);
@@ -44,40 +43,34 @@ private slots:
         s.clear();
         QTRY_COMPARE(cleared.count(), 1);
         QVERIFY(!s.configured());
-        panbooru::app::setAppBackend(nullptr);
     }
 
     void favoriteImportNeedsCredentials()
     {
         TestBackend t;
-        panbooru::app::setAppBackend(t.backend.get());
-        SettingsController s;
+        SettingsController s(t.backend.get());
         QSignalSpy failed(&s, &SettingsController::importFailed);
         s.importFavorites("123");
         QTRY_COMPARE(failed.count(), 1);
         QVERIFY(!s.importing());
-        panbooru::app::setAppBackend(nullptr);
     }
 
     void removalIdLoads()
     {
         TestBackend t;
-        panbooru::app::setAppBackend(t.backend.get());
-        SettingsController s;
+        SettingsController s(t.backend.get());
         QSignalSpy loaded(&s, &SettingsController::removalIdLoaded);
         s.loadRemovalId();
         QTRY_COMPARE(loaded.count(), 1);
         QVERIFY(loaded.first().at(0).toBool());
         QCOMPARE(loaded.first().at(1).toString(), QString());
-        panbooru::app::setAppBackend(nullptr);
     }
 
     void importsFollowBackendChangesWithoutPolling()
     {
         TestBackend t;
-        panbooru::app::setAppBackend(t.backend.get());
-        JobsModel jobs;
-        ImportsController imports;
+        JobsModel jobs(t.backend.get());
+        ImportsController imports(t.backend.get());
         imports.setSource(&jobs);
         QSignalSpy updated(&jobs, &JobsModel::tasksUpdated);
         jobs.setActive(true);
@@ -115,14 +108,12 @@ private slots:
         jobs.setActive(false);
         QCOMPARE(jobs.rowCount(), 0);
         QVERIFY(jobs.tasks().isEmpty());
-        panbooru::app::setAppBackend(nullptr);
     }
 
     void jobsActionsReportUnknownIdsQuietly()
     {
         TestBackend t;
-        panbooru::app::setAppBackend(t.backend.get());
-        JobsModel jobs;
+        JobsModel jobs(t.backend.get());
         jobs.setActive(true);
         QSignalSpy updated(&jobs, &JobsModel::tasksUpdated);
         jobs.cancel("nope");
@@ -131,7 +122,6 @@ private slots:
         QTRY_VERIFY(jobs.paused());
         jobs.resumeAll();
         QTRY_VERIFY(!jobs.paused());
-        panbooru::app::setAppBackend(nullptr);
     }
 };
 

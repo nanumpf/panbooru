@@ -1,4 +1,5 @@
 #include "settingscontroller.h"
+#include "appcontext.h"
 
 #include "backendaccess.h"
 #include "backend/jobs/collectionimportservice.h"
@@ -25,7 +26,7 @@ void SettingsController::applyStatus(const QJsonValue &data)
 
 void SettingsController::refresh()
 {
-    if (!app::appBackend())
+    if (!appBackend())
         return;
     source()->settings(app::replyOn(this, [this](const backend::Result &r) {
         if (r.ok)
@@ -35,7 +36,7 @@ void SettingsController::refresh()
 
 void SettingsController::store(const QString &userId, const QString &apiKey, bool validate)
 {
-    if (!app::appBackend())
+    if (!appBackend())
         return;
     if (validate) {
         if (m_validating)
@@ -94,7 +95,7 @@ QVariantMap SettingsController::parseCredentials(const QString &text) const
 
 void SettingsController::clear()
 {
-    if (!app::appBackend())
+    if (!appBackend())
         return;
     source()->clearSettings(app::replyOn(this, [this](const backend::Result &r) {
         if (!r.ok)
@@ -106,7 +107,7 @@ void SettingsController::clear()
 
 void SettingsController::importFavorites(const QString &userId)
 {
-    auto *imports = app::service<backend::CollectionImportService>();
+    auto *imports = service<backend::CollectionImportService>();
     if (!imports || m_importing)
         return;
     m_importing = true;
@@ -123,12 +124,22 @@ void SettingsController::importFavorites(const QString &userId)
 
 void SettingsController::loadRemovalId()
 {
-    if (!app::appBackend())
+    if (!appBackend())
         return;
-    auto *items = app::service<backend::library::ItemService>();
+    auto *items = service<backend::library::ItemService>();
     if (!items)
         return;
     items->currentRemoval(app::replyOn(this, [this](const backend::Result &r) {
         emit removalIdLoaded(r.ok, r.data.toObject().value(QStringLiteral("removalId")).toString());
     }));
+}
+
+void SettingsController::componentComplete()
+{
+    if (!appBackend())
+        setBackend(panbooru::app::AppContext::backendOf(this));
+}
+
+void SettingsController::backendChanged()
+{
 }

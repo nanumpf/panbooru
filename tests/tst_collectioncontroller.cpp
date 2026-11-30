@@ -11,13 +11,11 @@ class TstCollectionController : public QObject
     Q_OBJECT
 
 private slots:
-    void cleanup() { panbooru::app::setAppBackend(nullptr); }
 
     void favoritesCollection()
     {
         TestBackend tb;
-        panbooru::app::setAppBackend(tb.backend.get());
-        CollectionController favorites;
+        CollectionController favorites(tb.backend.get());
         QSignalSpy content(&favorites, &CollectionController::contentChanged);
 
         const Result empty = await([&](auto cb) { favorites.load("", "Date added", cb); });
@@ -48,14 +46,13 @@ private slots:
     void albumCollection()
     {
         TestBackend tb;
-        panbooru::app::setAppBackend(tb.backend.get());
-        AlbumsController albums;
+        AlbumsController albums(tb.backend.get());
         const QString item = makeItem(tb, "5", "b.jpg");
         const QString album =
-            await([&](auto cb) { albums.create("Mine", cb); }).data.toObject().value("id").toString();
+            await([&](auto cb) { albums.createAlbum("Mine", cb); }).data.toObject().value("id").toString();
         QVERIFY(await([&](auto cb) { albums.addPost(album, {{"itemId", item}}, cb); }).ok);
 
-        CollectionController collection;
+        CollectionController collection(tb.backend.get());
         collection.setKind("album");
         collection.setAlbumId(album);
         const Result loaded = await([&](auto cb) { collection.load("", "Date added", cb); });

@@ -69,6 +69,10 @@ Import a legacy library (read-only against the source; run against a copy first)
 ## Invariants
 
 - The database is touched only from `DbThread`. The GUI thread never runs SQL or blocks on I/O.
+- No process-wide singletons in `src/app`: controllers take their `Backend` explicitly
+  (`BackendClient`); QML gets it from the engine's `AppContext` (singletons via `create`, which
+  only runs when the class is not default-constructible; instantiated types in
+  `componentComplete`).
 - All network access goes through `SafeFetcher` (`backend.fetcher()`), which applies the destination policy.
   No direct `QNetworkAccessManager` use elsewhere.
 - Never log passwords, tokens, Gelbooru user ids or API keys. Log through one redacting logger.

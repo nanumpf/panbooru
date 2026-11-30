@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QQmlParserStatus>
+
 #include "backend/source/sourceservice.h"
 #include "backendaccess.h"
 
@@ -18,9 +20,10 @@
 ///
 /// Stored credentials are only ever replaced by `validate` after Gelbooru accepted them; a failed
 /// or partial entry leaves the working ones untouched.
-class SettingsController : public QObject
+class SettingsController : public QObject, public panbooru::app::BackendClient, public QQmlParserStatus
 {
     Q_OBJECT
+    Q_INTERFACES(QQmlParserStatus)
     QML_ELEMENT
     Q_PROPERTY(bool configured READ configured NOTIFY stateChanged)
     Q_PROPERTY(bool validated READ validated NOTIFY stateChanged)
@@ -30,6 +33,14 @@ class SettingsController : public QObject
     Q_PROPERTY(bool importing READ importing NOTIFY importingChanged)
 public:
     explicit SettingsController(QObject *parent = nullptr) : QObject(parent) {}
+    explicit SettingsController(panbooru::backend::Backend *backend, QObject *parent = nullptr)
+        : SettingsController(parent)
+    {
+        setBackend(backend);
+    }
+    void classBegin() override {}
+    /// Created by QML: works on the engine's backend unless one was set.
+    void componentComplete() override;
 
     bool configured() const { return m_configured; }
     bool validated() const { return m_validated; }
@@ -68,12 +79,15 @@ signals:
     void importFailed(const QString &message);
     void removalIdLoaded(bool ok, const QString &removalId);
 
+protected:
+    void backendChanged() override;
+
 private:
     void applyStatus(const QJsonValue &data);
     void store(const QString &userId, const QString &apiKey, bool validate);
-    static panbooru::backend::SourceService *source()
+    panbooru::backend::SourceService *source() const
     {
-        return panbooru::app::service<panbooru::backend::SourceService>();
+        return service<panbooru::backend::SourceService>();
     }
 
     bool m_configured = false;

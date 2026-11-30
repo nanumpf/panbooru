@@ -9,16 +9,31 @@
 namespace panbooru::app
 {
 
-/// The one Backend instance of the running app (set in main.cpp before QML loads).
-backend::Backend *appBackend();
-void setAppBackend(backend::Backend *backend);
-
-/// The running app's service of type `S` (null before the backend is set or if not installed).
-template <class S> S *service()
+/// A controller's link to the Backend it works on. There is no process-wide backend: QML
+/// singletons get it from their engine's AppContext in `create`, types QML instantiates get it in
+/// `componentComplete` (AppContext::of(this)), and tests pass it to the constructor.
+/// `backendChanged` is where a controller connects to the new backend's signals.
+class BackendClient
 {
-    backend::Backend *b = appBackend();
-    return b ? b->service<S>() : nullptr;
-}
+public:
+    virtual ~BackendClient() = default;
+    backend::Backend *appBackend() const { return m_backend; }
+    void setBackend(backend::Backend *backend)
+    {
+        if (m_backend == backend)
+            return;
+        m_backend = backend;
+        backendChanged();
+    }
+
+protected:
+    virtual void backendChanged() {}
+    /// The backend's service of type `S`, null without a backend.
+    template <class S> S *service() const { return m_backend ? m_backend->service<S>() : nullptr; }
+
+private:
+    backend::Backend *m_backend = nullptr;
+};
 
 /// Wraps `done` into a service Reply that may be called, copied and dropped on any thread, while
 /// `done` itself is only ever run, copied and destroyed on `context`'s thread. Callbacks often

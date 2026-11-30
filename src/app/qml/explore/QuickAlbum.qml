@@ -115,7 +115,7 @@ QtObject {
     function createAlbum(name, cb) {
         const trimmed = name.trim();
         if (!trimmed) { cb({ message: qsTr("Enter a title.") }); return; }
-        AlbumsController.create(trimmed, function (r) {
+        AlbumsController.createAlbum(trimmed, function (r) {
             if (!r.ok || !r.data || !r.data.id) {
                 cb({ message: r.message || qsTr("Album could not be created") });
                 return;

@@ -8,21 +8,6 @@
 
 namespace panbooru::app
 {
-namespace
-{
-backend::Backend *s_backend = nullptr;
-}
-
-backend::Backend *appBackend()
-{
-    return s_backend;
-}
-
-void setAppBackend(backend::Backend *backend)
-{
-    s_backend = backend;
-}
-
 backend::Reply replyOn(QObject *context, std::function<void(const backend::Result &)> done)
 {
     using Done = std::function<void(const backend::Result &)>;

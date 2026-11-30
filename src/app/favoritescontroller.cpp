@@ -1,4 +1,5 @@
 #include "favoritescontroller.h"
+#include "appcontext.h"
 
 #include "backendaccess.h"
 #include "backend/library/itemservice.h"
@@ -11,6 +12,20 @@ FavoritesController::FavoritesController(QObject *parent) : QObject(parent)
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(40);
     connect(&m_debounce, &QTimer::timeout, this, &FavoritesController::favoritesChanged);
+}
+
+FavoritesController::FavoritesController(panbooru::backend::Backend *backend, QObject *parent) : FavoritesController(parent)
+{
+    setBackend(backend);
+}
+
+FavoritesController *FavoritesController::create(QQmlEngine *engine, QJSEngine *)
+{
+    return new FavoritesController(panbooru::app::AppContext::backendOf(engine));
+}
+
+void FavoritesController::backendChanged()
+{
     if (backend::Backend *be = appBackend())
         connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
             if (kind == QLatin1String("favorites"))
