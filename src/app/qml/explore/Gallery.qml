@@ -455,7 +455,7 @@ Item {
         flickDeceleration: 4000
         maximumFlickVelocity: 6000
         cacheBuffer: 900
-        reuseItems: false
+        reuseItems: true
         visible: rowsModel.postCount > 0
 
         header: Item {
@@ -521,30 +521,44 @@ Item {
                 return null;
             }
 
+            // A reused row shows other posts: drop what its tiles kept for the old ones.
+            ListView.onReused: {
+                for (let i = 0; i < repeater.count; ++i) {
+                    const t = repeater.itemAt(i);
+                    if (t)
+                        t.resetForReuse();
+                }
+            }
+
+            // A fixed pool of tiles per row (the most any row has), bound to this row's tiles by
+            // position, so a reused row keeps its tile items instead of building new ones.
             Repeater {
                 id: repeater
-                model: row.tiles
+                model: rowsModel.maxTilesPerRow
                 delegate: GalleryTile {
                     id: tile
-                    required property var modelData
-                    readonly property int postIndex: modelData.index
-                    post: rowsModel.postAt(modelData.index)
-                    x: root.sidePadding + modelData.x
-                    width: modelData.width
-                    height: modelData.height
+                    required property int index
+                    readonly property var slot: index < row.tiles.length ? row.tiles[index] : null
+                    readonly property int postIndex: slot ? slot.index : -1
+                    readonly property bool isFavorite: slot !== null && Favorites.isFavorite(post)
+                    /// The whole post, for anything that acts on it; `post` is the thin tile post.
+                    function fullPost() { return rowsModel.postAt(postIndex); }
+                    visible: slot !== null
+                    post: slot ? slot.post : ({})
+                    x: root.sidePadding + (slot ? slot.x : 0)
+                    width: slot ? slot.width : 0
+                    height: slot ? slot.height : 0
                     library: root.library && !post.mediaRef
                     dragEnabled: root.dragEnabled
                     selecting: root.selecting
-                    selected: (Selection.revision, Selection.isSelected(root.selectionKey, post.id))
-                    favorite: !root.favoritesScope && Favorites.isFavorite(post)
-                    heartFilled: root.favoritesScope || Favorites.isFavorite(post)
+                    selected: slot !== null && (Selection.revision, Selection.isSelected(root.selectionKey, post.id))
+                    favorite: !root.favoritesScope && isFavorite
+                    heartFilled: root.favoritesScope || isFavorite
                     lastViewed: root.lastViewedId !== "" && root.lastViewedId === post.id
-                    frontier: postIndex === root.frontierIndex
-                    inTarget: root.source === "gelbooru" && root.quickViewId !== ""
-                              && QuickAlbum.target(root.quickViewId).id !== undefined
-                              && QuickAlbum.target(root.quickViewId).id !== ""
-                              && QuickAlbum.inAlbum(QuickAlbum.target(root.quickViewId).id, post.id)
-                    targetName: QuickAlbum.target(root.quickViewId).name || ""
+                    frontier: slot !== null && postIndex === root.frontierIndex
+                    inTarget: slot !== null && root._quickTargetId !== ""
+                              && QuickAlbum.inAlbum(root._quickTargetId, post.id)
+                    targetName: root._quickTarget.name || ""
 
                     Drag.dragType: Drag.Automatic
                     Drag.supportedActions: Qt.CopyAction
@@ -552,15 +566,16 @@ Item {
                     Drag.onDragFinished: Drag.active = false
 
                     onClicked: mods => root._tileClicked(post, mods)
-                    onHeartClicked: root.toggleFavorite(post)
-                    onAlbumClicked: anchor => root.tileAlbum(post, anchor)
+                    onHeartClicked: root.toggleFavorite(fullPost())
+                    onAlbumClicked: anchor => root.tileAlbum(fullPost(), anchor)
                     onMenuRequested: (mx, my) => {
-                        root._menuPost = post;
+                        const full = fullPost();
+                        root._menuPost = full;
                         root._menuAnchor = tile;
-                        menu.show(tile, mx, my, root._menuItems(post));
+                        menu.show(tile, mx, my, root._menuItems(full));
                     }
                     onDragStarted: {
-                        const json = JSON.stringify(root.dragPayload(post));
+                        const json = JSON.stringify(root.dragPayload(fullPost()));
                         tile.Drag.mimeData = { "application/x-panbooru-posts": json, "text/plain": json };
                         tile.grabToImage(function (result) {
                             tile.Drag.imageSource = result.url;
@@ -587,6 +602,11 @@ Item {
         loaded: rowsModel.postCount
         total: root.totalCount
     }
+
+    // The view's armed album, looked up once for every tile.
+    readonly property var _quickTarget: source === "gelbooru" && quickViewId !== ""
+                                        ? QuickAlbum.target(quickViewId) : ({})
+    readonly property string _quickTargetId: _quickTarget.id || ""
 
     // Indices of loaded posts already in the armed album, for the scrollbar's green ticks.
     readonly property string _targetId: progressTracking && quickViewId !== ""

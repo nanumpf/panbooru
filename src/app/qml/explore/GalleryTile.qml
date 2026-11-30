@@ -52,6 +52,17 @@ Item {
     property int _nonce: 0
     property bool broken: false
 
+    /// The gallery reuses tiles for other posts: forget the retry state and focus of the old one.
+    function resetForReuse() {
+        retryTimer.stop();
+        _retries = 0;
+        _nonce = 0;
+        broken = false;
+        visualFocusHint = false;
+        if (activeFocus)
+            focus = false;
+    }
+
     readonly property real _dpr: Screen.devicePixelRatio
     // Quantized so a relayout that changes tile sizes a little still hits the decode cache.
     readonly property int _decodeW: Math.max(64, Math.ceil(width * _dpr * 1.15 / 64) * 64)
@@ -59,7 +70,7 @@ Item {
 
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
-    Accessible.name: (post.tags || []).slice(0, 8).join(" ")
+    Accessible.name: post.label !== undefined ? post.label : (post.tags || []).slice(0, 8).join(" ")
     Accessible.onPressAction: root.clicked({ shift: false, ctrl: false, meta: false })
 
     HoverHandler {
@@ -73,7 +84,7 @@ Item {
         radius: Theme.tileRadius
         // Gelbooru's own thumbnail for remote posts (MediaLogic.thumbPath), never the original.
         source: {
-            if (root.broken)
+            if (root.broken || !root.post.id) // a spare tile of the row's pool has no post
                 return "";
             const path = MediaLogic.thumbPath(root.post, root.library);
             if (!path)

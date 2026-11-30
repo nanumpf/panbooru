@@ -37,7 +37,13 @@
 ///   rowGap           gap between tiles and rows (4).
 /// Roles (per row)
 ///   rowIndex, rowY (top in content px), rowHeight, firstIndex (post index of the first tile),
-///   tiles (list of {index, id, x, width, height}; x is relative to the row).
+///   tiles (list of {index, id, x, width, height, post}; x is relative to the row; `post` is
+///   the thin tile post below).
+/// Thin tile post: {id, remoteId, kind, mediaType, mediaRef, previewRef, label (first 8 tags)},
+///   only the keys the post has. Enough to draw a tile and look up its favorite, selection and
+///   album state; anything that acts on the post (favorite, album, drag) takes `postAt(index)`.
+/// maxTilesPerRow: the most tiles any row has had; it only grows, so row delegates can keep that
+///   many tile items and a reused row keeps its tiles.
 /// Methods
 ///   setPosts(list), appendPosts(list), clear(), setGeometry(width, targetHeight) (one reset)
 ///   postAt(index) -> the original post map ({} if out of range); indexOfId(id) -> index or -1
@@ -67,6 +73,7 @@ class JustifiedRowsModel : public QAbstractListModel
     Q_PROPERTY(int postCount READ postCount NOTIFY postsChanged)
     Q_PROPERTY(double totalHeight READ totalHeight NOTIFY totalHeightChanged)
     Q_PROPERTY(double rowGap READ rowGap CONSTANT)
+    Q_PROPERTY(int maxTilesPerRow READ maxTilesPerRow NOTIFY maxTilesPerRowChanged)
 
 public:
     enum Roles {
@@ -94,6 +101,7 @@ public:
     int postCount() const { return int(m_posts.size()); }
     double totalHeight() const { return m_layout.totalHeight(); }
     double rowGap() const { return panbooru::core::thumbnailGap; }
+    int maxTilesPerRow() const { return m_maxTilesPerRow; }
 
     Q_INVOKABLE void appendPosts(const QVariantList &posts);
     Q_INVOKABLE void clear();
@@ -115,13 +123,18 @@ signals:
     void anchorInsetChanged();
     void countChanged();
     void totalHeightChanged();
+    void maxTilesPerRowChanged();
 
 private:
     static QList<panbooru::core::GalleryPost> convert(const QVariantList &posts);
+    static QVariantMap thin(const QVariantMap &post);
     void relayout(const std::function<bool()> &change);
+    void growTilePool();
 
     panbooru::core::GalleryLayout m_layout;
     QVariantList m_posts;
+    QList<QVariantMap> m_thin; ///< thin tile post per post, parallel to m_posts
+    int m_maxTilesPerRow = 0;
     int m_rowCount = 0;
     double m_anchorInset = panbooru::core::GalleryLayout::defaultAnchorInset;
 };

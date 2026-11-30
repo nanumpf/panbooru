@@ -42,7 +42,10 @@ QVariant JustifiedRowsModel::data(const QModelIndex &index, int role) const
                                      {"id", tile.id},
                                      {"x", tile.x},
                                      {"width", tile.width},
-                                     {"height", tile.height}});
+                                     {"height", tile.height},
+                                     {"post", tile.index >= 0 && tile.index < m_thin.size()
+                                                  ? m_thin[tile.index]
+                                                  : QVariantMap()}});
         }
         return tiles;
     }
@@ -63,6 +66,33 @@ QList<GalleryPost> JustifiedRowsModel::convert(const QVariantList &posts)
     return out;
 }
 
+QVariantMap JustifiedRowsModel::thin(const QVariantMap &post)
+{
+    QVariantMap out;
+    for (const char *key : {"id", "remoteId", "kind", "mediaType", "mediaRef", "previewRef"}) {
+        const auto it = post.constFind(QLatin1String(key));
+        if (it != post.constEnd())
+            out.insert(QLatin1String(key), *it);
+    }
+    const QVariantList tags = post.value(QStringLiteral("tags")).toList();
+    QStringList label;
+    for (qsizetype i = 0; i < tags.size() && i < 8; ++i)
+        label.append(tags[i].toString());
+    out.insert(QStringLiteral("label"), label.join(QLatin1Char(' ')));
+    return out;
+}
+
+void JustifiedRowsModel::growTilePool()
+{
+    int most = m_maxTilesPerRow;
+    for (const GalleryRow &row : m_layout.rows())
+        most = std::max(most, int(row.tiles.size()));
+    if (most == m_maxTilesPerRow)
+        return;
+    m_maxTilesPerRow = most;
+    emit maxTilesPerRowChanged();
+}
+
 void JustifiedRowsModel::relayout(const std::function<bool()> &change)
 {
     const double heightBefore = m_layout.totalHeight();
@@ -71,6 +101,7 @@ void JustifiedRowsModel::relayout(const std::function<bool()> &change)
     const bool changed = change();
     m_rowCount = int(m_layout.rowCount());
     endResetModel();
+    growTilePool();
     if (!changed)
         return;
     if (rowsBefore != m_rowCount)
@@ -83,6 +114,10 @@ void JustifiedRowsModel::setPosts(const QVariantList &posts)
 {
     relayout([&] {
         m_posts = posts;
+        m_thin.clear();
+        m_thin.reserve(posts.size());
+        for (const QVariant &post : posts)
+            m_thin.append(thin(post.toMap()));
         m_layout.setPosts(convert(posts));
         return true;
     });
@@ -95,6 +130,7 @@ void JustifiedRowsModel::clear()
         return;
     relayout([&] {
         m_posts.clear();
+        m_thin.clear();
         m_layout.clear();
         return true;
     });
@@ -153,7 +189,10 @@ void JustifiedRowsModel::appendPosts(const QVariantList &posts)
     const int rowsBefore = m_rowCount;
     const double heightBefore = m_layout.totalHeight();
     m_posts.append(posts);
+    for (const QVariant &post : posts)
+        m_thin.append(thin(post.toMap()));
     const int firstChanged = m_layout.append(convert(posts));
+    growTilePool();
     const int rowsAfter = int(m_layout.rowCount());
     if (rowsAfter > rowsBefore) {
         beginInsertRows({}, rowsBefore, rowsAfter - 1);
