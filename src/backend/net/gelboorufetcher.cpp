@@ -206,7 +206,8 @@ void GelbooruFetcher::begin(std::shared_ptr<Job> job)
                  QStringLiteral("Destination rejected (%1)").arg(dns.reason));
             return;
         }
-        send(job, job->url);
+        // Connect to the address that was checked, not whatever a second lookup returns.
+        send(job, pinnedUrl(job->url, answers), job->url.host());
     };
     if (m_resolver) {
         resolved(m_resolver(host));
@@ -217,7 +218,7 @@ void GelbooruFetcher::begin(std::shared_ptr<Job> job)
     });
 }
 
-void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target)
+void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const QString &pinnedHost)
 {
     // The destination is opened on the first data, not here: QNAM queues requests beyond its
     // per-host connection limit, and a file per queued request runs the process out of
@@ -235,6 +236,11 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target)
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
     request.setTransferTimeout(m_timeoutMs);
+    if (!pinnedHost.isEmpty()) {
+        // The URL names the checked address; HTTP and TLS still talk to the real host.
+        request.setRawHeader("Host", pinnedHost.toUtf8());
+        request.setPeerVerifyName(pinnedHost);
+    }
     request.setRawHeader("User-Agent", "Panbooru/0.1");
     request.setRawHeader("Accept", job->kind == FetchKind::Api ? "application/json, */*;q=0.1"
                                                                 : "*/*");

@@ -76,7 +76,9 @@ private:
     };
 
     void begin(std::shared_ptr<Job> job);
-    void send(std::shared_ptr<Job> job, const QUrl &target);
+    /// `pinnedHost`: the real host when `target` names its checked IP address (Host header and
+    /// TLS peer name); empty when `target` is used as is (test overrides).
+    void send(std::shared_ptr<Job> job, const QUrl &target, const QString &pinnedHost = {});
     void finish(const std::shared_ptr<Job> &job, FetchResult result);
     void fail(const std::shared_ptr<Job> &job, const QString &code, const QString &message);
     State &state(FetchKind kind) { return m_state[kind == FetchKind::Api ? 0 : 1]; }

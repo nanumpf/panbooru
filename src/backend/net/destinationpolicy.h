@@ -46,6 +46,12 @@ bool isBlockedAddress(const QHostAddress &address);
 /// Verdict for a DNS answer: empty answers and any blocked address reject (`dns` / `address`).
 Verdict checkAddresses(const QList<QHostAddress> &answers);
 
+/// The URL to connect to once `answers` passed `checkAddresses`: `url` with its host replaced by
+/// the first answer (IPv4 preferred), so the connection goes to the address that was checked and
+/// a second lookup cannot redirect it (DNS rebinding). The caller sends the original host as the
+/// Host header and TLS peer name. Invalid when there is no answer.
+QUrl pinnedUrl(const QUrl &url, const QList<QHostAddress> &answers);
+
 /// Any 3xx status is refused.
 Verdict checkRedirect(int status);
 

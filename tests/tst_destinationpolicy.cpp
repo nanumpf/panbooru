@@ -148,6 +148,19 @@ private slots:
         for (int s : {301, 302, 303, 307, 308})
             QCOMPARE(checkRedirect(s).reason, QString("redirect"));
     }
+
+    void pinnedUrlUsesTheCheckedAddress()
+    {
+        const QUrl url("https://img3.gelbooru.com/images/aa/bb/x.png");
+        QCOMPARE(pinnedUrl(url, {}), QUrl());
+        const QUrl v4 = pinnedUrl(url, {QHostAddress("2606:4700::1"), QHostAddress("104.16.1.2")});
+        QCOMPARE(v4.host(), QString("104.16.1.2")); // IPv4 preferred
+        QCOMPARE(v4.path(), url.path());
+        QCOMPARE(v4.scheme(), QString("https"));
+        const QUrl v6 = pinnedUrl(url, {QHostAddress("2606:4700::1")});
+        QCOMPARE(v6.host(), QString("2606:4700::1"));
+        QVERIFY(v6.toString().contains("[2606:4700::1]"));
+    }
 };
 
 QTEST_APPLESS_MAIN(TstDestinationPolicy)

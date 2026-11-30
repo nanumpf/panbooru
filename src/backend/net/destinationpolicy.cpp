@@ -170,4 +170,19 @@ Verdict checkRedirect(int status)
     return Verdict::accept();
 }
 
+QUrl pinnedUrl(const QUrl &url, const QList<QHostAddress> &answers)
+{
+    if (answers.isEmpty())
+        return {};
+    QHostAddress chosen = answers.first();
+    for (const QHostAddress &a : answers)
+        if (a.protocol() == QAbstractSocket::IPv4Protocol) {
+            chosen = a;
+            break;
+        }
+    QUrl out = url;
+    out.setHost(chosen.toString());
+    return out;
+}
+
 } // namespace panbooru::backend
