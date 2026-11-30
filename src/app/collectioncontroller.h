@@ -20,8 +20,10 @@
 ///   data.load(query, sort, function (r) { r.ok; r.data = {album, items, query, searched,
 ///                                         explanation, sort}; r.code === "NOT_FOUND" ... })
 ///
-/// `contentChanged()` fires (debounced) when the backend reports changes to what the view shows
-/// (favorites, album membership, item availability); the view reloads from it.
+/// Changes arrive in two grades. Removals and item updates are patched in place:
+/// `postsRemoved(ids)` (drop those rows) and `postsUpdated(items)` (replace those rows; same shape
+/// as `load`'s items). Anything else (an added post, bulk imports) fires `contentChanged()`
+/// (debounced) and the view reloads.
 class CollectionController : public QObject, public panbooru::app::BackendClient, public QQmlParserStatus
 {
     Q_OBJECT
@@ -60,6 +62,8 @@ signals:
     void kindChanged();
     void albumIdChanged();
     void contentChanged();
+    void postsRemoved(const QStringList &ids);
+    void postsUpdated(const QVariantList &items);
 
 protected:
     void backendChanged() override;
@@ -70,4 +74,8 @@ private:
     QString m_kind = QStringLiteral("favorites");
     QString m_albumId;
     QTimer m_debounce;
+    /// Set while a LibraryDelta of this event was patched in: the `changed` that follows it
+    /// needs no reload.
+    bool m_patched = false;
+    void onDelta(const panbooru::backend::LibraryDelta &change);
 };

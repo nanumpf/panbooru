@@ -71,6 +71,9 @@ public:
     /// The Favorites page: `{favorites, query, searched, explanation, sort}`. `searched` is true
     /// for a non-empty query; `sort` is normalized (core::collectionSort).
     void favoritesPage(const QString &query, const QString &sort, Reply reply);
+    /// `{items: [post]}` for the given library item ids (the shape of the pages' posts), for
+    /// patching a view after a LibraryDelta. Unknown or hidden ids are left out.
+    void itemsById(const QStringList &ids, Reply reply);
 };
 
 } // namespace panbooru::backend::library

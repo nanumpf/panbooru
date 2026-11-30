@@ -41,11 +41,15 @@ public:
     void remove(const QString &itemId, Done done);
 
 signals:
+    /// Favorites changed in bulk (an import, an undo): cached favorite flags are stale.
     void favoritesChanged();
+    /// One post became (`on`) or stopped being a favorite.
+    void favoriteChanged(const QString &remoteId, const QString &itemId, bool on);
 
 protected:
     void backendChanged() override;
 
 private:
     QTimer m_debounce;
+    bool m_patched = false; ///< The `changed` of this event was covered by favoriteChanged.
 };

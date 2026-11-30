@@ -30,6 +30,22 @@ struct DataPaths {
 
 class Backend;
 
+/// One fine-grained library change, emitted next to the coarse `Backend::changed(kind)` (always
+/// before it, from the same call) so views can patch themselves instead of reloading.
+struct LibraryDelta {
+    enum class Kind {
+        FavoriteAdded,    ///< itemId, remoteId
+        FavoriteRemoved,  ///< itemId, remoteId
+        AlbumItemAdded,   ///< albumId, itemId
+        AlbumItemRemoved, ///< albumId, itemId
+        ItemUpdated,      ///< itemId: its media or metadata changed (an original arrived)
+    };
+    Kind kind = Kind::ItemUpdated;
+    QString itemId;
+    QString remoteId;
+    QString albumId;
+};
+
 /// A backend service. Services are constructed with the Backend and may start work (job queues)
 /// in `start()` once the DB is open. Callers reach them with `Backend::service<T>()` and call
 /// their typed methods; replies arrive on the GUI thread.
@@ -129,6 +145,8 @@ public:
     /// `kind`: "favorites", "albums", "saved", "jobs", "imports", "workspaces", "items",
     /// "safeMode".
     Q_SIGNAL void changed(const QString &kind);
+    /// Emitted on the GUI thread just before the matching `changed`.
+    Q_SIGNAL void delta(const panbooru::backend::LibraryDelta &change);
 
 private:
     DataPaths m_paths;
@@ -147,3 +165,5 @@ private:
 void installServices(Backend &backend);
 
 } // namespace panbooru::backend
+
+Q_DECLARE_METATYPE(panbooru::backend::LibraryDelta)

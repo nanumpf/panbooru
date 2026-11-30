@@ -16,10 +16,13 @@ private slots:
     {
         TestBackend tb;
         FavoritesController favorites(tb.backend.get());
-        QSignalSpy changed(&favorites, &FavoritesController::favoritesChanged);
+        QSignalSpy changed(&favorites, &FavoritesController::favoriteChanged);
 
         const QString item = makeItem(tb, "100", "a.jpg");
-        QVERIFY(changed.wait(2000));
+        QTRY_COMPARE(changed.count(), 1);
+        QCOMPARE(changed.first().at(0).toString(), QString("100"));
+        QCOMPARE(changed.first().at(1).toString(), item);
+        QVERIFY(changed.first().at(2).toBool());
 
         const Result found = await([&](auto cb) { favorites.lookup({"100", "999"}, cb); });
         QVERIFY(found.ok);
@@ -31,7 +34,9 @@ private slots:
         // Remove by item id, then favorite the held item again through the typed add.
         changed.clear();
         QVERIFY(await([&](auto cb) { favorites.remove(item, cb); }).ok);
-        QVERIFY(changed.wait(2000));
+        QTRY_COMPARE(changed.count(), 1);
+        QCOMPARE(changed.first().at(0).toString(), QString("100"));
+        QVERIFY(!changed.first().at(2).toBool());
         QVERIFY(await([&](auto cb) { favorites.lookup({"100"}, cb); })
                     .data.toObject().value("favorites").toArray().isEmpty());
         const Result added = await([&](auto cb) {

@@ -49,6 +49,9 @@ FocusScope {
         kind: view.kind
         albumId: view.albumId
         onContentChanged: view.reload()
+        // Patched in place, no reload: removed rows go, updated rows (an original arrived) swap.
+        onPostsRemoved: ids => view.dropLocal(ids)
+        onPostsUpdated: rows => view.replaceLocal(rows)
     }
 
     function load(applyQuery, applySort) {
@@ -106,10 +109,8 @@ FocusScope {
     Component.onCompleted: { syncSearchRow(); load(); }
     Component.onDestruction: Layers.remove(view)
 
-    Connections {
-        target: Library
-        function onLibraryChanged() { view.reload(); }
-    }
+    // No Library.libraryChanged reload: every change to this collection reaches `store` as a
+    // patch (postsRemoved/postsUpdated) or as contentChanged.
 
     // ---- suggestions ----
     property var suggestions: []
@@ -146,11 +147,31 @@ FocusScope {
     function dropLocal(ids) {
         const gone = {};
         ids.forEach(id => gone[id] = true);
+        const before = items.length;
         items = items.filter(i => !gone[i.id]);
+        const removed = before - items.length;
+        if (removed === 0)
+            return; // already gone (the view removed it itself before the backend said so)
         posts = posts.filter(p => !gone[p.id]);
         Selection.forgetIds(selectionKey, ids);
         if (isAlbum && album)
-            album = Object.assign({}, album, { itemCount: Math.max(0, album.itemCount - ids.length) });
+            album = Object.assign({}, album, { itemCount: Math.max(0, album.itemCount - removed) });
+    }
+
+    function replaceLocal(rows) {
+        const byId = {};
+        rows.forEach(r => byId[r.id] = r);
+        let changed = false;
+        const next = items.map(i => {
+            if (!byId[i.id])
+                return i;
+            changed = true;
+            return byId[i.id];
+        });
+        if (!changed)
+            return; // not in this view
+        items = next;
+        posts = filtered(CollectionData.galleryPosts(items));
     }
 
     function offerUndo(count) {

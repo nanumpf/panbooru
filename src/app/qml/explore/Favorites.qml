@@ -73,6 +73,26 @@ QtObject {
         });
     }
 
+    readonly property Connections _changes: Connections {
+        target: FavoritesController
+        function onFavoriteChanged(remoteId, itemId, on) {
+            if (!remoteId)
+                return;
+            if (on)
+                root._items[remoteId] = itemId;
+            else
+                delete root._items[remoteId];
+            root._checked[remoteId] = true;
+            root._bump();
+        }
+        // Bulk change: look the known posts up again.
+        function onFavoritesChanged() {
+            const known = Object.keys(root._checked);
+            root.invalidate();
+            root.sync(known);
+        }
+    }
+
     /** Forget what is known (after a collection page changed favorites elsewhere). */
     function invalidate() {
         _checked = ({});

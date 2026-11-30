@@ -33,12 +33,44 @@ void CollectionController::componentComplete()
 
 void CollectionController::backendChanged()
 {
-    if (backend::Backend *be = appBackend())
-        connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
-            if (kind == QLatin1String("favorites") || kind == QLatin1String("albums")
-                || kind == QLatin1String("items"))
-                m_debounce.start();
-        });
+    backend::Backend *be = appBackend();
+    if (!be)
+        return;
+    connect(be, &backend::Backend::delta, this, &CollectionController::onDelta);
+    connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
+        if (kind != QLatin1String("favorites") && kind != QLatin1String("albums")
+            && kind != QLatin1String("items"))
+            return;
+        if (!m_patched)
+            m_debounce.start();
+    });
+}
+
+void CollectionController::onDelta(const backend::LibraryDelta &change)
+{
+    using Kind = backend::LibraryDelta::Kind;
+    const bool mine = isAlbum() ? change.albumId == m_albumId : change.albumId.isEmpty();
+    switch (change.kind) {
+    case Kind::FavoriteRemoved:
+    case Kind::AlbumItemRemoved:
+        if (!mine || (isAlbum() != (change.kind == Kind::AlbumItemRemoved)))
+            return; // another collection; its own `changed` may still reload this one
+        emit postsRemoved({change.itemId});
+        break;
+    case Kind::ItemUpdated:
+        if (auto *items = service<backend::library::ItemService>())
+            items->itemsById({change.itemId}, replyOn(this, [this](const Result &r) {
+                const QVariantList rows = r.data.toObject().value("items").toArray().toVariantList();
+                if (r.ok && !rows.isEmpty())
+                    emit postsUpdated(rows);
+            }));
+        break;
+    default:
+        return; // additions reload: where a new post lands depends on the query and sort
+    }
+    // The coarse `changed` of this same event is covered.
+    m_patched = true;
+    QTimer::singleShot(0, this, [this] { m_patched = false; });
 }
 
 void CollectionController::setKind(const QString &kind)

@@ -46,6 +46,7 @@ const QStringList kRoutes{
     "ItemService::favoriteSuggestions",
     "ItemService::favoritesPage",
     "ItemService::currentRemoval",
+    "ItemService::itemsById",
     "WorkspaceService::list",
     "WorkspaceService::get",
     "CollectionImportService::get",
@@ -427,6 +428,7 @@ private slots:
                     items->favoritesPage(q, sort, std::move(r));
                 });
         addTyped("ItemService::currentRemoval", "", [items](Reply r) { items->currentRemoval(std::move(r)); });
+        addTyped("ItemService::itemsById", "", [items, itemIds](Reply r) { items->itemsById(itemIds, std::move(r)); });
         auto *workspaces = b.service<WorkspaceService>();
         addTyped("WorkspaceService::list", "", [workspaces](Reply r) { workspaces->list(std::move(r)); });
         for (const QString &id : {safeWs, plainWs})

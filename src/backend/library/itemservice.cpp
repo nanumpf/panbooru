@@ -154,6 +154,7 @@ void ItemService::addFavorite(const QJsonObject &body, Reply reply)
     struct Out {
         SaveResult saved;
         bool resolved = true;
+        QString remoteId;
     };
     auto out = std::make_shared<Out>();
     const bool safe = backend().safeMode();
@@ -166,6 +167,7 @@ void ItemService::addFavorite(const QJsonObject &body, Reply reply)
                 return;
             }
             out->saved = saveFavorite(db, meta, QDateTime::currentMSecsSinceEpoch());
+            out->remoteId = meta.remoteId;
         },
         this,
         [this, out, reply] {
@@ -173,6 +175,7 @@ void ItemService::addFavorite(const QJsonObject &body, Reply reply)
                 reply(invalidPost());
                 return;
             }
+            emit backend().delta({LibraryDelta::Kind::FavoriteAdded, out->saved.itemId, out->remoteId, {}});
             emit backend().changed(QStringLiteral("favorites"));
             emit backend().changed(QStringLiteral("items"));
             emit backend().changed(QStringLiteral("jobs"));
@@ -235,21 +238,25 @@ void ItemService::removeFavorite(const QString &itemId, Reply reply)
         return;
     auto removed = std::make_shared<bool>(false);
     auto paths = std::make_shared<QStringList>();
+    auto remoteId = std::make_shared<QString>();
     const bool safe = backend().safeMode();
     backend().db().run(
-        [itemId, removed, paths, safe](QSqlDatabase &db) {
+        [itemId, removed, paths, remoteId, safe](QSqlDatabase &db) {
             if (safe && !isSafeItem(db, itemId))
                 return; // not visible here: reads as not a favorite
+            *remoteId = scalar(db, QStringLiteral("select remote_id from saved_items where id = ?"),
+                               {itemId}).toString();
             *removed = removeMemberships(db, {{itemId, QStringLiteral("favorite"), {}}},
                                          QDateTime::currentMSecsSinceEpoch(), paths.get());
         },
         this,
-        [this, removed, paths, reply] {
+        [this, itemId, removed, paths, remoteId, reply] {
             releaseFiles(backend().paths().root, *paths);
             if (!*removed) {
                 reply(Result::notFound(QStringLiteral("Favorite was not found")));
                 return;
             }
+            emit backend().delta({LibraryDelta::Kind::FavoriteRemoved, itemId, *remoteId, {}});
             emit backend().changed(QStringLiteral("favorites"));
             emit backend().changed(QStringLiteral("items"));
             reply(Result::success(QJsonObject{{QStringLiteral("removed"), true}}));
@@ -339,6 +346,25 @@ void ItemService::undoRemoval(const QString &actionId, Reply reply)
             reply(Result::success(QJsonObject{{QStringLiteral("restored"), true},
                                               {QStringLiteral("previews"), out->previews}}));
         });
+}
+
+void ItemService::itemsById(const QStringList &ids, Reply reply)
+{
+    auto items = std::make_shared<QJsonArray>();
+    const bool safe = backend().safeMode();
+    backend().db().read(
+        [ids, items, safe](QSqlDatabase &db) {
+            QList<SavedRow> rows;
+            for (const QString &id : ids) {
+                if (safe && !isSafeItem(db, id))
+                    continue;
+                SavedRow row;
+                if (loadSavedRow(db, id, &row))
+                    rows.append(row);
+            }
+            *items = presentItems(db, rows);
+        },
+        this, [items, reply] { reply(Result::success(QJsonObject{{QStringLiteral("items"), *items}})); });
 }
 
 void ItemService::favoritesPage(const QString &query, const QString &sortArg, Reply reply)

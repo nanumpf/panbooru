@@ -74,11 +74,12 @@ void AlbumService::runDb(Reply reply, std::function<Result(QSqlDatabase &)> work
     backend().db().run(
         [out, work = std::move(work)](QSqlDatabase &db) { *out = work(db); }, this,
         [this, out, reply = std::move(reply), kinds, after = std::move(after)] {
+            // `after` first: it may emit LibraryDeltas, which go before the coarse changes.
+            if (after)
+                after(*out);
             if (out->ok)
                 for (const QString &kind : kinds)
                     emit backend().changed(kind);
-            if (after)
-                after(*out);
             reply(*out);
         });
 }
@@ -332,8 +333,11 @@ void AlbumService::addAlbumItem(const QString &albumId, const QJsonObject &body,
         },
         {"albums", "items", "jobs"},
         [=, this](const Result &result) {
-            if (result.ok && *added)
+            if (result.ok && *added) {
+                emit backend().delta({LibraryDelta::Kind::AlbumItemAdded,
+                                      result.data.toObject().value("itemId").toString(), {}, albumId});
                 m_covers.refreshAlbum(albumId);
+            }
         });
 }
 
@@ -357,7 +361,11 @@ void AlbumService::removeAlbumItem(const QString &albumId, const QString &itemId
                 return missing();
             return Result::success(QJsonObject{{"removed", true}});
         },
-        {"albums", "items"});
+        {"albums", "items"},
+        [=, this](const Result &result) {
+            if (result.ok)
+                emit backend().delta({LibraryDelta::Kind::AlbumItemRemoved, itemId, {}, albumId});
+        });
 }
 
 // ---- saved searches ----

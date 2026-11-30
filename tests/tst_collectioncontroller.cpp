@@ -36,9 +36,23 @@ private slots:
         QVERIFY(suggestions.ok);
         QVERIFY(!suggestions.data.toObject().value("suggestions").toArray().isEmpty());
 
+        // An arrived original patches its row in place, without a reload.
+        QSignalSpy updated(&favorites, &CollectionController::postsUpdated);
         content.clear();
+        emit tb.backend->delta({panbooru::backend::LibraryDelta::Kind::ItemUpdated, item, {}, {}});
+        emit tb.backend->changed("items");
+        QTRY_COMPARE(updated.count(), 1);
+        QCOMPARE(updated.first().first().toList().first().toMap().value("id").toString(), item);
+        QTest::qWait(150);
+        QCOMPARE(content.count(), 0);
+
+        // A removal drops the row in place, without a reload.
+        QSignalSpy removed(&favorites, &CollectionController::postsRemoved);
         QVERIFY(await([&](auto cb) { favorites.removeItem(item, cb); }).ok);
-        QTRY_VERIFY(content.count() >= 1);
+        QTRY_COMPARE(removed.count(), 1);
+        QCOMPARE(removed.first().first().toStringList(), QStringList{item});
+        QTest::qWait(150);
+        QCOMPARE(content.count(), 0);
         QVERIFY(await([&](auto cb) { favorites.load("", "Date added", cb); })
                     .data.toObject().value("items").toArray().isEmpty());
     }

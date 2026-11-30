@@ -26,11 +26,21 @@ FavoritesController *FavoritesController::create(QQmlEngine *engine, QJSEngine *
 
 void FavoritesController::backendChanged()
 {
-    if (backend::Backend *be = appBackend())
-        connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
-            if (kind == QLatin1String("favorites"))
-                m_debounce.start();
-        });
+    backend::Backend *be = appBackend();
+    if (!be)
+        return;
+    connect(be, &backend::Backend::delta, this, [this](const backend::LibraryDelta &change) {
+        using Kind = backend::LibraryDelta::Kind;
+        if (change.kind != Kind::FavoriteAdded && change.kind != Kind::FavoriteRemoved)
+            return;
+        emit favoriteChanged(change.remoteId, change.itemId, change.kind == Kind::FavoriteAdded);
+        m_patched = true;
+        QTimer::singleShot(0, this, [this] { m_patched = false; });
+    });
+    connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
+        if (kind == QLatin1String("favorites") && !m_patched)
+            m_debounce.start();
+    });
 }
 
 void FavoritesController::lookup(const QStringList &remoteIds, Done done)

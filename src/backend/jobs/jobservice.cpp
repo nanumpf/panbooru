@@ -442,14 +442,19 @@ void JobService::finishJob(Active *job)
 
 void JobService::release(const QString &id, bool completed)
 {
+    QString itemId;
     if (Active *job = m_active.take(id)) {
         if (completed)
             m_finishedBytes += job->loaded;
+        itemId = job->itemId;
         delete job;
     }
     emitChanged();
-    if (completed)
+    if (completed) {
+        if (!itemId.isEmpty())
+            emit backend().delta({LibraryDelta::Kind::ItemUpdated, itemId, {}, {}});
         emit backend().changed(QStringLiteral("items"));
+    }
     if (!m_stopping)
         pump();
     else if (m_active.isEmpty())
