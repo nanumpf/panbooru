@@ -1,6 +1,6 @@
-# Panbooru Qt
+# Panbooru
 
-A native Qt 6 (C++20 + QML) desktop client for Panbooru on macOS and Linux. It owns the library
+Panbooru is a native desktop app (Qt 6, C++20 + QML) for macOS and Linux. It owns the library
 itself: SQLite store, Gelbooru access, media pipeline, download and import jobs all run in-process.
 There is no server to start, no accounts and no cookies. The old Node server is only a reference
 and is not needed to build or run.
@@ -34,8 +34,8 @@ ctest --preset dev
 ```
 
 ```bash
-./build/dev/src/app/panbooru-qt        # Linux
-open build/dev/src/app/panbooru-qt.app # macOS
+./build/dev/src/app/panbooru        # Linux
+open build/dev/src/app/panbooru.app # macOS
 ```
 
 Only one instance can use a library at a time (a lock file in the data directory).

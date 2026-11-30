@@ -1,6 +1,6 @@
-# Installing Panbooru Qt on Arch Linux
+# Installing Panbooru on Arch Linux
 
-Panbooru Qt is built from source. It needs Qt 6.8 or newer, which Arch's repositories already provide,
+Panbooru is built from source. It needs Qt 6.8 or newer, which Arch's repositories already provide,
 so no extra Qt installer is required. No server and no network are needed to build or test.
 
 > These steps were written from the project's CMake files and CI setup. They have not been run on a
@@ -53,12 +53,12 @@ enter any Gelbooru credentials.
 ## 3. Get the source
 
 ```bash
-git clone <repository url> panbooru-qt
-cd panbooru-qt
+git clone <repository url> panbooru
+cd panbooru
 git checkout native
 ```
 
-The Qt client lives on the `native` branch.
+Panbooru lives on the `native` branch.
 
 ## 4. Build and test
 
@@ -78,26 +78,26 @@ cmake --preset release && cmake --build --preset release
 ## 5. Run from the build directory
 
 ```bash
-./build/dev/src/app/panbooru-qt
+./build/dev/src/app/panbooru
 ```
 
-For the release build, run `./build/release/src/app/panbooru-qt`.
+For the release build, run `./build/release/src/app/panbooru`.
 
 To keep your data in a different directory, set `PANBOORU_DATA_DIR`:
 
 ```bash
-PANBOORU_DATA_DIR=~/panbooru-data ./build/dev/src/app/panbooru-qt
+PANBOORU_DATA_DIR=~/panbooru-data ./build/dev/src/app/panbooru
 ```
 
 ### Launcher entry without the package
 
-The package installs its own launcher entry. If you run the built binary directly, create `~/.local/share/applications/panbooru-qt.desktop`, using your real path:
+The package installs its own launcher entry. If you run the built binary directly, create `~/.local/share/applications/panbooru.desktop`, using your real path:
 
 ```ini
 [Desktop Entry]
 Type=Application
 Name=Panbooru
-Exec=/home/YOU/panbooru-qt/build/release/src/app/panbooru-qt
+Exec=/home/YOU/panbooru/build/release/src/app/panbooru
 Terminal=false
 Categories=Graphics;
 ```
@@ -113,9 +113,9 @@ cd packaging/arch
 makepkg -si
 ```
 
-This builds in Release mode, runs the tests, and installs `panbooru-qt` and `import-legacy` into
+This builds in Release mode, runs the tests, and installs `panbooru` and `import-legacy` into
 `/usr/bin` plus a launcher entry. The package version is `0.1.0.r<commit count>.g<hash>`.
-Uncommitted edits are not included, so commit first. Remove it with `sudo pacman -R panbooru-qt`.
+Uncommitted edits are not included, so commit first. Remove it with `sudo pacman -R panbooru`.
 
 ## 7. Import a legacy library (optional)
 
@@ -143,5 +143,5 @@ Then start the app with `PANBOORU_DATA_DIR=<new data dir>`.
 - **Tests fail with a display error** — the test preset already sets `QT_QPA_PLATFORM=offscreen`. If
   you run a test binary by hand, set that variable yourself.
 - **Videos do not play** — install a Multimedia backend (`qt6-multimedia-ffmpeg`) and restart the app.
-- **Blank window or GPU errors** — try `QT_QUICK_BACKEND=software ./build/dev/src/app/panbooru-qt` to
+- **Blank window or GPU errors** — try `QT_QUICK_BACKEND=software ./build/dev/src/app/panbooru` to
   check whether the graphics driver is at fault.

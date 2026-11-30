@@ -2,6 +2,6 @@
 Type=Application
 Name=Panbooru
 Comment=Native booru library client
-Exec=panbooru-qt
+Exec=panbooru
 Terminal=false
 Categories=Graphics;Network;

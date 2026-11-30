@@ -18,9 +18,9 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 build="$root/build/dev"
 state="$build/dev-reload"
 if [[ "$(uname)" == Darwin ]]; then
-	app="$build/src/app/panbooru-qt.app/Contents/MacOS/panbooru-qt"
+	app="$build/src/app/panbooru.app/Contents/MacOS/panbooru"
 else
-	app="$build/src/app/panbooru-qt"
+	app="$build/src/app/panbooru"
 fi
 
 mode=auto
@@ -39,7 +39,7 @@ done
 
 mkdir -p "$state"
 
-# The pid from the instance record, if that process is still a panbooru-qt.
+# The pid from the instance record, if that process is still a panbooru.
 running_pid() {
 	local line pid
 	[[ -f "$state/instance" ]] || return 0
@@ -47,7 +47,7 @@ running_pid() {
 	pid="${line#pid }"
 	[[ "$pid" =~ ^[0-9]+$ ]] || return 0
 	kill -0 "$pid" 2>/dev/null || return 0
-	[[ "$(ps -p "$pid" -o comm= 2>/dev/null)" == *panbooru-qt ]] && echo "$pid"
+	[[ "$(ps -p "$pid" -o comm= 2>/dev/null)" == *panbooru ]] && echo "$pid"
 	return 0
 }
 

@@ -8,10 +8,10 @@
 # It packages whatever is committed to HEAD, not uncommitted edits (git archive), so the package
 # always matches a real commit.
 
-pkgname=panbooru-qt
+pkgname=panbooru
 pkgver=0.1.0
 pkgrel=1
-pkgdesc='Native Qt 6 client for Panbooru: local library, Gelbooru source, media and jobs'
+pkgdesc='Native booru library app: local library, Gelbooru source, media and jobs'
 arch=(x86_64 aarch64)
 url='https://github.com/nanumpf/panbooru'
 license=(custom)

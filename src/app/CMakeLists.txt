@@ -1,5 +1,5 @@
 # `panbooru_app`: the controllers, models and the `Panbooru` QML module, as a static library that
-# the executable and the tests both link. `panbooru-qt` is only main.cpp.
+# the executable and the tests both link. `panbooru` is only main.cpp.
 # C++ sources (*.cpp/*.h here) and every file under qml/ and icons/ are picked up automatically.
 # A QML file is registered under its base name, so names must be unique across qml/ subfolders.
 # QML singletons: list them in PANBOORU_QML_SINGLETONS (paths relative to this directory).
@@ -59,9 +59,9 @@ target_link_libraries(panbooru_app PUBLIC
     Qt6::Svg
 )
 
-qt_add_executable(panbooru-qt main.cpp)
-target_link_libraries(panbooru-qt PRIVATE panbooru_app panbooru_appplugin)
-set_target_properties(panbooru-qt PROPERTIES
+qt_add_executable(panbooru main.cpp)
+target_link_libraries(panbooru PRIVATE panbooru_app panbooru_appplugin)
+set_target_properties(panbooru PROPERTIES
     MACOSX_BUNDLE ON
     WIN32_EXECUTABLE ON
 )
@@ -94,15 +94,15 @@ if(APPLE)
         string(REGEX MATCH "([0-9A-F]+) \"Apple Development:" _panbooru_match "${_panbooru_identities}")
         if(_panbooru_match)
             set(_panbooru_sign_identity "${CMAKE_MATCH_1}")
-            message(STATUS "panbooru-qt: signing with Apple Development identity ${CMAKE_MATCH_1}")
+            message(STATUS "panbooru: signing with Apple Development identity ${CMAKE_MATCH_1}")
         endif()
     endif()
     if(_panbooru_sign_identity)
         set(PANBOORU_CODESIGN_IDENTITY "${_panbooru_sign_identity}")
-        add_custom_command(TARGET panbooru-qt POST_BUILD
+        add_custom_command(TARGET panbooru POST_BUILD
             COMMAND codesign --force --sign "${PANBOORU_CODESIGN_IDENTITY}"
-                    --identifier org.panbooru.qt "$<TARGET_BUNDLE_DIR:panbooru-qt>"
-            COMMENT "Signing panbooru-qt with '${PANBOORU_CODESIGN_IDENTITY}'"
+                    --identifier org.panbooru.app "$<TARGET_BUNDLE_DIR:panbooru>"
+            COMMENT "Signing panbooru with '${PANBOORU_CODESIGN_IDENTITY}'"
             VERBATIM)
     endif()
 endif()

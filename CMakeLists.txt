@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(panbooru-qt VERSION 0.1.0 LANGUAGES CXX)
+project(panbooru VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,10 +40,10 @@ add_subdirectory(tools/import-legacy)
 
 # Installation (used by packaging/arch/PKGBUILD and `cmake --install`).
 include(GNUInstallDirs)
-install(TARGETS panbooru-qt import-legacy
+install(TARGETS panbooru import-legacy
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     BUNDLE DESTINATION .)
 if(NOT APPLE)
-    install(FILES packaging/panbooru-qt.desktop
+    install(FILES packaging/panbooru.desktop
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 endif()

@@ -1,6 +1,6 @@
-# Panbooru Qt
+# Panbooru
 
-Native Qt 6 client (C++20, QML) that owns the library itself: SQLite store, Gelbooru source, media, jobs
+Native desktop app (Qt 6, C++20, QML) that owns the library itself: SQLite store, Gelbooru source, media, jobs
 and workspaces run in-process. There is no Node server, no HTTP between UI and backend, no accounts and
 no cookies. Plan and decisions: `docs/NATIVE-PLAN.md`.
 
@@ -38,7 +38,7 @@ Performance budgets (docs/NATIVE-PLAN.md section 14) are measured on synthetic d
 `tests/bench_*.cpp`, which the dev preset skips: `ctest --preset bench` prints each measurement
 next to its budget and warns when one is over.
 
-Run the app: `./build/dev/src/app/panbooru-qt` (Linux) or `open build/dev/src/app/panbooru-qt.app` (macOS).
+Run the app: `./build/dev/src/app/panbooru` (Linux) or `open build/dev/src/app/panbooru.app` (macOS).
 `PANBOORU_DATA_DIR` points it at another data directory.
 
 Live reload while developing. When you finish a change (not after every edit), run:

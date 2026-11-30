@@ -6,7 +6,7 @@ Drafted 28 November 2026. Supersedes the server-facing parts of [`PORT-PLAN.md`]
 
 **Not a goal:** compatibility with the Node server's wire protocol or database file. The Node server keeps running until cutover; nothing here modifies it. A one-time importer (section 10) moves the data over.
 
-Sources for this plan: the Qt client in this repo, `docs/spec/`, and a read of the Node server (`panbooru/src/lib/server/`, about 10k lines) for **planning only**. Native code is written from the spec and the schema, not translated line by line. See section 13 for the AGENTS.md change this needs.
+Sources for this plan: the client in this repo, `docs/spec/`, and a read of the Node server (`panbooru/src/lib/server/`, about 10k lines) for **planning only**. Native code is written from the spec and the schema, not translated line by line. See section 13 for the AGENTS.md change this needs.
 
 ---
 
