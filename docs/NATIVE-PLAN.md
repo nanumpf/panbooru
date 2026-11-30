@@ -83,7 +83,7 @@ Polling disappears: jobs, imports and library changes emit signals. The 2 s time
 <AppData>/Panbooru/
   library.sqlite            (+ -wal, -shm)
   originals/ab/cd/<sha256>.<ext>
-  derivatives/<recipe>/ab/cd/<id>.webp
+  derivatives/<recipe>/ab/cd/<id>.<webp|jpg|png>
   cover-previews/
   tmp/
 <Cache>/Panbooru/           disposable: decoded thumbnails, Gelbooru JSON, tag cache
@@ -110,7 +110,7 @@ The importer (section 10) is a table-to-table copy for the kept tables, because 
 
 | Recipe | Output | Notes |
 |---|---|---|
-| `thumb` | fit inside 320x320, WebP q75, no upscaling | Source is the upstream thumbnail when one exists, else the original. |
+| `thumb` | fit inside 320x320, JPEG q85 (WebP q75 with alpha), no upscaling | Source is the upstream thumbnail when one exists, else the original. JPEG because the gallery decodes thumbs in bulk: 0.16 ms against 0.39 ms for WebP at 320 px, for about twice the bytes (`tests/bench_thumbdecode.cpp`, 30 Nov 2026). Older WebP thumbs stay valid. |
 | `display` / `sample` | fit inside 1920x1080, WebP q75 | |
 | `backdrop` | fit inside 48x48, blur 6, WebP q40 | Replace with a GPU blur on a 48 px image if cheaper. |
 
@@ -283,10 +283,10 @@ Qt Test coverage exist; it does not mean hand-driven in the app unless said so.
 
 | Phase | Implemented | Remaining |
 |---|---|---|
-| 0. Spike | Nothing separate. `tests/bench_library.cpp` (`ctest --preset bench`) measures the budgets on synthetic data: justified layout of 10k posts, the favorites page over 10k items, backend open, thumbnail generation and cache hits; all within budget on an Apple-silicon laptop (30 Nov 2026). | Scrolling smoothness and memory with 10k loaded tiles, measured in the running app on target hardware. Image-quality gate against the Node server's output (section 5). |
-| 1. Foundation | `src/store` (SQLite, migrations, `DbThread` with a writer and a read-only reader thread), `Backend` facade, typed service calls (no router), `SecretStore` (Keychain / secret-tool / 0600 file; the keychain probe and reads run off the GUI thread), redacting logger, single-instance lock. Tests: `tst_store`, `tst_secretstore`, `tst_redact`. | — |
+| 0. Spike | Nothing separate. `tests/bench_library.cpp` (`ctest --preset bench`) measures the budgets on synthetic data: justified layout of 10k posts, the favorites page over 10k items, backend open, thumbnail generation and cache hits; all within budget on an Apple-silicon laptop (30 Nov 2026). `tests/bench_thumbdecode.cpp` compares thumb decode by format. Gallery rows are reused with their tiles; scrolling 3,000 favorites in the running app, the GUI thread was busy 4 % of the time (11 % before reuse) and frames rendered in 6 to 8 ms, so batching the per-tile squircle draws was not needed (30 Nov 2026). | Scrolling smoothness and memory with 10k loaded tiles, measured by hand on target hardware (the scripted run above had the window in the background, where macOS throttles frames). Image-quality gate against the Node server's output (section 5). |
+| 1. Foundation | `src/store` (SQLite, migrations, `DbThread` with a writer and a read-only reader thread; read-only lookups such as thumbnails, search annotation and original info use the reader so they don't wait behind writes; schema version 5 indexes the hot lookups), `Backend` facade, typed service calls (no router), `SecretStore` (Keychain / secret-tool / 0600 file; the keychain probe and reads run off the GUI thread), redacting logger, single-instance lock. Tests: `tst_store`, `tst_secretstore`, `tst_redact`. | — |
 | 2. Source | `GelbooruFetcher` and destination policy, Gelbooru client, settings. Tag names are HTML-entity decoded. Tests: `tst_source`, `tst_gelboorufetcher`, `tst_destinationpolicy`. | Query-descriptor export for search sources; streaming date-bounds. (Fetches are pinned to the checked DNS answer.) |
-| 3. Library | Items (save, dedupe, favorites, local search, removals and undo), albums, saved searches, covers (golden vectors), workspaces (no leases; checkpoint written synchronously on quit). Remote media refs are opaque hashes (`RemoteMedia`, `remote_media` table); QML never holds upstream URLs. Tests: `tst_libraryitems`, `tst_albums`, `tst_cover`, `tst_workspaceservice`, `tst_libraryvectors`, `tst_safemodesweep`, others. | Album deletion is undoable (schema version 4). Views patch removals and item updates from `Backend::delta`; additions and bulk changes still reload the list. |
+| 3. Library | Items (save, dedupe, favorites, local search, removals and undo), albums, saved searches, covers (golden vectors), workspaces (no leases; checkpoint written synchronously on quit). Remote media refs are opaque hashes (`RemoteMedia`, `remote_media` table); QML never holds upstream URLs. Tests: `tst_libraryitems`, `tst_albums`, `tst_cover`, `tst_workspaceservice`, `tst_libraryvectors`, `tst_safemodesweep`, others. | Album deletion is undoable (schema version 4). Views patch removals, item updates and additions from `Backend::delta` (an addition is placed in the view only with no query and the Date added sort); bulk changes and other sorts still reload the list. |
 | 4. Media and jobs | Derivatives, in-process image provider, originals store, job queue, collection imports, archive import, ZIP export, backup and restore (with a Settings UI). Tests: `tst_media`, `tst_jobs`, `tst_collectionimport`, `tst_archiveimport`, `tst_backup`, `tst_crashresume`. | Quality gate and the libvips decision (open decision 3). |
 | 5. Importer | `tools/import-legacy` with `--verify-only`, `--copy` and a verification report. Test: `tst_importlegacy`. | A run against a copy of the real library, with counts checked against the legacy server, is not recorded here. |
 | 6. Cutover | Docs, AGENTS.md and README updated for the no-server model. `src/net`, the router, `core/devalue`, `docs/API.md` and the captured `docs/api` fixtures are deleted (reply shapes: `docs/library-shapes.md`). The dev preset builds with `-Werror`; an `asan` preset exists. | Packaging and signing. Linux has not been run. |
