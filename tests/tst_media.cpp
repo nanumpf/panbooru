@@ -59,7 +59,7 @@ private slots:
         QCOMPARE(sizeOf(r.path), QSize(320, 160));
         QCOMPARE(QSize(r.width, r.height), QSize(320, 160));
         QVERIFY(r.path.contains("/derivatives/thumb-v1/"));
-        QVERIFY(r.path.endsWith(webpWritable() ? ".webp" : ".jpg"));
+        QVERIFY(r.path.endsWith(".jpg")); // opaque thumbs are JPEG (bench_thumbdecode)
         int rows = 0;
         env.backend->db().runBlocking([&](QSqlDatabase &c) {
             QSqlQuery q(c);

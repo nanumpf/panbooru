@@ -61,7 +61,10 @@ public:
     }
 
 private:
-    DecodedCache() : m_cache(128 * 1024) {} // 128 MiB
+    // 128 MiB: a gallery tile decodes at most about 640x640 (GalleryTile's quantized decode
+    // size at 2x), 1.6 MiB at 4 bytes a pixel, so this holds two to three screens of tiles to
+    // scroll back to; typical tiles are far smaller.
+    DecodedCache() : m_cache(128 * 1024) {}
     QMutex m_mutex;
     quint64 m_generation = 0;
     QCache<QString, QImage> m_cache;
@@ -214,6 +217,12 @@ private:
                         reader.setScaledSize(target);
                 }
                 QImage image = reader.read();
+                // The scene graph uploads RGB32 and premultiplied ARGB32 as they are; anything else
+                // it converts on the render thread. Convert here, on the pool, instead.
+                if (!image.isNull() && image.format() != QImage::Format_RGB32
+                    && image.format() != QImage::Format_ARGB32_Premultiplied)
+                    image.convertTo(image.hasAlphaChannel() ? QImage::Format_ARGB32_Premultiplied
+                                                            : QImage::Format_RGB32);
                 const QString error = image.isNull()
                                           ? QStringLiteral("decode failed: %1").arg(reader.errorString())
                                           : QString();

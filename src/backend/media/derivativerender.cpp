@@ -202,7 +202,13 @@ RenderResult renderDerivative(QIODevice *source, qint64 sourceBytes, Recipe reci
     const bool alpha = image.hasAlphaChannel();
     RenderResult out;
     QByteArray format;
-    if (webpWritable()) {
+    // Opaque thumbs are JPEG: the gallery decodes them in bulk, and JPEG decodes about twice as
+    // fast as WebP at this size (tests/bench_thumbdecode.cpp) for about twice the bytes.
+    const bool jpegThumb = recipe == Recipe::Thumb && !alpha;
+    if (jpegThumb) {
+        format = "jpg";
+        out.format = QStringLiteral("jpg");
+    } else if (webpWritable()) {
         format = "webp";
         out.format = QStringLiteral("webp");
     } else if (alpha) {
@@ -215,7 +221,7 @@ RenderResult renderDerivative(QIODevice *source, qint64 sourceBytes, Recipe reci
     QBuffer buffer(&out.bytes);
     buffer.open(QIODevice::WriteOnly);
     QImageWriter writer(&buffer, format);
-    writer.setQuality(recipe == Recipe::Backdrop ? 40 : 75);
+    writer.setQuality(recipe == Recipe::Backdrop ? 40 : (jpegThumb ? 85 : 75));
     const QImage toWrite = (format == "jpg" && alpha) ? image.convertToFormat(QImage::Format_RGB32)
                                                       : image;
     if (!writer.write(toWrite))
