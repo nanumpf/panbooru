@@ -1,5 +1,7 @@
 #include "backend.h"
 
+#include <QDateTime>
+
 namespace panbooru::backend
 {
 
@@ -36,6 +38,7 @@ bool Backend::open(QString *error)
     m_paths.ensure();
     if (!m_db.open(m_paths.database(), error))
         return false;
+    m_db.run([](QSqlDatabase &db) { RemoteMedia::prune(db, QDateTime::currentMSecsSinceEpoch()); });
     installServices(*this);
     for (Service *s : m_services)
         s->start();

@@ -21,7 +21,7 @@ class GelbooruFetcher;
 /// `extra`), UPSTREAM_UNAVAILABLE (retryable) or UPSTREAM_INVALID.
 ///
 /// Posts get `mediaRef` = MediaRef::item(itemId) when `(gelbooru, id)` is already a saved item,
-/// otherwise MediaRef::remote(fileUrl). They also carry `previewRef` and `sampleRef` (remote refs
+/// otherwise MediaRef::remote(fileUrl) (an opaque hash; the URL stays in Backend::remoteMedia()). They also carry `previewRef` and `sampleRef` (remote refs
 /// for the upstream thumbnail and mid-size sample, absent when the post has none) so the media
 /// service can pick the cheapest source per recipe.
 class SourceService : public Service

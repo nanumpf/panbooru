@@ -76,7 +76,7 @@ private slots:
         QTemporaryDir out;
         Downloader downloader(env.backend.get());
         downloader.setDirectory(out.path());
-        Download *d = downloader.get("/api/media/" + MediaRef::remote(QUrl(url)) + "?download=1", "remote");
+        Download *d = downloader.get("/api/media/" + env.backend->remoteMedia().remember(QUrl(url)) + "?download=1", "remote");
         QVERIFY(d);
         QVERIFY(waitFinished(d));
         QCOMPARE(d->state(), Download::State::Finished);
@@ -133,7 +133,7 @@ private slots:
         QTemporaryDir out;
         Downloader downloader(env.backend.get());
         downloader.setDirectory(out.path());
-        Download *d = downloader.get("/api/media/" + MediaRef::remote(QUrl(url)), "slow");
+        Download *d = downloader.get("/api/media/" + env.backend->remoteMedia().remember(QUrl(url)), "slow");
         QVERIFY(d);
         QTest::qWait(100);
         QVERIFY(d->isActive());

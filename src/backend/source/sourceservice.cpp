@@ -93,7 +93,8 @@ void SourceService::annotate(const QList<gelbooru::Post> &posts,
     auto saved = std::make_shared<QHash<QString, QString>>();
     const bool safe = backend().safeMode();
     RatingRegistry *ratings = &backend().ratings();
-    auto finish = [posts, saved, safe, ratings, done = std::move(done)] {
+    RemoteMedia *remote = &backend().remoteMedia();
+    auto finish = [posts, saved, safe, ratings, remote, done = std::move(done)] {
         QJsonArray out;
         for (const gelbooru::Post &p : posts) {
             QJsonObject o = p.json;
@@ -101,7 +102,7 @@ void SourceService::annotate(const QList<gelbooru::Post> &posts,
             ratings->rememberPost(p.id, rating);
             for (const QUrl &url : {p.fileUrl, p.previewUrl, p.sampleUrl})
                 if (!url.isEmpty())
-                    ratings->rememberRef(MediaRef::remote(url), rating);
+                    ratings->rememberRef(remote->remember(url), rating);
             // Backstop to the rewritten query: a safe workspace never receives other posts.
             if (safe && !core::isSafeRating(rating))
                 continue;

@@ -998,10 +998,10 @@ private slots:
             urls.append(base + name);
             env.fetcher->files[base + name] = mt::encode(mt::gradient(40 + urls.size(), 20), "png");
         }
-        const QString unknown = MediaRef::remote(QUrl(urls[0]));
-        const QString general = MediaRef::remote(QUrl(urls[1]));
-        const QString explicitRef = MediaRef::remote(QUrl(urls[2]));
-        const QString flipped = MediaRef::remote(QUrl(urls[3]));
+        const QString unknown = b.remoteMedia().remember(QUrl(urls[0]));
+        const QString general = b.remoteMedia().remember(QUrl(urls[1]));
+        const QString explicitRef = b.remoteMedia().remember(QUrl(urls[2]));
+        const QString flipped = b.remoteMedia().remember(QUrl(urls[3]));
         b.ratings().rememberRef(general, "general");
         b.ratings().rememberRef(explicitRef, "explicit");
         b.ratings().rememberRef(flipped, "general");

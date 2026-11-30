@@ -235,11 +235,12 @@ void DerivativeService::localSize(const QString &refString, QObject *context,
     const MediaRef ref = MediaRef::parse(refString);
     const bool safe = backend().safeMode();
     if (ref.kind == MediaRef::Kind::Remote) {
-        if (safe && !backend().ratings().isSafeRef(refString)) {
+        const QUrl url = backend().remoteMedia().url(refString);
+        if (!url.isValid() || (safe && !backend().ratings().isSafeRef(refString))) {
             reply(-1);
             return;
         }
-        reply(sizeOf(cacheFileFor(ref.url)));
+        reply(sizeOf(cacheFileFor(url)));
         return;
     }
     if (ref.kind != MediaRef::Kind::Item) {
@@ -361,6 +362,12 @@ void DerivativeService::begin(quint64 id, const Request &req)
         deliver(m_waiters.take(id), failure(QStringLiteral("NOT_FOUND"), QStringLiteral("Media was not found")));
         return;
     }
+    const QUrl remoteUrl =
+        ref.kind == MediaRef::Kind::Remote ? backend().remoteMedia().url(req.ref) : QUrl();
+    if (ref.kind == MediaRef::Kind::Remote && !remoteUrl.isValid()) {
+        deliver(m_waiters.take(id), failure(QStringLiteral("NOT_FOUND"), QStringLiteral("Media was not found")));
+        return;
+    }
     auto plan = std::make_shared<Plan>();
     plan->ref = req.ref;
     plan->recipe = req.recipe;
@@ -379,13 +386,13 @@ void DerivativeService::begin(quint64 id, const Request &req)
                 fillPlan(*plan, OriginalStore::readInfo(conn, root, ref.itemId), recipe);
             } else {
                 plan->recipe = recipe;
-                if (recipe != Recipe::None && OriginalStore::isVideoPath(ref.url.path())) {
+                if (recipe != Recipe::None && OriginalStore::isVideoPath(remoteUrl.path())) {
                     plan->failed = true;
                     plan->code = QStringLiteral("UNSUPPORTED");
                     plan->error = QStringLiteral("No still image for a video file");
                 } else {
-                    plan->remoteUrl = ref.url;
-                    plan->identity = identityOf(ref.url);
+                    plan->remoteUrl = remoteUrl;
+                    plan->identity = identityOf(remoteUrl);
                 }
             }
             lookupDerivative(conn, root, *plan);

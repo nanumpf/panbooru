@@ -2,6 +2,7 @@
 
 #include "backend/result.h"
 #include "backend/net/safefetcher.h"
+#include "backend/media/remotemedia.h"
 #include "backend/ratingregistry.h"
 #include "backend/secretstore.h"
 #include "store/dbthread.h"
@@ -109,6 +110,8 @@ public:
     void setSafeMode(bool on);
     /// Ratings of remote posts handed out by the source service (for `r:` media and covers).
     RatingRegistry &ratings() { return m_ratings; }
+    /// URLs behind the remote media refs QML holds.
+    RemoteMedia &remoteMedia() { return m_remote; }
 
     /// Emitted by services when library data changed; QML refreshes without polling.
     /// `kind`: "favorites", "albums", "saved", "jobs", "imports", "workspaces", "items",
@@ -124,6 +127,7 @@ private:
     bool m_maintenance = false;
     std::atomic_bool m_safeMode{false};
     RatingRegistry m_ratings;
+    RemoteMedia m_remote{m_db};
 };
 
 /// Constructs every service. Defined in services.cpp.

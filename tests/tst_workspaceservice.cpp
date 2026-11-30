@@ -1,7 +1,9 @@
 #include "backend/workspaces/workspaceservice.h"
 #include "backendtestutil.h"
 
+#include <QDateTime>
 #include <QJsonArray>
+#include <QSqlQuery>
 #include <QtTest>
 
 using namespace panbooru::backend;
@@ -106,6 +108,57 @@ private slots:
         QCOMPARE(tb.run(&WorkspaceService::get, id).data.toObject()["updatedAt"].toDouble(),
                  6000000000000.0);
         QCOMPARE(svc->writeCheckpointNow("zz", 1, sampleCheckpoint()).code, QString("NOT_FOUND"));
+    }
+    void openResolvesCheckpointRefsAfterRestart()
+    {
+        TestBackend tb;
+        const QUrl url("https://img3.gelbooru.com/images/aa/bb/c.png");
+        const QString ref = tb.backend->remoteMedia().remember(url);
+        QVERIFY(ref.startsWith("r:"));
+        QVERIFY(!ref.contains("gelbooru")); // opaque: no URL in what QML holds
+        const QString id = tb.run(&WorkspaceService::create, "A", false).data.toObject()["id"].toString();
+        QJsonObject checkpoint = sampleCheckpoint();
+        QJsonArray views = checkpoint["views"].toArray();
+        QJsonObject view = views[0].toObject();
+        view["posts"] = QJsonArray{QJsonObject{{"id", "1"}, {"width", 1}, {"height", 1},
+                                               {"tags", QJsonArray{"x"}}, {"mediaRef", ref}}};
+        views[0] = view;
+        checkpoint["views"] = views;
+        QVERIFY(tb.run(&WorkspaceService::writeCheckpoint, id, qint64(5000000000000),
+                       QJsonValue(checkpoint))
+                    .ok);
+
+        // Restart over the same data: the ref is unknown until its workspace opens.
+        const DataPaths paths = tb.backend->paths();
+        tb.backend.reset();
+        tb.backend = std::make_unique<Backend>(paths);
+        QVERIFY(tb.backend->open());
+        QVERIFY(!tb.backend->remoteMedia().url(ref).isValid());
+        QVERIFY(tb.run(&WorkspaceService::open, id).ok);
+        QCOMPARE(tb.backend->remoteMedia().url(ref), url);
+    }
+    void legacyRefsAndPruning()
+    {
+        TestBackend tb;
+        // Checkpoints written before opaque refs carried the URL itself.
+        const QUrl url("https://img3.gelbooru.com/images/aa/bb/old.png");
+        const QString legacy = QStringLiteral("r:") +
+                               QString::fromLatin1(url.toEncoded().toBase64(
+                                   QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+        QCOMPARE(tb.backend->remoteMedia().url(legacy), url);
+        QVERIFY(!tb.backend->remoteMedia().url("r:bm90IGEgdXJs").isValid()); // "not a url"
+
+        const QString ref = tb.backend->remoteMedia().remember(QUrl("https://img3.gelbooru.com/x.png"));
+        int rows = -1;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            RemoteMedia::prune(db, QDateTime::currentMSecsSinceEpoch() + RemoteMedia::kRetentionMs + 1);
+            QSqlQuery q(db);
+            q.exec("select count(*) from remote_media");
+            q.next();
+            rows = q.value(0).toInt();
+        });
+        QCOMPARE(rows, 0);
+        Q_UNUSED(ref);
     }
     void limit()
     {

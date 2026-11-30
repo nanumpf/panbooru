@@ -82,6 +82,7 @@ SaveRequest parseSaveRequest(const QJsonValue &bodyValue)
             return req;
         }
         if (ref.kind == MediaRef::Kind::Remote) {
+            // Legacy refs carry the URL; hashed ones were resolved by the caller (withFileUrl).
             fileUrl = QString::fromLatin1(ref.url.toEncoded());
         } else if (!hasRemoteId) {
             // A bare library item id (CollectionData.toPost sets mediaRef = id).
@@ -139,10 +140,12 @@ bool isSafeSaveRequest(QSqlDatabase &db, const QJsonValue &body)
 
 ItemService::ItemService(Backend &backend) : Service(backend) {}
 
-void ItemService::addFavorite(const QJsonObject &post, Reply reply)
+void ItemService::addFavorite(const QJsonObject &body, Reply reply)
 {
     if (refuseWrite(reply))
         return;
+    // A remote post names its file by an opaque ref; the URL behind it is backend-only.
+    const QJsonObject post = backend().remoteMedia().withFileUrl(body);
     const SaveRequest save = parseSaveRequest(post);
     if (!save.valid) {
         reply(Result::badRequest(save.error));

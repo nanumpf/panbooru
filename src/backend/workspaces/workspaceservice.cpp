@@ -76,6 +76,28 @@ void rememberCheckpointRatings(RatingRegistry &ratings, const QJsonValue &checkp
     }
 }
 
+/// Every remote media ref anywhere in a checkpoint (views, closed views, temporary albums).
+void collectRemoteRefs(const QJsonValue &value, QStringList *out)
+{
+    if (value.isArray()) {
+        for (const QJsonValue &v : value.toArray())
+            collectRemoteRefs(v, out);
+        return;
+    }
+    if (!value.isObject())
+        return;
+    const QJsonObject o = value.toObject();
+    for (auto it = o.begin(); it != o.end(); ++it) {
+        if (it.value().isString()) {
+            const QString s = it.value().toString();
+            if (it.key().endsWith(QLatin1String("Ref")) && s.startsWith(QLatin1String("r:")))
+                out->append(s);
+        } else {
+            collectRemoteRefs(it.value(), out);
+        }
+    }
+}
+
 Result missing()
 {
     return Result::notFound(QStringLiteral("Workspace not found"));
@@ -223,8 +245,14 @@ void WorkspaceService::open(const QString &id, Reply reply)
         q.addBindValue(id);
         q.exec();
         q.next();
+        const QJsonObject workspace = record(q);
+        // The views' remote thumbnails resolve again (and stay out of the 90-day prune).
+        QStringList refs;
+        collectRemoteRefs(workspace.value("checkpoint"), &refs);
+        refs.removeDuplicates();
+        be.remoteMedia().load(db, refs, QDateTime::currentMSecsSinceEpoch());
         emit be.changed(QStringLiteral("workspaces"));
-        return Result::success(record(q));
+        return Result::success(workspace);
     });
 }
 

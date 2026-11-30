@@ -190,11 +190,24 @@ ALTER TABLE albums ADD COLUMN show_in_safe_mode integer not null default 0;
 ALTER TABLE saved_searches ADD COLUMN cover_unsafe integer not null default 0;
 )SQL";
 
+// Version 3: remote media refs. QML holds opaque "r:<hash>" refs for unsaved posts; the backend
+// keeps the upstream URL behind each one here so refs in stored checkpoints resolve after a
+// restart. Rows not seen for 90 days are pruned at startup.
+const char *const kV3 = R"SQL(
+CREATE TABLE remote_media (
+	ref text primary key,
+	url text not null,
+	seen_at integer not null
+);
+CREATE INDEX remote_media_seen_at ON remote_media (seen_at);
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
         {1, QString::fromUtf8(kV1)},
         {2, QString::fromUtf8(kV2)},
+        {3, QString::fromUtf8(kV3)},
     };
     return list;
 }

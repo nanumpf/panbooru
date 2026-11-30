@@ -301,10 +301,12 @@ void AlbumService::deleteAlbum(const QString &id, Reply reply)
         {"albums", "items"});
 }
 
-void AlbumService::addAlbumItem(const QString &albumId, const QJsonObject &post, Reply reply)
+void AlbumService::addAlbumItem(const QString &albumId, const QJsonObject &body, Reply reply)
 {
     if (refuseWrite(reply))
         return;
+    // A remote post names its file by an opaque ref; the URL behind it is backend-only.
+    const QJsonObject post = backend().remoteMedia().withFileUrl(body);
     auto added = std::make_shared<bool>(false);
     const bool safe = backend().safeMode();
     const qint64 at = now();

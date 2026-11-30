@@ -53,7 +53,7 @@ private slots:
         Env env(newDir());
         const QString url = "https://img.example/images/aa/bb/big.png";
         env.fetcher->files[url] = encode(gradient(1000, 500), "png");
-        const QString ref = MediaRef::remote(QUrl(url));
+        const QString ref = env.backend->remoteMedia().remember(QUrl(url));
         const auto r = derive(env, ref, Recipe::Thumb);
         QVERIFY2(r.ok, qPrintable(r.code + r.error));
         QCOMPARE(sizeOf(r.path), QSize(320, 160));
@@ -72,8 +72,14 @@ private slots:
         QVERIFY(again.ok);
         QCOMPARE(again.path, r.path);
         QCOMPARE(env.fetcher->fetches, 1);
-        // A fresh backend over the same data reads the row, not the network.
+        // A fresh backend over the same data reads the row, not the network. The ref resolves
+        // once loaded from remote_media (what opening a workspace does for its checkpoint).
         Env second(env.dir.isEmpty() ? newDir() : env.dir);
+        QCOMPARE(derive(second, ref, Recipe::Thumb).code, QString("NOT_FOUND"));
+        second.backend->db().runBlocking([&](QSqlDatabase &c) {
+            second.backend->remoteMedia().load(c, {ref}, QDateTime::currentMSecsSinceEpoch());
+        });
+        QCOMPARE(second.backend->remoteMedia().url(ref), QUrl(url));
         const auto cached = derive(second, ref, Recipe::Thumb);
         QVERIFY(cached.ok);
         QCOMPARE(second.fetcher->fetches, 0);
@@ -84,7 +90,7 @@ private slots:
         Env env(newDir());
         const QString url = "https://img.example/images/aa/bb/small.png";
         env.fetcher->files[url] = encode(gradient(100, 50), "png");
-        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::Display);
+        const auto r = derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Display);
         QVERIFY(r.ok);
         QCOMPARE(sizeOf(r.path), QSize(100, 50));
     }
@@ -94,7 +100,7 @@ private slots:
         Env env(newDir());
         const QString url = "https://img.example/images/aa/bb/wide.png";
         env.fetcher->files[url] = encode(gradient(3840, 1080), "png");
-        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::Display);
+        const auto r = derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Display);
         QVERIFY(r.ok);
         QCOMPARE(sizeOf(r.path), QSize(1920, 540));
     }
@@ -106,7 +112,7 @@ private slots:
         // Stored 400x200 with EXIF "rotate 90": displays as 200x400, fits to 160x320.
         env.fetcher->files[url] =
             encode(gradient(400, 200), "jpg", int(QImageIOHandler::TransformationRotate90));
-        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::Thumb);
+        const auto r = derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Thumb);
         QVERIFY2(r.ok, qPrintable(r.code + r.error));
         QCOMPARE(sizeOf(r.path), QSize(160, 320));
     }
@@ -120,7 +126,7 @@ private slots:
             for (int x = 0; x < 200; ++x)
                 checker.setPixel(x, y, ((x / 10 + y / 10) % 2) ? qRgb(255, 255, 255) : qRgb(0, 0, 0));
         env.fetcher->files[url] = encode(checker, "png");
-        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::Backdrop);
+        const auto r = derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Backdrop);
         QVERIFY(r.ok);
         QCOMPARE(sizeOf(r.path), QSize(48, 48));
         const QImage out(r.path);
@@ -140,7 +146,7 @@ private slots:
         QImage huge(4100, 4100, QImage::Format_Grayscale8); // 16.8 MP, compresses to almost nothing
         huge.fill(7);
         env.fetcher->files[url] = encode(huge, "png");
-        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::Thumb);
+        const auto r = derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Thumb);
         QVERIFY(!r.ok);
         QCOMPARE(r.code, QString("TOO_LARGE"));
     }
@@ -152,7 +158,7 @@ private slots:
         QImage large(6200, 4800, QImage::Format_Grayscale8); // 29.8 MP, over the general cap
         large.fill(90);
         env.fetcher->files[url] = encode(large, "jpg");
-        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::Thumb);
+        const auto r = derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Thumb);
         QVERIFY2(r.ok, qPrintable(r.code));
         QCOMPARE(sizeOf(r.path), QSize(320, 248));
     }
@@ -204,12 +210,12 @@ private slots:
         Env env(newDir());
         const QString url = "https://img.example/images/aa/bb/clip.mp4";
         env.fetcher->files[url] = QByteArray(2048, 'x');
-        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::None);
+        const auto r = derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::None);
         QVERIFY2(r.ok, qPrintable(r.code));
         QVERIFY(r.path.startsWith(env.backend->paths().cache + "/media/"));
         QCOMPARE(QFileInfo(r.path).size(), 2048);
-        QCOMPARE(derive(env, MediaRef::remote(QUrl(url)), Recipe::Thumb).code, QString("UNSUPPORTED"));
-        derive(env, MediaRef::remote(QUrl(url)), Recipe::None);
+        QCOMPARE(derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Thumb).code, QString("UNSUPPORTED"));
+        derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::None);
         QCOMPARE(env.fetcher->downloads, 1);
     }
 
@@ -218,7 +224,7 @@ private slots:
     {
         Env env(newDir());
         const QString url = "https://img.example/images/aa/bb/pic.png";
-        const QString remote = MediaRef::remote(QUrl(url));
+        const QString remote = env.backend->remoteMedia().remember(QUrl(url));
         env.fetcher->files[url] = QByteArray(3000, 'x');
         QCOMPARE(localSize(env, remote), qint64(-1));
         QCOMPARE(env.fetcher->downloads + env.fetcher->fetches, 0);
@@ -246,7 +252,7 @@ private slots:
         env.fetcher->stall.insert(url);
         env.fetcher->cancelPollMs = 200; // a queued transfer notices its abort late
         auto *svc = env.svc<DerivativeService>();
-        const QString ref = MediaRef::remote(QUrl(url));
+        const QString ref = env.backend->remoteMedia().remember(QUrl(url));
         QObject context;
 
         QString firstCode;
@@ -278,7 +284,7 @@ private slots:
         Env env(newDir());
         const QString url = "https://evil.example/images/aa/bb/x.png";
         env.fetcher->rejected.insert(url);
-        const auto r = derive(env, MediaRef::remote(QUrl(url)), Recipe::Thumb);
+        const auto r = derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Thumb);
         QVERIFY(!r.ok);
         QCOMPARE(r.code, QString("POLICY_REJECTED"));
         QVERIFY(!r.retryable);
