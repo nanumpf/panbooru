@@ -218,20 +218,51 @@ private slots:
         QVERIFY(!svc::currentRemoval(svc::be(t)).isEmpty());
     }
 
-    void deleteReleasesOrphans()
+    void deleteIsUndoableThenReleasesOrphans()
     {
         TestBackend t;
         const QString album = createAlbum(t, "Gone");
         addItem(t, "solo", "1", "x");
         addItem(t, "shared", "2", "x");
         sql(t, "insert into album_items (album_id, item_id, added_at) values (?, 'solo', 1)", {album});
-        sql(t, "insert into album_items (album_id, item_id, added_at) values (?, 'shared', 1)",
+        sql(t, "insert into album_items (album_id, item_id, added_at) values (?, 'shared', 7)",
             {album});
         sql(t, "insert into favorites (item_id, favorited_at) values ('shared', 1)");
+        sql(t, "update albums set pinned = 1 where id = ?", {album});
+
+        // Deleted: gone from the lists, its items held for Undo.
         QVERIFY(svc::deleteAlbum(svc::be(t), album).ok);
+        QCOMPARE(scalar(t, "select count(*) from albums").toInt(), 0);
+        QCOMPARE(scalar(t, "select count(*) from album_items").toInt(), 0);
+        QCOMPARE(scalar(t, "select count(*) from saved_items where id = 'solo'").toInt(), 1);
+        const QString removal = svc::currentRemoval(svc::be(t));
+        QVERIFY(!removal.isEmpty());
+
+        // Undo puts the album back as it was, members included.
+        QVERIFY(svc::undoRemoval(svc::be(t), removal).ok);
+        QCOMPARE(scalar(t, "select name from albums where id = ?", {album}).toString(), QString("Gone"));
+        QCOMPARE(scalar(t, "select pinned from albums where id = ?", {album}).toInt(), 1);
+        QCOMPARE(scalar(t, "select count(*) from album_items where album_id = ?", {album}).toInt(), 2);
+        QCOMPARE(scalar(t, "select added_at from album_items where item_id = 'shared'").toInt(), 7);
+        QVERIFY(svc::currentRemoval(svc::be(t)).isEmpty());
+
+        // Deleted again and the hold runs out: only what belonged nowhere else is purged.
+        QVERIFY(svc::deleteAlbum(svc::be(t), album).ok);
+        sql(t, "update removal_actions set expires_at = 1");
+        QVERIFY(svc::currentRemoval(svc::be(t)).isEmpty()); // expires the hold
         QCOMPARE(scalar(t, "select count(*) from saved_items where id = 'solo'").toInt(), 0);
         QCOMPARE(scalar(t, "select count(*) from saved_items where id = 'shared'").toInt(), 1);
-        QCOMPARE(scalar(t, "select count(*) from album_items").toInt(), 0);
+    }
+
+    void emptyAlbumDeleteIsUndoable()
+    {
+        TestBackend t;
+        const QString album = createAlbum(t, "Empty");
+        QVERIFY(svc::deleteAlbum(svc::be(t), album).ok);
+        const QString removal = svc::currentRemoval(svc::be(t));
+        QVERIFY(!removal.isEmpty());
+        QVERIFY(svc::undoRemoval(svc::be(t), removal).ok);
+        QCOMPARE(scalar(t, "select count(*) from albums where id = ?", {album}).toInt(), 1);
     }
 
     void savedSearches()

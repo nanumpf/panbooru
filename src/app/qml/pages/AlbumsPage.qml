@@ -162,6 +162,11 @@ Item {
                 if (!r.ok) failed = r.message || qsTr("Album could not be deleted");
                 if (--left === 0) {
                     if (failed) Toasts.show(failed, { tone: "info" });
+                    // One removal is undoable at a time: offer it for a single album.
+                    else if (ids.length === 1)
+                        Library.refreshRemoval(function (removal) {
+                            if (removal) Library.offerUndo(qsTr("Album deleted"), removal);
+                        });
                     page.clearSelection();
                     page.changed();
                     Library.libraryChanged();
@@ -392,7 +397,9 @@ Item {
         readonly property var ids: page.pendingDeleteId === "*" ? Object.keys(page.selection)
                                   : page.pendingDeleteId ? [page.pendingDeleteId] : []
         title: ids.length > 1 ? qsTr("Delete %1 albums?").arg(ids.length) : qsTr("Delete this album?")
-        message: qsTr("Posts that belong to no other album and are not favorites are removed from the library.")
+        message: ids.length > 1
+                 ? qsTr("Posts that belong to no other album and are not favorites are removed from the library.")
+                 : qsTr("You can undo this for a minute. After that, posts that belong to no other album and are not favorites are removed from the library.")
                  + (Workspace.safeMode ? " " + qsTr("Posts in it that aren't shown in safe mode are removed too.") : "")
         confirmText: qsTr("Delete")
         danger: true

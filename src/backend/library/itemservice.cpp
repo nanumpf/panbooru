@@ -307,6 +307,11 @@ void ItemService::undoRemoval(const QString &actionId, Reply reply)
             out->undo = library::undoRemoval(db, actionId, QDateTime::currentMSecsSinceEpoch());
             if (out->undo.restored)
                 out->albumIds = albumIds;
+            if (!out->undo.albumId.isEmpty()) { // a deleted album came back
+                out->albums = true;
+                if (!out->albumIds.contains(out->undo.albumId))
+                    out->albumIds.append(out->undo.albumId);
+            }
             for (const QString &id : out->undo.itemIds) {
                 if (safe && !isSafeItem(db, id))
                     continue;

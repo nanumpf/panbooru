@@ -4,6 +4,8 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
+#include <QSqlQuery>
 #include <QSet>
 #include <QUuid>
 
@@ -40,14 +42,19 @@ QStringList expireRemovals(QSqlDatabase &db, qint64 now)
     return paths;
 }
 
-QStringList recordHold(QSqlDatabase &db, const QList<HeldMembership> &entries, qint64 now)
+QStringList recordHold(QSqlDatabase &db, const QList<HeldMembership> &entries, qint64 now,
+                       const QJsonObject &album)
 {
     const QStringList previous = itemIdsOf(db, QStringLiteral("select item_id from removal_memberships"));
     run(db, QStringLiteral("delete from removal_actions"));
-    if (!entries.isEmpty()) {
+    if (!entries.isEmpty() || !album.isEmpty()) {
         const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        run(db, QStringLiteral("insert into removal_actions (id, removed_at, expires_at) values (?, ?, ?)"),
-            {id, now, now + kRemovalHoldMs});
+        run(db,
+            QStringLiteral("insert into removal_actions (id, removed_at, expires_at, album) "
+                           "values (?, ?, ?, ?)"),
+            {id, now, now + kRemovalHoldMs,
+             album.isEmpty() ? QVariant()
+                             : QVariant(QString::fromUtf8(QJsonDocument(album).toJson(QJsonDocument::Compact)))});
         for (const HeldMembership &e : entries) {
             run(db,
                 QStringLiteral("insert or ignore into removal_memberships "
@@ -93,6 +100,35 @@ UndoResult undoRemoval(QSqlDatabase &db, const QString &actionId, qint64 now)
                          q.value(3).toLongLong(), q.value(4).toInt()});
     }
     Transaction tx(db);
+    // A deleted album comes back first, so its memberships below have somewhere to go.
+    const QJsonObject album = QJsonDocument::fromJson(
+        scalar(db, QStringLiteral("select album from removal_actions where id = ?"), {actionId})
+            .toString().toUtf8()).object();
+    const QString albumId = album.value(QStringLiteral("id")).toString();
+    if (!albumId.isEmpty() &&
+        !exists(db, QStringLiteral("select 1 from albums where id = ?"), {albumId})) {
+        QStringList columns;
+        {
+            QSqlQuery info(db);
+            run(db, QStringLiteral("pragma table_info(albums)"), {}, &info);
+            while (info.next())
+                columns.append(info.value(1).toString());
+        }
+        QStringList names;
+        QVariantList values;
+        for (const QString &column : std::as_const(columns)) {
+            if (!album.contains(column))
+                continue;
+            names.append(column);
+            values.append(album.value(column).toVariant());
+        }
+        const QString sql = QStringLiteral("insert into albums (%1) values (%2)")
+                                .arg(names.join(QStringLiteral(", ")),
+                                     QStringList(names.size(), QStringLiteral("?")).join(QStringLiteral(", ")));
+        if (!run(db, sql, values))
+            return result;
+        result.albumId = albumId;
+    }
     QSet<QString> restored;
     for (const Row &row : rows) {
         if (!exists(db, QStringLiteral("select 1 from saved_items where id = ?"), {row.itemId}))

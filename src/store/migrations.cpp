@@ -202,12 +202,19 @@ CREATE TABLE remote_media (
 CREATE INDEX remote_media_seen_at ON remote_media (seen_at);
 )SQL";
 
+// Version 4: deleting an album is undoable. The removal keeps the album row as JSON; its
+// memberships are held in removal_memberships like any other removal.
+const char *const kV4 = R"SQL(
+ALTER TABLE removal_actions ADD COLUMN album text;
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
         {1, QString::fromUtf8(kV1)},
         {2, QString::fromUtf8(kV2)},
         {3, QString::fromUtf8(kV3)},
+        {4, QString::fromUtf8(kV4)},
     };
     return list;
 }

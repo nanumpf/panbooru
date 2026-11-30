@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QList>
 #include <QSqlDatabase>
 #include <QString>
@@ -8,7 +9,7 @@
 namespace panbooru::backend::library
 {
 
-/// Undoable removals (favorite or album membership). At most one removal is open at a time: a new
+/// Undoable removals (favorite or album membership, or a whole album). At most one removal is open at a time: a new
 /// one replaces the previous, and its items that no longer belong anywhere are purged then.
 /// `removal_memberships` rows (kind "favorite" | "album", album_id) are the shared record: the
 /// collections service writes the same rows when it deletes an album or removes an album item
@@ -34,12 +35,15 @@ QString openRemoval(QSqlDatabase &db);
 /// Drops removals whose hold ended and purges items nothing references any more.
 QStringList expireRemovals(QSqlDatabase &db, qint64 now);
 
-/// Records `entries` as THE open removal (replacing the previous one). Returns files to release.
-QStringList recordHold(QSqlDatabase &db, const QList<HeldMembership> &entries, qint64 now);
+/// Records `entries` as THE open removal (replacing the previous one). `album`: the row of a
+/// deleted album (column -> value), put back first on undo. Returns files to release.
+QStringList recordHold(QSqlDatabase &db, const QList<HeldMembership> &entries, qint64 now,
+                       const QJsonObject &album = {});
 
 struct UndoResult {
     bool restored = false;
     QStringList itemIds;    ///< Items whose memberships were put back.
+    QString albumId;        ///< A deleted album that was put back.
     QStringList releasedPaths; ///< Files freed while expiring other removals.
 };
 

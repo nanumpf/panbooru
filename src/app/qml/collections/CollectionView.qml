@@ -458,7 +458,7 @@ FocusScope {
     ConfirmDialog {
         id: confirmDelete
         title: qsTr("Delete this album?")
-        message: qsTr("Posts that belong to no other album and are not favorites are removed from the library.")
+        message: qsTr("You can undo this for a minute. After that, posts that belong to no other album and are not favorites are removed from the library.")
                  + (Workspace.safeMode ? " " + qsTr("Posts in it that aren't shown in safe mode are removed too.") : "")
         confirmText: qsTr("Delete album")
         danger: true
@@ -470,6 +470,9 @@ FocusScope {
                 }
                 Library.refresh();
                 Library.libraryChanged();
+                Library.refreshRemoval(function (removal) {
+                    if (removal) Library.offerUndo(qsTr("Album deleted"), removal);
+                });
                 if (!Router.back())
                     Router.go("albums");
                 else if (Router.page === "album")

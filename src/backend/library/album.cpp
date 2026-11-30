@@ -1,10 +1,12 @@
 #include "backend/library/album.h"
 
 #include "backend/library/albumdeps.h"
+#include "backend/library/removal.h"
 #include "backend/library/collectionsql.h"
 #include "backend/library/saved.h"
 #include "backend/library/safesql.h"
 
+#include <QDateTime>
 #include <QHash>
 #include <QSqlRecord>
 #include <QUuid>
@@ -388,12 +390,39 @@ Result deleteAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, 
 {
     if (!albumExists(db, id, safe))
         return missing();
-    const QStringList members = albumMemberIds(db, id);
+    // The album row and its memberships become the open removal: Undo puts them back for a
+    // while, and items that belong nowhere else are purged only when that hold ends.
+    QJsonObject row;
+    {
+        QSqlQuery q = exec(db, "select * from albums where id = ?", {id});
+        if (q.next()) {
+            const QSqlRecord record = q.record();
+            for (int i = 0; i < record.count(); ++i)
+                row.insert(record.fieldName(i), QJsonValue::fromVariant(q.value(i)));
+        }
+    }
+    QList<library::HeldMembership> held;
+    {
+        QSqlQuery q = exec(db, "select item_id, added_at from album_items where album_id = ?", {id});
+        while (q.next()) {
+            library::HeldMembership m;
+            m.itemId = q.value(0).toString();
+            m.kind = QStringLiteral("album");
+            m.albumId = id;
+            m.addedAt = q.value(1).toLongLong();
+            held.append(m);
+        }
+    }
     db.transaction();
     exec(db, "delete from album_items where album_id = ?", {id});
     exec(db, "delete from albums where id = ?", {id});
-    db.commit();
-    releaseUnretainedItems(db, paths, members);
+    const QStringList released =
+        library::recordHold(db, held, QDateTime::currentMSecsSinceEpoch(), row);
+    if (!db.commit()) {
+        db.rollback();
+        return Result::internal(QStringLiteral("The album could not be deleted"));
+    }
+    library::releaseFiles(paths.root, released);
     releaseUnreferencedCoverPreviews(db, paths);
     return Result::success(QJsonObject{{"removed", true}});
 }
