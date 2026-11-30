@@ -1,8 +1,10 @@
 #include "backend/secretstore.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QUuid>
 #include <QtTest>
 
@@ -45,6 +47,28 @@ private slots:
         QVERIFY(store->remove(key));
         QCOMPARE(store->get(key), QString());
         QVERIFY(store->remove(key)); // removing a missing key is fine
+    }
+
+    void slowKeychainProbeDoesNotBlockConstruction()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/s.json";
+        QElapsedTimer t;
+        t.start();
+        auto store = makeCachedSecretStore(
+            [path]() -> std::unique_ptr<SecretStore> {
+                QThread::msleep(400); // a keychain probe waiting on an access prompt
+                return std::make_unique<FileSecretStore>(path);
+            },
+            {"k"});
+        QVERIFY(t.elapsed() < 200);
+        QVERIFY(!store->readable("k")); // still loading: not "absent"
+        QVERIFY(store->set("k", "v"));  // waits for the store
+        QCOMPARE(store->get("k"), QString("v"));
+        QCOMPARE(FileSecretStore(path).get("k"), QString("v"));
+        for (int i = 0; i < 100 && !store->readable("k"); ++i)
+            QThread::msleep(10);
+        QVERIFY(store->readable("k"));
     }
 };
 

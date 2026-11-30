@@ -1,5 +1,6 @@
 #include "secretstore.h"
 
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QProcess>
 #include <QStandardPaths>
@@ -20,6 +21,7 @@
 #include <QWaitCondition>
 
 #include <memory>
+#include <functional>
 #include <thread>
 
 namespace panbooru::backend
@@ -243,7 +245,9 @@ class CachedSecretStore : public SecretStore
     // Shared with the loader thread, which may outlive the store when the keychain is blocked on
     // an access prompt at quit: it is detached and only touches this state.
     struct State {
+        std::function<std::unique_ptr<SecretStore>()> factory; ///< Builds `inner` on the loader.
         std::shared_ptr<SecretStore> inner;
+        bool built = false;
         QStringList preload;
         QMutex mutex;
         QWaitCondition done;
@@ -257,9 +261,23 @@ class CachedSecretStore : public SecretStore
     static void load(std::shared_ptr<State> st, QStringList keys)
     {
         std::thread([st = std::move(st), keys = std::move(keys)] {
+            std::shared_ptr<SecretStore> inner;
+            {
+                QMutexLocker lock(&st->mutex);
+                inner = st->inner;
+            }
+            if (!inner) {
+                // Choosing the store probes the keychain (a write, read and delete that may show
+                // an access prompt or wait on secret-tool), so it happens here, not at startup.
+                inner = std::shared_ptr<SecretStore>(st->factory());
+                QMutexLocker lock(&st->mutex);
+                st->inner = inner;
+                st->built = true;
+                st->done.wakeAll();
+            }
             QHash<QString, std::optional<QString>> loaded;
             for (const QString &key : keys)
-                loaded.insert(key, st->inner->read(key));
+                loaded.insert(key, inner->read(key));
             {
                 QMutexLocker lock(&st->mutex);
                 for (auto it = loaded.begin(); it != loaded.end(); ++it) {
@@ -280,18 +298,20 @@ class CachedSecretStore : public SecretStore
     }
 
 public:
-    explicit CachedSecretStore(std::unique_ptr<SecretStore> inner, QStringList preload)
+    explicit CachedSecretStore(std::function<std::unique_ptr<SecretStore>()> factory,
+                               QStringList preload)
         : m_s(std::make_shared<State>())
     {
-        m_s->inner = std::move(inner);
+        m_s->factory = std::move(factory);
         m_s->preload = std::move(preload);
         load(m_s, m_s->preload);
     }
     bool set(const QString &key, const QString &value) override
     {
+        const std::shared_ptr<SecretStore> inner = innerStore();
         // Only a value that reached the keychain replaces the cached one: a failed write must
         // not leave the source using credentials that were never stored.
-        if (!m_s->inner->set(key, value))
+        if (!inner || !inner->set(key, value))
             return false;
         QMutexLocker lock(&m_s->mutex);
         m_s->cache.insert(key, value);
@@ -302,24 +322,30 @@ public:
     QString get(const QString &key) const override
     {
         QMutexLocker lock(&m_s->mutex);
-        if (!m_s->ready && !m_s->cache.contains(key))
-            m_s->done.wait(&m_s->mutex, kWaitMs);
+        QDeadlineTimer deadline(kWaitMs);
+        while (!m_s->ready && !m_s->cache.contains(key))
+            if (!m_s->done.wait(&m_s->mutex, deadline))
+                break;
         if (m_s->cache.contains(key))
             return m_s->cache.value(key);
         if (m_s->preload.contains(key))
             return {}; // known key, not loaded in time: never block the caller on the keychain
         lock.unlock();
-        return m_s->inner->get(key);
+        const std::shared_ptr<SecretStore> inner = innerStore();
+        return inner ? inner->get(key) : QString();
     }
     bool remove(const QString &key) override
     {
+        const std::shared_ptr<SecretStore> inner = innerStore();
+        if (!inner)
+            return false;
         {
             QMutexLocker lock(&m_s->mutex);
             m_s->cache.insert(key, QString());
             m_s->touched.insert(key);
             m_s->failed.remove(key);
         }
-        return m_s->inner->remove(key);
+        return inner->remove(key);
     }
     bool readable(const QString &key) const override
     {
@@ -342,7 +368,20 @@ public:
     }
 
 private:
+    /// The store behind the cache, waiting (bounded) while the loader still chooses it. Null if
+    /// the keychain probe has not finished in time (a write then fails: SECRET_UNAVAILABLE).
+    std::shared_ptr<SecretStore> innerStore() const
+    {
+        QMutexLocker lock(&m_s->mutex);
+        QDeadlineTimer deadline(kBuildWaitMs);
+        while (!m_s->built && !m_s->inner)
+            if (!m_s->done.wait(&m_s->mutex, deadline))
+                break;
+        return m_s->inner;
+    }
+
     static constexpr unsigned long kWaitMs = 150;
+    static constexpr int kBuildWaitMs = 10'000;
     std::shared_ptr<State> m_s;
 };
 } // namespace
@@ -350,7 +389,15 @@ private:
 std::unique_ptr<SecretStore> makeCachedSecretStore(std::unique_ptr<SecretStore> inner,
                                                    QStringList preload)
 {
-    return std::make_unique<CachedSecretStore>(std::move(inner), std::move(preload));
+    auto held = std::make_shared<std::unique_ptr<SecretStore>>(std::move(inner));
+    return std::make_unique<CachedSecretStore>([held] { return std::move(*held); },
+                                               std::move(preload));
+}
+
+std::unique_ptr<SecretStore> makeCachedSecretStore(std::function<std::unique_ptr<SecretStore>()> build,
+                                                   QStringList preload)
+{
+    return std::make_unique<CachedSecretStore>(std::move(build), std::move(preload));
 }
 
 std::unique_ptr<SecretStore> makeDefaultSecretStore(const QString &dataRoot)
@@ -362,11 +409,16 @@ std::unique_ptr<SecretStore> makeDefaultSecretStore(const QString &dataRoot)
     const bool underTemp = root.startsWith(QDir::cleanPath(QDir::tempPath()) + QLatin1Char('/'));
     if (forced == "file" || underTemp)
         return file();
-    std::unique_ptr<SecretStore> primary = makePlatformSecretStore();
-    if (!primary)
-        return file();
+    const QString path = dataRoot + "/secrets.json";
+    // The keychain probe runs on the cache's loader thread (it can block on a prompt).
     return std::make_unique<CachedSecretStore>(
-        std::make_unique<FallbackSecretStore>(std::move(primary), file()),
+        [path]() -> std::unique_ptr<SecretStore> {
+            std::unique_ptr<SecretStore> primary = makePlatformSecretStore();
+            auto fallbackFile = std::make_unique<FileSecretStore>(path);
+            if (!primary)
+                return fallbackFile;
+            return std::make_unique<FallbackSecretStore>(std::move(primary), std::move(fallbackFile));
+        },
         QStringList{QStringLiteral("gelbooru.userId"), QStringLiteral("gelbooru.apiKey"),
                     QStringLiteral("gelbooru.validated")});
 }

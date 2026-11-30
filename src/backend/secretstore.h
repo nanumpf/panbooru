@@ -2,6 +2,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -52,6 +53,10 @@ std::unique_ptr<SecretStore> makeDefaultSecretStore(const QString &dataRoot);
 /// keys are read once on a worker thread; a failed read leaves the key unreadable (not "") until
 /// `retryUnreadable` succeeds. Exposed for tests.
 std::unique_ptr<SecretStore> makeCachedSecretStore(std::unique_ptr<SecretStore> inner,
+                                                   QStringList preload);
+/// The same over a store built on the loader thread (the keychain probe can block on a prompt,
+/// so it never runs on the caller's thread). Writes wait up to 10 s for it.
+std::unique_ptr<SecretStore> makeCachedSecretStore(std::function<std::unique_ptr<SecretStore>()> build,
                                                    QStringList preload);
 
 /// The OS keychain store alone, or null when unavailable (probed with a write/read/delete).
