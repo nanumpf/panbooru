@@ -192,7 +192,7 @@ void ItemService::lookupFavorites(const QStringList &remoteIds, Reply reply)
     }
     auto out = std::make_shared<QJsonArray>();
     const bool safe = backend().safeMode();
-    backend().db().run(
+    backend().db().read(
         [ids, out, safe](QSqlDatabase &db) {
             const QString safeOnly =
                 safe ? QStringLiteral(" and ") + safeItemSql(QStringLiteral("saved_items.id")) : QString();
@@ -220,7 +220,7 @@ void ItemService::favoriteSuggestions(const QString &pattern, Reply reply)
 {
     auto out = std::make_shared<QJsonArray>();
     const bool safe = backend().safeMode();
-    backend().db().run(
+    backend().db().read(
         [pattern, out, safe](QSqlDatabase &db) {
             for (const TagSuggestion &s : suggestTags(db, SearchSpec::Scope::Favorites, {}, pattern, safe))
                 out->append(QJsonObject{{QStringLiteral("name"), s.name}, {QStringLiteral("count"), s.count}});
@@ -343,7 +343,7 @@ void ItemService::favoritesPage(const QString &query, const QString &sortArg, Re
     auto page = std::make_shared<QJsonObject>();
     refreshSavedTags(backend()); // non-blocking; shows on the next load
     const bool safe = backend().safeMode();
-    backend().db().run(
+    backend().db().read(
         [query, sort, searched, page, safe](QSqlDatabase &db) {
             SearchSpec spec;
             spec.query = query;

@@ -2,6 +2,10 @@
 #include "store/migrations.h"
 
 #include <QSqlQuery>
+#include <QTemporaryDir>
+#include <QThread>
+#include <atomic>
+#include "store/dbthread.h"
 #include <QtTest>
 
 using namespace panbooru;
@@ -29,6 +33,43 @@ private slots:
             QVERIFY(err.contains("newer"));
         });
         QCOMPARE(tables, 6);
+    }
+    void readsRunBesideWrites()
+    {
+        QTemporaryDir dir;
+        store::DbThread db;
+        QVERIFY(db.open(dir.path() + "/r.sqlite"));
+        db.runBlocking([](QSqlDatabase &c) {
+            QSqlQuery q(c);
+            QVERIFY(q.exec("create table t (v integer)"));
+            QVERIFY(q.exec("insert into t values (7)"));
+        });
+        // A slow write holds the write thread; a read still answers, from committed data.
+        std::atomic_bool writing{true};
+        db.run([&writing](QSqlDatabase &) {
+            QThread::msleep(500);
+            writing = false;
+        });
+        int value = 0;
+        bool readDone = false;
+        bool duringWrite = false;
+        bool writeRefused = false;
+        QObject context;
+        db.read(
+            [&](QSqlDatabase &c) {
+                QSqlQuery q(c);
+                if (q.exec("select v from t") && q.next())
+                    value = q.value(0).toInt();
+                duringWrite = writing;
+                // Read-only: writes fail on this connection.
+                writeRefused = !QSqlQuery(c).exec("insert into t values (1)");
+            },
+            &context, [&] { readDone = true; });
+        QTRY_VERIFY(readDone);
+        QCOMPARE(value, 7);
+        QVERIFY(duringWrite);
+        QVERIFY(writeRefused);
+        db.close();
     }
 };
 

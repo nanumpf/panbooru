@@ -38,18 +38,24 @@ DbThread::DbThread(QObject *parent) : QObject(parent)
     m_worker = new QObject;
     m_worker->moveToThread(&m_thread);
     m_thread.start();
+    m_readThread.setObjectName(QStringLiteral("panbooru-db-read"));
+    m_readWorker = new QObject;
+    m_readWorker->moveToThread(&m_readThread);
+    m_readThread.start();
 }
 
 DbThread::~DbThread()
 {
     close();
-    delete m_worker; // thread stopped; safe
+    delete m_worker; // threads stopped; safe
+    delete m_readWorker;
 }
 
 bool DbThread::open(const QString &path, QString *error)
 {
     m_path = path;
     m_connection = QStringLiteral("panbooru-write-") + QUuid::createUuid().toString(QUuid::Id128);
+    m_readConnection = QStringLiteral("panbooru-read-") + QUuid::createUuid().toString(QUuid::Id128);
     if (path != QLatin1String(":memory:"))
         QDir().mkpath(QFileInfo(path).absolutePath());
     bool ok = false;
@@ -83,6 +89,28 @@ void DbThread::run(std::function<void(QSqlDatabase &)> work, QObject *context,
         Qt::QueuedConnection);
 }
 
+void DbThread::read(std::function<void(QSqlDatabase &)> work, QObject *context,
+                    std::function<void()> done)
+{
+    if (m_path == QLatin1String(":memory:") || m_readConnection.isEmpty()) {
+        run(std::move(work), context, std::move(done));
+        return;
+    }
+    const QString conn = m_readConnection;
+    const QString path = m_path;
+    QMetaObject::invokeMethod(
+        m_readWorker,
+        [work = std::move(work), conn, path, context = QPointer<QObject>(context),
+         done = std::move(done)]() {
+            QSqlDatabase db = QSqlDatabase::contains(conn) ? QSqlDatabase::database(conn, false)
+                                                           : openConnection(path, conn, true);
+            work(db);
+            if (done && context)
+                QMetaObject::invokeMethod(context, done, Qt::QueuedConnection);
+        },
+        Qt::QueuedConnection);
+}
+
 void DbThread::runBlocking(std::function<void(QSqlDatabase &)> work)
 {
     const QString conn = m_connection;
@@ -97,6 +125,24 @@ void DbThread::runBlocking(std::function<void(QSqlDatabase &)> work)
 
 void DbThread::close()
 {
+    if (m_readThread.isRunning()) {
+        const QString conn = m_readConnection;
+        QMetaObject::invokeMethod(
+            m_readWorker,
+            [conn]() {
+                if (conn.isEmpty() || !QSqlDatabase::contains(conn))
+                    return;
+                {
+                    QSqlDatabase db = QSqlDatabase::database(conn, false);
+                    if (db.isOpen())
+                        db.close();
+                }
+                QSqlDatabase::removeDatabase(conn);
+            },
+            Qt::BlockingQueuedConnection);
+        m_readThread.quit();
+        m_readThread.wait();
+    }
     if (!m_thread.isRunning())
         return;
     if (!m_connection.isEmpty()) {

@@ -13,12 +13,14 @@ namespace panbooru::store
 /// Used by DbThread, by tests, and by tools. Does not run migrations.
 QSqlDatabase openConnection(const QString &path, const QString &connectionName, bool readOnly = false);
 
-/// Owns the single write connection on its own thread. THE DB IS TOUCHED ONLY FROM THIS THREAD
-/// (readers may open short-lived read connections via `openConnection(..., readOnly=true)` on
-/// their own worker threads). The GUI thread never touches SQLite.
+/// Owns the single write connection on its own thread, plus one reader thread with a read-only
+/// connection. THE DB IS TOUCHED ONLY FROM THESE THREADS; the GUI thread never touches SQLite.
 ///
 ///   db.run([=](QSqlDatabase &conn) { ...queries...; }, this, [=] { ...back on caller thread... });
-///   db.exec(job)  // fire and forget
+///   db.read(...)  // same, for pure reads: runs beside writes (WAL), never behind them
+///
+/// `read` sees every write whose `run` finished before it was queued; it may also see later
+/// ones. Use it only for work that writes nothing (pages, lists, lookups).
 class DbThread : public QObject
 {
     Q_OBJECT
@@ -35,6 +37,11 @@ public:
     void run(std::function<void(QSqlDatabase &)> work, QObject *context = nullptr,
              std::function<void()> done = {});
 
+    /// Runs read-only `work` on the reader thread (the write thread for ":memory:" databases).
+    /// Afterwards `done` runs on `context`'s thread (if given).
+    void read(std::function<void(QSqlDatabase &)> work, QObject *context = nullptr,
+              std::function<void()> done = {});
+
     /// Blocks the caller until `work` has run on the DB thread. For tests, shutdown and startup
     /// recovery only: never call from the GUI thread during normal operation.
     void runBlocking(std::function<void(QSqlDatabase &)> work);
@@ -45,6 +52,9 @@ public:
 private:
     QThread m_thread;
     QObject *m_worker = nullptr; ///< Lives on m_thread; carries queued invocations.
+    QThread m_readThread;
+    QObject *m_readWorker = nullptr; ///< Lives on m_readThread.
+    QString m_readConnection;        ///< Opened lazily on m_readThread.
     QString m_path;
     QString m_connection;
 };

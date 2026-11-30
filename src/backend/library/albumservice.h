@@ -103,6 +103,8 @@ public:
 private:
     /// Runs `work` on the DbThread, then replies on this thread. A successful result emits
     /// `Backend::changed` for each of `kinds`.
+    /// Pure reads: on the DB reader thread, beside writes.
+    void readDb(Reply reply, std::function<Result(QSqlDatabase &)> work);
     void runDb(Reply reply, std::function<Result(QSqlDatabase &)> work,
                const QStringList &kinds = {}, std::function<void(const Result &)> after = {});
 

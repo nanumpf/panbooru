@@ -83,6 +83,13 @@ void AlbumService::runDb(Reply reply, std::function<Result(QSqlDatabase &)> work
         });
 }
 
+void AlbumService::readDb(Reply reply, std::function<Result(QSqlDatabase &)> work)
+{
+    auto out = std::make_shared<Result>();
+    backend().db().read([out, work = std::move(work)](QSqlDatabase &db) { *out = work(db); }, this,
+                        [out, reply = std::move(reply)] { reply(*out); });
+}
+
 void AlbumService::refreshAutomaticCover(const QString &albumId)
 {
     m_covers.refreshAlbum(albumId);
@@ -102,7 +109,7 @@ void AlbumService::listAlbums(Reply reply)
 {
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
-    runDb(std::move(reply), [=](QSqlDatabase &db) {
+    readDb(std::move(reply), [=](QSqlDatabase &db) {
         return Result::success(collection::listAlbumCollection(db, paths, safe));
     });
 }
@@ -111,7 +118,7 @@ void AlbumService::getAlbum(const QString &id, Reply reply)
 {
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
-    runDb(std::move(reply), [=](QSqlDatabase &db) {
+    readDb(std::move(reply), [=](QSqlDatabase &db) {
         const auto album = collection::readAlbum(db, paths, id, safe);
         return album ? Result::success(*album) : albumMissing();
     });
@@ -121,7 +128,7 @@ void AlbumService::albumsPage(Reply reply)
 {
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
-    runDb(std::move(reply), [=](QSqlDatabase &db) {
+    readDb(std::move(reply), [=](QSqlDatabase &db) {
         QJsonObject page = collection::listAlbumCollection(db, paths, safe);
         QJsonObject albumPosts;
         for (const QJsonValue &album : page.value("albums").toArray()) {
@@ -140,7 +147,7 @@ void AlbumService::albumPage(const QString &id, const QString &query, const QStr
     const QString sort = core::collectionSort(rawSort);
     library::refreshSavedTags(backend()); // non-blocking; shows on the next load
     const bool safe = backend().safeMode();
-    runDb(std::move(reply), [=](QSqlDatabase &db) {
+    readDb(std::move(reply), [=](QSqlDatabase &db) {
         const auto album = collection::readAlbum(db, paths, id, safe);
         if (!album)
             return albumMissing();
@@ -157,7 +164,7 @@ void AlbumService::albumPage(const QString &id, const QString &query, const QStr
 void AlbumService::albumMemberships(const QString &itemId, const QString &remoteId, Reply reply)
 {
     const bool safe = backend().safeMode();
-    runDb(std::move(reply), [=](QSqlDatabase &db) {
+    readDb(std::move(reply), [=](QSqlDatabase &db) {
         return collection::albumMemberships(db, itemId, remoteId, safe);
     });
 }
@@ -165,7 +172,7 @@ void AlbumService::albumMemberships(const QString &itemId, const QString &remote
 void AlbumService::albumLookup(const QString &albumId, const QStringList &remoteIds, Reply reply)
 {
     const bool safe = backend().safeMode();
-    runDb(std::move(reply), [=](QSqlDatabase &db) {
+    readDb(std::move(reply), [=](QSqlDatabase &db) {
         return collection::albumLookup(db, albumId, remoteIds, safe);
     });
 }
@@ -173,7 +180,7 @@ void AlbumService::albumLookup(const QString &albumId, const QStringList &remote
 void AlbumService::albumSuggestions(const QString &id, const QString &pattern, Reply reply)
 {
     const bool safe = backend().safeMode();
-    runDb(std::move(reply), [=](QSqlDatabase &db) {
+    readDb(std::move(reply), [=](QSqlDatabase &db) {
         if (!collection::albumExists(db, id, safe))
             return albumMissing();
         return Result::success(
@@ -368,7 +375,7 @@ void AlbumService::listSavedSearches(const QString &q, const QString &rawType, R
     }
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
-    runDb(std::move(reply), [=](QSqlDatabase &db) {
+    readDb(std::move(reply), [=](QSqlDatabase &db) {
         return Result::success(QJsonObject{
             {"savedSearches", collection::listSavedSearches(db, paths, q, type, safe)}});
     });
@@ -378,7 +385,7 @@ void AlbumService::getSavedSearch(const QString &id, Reply reply)
 {
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
-    runDb(std::move(reply), [=](QSqlDatabase &db) {
+    readDb(std::move(reply), [=](QSqlDatabase &db) {
         const auto search = collection::readSavedSearch(db, paths, id, safe);
         return search ? Result::success(*search) : savedMissing();
     });
