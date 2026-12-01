@@ -150,9 +150,19 @@ FocusScope {
         if (!current)
             return;
         const plan = MediaLogic.neighborWarmPlan(posts, current.id, direction, library);
+        const dpr = root.Window.window ? root.Window.window.devicePixelRatio : Screen.devicePixelRatio;
+        const here = posts.findIndex(p => p && p.id === current.id);
         for (const entry of plan) {
             ViewerSupport.ensureTags(entry.tags);
-            ViewerSupport.warm(MediaLogic.claimWarm(entry.requests));
+            const at = posts.findIndex(p => p && p.id === entry.postId);
+            if (at < 0)
+                continue;
+            const post = posts[at];
+            // Decoded images are large (an original up to 8192 px a side): only the current post
+            // and its nearest neighbors are decoded ahead; the rest are only downloaded.
+            const near = Math.abs(at - here) <= 2;
+            ViewerSupport.warm(entry.requests, stage.stillPath(post), post.width || 0,
+                               post.height || 0, near, dpr);
         }
     }
     function refreshTags() {

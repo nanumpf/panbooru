@@ -10,6 +10,7 @@
 #include <QMutexLocker>
 #include <QPointer>
 #include <QQuickTextureFactory>
+#include <QSet>
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
@@ -100,6 +101,132 @@ QString sizeKey(const QString &id, const QSize &s)
     return id + QLatin1Char('|') + QString::number(s.width()) + QLatin1Char('x') +
            QString::number(s.height());
 }
+
+/// The size a decode of an image of `natural` size produces for `requested` (see decodeFile).
+QSize decodeTarget(const QSize &natural, const QSize &requested)
+{
+    QSize target = natural;
+    if (requested.width() > 0 || requested.height() > 0) {
+        const QSize bound(requested.width() > 0 ? requested.width() : natural.width(),
+                          requested.height() > 0 ? requested.height() : natural.height());
+        if (natural.width() > bound.width() || natural.height() > bound.height())
+            target = natural.scaled(bound, Qt::KeepAspectRatio);
+    }
+    if (target.width() > kMaxDecodedSide || target.height() > kMaxDecodedSide)
+        target = target.scaled(kMaxDecodedSide, kMaxDecodedSide, Qt::KeepAspectRatio);
+    return target;
+}
+
+struct Decoded {
+    QImage image;
+    QSize natural; ///< invalid when the reader could not tell
+    QString error;
+};
+
+Decoded decodeFile(const QString &path, const QSize &requested)
+{
+    Decoded out;
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    out.natural = reader.size();
+    if (out.natural.isValid()) {
+        const QSize target = decodeTarget(out.natural, requested);
+        if (target != out.natural)
+            reader.setScaledSize(target);
+    }
+    out.image = reader.read();
+    // The scene graph uploads RGB32 and premultiplied ARGB32 as they are; anything else it
+    // converts on the render thread. Convert here, on the pool, instead.
+    if (!out.image.isNull() && out.image.format() != QImage::Format_RGB32
+        && out.image.format() != QImage::Format_ARGB32_Premultiplied)
+        out.image.convertTo(out.image.hasAlphaChannel() ? QImage::Format_ARGB32_Premultiplied
+                                                        : QImage::Format_RGB32);
+    if (out.image.isNull())
+        out.error = QStringLiteral("decode failed: %1").arg(reader.errorString());
+    return out;
+}
+
+/// Decoded viewer images (originals, samples) by media, whatever size QML asks for: an entry
+/// serves any request whose decode would come out the same. Filled by the viewer's own loads and
+/// by `MediaImageProvider::preload`, so stepping to a neighbor needs no download and no decode.
+class ViewerCache
+{
+public:
+    static ViewerCache &instance()
+    {
+        static ViewerCache cache;
+        return cache;
+    }
+    static QString key(const Parsed &p) { return p.ref + QLatin1Char('|') + QString::number(int(p.recipe)); }
+
+    QImage get(const QString &k, const QSize &requested)
+    {
+        QMutexLocker lock(&m_mutex);
+        const Entry *e = m_cache.object(k);
+        return e && e->serves(requested) ? e->image : QImage();
+    }
+    bool has(const QString &k, const QSize &requested)
+    {
+        QMutexLocker lock(&m_mutex);
+        const Entry *e = m_cache.object(k);
+        return e && e->serves(requested);
+    }
+    void put(const QString &k, const Decoded &d, const QSize &requested, quint64 generation)
+    {
+        QMutexLocker lock(&m_mutex);
+        if (generation != m_generation || d.image.isNull())
+            return;
+        m_cache.insert(k, new Entry{d.image, d.natural, requested},
+                       int(std::max<qint64>(1, d.image.sizeInBytes() / 1024)));
+    }
+    /// True if `k` was not being preloaded yet; the caller then owns it until `release`.
+    bool claim(const QString &k)
+    {
+        QMutexLocker lock(&m_mutex);
+        if (m_inFlight.contains(k))
+            return false;
+        m_inFlight.insert(k);
+        return true;
+    }
+    void release(const QString &k)
+    {
+        QMutexLocker lock(&m_mutex);
+        m_inFlight.remove(k);
+    }
+    quint64 generation()
+    {
+        QMutexLocker lock(&m_mutex);
+        return m_generation;
+    }
+    void clear()
+    {
+        QMutexLocker lock(&m_mutex);
+        m_cache.clear();
+        ++m_generation;
+    }
+    QThreadPool &pool() { return m_pool; }
+
+private:
+    struct Entry {
+        QImage image;
+        QSize natural;
+        QSize requested;
+        bool serves(const QSize &r) const
+        {
+            if (r == requested)
+                return true;
+            return natural.isValid() && decodeTarget(natural, r) == decodeTarget(natural, requested);
+        }
+    };
+    // 1 GiB: an original decodes at up to 8192 px a side on a 2x display (256 MiB); samples are
+    // a few MiB. Holds the current post and its decoded neighbors (two ahead, one behind).
+    ViewerCache() : m_cache(1024 * 1024) { m_pool.setMaxThreadCount(2); }
+    QMutex m_mutex;
+    quint64 m_generation = 0;
+    QCache<QString, Entry> m_cache;
+    QSet<QString> m_inFlight;
+    QThreadPool m_pool;
+};
 } // namespace
 
 /// Lives as long as the provider; carries results from pool threads back to the GUI thread.
@@ -125,6 +252,14 @@ public:
         moveToThread(m_backend->thread());
         if (!m_parsed.ok) {
             fail(QStringLiteral("path not allowed"));
+            return;
+        }
+        m_viewerGeneration = ViewerCache::instance().generation();
+        const QImage viewerHit =
+            ViewerCache::instance().get(ViewerCache::key(m_parsed), m_requested);
+        if (!viewerHit.isNull()) {
+            m_image = viewerHit;
+            QMetaObject::invokeMethod(this, [this] { finish(); }, Qt::QueuedConnection);
             return;
         }
         if (m_parsed.recipe != Recipe::None) {
@@ -190,47 +325,30 @@ private:
         QPointer<MediaResponse> self(this);
         const auto flag = m_flag;
         const QSize requested = m_requested;
-        const bool cache = m_parsed.recipe != Recipe::None;
+        // Recipe images (thumbs, backdrops) by exact size; full images in the viewer cache.
+        const bool recipe = m_parsed.recipe != Recipe::None;
         const QString key = sizeKey(m_id, m_requested);
+        const QString viewerKey = ViewerCache::key(m_parsed);
         const quint64 generation = m_generation;
+        const quint64 viewerGeneration = m_viewerGeneration;
         // Newest request first: the tile that just scrolled in is the one on screen.
         const int priority = m_sequence->fetch_add(1);
         QObject *hub = m_hub;
         m_pool->start(
-            [self, flag, hub, path, requested, cache, key, generation] {
+            [self, flag, hub, path, requested, recipe, key, viewerKey, generation,
+             viewerGeneration] {
                 if (flag->load())
                     return;
-                QImageReader reader(path);
-                reader.setAutoTransform(true);
-                QSize size = reader.size();
-                if (size.isValid()) {
-                    QSize target = size;
-                    if (requested.width() > 0 || requested.height() > 0) {
-                        const QSize bound(requested.width() > 0 ? requested.width() : size.width(),
-                                          requested.height() > 0 ? requested.height() : size.height());
-                        if (size.width() > bound.width() || size.height() > bound.height())
-                            target = size.scaled(bound, Qt::KeepAspectRatio);
-                    }
-                    if (target.width() > kMaxDecodedSide || target.height() > kMaxDecodedSide)
-                        target = target.scaled(kMaxDecodedSide, kMaxDecodedSide, Qt::KeepAspectRatio);
-                    if (target != size)
-                        reader.setScaledSize(target);
+                const Decoded d = decodeFile(path, requested);
+                if (!d.image.isNull()) {
+                    if (recipe)
+                        DecodedCache::instance().put(key, d.image, generation);
+                    else
+                        ViewerCache::instance().put(viewerKey, d, requested, viewerGeneration);
                 }
-                QImage image = reader.read();
-                // The scene graph uploads RGB32 and premultiplied ARGB32 as they are; anything else
-                // it converts on the render thread. Convert here, on the pool, instead.
-                if (!image.isNull() && image.format() != QImage::Format_RGB32
-                    && image.format() != QImage::Format_ARGB32_Premultiplied)
-                    image.convertTo(image.hasAlphaChannel() ? QImage::Format_ARGB32_Premultiplied
-                                                            : QImage::Format_RGB32);
-                const QString error = image.isNull()
-                                          ? QStringLiteral("decode failed: %1").arg(reader.errorString())
-                                          : QString();
-                if (!image.isNull() && cache)
-                    DecodedCache::instance().put(key, image, generation);
                 QMetaObject::invokeMethod(
                     hub,
-                    [self, image, error] {
+                    [self, image = d.image, error = d.error] {
                         if (!self || self->m_finished)
                             return;
                         self->m_image = image;
@@ -271,6 +389,7 @@ private:
     std::shared_ptr<std::atomic_bool> m_flag = std::make_shared<std::atomic_bool>(false);
     bool m_finished = false;
     quint64 m_generation = 0; ///< DecodedCache generation when the request started
+    quint64 m_viewerGeneration = 0; ///< ViewerCache generation when the request started
 };
 } // namespace
 
@@ -282,6 +401,42 @@ MediaImageProvider::MediaImageProvider(panbooru::backend::Backend *backend)
 void MediaImageProvider::clearCache()
 {
     DecodedCache::instance().clear();
+    ViewerCache::instance().clear();
+}
+
+void MediaImageProvider::preload(panbooru::backend::Backend *backend, const QString &id,
+                                 const QSize &requestedSize, bool decode)
+{
+    auto *svc = backend ? backend->service<DerivativeService>() : nullptr;
+    const Parsed parsed = parse(id);
+    if (!svc || !parsed.ok)
+        return;
+    auto &cache = ViewerCache::instance();
+    const QString key = ViewerCache::key(parsed);
+    DerivativeService::Request req;
+    req.ref = parsed.ref;
+    req.recipe = parsed.recipe;
+    req.priority = -1; // after anything on screen
+    if (!decode) {
+        // The service answers at once when the file is already on disk.
+        svc->request(req, svc, [](const DerivativeService::Result &) {});
+        return;
+    }
+    if (cache.has(key, requestedSize) || !cache.claim(key))
+        return;
+    const quint64 generation = cache.generation();
+    svc->request(req, svc, [key, requestedSize, generation](const DerivativeService::Result &r) {
+        auto &cache = ViewerCache::instance();
+        if (!r.ok) {
+            cache.release(key);
+            return;
+        }
+        cache.pool().start([key, path = r.path, requestedSize, generation] {
+            auto &cache = ViewerCache::instance();
+            cache.put(key, decodeFile(path, requestedSize), requestedSize, generation);
+            cache.release(key);
+        });
+    });
 }
 
 MediaImageProvider::~MediaImageProvider()

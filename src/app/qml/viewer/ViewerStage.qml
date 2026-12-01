@@ -79,8 +79,20 @@ Item {
 
     // Still-image sources: library items and the "original" setting load the original directly.
     readonly property bool wantOriginalFirst: library || viewerSize === "original"
-    readonly property string fgSource: (!post || isVideo || animated || _retrying || !mediaBase) ? ""
-        : Api.image(wantOriginalFirst ? mediaBase : (MediaLogic.samplePath(post, library) || withRecipe(mediaBase, "sample")))
+    readonly property string fgSource: {
+        const path = _retrying ? "" : stillPath(post);
+        return path ? Api.image(path) : "";
+    }
+    /// Path of the still image the stage loads first for `p` ("" for video, animated or no media).
+    /// The viewer preloads neighbors through the same path.
+    function stillPath(p) {
+        if (!p || p.kind === "video" || MediaLogic.isAnimatedMedia(p.mediaType || ""))
+            return "";
+        const base = MediaLogic.mediaBaseFor(p, library);
+        if (!base)
+            return "";
+        return wantOriginalFirst ? base : (MediaLogic.samplePath(p, library) || withRecipe(base, "sample"));
+    }
     readonly property bool upgrade: !wantOriginalFirst && zoomCtl.needsOriginal && fg.status === Image.Ready
     readonly property string origSource: upgrade ? Api.image(mediaBase) : ""
     // The original file has been fetched (or read from the library): its size is known on disk.

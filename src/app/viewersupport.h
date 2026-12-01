@@ -7,6 +7,7 @@ class ApiBridge;
 #include <QJSValue>
 #include <QObject>
 #include <QQmlEngine>
+#include <QSet>
 #include <QStringList>
 #include <QVariantMap>
 
@@ -47,9 +48,13 @@ public:
     /// Downloads `path` (an original) into the cache directory and calls cb(fileUrl) (or cb("")).
     /// Used for animated GIF/WebP, which AnimatedImage can only read from a URL or file.
     Q_INVOKABLE void fetchToFile(const QString &path, const QJSValue &callback);
-    /// Issues cache-warming requests ([{method, url}], see MediaLogic.claimWarm); bodies are
-    /// dropped.
-    Q_INVOKABLE void warm(const QVariantList &requests);
+    /// Preloads one neighbor ([{method, url}] from MediaLogic.neighborWarmPlan). A still post
+    /// (`stillPath`, the path ViewerStage loads first) is downloaded and, when `decode`, decoded
+    /// at the size the stage will request for a `width` x `height` post on a window of device
+    /// pixel ratio `dpr`, so stepping to it shows at once. Video and animated posts (empty
+    /// `stillPath`) only have their file fetched.
+    Q_INVOKABLE void warm(const QVariantList &requests, const QString &stillPath, double width,
+                          double height, bool decode, double dpr);
 
 signals:
     void tagsChanged();
@@ -60,4 +65,5 @@ protected:
 private:
     panbooru::core::TagMetaCache m_cache;
     ApiBridge *m_bridge = nullptr; ///< For resolving files; set by create.
+    QSet<QString> m_fetched; ///< Media refs `warm` already fetched (video/animated originals).
 };

@@ -2,6 +2,7 @@
 #include "appcontext.h"
 
 #include "apibridge.h"
+#include "mediaimageprovider.h"
 #include "backend/media/derivativeservice.h"
 #include "backend/source/sourceservice.h"
 
@@ -13,6 +14,7 @@
 #include <QJsonValue>
 #include <QFileInfo>
 #include <QSet>
+#include <algorithm>
 #include <cmath>
 #include <QPointer>
 #include <QSaveFile>
@@ -120,9 +122,42 @@ void ViewerSupport::probeSize(const QString &path, const QJSValue &callback)
     });
 }
 
-void ViewerSupport::warm(const QVariantList &)
+void ViewerSupport::warm(const QVariantList &requests, const QString &stillPath, double width,
+                         double height, bool decode, double dpr)
 {
-    // Cache warming went with the HTTP layer; media is served from the local store.
+    const auto providerId = [](QString path) {
+        return path.startsWith(QLatin1String("/api/")) ? path.mid(5) : path;
+    };
+    if (!stillPath.isEmpty()) {
+        // Image scales sourceSize (ViewerStage: the post's size, at most 4096) by the window's
+        // device pixel ratio before asking the provider; the preview thumb asks for 320x320.
+        const qreal scale = dpr > 0 ? dpr : 1.0;
+        const QSize stage = (QSizeF(std::min(std::max(width, 1.0), 4096.0),
+                                    std::min(std::max(height, 1.0), 4096.0)) * scale).toSize();
+        MediaImageProvider::preload(appBackend(), providerId(stillPath), stage, decode);
+        if (!decode)
+            return;
+        const QSize thumb = (QSizeF(320, 320) * scale).toSize();
+        for (const QVariant &value : requests) {
+            const QString url = value.toMap().value("url").toString();
+            if (url.contains(QLatin1String("recipe=thumb")))
+                MediaImageProvider::preload(appBackend(), providerId(url), thumb, true);
+        }
+        return;
+    }
+    // Video or animated: fetch the original file into the media cache, once per session.
+    auto *svc = service<panbooru::backend::DerivativeService>();
+    for (const QVariant &value : requests) {
+        const QString url = value.toMap().value("url").toString();
+        const QString ref = mediaRefForPath(url);
+        if (!svc || ref.isEmpty() || url.contains(QLatin1String("recipe=")) || m_fetched.contains(ref))
+            continue;
+        m_fetched.insert(ref);
+        panbooru::backend::DerivativeService::Request req;
+        req.ref = ref;
+        req.priority = -1;
+        svc->request(req, this, [](const panbooru::backend::DerivativeService::Result &) {});
+    }
 }
 
 void ViewerSupport::fetchToFile(const QString &path, const QJSValue &callback)
