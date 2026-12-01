@@ -1,0 +1,120 @@
+#include "backendtestutil.h"
+#include "workspacecontroller.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSettings>
+#include <QSqlQuery>
+#include <QTemporaryDir>
+#include <QtTest>
+
+namespace
+{
+QVariantList posts(int from, int count)
+{
+    QVariantList out;
+    for (int i = from; i < from + count; ++i)
+        out.append(QVariantMap{{"id", QString::number(i)},
+                               {"mediaRef", QStringLiteral("r:%1").arg(i, 32, 10, QLatin1Char('0'))},
+                               {"width", 400},
+                               {"height", 300},
+                               {"tags", QStringList{"cat", "sky"}},
+                               {"rating", "general"}});
+    return out;
+}
+} // namespace
+
+/// The checkpoint is built, checked and serialized off the GUI thread when it is written; these
+/// check that what reaches the database is still everything the controller was told.
+class TstWorkspaceController : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_settingsDir;
+
+    /// Post ids of every view in the stored checkpoint, by view query.
+    static QMap<QString, QStringList> stored(TestBackend &tb)
+    {
+        QString text;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.exec("select checkpoint from workspaces");
+            if (q.next())
+                text = q.value(0).toString();
+        });
+        QMap<QString, QStringList> out;
+        const QJsonObject checkpoint = QJsonDocument::fromJson(text.toUtf8()).object();
+        for (const QJsonValue &view : checkpoint.value("views").toArray()) {
+            QStringList ids;
+            for (const QJsonValue &post : view.toObject().value("posts").toArray())
+                ids.append(post.toObject().value("id").toString());
+            out.insert(view.toObject().value("query").toString(), ids);
+        }
+        return out;
+    }
+
+    static bool open(WorkspaceController &workspace)
+    {
+        workspace.createWorkspace("Test", false);
+        return QTest::qWaitFor([&] { return workspace.phase() == "ready"; }, 5000);
+    }
+
+private slots:
+    void initTestCase()
+    {
+        // Keep WorkspaceController's "last workspace" out of the user's settings.
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
+    }
+
+    void appendedPostsAreWritten()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        workspace.newView("cat");
+        workspace.storePosts(posts(0, 20));
+        workspace.appendPosts(posts(20, 20));
+        workspace.flushCheckpoint();
+        QTRY_COMPARE(stored(tb).value("cat").size(), 40);
+        QCOMPARE(stored(tb).value("cat").first(), QString("0"));
+        QCOMPARE(stored(tb).value("cat").last(), QString("39"));
+    }
+
+    void changesDuringAWriteAreWrittenNext()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        workspace.newView("sky");
+        workspace.storePosts(posts(0, 20));
+        workspace.flushCheckpoint(); // a write is now being built on a pool thread
+        workspace.appendPosts(posts(20, 20));
+        workspace.newView("rain");
+        workspace.storePosts(posts(100, 5));
+        workspace.flushCheckpoint();
+        QTRY_COMPARE(stored(tb).value("sky").size(), 40);
+        QTRY_COMPARE(stored(tb).value("rain").size(), 5);
+    }
+
+    void closedViewsComeBackWithTheirPosts()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        const QString first = workspace.activeId();
+        workspace.newView("cat");
+        workspace.storePosts(posts(0, 10));
+        const QString cat = workspace.activeId();
+        workspace.chooseView(first);
+        workspace.removeView(cat);
+        QCOMPARE(workspace.closedCount(), 1);
+        QCOMPARE(workspace.reopenClosed().value("kind").toString(), QString("view"));
+        workspace.flushCheckpoint();
+        QTRY_COMPARE(stored(tb).value("cat").size(), 10);
+        QCOMPARE(workspace.closedCount(), 0);
+    }
+};
+
+QTEST_MAIN(TstWorkspaceController)
+#include "tst_workspacecontroller.moc"

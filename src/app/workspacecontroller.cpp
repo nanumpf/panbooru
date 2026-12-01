@@ -16,6 +16,7 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QThreadPool>
 
 using namespace panbooru::core;
 
@@ -387,6 +388,8 @@ void WorkspaceController::enter(const QJsonObject &workspace)
     m_closedForQuit = false;
     const auto server = parseCheckpoint(workspace.value("checkpoint"));
     m_memory = server ? *server : emptyCheckpoint();
+    m_viewsStale = false;
+    ++m_memoryRev;
     const qint64 updatedAt = qint64(workspace.value("updatedAt").toDouble());
     m_seenAt = updatedAt;
     m_dirtyAt = updatedAt;
@@ -410,6 +413,8 @@ void WorkspaceController::releaseHold()
     m_epoch++;
     m_writeTimer.stop();
     m_memory.reset();
+    m_viewsStale = false;
+    ++m_memoryRev;
     m_heldBack.reset();
     m_resultPages.clear();
     m_filledResults.clear();
@@ -474,35 +479,83 @@ void WorkspaceController::send(std::function<void()> done)
     const qint64 updatedAt = std::max(m_dirtyAt, m_seenAt);
     const quint64 epoch = m_epoch;
     m_writing = true;
-    service()->writeCheckpoint(
-        m_currentId, updatedAt, checkpointToJson(*m_memory),
-        on([this, epoch, updatedAt](const Reply &reply) {
-             m_writing = false;
-             if (epoch == m_epoch && m_holding) {
-                 if (reply.ok) {
-                     setSaveFailed(false);
-                     m_writtenAt = std::max(m_writtenAt, updatedAt);
-                     m_seenAt = std::max(
-                         m_seenAt, qint64(reply.data.toObject().value("updatedAt").toDouble()));
-                     if (m_dirtyAt > m_writtenAt)
-                         scheduleWrite();
-                 } else if (reply.code == QLatin1String("PAYLOAD_TOO_LARGE")) {
-                     // Retrying the same body cannot succeed. The next change tries again.
-                     setSaveFailed(true);
-                 } else if (reply.code == QLatin1String("NOT_FOUND")) {
-                     lose();
-                     return;
-                 } else {
-                     scheduleWrite(kRetryMs);
-                 }
-             }
-             if (m_flushAgain) {
-                 m_flushAgain = false;
-                 send();
-                 return;
-             }
-             finishWaiters();
-         }));
+    // Building, sanitizing and serializing the checkpoint walks every view's posts: for a large
+    // workspace that is a frame-dropping stall, so it runs on a pool thread from copies (the
+    // views are implicitly shared, so taking them is cheap).
+    const auto base = m_memory;
+    const bool stale = m_viewsStale;
+    const QList<ExplorationView> views = m_nav.views;
+    const QString activeId = m_nav.activeId;
+    const quint64 memoryRev = m_memoryRev;
+    const quint64 viewsRev = m_viewsRev;
+    QPointer<WorkspaceController> self(this);
+    // `this` travels to the worker only to come back: it is used after the `self` check, on this
+    // thread.
+    QThreadPool::globalInstance()->start([=, this] {
+        auto next = std::make_shared<WorkspaceCheckpoint>(
+            stale ? patchCheckpoint(base, checkpointFromViews(views, activeId)) : *base);
+        auto text = std::make_shared<QString>();
+        const auto refused = panbooru::backend::WorkspaceService::prepareCheckpoint(
+            checkpointToJson(*next), text.get());
+        QMetaObject::invokeMethod(
+            self.data(),
+            [=, this] {
+                if (!self)
+                    return;
+                // Adopt what was built unless the checkpoint changed in the meantime.
+                if (epoch == m_epoch && memoryRev == m_memoryRev && viewsRev == m_viewsRev) {
+                    m_memory = *next;
+                    m_viewsStale = false;
+                }
+                if (refused)
+                    written(*refused, updatedAt, epoch);
+                else
+                    store(*text, updatedAt, epoch);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void WorkspaceController::store(const QString &text, qint64 updatedAt, quint64 epoch)
+{
+    if (epoch != m_epoch || !m_holding) {
+        written(panbooru::backend::Result::success(), updatedAt, epoch);
+        return;
+    }
+    service()->writeCheckpointText(m_currentId, updatedAt, text,
+                                   on([this, epoch, updatedAt](const Reply &reply) {
+                                       written(reply, updatedAt, epoch);
+                                   }));
+}
+
+void WorkspaceController::written(const panbooru::backend::Result &reply, qint64 updatedAt,
+                                  quint64 epoch)
+{
+    m_writing = false;
+    if (epoch == m_epoch && m_holding) {
+        if (reply.ok) {
+            setSaveFailed(false);
+            m_writtenAt = std::max(m_writtenAt, updatedAt);
+            m_seenAt = std::max(
+                m_seenAt, qint64(reply.data.toObject().value("updatedAt").toDouble()));
+            if (m_dirtyAt > m_writtenAt)
+                scheduleWrite();
+        } else if (reply.code == QLatin1String("PAYLOAD_TOO_LARGE")) {
+            // Retrying the same body cannot succeed. The next change tries again.
+            setSaveFailed(true);
+        } else if (reply.code == QLatin1String("NOT_FOUND")) {
+            lose();
+            return;
+        } else {
+            scheduleWrite(kRetryMs);
+        }
+    }
+    if (m_flushAgain) {
+        m_flushAgain = false;
+        send();
+        return;
+    }
+    finishWaiters();
 }
 
 void WorkspaceController::closeForQuit()
@@ -512,6 +565,7 @@ void WorkspaceController::closeForQuit()
     m_closedForQuit = true;
     // Quitting: write what is pending now, on the DB thread, before the backend shuts down. An
     // over-large checkpoint is dropped (the previous one stays).
+    syncMemory();
     if (m_memory && m_dirtyAt > m_writtenAt)
         service()->writeCheckpointNow(m_currentId, std::max(m_dirtyAt, m_seenAt),
                                       checkpointToJson(*m_memory));
@@ -545,8 +599,19 @@ void WorkspaceController::touch()
 
 void WorkspaceController::patchMemory(const QJsonObject &patch)
 {
+    // A patch replaces only the keys it has, so views still waiting in m_nav stay valid to add.
     m_memory = patchCheckpoint(m_memory, patch);
+    ++m_memoryRev;
     touch();
+}
+
+void WorkspaceController::syncMemory()
+{
+    if (!m_viewsStale || !m_memory)
+        return;
+    m_memory = patchCheckpoint(m_memory, checkpointFromViews(m_nav.views, m_nav.activeId));
+    m_viewsStale = false;
+    ++m_memoryRev;
 }
 
 void WorkspaceController::persist()
@@ -554,7 +619,10 @@ void WorkspaceController::persist()
     if (m_applyingShared)
         return;
     trackProgress();
-    patchMemory(checkpointFromViews(m_nav.views, m_nav.activeId));
+    // The views reach m_memory when the checkpoint is written (`send`) or read (`syncMemory`).
+    m_viewsStale = true;
+    ++m_viewsRev;
+    touch();
     emitState();
 }
 
@@ -1057,6 +1125,7 @@ void WorkspaceController::retainTemporaryAlbums(const QStringList &ids)
     if (!m_memory)
         return;
     m_memory = panbooru::core::retainTemporaryAlbums(m_memory, ids);
+    ++m_memoryRev;
     touch();
 }
 

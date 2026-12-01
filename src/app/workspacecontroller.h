@@ -289,6 +289,12 @@ private:
     void finishWaiters();
     void touch();
     void patchMemory(const QJsonObject &patch);
+    /// Brings `m_memory`'s views up to date with `m_nav` (they are patched in lazily: building and
+    /// sanitizing every view's posts takes too long to do on each navigation change).
+    void syncMemory();
+    /// Sends a checkpoint built and checked off the GUI thread (`send`), for `updatedAt`.
+    void store(const QString &text, qint64 updatedAt, quint64 epoch);
+    void written(const panbooru::backend::Result &reply, qint64 updatedAt, quint64 epoch);
     void rememberLast(const QString &id);
     QString lastWorkspace() const;
 
@@ -324,6 +330,9 @@ private:
     bool m_started = false;
 
     std::optional<panbooru::core::WorkspaceCheckpoint> m_memory;
+    bool m_viewsStale = false; ///< m_nav.views has changes that m_memory's views lack
+    quint64 m_viewsRev = 0;    ///< bumps on every change to m_nav that m_memory must follow
+    quint64 m_memoryRev = 0;   ///< bumps on every direct change to m_memory
     qint64 m_seenAt = 0;
     qint64 m_dirtyAt = 0;
     qint64 m_writtenAt = 0;

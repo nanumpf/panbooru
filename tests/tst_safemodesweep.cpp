@@ -88,6 +88,7 @@ const QHash<QString, QString> kNotSwept{
     {"WorkspaceService::remove", "write"},
     {"WorkspaceService::open", "switches safe mode to the opened workspace's own"},
     {"WorkspaceService::writeCheckpoint", "write"},
+    {"WorkspaceService::writeCheckpointText", "write"},
     {"AlbumService::openSavedSearch", "the same read as getSavedSearch (swept)"},
     {"AlbumService::createAlbum", "write"},
     {"AlbumService::renameAlbum", "write"},

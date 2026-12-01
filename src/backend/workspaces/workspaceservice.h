@@ -46,11 +46,15 @@ public:
     /// `kCheckpointMaxBytes`, NOT_FOUND.
     void writeCheckpoint(const QString &id, qint64 updatedAt, const QJsonValue &checkpoint,
                          Reply reply);
+    /// The same write for a checkpoint already checked with `prepareCheckpoint` (its `text`).
+    void writeCheckpointText(const QString &id, qint64 updatedAt, const QString &text, Reply reply);
     /// The same write, finished before returning. For quitting only (blocks on the DB thread).
     Result writeCheckpointNow(const QString &id, qint64 updatedAt, const QJsonValue &checkpoint);
 
-private:
-    std::optional<Result> checkCheckpoint(const QJsonValue &checkpoint, QString *text) const;
+    /// Validates `checkpoint` and serializes it into `text`, or returns why it can't be stored
+    /// (BAD_REQUEST, PAYLOAD_TOO_LARGE). Touches no state, so callers may run it on any thread:
+    /// for a large workspace it takes long enough to stall the GUI thread.
+    static std::optional<Result> prepareCheckpoint(const QJsonValue &checkpoint, QString *text);
 };
 
 } // namespace panbooru::backend

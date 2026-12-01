@@ -261,7 +261,7 @@ void WorkspaceService::close()
     backend().setSafeMode(true);
 }
 
-std::optional<Result> WorkspaceService::checkCheckpoint(const QJsonValue &value, QString *text) const
+std::optional<Result> WorkspaceService::prepareCheckpoint(const QJsonValue &value, QString *text)
 {
     const auto checkpoint = core::parseCheckpoint(value);
     if (!checkpoint)
@@ -300,10 +300,19 @@ void WorkspaceService::writeCheckpoint(const QString &id, qint64 updatedAt,
                                        const QJsonValue &checkpoint, Reply reply)
 {
     QString text;
-    if (const auto refused = checkCheckpoint(checkpoint, &text)) {
+    if (const auto refused = prepareCheckpoint(checkpoint, &text)) {
         reply(*refused);
         return;
     }
+    Backend &be = backend();
+    runDb(be, this, std::move(reply), [&be, id, text, updatedAt](QSqlDatabase &db) {
+        return storeCheckpoint(be, db, id, text, updatedAt);
+    });
+}
+
+void WorkspaceService::writeCheckpointText(const QString &id, qint64 updatedAt, const QString &text,
+                                           Reply reply)
+{
     Backend &be = backend();
     runDb(be, this, std::move(reply), [&be, id, text, updatedAt](QSqlDatabase &db) {
         return storeCheckpoint(be, db, id, text, updatedAt);
@@ -314,7 +323,7 @@ Result WorkspaceService::writeCheckpointNow(const QString &id, qint64 updatedAt,
                                             const QJsonValue &checkpoint)
 {
     QString text;
-    if (const auto refused = checkCheckpoint(checkpoint, &text))
+    if (const auto refused = prepareCheckpoint(checkpoint, &text))
         return *refused;
     Result out = Result::internal(QStringLiteral("Database unavailable"));
     Backend &be = backend();
