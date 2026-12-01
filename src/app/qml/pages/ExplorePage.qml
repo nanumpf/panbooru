@@ -499,14 +499,19 @@ Item {
         }
     }
 
-    function onScrolled(top) {
+    // Direction comes from dy (the raw contentY change), not from top: top is measured from
+    // originY, which jumps when rows above the view are laid out while scrolling up.
+    function onScrolled(top, dy) {
         if (!acceptScroll || viewing) {
             lastTop = top;
             return;
         }
         floating = top > 24;
         const locked = search.fieldFocused || search.menuOpen || gallery.selecting;
-        searchHidden = !locked && top > lastTop && top > 100;
+        if (locked || top <= 100)
+            searchHidden = false;
+        else if (dy !== 0)
+            searchHidden = dy > 0;
         lastTop = top;
         saveScroll.restart();
     }
@@ -541,7 +546,7 @@ Item {
         onOpenPost: index => Workspace.showPost(page.posts[index].id)
         onLoadMore: results.loadMore()
         onRetry: results.retry()
-        onScrolled: top => page.onScrolled(top)
+        onScrolled: (top, dy) => page.onScrolled(top, dy)
         onAlbumAdded: post => page.markPost(post)
         onProgressRequested: post => {
             const index = results.indexOf(post.id);

@@ -299,14 +299,18 @@ FocusScope {
 
     // ---- scrolling ----
     property bool headerHidden: false
-    property real _lastTop: 0
     readonly property bool headerLocked: searchRow.fieldFocused || searchRow.menuOpen || selecting
     onHeaderLockedChanged: if (headerLocked) headerHidden = false
 
-    function onScrolled(top) {
-        if (!viewer)
-            headerHidden = !headerLocked && top > _lastTop && top > 100;
-        _lastTop = top;
+    // Direction comes from dy (the raw contentY change): top is measured from originY, which
+    // jumps when rows above the view are laid out while scrolling up.
+    function onScrolled(top, dy) {
+        if (viewer)
+            return;
+        if (headerLocked || top <= 100)
+            headerHidden = false;
+        else if (dy !== 0)
+            headerHidden = dy > 0;
     }
 
     // Selection mode is a layer: Escape leaves it after any open popover.
@@ -340,7 +344,7 @@ FocusScope {
             emptyText: view.emptyText
             onOpenPost: i => view.openViewer(i)
             onRetry: view.reload()
-            onScrolled: top => view.onScrolled(top)
+            onScrolled: (top, dy) => view.onScrolled(top, dy)
             onPostsRemoved: ids => view.galleryRemoved(ids)
             onRemoveRequested: ids => view.removeIds(ids)
             onNotify: message => view.actionError = message

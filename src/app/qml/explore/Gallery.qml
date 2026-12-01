@@ -16,7 +16,8 @@ import Panbooru
 //   strip), scrollTop (read-only).
 // Signals: openPost(index), loadMore(), retry(), postsRemoved(ids), albumAdded(post) (the tile's
 //   album button added it to the armed album: counts as reviewed; selection clicks do not),
-//   progressRequested(post), removeRequested(ids), scrolled(scrollTop).
+//   progressRequested(post), removeRequested(ids), scrolled(scrollTop, dy) (dy: the change in
+//   contentY, which unlike scrollTop does not move when rows above relayout and shift originY).
 // Functions: scrollToIndex(i), captureAnchor() -> {id, offset}|null, restoreAnchor(a), tileItem(id),
 //   tileRect(id) -> {left, top, width, height} in this item's coordinates (viewer morph origin),
 //   toggleSelectAll(), deselectAll(), exitSelection(), bulkAlbum(anchor), bulkFavorite(),
@@ -73,7 +74,8 @@ Item {
     signal albumAdded(var post)
     signal progressRequested(var post)
     signal removeRequested(var ids)
-    signal scrolled(real top)
+    signal scrolled(real top, real dy)
+    property real _lastContentY: 0
     signal notify(string message)
 
     readonly property real layoutWidth: Math.max(320, width - 2 * sidePadding)
@@ -497,7 +499,9 @@ Item {
         }
 
         onContentYChanged: {
-            root.scrolled(list.contentY - list.originY);
+            const dy = list.contentY - root._lastContentY;
+            root._lastContentY = list.contentY;
+            root.scrolled(list.contentY - list.originY, dy);
             root._checkPreload();
         }
         onContentHeightChanged: root._checkPreload()
