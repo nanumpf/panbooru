@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include "core/sha.h"
 #include <QCryptographicHash>
 #include <QString>
 #include <QUrl>
@@ -25,7 +26,7 @@ struct MediaRef {
     {
         return QStringLiteral("r:") +
                QString::fromLatin1(
-                   QCryptographicHash::hash(url.toEncoded(), QCryptographicHash::Sha256).toHex().left(32));
+                   panbooru::core::sha256(url.toEncoded()).toHex().left(32));
     }
     static bool isHash(QStringView s)
     {

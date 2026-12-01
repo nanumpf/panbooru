@@ -1,4 +1,5 @@
 #include "derivativeservice.h"
+#include "core/sha.h"
 #include "backend/library/safesql.h"
 
 #include "backend/jobs/originalstore.h"
@@ -214,7 +215,7 @@ QString DerivativeService::cacheDir() const
 QString DerivativeService::cacheFileFor(const QUrl &url) const
 {
     const QString hash = QString::fromLatin1(
-        QCryptographicHash::hash(identityOf(url).toUtf8(), QCryptographicHash::Sha1).toHex());
+        core::sha1(identityOf(url).toUtf8()).toHex());
     const QString ext = QFileInfo(url.path()).suffix().toLower();
     return cacheDir() + QLatin1Char('/') + hash + (ext.isEmpty() ? QString() : QLatin1Char('.') + ext);
 }

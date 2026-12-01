@@ -1,4 +1,5 @@
 #include "itemstore.h"
+#include "core/sha.h"
 
 #include "query.h"
 #include "removal.h"
@@ -324,7 +325,7 @@ QString metadataHash(const PostMetadata &m)
                               jsonStringArray(sortedTags(m.tags)) + u',' + jsNumber(m.width) + u',' +
                               jsNumber(m.height) + u',' + jsQuote(canonicalFileUrl(m.fileUrl)) + u']';
     return QString::fromLatin1(
-        QCryptographicHash::hash(canonical.toUtf8(), QCryptographicHash::Sha256).toHex());
+        core::sha256(canonical.toUtf8()).toHex());
 }
 
 QString snapshotJson(const PostMetadata &m)
