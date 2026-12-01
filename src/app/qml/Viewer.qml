@@ -699,6 +699,8 @@ FocusScope {
     property bool showSpinner: false
     Connections {
         target: stage
+        // The first image starts out loading, so no change fires for it: arm the delay here too.
+        Component.onCompleted: if (stage.loading) spinDelay.restart()
         function onLoadingChanged() {
             if (stage.loading)
                 spinDelay.restart();
