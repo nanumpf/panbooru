@@ -58,6 +58,9 @@
 			"output": {
 				"outputOnFailure": true
 			},
+			"execution": {
+				"jobs": 8
+			},
 			"environment": {
 				"QT_QPA_PLATFORM": "offscreen"
 			},
