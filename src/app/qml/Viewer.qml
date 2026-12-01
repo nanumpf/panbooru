@@ -124,7 +124,9 @@ FocusScope {
             loadMoreRequested();
     }
 
-    function move(delta, keyboard) {
+    // Stepping to another post hides the controls, whether by key or by an edge arrow (those
+    // stay up on their own while hovered); the next pointer movement brings them back.
+    function move(delta) {
         if (!current || removing || morphPhase !== "" || closing)
             return;
         const target = ViewerLogic.step(posts, current.id, delta);
@@ -133,8 +135,7 @@ FocusScope {
         direction = delta > 0 ? 1 : -1;
         stage.direction = direction;
         goTo(target);
-        if (keyboard)
-            hideControls();
+        hideControls();
     }
     function goTo(i) {
         showIndex(i);
@@ -340,8 +341,17 @@ FocusScope {
                 root.controlsShown = false;
         }
     }
+    // Only real pointer movement reveals: the hover updates Qt sends when the content under a
+    // still pointer changes (a new post, a click on an edge arrow) must not undo a hide.
     HoverHandler {
-        onPointChanged: root.revealControls()
+        property point last: Qt.point(-1, -1)
+        onPointChanged: {
+            const p = point.scenePosition;
+            if (p.x === last.x && p.y === last.y)
+                return;
+            last = p;
+            root.revealControls();
+        }
     }
 
     // --- keyboard ------------------------------------------------------------------------------------
@@ -367,14 +377,17 @@ FocusScope {
         const k = event.key;
         const mods = event.modifiers;
         let handled = true;
+        let navigated = false;
         if (k === Qt.Key_Escape) {
             handled = false; // Escape arrives through Layers.closeTop()
         } else if (matches(event, "remove")) {
             removeCurrent();
         } else if (!focusedSlider() && matches(event, "previous", Qt.Key_Left)) {
-            move(-1, true);
+            move(-1);
+            navigated = true;
         } else if (!focusedSlider() && matches(event, "next", Qt.Key_Right)) {
-            move(1, true);
+            move(1);
+            navigated = true;
         } else if (event.isAutoRepeat) {
             handled = false;
         } else if (matches(event, "favorite", Qt.Key_W)) {
@@ -397,7 +410,7 @@ FocusScope {
             handled = false;
         }
         event.accepted = handled;
-        if (handled)
+        if (handled && !navigated)
             revealControls();
     }
     // Space on a focused button must activate the button, not toggle playback: buttons take
@@ -743,8 +756,8 @@ FocusScope {
         motion: root.motion
         morphing: root.morphPhase !== "" || root.closing
         onBackClicked: root.requestClose()
-        onPrevClicked: root.move(-1, false)
-        onNextClicked: root.move(1, false)
+        onPrevClicked: root.move(-1)
+        onNextClicked: root.move(1)
         onAlbumClicked: root.toggleAlbum(false)
         onFavoriteClicked: root.toggleFavorite()
         onDownloadClicked: root.download()

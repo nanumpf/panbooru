@@ -37,7 +37,7 @@ Item {
                 if (a === "panel") v.toggleDetails();
                 else if (a === "zoom") v.stage.zoom.doubleClick(v.width / 2, v.height / 2);
                 else if (a === "zoom2") v.stage.zoom.doubleClick(v.width / 2, v.height / 2);
-                else if (a === "next") v.move(1, false);
+                else if (a === "next") v.move(1);
                 else if (a === "controls") v.revealControls();
                 else if (a === "seek") v.stage.videoSurface.seekBy(20);
             }
