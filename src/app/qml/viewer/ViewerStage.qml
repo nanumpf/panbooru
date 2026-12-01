@@ -242,10 +242,10 @@ Item {
             y: 0
             width: Math.max(1, root.width - root.reservedRight)
             height: Math.max(1, root.height - root.videoBarSpace)
-            // Rebuilt per post so each video starts fresh.
+            // One instance for the stage's life; it reloads whenever mediaBase changes.
             post: root.post || ({ id: "" })
             mediaBase: root.videoPlayable ? root.mediaBase : ""
-            posterUrl: root.videoPlayable ? Api.image(withRecipe(root.mediaBase, root.library ? "thumb" : "display")) : ""
+            posterUrl: root.videoPlayable ? root.thumbUrl : ""
             onFullscreenToggle: root.fullscreenToggle()
             onInteracted: root.interacted()
         }

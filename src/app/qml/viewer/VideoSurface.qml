@@ -51,11 +51,20 @@ Item {
             MediaLogic.savePosition(root.post.id, player.position / 1000);
     }
 
-    Component.onCompleted: {
-        const pref = MediaLogic.readPlaybackPreference();
-        volume = pref.volume;
-        muted = pref.muted;
+    // The surface lives as long as the stage, which hands it a new post (often right after
+    // creation), so the file is resolved again whenever the media changes.
+    property string _loadedBase: ""
+    function _load() {
         const base = root.mediaBase;
+        if (base === _loadedBase)
+            return;
+        _loadedBase = base;
+        player.stop();
+        player.source = "";
+        _started = false;
+        _resolveFailed = false;
+        if (!base)
+            return;
         Api.resolveFile(base, function (url) {
             if (root.mediaBase !== base)
                 return;
@@ -64,6 +73,14 @@ Item {
             else
                 root._resolveFailed = true;
         });
+    }
+    onMediaBaseChanged: _load()
+
+    Component.onCompleted: {
+        const pref = MediaLogic.readPlaybackPreference();
+        volume = pref.volume;
+        muted = pref.muted;
+        _load();
     }
     Component.onDestruction: {
         remember();
