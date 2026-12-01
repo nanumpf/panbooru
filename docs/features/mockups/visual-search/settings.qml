@@ -64,7 +64,7 @@ AppFrame {
                 spacing: 4
                 Text {
                     Layout.fillWidth: true
-                    text: qsTr("Finds images by what they look like: similar images, search by description, album suggestions. The model runs on this computer; images never leave it.")
+                    text: qsTr("Finds images by what they look like: similar images, album suggestions, find by image. The model runs on this computer; images never leave it.")
                     color: Theme.textMuted; font.pixelSize: Theme.fontSize; wrapMode: Text.Wrap; lineHeight: 1.35
                 }
                 SettingRow {
@@ -74,7 +74,7 @@ AppFrame {
                 }
                 SettingRow {
                     label: qsTr("Model")
-                    hint: qsTr("SigLIP understands descriptions. WD tagger is stronger on anime look-alikes, no descriptions. Changing re-indexes")
+                    hint: qsTr("SigLIP for general look-alikes, WD tagger for anime look-alikes. Changing re-indexes")
                     PbComboBox { implicitWidth: 210; model: [qsTr("SigLIP base · 300 MB"), qsTr("WD tagger · 380 MB")] }
                 }
                 SettingRow {

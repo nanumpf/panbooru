@@ -14,7 +14,7 @@ follow. They use abstract placeholder art, never library content.
 | Feature | Headline decision | Mockups |
 |---|---|---|
 | [For you](for-you.md) | A shelf at the top of a blank New search view, grouped as artists, characters, tag combinations and "from your albums". Every card gives one reason ("You've saved 41 posts by wlop"). Scored by how much more often you save a tag than Gelbooru has it, weighted toward recent saves. | 5 |
-| [Visual search](visual-search.md) | A "Similar" card in the viewer panel and a Similar view. Quoted text searches by description (`umbrella "rainy street at night"`). Quiet album suggestions and dropping an image to search by it. ONNX Runtime on a low-priority worker; brute-force search over fp16 vectors. | 11 |
+| [Visual search](visual-search.md) | A "Similar" card in the viewer panel and a Similar view. Quiet album suggestions and dropping an image to search by it. ONNX Runtime on a low-priority worker; brute-force search over fp16 vectors. | 9 |
 | [Search field](search-field.md) | Tags colored by category as plain text (no pills). A live count beside the filter icons. For zero results, "No posts" in the count plus a wavy underline on the tag that causes it, with a hover explanation. | 6 |
 | [Command palette](command-palette.md) | Cmd+K over views (open and recently closed), albums (Tab searches inside one), saved searches, settings and context actions. `>` filters to actions; shortcut caps follow the user's bindings. | 5 |
 | [View lineage](view-lineage.md) | Children are indented under their parent, and connecting lines show only while a family is hovered. Close branch, Close others and "close stale views". Closing a parent moves its children up. | 4 |

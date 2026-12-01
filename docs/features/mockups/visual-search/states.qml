@@ -3,9 +3,9 @@ import QtQuick.Layouts
 import Panbooru
 import "../kit"
 
-// Close-up: every state of the Similar card and of the description explanation line.
+// Close-up: every state of the Similar card and of the Similar view explanation line.
 Rectangle {
-    width: 1440; height: 780
+    width: 1440; height: 650
     color: Theme.background
     component Caption: Text { color: Theme.textFaint; font.pixelSize: 11; font.family: Theme.fontFamily; font.letterSpacing: 0.4 }
     Item {
@@ -44,9 +44,8 @@ Rectangle {
         spacing: 22
         Repeater {
             model: [
-                { c: "DESCRIPTION, LIBRARY PARTLY INDEXED", t: "Closest to “rainy street at night” first. 8,412 of 12,960 images are indexed; the rest are added as indexing goes on.", col: Theme.textMuted },
-                { c: "DESCRIPTION, NO STRONG MATCH", t: "Nothing matches “rainy street at night” closely. Showing the nearest 40.", col: Theme.textMuted },
-                { c: "TAGS THAT DO NOT EXIST, MULTI-WORD", t: "No posts have the tags rainy, street, at, night. <font color='" + Theme.blue + "'>Search by description instead</font>", col: Theme.textMuted },
+                { c: "SIMILAR VIEW, LIBRARY PARTLY INDEXED", t: "31 close matches, closest first. 8,412 of 12,960 images are indexed; the rest are added as indexing goes on.", col: Theme.textMuted },
+                { c: "SIMILAR VIEW, NO STRONG MATCH", t: "Nothing in your library is close to this image. Showing the nearest 40.", col: Theme.textMuted },
                 { c: "MODEL COULD NOT LOAD", t: "Visual search is unavailable: the model file is damaged. <font color='" + Theme.blue + "'>Download again</font>", col: Theme.danger },
                 { c: "FIND BY IMAGE, UNSUPPORTED FILE", t: "That file is not an image Panbooru can read (PNG, JPEG, WebP, GIF, AVIF).", col: Theme.danger }
             ]

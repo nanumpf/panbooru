@@ -3,9 +3,8 @@
 Status: design proposal, 1 December 2026. No code. Mockups: `docs/features/mockups/visual-search/`.
 
 Panbooru computes an image embedding for every saved image, on this computer, and keeps the vectors
-in the library database. One index serves four features: **More like this** (viewer and tiles),
-**search by description** in Favorites and albums (`"rainy street at night"`), an **album suggestion**
-when adding or favoriting, and **find by image** (drop a file on the window). Near-duplicate detection
+in the library database. One index serves three features: **More like this** (viewer and tiles), an
+**album suggestion** when adding or favoriting, and **find by image** (drop a file on the window). Near-duplicate detection
 uses the same pipeline. Nothing is uploaded; the model is downloaded once on opt-in.
 
 ## What the owner asked for
@@ -17,11 +16,13 @@ uses the same pipeline. Nothing is uploaded; the model is downloaded once on opt
 >
 > "Draft a UI so I can see what this feature could look like. With UI I mean a full mockup."
 
+The owner later dropped plain-language search by description from this feature.
+
 ## Design
 
 The feature adds no new chrome to the gallery and no new button to the viewer's icon bar (its order is
-fixed by UI Decisions section 17). It appears in four existing places: the viewer's right panel, the
-library search field, the album picker, and Settings. It adds one new kind of view (Similar).
+fixed by UI Decisions section 17). It appears in three existing places: the viewer's right panel, the
+album picker, and Settings. It adds one new kind of view (Similar).
 
 ### 1. More like this in the viewer
 
@@ -68,38 +69,7 @@ it). The card reads **Similar in your library**. If a saved post is a near-dupli
 hashes close, section Behavior), one extra line says **Near-identical copy in Favorites · Show**. This is
 the most useful near-duplicate signal: it catches re-uploads before you save them twice.
 
-### 4. Search by description
-
-![Typing words that are not tags: the first suggestion offers "Describe “rainy street at night”", tag completions below](img/visual-search-describe-suggest.png)
-
-**Rule: quoted text is a description, everything else stays tags.** Gelbooru tags never contain spaces
-(they use underscores) and the local query language has no quoting, so a quoted phrase is unambiguous,
-composes with tags, survives being saved in a view, and needs no mode toggle in the field.
-
-Discovery without clutter:
-- When the draft ends in two or more words and the last word is not a complete tag, autocomplete's
-  first row offers **Describe “…”** (image icon, faint "Search by what the image shows", Tab cap).
-  Tab or a click wraps the trailing words in quotes. It is an ordinary suggestion: not preselected, so
-  Enter keeps its rule (submit as typed).
-- Submitting unquoted words that match no tags shows the normal "No results" with the explanation
-  "No posts have the tags rainy, street, at, night. **Search by description instead**".
-- The quoted phrase renders as plain text with its quotes; tags keep their category color
-  (text over pills).
-
-![Tag filter plus description: posts tagged umbrella, ranked by closeness to the phrase; sort switched to Relevance](img/visual-search-describe-results.png)
-
-- Tags, `-tag`, rating and media filters **filter exactly first**; the description **ranks** what is left.
-  `rating:g "rainy street at night"` therefore means "General posts, best matches first".
-- A query with a description sorts by **Relevance**, a new first entry of the sort popover ("With a
-  description"), and the sort icon is tinted while it is on. Picking another sort keeps the ranking's
-  strong set as a filter and orders it by that sort (useful: "newest rainy streets").
-- Only one quoted phrase per query; a second one is explained as unsupported, like `date:`.
-- Results end with the same **Weaker matches** divider. The explanation line says what happened: "212
-  posts tagged umbrella, closest to “rainy street at night” first. 14 strong matches."
-- Exploration (Gelbooru search) does not accept descriptions: a quoted phrase there is explained with
-  "Descriptions search your library" and a link that runs it in Favorites.
-
-### 5. Album suggestion
+### 4. Album suggestion
 
 ![Album picker from a tile: Wallpapers first, marked "Suggested" in faint text](img/visual-search-album-suggest.png)
 
@@ -115,13 +85,13 @@ Discovery without clutter:
   no hint: too noisy during bulk curation.
 - An armed target album (quick add) always wins; no suggestion is shown while one is armed.
 
-### 6. First run, model download and indexing
+### 5. First run, model download and indexing
 
-![Description searched while visual search is off: inline explanation with Turn on](img/visual-search-first-run.png)
+![More like this chosen while visual search is off: the Similar view explains, with Turn on](img/visual-search-first-run.png)
 
 - Visual search is **off by default** (it downloads a model). Every entry point shows an inline,
-  non-modal invitation instead of a disabled control: the gallery area above, the Similar card ("Turn on
-  visual search in Settings…"), the drop target. **Turn on** starts the download immediately.
+  non-modal invitation instead of a disabled control: the Similar view above (opened by M or More like
+  this), the Similar card ("Turn on visual search in Settings…"), the drop target. **Turn on** starts the download immediately.
 - The model download and the indexing run as **tasks in the existing task strip** (UI Decisions section
   13): "Visual search model" with MB progress and a SHA-256 check, then "Indexing images · 8,412 of
   12,960" with Pause and Stop. Search works on what is indexed so far and says so.
@@ -133,12 +103,12 @@ Discovery without clutter:
 | Row | Control | Notes |
 |---|---|---|
 | Visual search | switch | Off removes nothing; it stops indexing and hides entry points. |
-| Model | combo | **SigLIP base · 300 MB** (default: descriptions + similarity) or **WD tagger · 380 MB** (anime look-alikes, no descriptions). Changing re-indexes. |
+| Model | combo | **SigLIP base · 300 MB** (default: general look-alikes) or **WD tagger · 380 MB** (anime look-alikes). Changing re-indexes. |
 | Index | progress + Pause | "8,412 of 12,960 images · about 6 minutes left"; when done "12,960 images, up to date". |
 | Album suggestions | switch | Picker label and viewer hint. |
 | Disk used | Re-index, Remove | "Model 300 MB · index 20 MB". Remove deletes model and vectors (confirm dialog). |
 
-### 7. Find by image
+### 6. Find by image
 
 ![An image file dragged over the window: the content area becomes one drop target](img/visual-search-drop-image.png)
 
@@ -151,14 +121,14 @@ Discovery without clutter:
   not copied into the data directory. The seed thumbnail is held in memory for the view only, so a
   restored workspace shows the view with a generic image icon and offers "Drop the image again".
 
-### 8. Every other state
+### 7. Every other state
 
 ![States of the Similar card and of the explanation line](img/visual-search-states.png)
 
 Loading (skeleton), still indexing (results plus a note), this image not indexed yet (it jumps to the
-front of the queue), nothing close, feature off, partial index for descriptions, no strong match (show
-the nearest 40 under the divider only), unknown multi-word tags, model failed to load (red, "Download
-again"), unsupported dropped file. Errors are inline text, never a modal.
+front of the queue), nothing close, feature off, partial index in the Similar view, no strong match
+(show the nearest 40 under the divider only), model failed to load (red, "Download again"), unsupported
+dropped file. Errors are inline text, never a modal.
 
 ## Behavior and rules
 
@@ -169,13 +139,11 @@ matter how many albums hold it. Queued downloads are indexed when their original
 deletes the vector with the media object, after the 60 s undo window.
 
 **Ranking.** Vectors are L2-normalized; score = cosine similarity.
-- Image query: the seed's vector. Text query: the text encoder's vector for the phrase, with the
-  model's prompt template (e.g. "an illustration of …" for SigLIP); tune on a fixed test set.
-- **Strong threshold** is relative, not absolute, because cosine ranges differ per model and per query
-  (text-to-image scores are much lower than image-to-image): a result is strong when its score is within
-  a model-specific margin of the best score *and* above a per-model floor. Starting values to tune:
-  image→image floor 0.80 (SigLIP) with margin 0.12; text→image floor at the 98th percentile of that
-  query's scores over the library. Weaker matches: the next 40, then stop. Thresholds live in one
+- Query: the seed's vector (a library item, a remote post embedded on the fly, or a dropped file).
+- **Strong threshold** is relative, not absolute, because cosine ranges differ per model and per seed: a
+  result is strong when its score is within a model-specific margin of the best score *and* above a
+  per-model floor. Starting values to tune: floor 0.80 (SigLIP) with margin 0.12. Weaker matches: the
+  next 40, then stop. Thresholds live in one
   config struct with a vector test, not in QML.
 - Ties and near-ties: break by date added (newest first) so results are stable between runs.
 - The seed itself and its near-duplicates (pHash/dHash, below) are excluded from "Similar" results;
@@ -199,7 +167,7 @@ ratio within 2%. Used for the Explore notice, to hide duplicates from Similar re
 **Performance (10k–100k vectors).** 768-d fp16 is 1.5 KB per image: 15 MB at 10k, 150 MB at 100k. A
 brute-force dot product over 100k normalized vectors is about 2–15 ms single-threaded and memory-bound;
 10k is under 1 ms (research D3, estimates). That is fast enough to recompute on every Search press, so
-no ANN index is needed below ~1M vectors. Text encoding is one pass per query (~5–20 ms). Indexing costs
+no ANN index is needed below ~1M vectors. Indexing costs
 one image-encoder pass per image (~5–15 ms with CoreML, ~30–80 ms CPU, estimates): a 13k library
 backfills in minutes. Indexing runs at low priority and pauses while the viewer or a gallery is busy
 decoding, so it never competes with scrolling (budget: NATIVE-PLAN section 14).
@@ -226,10 +194,9 @@ decoding, so it never competes with scrolling (budget: NATIVE-PLAN section 14).
   policy needs `huggingface.co` and its CDN host on the allow-list for this one purpose.
 - **Jobs:** indexing is a `JobQueue` job kind with persisted progress (resume after quit), surfaced in
   `JobsModel` so the task strip and its popover need no new UI code beyond titles.
-- **App layer:** `VisualSearchController` (status, enable, model, reindex), a `SimilarModel` feeding the
-  Gallery (same post shape as collections), and `CollectionController.load` gaining a `description`
-  field parsed from the query by a `core/` function (quoted-phrase extraction; vector-tested). QML
-  never sees vectors, file paths or model URLs.
+- **App layer:** `VisualSearchController` (status, enable, model, reindex) and a `SimilarModel` feeding
+  the Gallery (same post shape as collections). Only the image encoder is loaded. QML never sees
+  vectors, file paths or model URLs.
 - **Workspaces:** a Similar view serializes `{kind: "similar", seed: itemId | remoteRef | "dropped",
   scope, query, filters}` in the checkpoint.
 - **Privacy:** everything on device; no vectors, hashes or dropped files leave the machine. The
@@ -237,28 +204,23 @@ decoding, so it never competes with scrolling (budget: NATIVE-PLAN section 14).
 
 ## Alternatives considered
 
-- **A mode toggle in the search field** (tags ↔ description). Rejected: adds a permanent control,
-  hides the ability to combine tags and description, and has to be remembered per view. Quotes do both
-  and read naturally.
-- **Auto-detect descriptions** (any multi-word unknown text). Rejected as the rule (misspelled tags
-  would silently become fuzzy searches), kept as a suggestion row.
+- **Search by description** (quoted text in the library search field, ranked by the text encoder).
+  Dropped by the owner: out of scope for this feature. The index would support it later without schema
+  changes if SigLIP stays the model.
 - **A "Similar" button in the viewer icon bar.** Rejected: the bar's order is a recorded decision and
   space there is for actions on the post. The panel card plus M and the context menu are enough.
 - **Showing similar Gelbooru posts** (remote search by image). Not possible on device: Gelbooru has no
   image search. Reverse search via SauceNAO is a separate feature (research B).
 - **ANN index (usearch, sqlite-vec, vec1).** Not needed below ~1M vectors; brute force is exact and has
   no rebuild cost. Revisit only if libraries reach that size.
-- **Tag expansion instead of embeddings for text** (research D2 mitigation 1). Good for anime-specific
-  attributes and NSFW, but it is the tagger feature, not this one. They combine well later: tags filter,
-  description ranks.
 - **MobileCLIP** (fastest) and **jina-clip-v2**: weights are research-only / non-commercial. Not shipped.
 
 ## Risks and open questions
 
 1. **Model quality on anime and explicit art.** General SigLIP/CLIP data filtered explicit content and
    knows few anime specifics (research D2). Image→image similarity among explicit posts may be poor.
-   Decide: ship SigLIP as default and WD-tagger embeddings as the anime option (as mocked), or make WD
-   the default and offer descriptions only with SigLIP? Needs a blind test on the real library.
+   Without descriptions SigLIP's text encoder buys nothing, so WD-tagger embeddings may be the better
+   default. Decide after a blind test on the real library.
 2. **Download size** (300–380 MB, not bundled) and the need to allow `huggingface.co` in the destination
    policy. Alternative: host the pinned files ourselves.
 3. **Thresholds** are guesses until measured on the library; the relative-margin rule needs a small
@@ -275,8 +237,7 @@ decoding, so it never competes with scrolling (budget: NATIVE-PLAN section 14).
 |---|---|---|
 | 1. Index | `vision/` service, ONNX Runtime integration, model download task, indexing job, schema v6, Settings section, perceptual hashes. Bench in `tests/bench_vision.cpp` (encode time, 100k scan). | M |
 | 2. More like this | Similar card, M, context menu, Similar view (sidebar kind, scope, tag filters, divider), remote-post on-the-fly embed, near-identical notice. | M |
-| 3. Descriptions | Quoted-phrase parsing in `core/` with vectors, text encoder, Relevance sort, suggestion row, explanations. | S–M |
-| 4. Album suggestion | Centroids, picker label, viewer hint, setting. | S |
-| 5. Find by image | Drop target, clipboard paste, dropped-seed views. | S |
+| 3. Album suggestion | Centroids, picker label, viewer hint, setting. | S |
+| 4. Find by image | Drop target, clipboard paste, dropped-seed views. | S |
 
-Phases 2–5 depend on 1 and are otherwise independent.
+Phases 2–4 depend on 1 and are otherwise independent.
