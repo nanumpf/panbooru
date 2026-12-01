@@ -1,0 +1,67 @@
+# Feature designs
+
+Design proposals for Panbooru written on 1 December 2026, after the owner reviewed a first list of
+ideas. Each document covers what the owner asked for, the design with mockups, how it fits the
+architecture (see [NATIVE-PLAN.md](../NATIVE-PLAN.md)), alternatives, open questions and rough
+phases. Nothing here is implemented.
+
+Mockups are QML built from the app's real `Panbooru` module and rendered to PNG; see
+[mockups/README.md](mockups/README.md) for the kit, the render command and the UI principles they
+follow. They use abstract placeholder art, never library content.
+
+## Features
+
+| Feature | Headline decision | Mockups |
+|---|---|---|
+| [For you](for-you.md) | A shelf at the top of a blank New search view, grouped as artists, characters, tag combinations and "from your albums". Every card gives one reason ("You've saved 41 posts by wlop"). Scored by how much more often you save a tag than Gelbooru has it, weighted toward recent saves. | 5 |
+| [Visual search](visual-search.md) | A "Similar" card in the viewer panel and a Similar view. Quoted text searches by description (`umbrella "rainy street at night"`). Quiet album suggestions and dropping an image to search by it. ONNX Runtime on a low-priority worker; brute-force search over fp16 vectors. | 11 |
+| [Search field](search-field.md) | Tags colored by category as plain text (no pills). A live count beside the filter icons. For zero results, "No posts" in the count plus a wavy underline on the tag that causes it, with a hover explanation. | 6 |
+| [Command palette](command-palette.md) | Cmd+K over views (open and recently closed), albums (Tab searches inside one), saved searches, settings and context actions. `>` filters to actions; shortcut caps follow the user's bindings. | 5 |
+| [View lineage](view-lineage.md) | Children are indented under their parent, and connecting lines show only while a family is hovered. Close branch, Close others and "close stale views". Closing a parent moves its children up. | 4 |
+| [Tag blacklist](tag-blacklist.md) | A plain-text rule list (`tag_a tag_b`, `-tag`) with per-rule hit counts. Explore hides matches, albums and favorites blur them. Per-workspace override. Matched locally in C++, not added as `-tag` to the query. | 5 |
+| [Metadata refresh](metadata-refresh.md) | Hybrid: small tag changes apply automatically as revisions. Rating changes, replaced files and large tag removals wait for review. "Deleted on Gelbooru" after two clean checks at least 24 h apart. Safe mode uses the stricter rating. | 6 |
+| [Library stats and tasks](library-stats-and-jobs.md) | An info panel per album (space used only by that album vs shared). A Storage page with a size breakdown, albums by size and growth per month. A separate Tasks page with running, failed and finished tasks, reached from the task strip. | 4 |
+| [Related posts and reading](related-posts-and-reading.md) | A glass strip of parent and child posts that appears only when relations exist. A reading mode that scrolls or turns pages. Pools have no API: `pool:<id>` works, membership needs the HTML page. | 4 |
+| [Slideshow](slideshow.md) | No shuffle toggle: it plays the view's order, and Random sort already exists. Auto-hiding glass bar, a hairline progress line, videos play to the end (capped), an in-app idle screensaver. | 4 |
+| [Smart prefetch](smart-prefetch.md) | Neighbor warming is a no-op today; making it real is phase 1. Then a prediction based on viewing direction and dwell time, a bandwidth estimate per host, and choosing the image size from the expected wait. A quiet "Sample" chip; one "Image quality" setting. | 2 |
+| [Color sort and filter](color-sort.md) | Hue and Brightness in the sort popover (Explore: loaded posts only; collections: the whole library), plus 11 color swatches to filter by. | 3 |
+| [Drag and hover actions](drag-and-hover-actions.md) | Keys act on the hovered tile, or on the whole selection when it is under the pointer. Space opens a Quick Look peek; Enter opens the viewer. Drag tiles out as files; drop or paste Gelbooru links to open them. | 4 |
+| [Export, import and sharing](interop-and-sharing.md) | One Export sheet (Files with sidecars, CBZ, Web gallery, Panbooru) and one Import sheet (Panbooru, Hydrus, Eagle, gallery-dl folder). Album sharing as a small link file (default) or a full package. | 7 |
+| [Local folders, auto-tagging, other boorus](local-sources-and-autotagging.md) | Folders are copied in (an APFS clone). The tagger suggests tags at once, and a SauceNAO match (opt-in per folder) replaces them with the real Gelbooru post. A review screen handles uncertain matches. | 7 |
+
+Research notes behind these: [boorus](research/boorus.md) (25 sites by engine, API facts, adapter
+order), [interop formats](research/interop.md), [Gelbooru API, SauceNAO and models](research/gelbooru-and-models.md).
+
+## Problems in the current code found along the way
+
+These are real today, independent of any feature:
+
+- `ViewerSupport::warm()` is a no-op ("Cache warming went with the HTTP layer"). `neighborWarmPlan` is
+  computed and never carried out, so every step to a remote post fetches cold. ([smart-prefetch](smart-prefetch.md))
+- `gelboorunormalize.cpp` `totalCount()` drops `count == 0`, so a real zero looks the same as a missing
+  count. ([search-field](search-field.md))
+- `gelboorunormalize.cpp` drops `parent_id` and `has_children`. ([related-posts-and-reading](related-posts-and-reading.md))
+- Saving the same post again after its tags changed on Gelbooru creates a second item, because the
+  metadata hash includes the tags (`itemstore.cpp`). ([metadata-refresh](metadata-refresh.md))
+- The gallery drag puts post JSON on `text/plain`, which would paste raw JSON into other apps once
+  tiles can be dragged out. ([drag-and-hover-actions](drag-and-hover-actions.md))
+- Collection Random sort with UUID ids only rotates about 16 groups, so reseeding barely changes the
+  order. ([slideshow](slideshow.md))
+
+## Settled between designs
+
+- **Cmd+K** belongs to the command palette. View lineage's "Go to view" becomes the palette's
+  Views section.
+- **Space** on a gallery tile opens Quick Look instead of the viewer; Enter still opens the viewer.
+- Several designs need **new hosts** in the destination policy (SauceNAO; Hugging Face for model
+  downloads, which redirects to a CDN). Decide once: allow one rechecked redirect hop, or host the
+  pinned model files ourselves.
+- **ONNX Runtime** is shared by visual search and the local tagger: one dependency, one worker, one
+  model-download path.
+
+## Not covered here
+
+- Skipped by the owner: offline views, Spotlight indexing. Deferred: sync between devices.
+- Proposed in the first list but not yet discussed: followed tags with an inbox, near-duplicate
+  detection (the pipeline is sketched in [visual-search](visual-search.md)), personal tags and notes,
+  smart albums.
