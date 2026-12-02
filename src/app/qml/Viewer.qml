@@ -629,6 +629,15 @@ FocusScope {
         easing.bezierCurve: Theme.viewerMorphCurve
     }
 
+    // Swallow presses and wheel the viewer's own layers leave unaccepted. The stage only has pointer
+    // handlers (passive grabs), so without this a click falls through to the sidebar and page
+    // underneath the overlay.
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.AllButtons
+        onWheel: wheel => wheel.accepted = true
+    }
+
     // Black veil: fades in with the open flight so the gallery shows through, out on close.
     Rectangle {
         anchors.fill: parent
