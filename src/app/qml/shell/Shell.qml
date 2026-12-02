@@ -80,7 +80,7 @@ QtObject {
         });
     }
 
-    /** Shift+W / Cmd+W: close the active view or collection context. */
+    /** Close binding (default Cmd/Ctrl+W): close the active view or collection context. */
     function closeActive() {
         switch (Router.page) {
         case "explore":
@@ -101,7 +101,7 @@ QtObject {
         }
     }
 
-    /** Shift+T: reopen the last closed view or temporary album. */
+    /** Reopen binding (default Cmd/Ctrl+Shift+T): reopen the last closed view or temporary album. */
     function reopenClosed() {
         const r = Workspace.reopenClosed();
         if (r.kind === "view") {

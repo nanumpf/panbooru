@@ -52,10 +52,11 @@ const ShortcutMap &appDefaults()
 {
     static const ShortcutMap map = [] {
         ShortcutMap m = defaultShortcuts();
-        // Cmd+T (Ctrl+T elsewhere), like the native File > New View item. Shift+T reopens.
+        // Views behave like browser tabs: Cmd+T new, Cmd+Shift+T reopen, Cmd+W close (Ctrl
+        // elsewhere). The native File menu follows these bindings.
         m.insert("new-search", {c("t", true)});
-        m.insert("reopen", {c("t", false, true)});
-        m.insert("close", {c("w", false, true)});
+        m.insert("reopen", {c("t", true, true)});
+        m.insert("close", {c("w", true)});
         m.insert("previous", {c("ArrowLeft"), c("a")});
         m.insert("next", {c("ArrowRight"), c("d")});
         m.insert("fullscreen", {c("f")});

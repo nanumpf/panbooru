@@ -296,7 +296,7 @@ Item {
                 onContextRequested: (x, y) => menu.show(viewRow, x, y, [
                     { id: "save", label: qsTr("Save search"), icon: "saved", disabled: !viewRow.query.trim() },
                     { id: "branch", label: qsTr("Duplicate in new view"), icon: "plus" },
-                    { id: "close", label: qsTr("Close view"), icon: "x", shortcut: "Shift+W", separator: true }
+                    { id: "close", label: qsTr("Close view"), icon: "x", shortcut: Shortcuts.label("close"), separator: true }
                 ], function (action) {
                     if (action === "save") root.saveSearch(viewRow.query);
                     else if (action === "branch") Workspace.newView(viewRow.query, true);

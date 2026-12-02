@@ -16,9 +16,9 @@ ApplicationWindow {
 
     readonly property bool booted: Router.page !== "boot"
 
-    // Native menu bar (PORT-PLAN 5.8). Cmd/Ctrl+W closes the active view or collection context
-    // (the same action as the configurable Shift+W binding); Close Window moves to
-    // Cmd/Ctrl+Shift+W, and closing the last view opens a blank one, so Cmd+W never quits.
+    // Native menu bar (PORT-PLAN 5.8). New, Reopen and Close View follow the configurable
+    // bindings (browser-style defaults Cmd/Ctrl+T, Cmd/Ctrl+Shift+T, Cmd/Ctrl+W); Close Window
+    // moves to Cmd/Ctrl+Shift+W, and closing the last view opens a blank one, so Cmd+W never quits.
     // Page actions (Select All, Deselect, Remove, Undo) carry no menu accelerator on purpose: a
     // native accelerator would swallow the key before the focused page or a text field sees it.
     // The items call Shortcuts.trigger(id) (signal `triggered(id)`) and text fields keep their own
@@ -54,14 +54,14 @@ ApplicationWindow {
             }
             Platform.MenuItem {
                 text: qsTr("Reopen Closed View")
-                shortcut: window.accel("Ctrl+Shift+T")
+                shortcut: Shortcuts.revision >= 0 ? window.accel(Shortcuts.sequence("reopen")) : ""
                 enabled: window.menuReady
                 onTriggered: Shell.reopenClosed()
             }
             Platform.MenuSeparator {}
             Platform.MenuItem {
                 text: qsTr("Close View")
-                shortcut: window.accel("Ctrl+W")
+                shortcut: Shortcuts.revision >= 0 ? window.accel(Shortcuts.sequence("close")) : ""
                 enabled: window.menuReady
                 onTriggered: Shell.closeActive()
             }
