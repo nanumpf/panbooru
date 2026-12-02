@@ -17,7 +17,8 @@ namespace panbooru::backend
 ///
 /// 429 and 5xx put the fetcher into a visible backoff state (per `FetchKind`): further calls fail
 /// immediately with `RATE_LIMITED` and `retryAfterMs` until the wait has passed. It never retries
-/// by itself, so it cannot loop.
+/// by itself, so it cannot loop. Requests that were already in flight together count as one
+/// failure, so a burst answered with 429s does not jump straight to the longest wait.
 ///
 /// Thread: `fetch`/`download` may be called from any thread; work happens on the thread that owns
 /// the fetcher, callbacks run on `context`'s thread.
@@ -69,10 +70,12 @@ private:
         QString destFile;
         qint64 maxBytes = 0;
         std::function<bool()> shouldCancel;
+        qint64 sentAtMs = 0; ///< When the request passed the rate-limit check.
     };
     struct State {
         qint64 nextAllowedMs = 0;
         int failures = 0;
+        qint64 lastFailureMs = 0; ///< When `failures` last grew.
     };
 
     void begin(std::shared_ptr<Job> job);
@@ -83,8 +86,10 @@ private:
     void fail(const std::shared_ptr<Job> &job, const QString &code, const QString &message);
     State &state(FetchKind kind) { return m_state[kind == FetchKind::Api ? 0 : 1]; }
     const State &state(FetchKind kind) const { return m_state[kind == FetchKind::Api ? 0 : 1]; }
-    void recordFailure(FetchKind kind, qint64 retryAfterMs);
-    void recordSuccess(FetchKind kind);
+    /// `sentAtMs` tells a new failure from the rest of a burst: a request that was already in
+    /// flight when the last failure was counted only extends the wait, it does not double it.
+    void recordFailure(FetchKind kind, qint64 retryAfterMs, qint64 sentAtMs);
+    void recordSuccess(FetchKind kind, qint64 sentAtMs);
 
     QNetworkAccessManager m_nam;
     DestinationOptions m_options;

@@ -87,6 +87,8 @@ void GelbooruClient::request(const Params &params, QObject *context,
     fetcher->fetch(url, FetchKind::Api, context, [done = std::move(done)](const FetchResult &fr) {
         UpstreamResult r;
         using Reason = UpstreamResult::Reason;
+        if (!fr.ok())
+            qCDebug(lcApi) << "gelbooru request failed:" << fr.status << fr.errorCode << fr.error;
         if (fr.errorCode == QLatin1String("RATE_LIMITED")) {
             r.reason = Reason::RateLimited;
             r.retryAfterMs = fr.retryAfterMs;

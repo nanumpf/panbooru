@@ -238,6 +238,35 @@ private slots:
         QVERIFY(f.rateLimit(FetchKind::Api).retryAfterMs <= 160);
     }
 
+    void burstCountsAsOneFailure()
+    {
+        // Gelbooru answers a burst with a run of 429s. Requests already in flight together are
+        // one failure: before, each one doubled the wait and the API stayed locked at the cap.
+        FakeHttpServer server([&](const FakeRequest &) {
+            FakeResponse r;
+            r.status = 429;
+            return r;
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        f.setBackoff(1000, 60000);
+        QEventLoop loop;
+        int pending = 6;
+        for (int i = 0; i < 6; ++i)
+            f.fetch(kApi, FetchKind::Api, &loop, [&](const FetchResult &r) {
+                QCOMPARE(r.errorCode, QString("RATE_LIMITED"));
+                if (--pending == 0)
+                    loop.quit();
+            });
+        QTimer::singleShot(10000, &loop, &QEventLoop::quit);
+        loop.exec();
+        QCOMPARE(pending, 0);
+        QCOMPARE(server.requests().size(), 6);
+        const auto limit = f.rateLimit(FetchKind::Api);
+        QCOMPARE(limit.consecutiveFailures, 1);
+        QVERIFY2(limit.retryAfterMs <= 1000, qPrintable(QString::number(limit.retryAfterMs)));
+    }
+
     void successClearsState()
     {
         int mode = 503;
