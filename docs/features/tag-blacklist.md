@@ -121,6 +121,11 @@ its tag color, **Show** and **Next**. Show reveals it until the viewer leaves th
 Keyboard navigation works; video does not autoplay while blurred. The details and tag panel stay
 readable, so the owner can see why it matched.
 
+Stepping through an album or favorites follows the "In albums and favorites" setting. With
+Blur, blacklisted posts keep their place, so the viewer stops on them blurred, and one more
+→ (or Next) moves on. With Hide, they are not in the list, so the viewer skips them. With Show,
+they appear as usual.
+
 ## Behavior and rules
 
 - **Gelbooru searches** add `-tag` / `-rating:x` terms for the view's fixed list, after the
