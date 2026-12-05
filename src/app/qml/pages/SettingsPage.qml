@@ -471,7 +471,7 @@ Item {
                         text: qsTr("Edit blacklist for %1…").arg(Workspace.currentName)
                         count: blacklist.workspaceCount
                         enabled: blacklist.loaded
-                        onClicked: { blacklistEditor.opener = editWorkspace; page.clearWorkspaceBlacklist(); }
+                        onClicked: { blacklistEditor.opener = editWorkspace; blacklistEditor.openList("workspace"); }
                     }
                     PbButton {
                         text: qsTr("Clear")
