@@ -56,12 +56,12 @@ A dialog with one field, shared by the global and the workspace list:
     term, a note under the field says so ("Split 3 lines into 7 tags") with **Undo**, because in
     a list copied from Gelbooru's own blacklist `blood guro` means "posts with both", and split
     lines hide every `blood` post and every `guro` post. Undo restores the paste as it was; those
-    lines are then underlined in red with "Ignored: one tag per line" until edited. A paste of
+    lines then get a wavy red underline and "Ignored: one tag per line" until edited. A paste of
     single tags splits silently. Cmd+Z undoes either way.
 
     ![After pasting a Gelbooru blacklist](img/tag-blacklist-editor-pasted.png)
 
-  - A line with a leading `-` (`-comic`, an exception) is underlined in red with "Ignored: no
+  - A line with a leading `-` (`-comic`, an exception) gets a wavy red underline and "Ignored: no
     exceptions" at the right end of the line.
   - Wildcards (`*`) get the same treatment: "Ignored: no wildcards".
   - Blank lines and lines starting with `#` are ignored (comments).

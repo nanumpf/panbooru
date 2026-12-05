@@ -4,7 +4,7 @@ import Panbooru
 
 // Multi-line plain-text editor: one tag per line, tags colored by category (like the search field).
 // `lines`: [{ t: StyledText, error?: "message", unknown?: bool }]. An error line gets a red
-// underline and its message right-aligned; an unknown tag a faint dotted underline and
+// wavy underline and its message right-aligned; an unknown tag a faint dotted underline and
 // "unknown tag". `caretLine` draws the caret at the end of that line.
 Rectangle {
     id: root
@@ -34,11 +34,23 @@ Rectangle {
                     text: line.modelData.t; textFormat: Text.StyledText
                     color: Theme.text; font.pixelSize: 13; font.family: Theme.fontFamily
                 }
-                // red underline for a line that is ignored
-                Rectangle {
+                // red wavy underline for a line that is ignored
+                Canvas {
                     visible: !!line.modelData.error
-                    x: 0; y: t.y + t.height - 1; width: t.implicitWidth; height: 1.5
-                    color: Theme.red
+                    x: 0; y: t.y + t.height - 2; width: t.implicitWidth; height: 4
+                    onPaint: {
+                        const c = getContext("2d");
+                        c.clearRect(0, 0, width, height);
+                        c.strokeStyle = Theme.red; c.lineWidth = 1.2;
+                        c.beginPath();
+                        const p = 4; // wavelength
+                        c.moveTo(0, height / 2);
+                        for (let x = 0; x < width; x += p) {
+                            c.quadraticCurveTo(x + p / 4, 0, x + p / 2, height / 2);
+                            c.quadraticCurveTo(x + 3 * p / 4, height, x + p, height / 2);
+                        }
+                        c.stroke();
+                    }
                 }
                 // faint dotted underline for an unknown tag
                 Row {
