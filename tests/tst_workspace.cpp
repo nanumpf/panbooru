@@ -179,6 +179,44 @@ private slots:
                      .value("views").toArray().at(1).toObject().contains("lastViewedId"));
     }
 
+    // Native-only fields (tag blacklist): the view's fixed list and "Blacklist off" survive a
+    // save and restore; old checkpoints load with an empty list.
+    void checkpointKeepsBlacklist()
+    {
+        const QJsonObject applied{{"query", "a"},
+                                  {"rating", QJsonArray{}},
+                                  {"media", QJsonArray{}},
+                                  {"sort", "Newest"}};
+        QJsonObject fixed = applied;
+        fixed.insert("blacklist", QJsonObject{{"tags", QJsonArray{"gore"}},
+                                              {"ratings", QJsonArray{"explicit"}}});
+        QJsonObject off = applied;
+        off.insert("blacklistOff", true);
+        const QJsonObject draft{
+            {"views", QJsonArray{QJsonObject{{"id", "v"}, {"query", "a"}, {"applied", fixed}},
+                                 QJsonObject{{"id", "w"}, {"query", "a"}, {"applied", off}},
+                                 QJsonObject{{"id", "x"}, {"query", "a"}, {"applied", applied}}}},
+            {"activeId", "v"}};
+        const QList<ExplorationView> views = explorationViews(sanitizeCheckpoint(draft).views);
+        QCOMPARE(views.size(), 3);
+        QCOMPARE(views.at(0).applied->blacklist, (BlacklistList{{"gore"}, {"explicit"}}));
+        QVERIFY(!views.at(0).applied->blacklistOff);
+        QVERIFY(views.at(1).applied->blacklist.isEmpty());
+        QVERIFY(views.at(1).applied->blacklistOff);
+        QVERIFY(views.at(2).applied->blacklist.isEmpty());
+        QVERIFY(!views.at(2).applied->blacklistOff);
+
+        const QJsonObject saved = checkpointFromViews(views, "v");
+        const QList<ExplorationView> restored =
+            explorationViews(sanitizeCheckpoint(saved).views);
+        for (int i = 0; i < 3; ++i)
+            QCOMPARE(restored.at(i).applied, views.at(i).applied);
+        const QJsonObject plain =
+            saved.value("views").toArray().at(2).toObject().value("applied").toObject();
+        QVERIFY(!plain.contains("blacklist"));
+        QVERIFY(!plain.contains("blacklistOff"));
+    }
+
     void checkpointKeepsNoNavigationHistoryOrViewerState()
     {
         const auto saved = sanitizeCheckpoint(

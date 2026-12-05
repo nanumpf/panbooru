@@ -157,6 +157,8 @@ QJsonObject itemToJson(const SavedRow &row, ItemJsonContext &context)
     out.insert(QStringLiteral("kind"),
                isVideoFile(fileUrl) ? QStringLiteral("video") : QStringLiteral("image"));
     out.insert(QStringLiteral("mediaType"), core::mediaTypeForPath(urlPath(fileUrl)));
+    out.insert(QStringLiteral("blacklisted"), !row.blacklistTag.isEmpty());
+    out.insert(QStringLiteral("blacklistTag"), row.blacklistTag);
     return out;
 }
 

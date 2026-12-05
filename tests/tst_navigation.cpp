@@ -99,7 +99,11 @@ private slots:
         view.furthest = 4;
         view.total = 90;
         view.applied = AppliedView{"q",          {"General"},  {"Images"}, "Random", 7,
-                                   "2024-01-02", "2024-02-03", 10,         20};
+                                   "2024-01-02", "2024-02-03", 10,         20, {}, false};
+        QCOMPARE(viewFromJson(viewToJson(view)), view);
+        // Native: the blacklist fixed with the search.
+        view.applied->blacklist = BlacklistList{{"gore"}, {"explicit"}};
+        view.applied->blacklistOff = true;
         QCOMPARE(viewFromJson(viewToJson(view)), view);
     }
 

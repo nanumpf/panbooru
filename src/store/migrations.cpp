@@ -219,6 +219,19 @@ CREATE INDEX jobs_item ON jobs (item_id);
 CREATE INDEX jobs_queue ON jobs (kind, state);
 )SQL";
 
+// Version 6: tag blacklist (docs/features/tag-blacklist.md). One list per scope, as typed in the
+// editor: scope is 'global' or a workspace id. Each workspace has a switch for the global list.
+// Deleting a workspace deletes its list (the trigger body stays on one line: statements are
+// split on ";\n").
+const char *const kV6 = R"SQL(
+CREATE TABLE blacklist_lists (
+	scope text primary key,
+	text text not null
+);
+ALTER TABLE workspaces ADD COLUMN blacklist_global integer not null default 1;
+CREATE TRIGGER workspaces_delete_blacklist AFTER DELETE ON workspaces BEGIN DELETE FROM blacklist_lists WHERE scope = old.id; END;
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -227,6 +240,7 @@ const QList<Migration> &all()
         {3, QString::fromUtf8(kV3)},
         {4, QString::fromUtf8(kV4)},
         {5, QString::fromUtf8(kV5)},
+        {6, QString::fromUtf8(kV6)},
     };
     return list;
 }

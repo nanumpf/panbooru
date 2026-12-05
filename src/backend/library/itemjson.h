@@ -21,6 +21,10 @@ struct SavedRow {
     QString mediaState;    ///< media_objects.state, empty when the original has no media row.
     QString jobState;      ///< jobs.state of the original download, empty when none.
     QString jobError;      ///< jobs.error of that job.
+    /// Tag blacklist (docs/features/tag-blacklist.md): the first blacklisted tag (or
+    /// `rating:x`) the post matches, set by library searches in Blur mode
+    /// (core::BlacklistMatcher). Empty when the post is not blurred.
+    QString blacklistTag;
 };
 
 /// Column list (and the joins that go with it) for `SavedRow`. The caller supplies the FROM part
@@ -65,6 +69,8 @@ private:
 ///   availability  "ready" | "queued" | "unavailable"
 ///   kind          "image" | "video"
 ///   mediaType     MIME type from the file extension, "" for ordinary images
+///   blacklisted   true when the post is to be drawn blurred (tag blacklist, Blur mode)
+///   blacklistTag  the matching tag or "rating:x" (row.blacklistTag), "" when not blacklisted
 ///
 /// No upstream URL ever appears in the output. Pass a shared `ItemJsonContext` when presenting
 /// many rows so tag categories are looked up once each.

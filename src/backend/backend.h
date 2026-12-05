@@ -5,9 +5,11 @@
 #include "backend/media/remotemedia.h"
 #include "backend/ratingregistry.h"
 #include "backend/secretstore.h"
+#include "core/blacklist.h"
 #include "store/dbthread.h"
 
 #include <QDir>
+#include <QMutex>
 #include <QObject>
 #include <atomic>
 #include <functional>
@@ -136,6 +138,15 @@ public:
     /// leave it false. A change emits `changed` for every kind of library data, plus "safeMode".
     bool safeMode() const { return m_safeMode.load(); }
     void setSafeMode(bool on);
+    /// Tag blacklist of the held workspace (docs/features/tag-blacklist.md): the effective list
+    /// (core::effectiveList of the global list, the workspace's switch and its own list).
+    /// Readable from any thread. Empty until a workspace is claimed. Set only by
+    /// BlacklistService (on the DB thread) when a workspace is opened or created and after every
+    /// save that changes it; a change emits `changed("blacklist")`.
+    core::BlacklistList blacklist() const;
+    /// The workspace whose list `blacklist()` is (empty before the first claim).
+    QString blacklistWorkspace() const;
+    void setBlacklist(const QString &workspaceId, const core::BlacklistList &list);
     /// Ratings of remote posts handed out by the source service (for `r:` media and covers).
     RatingRegistry &ratings() { return m_ratings; }
     /// URLs behind the remote media refs QML holds.
@@ -143,7 +154,8 @@ public:
 
     /// Emitted by services when library data changed; QML refreshes without polling.
     /// `kind`: "favorites", "albums", "saved", "jobs", "imports", "workspaces", "items",
-    /// "safeMode".
+    /// "safeMode", "blacklist" (the held workspace's effective blacklist changed; may be emitted
+    /// from the DB thread like the others).
     Q_SIGNAL void changed(const QString &kind);
     /// Emitted on the GUI thread just before the matching `changed`.
     Q_SIGNAL void delta(const panbooru::backend::LibraryDelta &change);
@@ -157,6 +169,9 @@ private:
     bool m_maintenance = false;
     bool m_servicesStopped = false;
     std::atomic_bool m_safeMode{false};
+    mutable QMutex m_blacklistMutex;
+    QString m_blacklistWorkspace;
+    core::BlacklistList m_blacklist;
     RatingRegistry m_ratings;
     RemoteMedia m_remote{m_db};
 };

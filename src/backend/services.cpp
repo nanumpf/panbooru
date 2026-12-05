@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "blacklist/blacklistservice.h"
 #include "jobs/archiveimport.h"
 #include "jobs/backup.h"
 #include "jobs/collectionimportservice.h"
@@ -23,6 +24,7 @@ void installServices(Backend &backend)
     backend.addService<jobs::ArchiveImportService>();
     backend.addService<jobs::BackupService>();
     backend.addService<WorkspaceService>();
+    backend.addService<BlacklistService>();
     installMediaServices(backend);
 }
 

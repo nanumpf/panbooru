@@ -86,6 +86,9 @@ std::optional<AppliedView> appliedFrom(const QJsonValue &value)
         applied.fromId = qint64(object.value("fromId").toDouble());
     if (isId(object.value("toId")))
         applied.toId = qint64(object.value("toId").toDouble());
+    // Native (tag blacklist): checkpoints written before it read as an empty list.
+    applied.blacklist = blacklistFromJson(object.value("blacklist"));
+    applied.blacklistOff = object.value("blacklistOff").toBool();
     return applied;
 }
 

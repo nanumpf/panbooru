@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/blacklist.h"
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
@@ -34,6 +36,15 @@ struct AppliedView {
     QString postedTo;
     std::optional<qint64> fromId;
     std::optional<qint64> toId;
+    /// Native (not in navigation.ts), docs/features/tag-blacklist.md: the effective blacklist
+    /// copied in when the search was applied. Next pages, back/forward and the checkpoint keep
+    /// it; editing the blacklist affects only the next search. Empty for views applied before
+    /// the blacklist existed. In JSON: `blacklist: {tags, ratings}`, written only when not empty.
+    BlacklistList blacklist;
+    /// Native: the view was searched without the blacklist ("Blacklist off"); no `-term`s are
+    /// sent for it, whatever `blacklist` holds. In JSON: `blacklistOff: true`, written only when
+    /// true.
+    bool blacklistOff = false;
 
     bool operator==(const AppliedView &) const = default;
 };

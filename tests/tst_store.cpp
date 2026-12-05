@@ -10,6 +10,19 @@
 
 using namespace panbooru;
 
+namespace
+{
+/// Turns a migrated database back into a version-5 one.
+void undoVersion6(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    QVERIFY(q.exec("drop trigger workspaces_delete_blacklist"));
+    QVERIFY(q.exec("drop table blacklist_lists"));
+    QVERIFY(q.exec("alter table workspaces drop column blacklist_global"));
+    QVERIFY(q.exec("delete from schema_migrations where version = 6"));
+}
+} // namespace
+
 class StoreTest : public QObject
 {
     Q_OBJECT
@@ -44,6 +57,7 @@ private slots:
                                       "jobs_item", "jobs_queue"})
                 QVERIFY(q.exec(QStringLiteral("drop index %1").arg(QLatin1String(index))));
             QVERIFY(q.exec("delete from schema_migrations where version = 5"));
+            undoVersion6(db);
             QString err;
             QVERIFY2(store::migrate(db, &err), qPrintable(err));
             q.exec("select count(*) from sqlite_master where type = 'index' and name in "
@@ -62,6 +76,33 @@ private slots:
             QVERIFY(plan("select id from saved_items where source = 'gelbooru' and remote_id = '1'")
                         .contains("saved_items_remote"));
             QVERIFY(plan("select 1 from album_items where item_id = 'x'").contains("album_items_item"));
+        });
+    }
+    void blacklistListsComeWithVersion6()
+    {
+        TestBackend tb;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            // A version-5 database with a workspace gets the switch on by default.
+            undoVersion6(db);
+            QVERIFY(q.exec("insert into workspaces (id, name, checkpoint, updated_at, "
+                           "last_accessed_at, created_at) values ('w1', 'Main', '{}', 0, 0, 0)"));
+            QVERIFY(q.exec("insert into workspaces (id, name, checkpoint, updated_at, "
+                           "last_accessed_at, created_at) values ('w2', 'Other', '{}', 0, 0, 0)"));
+            QString err;
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            QVERIFY(q.exec("select blacklist_global from workspaces where id = 'w1'"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toInt(), 1);
+
+            QVERIFY(q.exec("insert into blacklist_lists (scope, text) values ('global', 'gore'), "
+                           "('w1', 'blood'), ('w2', 'spider')"));
+            QVERIFY(q.exec("delete from workspaces where id = 'w1'"));
+            QVERIFY(q.exec("select scope from blacklist_lists order by scope"));
+            QStringList scopes;
+            while (q.next())
+                scopes << q.value(0).toString();
+            QCOMPARE(scopes, (QStringList{"global", "w2"}));
         });
     }
     void readsRunBesideWrites()

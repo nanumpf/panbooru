@@ -44,6 +44,14 @@ Item {
     property bool removable: false
     property bool floating: false          // opaque backing fades in while scrolled
     property bool restrictedFocus: false
+    // Tag blacklist (docs/features/tag-blacklist.md). Contracts only; nothing is drawn yet.
+    // blacklistState: "" (list empty, nothing shown), "on" (the search was sent with blacklisted
+    // tags) or "off" (searched without the blacklist). Explore sets it with blacklistTooltip
+    // (Track A draws the control). blurredCount: blurred posts on the page; collections set it
+    // (Track A draws "3 blurred").
+    property string blacklistState: ""
+    property string blacklistTooltip: ""
+    property int blurredCount: 0
     readonly property bool menuOpen: ratingPop.visible || sortPop.visible || mediaPop.visible
                                      || datePop.visible || optionsPop.visible
     readonly property bool fieldFocused: input.activeFocus
@@ -65,6 +73,7 @@ Item {
     signal downloadRequested()
     signal removeRequested()
     signal datesStaged(string from, string to)
+    signal blacklistToggleRequested()   // "Blacklist on" / "Blacklist off" clicked
 
     property string draft: ""
     property var draftRating: ratingChoices.slice()

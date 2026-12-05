@@ -40,6 +40,8 @@ PostMetadata metadataFrom(const QJsonObject &o)
 QJsonObject stripNative(QJsonObject post)
 {
     post.remove("mediaRef"); // native addition; the legacy payload has no such key
+    post.remove("blacklisted"); // native (tag blacklist)
+    post.remove("blacklistTag");
     return post;
 }
 } // namespace

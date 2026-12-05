@@ -1,0 +1,40 @@
+// Prefs keys that other parts of the app rely on.
+
+#include "prefs.h"
+
+#include <QSettings>
+#include <QStandardPaths>
+#include <QtTest>
+
+class TstPrefs : public QObject
+{
+    Q_OBJECT
+private slots:
+    void initTestCase()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QCoreApplication::setOrganizationName(QStringLiteral("panbooru-tests"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_prefs"));
+        QSettings().clear();
+    }
+    void cleanupTestCase() { QSettings().clear(); }
+
+    void blacklistCollectionsMode()
+    {
+        Prefs prefs;
+        QCOMPARE(prefs.blacklistCollectionsMode(), QString("blur"));
+        QSignalSpy spy(&prefs, &Prefs::blacklistCollectionsModeChanged);
+        prefs.setBlacklistCollectionsMode("hide");
+        QCOMPARE(prefs.blacklistCollectionsMode(), QString("hide"));
+        QCOMPARE(QSettings().value("blacklist/collectionsMode").toString(), QString("hide"));
+        prefs.setBlacklistCollectionsMode("bogus");
+        QCOMPARE(prefs.blacklistCollectionsMode(), QString("hide"));
+        prefs.setBlacklistCollectionsMode("show");
+        QCOMPARE(spy.count(), 2);
+        prefs.set("blacklist/collectionsMode", "nonsense");
+        QCOMPARE(prefs.blacklistCollectionsMode(), QString("blur"));
+    }
+};
+
+QTEST_GUILESS_MAIN(TstPrefs)
+#include "tst_prefs.moc"

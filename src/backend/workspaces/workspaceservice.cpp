@@ -1,5 +1,6 @@
 #include "workspaceservice.h"
 
+#include "backend/blacklist/blacklistservice.h"
 #include "core/workspace.h"
 
 #include <QDateTime>
@@ -164,6 +165,7 @@ void WorkspaceService::create(const QString &rawName, bool safe, Reply reply)
         q.addBindValue(id);
         q.exec();
         q.next();
+        BlacklistService::claim(be, db, id);
         emit be.changed(QStringLiteral("workspaces"));
         return Result::success(record(q));
     });
@@ -251,6 +253,7 @@ void WorkspaceService::open(const QString &id, Reply reply)
         collectRemoteRefs(workspace.value("checkpoint"), &refs);
         refs.removeDuplicates();
         be.remoteMedia().load(db, refs, QDateTime::currentMSecsSinceEpoch());
+        BlacklistService::claim(be, db, id);
         emit be.changed(QStringLiteral("workspaces"));
         return Result::success(workspace);
     });

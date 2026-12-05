@@ -16,6 +16,10 @@
 ///     when creating a workspace (docs/SAFE-MODE-PLAN.md); only a default
 ///   squareTiles (bool, default false, "panbooru-square-tiles")   gallery tiles without rounded
 ///     corners
+///   blacklistCollectionsMode ("blur" | "hide" | "show", default "blur",
+///     "blacklist/collectionsMode")   how albums and favorites treat blacklisted posts
+///     (docs/features/tag-blacklist.md, "In albums and favorites"); any other stored value reads
+///     as "blur"
 class Prefs : public QObject
 {
     Q_OBJECT
@@ -28,7 +32,11 @@ class Prefs : public QObject
     Q_PROPERTY(bool safeModeDefault READ safeModeDefault WRITE setSafeModeDefault NOTIFY
                    safeModeDefaultChanged)
     Q_PROPERTY(bool squareTiles READ squareTiles WRITE setSquareTiles NOTIFY squareTilesChanged)
+    Q_PROPERTY(QString blacklistCollectionsMode READ blacklistCollectionsMode WRITE
+                   setBlacklistCollectionsMode NOTIFY blacklistCollectionsModeChanged)
 public:
+    static constexpr auto kBlacklistCollectionsModeKey = "blacklist/collectionsMode";
+
     explicit Prefs(QObject *parent = nullptr) : QObject(parent) {}
 
     int rowHeight() const;
@@ -37,12 +45,15 @@ public:
     bool nextAfterAdd() const;
     bool safeModeDefault() const;
     bool squareTiles() const;
+    QString blacklistCollectionsMode() const;
     void setRowHeight(int v);
     void setSidebarWidth(int v);
     void setAlbumHeight(int v);
     void setNextAfterAdd(bool v);
     void setSafeModeDefault(bool v);
     void setSquareTiles(bool v);
+    /// Ignores anything but "blur", "hide" and "show".
+    void setBlacklistCollectionsMode(const QString &mode);
 
     Q_INVOKABLE QVariant get(const QString &key, const QVariant &fallback = {}) const;
     Q_INVOKABLE void set(const QString &key, const QVariant &value);
@@ -55,4 +66,5 @@ signals:
     void nextAfterAddChanged();
     void safeModeDefaultChanged();
     void squareTilesChanged();
+    void blacklistCollectionsModeChanged();
 };

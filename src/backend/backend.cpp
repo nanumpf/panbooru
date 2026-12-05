@@ -53,6 +53,30 @@ void Backend::setSafeMode(bool on)
         emit changed(QString::fromLatin1(kind));
 }
 
+core::BlacklistList Backend::blacklist() const
+{
+    QMutexLocker lock(&m_blacklistMutex);
+    return m_blacklist;
+}
+
+QString Backend::blacklistWorkspace() const
+{
+    QMutexLocker lock(&m_blacklistMutex);
+    return m_blacklistWorkspace;
+}
+
+void Backend::setBlacklist(const QString &workspaceId, const core::BlacklistList &list)
+{
+    {
+        QMutexLocker lock(&m_blacklistMutex);
+        if (m_blacklistWorkspace == workspaceId && m_blacklist == list)
+            return;
+        m_blacklistWorkspace = workspaceId;
+        m_blacklist = list;
+    }
+    emit changed(QStringLiteral("blacklist"));
+}
+
 void Backend::shutdown()
 {
     if (!m_servicesStopped) {

@@ -12,6 +12,12 @@ constexpr auto advanceKey = "quick/advance";
 constexpr auto safeDefaultKey = "panbooru-safe-mode-default";
 constexpr auto squareTilesKey = "panbooru-square-tiles";
 
+bool isCollectionsMode(const QString &mode)
+{
+    return mode == QLatin1String("blur") || mode == QLatin1String("hide") ||
+           mode == QLatin1String("show");
+}
+
 int clamped(const char *key, int fallback, int lo, int hi)
 {
     bool ok = false;
@@ -53,6 +59,11 @@ bool Prefs::squareTiles() const
 {
     return flag(squareTilesKey, false);
 }
+QString Prefs::blacklistCollectionsMode() const
+{
+    const QString mode = QSettings().value(QLatin1String(kBlacklistCollectionsModeKey)).toString();
+    return isCollectionsMode(mode) ? mode : QStringLiteral("blur");
+}
 
 void Prefs::setRowHeight(int v)
 {
@@ -87,6 +98,13 @@ void Prefs::setSquareTiles(bool v)
         return;
     set(QLatin1String(squareTilesKey), v ? "1" : "0");
     emit squareTilesChanged();
+}
+void Prefs::setBlacklistCollectionsMode(const QString &mode)
+{
+    if (!isCollectionsMode(mode) || mode == blacklistCollectionsMode())
+        return;
+    set(QLatin1String(kBlacklistCollectionsModeKey), mode);
+    emit blacklistCollectionsModeChanged();
 }
 
 QVariant Prefs::get(const QString &key, const QVariant &fallback) const

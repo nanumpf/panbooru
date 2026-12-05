@@ -234,6 +234,10 @@ QJsonObject appliedToJson(const AppliedView &applied)
         object.insert("fromId", double(*applied.fromId));
     if (applied.toId)
         object.insert("toId", double(*applied.toId));
+    if (!applied.blacklist.isEmpty())
+        object.insert("blacklist", blacklistToJson(applied.blacklist));
+    if (applied.blacklistOff)
+        object.insert("blacklistOff", true);
     return object;
 }
 
@@ -257,6 +261,8 @@ std::optional<AppliedView> appliedFromJson(const QJsonValue &value)
         applied.fromId = qint64(object.value("fromId").toDouble());
     if (object.value("toId").isDouble())
         applied.toId = qint64(object.value("toId").toDouble());
+    applied.blacklist = blacklistFromJson(object.value("blacklist"));
+    applied.blacklistOff = object.value("blacklistOff").toBool();
     return applied;
 }
 
