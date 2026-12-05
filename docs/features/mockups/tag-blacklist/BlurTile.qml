@@ -4,7 +4,7 @@ import Panbooru
 import "../kit"
 
 // A blacklisted post in blur mode: the art heavily blurred and dimmed inside the squircle, with a
-// small glass eye in the middle. `peek` shows the hover state (label "Blacklisted · click to show").
+// small glass eye in the middle. `peek` shows the hover state (label "Show").
 Item {
     id: root
     property real hue: 0.6

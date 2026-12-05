@@ -17,13 +17,7 @@ There are two lists: a **global** one shared by all workspaces, and one **per wo
 tags that apply in a workspace are the global list (if that workspace uses it) plus the
 workspace's own list.
 
-```
-Blacklist
-  Use global blacklist                          [on]
-  [ Edit global blacklist…     12 tags ]
-  [ Edit blacklist for Main…    2 tags ]  [ Clear ]
-  In albums and favorites   Blur | Hide | Show
-```
+![Settings > Blacklist](img/tag-blacklist-settings.png)
 
 - **Use global blacklist** is a per-workspace switch, on by default and on for new workspaces.
   Off = this workspace ignores the global list. To drop a single global tag in one workspace,
@@ -37,6 +31,8 @@ Blacklist
 - **Clear** empties the workspace's list at once, without a confirmation dialog, and shows a
   toast "Cleared blacklist for Main" with an Undo action button. Disabled when the list is empty.
   There is no Clear for the global list (it can be emptied in the editor).
+
+  ![After Clear: toast with Undo](img/tag-blacklist-settings-cleared.png)
 - **In albums and favorites**: Blur (default), Hide, Show. There is no setting for searches:
   Gelbooru searches always leave blacklisted posts out (see Explore).
 - A safe workspace's lists cannot loosen safe mode, because safe mode filters first.
@@ -45,6 +41,8 @@ Blacklist
 
 A dialog with one field, shared by the global and the workspace list:
 
+![The editor on the global list](img/tag-blacklist-editor.png)
+
 - **Plain text, one tag per line**, in a field styled like the search field (not list rows or
   pills: "text over pills"). Tags are colored by category as you type. Autocomplete is the
   search field's (same popover, same keys: Up/Down, Tab/Enter inserts).
@@ -52,10 +50,9 @@ A dialog with one field, shared by the global and the workspace list:
   hides every post that has it. Nothing else is supported, because nothing else can be sent to
   Gelbooru exactly (see Decisions):
   - A line with more than one term (`blood guro`) or a leading `-` (`-comic`) is underlined in
-    red with "Only one tag per line is supported, so this line is ignored." This also covers
+    red, with "Ignored: one tag per line" at the right end of the line. This also covers
     lists pasted from Gelbooru's own blacklist, which allows both.
-  - Wildcards (`*`) get the same treatment: "Wildcards aren't supported, so this line is
-    ignored."
+  - Wildcards (`*`) get the same treatment: "Ignored: no wildcards".
   - Blank lines and lines starting with `#` are ignored (comments).
   - Case-insensitive; spaces inside a tag are written as underscores, as in searches.
 - **Unknown tags** (not known to autocomplete and on no saved post) get a faint underline and an
@@ -66,6 +63,8 @@ A dialog with one field, shared by the global and the workspace list:
   or alias) is caught by the unknown-tag underline as it is typed.
 
 ### Explore: left out upstream
+
+![Explore with the blacklist sent upstream](img/tag-blacklist-explore.png)
 
 - Every Gelbooru search (Explore, saved searches, related posts and pools) sends each blacklisted
   tag as `-tag` with the query. Pages stay full (20 posts), and Gelbooru's total, the review

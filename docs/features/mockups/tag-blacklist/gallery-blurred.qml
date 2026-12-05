@@ -5,7 +5,7 @@ import "../kit"
 
 // Favorites with the blacklist in Blur mode (the library default): your own saved posts stay in
 // place, blurred, with a glass eye. Hover widens it to "Show"; a click shows that post until you
-// leave the page. The same look is used in Explore after "6 hidden" is clicked.
+// leave the page.
 AppFrame {
     id: frame
     sidebar.page: "favorites"
