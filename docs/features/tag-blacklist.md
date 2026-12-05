@@ -177,6 +177,9 @@ readable, so the owner can see why it matched.
   those lines. Combinations and negations were therefore dropped.
 - **Tags fixed per search.** Applying edits to open searches would shift every position under a
   partly reviewed search.
+- **The query wins.** Searching for a blacklisted tag (or selecting a blacklisted rating in the
+  rating filter) shows its posts: sending `gore -gore` would only ever return nothing, and asking
+  for a tag by name is a clear sign the owner wants to see it in that search.
 
 ## Alternatives considered
 
