@@ -1,9 +1,9 @@
 # Tag blacklist
 
-A global list of tag rules that hides matching posts in searches and blurs them in the owner's
-own collections, plus a list of extra rules per workspace and a per-workspace switch for the
-global list. It is a preference, not a safety boundary: safe
-mode stays the hard guarantee, the blacklist is taste.
+A list of tags whose posts the owner doesn't want to see. Gelbooru searches leave them out
+upstream (the tags are sent as `-tag`), and the owner's own albums and favorites blur them. There
+is a global list, a list per workspace, and a per-workspace switch for the global list. It is a
+preference, not a safety boundary: safe mode stays the hard guarantee, the blacklist is taste.
 
 ## What the owner asked for
 
@@ -14,70 +14,77 @@ mode stays the hard guarantee, the blacklist is taste.
 ### Settings > Blacklist
 
 There are two lists: a **global** one shared by all workspaces, and one **per workspace**. The
-rules that apply in a workspace are the global list (if that workspace uses it) plus the
+tags that apply in a workspace are the global list (if that workspace uses it) plus the
 workspace's own list.
 
 ```
 Blacklist
   Use global blacklist                          [on]
-  [ Edit global blacklist…     12 rules ]
-  [ Edit blacklist for Main…    2 rules ]  [ Clear ]
-  In searches               Hide | Blur
+  [ Edit global blacklist…     12 tags ]
+  [ Edit blacklist for Main…    2 tags ]  [ Clear ]
   In albums and favorites   Blur | Hide | Show
 ```
 
 - **Use global blacklist** is a per-workspace switch, on by default and on for new workspaces.
-  Off = this workspace ignores the global list. To drop a single global rule in one workspace,
-  turn the switch off and put the rules you want into the workspace's list.
-- **Edit global blacklist…** opens the rule editor on the global list. It stays enabled while
-  the switch is off (the list still applies to other workspaces); only the switch decides whether
-  it applies here. The dialog title says "Global blacklist" with "Applies to all workspaces".
+  Off = this workspace ignores the global list. To drop a single global tag in one workspace,
+  turn the switch off and put the tags you want into the workspace's list.
+- **Edit global blacklist…** opens the editor on the global list. It stays enabled while the
+  switch is off (the list still applies to other workspaces); only the switch decides whether it
+  applies here. The dialog title says "Global blacklist" with "Applies to all workspaces".
 - **Edit blacklist for <workspace>…** opens the same editor on the current workspace's list.
-- Both buttons show the number of rules in their list as faint right-aligned text ("12 rules"),
+- Both buttons show the number of tags in their list as faint right-aligned text ("12 tags"),
   so what applies is visible without opening anything.
-- **Clear** empties the workspace's list at once, without a confirmation dialog, and shows a toast
-  "Cleared blacklist for Main" with an Undo action button. Disabled when the list is empty. There is no Clear for the
-  global list (it can be emptied in the editor).
-- **In searches**: Hide (default) or Blur. **In albums and favorites**: Blur (default), Hide, Show.
-  One setting per surface, not per rule: per-rule modes were considered and dropped (see below).
+- **Clear** empties the workspace's list at once, without a confirmation dialog, and shows a
+  toast "Cleared blacklist for Main" with an Undo action button. Disabled when the list is empty.
+  There is no Clear for the global list (it can be emptied in the editor).
+- **In albums and favorites**: Blur (default), Hide, Show. There is no setting for searches:
+  Gelbooru searches always leave blacklisted posts out (see Explore).
 - A safe workspace's lists cannot loosen safe mode, because safe mode filters first.
 
-### Rule editor
+### Editor
 
 A dialog with one field, shared by the global and the workspace list:
 
-- **Plain text, one rule per line**, in a field styled like the search field (not list rows or
-  pills: "text over pills"). Tags are colored by category as you type, `-` and `rating:` muted.
-  Autocomplete is the search field's (same popover, same keys: Up/Down, Tab/Enter inserts).
-- **Rule syntax** (Gelbooru's own blacklist syntax, so it can be pasted from there):
-  - `tag_a tag_b` matches posts with both.
-  - `-tag` inside a rule is an exception: `blood -comic` matches posts with blood that are not
-    comics. Kept on purpose: it expresses "hide X, except when Y" (`gore -chibi`), and lists
-    pasted from Gelbooru keep working.
-  - `rating:general|sensitive|questionable|explicit` (or `g s q e`) is allowed as a term.
-  - No OR, wildcards, or grouping. A rule made only of negations is invalid (it would hide
-    almost everything) and is underlined with a red one-line explanation below the field.
+- **Plain text, one tag per line**, in a field styled like the search field (not list rows or
+  pills: "text over pills"). Tags are colored by category as you type. Autocomplete is the
+  search field's (same popover, same keys: Up/Down, Tab/Enter inserts).
+- **A line is one tag** (`gore`) or one rating (`rating:explicit`, also `rating:e`). Each line
+  hides every post that has it. Nothing else is supported, because nothing else can be sent to
+  Gelbooru exactly (see Decisions):
+  - A line with more than one term (`blood guro`) or a leading `-` (`-comic`) is underlined in
+    red with "Only one tag per line is supported, so this line is ignored." This also covers
+    lists pasted from Gelbooru's own blacklist, which allows both.
+  - Wildcards (`*`) get the same treatment: "Wildcards aren't supported, so this line is
+    ignored."
   - Blank lines and lines starting with `#` are ignored (comments).
+  - Case-insensitive; spaces inside a tag are written as underscores, as in searches.
 - **Unknown tags** (not known to autocomplete and on no saved post) get a faint underline and an
   "unknown tag" note: typos and alias names would otherwise never match. The line still saves.
 - **Saved as you type** (debounced 600 ms), "Saved" flashes in the header like other settings.
   Done closes the dialog.
-- No per-rule hit counts: the "N hidden" / "N blurred" label in the search field already shows
-  the blacklist at work where it matters, an unused rule costs nothing, and the usual cause of a
-  dead rule (a typo or alias) is caught by the unknown-tag underline as it is typed.
+- No per-tag hit counts: an unused line costs nothing, and the usual cause of a dead line (a typo
+  or alias) is caught by the unknown-tag underline as it is typed.
 
-### Explore: hide, with a quiet count
+### Explore: left out upstream
 
-![Explore with 6 hidden posts](img/tag-blacklist-gallery-hidden.png)
-
-- Hidden posts leave **no gap**: the justified rows are built from visible posts only.
-- The search field shows the `eye` icon and **6 hidden** in faint text before the filter buttons.
-  It counts hidden posts among the results loaded so far and updates as pages load. Nothing
-  shows when the count is 0.
-- Clicking it **reveals for this view**: hidden posts return in place, blurred (as below), and
-  the label reads "6 shown" in normal text. Clicking again hides them. The reveal is per view,
-  not saved in the workspace checkpoint, and resets on a new search.
-- Viewer navigation skips hidden posts unless revealed.
+- Every Gelbooru search (Explore, saved searches, related posts and pools) sends each blacklisted
+  tag as `-tag` with the query. Pages stay full (20 posts), and Gelbooru's total, the review
+  progress ("165 left"), "Mark reviewed up to here", the frontier tick and paging are all exact,
+  because the blacklisted posts are not in the results at all.
+- **The tags are fixed when a search starts.** The view keeps the list it was searched with, for
+  its next pages, back/forward and the workspace checkpoint. Editing the blacklist applies from
+  the next search; it never reshuffles the positions of a search that is partly reviewed.
+- **The query wins.** A tag the query asks for (`gore`) or a rating the view's rating filter
+  selects is not sent as `-tag` for that search, so searching for a blacklisted tag shows its
+  posts instead of returning nothing. A tag the query already excludes is not sent twice.
+- **"Blacklist on"**: when the search was sent with blacklisted tags, the search field shows the
+  `eye` icon with a faint "Blacklist on" before the filter buttons. Its tooltip lists the
+  tags that were left out, and the ones skipped because the query asks for them. Clicking it
+  runs the same search **without the blacklist**, as a new view (with its own progress); that
+  view shows "Blacklist off" in the same place, and clicking it runs the search with the
+  blacklist again. Nothing shows when the list is empty.
+- There is no "N hidden" count and no reveal: hidden posts are never fetched, so they can't be
+  counted or shown in place. "Search without the blacklist" replaces reveal.
 
 ### Albums and Favorites: blur
 
@@ -85,104 +92,129 @@ A dialog with one field, shared by the global and the workspace list:
 
 Decision: the owner's own saved posts are **blurred, not hidden**, by default. They were saved
 on purpose; hiding them would make album counts, covers, and selection ranges disagree with
-what's on screen, and a rule added later would make posts "vanish" from an album. Blurred tiles
+what's on screen, and a tag added later would make posts "vanish" from an album. Blurred tiles
 keep their size and position, show a small glass eye, widen to "Show" on hover, and a click
 shows that post for as long as the page stays open. The search field shows "3 blurred".
 Selection, drag, album and favorite actions work on blurred tiles as usual. Covers: a blurred
 post used as a cover is drawn blurred on album cards and the sidebar thumbnail.
 
+Collections use the current lists (they are matched locally on every load, and have no upstream
+positions to keep stable).
+
 ### Viewer
 
 ![Viewer on a blacklisted post](img/tag-blacklist-viewer.png)
 
-A blacklisted post opened in the viewer (blur mode, a revealed search, or a deep link) shows the
-image and its backdrop blurred, with one glass card: eye, **Blacklisted**, the matching rule in
-tag colors, **Show** and **Next**. Show reveals it until the viewer leaves this post. Keyboard
-navigation works; video does not autoplay while blurred. The details and tag panel stay
+A blacklisted post opened in the viewer (a blurred album post, or a post opened by id) shows the
+image and its backdrop blurred, with one glass card: eye, **Blacklisted**, the matching tag in
+its tag color, **Show** and **Next**. Show reveals it until the viewer leaves this post.
+Keyboard navigation works; video does not autoplay while blurred. The details and tag panel stay
 readable, so the owner can see why it matched.
 
 ## Behavior and rules
 
-- **Matching** uses the post's tag list and rating: the current snapshot for saved posts, the
-  normalized upstream post for Explore. Case-insensitive, exact tag names (underscores).
-- **Local filtering, not query rewriting.** Gelbooru search is not modified with `-tag` terms:
-  - Reveal needs the hidden posts to have been fetched.
-  - Combinations (`a b`) and rating terms can't be expressed as simple negations, and Gelbooru
-    has no grouping; per-rule `-{a b}` doesn't exist.
-  - Long queries hit Gelbooru's tag-count and URL limits (limit unverified) and change random
-    ordering and totals.
-  - The cost: pages shrink (Gelbooru returns 20 per page). The gallery already loads several
-    batches ahead; with hiding on, the lookahead counts *visible* posts, fetching up to 5 extra
-    pages per scroll step before showing "Many posts here are hidden by your blacklist" in place
-    of the end-of-results line. Totals from Gelbooru are shown as "about N" because hidden posts
-    are in them.
-- **Library searches** in Hide mode filter before offset/limit (like `safeOnly`), so pages and
-  `total` stay right; Blur mode keeps posts and marks them.
-- **Safe mode is applied first** and is unaffected. In a safe workspace "N hidden" only counts
-  posts that passed safe mode (it never hints at unsafe content).
-- **Saved searches and collection imports** ignore the blacklist: an import adds what the query
-  matches; the added posts then show blurred in the album. (Open question below.)
+- **Gelbooru searches** add `-tag` / `-rating:x` terms for the view's fixed list, after the
+  safe-mode rewrite. In a safe workspace, rating lines are not sent (safe mode already limits
+  the search to General).
+- **Local backstop.** The source service also checks the posts Gelbooru returns against the
+  same fixed list and drops matches, as safe mode does. This only catches what Gelbooru didn't
+  apply (an alias, for instance); in that rare case the dropped posts are still in Gelbooru's
+  total.
+- **Library searches** (albums, favorites) match locally: a post matches when its snapshot has
+  one of the tags, or its rating is one of the listed ratings. In Hide mode matches are removed
+  before offset/limit (like `safeOnly`), so pages and `total` stay right; Blur keeps them and
+  marks them. Album and favorites counts (`countItems`) do not apply the blacklist, so in Hide
+  mode those counts include hidden posts.
+- **Collection imports from Gelbooru** (a search or a saved search) send the same `-tag` terms,
+  fixed when the import starts, so blacklisted posts are not imported. Imports between the
+  owner's own albums and favorites copy everything; the copies are blurred like any other.
+  Gelbooru favorites imports fetch posts by id and import everything (they are the owner's
+  favorites on Gelbooru).
+- **Safe mode is applied first** and is unaffected.
 - Export and download actions are not filtered; they act on what the owner selected.
 
 ## Architecture fit
 
-- **core/** `blacklist.{h,cpp}` (QtCore, unit-tested): `parseRules(text) -> {rules, errors}`,
-  `Rule::matches(tags, rating)`, `effectiveRules(global, useGlobal, workspace)`. Pre-indexed by the rule's
-  rarest positive tag so matching a 20-post page against 100 rules is a hash lookup per tag.
-- **Storage**: rules are library data shared by workspaces, so they live in SQLite, not `Prefs`:
+- **core/** `blacklist.{h,cpp}` (QtCore, unit-tested): `parseList(text) -> {tags, ratings,
+  lineErrors}`, `effectiveList(global, useGlobal, workspace)`, `upstreamTerms(list, query,
+  ratings, safe) -> QStringList` (the `-term`s to send, minus the ones the query asks for), and
+  `matches(list, tags, rating)` (a hash lookup per tag).
+- **Storage**: lists are library data shared by workspaces, so they live in SQLite, not `Prefs`:
   the next migration (the schema is at v5 today) adds `blacklist_lists (scope text primary key,
   text text not null)` where scope is `global` or a workspace id and `text` is the editor's text
   as typed (comments and blank lines included), plus `workspaces.blacklist_global integer not
-  null default 1`. Rules are parsed from the text; there are no per-rule rows or ids. Deleting a
-  workspace deletes its list.
-- **backend**: a `Blacklist` object owned by `Backend` next to `SafeMode`, holding the active
-  workspace's compiled rules (swapped atomically on claim and on edit, like the safe-mode flag).
-  - `SourceService::annotate`: right after the safe-mode backstop, set `blacklist: "hide" |
-    "blur"` and `blacklistRule` on each post; hidden posts stay in the reply so the view can
-    reveal them. (Unlike safe mode, the blacklist is not a security boundary, so the view filters.)
-  - `library/search.cpp`: `SearchSpec.blacklist` with mode. `searchItems` already loads the
-    rows and filters in C++ before paging (next to the `safeOnly` check), so Hide is one more
-    check in that loop and Blur marks the row. `countItems` (album and favorites counts) is SQL
-    and does not apply the blacklist: in Hide mode album counts include hidden posts.
+  null default 1`. Deleting a workspace deletes its list.
+- **core/navigation**: `AppliedView` gains `blacklist` (the effective list when the search was
+  applied, plus `false` for a view searched without it), saved with the view in the checkpoint.
+- **backend**: a `Blacklist` object owned by `Backend` next to the safe-mode flag, holding the
+  claimed workspace's effective list (swapped atomically on claim and on edit).
+  - `SourceService::search` takes the view's list and appends `upstreamTerms(...)` to the tags
+    after the safe-mode rewrite; `annotate` drops posts that still match (backstop).
+  - `CollectionImportService::upstreamTags` does the same with the list stored on the import
+    when it was queued.
+  - `library/search.cpp`: `SearchSpec.blacklist` with mode; one more check in the loop next to
+    `safeOnly`.
   - Media is not gated: blurred thumbnails load normally and are blurred in QML.
-- **App/QML**: `SettingsPage.qml` (Blacklist section: switch, the two edit buttons with rule
-  counts, Clear with an undo toast), new `BlacklistEditorDialog.qml` (rule editor with tag
-  coloring, unknown-tag underline and the search autocomplete, used for both lists), `JustifiedRowsModel` skips hidden posts unless revealed, `GalleryTile.qml`
-  blur layer (one `MultiEffect` blur on the decoded thumbnail, cached), `SearchRow.qml` hidden
-  count, `ViewerStage.qml` blurred state, `explore/Gallery.qml` lookahead counting visible posts.
-- GUI never blocks: rules compile on save in the backend; matching on a page is microseconds.
+- **App/QML**: `SettingsPage.qml` (Blacklist section: switch, the two edit buttons with tag
+  counts, Clear with an undo toast, the collections mode), new `BlacklistEditorDialog.qml`
+  (editor with tag coloring, line errors, unknown-tag underline and the search autocomplete,
+  used for both lists), `SearchRow.qml` ("Blacklist on/off" with its tooltip and action),
+  `GalleryTile.qml` blur layer (the thumbnail decoded small and scaled up, cached),
+  `ViewerStage.qml` blurred state. `exploresearch` copies the current list into the
+  `AppliedView` when a new search is applied.
+- GUI never blocks: lists parse on save in the backend; matching on a page is microseconds.
+
+## Decisions
+
+- **Sent upstream, not filtered locally.** The first design matched posts locally after loading,
+  to allow a reveal and combination rules. That breaks the review progress: Gelbooru's total and
+  every position include the hidden posts, so "N left" counts posts that will never be shown, a
+  search whose last posts are hidden never finishes, and pages shrink so the gallery has to fetch
+  extra pages. Sending `-tag` keeps all of it exact. Safe mode already rewrites queries.
+- **One tag per line.** Hiding posts that have *both* `a` and `b` would need "`-a` OR `-b`", and
+  an exception (`blood -comic`) would need "`-blood` OR `comic`". Gelbooru's OR groups don't
+  work, so neither can be sent; matching them locally would bring back the broken counts for
+  those lines. Combinations and negations were therefore dropped.
+- **Tags fixed per search.** Applying edits to open searches would shift every position under a
+  partly reviewed search.
 
 ## Alternatives considered
 
-- **Append `-tag` to Gelbooru queries.** Full pages, but no reveal, no combos, query-length
-  limits; see above. Could be added later for single-tag Hide rules only, as an optimization.
-- **Per-rule mode** (this rule hides, that one blurs). More power, a column of selectors on
-  every line, and the text field stops being plain text. Two surface-level settings cover the
-  real need.
+- **Local filtering with reveal and an "N hidden" count.** See Decisions: breaks totals,
+  progress and paging.
+- **Combination and exception rules matched locally, single tags sent.** Exact only while the
+  owner uses single tags, and every combination line needs an explanation of why its posts
+  still count. Can be added later on top of one-tag lists without breaking them.
+- **Per-rule mode** (this tag hides, that one blurs). A column of selectors on every line, and the
+  text field stops being plain text.
 - **List rows with pills.** Against the text-over-pills principle and slower to edit than text.
 - **Per-rule checkboxes in a workspace override dialog** (turn single global rules off in one
-  workspace). Rules have no ids in a plain-text list, so they were tracked by their text: fixing
-  a typo in a global rule silently turned it back on everywhere, a long global list became a long
+  workspace). Lines have no ids in a plain-text list, so they were tracked by their text: fixing
+  a typo in a global line silently turned it back on everywhere, a long global list became a long
   checkbox list, and what applied in a workspace had to be worked out from three places. The
   switch plus the workspace's own list covers the same cases.
-- **Per-rule hit counts** ("12 this week") next to each line, to spot dead rules. Needed a
+- **Per-tag hit counts** ("12 this week") next to each line, to spot dead lines. Needed a
   rolling table, a definition of a hit, and hiding in safe workspaces, for a question that rarely
-  matters; see Rule editor.
+  matters.
 - **Dim instead of blur.** Dimming still shows the image; it fails the purpose.
 - **Hide in collections by default.** Breaks counts and covers and surprises the owner (above).
 
 ## Risks and open questions
 
-1. Should collection imports skip blacklisted posts (an import-time "Skip blacklisted" option)?
-2. Does Gelbooru apply the account's own blacklist to API results? If so the two could double up
-   or confuse counts; needs a live check.
-3. Very aggressive lists on narrow queries can make Explore fetch many pages; the 5-page cap and
-   the message keep it bounded, but the cap needs tuning.
+1. **Gelbooru's tag limit.** A long blacklist makes long queries. The limit is unverified
+   (historically 40 terms, `research/boorus.md`). Needs a live check; if there is one, the editor
+   shows "N of M tags" and the search sends the first M, with the rest marked in the "Blacklist
+   on" tooltip as not applied.
+2. **Aliases.** Does `-alias_name` exclude posts tagged with the canonical name? Needs a live
+   check; the unknown-tag underline and the local backstop cover most of it.
+3. Does Gelbooru apply the account's own blacklist to API results? If so the two could double up;
+   needs a live check.
 
 ## Phases and effort
 
-1. Core parser/matcher with tests, schema, backend `Blacklist`, Explore hide + count (≈3 days).
-2. Settings section (switch, edit buttons, Clear with undo), rule editor dialog with coloring,
-   autocomplete and unknown-tag underline (≈2-3 days).
-3. Blur mode in collections, reveal in Explore, viewer blurred state (≈3 days).
-4. Lookahead tuning, cover blurring (≈1 day).
+1. Core parser, `upstreamTerms`, matcher with tests; schema; backend `Blacklist`; `-tag` terms in
+   Explore searches and imports with the list fixed per view, plus the backstop (≈2-3 days).
+2. Settings section (switch, edit buttons, Clear with undo), editor dialog with coloring, line
+   errors, autocomplete and unknown-tag underline; "Blacklist on/off" in the search field
+   (≈2-3 days).
+3. Blur mode in collections, viewer blurred state, cover blurring (≈2-3 days).
