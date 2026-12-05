@@ -7,7 +7,8 @@ import Panbooru
 // the workspace list. Plain text, one tag or rating per line, colored like the search field,
 // with the search field's autocomplete. Space starts a new line (a space on `#` lines); a paste
 // is split into one term per line, with a note and Undo when a line held several terms. Ignored
-// lines get a red wavy underline and their reason; tags Gelbooru doesn't know get "unknown tag".
+// lines get a red wavy underline and their reason. There is no tag check (no alias or
+// unknown-tag marks); Gelbooru is only asked for the tags' categories, for their colors.
 // Saved as you type (BlacklistController, 600 ms); Done closes.
 //
 //   BlacklistEditorDialog { id: editor; controller: blacklist; workspaceName: Workspace.currentName }
@@ -37,7 +38,6 @@ Popup {
     property int suggestToken: -1
     property bool dismissed: true
     readonly property bool suggestOpen: area.activeFocus && !dismissed && suggestions.length > 0
-    readonly property int caretLine: area.text.slice(0, area.cursorPosition).split("\n").length - 1
 
     function openList(which) {
         list = which;
@@ -64,7 +64,7 @@ Popup {
         suggestions = [];
         dismissed = true;
         savedFlash = false;
-        controller.checkTags(area.text);
+        controller.lookupCategories(area.text);
     }
     onOpened: area.forceActiveFocus()
     onClosed: {
@@ -104,7 +104,7 @@ Popup {
     Timer {
         id: checkTimer
         interval: 600
-        onTriggered: root.controller.checkTags(area.text)
+        onTriggered: root.controller.lookupCategories(area.text)
     }
     Connections {
         target: SourceController
@@ -197,9 +197,8 @@ Popup {
         suggestToken = SourceController.suggest(term);
     }
 
-    // Per-line marks drawn over the field: ignored lines and unknown tags.
+    // Per-line marks drawn over the field: ignored lines.
     readonly property var marks: {
-        const info = controller ? controller.tagInfo : ({});
         const lines = controller ? controller.parseLines(area.text) : [];
         const out = [];
         let start = 0;
@@ -209,18 +208,8 @@ Popup {
             const raw = texts[i] || "";
             const lead = raw.length - raw.replace(/^\s+/, "").length;
             const termEnd = raw.replace(/\s+$/, "").length;
-            let kind = "";
-            let message = "";
-            if (l.kind === "error") {
-                kind = "error";
-                message = l.message;
-            } else if (l.kind === "tag" && i !== caretLine && info[l.term] && info[l.term].unknown) {
-                kind = "unknown";
-                message = qsTr("unknown tag");
-            }
-            if (kind !== "")
-                out.push({ line: i, kind: kind, message: message,
-                           from: start + lead, to: start + termEnd });
+            if (l.kind === "error")
+                out.push({ line: i, message: l.message, from: start + lead, to: start + termEnd });
             start += raw.length + 1;
         }
         return out;
@@ -314,7 +303,7 @@ Popup {
                         BlacklistHighlighter {
                             id: highlighter
                             document: area.textDocument
-                            tagInfo: root.controller ? root.controller.tagInfo : ({})
+                            tagCategories: root.controller ? root.controller.tagCategories : ({})
                             categoryColors: root.categoryColors
                             faintColor: Theme.textFaint
                             mutedColor: Theme.textMuted
@@ -363,8 +352,7 @@ Popup {
                             }
                         }
 
-                        // Marks: wavy red underline for ignored lines, dotted for unknown tags,
-                        // and the reason at the right end of the line.
+                        // Ignored lines: wavy red underline and the reason at the right end.
                         Repeater {
                             model: root.marks
                             delegate: Item {
@@ -378,7 +366,6 @@ Popup {
                                 height: r0.height
 
                                 Canvas {
-                                    visible: mark.modelData.kind === "error"
                                     x: mark.r0.x
                                     y: parent.height - 1
                                     width: Math.max(4, mark.r1.x - mark.r0.x)
@@ -399,22 +386,12 @@ Popup {
                                         c.stroke();
                                     }
                                 }
-                                Row {
-                                    visible: mark.modelData.kind !== "error"
-                                    x: mark.r0.x
-                                    y: parent.height - 1
-                                    spacing: 2
-                                    Repeater {
-                                        model: Math.max(0, Math.floor((mark.r1.x - mark.r0.x) / 4))
-                                        Rectangle { width: 2; height: 1; color: Theme.textMuted }
-                                    }
-                                }
                                 Text {
                                     anchors.right: parent.right
                                     anchors.rightMargin: area.rightPadding + 10
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: mark.modelData.message
-                                    color: mark.modelData.kind === "error" ? Theme.red : Theme.textFaint
+                                    color: Theme.red
                                     font.pixelSize: 11
                                     font.family: Theme.fontFamily
                                 }

@@ -1,5 +1,5 @@
 // BlacklistController (docs/features/tag-blacklist.md, Settings > Blacklist and Editor): the
-// switch per workspace, saving, Clear with Undo, counts, the tag check, and the editor's text
+// switch per workspace, saving, Clear with Undo, counts, category lookups, and the editor's text
 // helpers (paste splitting, Space, accepted suggestions).
 
 #include "backend/blacklist/blacklistservice.h"
@@ -148,7 +148,7 @@ private slots:
         QTRY_COMPARE(c.workspaceText(), QString());
     }
 
-    void tagCheck()
+    void categoriesForColoring()
     {
         TestBackend tb;
         createWorkspace(tb, "Main");
@@ -162,25 +162,21 @@ private slots:
         qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
             ->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
         BlacklistController c(tb.backend.get());
-        QSignalSpy info(&c, &BlacklistController::tagInfoChanged);
+        QSignalSpy changed(&c, &BlacklistController::tagCategoriesChanged);
 
-        c.checkTags("# comment\ngore\nartist_name\ntentcles\nrating:e\n-comic");
-        QTRY_COMPARE(info.size(), 1);
+        c.lookupCategories("# comment\ngore\nartist_name\ntentcles\nrating:e\n-comic");
+        QTRY_COMPARE(changed.size(), 1);
         QCOMPARE(requests, 1); // one request for all lines
-        const QVariantMap m = c.tagInfo();
-        QCOMPARE(m.size(), 3); // tags only: no comment, rating or ignored line
-        QCOMPARE(m["gore"].toMap()["category"].toString(), QString("general"));
-        QCOMPARE(m["artist_name"].toMap()["category"].toString(), QString("artist"));
-        QVERIFY(!m["gore"].toMap()["unknown"].toBool());
-        QVERIFY(m["tentcles"].toMap()["unknown"].toBool());
+        // Only the tags Gelbooru knows; nothing is marked for the others.
+        QCOMPARE(c.tagCategories(), (QVariantMap{{"gore", "general"}, {"artist_name", "artist"}}));
 
-        // Known names are not asked again.
-        c.checkTags("gore\ntentcles");
+        // Names already asked are not asked again, found or not.
+        c.lookupCategories("gore\ntentcles");
         QTest::qWait(200);
         QCOMPARE(requests, 1);
     }
 
-    void tagCheckOffline()
+    void categoriesOffline()
     {
         TestBackend tb;
         createWorkspace(tb, "Main");
@@ -188,11 +184,11 @@ private slots:
         qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
             ->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
         BlacklistController c(tb.backend.get());
-        QSignalSpy info(&c, &BlacklistController::tagInfoChanged);
-        c.checkTags("gore\ntentcles");
+        QSignalSpy changed(&c, &BlacklistController::tagCategoriesChanged);
+        c.lookupCategories("gore\ntentcles");
         QTest::qWait(1500);
-        QCOMPARE(info.size(), 0); // nothing is marked
-        QVERIFY(c.tagInfo().isEmpty());
+        QCOMPARE(changed.size(), 0);
+        QVERIFY(c.tagCategories().isEmpty());
     }
 
     void parseLines()

@@ -29,8 +29,8 @@
 ///   blacklist.clearWorkspace()            empties the workspace's list at once; undoClear()
 ///                                          puts the old text back
 ///   blacklist.parseLines(text)            [{kind, term, message}] per line (core::parseList)
-///   blacklist.checkTags(text)             looks the tag lines up on Gelbooru; tagInfo then
-///                                          holds {name: {category, unknown}}
+///   blacklist.lookupCategories(text)      fetches the tag lines' categories for coloring;
+///                                          tagCategories then holds {name: category}
 ///
 /// The text helpers (`splitPaste`, `typeSpace`, `acceptSuggestion`, `replaceLine`) are pure and
 /// return `{text, cursor}` so the editor's key handling is testable outside QML.
@@ -50,8 +50,8 @@ class BlacklistController : public QObject,
     Q_PROPERTY(int workspaceCount READ workspaceCount NOTIFY listsChanged)
     /// Clear was used and `undoClear` can put the old text back.
     Q_PROPERTY(bool canUndoClear READ canUndoClear NOTIFY listsChanged)
-    /// {name: {category, unknown}} for every tag line looked up so far.
-    Q_PROPERTY(QVariantMap tagInfo READ tagInfo NOTIFY tagInfoChanged)
+    /// {name: category} for the tag lines Gelbooru knows, for coloring the editor.
+    Q_PROPERTY(QVariantMap tagCategories READ tagCategories NOTIFY tagCategoriesChanged)
 public:
     static constexpr int kSaveDelayMs = 600;
 
@@ -69,7 +69,7 @@ public:
     int globalCount() const { return m_global.count; }
     int workspaceCount() const { return m_workspace.count; }
     bool canUndoClear() const { return m_hasClearUndo; }
-    QVariantMap tagInfo() const { return m_tagInfoMap; }
+    QVariantMap tagCategories() const { return m_categories; }
 
     /// Reads both lists and the switch of the held workspace.
     Q_INVOKABLE void reload();
@@ -101,13 +101,15 @@ public:
     /// The clipboard's plain text (for the editor's paste).
     Q_INVOKABLE QString clipboardText() const;
 
-    /// Looks up the tag lines of `text` that are not known yet, in one request. Results are
-    /// cached per name for the controller's lifetime. Nothing is marked when the lookup fails.
-    Q_INVOKABLE void checkTags(const QString &text);
+    /// Looks up the categories of the tag lines of `text` not looked up yet, in one request,
+    /// cached per name for the controller's lifetime. Only colors lines: the editor has no tag
+    /// check (no alias or unknown-tag marks, docs/features/tag-blacklist.md). A failed lookup
+    /// changes nothing and is asked again on the next call.
+    Q_INVOKABLE void lookupCategories(const QString &text);
 
 signals:
     void listsChanged();
-    void tagInfoChanged();
+    void tagCategoriesChanged();
     /// A save went through ("Saved" flashes).
     void saved();
     void saveFailed(const QString &message);
@@ -142,13 +144,9 @@ private:
     QString m_clearUndoText;
     int m_reloadToken = 0;
 
-    struct TagInfo {
-        QString category;
-        bool unknown = false;
-    };
-    QHash<QString, TagInfo> m_tagCache;
-    QSet<QString> m_tagInFlight;
-    QVariantMap m_tagInfoMap;
+    QSet<QString> m_looked;   ///< names answered (found or not)
+    QSet<QString> m_inFlight; ///< names asked, not answered
+    QVariantMap m_categories;
 };
 
 /// Colors the blacklist editor's lines like the search field: tags by category, comments faint,
@@ -161,8 +159,9 @@ class BlacklistHighlighter : public QSyntaxHighlighter
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QQuickTextDocument *document READ document WRITE setDocument NOTIFY documentChanged)
-    /// {name: {category, unknown}} (BlacklistController.tagInfo).
-    Q_PROPERTY(QVariantMap tagInfo READ tagInfo WRITE setTagInfo NOTIFY tagInfoChanged)
+    /// {name: category} (BlacklistController.tagCategories).
+    Q_PROPERTY(QVariantMap tagCategories READ tagCategories WRITE setTagCategories NOTIFY
+                   tagCategoriesChanged)
     /// {category: color}; "general" is also used for tags that were not looked up.
     Q_PROPERTY(QVariantMap categoryColors MEMBER m_categoryColors NOTIFY colorsChanged)
     Q_PROPERTY(QColor faintColor MEMBER m_faint NOTIFY colorsChanged)
@@ -173,14 +172,14 @@ public:
 
     QQuickTextDocument *document() const { return m_document; }
     void setDocument(QQuickTextDocument *document);
-    QVariantMap tagInfo() const { return m_tagInfo; }
-    void setTagInfo(const QVariantMap &info);
+    QVariantMap tagCategories() const { return m_tagCategories; }
+    void setTagCategories(const QVariantMap &categories);
 
     Q_INVOKABLE void reset();
 
 signals:
     void documentChanged();
-    void tagInfoChanged();
+    void tagCategoriesChanged();
     void colorsChanged();
 
 protected:
@@ -190,7 +189,7 @@ private:
     QColor tagColor(const QString &name) const;
 
     QPointer<QQuickTextDocument> m_document;
-    QVariantMap m_tagInfo;
+    QVariantMap m_tagCategories;
     QVariantMap m_categoryColors;
     QColor m_faint;
     QColor m_muted;

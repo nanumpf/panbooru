@@ -306,44 +306,35 @@ QString BlacklistController::clipboardText() const
     return clipboard ? clipboard->text() : QString();
 }
 
-void BlacklistController::checkTags(const QString &text)
+void BlacklistController::lookupCategories(const QString &text)
 {
     backend::SourceService *source = BackendClient::service<backend::SourceService>();
     if (!source)
         return;
     QStringList names;
     for (const BlacklistLine &line : core::parseList(text).lines)
-        if (line.kind == BlacklistLine::Kind::Tag && !m_tagCache.contains(line.term) &&
-            !m_tagInFlight.contains(line.term) && !names.contains(line.term))
+        if (line.kind == BlacklistLine::Kind::Tag && !m_looked.contains(line.term) &&
+            !m_inFlight.contains(line.term) && !names.contains(line.term))
             names << line.term;
     if (names.isEmpty())
         return;
     for (const QString &n : names)
-        m_tagInFlight.insert(n);
-    source->tags(
-        names, app::replyOn(this, [this, names](const backend::Result &r) {
-            for (const QString &n : names)
-                m_tagInFlight.remove(n);
-            if (!r.ok)
-                return; // offline or limited: mark nothing, ask again on the next edit
-            QHash<QString, QString> found;
-            for (const QJsonValue &v : r.data.toObject().value(QStringLiteral("tags")).toArray()) {
-                const QJsonObject t = v.toObject();
-                found.insert(t.value(QStringLiteral("name")).toString().toLower(),
-                             t.value(QStringLiteral("category")).toString());
-            }
-            for (const QString &n : names) {
-                const auto it = found.constFind(n);
-                m_tagCache.insert(n,
-                                  it != found.constEnd() ? TagInfo{*it, false} : TagInfo{{}, true});
-            }
-            QVariantMap map;
-            for (auto it = m_tagCache.constBegin(); it != m_tagCache.constEnd(); ++it)
-                map.insert(it.key(), QVariantMap{{QStringLiteral("category"), it->category},
-                                                 {QStringLiteral("unknown"), it->unknown}});
-            m_tagInfoMap = map;
-            emit tagInfoChanged();
-        }));
+        m_inFlight.insert(n);
+    source->tags(names, app::replyOn(this, [this, names](const backend::Result &r) {
+                     for (const QString &n : names)
+                         m_inFlight.remove(n);
+                     if (!r.ok)
+                         return; // offline or limited: lines keep the general color
+                     for (const QString &n : names)
+                         m_looked.insert(n);
+                     for (const QJsonValue &v :
+                          r.data.toObject().value(QStringLiteral("tags")).toArray()) {
+                         const QJsonObject t = v.toObject();
+                         m_categories.insert(t.value(QStringLiteral("name")).toString().toLower(),
+                                             t.value(QStringLiteral("category")).toString());
+                     }
+                     emit tagCategoriesChanged();
+                 }));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -363,13 +354,13 @@ void BlacklistHighlighter::setDocument(QQuickTextDocument *document)
     emit documentChanged();
 }
 
-void BlacklistHighlighter::setTagInfo(const QVariantMap &info)
+void BlacklistHighlighter::setTagCategories(const QVariantMap &categories)
 {
-    if (m_tagInfo == info)
+    if (m_tagCategories == categories)
         return;
-    m_tagInfo = info;
+    m_tagCategories = categories;
     rehighlight();
-    emit tagInfoChanged();
+    emit tagCategoriesChanged();
 }
 
 void BlacklistHighlighter::reset()
@@ -392,8 +383,7 @@ void BlacklistHighlighter::reset()
 
 QColor BlacklistHighlighter::tagColor(const QString &name) const
 {
-    const QString category =
-        m_tagInfo.value(name).toMap().value(QStringLiteral("category")).toString();
+    const QString category = m_tagCategories.value(name).toString();
     const QVariant color =
         m_categoryColors.value(category.isEmpty() ? QStringLiteral("general") : category);
     if (color.isValid())
