@@ -45,16 +45,27 @@ A dialog with one field, shared by the global and the workspace list:
 
 - **Plain text, one tag per line**, in a field styled like the search field (not list rows or
   pills: "text over pills"). Tags are colored by category as you type. Autocomplete is the
-  search field's (same popover, same keys: Up/Down, Tab/Enter inserts).
+  search field's (same popover, same keys: Up/Down, Tab/Enter inserts and starts a new line).
 - **A line is one tag** (`gore`) or one rating (`rating:explicit`, also `rating:e`). Each line
   hides every post that has it. Nothing else is supported, because nothing else can be sent to
-  Gelbooru exactly (see Decisions):
-  - A line with more than one term (`blood guro`) or a leading `-` (`-comic`) is underlined in
-    red, with "Ignored: one tag per line" at the right end of the line. This also covers
-    lists pasted from Gelbooru's own blacklist, which allows both.
+  Gelbooru exactly (see Decisions). The editor keeps lines to one term instead of flagging them:
+  - **Space starts a new line** while typing, as a space ends a tag in the search field (tags
+    never contain spaces). Accepting a suggestion also moves to a new line. On a `#` comment line
+    Space types a space.
+  - **Pasted text is split** on whitespace, one term per line. If a pasted line had more than one
+    term, a note under the field says so ("Split 3 lines into 7 tags") with **Undo**, because in
+    a list copied from Gelbooru's own blacklist `blood guro` means "posts with both", and split
+    lines hide every `blood` post and every `guro` post. Undo restores the paste as it was; those
+    lines are then underlined in red with "Ignored: one tag per line" until edited. A paste of
+    single tags splits silently. Cmd+Z undoes either way.
+
+    ![After pasting a Gelbooru blacklist](img/tag-blacklist-editor-pasted.png)
+
+  - A line with a leading `-` (`-comic`, an exception) is underlined in red with "Ignored: no
+    exceptions" at the right end of the line.
   - Wildcards (`*`) get the same treatment: "Ignored: no wildcards".
   - Blank lines and lines starting with `#` are ignored (comments).
-  - Case-insensitive; spaces inside a tag are written as underscores, as in searches.
+  - Case-insensitive. Multi-word tags use underscores (`long_hair`), as in searches.
 - **Unknown tags** (not known to autocomplete and on no saved post) get a faint underline and an
   "unknown tag" note: typos and alias names would otherwise never match. The line still saves.
 - **Saved as you type** (debounced 600 ms), "Saved" flashes in the header like other settings.
@@ -183,6 +194,10 @@ readable, so the owner can see why it matched.
   `-rating:explicit` would only lengthen the query. Tag lines are still sent.
 
 ## Alternatives considered
+
+- **Flag multi-term lines in red instead of splitting them.** Lets the owner type a line the
+  editor will then ignore; Space-as-new-line makes that line impossible to type, and the paste
+  note covers the one case where splitting changes the meaning.
 
 - **Local filtering with reveal and an "N hidden" count.** See Decisions: breaks totals,
   progress and paging.
