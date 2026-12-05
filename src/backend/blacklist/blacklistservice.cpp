@@ -97,7 +97,8 @@ void BlacklistService::saveList(const QString &scope, const QString &text, Reply
         q.prepare(QStringLiteral("insert into blacklist_lists (scope, text) values (?, ?) "
                                  "on conflict (scope) do update set text = excluded.text"));
         q.addBindValue(scope);
-        q.addBindValue(text);
+        // A null QString binds as SQL NULL; the column is NOT NULL.
+        q.addBindValue(text.isNull() ? QStringLiteral("") : text);
         if (!q.exec())
             return Result::internal(q.lastError().text());
         refreshHeld(be, db, scope);

@@ -114,6 +114,15 @@ private slots:
         QCOMPARE(rows, 1);
     }
 
+    void savingANullTextStoresAnEmptyList()
+    {
+        TestBackend tb;
+        const Result saved = tb.run(&BlacklistService::saveList, QString("global"), QString());
+        QVERIFY2(saved.ok, qPrintable(saved.message));
+        QCOMPARE(saved.data["count"].toInt(), 0);
+        QCOMPARE(saved.data["text"].toString(), QString());
+    }
+
     void refusedDuringMaintenance()
     {
         TestBackend tb;
