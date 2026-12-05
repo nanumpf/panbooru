@@ -180,6 +180,8 @@ readable, so the owner can see why it matched.
 - **The query wins.** Searching for a blacklisted tag (or selecting a blacklisted rating in the
   rating filter) shows its posts: sending `gore -gore` would only ever return nothing, and asking
   for a tag by name is a clear sign the owner wants to see it in that search.
+- **Safe workspaces send no rating lines.** Safe mode already limits the search to General, so
+  `-rating:explicit` would only lengthen the query. Tag lines are still sent.
 
 ## Alternatives considered
 
@@ -204,14 +206,28 @@ readable, so the owner can see why it matched.
 
 ## Risks and open questions
 
-1. **Gelbooru's tag limit.** A long blacklist makes long queries. The limit is unverified
-   (historically 40 terms, `research/boorus.md`). Needs a live check; if there is one, the editor
-   shows "N of M tags" and the search sends the first M, with the rest marked in the "Blacklist
-   on" tooltip as not applied.
-2. **Aliases.** Does `-alias_name` exclude posts tagged with the canonical name? Needs a live
-   check; the unknown-tag underline and the local backstop cover most of it.
-3. Does Gelbooru apply the account's own blacklist to API results? If so the two could double up;
-   needs a live check.
+Live checks on 2026-12-05, made against Gelbooru's HTML post list without an account or key
+(the `dapi` API answers 401 without a key). They assume the API uses the same search, which is
+likely but unconfirmed:
+
+1. **Tag limit: none found.** `highres` followed by 5 to 160 real `-tag` terms (about 1,400
+   characters) always returned results, and the count fell as terms were added. With
+   `-highres` appended as the last term, every length returned nothing, so the last term was
+   still applied at 100. Terms for tags that don't exist are dropped silently. No cap is
+   planned. If the keyed API turns out to have one, the editor shows "N of M tags" and the
+   search sends the first M, and the "Blacklist on" tooltip lists the others as not applied.
+2. **Aliases resolve: `-alias` excludes the canonical tag.** `kneeling -on_knees` and
+   `yakitate!!_japan -yakitate_japan` both return nothing, and searching for the alias alone
+   returns the canonical tag's posts. So an alias line works as written. The unknown-tag
+   underline still flags it as "not a tag name", and "query wins" compares the query with the
+   list only by name, so `on_knees` in the list and `kneeling` in the query still send
+   `-on_knees` and return nothing. That case is rare enough not to resolve aliases for it.
+3. **The account's own blacklist: still open.** The site's blacklist (Account, Options) is kept
+   with the account. Its "no results" page says the site now applies the blacklist to
+   searches server-side. Whether keyed API calls get the same treatment couldn't be tested
+   without a key. If they do, the two lists only overlap (both exclude), and the total stays
+   consistent because the server applies both. Test it once with the key: put a tag on the
+   Gelbooru account's blacklist and search it in Explore.
 
 ## Phases and effort
 
