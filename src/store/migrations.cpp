@@ -232,6 +232,13 @@ ALTER TABLE workspaces ADD COLUMN blacklist_global integer not null default 1;
 CREATE TRIGGER workspaces_delete_blacklist AFTER DELETE ON workspaces BEGIN DELETE FROM blacklist_lists WHERE scope = old.id; END;
 )SQL";
 
+// Version 7: tag blacklist for collection imports. The list (JSON `{tags, ratings}`) a Gelbooru
+// import was queued with, so a resumed import sends the same terms. Null for imports queued
+// before (and for imports that send none).
+const char *const kV7 = R"SQL(
+ALTER TABLE collection_imports ADD COLUMN blacklist text;
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -241,6 +248,7 @@ const QList<Migration> &all()
         {4, QString::fromUtf8(kV4)},
         {5, QString::fromUtf8(kV5)},
         {6, QString::fromUtf8(kV6)},
+        {7, QString::fromUtf8(kV7)},
     };
     return list;
 }

@@ -47,6 +47,8 @@ public:
     /// Creates an import from a request document: `{operation?, destination, albumId?, source,
     /// sourceAlbumId?, query?, rating?, media?, sort?, postedFrom?, postedTo?, timeZone?,
     /// excludedIds?, seed?}` (see Selection.importRequest). BAD_REQUEST, NOT_FOUND (album).
+    /// A Gelbooru or saved-search import stores the held workspace's current tag blacklist
+    /// (`Backend::blacklist()`) and sends it with every page, also after a restart.
     void create(const QJsonObject &request, Reply reply);
     /// Imports the Gelbooru favorites list of `userId` into Favorites. BAD_REQUEST without saved
     /// credentials or for a non-numeric id, CONFLICT when one is already running.

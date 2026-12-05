@@ -58,6 +58,8 @@ const QStringList kRoutes{
 const QHash<QString, QString> kNotSwept{
     {"SourceService::search", "swept below in a normal workspace to collect refs; safe-mode "
                               "search filtering is covered by tst_safemodebackend"},
+    {"SourceService::searchWith", "SourceService::search with a fixed tag blacklist; same "
+                                  "safe-mode path (tst_blacklistupstream covers the safe terms)"},
     {"SourceService::dateBounds", "returns post ids only"},
     {"SourceService::tags", "tag metadata only, no posts"},
     {"SourceService::autocomplete", "tag names only, no posts"},

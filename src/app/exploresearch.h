@@ -49,6 +49,17 @@
 /// - filter helpers on `Workspace` view maps: `filtersOf(view)`, `defaultFilters()`,
 ///   `scopeOf(view)`, `savedPayload(view)`, `safeFilterEmpty(view, safeMode)`, `loneTag(query)`,
 ///   `submittedFilters(requested, view)`, `tagActionFilters(view, keep)`
+///
+/// Tag blacklist (docs/features/tag-blacklist.md, "Explore: left out upstream"): a new search
+/// (`restart`, or `load` of a view with no applied search for its query) copies the current
+/// effective list into the view's applied map; its later pages, a reload and the checkpoint keep
+/// that list, and each page request sends it (an empty list for a view searched without it).
+/// - `blacklistRevision`: changes when the current list or safe mode changes (bind to it)
+/// - `blacklistIndicator(view)`: `{state: "" | "on" | "off", leftOut: [term], skipped: [term]}`
+///   for the search row's "Blacklist on" / "Blacklist off"
+/// - `toggledApplied(view)`: the applied map for "Search without the blacklist" (from an "on"
+///   view) or "Search with the blacklist" (from an "off" view): same query and filters, the
+///   other blacklist state. Store it on a new view before that view loads.
 class ExploreSearch : public QObject
 {
     Q_OBJECT
@@ -69,6 +80,7 @@ class ExploreSearch : public QObject
     Q_PROPERTY(QString resolvingFrom READ resolvingFrom NOTIFY stateChanged)
     Q_PROPERTY(QString resolvingTo READ resolvingTo NOTIFY stateChanged)
     Q_PROPERTY(QString settledKey READ settledKey NOTIFY stateChanged)
+    Q_PROPERTY(int blacklistRevision READ blacklistRevision NOTIFY blacklistChanged)
 
 public:
     explicit ExploreSearch(QObject *parent = nullptr);
@@ -91,6 +103,7 @@ public:
     QString resolvingFrom() const { return m_resolvingFrom; }
     QString resolvingTo() const { return m_resolvingTo; }
     QString settledKey() const { return m_settledKey; }
+    int blacklistRevision() const { return m_blacklistRevision; }
 
     Q_INVOKABLE void restart(const QString &viewId, const QString &query, const QVariantMap &filters);
     Q_INVOKABLE void load(const QString &viewId, const QString &query, const QVariantMap &filters);
@@ -111,6 +124,8 @@ public:
     Q_INVOKABLE QVariantMap submittedFilters(const QVariantMap &requested,
                                              const QVariantMap &view) const;
     Q_INVOKABLE QVariantMap tagActionFilters(const QVariantMap &view, bool keep) const;
+    Q_INVOKABLE QVariantMap blacklistIndicator(const QVariantMap &view) const;
+    Q_INVOKABLE QVariantMap toggledApplied(const QVariantMap &view) const;
 
 signals:
     void sourceChanged();
@@ -118,6 +133,7 @@ signals:
     void readyChanged();
     void postsChanged();
     void stateChanged();
+    void blacklistChanged();
 
 private:
     using Filters = panbooru::core::SearchFilters;
@@ -125,7 +141,10 @@ private:
     using WindowHandler = std::function<void(bool ok, const Filters &window)>;
     struct WindowEntry;
 
-    void fetchPage(const QString &tags, int page, const Filters &filters, PageHandler handler);
+    void fetchPage(const QString &tags, int page, const Filters &filters,
+                   const panbooru::core::BlacklistList &blacklist, PageHandler handler);
+    panbooru::core::BlacklistList currentBlacklist() const;
+    bool safeMode() const;
     void resolveWindow(const Filters &filters, WindowHandler handler);
     void onSearchFinished(int token, bool ok, const QVariantList &posts, double total);
     void onDateBoundsFinished(int token, bool ok, const QVariantMap &bounds);
@@ -148,6 +167,8 @@ private:
     QString m_resolvingFrom;
     QString m_resolvingTo;
     QString m_settledKey;
+    int m_blacklistRevision = 0;
+    QMetaObject::Connection m_backendConnection;
 
     int m_requestId = 0;
     qint64 m_lastPageAt = 0;

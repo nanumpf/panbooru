@@ -12,9 +12,18 @@ using namespace panbooru;
 
 namespace
 {
+/// Turns a migrated database back into a version-6 one.
+void undoVersion7(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    QVERIFY(q.exec("alter table collection_imports drop column blacklist"));
+    QVERIFY(q.exec("delete from schema_migrations where version = 7"));
+}
+
 /// Turns a migrated database back into a version-5 one.
 void undoVersion6(QSqlDatabase &db)
 {
+    undoVersion7(db);
     QSqlQuery q(db);
     QVERIFY(q.exec("drop trigger workspaces_delete_blacklist"));
     QVERIFY(q.exec("drop table blacklist_lists"));
@@ -103,6 +112,26 @@ private slots:
             while (q.next())
                 scopes << q.value(0).toString();
             QCOMPARE(scopes, (QStringList{"global", "w2"}));
+        });
+    }
+    void importBlacklistComesWithVersion7()
+    {
+        TestBackend tb;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            undoVersion7(db);
+            QVERIFY(
+                q.exec("insert into collection_imports (id, operation, destination_kind, "
+                       "source_kind, query, rating, media, sort, posted_from, posted_to, "
+                       "random_seed, excluded_ids, page_cursor, added_count, state, created_at, "
+                       "updated_at) values ('i1', 'add', 'favorite', 'gelbooru', 'cat', '[]', "
+                       "'[]', 'Newest', '', '', 0, '[]', 0, 0, 'queued', 0, 0)"));
+            QString err;
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            // Imports queued before the blacklist send no terms.
+            QVERIFY(q.exec("select blacklist from collection_imports where id = 'i1'"));
+            QVERIFY(q.next());
+            QVERIFY(q.value(0).isNull());
         });
     }
     void readsRunBesideWrites()

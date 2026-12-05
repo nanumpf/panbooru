@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/blacklist.h"
+
 #include "backend/library/collectioninput.h"
 #include "backend/library/itemstore.h"
 
@@ -42,6 +44,9 @@ struct ImportRow {
     std::optional<qint64> toId;
     qint64 randomSeed = 0;
     QString excludedIds; ///< JSON array text
+    /// Tag blacklist fixed when the import was queued (docs/features/tag-blacklist.md): JSON
+    /// `{tags, ratings}` text, empty when none. Remote sources only.
+    QString blacklist;
     int pageCursor = 0;
     int addedCount = 0;
     int examinedCount = 0;
@@ -68,9 +73,11 @@ struct CreateResult {
 /// Draft fields come from the request; `fromId`/`toId` are resolved by the service from the
 /// posted dates (never read from a request body). With `safe` (a safe workspace), an album not
 /// marked "Show in safe mode" reads as not found, as source or destination. What the import adds
-/// is never filtered (docs/SAFE-MODE-PLAN.md).
+/// is never filtered (docs/SAFE-MODE-PLAN.md). `blacklist` is stored with a Gelbooru or
+/// saved-search import and sent with each of its pages; other sources ignore it.
 CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optional<qint64> fromId,
-                          std::optional<qint64> toId, qint64 now, bool safe = false);
+                          std::optional<qint64> toId, qint64 now, bool safe = false,
+                          const core::BlacklistList &blacklist = {});
 CreateResult createGelbooruFavoriteImport(QSqlDatabase &db, const QString &userId, qint64 now);
 
 std::optional<ImportRow> readImport(QSqlDatabase &db, const QString &id);
@@ -108,7 +115,9 @@ bool markFailed(QSqlDatabase &db, const QString &id, const QString &error, qint6
 /// The applied search stored on a row (nullopt when unreadable).
 std::optional<collection::AppliedSearch> storedApplied(const ImportRow &row);
 QSet<QString> excludedSet(const ImportRow &row);
-/// Upstream `tags` for a remote page: query, rating, window, sort and media tags.
+/// Upstream `tags` for a remote page: query, rating, window, sort and media tags, then the
+/// `-term`s of the stored blacklist (core::upstreamTerms; the query and the rating filter win).
+/// Rating terms are sent too: an import is not limited to General in a safe workspace.
 QString upstreamTags(const ImportRow &row, const collection::AppliedSearch &applied);
 
 /// What applying a page did, for events and file cleanup after the commit.

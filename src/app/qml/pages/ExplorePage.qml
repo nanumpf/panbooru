@@ -82,6 +82,71 @@ Item {
     // a filter without General therefore has nothing to show.
     readonly property bool safeFilterEmpty: results.safeFilterEmpty(Workspace.activeView, Workspace.safeMode)
 
+    // ---- tag blacklist (docs/features/tag-blacklist.md, "Explore: left out upstream") ----
+
+    /// {state, leftOut, skipped} of the active view's search: the list it was applied with.
+    readonly property var blacklistIndicator: (results.blacklistRevision, results.settledKey,
+                                               results.blacklistIndicator(Workspace.activeView))
+    /// Tag categories of the listed terms, for the tooltip colors ("" while unknown).
+    property var blacklistCategories: ({})
+    onBlacklistIndicatorChanged: lookupBlacklistCategories()
+
+    function lookupBlacklistCategories() {
+        const terms = (blacklistIndicator.leftOut || []).concat(blacklistIndicator.skipped || []);
+        const names = terms.filter(t => t.indexOf("rating:") !== 0 && blacklistCategories[t] === undefined);
+        if (names.length === 0)
+            return;
+        SourceController.tagCategories(names, function (r) {
+            if (!r.ok)
+                return;
+            const next = Object.assign({}, page.blacklistCategories);
+            for (const name of names)
+                next[name] = r.categories[name] || "";
+            page.blacklistCategories = next;
+        });
+    }
+
+    function styledTerm(term) {
+        const escaped = term.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const color = term.indexOf("rating:") === 0 ? Theme.textMuted
+                    : (search.categoryColors[blacklistCategories[term]] || Theme.blue);
+        return "<font color='" + color + "'>" + escaped + "</font>";
+    }
+
+    readonly property string blacklistTooltip: {
+        const b = blacklistIndicator;
+        const lines = [];
+        const hint = text => "<font color='" + Theme.textFaint + "'><small>" + text + "</small></font>";
+        if (b.state === "off") {
+            lines.push(qsTr("Searched without the blacklist"));
+            lines.push(hint(qsTr("Click to search with the blacklist")));
+        } else if (b.state === "on") {
+            if (b.leftOut.length > 0)
+                lines.push(qsTr("Left out: %1").arg(b.leftOut.map(styledTerm).join(", ")));
+            if (b.skipped.length > 0)
+                lines.push("<font color='" + Theme.textMuted + "'>"
+                           + qsTr("Not left out (in the query): %1").arg(b.skipped.map(styledTerm).join(", "))
+                           + "</font>");
+            lines.push(hint(qsTr("Click to search without the blacklist")));
+        }
+        return lines.join("<br>");
+    }
+
+    /// "Blacklist on" runs the same search without the blacklist as a new view (its own
+    /// progress) next to this one; "Blacklist off" runs it with the current list again, also as
+    /// a new view.
+    function toggleBlacklist() {
+        const v = Workspace.activeView;
+        if (!v.id || blacklistIndicator.state === "")
+            return;
+        const applied = results.toggledApplied(v);
+        const id = Workspace.newView(v.query || "", true);
+        if (!id)
+            return;
+        Workspace.setApplied(id, applied);
+        Workspace.chooseView(id);
+    }
+
     Connections {
         target: SourceController
         function onSuggestionsReady(token, list) {
@@ -603,6 +668,9 @@ Item {
         onFavoriteRequested: gallery.bulkFavorite()
         onDownloadRequested: gallery.bulkDownload()
         onDatesStaged: (from, to) => results.stageDates(from, to)
+        blacklistState: page.blacklistIndicator.state
+        blacklistTooltip: page.blacklistTooltip
+        onBlacklistToggleRequested: page.toggleBlacklist()
     }
 
     // Selection mode is a layer: Escape leaves it after any open popover.
