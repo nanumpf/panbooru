@@ -110,8 +110,9 @@ void AlbumService::listAlbums(Reply reply)
 {
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     readDb(std::move(reply), [=](QSqlDatabase &db) {
-        return Result::success(collection::listAlbumCollection(db, paths, safe));
+        return Result::success(collection::listAlbumCollection(db, paths, safe, blacklist));
     });
 }
 
@@ -119,8 +120,9 @@ void AlbumService::getAlbum(const QString &id, Reply reply)
 {
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     readDb(std::move(reply), [=](QSqlDatabase &db) {
-        const auto album = collection::readAlbum(db, paths, id, safe);
+        const auto album = collection::readAlbum(db, paths, id, safe, blacklist);
         return album ? Result::success(*album) : albumMissing();
     });
 }
@@ -129,8 +131,9 @@ void AlbumService::albumsPage(Reply reply)
 {
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     readDb(std::move(reply), [=](QSqlDatabase &db) {
-        QJsonObject page = collection::listAlbumCollection(db, paths, safe);
+        QJsonObject page = collection::listAlbumCollection(db, paths, safe, blacklist);
         QJsonObject albumPosts;
         for (const QJsonValue &album : page.value("albums").toArray()) {
             const QString id = album.toObject().value("id").toString();
@@ -142,17 +145,19 @@ void AlbumService::albumsPage(Reply reply)
 }
 
 void AlbumService::albumPage(const QString &id, const QString &query, const QString &rawSort,
-                             Reply reply)
+                             library::SearchBlacklist::Mode mode, Reply reply)
 {
     const DataPaths paths = backend().paths();
     const QString sort = core::collectionSort(rawSort);
     library::refreshSavedTags(backend()); // non-blocking; shows on the next load
     const bool safe = backend().safeMode();
+    const library::SearchBlacklist blacklist{mode, backend().blacklist()};
     readDb(std::move(reply), [=](QSqlDatabase &db) {
-        const auto album = collection::readAlbum(db, paths, id, safe);
+        const auto album = collection::readAlbum(db, paths, id, safe, blacklist.list);
         if (!album)
             return albumMissing();
-        const SearchedPosts found = collection::searchAlbumPosts(db, id, query, sort, safe);
+        const SearchedPosts found =
+            collection::searchAlbumPosts(db, id, query, sort, safe, blacklist);
         return Result::success(QJsonObject{{"album", *album},
                                            {"posts", found.posts},
                                            {"query", query},

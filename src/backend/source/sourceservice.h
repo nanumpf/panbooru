@@ -32,7 +32,15 @@ public:
 
     /// `{posts: [post], total?}`: one page of 20. In a safe workspace the rating filter is
     /// intersected with General and the query's own rating terms are dropped.
+    ///
+    /// Tag blacklist (docs/features/tag-blacklist.md): after that rewrite the search appends the
+    /// `-term`s of `blacklist` (core::searchBlacklistTerms). Explore passes the list its view was
+    /// applied with (an empty list for a view searched without it); without one the search uses
+    /// the held workspace's current list (`Backend::blacklist()`). Results are not filtered
+    /// locally.
     void search(const QString &query, const QStringList &ratings, qint64 page, Reply reply);
+    void searchWith(const QString &query, const QStringList &ratings, qint64 page,
+                    const std::optional<core::BlacklistList> &blacklist, Reply reply);
     /// `{fromId?, toId?}` for local `YYYY-MM-DD` days in `timeZone` (either may be empty).
     /// BAD_REQUEST for invalid or inverted dates.
     void dateBounds(const QString &from, const QString &to, const QString &timeZone, Reply reply);

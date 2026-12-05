@@ -44,14 +44,13 @@ Item {
     property bool removable: false
     property bool floating: false          // opaque backing fades in while scrolled
     property bool restrictedFocus: false
-    // Tag blacklist (docs/features/tag-blacklist.md). Contracts only; nothing is drawn yet.
-    // blacklistState: "" (list empty, nothing shown), "on" (the search was sent with blacklisted
-    // tags) or "off" (searched without the blacklist). Explore sets it with blacklistTooltip
-    // (Track A draws the control). blurredCount: blurred posts on the page; collections set it
-    // (Track A draws "3 blurred").
+    // Tag blacklist (docs/features/tag-blacklist.md). blacklistState: "" (list empty, nothing
+    // shown), "on" (the search was sent with blacklisted tags) or "off" (searched without the
+    // blacklist): a quiet eye + "Blacklist on" / "Blacklist off" before the filter buttons that
+    // emits blacklistToggleRequested. blacklistTooltip is its tooltip, StyledText (Explore lists
+    // the tags left out and the ones skipped).
     property string blacklistState: ""
     property string blacklistTooltip: ""
-    property int blurredCount: 0
     readonly property bool menuOpen: ratingPop.visible || sortPop.visible || mediaPop.visible
                                      || datePop.visible || optionsPop.visible
     readonly property bool fieldFocused: input.activeFocus
@@ -357,6 +356,75 @@ Item {
                             root.dismissed = true;
                             root.suggestIndex = -1;
                             event.accepted = true;
+                        }
+                    }
+                }
+
+                // Tag blacklist: "Blacklist on" / "Blacklist off" (Explore).
+                Rectangle {
+                    id: blacklistButton
+                    visible: root.blacklistState !== ""
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.rightMargin: 4
+                    implicitWidth: blacklistLabel.implicitWidth + 18
+                    implicitHeight: 26
+                    radius: 7
+                    color: blacklistArea.pressed ? Theme.buttonPressed : Theme.buttonHover
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: blacklistText.text
+                    Accessible.onPressAction: root.blacklistToggleRequested()
+                    Keys.onReturnPressed: root.blacklistToggleRequested()
+                    Keys.onSpacePressed: root.blacklistToggleRequested()
+                    Row {
+                        id: blacklistLabel
+                        anchors.centerIn: parent
+                        spacing: 6
+                        Icon {
+                            name: "eye"; size: 14
+                            color: blacklistArea.containsMouse ? Theme.text : Theme.textMuted
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Text {
+                            id: blacklistText
+                            text: root.blacklistState === "off" ? qsTr("Blacklist off") : qsTr("Blacklist on")
+                            color: blacklistArea.containsMouse ? Theme.text : Theme.textMuted
+                            font.pixelSize: 12
+                            font.family: Theme.fontFamily
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+                    MouseArea {
+                        id: blacklistArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onPressed: root.dismissed = true
+                        onClicked: root.blacklistToggleRequested()
+                    }
+                    FocusRing { baseRadius: 7; shown: blacklistButton.activeFocus }
+                    ToolTip {
+                        id: blacklistTip
+                        visible: blacklistArea.containsMouse && !blacklistArea.pressed
+                                 && root.blacklistTooltip !== ""
+                        delay: 550
+                        timeout: -1
+                        padding: 0
+                        margins: 8
+                        contentItem: Text {
+                            leftPadding: 12; rightPadding: 12; topPadding: 8; bottomPadding: 8
+                            text: root.blacklistTooltip
+                            textFormat: Text.StyledText
+                            color: Theme.text
+                            lineHeight: 1.25
+                            font.pixelSize: 12
+                            font.family: Theme.fontFamily
+                        }
+                        background: Rectangle {
+                            radius: 8
+                            color: "#f2181b21"
+                            border.width: 1
+                            border.color: Theme.popupBorder
                         }
                     }
                 }

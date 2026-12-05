@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/blacklist.h"
+
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -57,8 +59,11 @@ QVariantMap filtersToMap(const SearchFilters &filters);
 SearchFilters viewFilters(const QVariantMap &view);
 
 /// The `applied` map stored per view (`Workspace.setApplied`): seed only for Random, dates and ids
-/// only when set.
-QVariantMap appliedMap(const QString &query, const SearchFilters &filters);
+/// only when set. `blacklist` and `blacklistOff` (docs/features/tag-blacklist.md) are the list the
+/// search was applied with, in the form `appliedToJson` writes (`blacklist: {tags, ratings}` when
+/// not empty, `blacklistOff: true` when set).
+QVariantMap appliedMap(const QString &query, const SearchFilters &filters,
+                       const BlacklistList &blacklist = {}, bool blacklistOff = false);
 /// "sort:id:asc", "sort:score", "sort:random:<seed>" or "" for Newest.
 QString sortTag(const QString &sort, double seed);
 /// The media restriction: "" (all or none), "video", "animated", or "-video" / "-animated" tags.
@@ -75,6 +80,45 @@ QVariantMap savedSearchPayload(const QString &query, const SearchFilters &filter
 QVariantMap searchScope(const QString &query, const SearchFilters &filters);
 /// Ratings to restrict the search to; empty when every rating is selected.
 QStringList ratingRestriction(const SearchFilters &filters);
+
+// ---- tag blacklist (docs/features/tag-blacklist.md, "Explore: left out upstream") ----
+
+/// The blacklist a view's search runs with: the list fixed when the search was applied, and
+/// whether it was searched without it.
+struct ViewBlacklist {
+    BlacklistList list;
+    bool off = false;
+    /// The view has an applied search for its current query. Without one, the next search of the
+    /// view is a new search and takes the current list.
+    bool applied = false;
+
+    /// The list the search sends: empty when `off`.
+    BlacklistList sent() const { return off ? BlacklistList{} : list; }
+    bool operator==(const ViewBlacklist &) const = default;
+};
+/// From a `Workspace` view map: its `applied` map's blacklist when that belongs to the view's
+/// current query (like `viewFilters`).
+ViewBlacklist viewBlacklist(const QVariantMap &view);
+
+/// The `-term`s `SourceService::search` sends for `list`, given the tags and the rating
+/// restriction it was called with (`ratings`: any case, empty or all four = no restriction).
+/// Applies the safe-mode rewrite first, like the search: in a safe workspace the query's own
+/// rating terms are dropped and no rating terms are sent.
+UpstreamTerms searchBlacklistTerms(const QString &tags, const QStringList &ratings,
+                                   const BlacklistList &list, bool safe);
+
+/// What the search row shows for a view (`SearchRow.blacklistState`): "on" when the view's search
+/// sent blacklisted terms or skipped some because the query asks for them, "off" for a view
+/// searched without the blacklist while the current list is not empty, "" otherwise.
+struct BlacklistIndicator {
+    QString state;
+    QStringList leftOut; ///< the terms sent, without their `-` (`gore`, `rating:explicit`)
+    QStringList skipped; ///< the terms not sent because the query asks for them
+    bool operator==(const BlacklistIndicator &) const = default;
+};
+BlacklistIndicator blacklistIndicator(const ViewBlacklist &view, const QString &tags,
+                                      const QStringList &ratings, const BlacklistList &current,
+                                      bool safe);
 
 /// The filters of a search the user ran from the search row. An unknown sort falls back to
 /// Newest; Random takes `randomSeed`. Ids already resolved for the same days are kept.

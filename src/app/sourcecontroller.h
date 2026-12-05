@@ -14,6 +14,8 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <optional>
+
 class QJsonObject;
 
 /// Typed face of the Gelbooru source routes (search, autocomplete, date bounds, tags, post by id,
@@ -69,6 +71,11 @@ public:
     int consecutiveFailures() const { return m_failures; }
 
     Q_INVOKABLE int search(const QString &query, int page, const QVariant &ratings = QVariant());
+    /// The search with a fixed tag blacklist (Explore passes its view's list, empty for a view
+    /// searched without it). `search` above sends the current list
+    /// (docs/features/tag-blacklist.md).
+    int search(const QString &query, int page, const QVariant &ratings,
+               const panbooru::core::BlacklistList &blacklist);
     Q_INVOKABLE int suggest(const QString &value);
     Q_INVOKABLE int dateBounds(const QString &from, const QString &to);
     Q_INVOKABLE int lookupTags(const QStringList &names);
@@ -105,6 +112,7 @@ private:
         QString query;
         QStringList ratings;
         qint64 page = 0;
+        std::optional<panbooru::core::BlacklistList> blacklist;
     };
     void sendSearch(int token, const SearchArgs &args, int attempt);
     static bool isTransient(const panbooru::backend::Result &r);

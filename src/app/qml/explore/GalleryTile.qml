@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Shapes
 import Panbooru
 
@@ -10,6 +11,11 @@ import Panbooru
 //
 // Retry policy (UI Decisions section 3): a failed thumbnail is retried once after 1 s; if that
 // fails too, a retry icon replaces the image so the rest of the gallery stays usable.
+//
+// Tag blacklist (docs/features/tag-blacklist.md, "Albums and Favorites: blur"): `blurred` draws
+// the thumbnail decoded small, scaled up and blurred, with a small glass eye that widens to a
+// "Show" pill on hover (`revealClicked`). Clicks elsewhere, selection, drag and the actions work
+// as on any tile.
 Item {
     id: root
 
@@ -24,6 +30,7 @@ Item {
     property string targetName: ""
     property bool library: false
     property bool dragEnabled: true
+    property bool blurred: false           // blacklisted and not revealed on this page
 
     signal clicked(var modifiers)
     signal albumClicked(Item anchor)
@@ -31,6 +38,7 @@ Item {
     signal menuRequested(real x, real y)
     signal dragStarted()
     signal hoverStarted()
+    signal revealClicked()
 
     readonly property bool hovered: hover.hovered
     /// The decoded thumb (source + decode size), so the viewer's open morph reuses the cached pixmap.
@@ -104,6 +112,37 @@ Item {
         }
     }
 
+    // Blur layer: the same thumbnail decoded at a few dozen pixels (its own small cache entry, so
+    // it never holds the full decode), scaled up and blurred inside the squircle.
+    Loader {
+        anchors.fill: parent
+        active: root.blurred && !root.broken && image.source.toString() !== ""
+        sourceComponent: SquircleMask {
+            radius: Theme.tileRadius
+            Image {
+                id: small
+                anchors.fill: parent
+                visible: false
+                source: image.source
+                sourceSize: Qt.size(32, 32)
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                cache: true
+                smooth: true
+            }
+            MultiEffect {
+                anchors.fill: parent
+                source: small
+                blurEnabled: true
+                blur: 1.0
+                blurMax: 64
+                autoPaddingEnabled: false
+                saturation: -0.3
+            }
+            Rectangle { anchors.fill: parent; color: "#66101318" }
+        }
+    }
+
     Timer {
         id: retryTimer
         interval: 1000
@@ -170,6 +209,48 @@ Item {
         enabled: root.dragEnabled && !root.broken
         acceptedButtons: Qt.LeftButton
         onActiveChanged: if (active) root.dragStarted()
+    }
+
+    // Blacklisted: glass eye in the middle; on hover it widens to "Show", which reveals the post
+    // in place (the page keeps it revealed until it is left).
+    Rectangle {
+        id: reveal
+        visible: root.blurred && !root.broken
+        readonly property bool open: root.hovered || revealArea.activeFocus
+        anchors.centerIn: parent
+        height: 30
+        radius: 15
+        width: open ? revealRow.implicitWidth + 24 : 30
+        color: revealArea.containsMouse ? "#d9292e3b" : "#b3101318"
+        border.width: 1
+        border.color: "#1affffff"
+        clip: true
+        Behavior on width { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Accessible.role: Accessible.Button
+        Accessible.name: qsTr("Show")
+        Accessible.onPressAction: root.revealClicked()
+        Row {
+            id: revealRow
+            anchors.centerIn: parent
+            spacing: 6
+            Icon { name: "eye"; size: 15; color: Theme.text; anchors.verticalCenter: parent.verticalCenter }
+            Text {
+                visible: reveal.open
+                text: qsTr("Show")
+                color: Theme.text
+                font.pixelSize: 12
+                font.family: Theme.fontFamily
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
+        MouseArea {
+            id: revealArea
+            anchors.fill: parent
+            hoverEnabled: true
+            enabled: reveal.open
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.revealClicked()
+        }
     }
 
     // Selection badge (top-left).

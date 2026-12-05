@@ -52,6 +52,7 @@ void ExploreSearch::setSource(SourceController *source)
     cancelSearches();
     if (m_source)
         disconnect(m_source, nullptr, this, nullptr);
+    disconnect(m_backendConnection);
     m_source = source;
     m_bounds.clear();
     m_windows.clear();
@@ -62,6 +63,14 @@ void ExploreSearch::setSource(SourceController *source)
                 });
         connect(m_source, &SourceController::dateBoundsFinished, this,
                 &ExploreSearch::onDateBoundsFinished);
+        if (panbooru::backend::Backend *backend = m_source->appBackend())
+            m_backendConnection = connect(
+                backend, &panbooru::backend::Backend::changed, this, [this](const QString &kind) {
+                    if (kind != QLatin1String("blacklist") && kind != QLatin1String("safeMode"))
+                        return;
+                    ++m_blacklistRevision;
+                    emit blacklistChanged();
+                });
     }
     emit sourceChanged();
 }
@@ -91,14 +100,26 @@ void ExploreSearch::setPosts(const QVariantList &posts)
 // ---- requests -------------------------------------------------------------------------------
 
 void ExploreSearch::fetchPage(const QString &tags, int page, const Filters &filters,
-                              PageHandler handler)
+                              const BlacklistList &blacklist, PageHandler handler)
 {
     if (!m_source)
         return;
     const QStringList ratings = ratingRestriction(filters);
     const int token =
-        m_source->search(tags, page, ratings.isEmpty() ? QVariant() : QVariant(ratings));
+        m_source->search(tags, page, ratings.isEmpty() ? QVariant() : QVariant(ratings), blacklist);
     m_searches.insert(token, std::move(handler));
+}
+
+BlacklistList ExploreSearch::currentBlacklist() const
+{
+    panbooru::backend::Backend *backend = m_source ? m_source->appBackend() : nullptr;
+    return backend ? backend->blacklist() : BlacklistList{};
+}
+
+bool ExploreSearch::safeMode() const
+{
+    panbooru::backend::Backend *backend = m_source ? m_source->appBackend() : nullptr;
+    return backend && backend->safeMode();
 }
 
 void ExploreSearch::onSearchFinished(int token, bool ok, const QVariantList &posts, double total)
@@ -206,14 +227,29 @@ void ExploreSearch::restart(const QString &viewId, const QString &query, const Q
     m_batchError.clear();
     m_exhausted = false;
     changed();
+    // A new search: it takes the current blacklist and keeps it (docs/features/tag-blacklist.md).
     if (m_workspace)
-        m_workspace->setApplied(viewId, appliedMap(query, filtersFromMap(filters)));
+        m_workspace->setApplied(viewId,
+                                appliedMap(query, filtersFromMap(filters), currentBlacklist()));
     load(viewId, query, filters);
 }
 
 void ExploreSearch::load(const QString &viewId, const QString &query, const QVariantMap &filters)
 {
     const Filters f = filtersFromMap(filters);
+    // The view's fixed blacklist. A view with no applied search for this query (a new or
+    // branched view) is searched for the first time: it takes the current list now.
+    ViewBlacklist blacklist;
+    if (m_workspace) {
+        QVariantMap view = m_workspace->viewById(viewId);
+        view.insert("query", query);
+        blacklist = viewBlacklist(view);
+        if (!blacklist.applied) {
+            blacklist.list = currentBlacklist();
+            blacklist.applied = true;
+            m_workspace->setApplied(viewId, appliedMap(query, f, blacklist.list));
+        }
+    }
     const int id = ++m_requestId;
     m_paging = false;
     m_loading = true;
@@ -226,7 +262,8 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
     changed();
 
     const QPointer<ExploreSearch> self(this);
-    resolveWindow(f, [self, this, id, viewId, query, f](bool resolved, const Filters &window) {
+    resolveWindow(f, [self, this, id, viewId, query, f, blacklist](bool resolved,
+                                                                   const Filters &window) {
         if (!self || id != m_requestId)
             return;
         m_resolvingDates = false;
@@ -243,14 +280,14 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
         if (window.toId)
             full.toId = window.toId;
         if (f.dated() && window.resolved() && m_workspace)
-            m_workspace->setApplied(viewId, appliedMap(query, full));
+            m_workspace->setApplied(viewId, appliedMap(query, full, blacklist.list, blacklist.off));
         const QString tags = upstreamQuery(query, full);
         if (m_workspace) {
             m_workspace->rememberResultTags(viewId, tags);
             m_workspace->rememberResultPage(viewId, 0);
             m_workspace->rememberResultsFilled(viewId, false);
         }
-        fetchPage(tags, 0, full,
+        fetchPage(tags, 0, full, blacklist.sent(),
                   [this, id, viewId, query](bool ok, const QVariantList &list, double total) {
                       if (id != m_requestId)
                           return;
@@ -321,7 +358,8 @@ void ExploreSearch::loadMore()
     m_paging = true;
     m_batchError.clear();
     changed();
-    fetchPage(tags, page, f, [this, id, viewId, page](bool ok, const QVariantList &list, double total) {
+    const BlacklistList blacklist = viewBlacklist(view).sent();
+    fetchPage(tags, page, f, blacklist, [this, id, viewId, page](bool ok, const QVariantList &list, double total) {
         if (id != m_requestId)
             return;
         m_paging = false;
@@ -418,4 +456,30 @@ QVariantMap ExploreSearch::submittedFilters(const QVariantMap &requested,
 QVariantMap ExploreSearch::tagActionFilters(const QVariantMap &view, bool keep) const
 {
     return filtersToMap(panbooru::core::tagActionFilters(viewFilters(view), keep));
+}
+
+// ---- tag blacklist --------------------------------------------------------------------------
+
+QVariantMap ExploreSearch::blacklistIndicator(const QVariantMap &view) const
+{
+    const Filters f = viewFilters(view);
+    const QString viewId = view.value("id").toString();
+    QString tags =
+        m_workspace && !viewId.isEmpty() ? m_workspace->resultTagsFor(viewId) : QString();
+    if (tags.isEmpty())
+        tags = upstreamQuery(view.value("query").toString(), f);
+    const BlacklistIndicator indicator = panbooru::core::blacklistIndicator(
+        viewBlacklist(view), tags, ratingRestriction(f), currentBlacklist(), safeMode());
+    return {
+        {"state", indicator.state}, {"leftOut", indicator.leftOut}, {"skipped", indicator.skipped}};
+}
+
+QVariantMap ExploreSearch::toggledApplied(const QVariantMap &view) const
+{
+    const ViewBlacklist current = viewBlacklist(view);
+    const QString query = view.value("query").toString();
+    // "Blacklist off" searches with the blacklist again: a new search, with the current list.
+    if (current.off)
+        return appliedMap(query, viewFilters(view), currentBlacklist());
+    return appliedMap(query, viewFilters(view), current.list, true);
 }

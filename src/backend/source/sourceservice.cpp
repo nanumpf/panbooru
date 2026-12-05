@@ -4,6 +4,7 @@
 #include "backend/media/mediaref.h"
 #include "backend/net/gelboorufetcher.h"
 #include "backend/source/datewalk.h"
+#include "core/exploresearch.h"
 #include "core/posteddate.h"
 #include "core/safemode.h"
 
@@ -145,8 +146,14 @@ void SourceService::annotate(const QList<gelbooru::Post> &posts,
         this, finish);
 }
 
-void SourceService::search(const QString &query, const QStringList &ratings, qint64 pageArg,
+void SourceService::search(const QString &query, const QStringList &ratings, qint64 page,
                            Reply reply)
+{
+    searchWith(query, ratings, page, std::nullopt, std::move(reply));
+}
+
+void SourceService::searchWith(const QString &query, const QStringList &ratings, qint64 pageArg,
+                               const std::optional<core::BlacklistList> &blacklist, Reply reply)
 {
     const qint64 page = qMax<qint64>(0, pageArg);
     QString effectiveQuery = query;
@@ -162,9 +169,14 @@ void SourceService::search(const QString &query, const QStringList &ratings, qin
         }
     }
     const QString ratingText = gelbooru::compileRatingTags(effectiveRatings);
-    const QString tags = ratingText.isEmpty()
-                             ? effectiveQuery
-                             : (effectiveQuery + QLatin1Char(' ') + ratingText).trimmed();
+    QString tags = ratingText.isEmpty() ? effectiveQuery
+                                        : (effectiveQuery + QLatin1Char(' ') + ratingText).trimmed();
+    // The view's fixed blacklist, sent upstream after the safe-mode rewrite (the rewrite is
+    // repeated inside searchBlacklistTerms so the "Blacklist on" tooltip computes the same terms).
+    const core::UpstreamTerms excluded = core::searchBlacklistTerms(
+        query, ratings, blacklist ? *blacklist : backend().blacklist(), backend().safeMode());
+    if (!excluded.terms.isEmpty())
+        tags = (tags + QLatin1Char(' ') + excluded.terms.join(QLatin1Char(' '))).trimmed();
 
     m_client.request({{"s", "post"}, {"q", "index"}, {"tags", tags}, {"limit", "20"},
                       {"pid", QString::number(page)}},

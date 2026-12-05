@@ -71,7 +71,8 @@ std::optional<AlbumRow> albumRow(QSqlDatabase &db, const QString &id)
 
 /// Albums (optionally one), sorted newest update first. With `safe`, only albums marked "Show in
 /// safe mode", and counts, first items and stored cover slots only see General members.
-QJsonArray loadAlbums(QSqlDatabase &db, const DataPaths &paths, const QString &onlyId, bool safe)
+QJsonArray loadAlbums(QSqlDatabase &db, const DataPaths &paths, const QString &onlyId, bool safe,
+                      const core::BlacklistList &blacklist)
 {
     const QString visible = safe ? QStringLiteral(" show_in_safe_mode = 1 ") : QString();
     QSqlQuery rowsQuery =
@@ -146,7 +147,7 @@ QJsonArray loadAlbums(QSqlDatabase &db, const DataPaths &paths, const QString &o
                 allStored.append(slot);
     for (const QStringList &list : firstItems)
         allFirst += list;
-    const CoverContext context = buildCoverContext(db, paths, allStored, allFirst);
+    const CoverContext context = buildCoverContext(db, paths, allStored, allFirst, blacklist);
 
     QJsonArray out;
     for (const AlbumRow &row : rows) {
@@ -232,17 +233,18 @@ bool albumExists(QSqlDatabase &db, const QString &id, bool safe)
         .next();
 }
 
-QJsonObject listAlbumCollection(QSqlDatabase &db, const DataPaths &paths, bool safe)
+QJsonObject listAlbumCollection(QSqlDatabase &db, const DataPaths &paths, bool safe,
+                                const core::BlacklistList &blacklist)
 {
     releaseUnreferencedCoverPreviews(db, paths);
-    const QJsonArray albums = loadAlbums(db, paths, QString(), safe);
+    const QJsonArray albums = loadAlbums(db, paths, QString(), safe, blacklist);
     return {{"albums", albums}, {"albumSidebar", sidebarFor(albums)}};
 }
 
 std::optional<QJsonObject> readAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id,
-                                     bool safe)
+                                     bool safe, const core::BlacklistList &blacklist)
 {
-    const QJsonArray albums = loadAlbums(db, paths, id, safe);
+    const QJsonArray albums = loadAlbums(db, paths, id, safe, blacklist);
     if (albums.isEmpty())
         return std::nullopt;
     return albums.first().toObject();

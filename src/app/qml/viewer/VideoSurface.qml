@@ -10,6 +10,10 @@ Item {
     required property var post
     required property string mediaBase
     property string posterUrl: ""
+    /// Loads but does not start playing (a blurred blacklisted post); playback starts as usual
+    /// once it turns false.
+    property bool holdPlayback: false
+    property bool _held: false
     /// Clicks toggle playback after the double-click interval; double-click asks for fullscreen.
     signal fullscreenToggle()
     signal interacted()
@@ -62,6 +66,7 @@ Item {
         player.stop();
         player.source = "";
         _started = false;
+        _held = false;
         _resolveFailed = false;
         if (!base)
             return;
@@ -75,6 +80,15 @@ Item {
         });
     }
     onMediaBaseChanged: _load()
+    onHoldPlaybackChanged: {
+        if (holdPlayback && playing) {
+            player.pause();
+            _held = true;
+        } else if (!holdPlayback && _held) {
+            _held = false;
+            _startPlayback();
+        }
+    }
 
     Component.onCompleted: {
         const pref = MediaLogic.readPlaybackPreference();
@@ -108,13 +122,21 @@ Item {
             if (root._started || !(st === MediaPlayer.LoadedMedia || st === MediaPlayer.BufferedMedia))
                 return;
             root._started = true;
-            const saved = MediaLogic.savedPosition(root.post.id);
-            if (saved !== null && saved !== undefined && saved > 0) {
-                player.position = saved * 1000;
+            if (root.holdPlayback) {
+                root._held = true;
                 player.pause();
-            } else {
-                player.play();
+                return;
             }
+            root._startPlayback();
+        }
+    }
+    function _startPlayback() {
+        const saved = MediaLogic.savedPosition(root.post.id);
+        if (saved !== null && saved !== undefined && saved > 0) {
+            player.position = saved * 1000;
+            player.pause();
+        } else {
+            player.play();
         }
     }
 
@@ -133,6 +155,7 @@ Item {
         }
     }
     TapHandler {
+        enabled: !root.holdPlayback
         onTapped: (point, button) => {
             if (tapCount === 1)
                 clickTimer.restart();

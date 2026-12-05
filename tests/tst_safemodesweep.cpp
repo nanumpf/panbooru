@@ -58,6 +58,8 @@ const QStringList kRoutes{
 const QHash<QString, QString> kNotSwept{
     {"SourceService::search", "swept below in a normal workspace to collect refs; safe-mode "
                               "search filtering is covered by tst_safemodebackend"},
+    {"SourceService::searchWith", "SourceService::search with a fixed tag blacklist; same "
+                                  "safe-mode path (tst_blacklistupstream covers the safe terms)"},
     {"SourceService::dateBounds", "returns post ids only"},
     {"SourceService::tags", "tag metadata only, no posts"},
     {"SourceService::autocomplete", "tag names only, no posts"},
@@ -401,10 +403,16 @@ private slots:
                 });
             for (const QString &q : queries)
                 for (const QString &sort : {"", "Oldest"})
-                    addTyped("AlbumService::albumPage", id + " " + q + " " + sort, [albumService, id, q, sort](Reply r) {
-                        albumService->albumPage(id, q, sort, std::move(r));
-                    });
-            addTyped("AlbumService::albumPage", id, [albumService, id](Reply r) { albumService->albumPage(id, {}, {}, std::move(r)); });
+                    addTyped("AlbumService::albumPage", id + " " + q + " " + sort,
+                             [albumService, id, q, sort](Reply r) {
+                                 albumService->albumPage(id, q, sort,
+                                                         library::SearchBlacklist::Mode::Blur,
+                                                         std::move(r));
+                             });
+            addTyped("AlbumService::albumPage", id, [albumService, id](Reply r) {
+                albumService->albumPage(id, {}, {}, library::SearchBlacklist::Mode::Blur,
+                                        std::move(r));
+            });
         }
         for (const QString &q : {"", "cat", "dog", "fish", "rating"})
             addTyped("AlbumService::listSavedSearches", q, [albumService, q](Reply r) { albumService->listSavedSearches(q, {}, std::move(r)); });
@@ -425,11 +433,14 @@ private slots:
         });
         for (const QString &p : patterns)
             addTyped("ItemService::favoriteSuggestions", p, [items, p](Reply r) { items->favoriteSuggestions(p, std::move(r)); });
-        addTyped("ItemService::favoritesPage", "", [items](Reply r) { items->favoritesPage({}, {}, std::move(r)); });
+        addTyped("ItemService::favoritesPage", "", [items](Reply r) {
+            items->favoritesPage({}, {}, library::SearchBlacklist::Mode::Blur, std::move(r));
+        });
         for (const QString &q : queries)
             for (const QString &sort : {"Newest", "Oldest", "Score", "Random"})
                 addTyped("ItemService::favoritesPage", q + " " + sort, [items, q, sort](Reply r) {
-                    items->favoritesPage(q, sort, std::move(r));
+                    items->favoritesPage(q, sort, library::SearchBlacklist::Mode::Blur,
+                                         std::move(r));
                 });
         addTyped("ItemService::currentRemoval", "", [items](Reply r) { items->currentRemoval(std::move(r)); });
         addTyped("ItemService::itemsById", "", [items, itemIds](Reply r) { items->itemsById(itemIds, std::move(r)); });

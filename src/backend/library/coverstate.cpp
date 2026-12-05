@@ -1,6 +1,7 @@
 #include "backend/library/coverstate.h"
 
 #include "backend/library/collectionsql.h"
+#include "backend/library/itemjson.h"
 
 #include <QDir>
 #include <QFile>
@@ -32,7 +33,10 @@ QJsonObject itemView(const QString &itemId, const CoverContext &context)
               QString::fromLatin1(QUrl::toPercentEncoding(itemId));
     else if (context.previews.contains(itemId))
         src = context.previews.value(itemId);
-    return {{"itemId", itemId}, {"available", available}, {"src", src}};
+    return {{"itemId", itemId},
+            {"available", available},
+            {"src", src},
+            {"blacklisted", context.blacklisted.contains(itemId)}};
 }
 
 } // namespace
@@ -70,10 +74,24 @@ QString coverPreviewFile(const DataPaths &paths, const QString &itemId)
 }
 
 CoverContext buildCoverContext(QSqlDatabase &db, const DataPaths &paths, const QStringList &stored,
-                               const QStringList &firstItems)
+                               const QStringList &firstItems, const core::BlacklistList &blacklist)
 {
     CoverContext context;
     context.known = knownItems(db, stored + firstItems);
+    if (!blacklist.isEmpty()) {
+        const core::BlacklistMatcher matcher(blacklist);
+        for (const QString &id : context.known) {
+            library::SavedRow row;
+            if (!library::loadSavedRow(db, id, &row))
+                continue;
+            QStringList tags;
+            for (const QJsonValue &tag : row.snapshot.value(QLatin1String("tags")).toArray())
+                tags.append(tag.toString());
+            if (!matcher.match(tags, row.snapshot.value(QLatin1String("rating")).toString())
+                     .isEmpty())
+                context.blacklisted.insert(id);
+        }
+    }
     for (const QString &id : stored) {
         if (id.isNull() || context.known.contains(id) || context.previews.contains(id))
             continue;

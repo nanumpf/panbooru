@@ -11,6 +11,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "backend/library/search.h"
 #include "libraryutil.h"
 
 /// Backend access of one collection view (an album's contents or the favorites list): search with
@@ -19,6 +20,11 @@
 ///   CollectionController { id: data; kind: "album"; albumId: "..." }   // or kind: "favorites"
 ///   data.load(query, sort, function (r) { r.ok; r.data = {album, items, query, searched,
 ///                                         explanation, sort}; r.code === "NOT_FOUND" ... })
+///
+/// `blacklistMode` ("blur" | "hide" | "show", bind it to `Prefs.blacklistCollectionsMode`) is the
+/// tag blacklist's treatment of the collection (docs/features/tag-blacklist.md): Blur marks items
+/// `blacklisted` with their `blacklistTag`, Hide leaves them out. Changing it, or the blacklist
+/// itself (`Backend::changed("blacklist")`), fires `contentChanged()`.
 ///
 /// Changes arrive in two grades. Removals and item updates are patched in place:
 /// `postsRemoved(ids)` (drop those rows) and `postsUpdated(items)` (replace those rows; same shape
@@ -32,6 +38,8 @@ class CollectionController : public QObject, public panbooru::app::BackendClient
     QML_NAMED_ELEMENT(CollectionController)
     Q_PROPERTY(QString kind READ kind WRITE setKind NOTIFY kindChanged)
     Q_PROPERTY(QString albumId READ albumId WRITE setAlbumId NOTIFY albumIdChanged)
+    Q_PROPERTY(
+        QString blacklistMode READ blacklistMode WRITE setBlacklistMode NOTIFY blacklistModeChanged)
 
 public:
     using Done = panbooru::app::library::Done;
@@ -46,6 +54,8 @@ public:
     void setKind(const QString &kind);
     QString albumId() const { return m_albumId; }
     void setAlbumId(const QString &id);
+    QString blacklistMode() const { return m_blacklistMode; }
+    void setBlacklistMode(const QString &mode);
 
     /// Loads the collection (page data). Also notes the removal id of the page layout.
     Q_INVOKABLE void load(const QString &query, const QString &sort, const QJSValue &callback);
@@ -62,6 +72,7 @@ public:
 signals:
     void kindChanged();
     void albumIdChanged();
+    void blacklistModeChanged();
     void contentChanged();
     void postsRemoved(const QStringList &ids);
     void postsUpdated(const QVariantList &items);
@@ -72,9 +83,11 @@ protected:
 
 private:
     bool isAlbum() const { return m_kind == QLatin1String("album"); }
+    panbooru::backend::library::SearchBlacklist::Mode mode() const;
 
     QString m_kind = QStringLiteral("favorites");
     QString m_albumId;
+    QString m_blacklistMode = QStringLiteral("blur");
     QTimer m_debounce;
     /// Set while a LibraryDelta of this event was patched in: the `changed` that follows it
     /// needs no reload.

@@ -83,6 +83,11 @@ Item {
         }
     }
 
+    function coverFace(album) {
+        const cover = album.cover;
+        if (!cover) return null;
+        return (cover.saved ? (cover.slots || [])[0] : (cover.firstItems || [])[0]) || null;
+    }
     function coverSrc(album) {
         const cover = album.cover;
         if (!cover) return "";
@@ -377,6 +382,7 @@ Item {
                 label: modelData.name
                 iconName: "book-image"
                 coverSource: root.coverSrc(modelData)
+                coverBlurred: CollectionData.faceBlurred(root.coverFace(modelData))
                 kind: modelData.kind
                 active: Router.page === "album" && Router.params.id === modelData.id
                 dropTarget: root.dropTarget === modelData.id

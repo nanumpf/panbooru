@@ -23,7 +23,8 @@ namespace
 const char *const kSelect =
     "select id, operation, destination_kind, destination_album_id, source_kind, source_album_id, "
     "query, rating, media, sort, posted_from, posted_to, from_id, to_id, random_seed, excluded_ids, "
-    "page_cursor, added_count, examined_count, total, state, phase, error from collection_imports";
+    "page_cursor, added_count, examined_count, total, state, phase, error, blacklist "
+    "from collection_imports";
 
 ImportRow rowFrom(QSqlQuery &q)
 {
@@ -58,6 +59,7 @@ ImportRow rowFrom(QSqlQuery &q)
     r.state = q.value(i++).toString();
     r.phase = q.value(i++).toString();
     r.error = q.value(i++).toString();
+    r.blacklist = q.value(i++).toString();
     return r;
 }
 
@@ -280,7 +282,8 @@ QJsonArray listImports(QSqlDatabase &db, bool safe)
 }
 
 CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optional<qint64> fromId,
-                          std::optional<qint64> toId, qint64 now, bool safe)
+                          std::optional<qint64> toId, qint64 now, bool safe,
+                          const core::BlacklistList &blacklist)
 {
     QString operation = QStringLiteral("add");
     if (draft.contains(QStringLiteral("operation"))) {
@@ -364,6 +367,15 @@ CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optio
             seed = QRandomGenerator::global()->bounded(10'001);
     }
 
+    // The blacklist is fixed now: a resumed import sends the same terms
+    // (docs/features/tag-blacklist.md). Only Gelbooru searches send it.
+    const bool remote =
+        source == QLatin1String("gelbooru") || source == QLatin1String("saved-search");
+    const QVariant storedBlacklist =
+        remote && !blacklist.isEmpty()
+            ? QVariant(QString::fromUtf8(
+                  QJsonDocument(core::blacklistToJson(blacklist)).toJson(QJsonDocument::Compact)))
+            : QVariant(QMetaType(QMetaType::QString));
     const QString id = newId();
     QSqlQuery insertQuery(db);
     const bool ok = run(
@@ -372,14 +384,14 @@ CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optio
             "insert into collection_imports (id, operation, destination_kind, destination_album_id, "
             "source_kind, source_album_id, query, rating, media, sort, posted_from, posted_to, from_id, "
             "to_id, random_seed, excluded_ids, page_cursor, added_count, total, state, error, lease_until, "
-            "created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, null, "
-            "'queued', null, null, ?, ?)"),
+            "created_at, updated_at, blacklist) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+            "0, 0, null, 'queued', null, null, ?, ?, ?)"),
         {id, operation, destination, nullable(albumId), source, nullable(sourceAlbumId),
          applied.applied.query, jsonText(applied.applied.rating), jsonText(applied.applied.media),
          dateAdded ? QStringLiteral("Date added") : applied.applied.sort, nonNull(applied.applied.postedFrom),
          nonNull(applied.applied.postedTo), fromId ? QVariant(*fromId) : QVariant(QMetaType(QMetaType::LongLong)),
          toId ? QVariant(*toId) : QVariant(QMetaType(QMetaType::LongLong)), seed, jsonText(excluded), now,
-         now},
+         now, storedBlacklist},
         &insertQuery);
     if (!ok)
         return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Import could not be stored ") + insertQuery.lastError().text());
@@ -583,6 +595,14 @@ QString upstreamTags(const ImportRow &row, const collection::AppliedSearch &appl
     QStringList parts{applied.query, gelbooru::compileRatingTags(lower)};
     parts += core::postedWindowTags(window);
     parts << sortTag(applied.sort, row.randomSeed) << mediaTag(applied.media);
+    if (!row.blacklist.isEmpty()) {
+        const core::BlacklistList list =
+            core::blacklistFromJson(QJsonDocument::fromJson(row.blacklist.toUtf8()).object());
+        // The rating filter restricts only when it leaves some rating out (as compiled above).
+        const QStringList restriction =
+            gelbooru::compileRatingTags(lower).isEmpty() ? QStringList() : lower;
+        parts += core::upstreamTerms(list, applied.query, restriction, false).terms;
+    }
     parts.removeAll(QString());
     return parts.join(u' ').trimmed();
 }

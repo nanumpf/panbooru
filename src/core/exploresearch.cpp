@@ -1,6 +1,7 @@
 #include "exploresearch.h"
 
 #include "postedwindow.h"
+#include "safemode.h"
 
 #include <QRegularExpression>
 
@@ -122,7 +123,8 @@ SearchFilters viewFilters(const QVariantMap &view)
     return f;
 }
 
-QVariantMap appliedMap(const QString &query, const SearchFilters &f)
+QVariantMap appliedMap(const QString &query, const SearchFilters &f, const BlacklistList &blacklist,
+                       bool blacklistOff)
 {
     QVariantMap m{{"query", query},
                   {"rating", variantList(f.rating)},
@@ -138,6 +140,10 @@ QVariantMap appliedMap(const QString &query, const SearchFilters &f)
         m.insert("fromId", double(*f.fromId));
     if (f.toId)
         m.insert("toId", double(*f.toId));
+    if (!blacklist.isEmpty())
+        m.insert("blacklist", blacklistToJson(blacklist).toVariantMap());
+    if (blacklistOff)
+        m.insert("blacklistOff", true);
     return m;
 }
 
@@ -237,6 +243,60 @@ QVariantMap searchScope(const QString &query, const SearchFilters &f)
 QStringList ratingRestriction(const SearchFilters &f)
 {
     return f.rating.size() < exploreRatingChoices().size() ? f.rating : QStringList();
+}
+
+ViewBlacklist viewBlacklist(const QVariantMap &view)
+{
+    const QVariant applied = view.value("applied");
+    if (!applied.isValid() || applied.isNull())
+        return {};
+    const QVariantMap a = applied.toMap();
+    if (!a.contains("query") || a.value("query").toString() != view.value("query").toString())
+        return {};
+    ViewBlacklist out;
+    out.applied = true;
+    out.list = blacklistFromJson(QJsonValue::fromVariant(a.value("blacklist")));
+    out.off = a.value("blacklistOff").toBool();
+    return out;
+}
+
+UpstreamTerms searchBlacklistTerms(const QString &tags, const QStringList &ratings,
+                                   const BlacklistList &list, bool safe)
+{
+    if (list.isEmpty())
+        return {};
+    QString query = tags;
+    QStringList restriction = ratings;
+    if (safe) {
+        query = stripRatingTerms(tags);
+        restriction = safeRatings(ratings);
+    }
+    QSet<QString> distinct;
+    for (const QString &r : restriction)
+        if (const QString n = normalizeRating(r); !n.isEmpty())
+            distinct.insert(n);
+    if (distinct.size() >= exploreRatingChoices().size())
+        restriction.clear();
+    return upstreamTerms(list, query, restriction, safe);
+}
+
+BlacklistIndicator blacklistIndicator(const ViewBlacklist &view, const QString &tags,
+                                      const QStringList &ratings, const BlacklistList &current,
+                                      bool safe)
+{
+    BlacklistIndicator out;
+    if (view.off) {
+        if (!current.isEmpty())
+            out.state = QStringLiteral("off");
+        return out;
+    }
+    const UpstreamTerms terms = searchBlacklistTerms(tags, ratings, view.list, safe);
+    for (const QString &term : terms.terms)
+        out.leftOut.append(term.mid(1));
+    out.skipped = terms.skipped;
+    if (!out.leftOut.isEmpty() || !out.skipped.isEmpty())
+        out.state = QStringLiteral("on");
+    return out;
 }
 
 SearchFilters submittedFilters(const QVariantMap &requested, const SearchFilters &previous,

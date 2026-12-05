@@ -1,0 +1,412 @@
+// Tag blacklist sent upstream (docs/features/tag-blacklist.md, "Explore: left out upstream" and
+// the Gelbooru and import parts of "Behavior and rules").
+
+#include "backend/jobs/collectionimportservice.h"
+#include "backend/net/gelboorufetcher.h"
+#include "backendtestutil.h"
+#include "core/exploresearch.h"
+#include "core/navigation.h"
+#include "exploresearch.h"
+#include "fakehttpserver.h"
+#include "jobsfakes.h"
+#include "sourcecontroller.h"
+#include "svccall.h"
+#include "workspacecontroller.h"
+
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSettings>
+#include <QSqlQuery>
+#include <QTemporaryDir>
+#include <QUrlQuery>
+#include <QtTest>
+
+using namespace panbooru::backend;
+namespace core = panbooru::core;
+
+namespace
+{
+
+QJsonObject samplePost()
+{
+    QFile f(QFileInfo(QStringLiteral(__FILE__)).absolutePath() + "/fixtures/gelbooru/posts.json");
+    if (!f.open(QIODevice::ReadOnly))
+        qFatal("missing fixture posts.json");
+    return QJsonDocument::fromJson(f.readAll()).object().value("post").toArray().first().toObject();
+}
+
+/// Gelbooru page `pid` of a result set of `total` posts.
+QByteArray gelbooruPage(int pid, int total)
+{
+    static const QJsonObject sample = samplePost();
+    const int perPage = core::explorePageSize;
+    QJsonArray posts;
+    for (int i = pid * perPage; i < std::min(total, (pid + 1) * perPage); ++i) {
+        QJsonObject p = sample;
+        const int id = 1'000'000 + total - i;
+        p.insert("id", id);
+        const QString md5 = QStringLiteral("%1").arg(id, 32, 10, QLatin1Char('0'));
+        p.insert("md5", md5);
+        p.insert("image", md5 + ".jpg");
+        posts.append(p);
+    }
+    QJsonObject root{
+        {"@attributes",
+         QJsonObject{{"limit", perPage}, {"offset", pid * perPage}, {"count", total}}}};
+    if (!posts.isEmpty())
+        root.insert("post", posts);
+    return QJsonDocument(root).toJson(QJsonDocument::Compact);
+}
+
+QUrlQuery queryOf(const FakeRequest &request)
+{
+    return QUrlQuery(QUrl(QString::fromUtf8(request.target)).query());
+}
+
+QString tagsOf(const FakeRequest &request)
+{
+    return queryOf(request).queryItemValue("tags", QUrl::FullyDecoded);
+}
+
+core::BlacklistList list(const QStringList &tags, const QStringList &ratings = {})
+{
+    core::BlacklistList l;
+    l.tags = tags;
+    l.ratings = ratings;
+    return l;
+}
+
+QVariantMap filters(const core::SearchFilters &f = core::defaultSearchFilters())
+{
+    return core::filtersToMap(f);
+}
+
+} // namespace
+
+class TstBlacklistUpstream : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_settingsDir;
+
+    struct Fixture {
+        TestBackend tb;
+        FakeHttpServer server;
+        SourceController source;
+        WorkspaceController workspace;
+        ExploreSearch search;
+
+        Fixture()
+            : server([](const FakeRequest &r) {
+                  return FakeResponse::json(
+                      200, gelbooruPage(queryOf(r).queryItemValue("pid").toInt(), 45));
+              }),
+              source(tb.backend.get()), workspace(tb.backend.get())
+        {
+            auto *f = qobject_cast<GelbooruFetcher *>(tb.backend->fetcher());
+            f->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+            search.setSource(&source);
+            search.setWorkspace(&workspace);
+        }
+
+        bool openWorkspace(bool safe = false)
+        {
+            workspace.createWorkspace("Test", safe);
+            if (!QTest::qWaitFor([&] { return workspace.phase() == "ready"; }, 5000))
+                return false;
+            if (workspace.activeId().isEmpty())
+                workspace.startSearch();
+            search.setReady(true);
+            return !workspace.activeId().isEmpty();
+        }
+
+        void setBlacklist(const core::BlacklistList &l)
+        {
+            tb.backend->setBlacklist(tb.backend->blacklistWorkspace(), l);
+        }
+
+        bool waitIdle(int ms = 5000)
+        {
+            return QTest::qWaitFor([&] { return !search.loading() && !search.paging(); }, ms);
+        }
+
+        QString lastTags() const { return tagsOf(server.requests().last()); }
+
+        /// A search from the search row, as ExplorePage runs it: the view's query, then restart.
+        void run(const QString &query)
+        {
+            workspace.replaceTag(query);
+            search.restart(workspace.activeId(), query, filters());
+        }
+    };
+
+private slots:
+    void initTestCase()
+    {
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
+    }
+
+    // ---- core ----
+
+    void termsForBlacklistedAskedAndExcludedTags()
+    {
+        const core::BlacklistList l =
+            list({"gore", "blood", "spider", "artist_name"}, {"explicit"});
+        // Normal workspace: the query asks for blood (skipped), already excludes spider (not sent
+        // twice), and every rating is selected (no restriction).
+        core::UpstreamTerms t = core::searchBlacklistTerms(
+            "scenery blood -spider", {"General", "Sensitive", "Questionable", "Explicit"}, l,
+            false);
+        QCOMPARE(t.terms, (QStringList{"-gore", "-artist_name", "-rating:explicit"}));
+        QCOMPARE(t.skipped, (QStringList{"blood"}));
+        // A rating the filter selects wins as well.
+        t = core::searchBlacklistTerms("scenery", {"explicit"}, l, false);
+        QCOMPARE(t.terms, (QStringList{"-gore", "-blood", "-spider", "-artist_name"}));
+        QCOMPARE(t.skipped, (QStringList{"rating:explicit"}));
+
+        // Safe workspace: no rating terms, and the query's own rating terms are dropped first.
+        t = core::searchBlacklistTerms("scenery blood -spider rating:explicit", {}, l, true);
+        QCOMPARE(t.terms, (QStringList{"-gore", "-artist_name"}));
+        QCOMPARE(t.skipped, (QStringList{"blood"}));
+
+        QVERIFY(core::searchBlacklistTerms("cat", {}, {}, false).terms.isEmpty());
+    }
+
+    void viewBlacklistFollowsTheAppliedQuery()
+    {
+        const core::BlacklistList l = list({"gore"});
+        const QVariantMap applied = core::appliedMap("cat", core::defaultSearchFilters(), l);
+        core::ViewBlacklist vb = core::viewBlacklist({{"query", "cat"}, {"applied", applied}});
+        QVERIFY(vb.applied);
+        QCOMPARE(vb.list, l);
+        QVERIFY(!vb.off);
+        QCOMPARE(vb.sent(), l);
+        // Another query: a new search.
+        QVERIFY(!core::viewBlacklist({{"query", "dog"}, {"applied", applied}}).applied);
+        // Searched without the blacklist: nothing is sent.
+        const QVariantMap off = core::appliedMap("cat", core::defaultSearchFilters(), l, true);
+        vb = core::viewBlacklist({{"query", "cat"}, {"applied", off}});
+        QVERIFY(vb.off);
+        QVERIFY(vb.sent().isEmpty());
+
+        // The map round-trips through AppliedView (the checkpoint's form).
+        const auto parsed = core::appliedFromJson(QJsonObject::fromVariantMap(off));
+        QVERIFY(parsed);
+        QCOMPARE(parsed->blacklist, l);
+        QVERIFY(parsed->blacklistOff);
+    }
+
+    void indicatorStates()
+    {
+        const core::BlacklistList l = list({"gore", "blood"});
+        core::ViewBlacklist on{l, false, true};
+        core::BlacklistIndicator i = core::blacklistIndicator(on, "scenery blood", {}, l, false);
+        QCOMPARE(i.state, QString("on"));
+        QCOMPARE(i.leftOut, (QStringList{"gore"}));
+        QCOMPARE(i.skipped, (QStringList{"blood"}));
+        // A view searched with an empty list shows nothing.
+        QCOMPARE(core::blacklistIndicator({{}, false, true}, "cat", {}, l, false).state, QString());
+        // "Blacklist off" shows while there is a list to search with.
+        QCOMPARE(core::blacklistIndicator({l, true, true}, "cat", {}, l, false).state,
+                 QString("off"));
+        QCOMPARE(core::blacklistIndicator({l, true, true}, "cat", {}, {}, false).state, QString());
+    }
+
+    // ---- Explore searches ----
+
+    void searchSendsTheFixedList()
+    {
+        Fixture fx;
+        QVERIFY(fx.openWorkspace());
+        fx.setBlacklist(list({"gore", "blood", "spider"}, {"explicit"}));
+        fx.run("scenery blood -spider");
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("scenery blood -spider -gore -rating:explicit"));
+        const QVariantMap indicator = fx.search.blacklistIndicator(fx.workspace.activeViewMap());
+        QCOMPARE(indicator.value("state").toString(), QString("on"));
+        QCOMPARE(indicator.value("leftOut").toStringList(),
+                 (QStringList{"gore", "rating:explicit"}));
+        QCOMPARE(indicator.value("skipped").toStringList(), (QStringList{"blood"}));
+
+        // Editing the blacklist affects only the next search: the next page keeps the old list.
+        fx.setBlacklist(list({"cat"}));
+        fx.search.loadMore();
+        QTRY_COMPARE(fx.server.requests().size(), 2);
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(queryOf(fx.server.requests().last()).queryItemValue("pid"), QString("1"));
+        QCOMPARE(fx.lastTags(), QString("scenery blood -spider -gore -rating:explicit"));
+
+        // A new search takes the current list.
+        fx.run("scenery");
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("scenery -cat"));
+    }
+
+    void safeWorkspaceSendsNoRatingTerms()
+    {
+        Fixture fx;
+        QVERIFY(fx.openWorkspace(true));
+        fx.setBlacklist(list({"gore", "blood"}, {"explicit"}));
+        fx.run("scenery blood rating:explicit");
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("scenery blood rating:general -gore"));
+    }
+
+    void newViewTakesTheCurrentListOnFirstLoad()
+    {
+        Fixture fx;
+        QVERIFY(fx.openWorkspace());
+        fx.setBlacklist(list({"gore"}));
+        // A branched view has no applied search: its first load is a new search.
+        const QString id = fx.workspace.newView("cat", true);
+        fx.search.load(id, "cat", filters());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("cat -gore"));
+        const core::ViewBlacklist vb = core::viewBlacklist(fx.workspace.viewById(id));
+        QVERIFY(vb.applied);
+        QCOMPARE(vb.list, list({"gore"}));
+    }
+
+    void blacklistOffViewSendsNoTerms()
+    {
+        Fixture fx;
+        QVERIFY(fx.openWorkspace());
+        fx.setBlacklist(list({"gore"}, {"explicit"}));
+        fx.run("cat");
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("cat -gore -rating:explicit"));
+
+        // "Blacklist on" clicked: the same search without the blacklist, as a new view.
+        const QVariantMap off = fx.search.toggledApplied(fx.workspace.activeViewMap());
+        const QString offId = fx.workspace.newView("cat", true);
+        fx.workspace.setApplied(offId, off);
+        fx.workspace.chooseView(offId);
+        fx.search.load(offId, "cat", fx.search.filtersOf(fx.workspace.activeViewMap()));
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("cat"));
+        QCOMPARE(
+            fx.search.blacklistIndicator(fx.workspace.activeViewMap()).value("state").toString(),
+            QString("off"));
+        fx.search.loadMore();
+        QTRY_COMPARE(fx.server.requests().size(), 3);
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("cat"));
+
+        // "Blacklist off" clicked: with the current list again.
+        fx.setBlacklist(list({"spider"}));
+        const QVariantMap on = fx.search.toggledApplied(fx.workspace.activeViewMap());
+        const QString onId = fx.workspace.newView("cat", true);
+        fx.workspace.setApplied(onId, on);
+        fx.search.load(onId, "cat", filters());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("cat -spider"));
+    }
+
+    void listSurvivesTheCheckpoint()
+    {
+        Fixture fx;
+        QVERIFY(fx.openWorkspace());
+        fx.setBlacklist(list({"gore"}, {"explicit"}));
+        fx.run("cat");
+        QVERIFY(fx.waitIdle());
+        fx.workspace.flushCheckpoint();
+
+        auto storedApplied = [&]() -> std::optional<core::AppliedView> {
+            QString text;
+            fx.tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                q.exec("select checkpoint from workspaces");
+                if (q.next())
+                    text = q.value(0).toString();
+            });
+            const QJsonObject checkpoint = QJsonDocument::fromJson(text.toUtf8()).object();
+            for (const QJsonValue &v : checkpoint.value("views").toArray()) {
+                const core::ExplorationView view = core::viewFromJson(v.toObject());
+                if (view.query == "cat")
+                    return view.applied;
+            }
+            return std::nullopt;
+        };
+        QTRY_VERIFY(storedApplied().has_value() && !storedApplied()->blacklist.isEmpty());
+        QCOMPARE(storedApplied()->blacklist, list({"gore"}, {"explicit"}));
+        QVERIFY(!storedApplied()->blacklistOff);
+    }
+
+    // ---- collection imports ----
+
+    void importSendsTheListItWasQueuedWith()
+    {
+        jobstest::DataDir data;
+        QString id;
+        {
+            auto backend = data.open();
+            backend->setBlacklist(QStringLiteral("w"), list({"gore", "blood"}, {"explicit"}));
+            auto fake = std::make_unique<FakeFetcher>();
+            fake->handler = [](const QUrlQuery &q) -> std::optional<QByteArray> {
+                const int pid = q.queryItemValue("pid").toInt();
+                if (pid >= 1)
+                    return std::nullopt; // the process dies while this request is in flight
+                return jobstest::postsPage(pid, 45);
+            };
+            FakeFetcher *raw = fake.get();
+            backend->setFetcher(std::move(fake));
+            const Result created =
+                svc::createImport(*backend, QJsonObject{{"destination", "favorite"},
+                                                        {"source", "gelbooru"},
+                                                        {"query", "cat blood"}});
+            QVERIFY(created.ok);
+            id = created.data.toObject().value("import").toObject().value("id").toString();
+            QTRY_VERIFY_WITH_TIMEOUT(raw->pids() == (QList<int>{0, 1}), 10000);
+            QCOMPARE(raw->requests.at(0).queryItemValue("tags", QUrl::FullyDecoded),
+                     QString("cat blood -gore -rating:explicit"));
+        }
+        {
+            // Resumed after a restart with another list: the stored one is still sent.
+            auto backend = data.open();
+            backend->setBlacklist(QStringLiteral("w"), list({"spider"}));
+            auto fake = std::make_unique<FakeFetcher>();
+            fake->handler = [](const QUrlQuery &q) -> std::optional<QByteArray> {
+                return jobstest::postsPage(q.queryItemValue("pid").toInt(), 45);
+            };
+            FakeFetcher *raw = fake.get();
+            backend->setFetcher(std::move(fake));
+            QTRY_COMPARE_WITH_TIMEOUT(svc::getImport(*backend, id)
+                                          .data.toObject()
+                                          .value("import")
+                                          .toObject()
+                                          .value("state")
+                                          .toString(),
+                                      QString("succeeded"), 10000);
+            QVERIFY(!raw->requests.isEmpty());
+            for (const QUrlQuery &q : raw->requests)
+                QCOMPARE(q.queryItemValue("tags", QUrl::FullyDecoded),
+                         QString("cat blood -gore -rating:explicit"));
+        }
+    }
+
+    void localAndFavoriteImportsStoreNoList()
+    {
+        jobstest::DataDir data;
+        auto backend = data.open();
+        backend->setBlacklist(QStringLiteral("w"), list({"gore"}));
+        const Result created = svc::createImport(
+            *backend,
+            QJsonObject{{"destination", "favorite"}, {"source", "favorites"}, {"query", ""}});
+        QVERIFY2(created.ok, qPrintable(created.message));
+        QVariant stored;
+        backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.exec("select blacklist from collection_imports");
+            if (q.next())
+                stored = q.value(0);
+        });
+        QVERIFY(stored.isNull());
+    }
+};
+
+QTEST_MAIN(TstBlacklistUpstream)
+#include "tst_blacklistupstream.moc"

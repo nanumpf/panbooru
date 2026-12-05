@@ -578,11 +578,15 @@ void CollectionImportService::create(const QJsonObject &draft, Reply reply)
     if (refuseWrite(reply))
         return;
     const bool safe = backend().safeMode();
-    const auto store = [this, draft, safe](std::optional<qint64> fromId, std::optional<qint64> toId,
-                                           Reply reply) {
+    // Gelbooru searches leave the blacklist out upstream; the list is fixed as the import is
+    // queued (docs/features/tag-blacklist.md).
+    const core::BlacklistList blacklist = backend().blacklist();
+    const auto store = [this, draft, safe, blacklist](std::optional<qint64> fromId,
+                                                      std::optional<qint64> toId, Reply reply) {
         runDb(std::move(reply),
-              [draft, fromId, toId, safe](QSqlDatabase &db) {
-                  const CreateResult r = createImport(db, draft, fromId, toId, nowMs(), safe);
+              [draft, fromId, toId, safe, blacklist](QSqlDatabase &db) {
+                  const CreateResult r =
+                      createImport(db, draft, fromId, toId, nowMs(), safe, blacklist);
                   if (!r.ok)
                       return Result::error(r.code, r.message);
                   return Result::success(QJsonObject{{"import", r.view}});

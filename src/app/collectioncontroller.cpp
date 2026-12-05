@@ -38,6 +38,10 @@ void CollectionController::backendChanged()
         return;
     connect(be, &backend::Backend::delta, this, &CollectionController::onDelta);
     connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
+        if (kind == QLatin1String("blacklist")) {
+            m_debounce.start(); // collections use the current list
+            return;
+        }
         if (kind != QLatin1String("favorites") && kind != QLatin1String("albums")
             && kind != QLatin1String("items"))
             return;
@@ -59,11 +63,15 @@ void CollectionController::onDelta(const backend::LibraryDelta &change)
         break;
     case Kind::ItemUpdated:
         if (auto *items = service<backend::library::ItemService>())
-            items->itemsById({change.itemId}, replyOn(this, [this](const Result &r) {
-                const QVariantList rows = r.data.toObject().value("items").toArray().toVariantList();
-                if (r.ok && !rows.isEmpty())
-                    emit postsUpdated(rows);
-            }));
+            items->itemsById({change.itemId}, mode(),
+                             replyOn(this, [this, id = change.itemId](const Result &r) {
+                                 const QVariantList rows =
+                                     r.data.toObject().value("items").toArray().toVariantList();
+                                 if (r.ok && !rows.isEmpty())
+                                     emit postsUpdated(rows);
+                                 else if (r.ok && m_blacklistMode == QLatin1String("hide"))
+                                     emit postsRemoved({id}); // its new tags are blacklisted
+                             }));
         break;
     case Kind::FavoriteAdded:
     case Kind::AlbumItemAdded:
@@ -71,13 +79,15 @@ void CollectionController::onDelta(const backend::LibraryDelta &change)
             return; // another collection; its own `changed` may still reload this one
         // The view decides where the post goes (it knows its query and sort), or reloads.
         if (auto *items = service<backend::library::ItemService>())
-            items->itemsById({change.itemId}, replyOn(this, [this](const Result &r) {
-                const QVariantList rows = r.data.toObject().value("items").toArray().toVariantList();
-                if (r.ok && !rows.isEmpty())
-                    emit postsAdded(rows);
-                else
-                    m_debounce.start(); // not readable here (e.g. hidden in safe mode): reload
-            }));
+            items->itemsById(
+                {change.itemId}, mode(), replyOn(this, [this](const Result &r) {
+                    const QVariantList rows =
+                        r.data.toObject().value("items").toArray().toVariantList();
+                    if (r.ok && !rows.isEmpty())
+                        emit postsAdded(rows);
+                    else
+                        m_debounce.start(); // not readable here (e.g. hidden in safe mode): reload
+                }));
         break;
     default:
         return;
@@ -101,6 +111,21 @@ void CollectionController::setAlbumId(const QString &id)
         return;
     m_albumId = id;
     emit albumIdChanged();
+}
+
+void CollectionController::setBlacklistMode(const QString &mode)
+{
+    if (m_blacklistMode == mode)
+        return;
+    m_blacklistMode = mode;
+    emit blacklistModeChanged();
+    if (appBackend())
+        m_debounce.start();
+}
+
+backend::library::SearchBlacklist::Mode CollectionController::mode() const
+{
+    return backend::library::SearchBlacklist::modeFromString(m_blacklistMode);
 }
 
 void CollectionController::load(const QString &query, const QString &sort, Done done)
@@ -128,12 +153,12 @@ void CollectionController::load(const QString &query, const QString &sort, Done 
     };
     if (isAlbum()) {
         service<backend::AlbumService>()->albumPage(
-            m_albumId, query, sort,
+            m_albumId, query, sort, mode(),
             replyOn(this, [finish](const Result &r) { finish(r, QStringLiteral("posts"), true); }));
         return;
     }
     if (auto *items = service<backend::library::ItemService>())
-        items->favoritesPage(query, sort, replyOn(this, [finish](const Result &r) {
+        items->favoritesPage(query, sort, mode(), replyOn(this, [finish](const Result &r) {
                                  finish(r, QStringLiteral("favorites"), false);
                              }));
 }

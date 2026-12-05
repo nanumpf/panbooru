@@ -23,6 +23,24 @@ int ViewerLogic::step(const QVariantList &posts, const QString &currentId, int d
     return viewerStep(idsOf(posts), currentId, delta);
 }
 
+bool ViewerLogic::isBlurred(const QVariantMap &post, const QVariantMap &revealed) const
+{
+    return post.value(QStringLiteral("blacklisted")).toBool() &&
+           !revealed.value(post.value(QStringLiteral("id")).toString()).toBool();
+}
+
+int ViewerLogic::stepUnblurred(const QVariantList &posts, const QString &currentId, int delta,
+                               const QVariantMap &revealed) const
+{
+    QSet<QString> skipped;
+    for (const QVariant &p : posts) {
+        const QVariantMap post = p.toMap();
+        if (isBlurred(post, revealed))
+            skipped.insert(post.value(QStringLiteral("id")).toString());
+    }
+    return viewerStepSkipping(idsOf(posts), skipped, currentId, delta);
+}
+
 bool ViewerLogic::wantsMore(int index, int count) const
 {
     return viewerWantsMore(index, count);

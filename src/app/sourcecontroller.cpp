@@ -59,7 +59,21 @@ void SourceController::cancel(int token)
 int SourceController::search(const QString &query, int page, const QVariant &ratings)
 {
     const int token = begin();
-    SearchArgs args{query, {}, page};
+    SearchArgs args{query, {}, page, std::nullopt};
+    if (ratings.isValid() && !ratings.isNull()) {
+        const QVariantList values = ratings.toList();
+        for (const QVariant &r : values)
+            args.ratings.append(r.toString().toLower());
+    }
+    sendSearch(token, args, 0);
+    return token;
+}
+
+int SourceController::search(const QString &query, int page, const QVariant &ratings,
+                             const panbooru::core::BlacklistList &blacklist)
+{
+    const int token = begin();
+    SearchArgs args{query, {}, page, blacklist};
     if (ratings.isValid() && !ratings.isNull()) {
         const QVariantList values = ratings.toList();
         for (const QVariant &r : values)
@@ -78,8 +92,9 @@ bool SourceController::isTransient(const Result &r)
 
 void SourceController::sendSearch(int token, const SearchArgs &args, int attempt)
 {
-    source()->search(args.query, args.ratings, args.page, panbooru::app::replyOn(this,
-        [this, token, args, attempt](const Result &r) {
+    source()->searchWith(
+        args.query, args.ratings, args.page, args.blacklist,
+        panbooru::app::replyOn(this, [this, token, args, attempt](const Result &r) {
             if (!m_active.contains(token))
                 return;
             if (isTransient(r) && attempt < int(std::size(kRetryDelaysMs))) {

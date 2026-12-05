@@ -3,6 +3,7 @@
 #include "backend/backend.h"
 #include "backend/library/cover.h"
 #include "backend/library/coverworker.h"
+#include "backend/library/search.h"
 
 #include <QJsonObject>
 #include <QStringList>
@@ -35,7 +36,10 @@ public:
     /// `{album, posts, query, searched, explanation, sort}`: one album's posts matching the tag
     /// `query`, ordered by `sort` (a `core::collectionSort` name). `searched` is true when `query`
     /// is not empty. NOT_FOUND.
-    void albumPage(const QString &id, const QString &query, const QString &sort, Reply reply);
+    /// `blacklist`: the tag blacklist mode of albums (see `ItemService::favoritesPage`).
+    /// Cover faces of every album map carry `blacklisted` (the current list, whatever the mode).
+    void albumPage(const QString &id, const QString &query, const QString &sort,
+                   library::SearchBlacklist::Mode blacklist, Reply reply);
     /// `{memberships: [{albumId, itemId}]}` for one post, by library `itemId` or `remoteId`.
     void albumMemberships(const QString &itemId, const QString &remoteId, Reply reply);
     /// `{members: [remoteId]}`: which of `remoteIds` are in album `albumId`.
