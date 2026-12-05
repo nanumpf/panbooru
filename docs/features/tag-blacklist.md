@@ -20,8 +20,8 @@ workspace's own list.
 ```
 Blacklist
   Use global blacklist                          [on]
-  [ Edit global blacklist… · 12 rules ]
-  [ Edit blacklist for Main… · 2 rules ]  [ Clear ]
+  [ Edit global blacklist…     12 rules ]
+  [ Edit blacklist for Main…    2 rules ]  [ Clear ]
   In searches               Hide | Blur
   In albums and favorites   Blur | Hide | Show
 ```
@@ -33,10 +33,10 @@ Blacklist
   the switch is off (the list still applies to other workspaces); only the switch decides whether
   it applies here. The dialog title says "Global blacklist" with "Applies to all workspaces".
 - **Edit blacklist for <workspace>…** opens the same editor on the current workspace's list.
-- Both buttons show the number of rules in their list ("· 12 rules"), so what applies is visible
-  without opening anything.
+- Both buttons show the number of rules in their list as faint right-aligned text ("12 rules"),
+  so what applies is visible without opening anything.
 - **Clear** empties the workspace's list at once, without a confirmation dialog, and shows a toast
-  "Cleared blacklist for Main · Undo". Disabled when the list is empty. There is no Clear for the
+  "Cleared blacklist for Main" with an Undo action button. Disabled when the list is empty. There is no Clear for the
   global list (it can be emptied in the editor).
 - **In searches**: Hide (default) or Blur. **In albums and favorites**: Blur (default), Hide, Show.
   One setting per surface, not per rule: per-rule modes were considered and dropped (see below).
