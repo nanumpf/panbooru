@@ -48,11 +48,9 @@ Item {
     // shown), "on" (the search was sent with blacklisted tags) or "off" (searched without the
     // blacklist): a quiet eye + "Blacklist on" / "Blacklist off" before the filter buttons that
     // emits blacklistToggleRequested. blacklistTooltip is its tooltip, StyledText (Explore lists
-    // the tags left out and the ones skipped). blurredCount: blurred posts on the page;
-    // collections set it and the field shows a faint "3 blurred".
+    // the tags left out and the ones skipped).
     property string blacklistState: ""
     property string blacklistTooltip: ""
-    property int blurredCount: 0
     readonly property bool menuOpen: ratingPop.visible || sortPop.visible || mediaPop.visible
                                      || datePop.visible || optionsPop.visible
     readonly property bool fieldFocused: input.activeFocus
@@ -362,24 +360,7 @@ Item {
                     }
                 }
 
-                // Tag blacklist: "3 blurred" (collections) and "Blacklist on" / "off" (Explore).
-                Row {
-                    visible: root.blurredCount > 0
-                    Layout.alignment: Qt.AlignVCenter
-                    Layout.rightMargin: 6
-                    spacing: 6
-                    Icon {
-                        name: "eye"; size: 14; color: Theme.textFaint
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    Text {
-                        text: qsTr("%n blurred", "", root.blurredCount)
-                        color: Theme.textFaint
-                        font.pixelSize: 12
-                        font.family: Theme.fontFamily
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                }
+                // Tag blacklist: "Blacklist on" / "Blacklist off" (Explore).
                 Rectangle {
                     id: blacklistButton
                     visible: root.blacklistState !== ""
