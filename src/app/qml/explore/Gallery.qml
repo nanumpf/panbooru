@@ -64,6 +64,8 @@ Item {
                 out[p.id] = true;
         return out;
     }
+    // Open choice, pending the owner: "N blurred" counts posts still blurred, so a reveal lowers
+    // it. To count every blacklisted post, return Object.keys(_blacklistedIds).length.
     readonly property int blurredCount: {
         let n = 0;
         for (const id in _blacklistedIds)
