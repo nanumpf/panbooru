@@ -115,16 +115,18 @@ positions to keep stable).
 
 ![Viewer on a blacklisted post](img/tag-blacklist-viewer.png)
 
-A blacklisted post opened in the viewer (a blurred album post, or a post opened by id) shows the
+A blacklisted post opened in the viewer (a blurred album tile, or a post opened by id) shows the
 image and its backdrop blurred, with one glass card: eye, **Blacklisted**, the matching tag in
 its tag color, **Show** and **Next**. Show reveals it until the viewer leaves this post.
 Keyboard navigation works; video does not autoplay while blurred. The details and tag panel stay
 readable, so the owner can see why it matched.
 
-Stepping through an album or favorites follows the "In albums and favorites" setting. With
-Blur, blacklisted posts keep their place, so the viewer stops on them blurred, and one more
-→ (or Next) moves on. With Hide, they are not in the list, so the viewer skips them. With Show,
-they appear as usual.
+**Stepping skips blurred posts.** Next and previous (arrow keys, the viewer's buttons, the
+card's Next) skip posts that are blurred, so moving through an album never lands on one. The
+viewer stops on a blurred post only when it was opened explicitly: opening that tile from the
+gallery, or a post opened by id. A post already shown with Show on the page is no longer
+blurred, so it is not skipped. With Hide the posts are not in the list at all; with Show they
+appear as usual.
 
 ## Behavior and rules
 
