@@ -429,7 +429,6 @@ FocusScope {
                 allQuery: view.galleryItem ? view.galleryItem.selection.allQuery
                                              && view.galleryItem.selection.excluded === 0 : false
                 removable: true
-                blurredCount: view.galleryItem ? view.galleryItem.blurredCount : 0
 
                 onQueryEdited: value => view.suggest(value)
                 onSearch: (text, filters) => view.search(text, filters.sort, filters.rating, filters.media)

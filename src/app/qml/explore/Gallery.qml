@@ -14,8 +14,7 @@ import Panbooru
 //   menu offers "Mark reviewed up to here"), frontierIndex (0-based index of the last reviewed
 //   post, -1 for none: that tile gets the "Reviewed up to here" badge), totalCount (the query's total when known, 0 otherwise: sizes the scrollbar's not-loaded
 //   strip), scrollTop (read-only), revealed (map id -> true: blacklisted posts shown with Show on
-//   this page; others with `blacklisted` are drawn blurred, docs/features/tag-blacklist.md),
-//   blurredCount (read-only: blacklisted posts not revealed).
+//   this page; others with `blacklisted` are drawn blurred, docs/features/tag-blacklist.md).
 // Signals: openPost(index), loadMore(), retry(), postsRemoved(ids), albumAdded(post) (the tile's
 //   album button added it to the armed album: counts as reviewed; selection clicks do not),
 //   progressRequested(post), removeRequested(ids), revealRequested(id) (a blurred tile's Show), scrolled(scrollTop, dy) (dy: the change in
@@ -63,15 +62,6 @@ Item {
             if (p && p.blacklisted)
                 out[p.id] = true;
         return out;
-    }
-    // Open choice, pending the owner: "N blurred" counts posts still blurred, so a reveal lowers
-    // it. To count every blacklisted post, return Object.keys(_blacklistedIds).length.
-    readonly property int blurredCount: {
-        let n = 0;
-        for (const id in _blacklistedIds)
-            if (!revealed[id])
-                ++n;
-        return n;
     }
     property real preloadDistance: 2800
     readonly property bool library: source !== "gelbooru"
