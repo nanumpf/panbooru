@@ -118,12 +118,14 @@ QVariantMap TaskLogic::update(const QVariant &data)
     QString caption;
     QString captionEnd;
     QString captionFailed;
+    bool captionEndIsProgress = false; // a count or percent the meter also shows (may be dropped)
     const QString failedText =
         failureCount ? QStringLiteral("%1 failed").arg(failureCount) : QString();
     if (running.size() == 1) {
         const auto &t = running.first();
         caption = importTitle(t);
         captionEnd = t.state == "paused" ? QStringLiteral("Paused") : importShort(t);
+        captionEndIsProgress = t.state != "paused";
         captionFailed = failedText;
     } else if (running.size() > 1) {
         QList<int> ip;
@@ -135,6 +137,7 @@ QVariantMap TaskLogic::update(const QVariant &data)
             for (int p : ip)
                 s += p;
             captionEnd = QStringLiteral("%1%").arg(int(std::round(s / ip.size())));
+            captionEndIsProgress = true;
         }
         caption = QStringLiteral("%1 imports").arg(running.size());
         captionFailed = failedText;
@@ -212,6 +215,7 @@ QVariantMap TaskLogic::update(const QVariant &data)
         {"caption", caption},
         {"captionEnd", captionEnd},
         {"captionFailed", captionFailed},
+        {"captionEndIsProgress", captionEndIsProgress},
         {"percent", percent},
         {"indeterminate", indeterminate},
         {"pausable", runningAny},

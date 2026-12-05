@@ -19,7 +19,9 @@
 ///     jobId} (sizes "x of y" and rate "z/s" are detail split in two; "" when unknown)
 ///   failedJobs: [{id, error}] (max 4), failedJobCount, failedExtra
 ///   caption, captionEnd, captionFailed (the bar's left, right and failure slots; "" when
-///     empty), percent (-1 = indeterminate), indeterminate, pausable, resumable, failureCount
+///     empty), captionEndIsProgress (captionEnd is a count or percent the meter also shows, so
+///     the bar may drop it to fit the caption), percent (-1 = indeterminate), indeterminate,
+///     pausable, resumable, failureCount
 /// import view: {id, state, title, stateText, percent (-1), now, max, detail, detailEnd, failure,
 ///   failedCount, tone ("running"|"paused"|"failed"), source, operation ("add"|"remove")}
 class TaskLogic : public QObject

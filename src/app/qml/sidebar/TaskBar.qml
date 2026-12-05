@@ -29,7 +29,13 @@ Item {
         width: parent.width - 10
         readonly property bool done: root.tone === "done"
         readonly property string failedText: done ? "" : (root.t.captionFailed || "")
-        readonly property string endText: done ? "" : (root.t.captionEnd || "")
+        readonly property string fullEndText: done ? "" : (root.t.captionEnd || "")
+        // A count or percent is dropped when the caption would not fit beside it: the meter
+        // already shows progress and the popover has the numbers. "Paused" always stays.
+        readonly property bool endFits: !root.t.captionEndIsProgress
+            || caption.implicitWidth + (failedLabel.visible ? failedLabel.implicitWidth + 8 : 0)
+               + endMetrics.advanceWidth + 8 <= width
+        readonly property string endText: endFits ? fullEndText : ""
         readonly property color textColor: hover.hovered || pop.visible ? "#d5dae4" : "#a5a9b4"
 
         implicitHeight: 4 + 6 + caption.implicitHeight
@@ -63,6 +69,7 @@ Item {
                 elide: Text.ElideRight
             }
             Text {
+                id: failedLabel
                 visible: trigger.failedText !== ""
                 text: trigger.failedText
                 color: Theme.red
@@ -77,6 +84,12 @@ Item {
                 font.pixelSize: 11
                 font.features: { "tnum": 1 }
             }
+        }
+        TextMetrics {
+            id: endMetrics
+            text: trigger.fullEndText
+            font.pixelSize: 11
+            font.features: { "tnum": 1 }
         }
         FocusRing { shown: trigger.activeFocus; baseRadius: 4 }
         HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }

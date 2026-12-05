@@ -186,7 +186,8 @@ ImportDetailParts importDetailParts(const ImportTask &task)
                     .arg(formatCount(task.addedCount), formatCount(*task.total), noun),
                 {}};
     }
-    return {QStringLiteral("%1 of %2 checked").arg(formatCount(*task.examined), formatCount(*task.total)),
+    return {QStringLiteral("%1 of %2 checked")
+                .arg(formatCount(*task.examined), formatCount(*task.total)),
             QStringLiteral("%1 %2").arg(formatCount(task.addedCount), noun)};
 }
 
