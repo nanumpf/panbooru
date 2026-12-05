@@ -155,7 +155,7 @@ integration prompt in one more worktree. Paste the shared rules below at the top
 >   accepting a suggestion starts a new line; paste goes through `core::splitPaste` with the
 >   "Split N lines into M tags" note and Undo; Cmd+Z works. Ignored lines get the wavy red
 >   underline and their message at the right end of the line.
-> - Tag check: one `SourceService::tags(names)` lookup for all lines (cached per name) on open and
+> - Tag check: dropped from this version (no alias data available); leave it out. Was: one `SourceService::tags(names)` lookup for all lines (cached per name) on open and
 >   after edits. Aliases show "alias of kneeling" with "Use kneeling" that replaces the line;
 >   unknown tags show "unknown tag". Nothing is marked while offline.
 > - Tests: controller save/clear/undo and counts; the switch per workspace; paste splitting and

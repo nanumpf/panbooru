@@ -66,7 +66,10 @@ A dialog with one field, shared by the global and the workspace list:
   - Wildcards (`*`) get the same treatment: "Ignored: no wildcards".
   - Blank lines and lines starting with `#` are ignored (comments).
   - Case-insensitive. Multi-word tags use underscores (`long_hair`), as in searches.
-- **Tag check.** When the editor opens and after each edit, the backend looks up all lines at
+- **Tag check (not in the first version).** `SourceService::tags(names)` returns no alias
+  data and Gelbooru's tag API has none, so the first version ships without the check: no line
+  is marked as an alias or unknown. It needs an alias lookup first; the plan below stays as
+  the target. When the editor opens and after each edit, the backend looks up all lines at
   once with `SourceService::tags(names)` (one request for the whole list, cached per name), not
   through autocomplete.
   - **Aliases** get a faint underline and "alias of kneeling", with a one-click **Use kneeling**
