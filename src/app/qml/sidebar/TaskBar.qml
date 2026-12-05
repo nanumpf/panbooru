@@ -27,12 +27,18 @@ Item {
         x: 5
         y: 10
         width: parent.width - 10
+        readonly property bool done: root.tone === "done"
+        readonly property string failedText: done ? "" : (root.t.captionFailed || "")
+        readonly property string endText: done ? "" : (root.t.captionEnd || "")
+        readonly property color textColor: hover.hovered || pop.visible ? "#d5dae4" : "#a5a9b4"
+
         implicitHeight: 4 + 6 + caption.implicitHeight
         height: implicitHeight
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.onPressAction: root.openPopover()
-        Accessible.name: qsTr("Background tasks: %1").arg(caption.text)
+        Accessible.name: qsTr("Background tasks: %1").arg(
+            [caption.text, trigger.endText, trigger.failedText].filter(s => s !== "").join(", "))
         Keys.onReturnPressed: pop.toggle(trigger)
         Keys.onSpacePressed: pop.toggle(trigger)
 
@@ -43,15 +49,34 @@ Item {
             indeterminate: root.tone !== "done" && !!root.t.indeterminate
             tone: root.tone
         }
-        Text {
-            id: caption
+        RowLayout {
             y: 10
             width: parent.width
-            text: root.tone === "done" ? qsTr("All tasks finished") : (root.t.caption || qsTr("Background tasks"))
-            color: root.tone === "failed" ? Theme.red : (hover.hovered || pop.visible ? "#d5dae4" : "#a5a9b4")
-            font.pixelSize: 11
-            font.features: { "tnum": 1 }
-            elide: Text.ElideRight
+            spacing: 8
+            Text {
+                id: caption
+                Layout.fillWidth: true
+                text: trigger.done ? qsTr("All tasks finished") : (root.t.caption || qsTr("Background tasks"))
+                color: root.tone === "failed" ? Theme.red : trigger.textColor
+                font.pixelSize: 11
+                font.features: { "tnum": 1 }
+                elide: Text.ElideRight
+            }
+            Text {
+                visible: trigger.failedText !== ""
+                text: trigger.failedText
+                color: Theme.red
+                font.pixelSize: 11
+                font.features: { "tnum": 1 }
+            }
+            Text {
+                visible: trigger.endText !== ""
+                text: trigger.endText
+                color: trigger.textColor
+                opacity: 0.75
+                font.pixelSize: 11
+                font.features: { "tnum": 1 }
+            }
         }
         FocusRing { shown: trigger.activeFocus; baseRadius: 4 }
         HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }

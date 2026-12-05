@@ -27,7 +27,8 @@ QVariantMap TaskLogic::view(const ImportTask &task) const
         {"percent", percentOrNone(progress)},
         {"now", importVisited(task)},
         {"max", task.total ? *task.total : 0},
-        {"detail", importDetail(task)},
+        {"detail", importDetailParts(task).text},
+        {"detailEnd", importDetailParts(task).end},
         {"failure", importFailure(task.error)},
         {"failedCount", importCount(task)},
         {"tone", task.state == "failed"   ? "failed"
@@ -113,28 +114,33 @@ QVariantMap TaskLogic::update(const QVariant &data)
     const bool runningAny = std::any_of(running.begin(), running.end(), importRunning);
     const bool indeterminate = percent < 0 && (!activeJobs.isEmpty() || runningAny);
 
+    // The bar lays these out in three slots: caption (left), captionFailed, captionEnd (right).
     QString caption;
+    QString captionEnd;
+    QString captionFailed;
     const QString failedText =
-        failureCount ? QStringLiteral(" · %1 failed").arg(failureCount) : QString();
+        failureCount ? QStringLiteral("%1 failed").arg(failureCount) : QString();
     if (running.size() == 1) {
         const auto &t = running.first();
-        const QString paused = t.state == "paused" ? QStringLiteral(" · paused") : QString();
-        caption = importTitle(t) + " · " + importShort(t) + paused + failedText;
+        caption = importTitle(t);
+        captionEnd = t.state == "paused" ? QStringLiteral("Paused") : importShort(t);
+        captionFailed = failedText;
     } else if (running.size() > 1) {
         QList<int> ip;
         for (const auto &i : running)
             if (auto p = importProgress(i))
                 ip.append(*p);
-        QString pct;
         if (!ip.isEmpty()) {
             double s = 0;
             for (int p : ip)
                 s += p;
-            pct = QStringLiteral(" · %1%").arg(int(std::round(s / ip.size())));
+            captionEnd = QStringLiteral("%1%").arg(int(std::round(s / ip.size())));
         }
-        caption = QStringLiteral("%1 imports%2%3").arg(running.size()).arg(pct, failedText);
+        caption = QStringLiteral("%1 imports").arg(running.size());
+        captionFailed = failedText;
     } else if (!activeJobs.isEmpty()) {
-        caption = QStringLiteral("Downloading originals") + failedText;
+        caption = QStringLiteral("Downloading originals");
+        captionFailed = failedText;
     } else if (failureCount == 1) {
         caption = failedImports.isEmpty() ? QStringLiteral("A download failed")
                                           : importTitle(failedImports.first()) + " failed";
@@ -204,6 +210,8 @@ QVariantMap TaskLogic::update(const QVariant &data)
         {"failedJobCount", int(failedJobs.size())},
         {"failedExtra", int(std::max<qsizetype>(0, failedJobs.size() - 4))},
         {"caption", caption},
+        {"captionEnd", captionEnd},
+        {"captionFailed", captionFailed},
         {"percent", percent},
         {"indeterminate", indeterminate},
         {"pausable", runningAny},

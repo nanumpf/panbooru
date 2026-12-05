@@ -64,6 +64,7 @@ ColumnLayout {
             tone: modelData.tone
             percent: modelData.state === "queued" && modelData.percent < 0 ? 0 : modelData.percent
             detail: modelData.state === "failed" ? "" : modelData.detail
+            detailEnd: modelData.state === "failed" ? "" : (modelData.detailEnd || "")
             error: modelData.state === "failed" ? modelData.failure : ""
             errorTail: modelData.state === "failed" ? qsTr("%1 before it stopped.").arg(modelData.failedCount) : ""
             actions: modelData.state === "failed"
@@ -91,14 +92,12 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: root.downloading
         icon: "download"
-        title: qsTr("Original downloads")
+        // Files left in the title, sizes and rate in the detail's two slots: no separators.
+        title: (root.dl.count || 0) === 1 ? qsTr("Downloading 1 original")
+                                           : qsTr("Downloading %1 originals").arg(root.dl.count || 0)
         stateText: root.dl.percent >= 0 ? root.dl.percent + "%" : ""
         percent: root.dl.percent !== undefined ? root.dl.percent : -1
-        detail: {
-            const n = root.dl.count || 0;
-            const left = n === 1 ? qsTr("1 file left") : qsTr("%1 files left").arg(n);
-            return root.dl.sizes ? root.dl.sizes + " · " + left : left;
-        }
+        detail: root.dl.sizes || ""
         detailEnd: root.dl.rate || ""
         note: root.dl.jobId ? qsTr("Saved posts stay saved if you cancel.") : ""
         actions: root.dl.jobId ? [{ id: "cancel", label: qsTr("Cancel"), quiet: true }] : []

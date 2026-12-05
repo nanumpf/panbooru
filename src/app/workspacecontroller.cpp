@@ -123,7 +123,14 @@ QVariant WorkspaceViewsModel::data(const QModelIndex &index, int role) const
     }
     case ProgressTitleRole: {
         const auto progress = progressOf(view);
-        return progress ? progressText(*progress).title : QString();
+        if (!progress)
+            return QString();
+        // Not the ported `title`: the UI never shows its "·" separator.
+        const ProgressText text = progressText(*progress);
+        return text.hasTotal ? QStringLiteral("%1 of %2 viewed (%3%)")
+                                   .arg(text.count, text.total)
+                                   .arg(progress->percent)
+                             : text.title;
     }
     case ScrollRole:
         return view.scroll;
@@ -909,7 +916,11 @@ QVariantMap WorkspaceController::progressFor(const QString &viewId) const
             {"totalText", text.hasTotal ? QVariant(text.total) : QVariant()},
             {"left", left ? QVariant(double(*left)) : QVariant()},
             {"leftText", left ? QVariant(formatCount(double(*left))) : QVariant()},
-            {"title", reviewedTitle(*progress)}};
+            // Not the ported `reviewedTitle`: the UI never shows its "·" separator.
+            {"title", left ? QStringLiteral("%1 of %2 reviewed, %3 left")
+                                 .arg(text.count, formatCount(double(progress->total)),
+                                      formatCount(double(*left)))
+                           : reviewedTitle(*progress)}};
 }
 
 void WorkspaceController::rememberGalleryScroll(double scroll, const QString &anchorId,

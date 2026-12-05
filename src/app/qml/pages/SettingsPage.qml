@@ -641,6 +641,7 @@ Item {
                         tone: modelData.tone
                         percent: modelData.percent
                         detail: modelData.state === "failed" ? "" : modelData.detail
+                        detailEnd: modelData.state === "failed" ? "" : (modelData.detailEnd || "")
                         error: modelData.state === "failed" ? modelData.failure : ""
                         errorTail: modelData.state === "failed" ? qsTr("%1 before it stopped.").arg(modelData.failedCount) : ""
                         actions: modelData.state === "failed"

@@ -65,6 +65,14 @@ double importVisited(const ImportTask &task);
 std::optional<int> importProgress(const ImportTask &task);
 QString importCount(const ImportTask &task);
 QString importDetail(const ImportTask &task);
+/// `importDetail` in two parts for layouts with a left and a right slot ("120 of 900 checked",
+/// "80 added"); `end` is empty when the detail has one part. Not ported: the UI never shows the
+/// joined form's separator.
+struct ImportDetailParts {
+    QString text;
+    QString end;
+};
+ImportDetailParts importDetailParts(const ImportTask &task);
 QString importShort(const ImportTask &task);
 QString importState(const ImportTask &task);
 QString importFailure(const QString &error);

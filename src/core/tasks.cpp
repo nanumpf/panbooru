@@ -157,28 +157,37 @@ QString importCount(const ImportTask &task)
 
 QString importDetail(const ImportTask &task)
 {
+    const ImportDetailParts parts = importDetailParts(task);
+    return parts.end.isEmpty() ? parts.text : parts.text + QStringLiteral(" · ") + parts.end;
+}
+
+ImportDetailParts importDetailParts(const ImportTask &task)
+{
     const QString noun = orderedNoun(task);
     const bool unfinished = task.state != QLatin1String("succeeded");
     if (unfinished && task.stage == QLatin1String("listing")) {
-        return task.total
-                   ? QStringLiteral("Listing about %1 favorites…").arg(formatCount(*task.total))
-                   : QStringLiteral("Listing favorites…");
+        return {task.total
+                    ? QStringLiteral("Listing about %1 favorites…").arg(formatCount(*task.total))
+                    : QStringLiteral("Listing favorites…"),
+                {}};
     }
     if (unfinished && task.stage == QLatin1String("details") && task.total) {
-        return QStringLiteral("%1 of %2 details fetched")
-            .arg(formatCount(importVisited(task)), formatCount(*task.total));
+        return {QStringLiteral("%1 of %2 details fetched")
+                    .arg(formatCount(importVisited(task)), formatCount(*task.total)),
+                {}};
     }
     if (unfinished && task.stage == QLatin1String("saving"))
-        return QStringLiteral("Saving favorites · %1 %2").arg(formatCount(task.addedCount), noun);
+        return {QStringLiteral("Saving favorites"),
+                QStringLiteral("%1 %2").arg(formatCount(task.addedCount), noun)};
     if (!task.total)
-        return importCount(task);
+        return {importCount(task), {}};
     if (!task.examined) {
-        return QStringLiteral("%1 of %2 %3")
-            .arg(formatCount(task.addedCount), formatCount(*task.total), noun);
+        return {QStringLiteral("%1 of %2 %3")
+                    .arg(formatCount(task.addedCount), formatCount(*task.total), noun),
+                {}};
     }
-    return QStringLiteral("%1 of %2 checked · %3 %4")
-        .arg(formatCount(*task.examined), formatCount(*task.total), formatCount(task.addedCount),
-             noun);
+    return {QStringLiteral("%1 of %2 checked").arg(formatCount(*task.examined), formatCount(*task.total)),
+            QStringLiteral("%1 %2").arg(formatCount(task.addedCount), noun)};
 }
 
 QString importShort(const ImportTask &task)

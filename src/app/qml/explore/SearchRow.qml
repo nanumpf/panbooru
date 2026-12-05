@@ -477,7 +477,7 @@ Item {
             onClicked: root.selectAllRequested()
         }
         Text {
-            text: root.allQuery ? qsTr("All matching · %1 selected").arg(root.selectedCount)
+            text: root.allQuery ? qsTr("All %1 matching posts selected").arg(root.selectedCount)
                                 : qsTr("%1 selected").arg(root.selectedCount)
             color: Theme.text
             font.pixelSize: Theme.fontSize

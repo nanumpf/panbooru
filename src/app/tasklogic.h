@@ -18,8 +18,9 @@
 ///   imports: [import view]; downloads: {count, percent (-1 unknown), detail, sizes, rate,
 ///     jobId} (sizes "x of y" and rate "z/s" are detail split in two; "" when unknown)
 ///   failedJobs: [{id, error}] (max 4), failedJobCount, failedExtra
-///   caption, percent (-1 = indeterminate), indeterminate, pausable, resumable, failureCount
-/// import view: {id, state, title, stateText, percent (-1), now, max, detail, failure,
+///   caption, captionEnd, captionFailed (the bar's left, right and failure slots; "" when
+///     empty), percent (-1 = indeterminate), indeterminate, pausable, resumable, failureCount
+/// import view: {id, state, title, stateText, percent (-1), now, max, detail, detailEnd, failure,
 ///   failedCount, tone ("running"|"paused"|"failed"), source, operation ("add"|"remove")}
 class TaskLogic : public QObject
 {

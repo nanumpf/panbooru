@@ -87,6 +87,9 @@ private slots:
         VERIFY_SAME(number(importProgress(task)), testCase.value("progress"));
         QCOMPARE(importCount(task), testCase.value("count").toString());
         QCOMPARE(importDetail(task), testCase.value("detail").toString());
+        // `importDetail` joins these parts; the parts the UI shows carry no separator.
+        const ImportDetailParts parts = importDetailParts(task);
+        QVERIFY(!parts.text.contains(QChar(0x00B7)) && !parts.end.contains(QChar(0x00B7)));
         QCOMPARE(importShort(task), testCase.value("short").toString());
         QCOMPARE(importState(task), testCase.value("state").toString());
     }

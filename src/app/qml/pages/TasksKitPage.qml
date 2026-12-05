@@ -129,7 +129,7 @@ Item {
         },
         {
             name: "Several imports",
-            note: "Two running and one queued. The bar caption switches to \"3 imports · x%\".",
+            note: "Two running and one queued. The bar caption switches to \"3 imports\", with the average percent on the right.",
             cycle: 240,
             snapshot: function (k, s) {
                 return { jobs: [], imports: [
