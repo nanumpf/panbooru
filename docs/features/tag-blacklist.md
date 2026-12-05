@@ -113,7 +113,7 @@ what's on screen, and a tag added later would make posts "vanish" from an album.
 keep their size and position and show a small glass eye. On hover the eye widens to a "Show"
 pill; clicking the pill shows that post in place for as long as the page stays open. A plain
 click anywhere else on the tile opens the viewer as on any tile, blurred with its card (see
-Viewer). The search field shows "3 blurred".
+Viewer). The search field shows no count of blurred posts: the blurred tiles already show it.
 Selection, drag, album and favorite actions work on blurred tiles as usual. Covers: a blurred
 post used as a cover is drawn blurred on album cards and the sidebar thumbnail.
 
@@ -231,6 +231,7 @@ appear as usual.
 - **Per-tag hit counts** ("12 this week") next to each line, to spot dead lines. Needed a
   rolling table, a definition of a hit, and hiding in safe workspaces, for a question that rarely
   matters.
+- **A "3 blurred" count in the search field.** Redundant: the blurred tiles are on screen.
 - **Dim instead of blur.** Dimming still shows the image; it fails the purpose.
 - **Hide in collections by default.** Breaks counts and covers and surprises the owner (above).
 

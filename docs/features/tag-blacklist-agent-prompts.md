@@ -119,9 +119,9 @@ integration prompt in one more worktree. Paste the shared rules below at the top
 >   same control searches with the blacklist again.
 > - `SearchRow.qml`: the quiet `eye` + "Blacklist on" / "Blacklist off" control before the
 >   filter buttons, with the tooltip (tags left out; tags not left out because the query asks
->   for them; "Click to search without the blacklist"), hidden when the list is empty. Also
->   show `blurredCount` as faint "3 blurred" when it is above 0. Match
->   `img/tag-blacklist-explore.png`.
+>   for them; "Click to search without the blacklist"), hidden when the list is empty. Match
+>   `img/tag-blacklist-explore.png`. (The "3 blurred" count was dropped; remove
+>   `blurredCount` from `SearchRow.qml`.)
 > - Collection imports from Gelbooru (`CollectionImportService::upstreamTags`): send the same
 >   terms, fixed when the import is queued and stored with the import so a resumed import uses
 >   the same list. Gelbooru favorites imports and copies between the owner's own albums are not
@@ -182,8 +182,8 @@ integration prompt in one more worktree. Paste the shared rules below at the top
 > - `GalleryTile.qml`: the blur layer (thumbnail decoded small and scaled up, cached), the glass
 >   eye, and on hover the "Show" pill that reveals the post in place until the page is left. A
 >   plain click on the tile opens the viewer as usual. Selection, drag, album and favorite
->   actions work on blurred tiles. Set `blurredCount` on the page's `SearchRow` (do not edit
->   `SearchRow.qml`).
+>   actions work on blurred tiles. Do not edit `SearchRow.qml` (the "3 blurred" count was
+>   dropped).
 > - Covers: a blurred post used as a cover is drawn blurred on album cards and the sidebar
 >   thumbnail.
 > - Viewer (`ViewerStage.qml` and the viewer logic): a post opened explicitly (plain click on its

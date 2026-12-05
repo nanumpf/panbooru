@@ -31,13 +31,6 @@ AppFrame {
                 x: 26; y: 54; width: parent.width - 52; height: 44; clip: true
                 SearchBar {
                     x: -40; width: parent.width + 40
-                    trailing: Component {
-                        Row {
-                            spacing: 6; rightPadding: 10
-                            Icon { name: "eye"; size: 14; color: Theme.textFaint; anchors.verticalCenter: parent.verticalCenter }
-                            Text { text: "3 blurred"; color: Theme.textFaint; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
-                        }
-                    }
                 }
             }
         }
