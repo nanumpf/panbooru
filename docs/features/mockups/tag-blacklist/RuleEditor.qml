@@ -37,13 +37,13 @@ Rectangle {
                 // red wavy underline for a line that is ignored
                 Canvas {
                     visible: !!line.modelData.error
-                    x: 0; y: t.y + t.height - 2; width: t.implicitWidth; height: 4
+                    x: 0; y: t.y + t.height - 2; width: t.implicitWidth; height: 5
                     onPaint: {
                         const c = getContext("2d");
                         c.clearRect(0, 0, width, height);
                         c.strokeStyle = Theme.red; c.lineWidth = 1.2;
                         c.beginPath();
-                        const p = 4; // wavelength
+                        const p = 8; // wavelength
                         c.moveTo(0, height / 2);
                         for (let x = 0; x < width; x += p) {
                             c.quadraticCurveTo(x + p / 4, 0, x + p / 2, height / 2);
