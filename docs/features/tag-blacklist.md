@@ -222,12 +222,9 @@ likely but unconfirmed:
    underline still flags it as "not a tag name", and "query wins" compares the query with the
    list only by name, so `on_knees` in the list and `kneeling` in the query still send
    `-on_knees` and return nothing. That case is rare enough not to resolve aliases for it.
-3. **The account's own blacklist: still open.** The site's blacklist (Account, Options) is kept
-   with the account. Its "no results" page says the site now applies the blacklist to
-   searches server-side. Whether keyed API calls get the same treatment couldn't be tested
-   without a key. If they do, the two lists only overlap (both exclude), and the total stays
-   consistent because the server applies both. Test it once with the key: put a tag on the
-   Gelbooru account's blacklist and search it in Explore.
+3. **The account's own blacklist does not apply to the API** (checked by the owner with the
+   key). The site's blacklist (Account, Options) only affects the website, so Panbooru's list
+   is the only one applied to its searches and nothing doubles up.
 
 ## Phases and effort
 
