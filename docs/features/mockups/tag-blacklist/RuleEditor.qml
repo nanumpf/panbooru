@@ -37,7 +37,7 @@ Rectangle {
                 // red wavy underline for a line that is ignored
                 Canvas {
                     visible: !!line.modelData.error
-                    x: 0; y: t.y + t.height - 2; width: t.implicitWidth; height: 5
+                    x: 0; y: t.y + t.height - 1; width: t.implicitWidth; height: 3
                     onPaint: {
                         const c = getContext("2d");
                         c.clearRect(0, 0, width, height);
