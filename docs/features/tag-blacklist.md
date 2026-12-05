@@ -66,12 +66,19 @@ A dialog with one field, shared by the global and the workspace list:
   - Wildcards (`*`) get the same treatment: "Ignored: no wildcards".
   - Blank lines and lines starting with `#` are ignored (comments).
   - Case-insensitive. Multi-word tags use underscores (`long_hair`), as in searches.
-- **Unknown tags** (not known to autocomplete and on no saved post) get a faint underline and an
-  "unknown tag" note: typos and alias names would otherwise never match. The line still saves.
+- **Tag check.** When the editor opens and after each edit, the backend looks up all lines at
+  once with `SourceService::tags(names)` (one request for the whole list, cached per name), not
+  through autocomplete.
+  - **Aliases** get a faint underline and "alias of kneeling", with a one-click **Use kneeling**
+    that replaces the line. An alias works in Gelbooru searches (Gelbooru resolves it), but saved
+    posts carry canonical tags, so it would never blur anything in albums and favorites.
+  - **Unknown tags** (neither a tag nor an alias on Gelbooru, and on no saved post) get a faint
+    underline and "unknown tag": usually a typo. The line still saves.
+  - While offline or before the lookup answers, nothing is marked.
 - **Saved as you type** (debounced 600 ms), "Saved" flashes in the header like other settings.
   Done closes the dialog.
-- No per-tag hit counts: an unused line costs nothing, and the usual cause of a dead line (a typo
-  or alias) is caught by the unknown-tag underline as it is typed.
+- No per-tag hit counts: an unused line costs nothing, and the usual causes of a dead line (a typo
+  or an alias) are caught by the tag check as it is typed.
 
 ### Explore: left out upstream
 
@@ -103,8 +110,10 @@ A dialog with one field, shared by the global and the workspace list:
 Decision: the owner's own saved posts are **blurred, not hidden**, by default. They were saved
 on purpose; hiding them would make album counts, covers, and selection ranges disagree with
 what's on screen, and a tag added later would make posts "vanish" from an album. Blurred tiles
-keep their size and position, show a small glass eye, widen to "Show" on hover, and a click
-shows that post for as long as the page stays open. The search field shows "3 blurred".
+keep their size and position and show a small glass eye. On hover the eye widens to a "Show"
+pill; clicking the pill shows that post in place for as long as the page stays open. A plain
+click anywhere else on the tile opens the viewer as on any tile, blurred with its card (see
+Viewer). The search field shows "3 blurred".
 Selection, drag, album and favorite actions work on blurred tiles as usual. Covers: a blurred
 post used as a cover is drawn blurred on album cards and the sidebar thumbnail.
 
@@ -123,8 +132,8 @@ readable, so the owner can see why it matched.
 
 **Stepping skips blurred posts.** Next and previous (arrow keys, the viewer's buttons, the
 card's Next) skip posts that are blurred, so moving through an album never lands on one. The
-viewer stops on a blurred post only when it was opened explicitly: opening that tile from the
-gallery, or a post opened by id. A post already shown with Show on the page is no longer
+viewer stops on a blurred post only when it was opened explicitly: a plain click on that tile,
+or a post opened by id. A post already shown with Show on the page is no longer
 blurred, so it is not skipped. With Hide the posts are not in the list at all; with Show they
 appear as usual.
 
@@ -133,10 +142,10 @@ appear as usual.
 - **Gelbooru searches** add `-tag` / `-rating:x` terms for the view's fixed list, after the
   safe-mode rewrite. In a safe workspace, rating lines are not sent (safe mode already limits
   the search to General).
-- **Local backstop.** The source service also checks the posts Gelbooru returns against the
-  same fixed list and drops matches, as safe mode does. This only catches what Gelbooru didn't
-  apply (an alias, for instance); in that rare case the dropped posts are still in Gelbooru's
-  total.
+- **No local filtering of search results.** Posts Gelbooru returns are shown as returned. A
+  local check would have to repeat the "query wins" exceptions, and every post it dropped would
+  make Gelbooru's total and the progress wrong again. Aliases are resolved by Gelbooru (see Risks
+  and open questions), so there is nothing left for it to catch.
 - **Library searches** (albums, favorites) match locally: a post matches when its snapshot has
   one of the tags, or its rating is one of the listed ratings. In Hide mode matches are removed
   before offset/limit (like `safeOnly`), so pages and `total` stay right; Blur keeps them and
@@ -166,7 +175,7 @@ appear as usual.
 - **backend**: a `Blacklist` object owned by `Backend` next to the safe-mode flag, holding the
   claimed workspace's effective list (swapped atomically on claim and on edit).
   - `SourceService::search` takes the view's list and appends `upstreamTerms(...)` to the tags
-    after the safe-mode rewrite; `annotate` drops posts that still match (backstop).
+    after the safe-mode rewrite. `annotate` is unchanged.
   - `CollectionImportService::upstreamTags` does the same with the list stored on the import
     when it was queued.
   - `library/search.cpp`: `SearchSpec.blacklist` with mode; one more check in the loop next to
@@ -174,9 +183,9 @@ appear as usual.
   - Media is not gated: blurred thumbnails load normally and are blurred in QML.
 - **App/QML**: `SettingsPage.qml` (Blacklist section: switch, the two edit buttons with tag
   counts, Clear with an undo toast, the collections mode), new `BlacklistEditorDialog.qml`
-  (editor with tag coloring, line errors, unknown-tag underline and the search autocomplete,
-  used for both lists), `SearchRow.qml` ("Blacklist on/off" with its tooltip and action),
-  `GalleryTile.qml` blur layer (the thumbnail decoded small and scaled up, cached),
+  (editor with tag coloring, line errors, the alias and unknown-tag check and the search
+  autocomplete, used for both lists), `SearchRow.qml` ("Blacklist on/off" with its tooltip
+  and action), `GalleryTile.qml` blur layer (the thumbnail decoded small and scaled up, cached),
   `ViewerStage.qml` blurred state. `exploresearch` copies the current list into the
   `AppliedView` when a new search is applied.
 - GUI never blocks: lists parse on save in the backend; matching on a page is microseconds.
@@ -239,10 +248,11 @@ likely but unconfirmed:
    search sends the first M, and the "Blacklist on" tooltip lists the others as not applied.
 2. **Aliases resolve: `-alias` excludes the canonical tag.** `kneeling -on_knees` and
    `yakitate!!_japan -yakitate_japan` both return nothing, and searching for the alias alone
-   returns the canonical tag's posts. So an alias line works as written. The unknown-tag
-   underline still flags it as "not a tag name", and "query wins" compares the query with the
-   list only by name, so `on_knees` in the list and `kneeling` in the query still send
-   `-on_knees` and return nothing. That case is rare enough not to resolve aliases for it.
+   returns the canonical tag's posts. So an alias line works in searches, but not in albums
+   (saved posts carry canonical tags); the editor offers the canonical name. "Query wins"
+   compares the query with the list only by name, so `on_knees` in the list and `kneeling` in
+   the query still send `-on_knees` and return nothing. Replacing alias lines in the editor
+   makes this rare enough not to resolve aliases for it.
 3. **The account's own blacklist does not apply to the API** (checked by the owner with the
    key). The site's blacklist (Account, Options) only affects the website, so Panbooru's list
    is the only one applied to its searches and nothing doubles up.
@@ -250,8 +260,8 @@ likely but unconfirmed:
 ## Phases and effort
 
 1. Core parser, `upstreamTerms`, matcher with tests; schema; backend `Blacklist`; `-tag` terms in
-   Explore searches and imports with the list fixed per view, plus the backstop (≈2-3 days).
+   Explore searches and imports with the list fixed per view (≈2-3 days).
 2. Settings section (switch, edit buttons, Clear with undo), editor dialog with coloring, line
-   errors, autocomplete and unknown-tag underline; "Blacklist on/off" in the search field
+   errors, autocomplete and the alias and unknown-tag check; "Blacklist on/off" in the search field
    (≈2-3 days).
 3. Blur mode in collections, viewer blurred state, cover blurring (≈2-3 days).

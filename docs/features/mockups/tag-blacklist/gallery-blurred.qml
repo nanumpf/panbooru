@@ -4,8 +4,8 @@ import Panbooru
 import "../kit"
 
 // Favorites with the blacklist in Blur mode (the library default): your own saved posts stay in
-// place, blurred, with a glass eye. Hover widens it to "Show"; a click shows that post until you
-// leave the page.
+// place, blurred, with a glass eye. Hover widens it to a "Show" pill that shows that post in place
+// until you leave the page; a plain click on the tile opens the viewer, blurred.
 AppFrame {
     id: frame
     sidebar.page: "favorites"

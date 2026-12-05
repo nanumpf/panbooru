@@ -3,11 +3,11 @@ import Panbooru
 
 // The blacklist editor (here the global list): plain text, one tag or rating per line, colored
 // like the search field, with the search field's autocomplete. Space starts a new line, so lines
-// hold one term; a "-tag" line is underlined red and ignored, an unknown tag gets a faint underline.
+// hold one term; a "-tag" line is underlined red and ignored, an alias or unknown tag gets a faint underline.
 EditorDialog {
     id: root
     Tok { id: k }
-    caretLine: 7
+    caretLine: 8
     lines: [
         { t: k.faint("# body horror") },
         { t: k.g("gore") },
@@ -15,6 +15,7 @@ EditorDialog {
         { t: k.neg(k.g("comic")), error: "Ignored: no exceptions" },
         { t: k.a("artist_name") },
         { t: k.m("photo_(medium)") },
+        { t: k.g("on_knees"), alias: "kneeling" },
         { t: k.g("tentcles"), unknown: true },
         { t: k.g("insec") }
     ]
@@ -22,7 +23,7 @@ EditorDialog {
     // autocomplete under the caret line (same look as the search field's suggestions)
     PopupSurface {
         x: root.dialog.x + 26 + 14 + 30
-        y: root.dialog.y + 26 + 64 + 10 + 8 * 26 + 6
+        y: root.dialog.y + 26 + 64 + 10 + 9 * 26 + 6
         width: 290; height: sug.implicitHeight + 12
         radius: 12
         Column {
