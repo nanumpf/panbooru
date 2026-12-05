@@ -10,7 +10,8 @@ import Panbooru
 Item {
     id: root
 
-    // Four entries, each `{itemId, src, available}` or null.
+    // Four entries, each `{itemId, src, available, blacklisted}` or null. Blacklisted faces are
+    // drawn blurred (CollectionData.faceBlurred).
     property var slots: [null, null, null, null]
     property bool hovered: false
     property string placeholderIcon: "book-image"
@@ -77,12 +78,19 @@ Item {
         id: sheet
         property var face: null
         readonly property string url: CollectionData.faceSource(face)
+        readonly property bool blurred: CollectionData.faceBlurred(face) && url !== ""
         SquircleImage {
+            visible: !sheet.blurred
             anchors.fill: parent
             radius: 14
             placeholderColor: "#191e27"
             source: sheet.url
             sourceSize: Qt.size(Math.ceil(width * 2), Math.ceil(height * 2))
+        }
+        Loader {
+            anchors.fill: parent
+            active: sheet.blurred
+            sourceComponent: BlurredCover { radius: 14; source: sheet.url }
         }
         Icon {
             visible: sheet.url === ""

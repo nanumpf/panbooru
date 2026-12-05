@@ -83,7 +83,52 @@ QString ratingOf(const SavedRow &row)
     const QJsonValue v = row.snapshot.value(QLatin1String("rating"));
     return v.isString() ? v.toString() : QString();
 }
+
+/// Null when the blacklist has no effect (Show mode or an empty list).
+std::optional<core::BlacklistMatcher> matcherFor(const SearchBlacklist &blacklist)
+{
+    if (blacklist.mode == SearchBlacklist::Mode::Show || blacklist.list.isEmpty())
+        return std::nullopt;
+    return core::BlacklistMatcher(blacklist.list);
+}
+
+/// Blur marks `row`; Hide returns false for a match.
+bool keepAfterBlacklist(const std::optional<core::BlacklistMatcher> &matcher,
+                        SearchBlacklist::Mode mode, SavedRow &row)
+{
+    if (!matcher)
+        return true;
+    const QString tag = matcher->match(tagsOf(row), ratingOf(row));
+    if (tag.isEmpty())
+        return true;
+    if (mode == SearchBlacklist::Mode::Hide)
+        return false;
+    row.blacklistTag = tag;
+    return true;
+}
 } // namespace
+
+SearchBlacklist::Mode SearchBlacklist::modeFromString(const QString &mode)
+{
+    if (mode == QLatin1String("hide"))
+        return Mode::Hide;
+    if (mode == QLatin1String("show"))
+        return Mode::Show;
+    return Mode::Blur;
+}
+
+QList<SavedRow> applyBlacklist(const QList<SavedRow> &rows, const SearchBlacklist &blacklist)
+{
+    const auto matcher = matcherFor(blacklist);
+    if (!matcher)
+        return rows;
+    QList<SavedRow> out;
+    out.reserve(rows.size());
+    for (SavedRow row : rows)
+        if (keepAfterBlacklist(matcher, blacklist.mode, row))
+            out.append(std::move(row));
+    return out;
+}
 
 SearchResult searchItems(QSqlDatabase &db, const SearchSpec &spec)
 {
@@ -97,12 +142,15 @@ SearchResult searchItems(QSqlDatabase &db, const SearchSpec &spec)
     result.explanation = matched.explanation;
 
     const QSet<QString> excluded(spec.excludeIds.cbegin(), spec.excludeIds.cend());
+    const auto blacklist = matcherFor(spec.blacklist);
     QList<SavedRow> kept;
     for (int index : matched.indexes) {
-        const SavedRow &row = rows.at(index);
+        SavedRow row = rows.at(index);
         if (excluded.contains(row.id))
             continue;
         if (spec.safeOnly && !core::isSafeRating(ratingOf(row)))
+            continue;
+        if (!keepAfterBlacklist(blacklist, spec.blacklist.mode, row))
             continue;
         if (!allowsMedia(spec.media, row.snapshot.value(QLatin1String("fileUrl")).toString()))
             continue;

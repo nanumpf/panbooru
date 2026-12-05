@@ -22,9 +22,12 @@ namespace panbooru::backend::collection
 /// first items and memberships only see General members.
 
 /// `{albums: [...], albumSidebar: {temporary: [...], pinned: [...]}}`.
-QJsonObject listAlbumCollection(QSqlDatabase &db, const DataPaths &paths, bool safe);
+/// `blacklist` (the current effective tag blacklist) marks cover faces `blacklisted`; leave it
+/// empty where covers are not shown.
+QJsonObject listAlbumCollection(QSqlDatabase &db, const DataPaths &paths, bool safe,
+                                const core::BlacklistList &blacklist = {});
 std::optional<QJsonObject> readAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id,
-                                     bool safe);
+                                     bool safe, const core::BlacklistList &blacklist = {});
 /// True when the album exists and, with `safe`, is marked "Show in safe mode".
 bool albumExists(QSqlDatabase &db, const QString &id, bool safe);
 

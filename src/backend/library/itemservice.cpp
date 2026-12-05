@@ -350,10 +350,16 @@ void ItemService::undoRemoval(const QString &actionId, Reply reply)
 
 void ItemService::itemsById(const QStringList &ids, Reply reply)
 {
+    itemsById(ids, SearchBlacklist::Mode::Show, std::move(reply));
+}
+
+void ItemService::itemsById(const QStringList &ids, SearchBlacklist::Mode mode, Reply reply)
+{
     auto items = std::make_shared<QJsonArray>();
     const bool safe = backend().safeMode();
+    const SearchBlacklist blacklist{mode, backend().blacklist()};
     backend().db().read(
-        [ids, items, safe](QSqlDatabase &db) {
+        [ids, items, safe, blacklist](QSqlDatabase &db) {
             QList<SavedRow> rows;
             for (const QString &id : ids) {
                 if (safe && !isSafeItem(db, id))
@@ -362,24 +368,28 @@ void ItemService::itemsById(const QStringList &ids, Reply reply)
                 if (loadSavedRow(db, id, &row))
                     rows.append(row);
             }
-            *items = presentItems(db, rows);
+            *items = presentItems(db, applyBlacklist(rows, blacklist));
         },
-        this, [items, reply] { reply(Result::success(QJsonObject{{QStringLiteral("items"), *items}})); });
+        this,
+        [items, reply] { reply(Result::success(QJsonObject{{QStringLiteral("items"), *items}})); });
 }
 
-void ItemService::favoritesPage(const QString &query, const QString &sortArg, Reply reply)
+void ItemService::favoritesPage(const QString &query, const QString &sortArg,
+                                SearchBlacklist::Mode mode, Reply reply)
 {
     const QString sort = core::collectionSort(sortArg);
     const bool searched = !query.isEmpty();
     auto page = std::make_shared<QJsonObject>();
     refreshSavedTags(backend()); // non-blocking; shows on the next load
     const bool safe = backend().safeMode();
+    const SearchBlacklist blacklist{mode, backend().blacklist()};
     backend().db().read(
-        [query, sort, searched, page, safe](QSqlDatabase &db) {
+        [query, sort, searched, page, safe, blacklist](QSqlDatabase &db) {
             SearchSpec spec;
             spec.query = query;
             spec.sort = sort;
             spec.safeOnly = safe;
+            spec.blacklist = blacklist;
             const SearchResult result = searchItems(db, spec);
             page->insert(QStringLiteral("favorites"), presentItems(db, result.rows));
             page->insert(QStringLiteral("query"), query);

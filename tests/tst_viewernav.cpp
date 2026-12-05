@@ -18,6 +18,43 @@ private slots:
         QCOMPARE(viewerStep(ids, "b", -1), 0);
         QCOMPARE(viewerStep(ids, "zz", 1), -1);
     }
+    void stepsOverBlurredPosts()
+    {
+        const QStringList ids{"a", "b", "c", "d", "e"};
+        const QSet<QString> blurred{"b", "c"};
+        QCOMPARE(viewerStepSkipping(ids, blurred, "a", 1), 3);
+        QCOMPARE(viewerStepSkipping(ids, blurred, "d", -1), 0);
+        QCOMPARE(viewerStepSkipping(ids, blurred, "a", 2), 4);
+        // Opened explicitly on a blurred post: stepping still leaves the others out.
+        QCOMPARE(viewerStepSkipping(ids, blurred, "b", 1), 3);
+        QCOMPARE(viewerStepSkipping(ids, blurred, "b", -1), 0);
+        // Nothing unblurred in that direction.
+        QCOMPARE(viewerStepSkipping(ids, QSet<QString>{"d", "e"}, "c", 1), -1);
+        QCOMPARE(viewerStepSkipping(ids, blurred, "a", -1), -1);
+        QCOMPARE(viewerStepSkipping(ids, blurred, "zz", 1), -1);
+        QCOMPARE(viewerStepSkipping(ids, blurred, "a", 0), -1);
+        // Nothing skipped: the same as viewerStep.
+        for (const QString &id : ids)
+            for (int delta : {-1, 1})
+                QCOMPARE(viewerStepSkipping(ids, {}, id, delta), viewerStep(ids, id, delta));
+    }
+    void stopsOnRevealedPosts()
+    {
+        const auto post = [](const QString &id, bool blacklisted) {
+            return QVariantMap{{"id", id}, {"blacklisted", blacklisted}};
+        };
+        const QVariantList posts{post("a", false), post("b", true), post("c", true),
+                                 post("d", false)};
+        ViewerLogic logic;
+        QCOMPARE(logic.stepUnblurred(posts, "a", 1, {}), 3);
+        // "c" was shown with Show on the page: no longer blurred, so it is not skipped.
+        const QVariantMap revealed{{"c", true}};
+        QCOMPARE(logic.stepUnblurred(posts, "a", 1, revealed), 2);
+        QCOMPARE(logic.stepUnblurred(posts, "d", -1, revealed), 2);
+        QVERIFY(logic.isBlurred(posts[1].toMap(), revealed));
+        QVERIFY(!logic.isBlurred(posts[2].toMap(), revealed));
+        QVERIFY(!logic.isBlurred(posts[0].toMap(), {}));
+    }
     void loadsMoreNearTheEnd()
     {
         QVERIFY(!viewerWantsMore(0, 0));

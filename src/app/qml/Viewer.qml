@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Effects
 import Panbooru
 import "viewer"
 
@@ -13,7 +14,13 @@ import "viewer"
 //       onLoadMoreRequested: ...         // within a few posts of the end of `posts`
 //       onTagActivated: (tag, mode, anchor) => ...   // mode: "replace" | "append" | "branch"
 //       onRemoved: id => ...             // album/favorites removal succeeded (Cmd/Ctrl+Backspace)
+//       revealed: {...}                  // blacklisted posts shown with Show on the page (id -> true)
 //   }
+//
+// Tag blacklist (docs/features/tag-blacklist.md, "Viewer"): a post marked `blacklisted` and not
+// in `revealed` is drawn blurred with a glass card (eye, "Blacklisted", the matching tag, Show,
+// Next). Show reveals it until the viewer leaves the post. Next/previous step over blurred posts
+// (ViewerLogic.stepUnblurred); the viewer only stops on one when it was opened on it.
 //
 // Files: viewer/ViewerStage (artwork, zoom/pan input), ViewerChrome (back, icon bar, edge buttons),
 // SidePanel (DetailsPanel + TagPanel), VideoBar, VideoSurface, ViewerBackdrop.
@@ -34,6 +41,7 @@ FocusScope {
     /// viewer layer, outside the page's item tree).
     property var keyForward: []
     Keys.forwardTo: keyForward
+    property var revealed: ({})
 
     signal closeRequested()
     signal indexMoved(int index)
@@ -57,6 +65,13 @@ FocusScope {
     property int favTick: 0
     property bool removing: false
     property int _prevVisibility: Window.Windowed
+    /// The post shown with the card's Show (until the viewer leaves it).
+    property string shownId: ""
+    readonly property bool blurred: current !== null && shownId !== current.id
+                                    && ViewerLogic.isBlurred(current, revealed)
+    function stepTarget(delta) {
+        return current ? ViewerLogic.stepUnblurred(posts, current.id, delta, revealed) : -1;
+    }
 
     Behavior on reserved { enabled: !root.resizing; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
@@ -73,6 +88,7 @@ FocusScope {
         if (stage.videoPlayable)
             stage.videoSurface.remember();
         stage.hold();
+        shownId = "";
         current = p;
         // Hosts may hand over `posts` and `gallery` right after creation (Loader.onLoaded), so the
         // open morph is decided once the first post is known and the current call stack is done.
@@ -129,7 +145,7 @@ FocusScope {
     function move(delta) {
         if (!current || removing || morphPhase !== "" || closing)
             return;
-        const target = ViewerLogic.step(posts, current.id, delta);
+        const target = stepTarget(delta);
         if (target < 0)
             return;
         direction = delta > 0 ? 1 : -1;
@@ -660,6 +676,7 @@ FocusScope {
         mediaHidden: true
         post: root.current
         library: root.library
+        blurred: root.blurred
         reservedRight: root.reserved
         cursorHidden: !root.controlsShown && !chrome.pointerOverControls
         onFullscreenToggle: root.toggleFullscreen()
@@ -678,6 +695,16 @@ FocusScope {
         width: Math.max(1, a.width + (b.width - a.width) * t)
         height: Math.max(1, a.height + (b.height - a.height) * t)
         readonly property real cornerRadius: Theme.tileRadius * (1 - t)
+        // A blacklisted post flies blurred, as its tile and the stage draw it.
+        layer.enabled: root.blurred
+        layer.effect: MultiEffect {
+            blurEnabled: true
+            blur: 1.0
+            blurMax: 64
+            autoPaddingEnabled: false
+            saturation: -0.3
+            brightness: -0.12
+        }
 
         SquircleImage {
             id: morphThumb
@@ -726,6 +753,69 @@ FocusScope {
         }
     }
 
+    // Blacklisted post: one glass card over the blurred artwork.
+    ViewerGlass {
+        id: blacklistCard
+        visible: root.blurred && root.morphPhase === "" && !root.closing
+        x: (parent.width - root.reserved - width) / 2
+        y: (parent.height - height) / 2
+        width: 300
+        height: cardColumn.implicitHeight + 40
+        radius: 16
+        readonly property string tag: root.current ? (root.current.blacklistTag || "") : ""
+        readonly property color tagColor: {
+            const colors = { artist: Theme.red, character: Theme.green, copyright: Theme.pink,
+                             metadata: Theme.yellow, general: Theme.blue, deprecated: "#888f99" };
+            for (const group of root.tagGroups)
+                for (const t of group.tags)
+                    if (t.name === tag)
+                        return colors[group.category] || Theme.blue;
+            return tag.indexOf("rating:") === 0 ? Theme.textDim : Theme.blue;
+        }
+        // Clicks on the card stay on the card.
+        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
+        Column {
+            id: cardColumn
+            anchors.centerIn: parent
+            width: parent.width - 48
+            spacing: 8
+            Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "eye"; size: 22; color: Theme.text }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: qsTr("Blacklisted")
+                color: Theme.text
+                font.pixelSize: 15
+                font.weight: Font.Medium
+                font.family: Theme.fontFamily
+            }
+            Text {
+                visible: blacklistCard.tag !== ""
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                text: blacklistCard.tag
+                color: blacklistCard.tagColor
+                font.pixelSize: 13
+                font.family: Theme.fontFamily
+            }
+            Item { width: 1; height: 6 }
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 8
+                PbButton {
+                    text: qsTr("Show")
+                    onClicked: { root.shownId = root.current ? root.current.id : ""; root.forceActiveFocus(); }
+                }
+                PbButton {
+                    text: qsTr("Next")
+                    variant: "quiet"
+                    enabled: (root.posts, root.revealed, root.stepTarget(1) >= 0)
+                    onClicked: { root.move(1); root.forceActiveFocus(); }
+                }
+            }
+        }
+    }
+
     // Loading ring and failed-load retry.
     Timer { id: spinDelay; interval: 220; onTriggered: root.showSpinner = true }
     property bool showSpinner: false
@@ -743,7 +833,7 @@ FocusScope {
         }
     }
     Rectangle {
-        visible: root.showSpinner && stage.loading && !stage.mediaHidden
+        visible: root.showSpinner && stage.loading && !stage.mediaHidden && !root.blurred
         x: (parent.width - root.reserved) / 2 - 26
         y: parent.height / 2 - 26
         width: 52; height: 52; radius: 16
@@ -751,7 +841,7 @@ FocusScope {
         Spinner { anchors.centerIn: parent; size: 22 }
     }
     IconButton {
-        visible: stage.failed && !stage.mediaHidden
+        visible: stage.failed && !stage.mediaHidden && !root.blurred
         x: (parent.width - root.reserved) / 2 - width / 2
         y: parent.height / 2 - height / 2
         iconName: "retry"
@@ -765,8 +855,8 @@ FocusScope {
         anchors.fill: parent
         controlsShown: root.controlsShown
         panelOpen: root.panelOpen
-        canPrev: root.indexOfId(root.current ? root.current.id : "") > 0
-        canNext: { const i = root.indexOfId(root.current ? root.current.id : ""); return i >= 0 && i < root.posts.length - 1; }
+        canPrev: (root.posts, root.revealed, root.stepTarget(-1) >= 0)
+        canNext: (root.posts, root.revealed, root.stepTarget(1) >= 0)
         favorite: root.isFavorite()
         albumOpen: root.albumOpen
         fullscreen: root.fullscreen
@@ -804,7 +894,7 @@ FocusScope {
     VideoBar {
         id: videoBar
         property bool hovered: barHover.hovered
-        visible: stage.videoPlayable && opacity > 0.01
+        visible: stage.videoPlayable && opacity > 0.01 && !root.blurred
         surface: stage.videoSurface
         shown: (root.controlsShown || !stage.videoSurface.playing) && root.morphPhase === "" && !root.closing
         width: Math.min(760, parent.width - root.reserved - 48)

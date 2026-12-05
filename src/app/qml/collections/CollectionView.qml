@@ -33,6 +33,8 @@ FocusScope {
     property string errorCode: ""
     property string actionError: ""
     property int viewerIndex: -1
+    // Tag blacklist: posts shown with Show on this page (id -> true). Kept until the page is left.
+    property var revealed: ({})
 
     readonly property bool isAlbum: kind === "album"
     readonly property string heading: isAlbum ? (album ? album.name : "") : qsTr("Favorites")
@@ -48,6 +50,7 @@ FocusScope {
         id: store
         kind: view.kind
         albumId: view.albumId
+        blacklistMode: Prefs.blacklistCollectionsMode
         onContentChanged: view.reload()
         // Patched in place, no reload: removed rows go, updated rows (an original arrived) swap.
         onPostsRemoved: ids => view.dropLocal(ids)
@@ -106,7 +109,12 @@ FocusScope {
 
     function reload() { load(); }
 
-    onAlbumIdChanged: if (isAlbum && albumId) { items = []; posts = []; album = null; load(""); }
+    onAlbumIdChanged: if (isAlbum && albumId) { items = []; posts = []; album = null; revealed = ({}); load(""); }
+    function reveal(id) {
+        const next = Object.assign({}, revealed);
+        next[id] = true;
+        revealed = next;
+    }
     Component.onCompleted: { syncSearchRow(); load(); }
     Component.onDestruction: Layers.remove(view)
 
@@ -341,6 +349,8 @@ FocusScope {
             errorText: view.errorText
             headerHeight: headerBlock.height
             removable: true
+            revealed: view.revealed
+            onRevealRequested: id => view.reveal(id)
             emptyText: view.emptyText
             onOpenPost: i => view.openViewer(i)
             onRetry: view.reload()
@@ -419,6 +429,7 @@ FocusScope {
                 allQuery: view.galleryItem ? view.galleryItem.selection.allQuery
                                              && view.galleryItem.selection.excluded === 0 : false
                 removable: true
+                blurredCount: view.galleryItem ? view.galleryItem.blurredCount : 0
 
                 onQueryEdited: value => view.suggest(value)
                 onSearch: (text, filters) => view.search(text, filters.sort, filters.rating, filters.media)
@@ -548,6 +559,7 @@ FocusScope {
             source: view.kind
             albumId: view.albumId
             viewKey: view.selectionKey
+            revealed: view.revealed
             focus: true
             onIndexMoved: i => view.viewerIndex = i
             onCloseRequested: view.closeViewer()

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -11,6 +12,14 @@ namespace panbooru::core
 /// Index of the post `delta` steps from `currentId`, or -1 at either end or when `currentId` is
 /// not in `ids`.
 int viewerStep(const QStringList &ids, const QString &currentId, int delta);
+
+/// `viewerStep` that steps over the posts in `skipped` (tag blacklist, docs/features/
+/// tag-blacklist.md: posts drawn blurred and not revealed), so next/previous never land on one.
+/// Moves |delta| posts that are not skipped in the direction of `delta`. The current post may be
+/// skipped itself (a blurred post opened explicitly). -1 when there is no such post, when `delta`
+/// is 0, or when `currentId` is not in `ids`.
+int viewerStepSkipping(const QStringList &ids, const QSet<QString> &skipped,
+                       const QString &currentId, int delta);
 
 /// True when the viewer is close enough to the end of what is loaded to ask for more
 /// (within the last `margin` posts of a non-empty list).

@@ -10,6 +10,7 @@ FocusScope {
     property string label
     property string iconName
     property string coverSource
+    property bool coverBlurred: false     // a blacklisted post as the cover (tag blacklist)
     property color iconColor: active ? "#f1f1f7" : "#a5a9b4"
     property bool active: false
     property bool dropTarget: false
@@ -103,11 +104,16 @@ FocusScope {
             // Reserve the cover slot only when a cover is shown; icons are 15px.
             SquircleImage {
                 id: cover
-                visible: root.coverSource !== ""
+                visible: root.coverSource !== "" && !root.coverBlurred
                 anchors.fill: parent
                 radius: 6
                 source: root.coverSource
                 sourceSize: Qt.size(50, 50)
+            }
+            Loader {
+                anchors.fill: parent
+                active: root.coverSource !== "" && root.coverBlurred
+                sourceComponent: BlurredCover { radius: 6; source: root.coverSource }
             }
             Icon {
                 visible: root.coverSource === ""

@@ -2,6 +2,7 @@
 
 #include "backend/backend.h"
 #include "itemstore.h"
+#include "search.h"
 
 #include <QJsonObject>
 #include <QJsonValue>
@@ -70,10 +71,15 @@ public:
     void undoRemoval(const QString &removalId, Reply reply);
     /// The Favorites page: `{favorites, query, searched, explanation, sort}`. `searched` is true
     /// for a non-empty query; `sort` is normalized (core::collectionSort).
-    void favoritesPage(const QString &query, const QString &sort, Reply reply);
+    /// `blacklist`: Blur marks matching posts (`blacklisted`, `blacklistTag`), Hide leaves them
+    /// out, Show changes nothing; the list is the current `Backend::blacklist()`.
+    void favoritesPage(const QString &query, const QString &sort, SearchBlacklist::Mode blacklist,
+                       Reply reply);
     /// `{items: [post]}` for the given library item ids (the shape of the pages' posts), for
     /// patching a view after a LibraryDelta. Unknown or hidden ids are left out.
     void itemsById(const QStringList &ids, Reply reply);
+    /// Same, with the tag blacklist applied as a collection view does (Hide leaves matches out).
+    void itemsById(const QStringList &ids, SearchBlacklist::Mode blacklist, Reply reply);
 };
 
 } // namespace panbooru::backend::library

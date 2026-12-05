@@ -63,7 +63,9 @@ void AlbumsController::backendChanged()
 
 void AlbumsController::onBackendChanged(const QString &kind)
 {
-    if (kind == QLatin1String("albums") || kind == QLatin1String("items"))
+    // "blacklist": covers mark blacklisted faces with the current list.
+    if (kind == QLatin1String("albums") || kind == QLatin1String("items") ||
+        kind == QLatin1String("blacklist"))
         m_debounce.start();
 }
 

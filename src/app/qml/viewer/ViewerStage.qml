@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Panbooru
 
 // The artwork: still image (display/sample recipe, upgraded to the original when zoom needs it),
@@ -19,6 +20,10 @@ Item {
     property int direction: 1
     /// Hidden while the open/close morph layer stands in for the artwork.
     property bool mediaHidden: false
+    /// Tag blacklist: the post is drawn as its thumbnail, blurred and dimmed, in the artwork's box
+    /// (the media keeps loading underneath so Show is instant). Video does not autoplay, and zoom
+    /// and pan are off.
+    property bool blurred: false
     /// Box of the displayed artwork in this item's coordinates (the morph lands on it).
     function displayRect() {
         return { left: zoomCtl.imageLeft, top: zoomCtl.imageTop,
@@ -164,7 +169,7 @@ Item {
     Item {
         id: content
         anchors.fill: parent
-        opacity: root.mediaHidden ? 0 : 1
+        opacity: root.mediaHidden || root.blurred ? 0 : 1
 
         // Still / animated image box, positioned by the zoom controller.
         Item {
@@ -258,14 +263,46 @@ Item {
             post: root.post || ({ id: "" })
             mediaBase: root.videoPlayable ? root.mediaBase : ""
             posterUrl: root.videoPlayable ? root.thumbUrl : ""
+            holdPlayback: root.blurred
             onFullscreenToggle: root.fullscreenToggle()
             onInteracted: root.interacted()
         }
     }
 
+    Item {
+        id: blurBox
+        visible: root.blurred && !root.mediaHidden && root.post !== null
+        x: zoomCtl.imageLeft
+        y: zoomCtl.imageTop
+        width: zoomCtl.displayWidth
+        height: zoomCtl.displayHeight
+        clip: true
+        Image {
+            id: blurSource
+            anchors.fill: parent
+            visible: false
+            source: blurBox.visible ? root.thumbUrl : ""
+            sourceSize: Qt.size(64, 64)
+            fillMode: Image.Stretch
+            asynchronous: true
+            cache: true
+            smooth: true
+        }
+        MultiEffect {
+            anchors.fill: parent
+            source: blurSource
+            blurEnabled: true
+            blur: 1.0
+            blurMax: 64
+            autoPaddingEnabled: false
+            saturation: -0.3
+            brightness: -0.12
+        }
+    }
+
     Text {
         anchors.centerIn: parent
-        visible: root.unsupported
+        visible: root.unsupported && !root.blurred
         text: qsTr("This file can't be played in the viewer.")
         color: Theme.textDim
         font.pixelSize: Theme.fontSize + 1
@@ -277,7 +314,7 @@ Item {
     Item {
         id: input
         anchors.fill: parent
-        enabled: !root.isVideo
+        enabled: !root.isVideo && !root.blurred
 
         HoverHandler {
             id: hover

@@ -15,6 +15,23 @@ int viewerStep(const QStringList &ids, const QString &currentId, int delta)
     return next >= 0 && next < ids.size() ? int(next) : -1;
 }
 
+int viewerStepSkipping(const QStringList &ids, const QSet<QString> &skipped,
+                       const QString &currentId, int delta)
+{
+    const qsizetype at = ids.indexOf(currentId);
+    if (at < 0 || delta == 0)
+        return -1;
+    const int direction = delta > 0 ? 1 : -1;
+    int remaining = delta > 0 ? delta : -delta;
+    for (qsizetype i = at + direction; i >= 0 && i < ids.size(); i += direction) {
+        if (skipped.contains(ids.at(i)))
+            continue;
+        if (--remaining == 0)
+            return int(i);
+    }
+    return -1;
+}
+
 bool viewerWantsMore(int index, int count, int margin)
 {
     return count > 0 && index >= count - margin;

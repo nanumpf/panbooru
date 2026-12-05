@@ -40,6 +40,12 @@ QtObject {
         return out;
     }
 
+    // A cover face is drawn blurred when its post is blacklisted, unless the collections mode is
+    // "show" (docs/features/tag-blacklist.md, "Covers").
+    function faceBlurred(face) {
+        return !!face && face.blacklisted === true && Prefs.blacklistCollectionsMode !== "show";
+    }
+
     // `image://api/...` URL of a cover face, bounded to thumbnail size on the server side.
     function faceSource(face) {
         if (!face || !face.src || face.available === false)
@@ -73,7 +79,10 @@ QtObject {
             kind: item.kind,
             mediaType: item.mediaType,
             availability: item.availability,
-            src: item.src
+            src: item.src,
+            // Tag blacklist, Blur mode: drawn blurred until revealed (docs/features/tag-blacklist.md).
+            blacklisted: !!item.blacklisted,
+            blacklistTag: item.blacklistTag || ""
         };
     }
 

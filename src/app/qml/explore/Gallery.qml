@@ -13,10 +13,12 @@ import Panbooru
 //   lastViewedId (tile that gets the last-viewed badge), progressTracking (an album is armed: the
 //   menu offers "Mark reviewed up to here"), frontierIndex (0-based index of the last reviewed
 //   post, -1 for none: that tile gets the "Reviewed up to here" badge), totalCount (the query's total when known, 0 otherwise: sizes the scrollbar's not-loaded
-//   strip), scrollTop (read-only).
+//   strip), scrollTop (read-only), revealed (map id -> true: blacklisted posts shown with Show on
+//   this page; others with `blacklisted` are drawn blurred, docs/features/tag-blacklist.md),
+//   blurredCount (read-only: blacklisted posts not revealed).
 // Signals: openPost(index), loadMore(), retry(), postsRemoved(ids), albumAdded(post) (the tile's
 //   album button added it to the armed album: counts as reviewed; selection clicks do not),
-//   progressRequested(post), removeRequested(ids), scrolled(scrollTop, dy) (dy: the change in
+//   progressRequested(post), removeRequested(ids), revealRequested(id) (a blurred tile's Show), scrolled(scrollTop, dy) (dy: the change in
 //   contentY, which unlike scrollTop does not move when rows above relayout and shift originY).
 // Functions: scrollToIndex(i), captureAnchor() -> {id, offset}|null, restoreAnchor(a), tileItem(id),
 //   tileRect(id) -> {left, top, width, height} in this item's coordinates (viewer morph origin),
@@ -53,6 +55,22 @@ Item {
     property real sidePadding: 26
     property bool dragEnabled: true
     property bool removable: false          // album/Favorites galleries offer Remove
+    property var revealed: ({})
+    /// Ids of the posts marked `blacklisted` (library posts in Blur mode), looked up per tile.
+    readonly property var _blacklistedIds: {
+        const out = {};
+        for (const p of posts)
+            if (p && p.blacklisted)
+                out[p.id] = true;
+        return out;
+    }
+    readonly property int blurredCount: {
+        let n = 0;
+        for (const id in _blacklistedIds)
+            if (!revealed[id])
+                ++n;
+        return n;
+    }
     property real preloadDistance: 2800
     readonly property bool library: source !== "gelbooru"
     readonly property bool favoritesScope: source === "favorites"
@@ -74,6 +92,7 @@ Item {
     signal albumAdded(var post)
     signal progressRequested(var post)
     signal removeRequested(var ids)
+    signal revealRequested(string id)
     signal scrolled(real top, real dy)
     property real _lastContentY: 0
     signal notify(string message)
@@ -554,6 +573,8 @@ Item {
                     height: slot ? slot.height : 0
                     library: root.library && !post.mediaRef
                     dragEnabled: root.dragEnabled
+                    blurred: slot !== null && root._blacklistedIds[post.id] === true
+                             && root.revealed[post.id] !== true
                     selecting: root.selecting
                     selected: slot !== null && (Selection.revision, Selection.isSelected(root.selectionKey, post.id))
                     favorite: !root.favoritesScope && isFavorite
@@ -570,6 +591,7 @@ Item {
                     Drag.onDragFinished: Drag.active = false
 
                     onClicked: mods => root._tileClicked(post, mods)
+                    onRevealClicked: root.revealRequested(post.id)
                     onHeartClicked: root.toggleFavorite(fullPost())
                     onAlbumClicked: anchor => root.tileAlbum(fullPost(), anchor)
                     onMenuRequested: (mx, my) => {

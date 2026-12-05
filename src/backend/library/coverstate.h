@@ -2,6 +2,7 @@
 
 #include "backend/backend.h"
 #include "backend/library/cover.h"
+#include "core/blacklist.h"
 
 #include <QHash>
 #include <QJsonObject>
@@ -35,11 +36,16 @@ struct CoverColumns {
 struct CoverContext {
     QSet<QString> known;
     QHash<QString, QString> previews; ///< itemId -> `data:image/...;base64,...`
+    /// Items that match the tag blacklist (docs/features/tag-blacklist.md, "Covers"). Each face
+    /// gets `blacklisted`; QML draws it blurred unless the collections mode is "show".
+    QSet<QString> blacklisted;
 };
 
-/// `known` for the ids that exist in `saved_items`; previews for stored slots that do not.
+/// `known` for the ids that exist in `saved_items`; previews for stored slots that do not;
+/// `blacklisted` for the known ids whose snapshot matches `blacklist`.
 CoverContext buildCoverContext(QSqlDatabase &db, const DataPaths &paths, const QStringList &stored,
-                               const QStringList &firstItems);
+                               const QStringList &firstItems,
+                               const core::BlacklistList &blacklist = {});
 
 /// The `cover` object of an album or saved search.
 /// `source` is "album-membership" or "applied-query".
