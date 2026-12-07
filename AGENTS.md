@@ -64,6 +64,11 @@ When the work is completely done (built, tests pass, `tools/dev/reload` run wher
 commit it. Don't commit half-finished work along the way, and commit only the files your change
 touched, not unrelated edits already in the working tree.
 
+Browse the docs: `tools/docs/build --open` renders every Markdown file into
+`build/docs/index.html` (sidebar by section, table of contents, full-text search; no network,
+no packages). Rerun it after changing a doc. Sidebar groups and short names are at the top of
+the script.
+
 Import a legacy library (read-only against the source; run against a copy first):
 
 ```bash
