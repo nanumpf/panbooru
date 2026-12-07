@@ -1,0 +1,114 @@
+# Docs site: tools/docs/serve (live preview) or tools/docs/build (static site in build/docs).
+# Zensical cannot use the repository root as docs_dir, so those scripts link every doc into
+# build/docs-src first, keeping the repository's paths so relative links keep working.
+
+[project]
+site_name = "Panbooru docs"
+docs_dir = "build/docs-src"
+site_dir = "build/docs"
+dev_addr = "localhost:8765"
+# The staged files are symlinks; watch their real locations so edits reload the preview.
+watch = ["docs", "README.md", "AGENTS.md", "tools/vision-bench/README.md"]
+
+# Files not listed here are still built and found by search; add them to keep the sidebar complete.
+nav = [
+  { "Start here" = [
+    { "README" = "README.md" },
+    { "Agent instructions" = "AGENTS.md" },
+  ] },
+  { "Plans" = [
+    { "Native plan (current)" = "docs/NATIVE-PLAN.md" },
+    { "Safe mode plan" = "docs/SAFE-MODE-PLAN.md" },
+    { "Qt client port plan (historical)" = "docs/PORT-PLAN.md" },
+    { "Work packages (historical)" = "docs/WORK-PACKAGES.md" },
+  ] },
+  { "Guides" = [
+    { "Installing on Arch Linux" = "docs/INSTALL-ARCH.md" },
+    { "Library reply shapes" = "docs/library-shapes.md" },
+  ] },
+  { "Feature designs" = [
+    { "Overview" = "docs/features/README.md" },
+    { "Color sort and filter" = "docs/features/color-sort.md" },
+    { "Command palette" = "docs/features/command-palette.md" },
+    { "Drag and hover actions" = "docs/features/drag-and-hover-actions.md" },
+    { "For you" = "docs/features/for-you.md" },
+    { "Interop and sharing" = "docs/features/interop-and-sharing.md" },
+    { "Library stats and tasks" = "docs/features/library-stats-and-jobs.md" },
+    { "Local sources and auto-tagging" = "docs/features/local-sources-and-autotagging.md" },
+    { "Metadata refresh" = "docs/features/metadata-refresh.md" },
+    { "Related posts and reading" = "docs/features/related-posts-and-reading.md" },
+    { "Search field" = "docs/features/search-field.md" },
+    { "Slideshow" = "docs/features/slideshow.md" },
+    { "Smart prefetch" = "docs/features/smart-prefetch.md" },
+    { "Tag blacklist" = "docs/features/tag-blacklist.md" },
+    { "Tag blacklist: agent prompts" = "docs/features/tag-blacklist-agent-prompts.md" },
+    { "View lineage" = "docs/features/view-lineage.md" },
+    { "Visual search" = "docs/features/visual-search.md" },
+    { "Research" = [
+      { "Booru sources" = "docs/features/research/boorus.md" },
+      { "Gelbooru API and models" = "docs/features/research/gelbooru-and-models.md" },
+      { "Interop formats" = "docs/features/research/interop.md" },
+      { "Visual search models" = "docs/features/research/visual-search-models.md" },
+    ] },
+  ] },
+  { "Specification" = [
+    { "Specification" = "docs/spec/Panbooru-Specification.md" },
+    { "Album cover fan" = "docs/spec/Panbooru-Album-Fan-Specification.md" },
+    { "Design handoff" = "docs/spec/Panbooru-Design-Handoff.md" },
+    { "UI decision record" = "docs/spec/Panbooru-UI-Decisions.md" },
+    { "Snapshot source" = "docs/spec/SOURCE.md" },
+  ] },
+  { "Tools" = [
+    { "Feature mockups" = "docs/features/mockups/README.md" },
+    { "vision-bench" = "tools/vision-bench/README.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+# The docs nest lists with 2 spaces (GitHub style); Python-Markdown alone needs 4.
+mdx_truly_sane_lists.nested_indent = 2
+tables = {}
+toc.permalink = true
+pymdownx.betterem = {}
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.magiclink = {}
+pymdownx.superfences = {}
+pymdownx.tasklist.custom_checkbox = true
+pymdownx.tilde = {}

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Live preview of the docs at http://localhost:8765 (reloads when a doc changes).
+# Restart it after adding or removing a doc. Extra arguments go to `zensical serve`,
+# e.g. tools/docs/serve --open
+source "$(dirname "$0")/common.sh"
+exec "$ZENSICAL" serve "$@"

@@ -64,10 +64,11 @@ When the work is completely done (built, tests pass, `tools/dev/reload` run wher
 commit it. Don't commit half-finished work along the way, and commit only the files your change
 touched, not unrelated edits already in the working tree.
 
-Browse the docs: `tools/docs/build --open` renders every Markdown file into
-`build/docs/index.html` (sidebar by section, table of contents, full-text search; no network,
-no packages). Rerun it after changing a doc. Sidebar groups and short names are at the top of
-the script.
+Browse the docs with [Zensical](https://zensical.org): `tools/docs/serve` previews them at
+http://localhost:8765 and reloads on save (restart it after adding or removing a doc);
+`tools/docs/build` writes a static site to `build/docs`. The first run installs Zensical into
+`build/docs-venv` (version pinned in `tools/docs/requirements.txt`). Sidebar order and names are
+the `nav` in `zensical.toml`; add new docs there.
 
 Import a legacy library (read-only against the source; run against a copy first):
 
