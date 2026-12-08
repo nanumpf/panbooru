@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -51,6 +53,52 @@ fun AlbumIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) {
         }
         drawPath(hill, color, style = stroke)
         drawCircle(color, radius = w * 0.05f, center = Offset(w * 0.64f, h * 0.3f))
+    }
+}
+
+/** Back (`arrow-left`): an arrow pointing left. Labelled "Back". */
+@Composable
+fun BackIcon(color: Color = PbColors.text, modifier: Modifier = Modifier, size: Dp = 18.dp) {
+    Canvas(modifier.size(size).semantics { contentDescription = "Back" }) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = iconStroke()
+        drawLine(color, Offset(w * 0.12f, h * 0.5f), Offset(w * 0.88f, h * 0.5f), stroke.width, StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(w * 0.45f, h * 0.16f)
+            lineTo(w * 0.12f, h * 0.5f)
+            lineTo(w * 0.45f, h * 0.84f)
+        }
+        drawPath(head, color, style = stroke)
+    }
+}
+
+/** More actions (`ellipsis-vertical`): three dots in a column. Labelled "More actions". */
+@Composable
+fun MoreIcon(color: Color = PbColors.text, modifier: Modifier = Modifier, size: Dp = 18.dp) {
+    Canvas(modifier.size(size).semantics { contentDescription = "More actions" }) {
+        for (i in 0..2) drawCircle(color, radius = this.size.width * 0.09f, center = Offset(this.size.width / 2, this.size.height * (0.2f + 0.3f * i)))
+    }
+}
+
+/** A pin (`pin`), marking pinned albums. */
+@Composable
+fun PinIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 13.dp) {
+    Canvas(modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = iconStroke()
+        val body = Path().apply {
+            moveTo(w * 0.35f, h * 0.1f)
+            lineTo(w * 0.65f, h * 0.1f)
+            lineTo(w * 0.62f, h * 0.42f)
+            lineTo(w * 0.8f, h * 0.62f)
+            lineTo(w * 0.2f, h * 0.62f)
+            lineTo(w * 0.38f, h * 0.42f)
+            close()
+        }
+        drawPath(body, color, style = stroke)
+        drawLine(color, Offset(w * 0.5f, h * 0.62f), Offset(w * 0.5f, h * 0.92f), stroke.width, StrokeCap.Round)
     }
 }
 

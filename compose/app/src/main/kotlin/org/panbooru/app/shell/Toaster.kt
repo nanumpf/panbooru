@@ -18,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -31,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
@@ -45,12 +45,12 @@ data class ToastAction(val label: String, val run: suspend () -> Unit)
  * One toast at a time (a new one replaces the shown one), drawn by [ToastHost]. A plain toast
  * stays 5 s; one with an action (Undo) stays for the removal hold, since the action works that
  * long. Main thread only. The hold is timed here, not in the composition, so a waiting toast
- * never keeps the UI from going idle.
+ * never keeps the UI from going idle. Timers and actions run in [scope], which outlives any one
+ * [ToastHost]: the app's toaster lives in [AppNavigator], so a pending Undo survives recreation.
  */
-class Toaster {
+class Toaster(private val scope: CoroutineScope = MainScope()) {
     internal class Toast(val text: String, val action: ToastAction?)
 
-    private val scope = MainScope()
     private var timeout: Job? = null
 
     internal var current by mutableStateOf<Toast?>(null)
@@ -69,6 +69,13 @@ class Toaster {
     internal fun dismiss(toast: Toast) {
         if (current === toast) current = null
     }
+
+    /** Dismisses [toast] and runs its action here, so closing the host that was tapped cannot cancel it. */
+    internal fun runAction(toast: Toast) {
+        val action = toast.action ?: return
+        dismiss(toast)
+        scope.launch { action.run() }
+    }
 }
 
 val LocalToaster = staticCompositionLocalOf<Toaster> { error("No Toaster provided") }
@@ -76,7 +83,6 @@ val LocalToaster = staticCompositionLocalOf<Toaster> { error("No Toaster provide
 /** The toast pill (info colours of `ToastPill.qml`). Place it where toasts belong: above the bottom bar. */
 @Composable
 fun ToastHost(toaster: Toaster, modifier: Modifier = Modifier) {
-    val scope = rememberCoroutineScope()
     val toast = toaster.current
     AnimatedContent(
         targetState = toast,
@@ -89,26 +95,34 @@ fun ToastHost(toaster: Toaster, modifier: Modifier = Modifier) {
         Row(
             Modifier
                 .padding(horizontal = 16.dp)
-                .heightIn(min = 40.dp)
+                .heightIn(min = 48.dp)
                 .background(PbColors.popupBg, CircleShape)
                 .border(1.dp, PbColors.popupBorder, CircleShape)
                 .semantics { liveRegion = LiveRegionMode.Polite }
-                .padding(start = 16.dp, end = if (shown.action != null) 6.dp else 16.dp),
+                .padding(start = 16.dp, end = if (shown.action != null) 4.dp else 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(shown.text, color = Color(0xFFE8ECF4), fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
             val action = shown.action
             if (action != null) {
+                // The touch target is 48 dp high; the tinted pill inside it keeps its look.
                 Box(
                     Modifier
-                        .background(PbColors.blue.copy(alpha = 0.16f), CircleShape)
-                        .clickable(role = Role.Button) {
-                            toaster.dismiss(shown)
-                            scope.launch { action.run() }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                ) { Text(action.label, color = PbColors.blue, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) { toaster.runAction(shown) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        action.label,
+                        color = PbColors.blue,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .background(PbColors.blue.copy(alpha = 0.16f), CircleShape)
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
             }
         }
     }

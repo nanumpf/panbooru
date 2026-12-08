@@ -126,7 +126,7 @@ private fun Suggestions(tags: List<Tag>, onPick: (Tag) -> Unit) {
     }
 }
 
-private fun categoryColor(category: String) = when (category) {
+internal fun categoryColor(category: String) = when (category) {
     "artist" -> PbColors.red
     "copyright" -> androidx.compose.ui.graphics.Color(0xFFDCB0CF)
     "character" -> PbColors.green

@@ -67,7 +67,7 @@ private const val LOOKUP_BATCH = 500
 private val TOKEN_PREFIX = Regex("^[-~]+")
 
 /** The last whitespace-separated token, without its `-` / `~` operators. */
-private fun lastToken(text: String): String =
+internal fun lastToken(text: String): String =
     if (text.isEmpty() || text.last().isWhitespace()) "" else text.substringAfterLast(' ').replace(TOKEN_PREFIX, "")
 
 /** Replaces the last token of [text] with [tag] (keeping its `-` / `~`), followed by a space. */

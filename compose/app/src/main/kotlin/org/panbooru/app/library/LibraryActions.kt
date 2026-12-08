@@ -36,10 +36,39 @@ suspend fun offerUndo(library: Library, toaster: Toaster, message: String) {
         toaster.show(message)
         return
     }
-    toaster.show(
-        message,
-        ToastAction("Undo") {
-            toaster.show(if (library.undoRemoval(removal) is LibraryResult.Ok) "Restored" else "Could not undo")
-        },
-    )
+    toaster.show(message, undoAction(library, toaster, removal))
 }
+
+/** The Undo button for removal [removal]: puts it back and says how that went. */
+private fun undoAction(library: Library, toaster: Toaster, removal: String) = ToastAction("Undo") {
+    toaster.show(if (library.undoRemoval(removal) is LibraryResult.Ok) "Restored" else "Could not undo")
+}
+
+/** Renames album [id]; a refusal is a toast. True when it was renamed. */
+suspend fun renameAlbum(library: Library, toaster: Toaster, id: String, name: String): Boolean =
+    when (val r = library.renameAlbum(id, name)) {
+        is LibraryResult.Ok -> true
+        is LibraryResult.Failed -> {
+            toaster.show(r.message.ifEmpty { "Album could not be renamed" })
+            false
+        }
+    }
+
+/** Pins album [id] first, or unpins it and keeps it open in the drawer (AlbumsPage.qml `setPinned`). */
+suspend fun setAlbumPinned(library: Library, toaster: Toaster, id: String, pinned: Boolean) {
+    val r = library.pinAlbum(id, pinned, null, keepOpen = !pinned)
+    if (r is LibraryResult.Failed) toaster.show(r.message.ifEmpty { "Album could not be updated" })
+}
+
+/** Deletes album [id] and offers Undo for a minute. True when it was deleted. */
+suspend fun deleteAlbum(library: Library, toaster: Toaster, id: String): Boolean =
+    when (val r = library.deleteAlbum(id)) {
+        is LibraryResult.Failed -> {
+            toaster.show(r.message.ifEmpty { "Album could not be deleted" })
+            false
+        }
+        is LibraryResult.Ok -> {
+            toaster.show("Album deleted", undoAction(library, toaster, r.value))
+            true
+        }
+    }

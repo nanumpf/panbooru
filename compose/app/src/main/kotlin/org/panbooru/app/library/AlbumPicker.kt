@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
@@ -179,6 +180,7 @@ private fun AlbumChoices(library: Library, post: SaveSource, toaster: Toaster) {
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .toggleable(value = member, enabled = !busy, role = Role.Checkbox) { act { toggle(album) } }
                             .testTag("album-${album.id}")
                             .padding(horizontal = 2.dp),
@@ -211,8 +213,10 @@ private fun AlbumChoices(library: Library, post: SaveSource, toaster: Toaster) {
                 "Create album",
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clickable(role = Role.Button) { creating = true; message = "" }
-                    .padding(horizontal = 6.dp, vertical = 12.dp),
+                    .wrapContentHeight(Alignment.CenterVertically)
+                    .padding(horizontal = 6.dp),
                 style = MaterialTheme.typography.bodyLarge,
             )
         } else {
@@ -226,9 +230,11 @@ private fun AlbumChoices(library: Library, post: SaveSource, toaster: Toaster) {
                 )
                 Box(
                     Modifier
+                        .heightIn(min = 48.dp)
                         .background(PbColors.primaryBg, RoundedCornerShape(10.dp))
                         .clickable(enabled = !busy, role = Role.Button, onClick = ::create)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
                 ) { Text("Create", color = PbColors.primaryText, fontWeight = FontWeight.SemiBold) }
             }
         }
@@ -239,7 +245,7 @@ private fun AlbumChoices(library: Library, post: SaveSource, toaster: Toaster) {
 }
 
 @Composable
-private fun PickerField(
+internal fun PickerField(
     value: String,
     onChange: (String) -> Unit,
     placeholder: String,
