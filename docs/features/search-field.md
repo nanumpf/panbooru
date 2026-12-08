@@ -25,7 +25,8 @@ Section 1 (colored tags) is built: `QueryHighlighter` and the `QuerySyntax` sing
 apply (parentheses, `or`, `score:`, `id:`, `date:`). Autocomplete works on the tag at the caret and
 keeps its `-`, `{`, `~` and closing `}`. OR groups close themselves: typing `{` before a space or
 the end inserts `{ ~ }` with the caret in the first slot, Space or a picked suggestion moves to the
-second slot and then out of the group, Backspace in an untouched `{ ~ }` removes it, and Search
+second slot and then out of the group, Backspace in an untouched `{ ~ }` removes it, `{` over
+a selection wraps the selected words in one group (`cat dog` -> `{cat ~ dog}`), and Search
 tidies empty slots away (`{cat ~ }` -> `cat`). A group still waiting for a term is not underlined
 while the field has focus. Explore colors through `SourceController.tagCategories`,
 collections through the local tag cache only (`CollectionController.tagCategories`). Sections 2

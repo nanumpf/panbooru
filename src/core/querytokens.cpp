@@ -333,6 +333,35 @@ std::optional<QueryEdit> advanceQueryGroup(const QString &text, int cursor)
     return std::nullopt;
 }
 
+std::optional<QueryEdit> wrapQueryGroup(const QString &text, int selectionStart, int selectionEnd)
+{
+    const int n = int(text.size());
+    int from = std::clamp(std::min(selectionStart, selectionEnd), 0, n);
+    int to = std::clamp(std::max(selectionStart, selectionEnd), 0, n);
+    // Widen to whole words.
+    while (from > 0 && !text.at(from - 1).isSpace())
+        --from;
+    while (to < n && !text.at(to).isSpace())
+        ++to;
+    QStringList terms;
+    for (const QString &piece : queryPieces(text.mid(from, to - from))) {
+        QString term = piece;
+        while (term.startsWith(u'~'))
+            term.remove(0, 1);
+        if (term.isEmpty() || term == u"{" || term == u"}")
+            continue;
+        terms.append(term);
+    }
+    if (terms.isEmpty())
+        return std::nullopt;
+    if (terms.size() == 1) {
+        const QString group = u'{' + terms.first() + QStringLiteral(" ~ }");
+        return QueryEdit{text.left(from) + group + text.mid(to), int(from + group.size() - 1)};
+    }
+    const QString group = u'{' + terms.join(QStringLiteral(" ~ ")) + u'}';
+    return QueryEdit{text.left(from) + group + text.mid(to), int(from + group.size())};
+}
+
 std::optional<QueryEdit> removeEmptyQueryGroup(const QString &text, int cursor)
 {
     if (cursor <= 0 || cursor > text.size() || text.at(cursor - 1) != u'{' ||

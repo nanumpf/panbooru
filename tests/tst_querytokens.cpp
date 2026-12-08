@@ -165,6 +165,26 @@ private slots:
         QVERIFY(removeEmptyQueryGroup("{cat ~ }", 4) == std::nullopt);
     }
 
+    void wrapSelection()
+    {
+        auto e = wrapQueryGroup("solo cat dog bird", 5, 17);
+        QCOMPARE(e->text, QStringLiteral("solo {cat ~ dog ~ bird}"));
+        QCOMPARE(e->cursor, 23);
+        // Partly selected words widen; negation stays; reversed selection works.
+        e = wrapQueryGroup("solo cat -dog x", 13, 6);
+        QCOMPARE(e->text, QStringLiteral("solo {cat ~ -dog} x"));
+        QCOMPARE(e->cursor, 17);
+        // Existing marks are dropped: no nested groups.
+        e = wrapQueryGroup("{a ~ b} c ~d", 0, 12);
+        QCOMPARE(e->text, QStringLiteral("{a ~ b ~ c ~ d}"));
+        // One word: empty second slot, caret in it.
+        e = wrapQueryGroup("solo cat", 6, 7);
+        QCOMPARE(e->text, QStringLiteral("solo {cat ~ }"));
+        QCOMPARE(e->cursor, 12);
+        // Only whitespace selected: nothing to wrap.
+        QVERIFY(wrapQueryGroup("a   b", 2, 3) == std::nullopt);
+    }
+
     void autocompleteWalksTheGroup()
     {
         QueryEdit e = replaceQueryWord("{ca ~ }", 3, "cat");

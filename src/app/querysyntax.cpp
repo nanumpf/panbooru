@@ -30,6 +30,11 @@ QVariant editOrNull(const std::optional<panbooru::core::QueryEdit> &edit)
 }
 } // namespace
 
+QVariant QuerySyntax::wrapGroup(const QString &text, int selectionStart, int selectionEnd) const
+{
+    return editOrNull(panbooru::core::wrapQueryGroup(text, selectionStart, selectionEnd));
+}
+
 QVariant QuerySyntax::openGroup(const QString &text, int cursor) const
 {
     return editOrNull(panbooru::core::openQueryGroup(text, cursor));

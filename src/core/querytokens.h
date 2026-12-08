@@ -89,6 +89,13 @@ std::optional<QueryEdit> openQueryGroup(const QString &text, int cursor);
 /// typed normally.
 std::optional<QueryEdit> advanceQueryGroup(const QString &text, int cursor);
 
+/// `{` typed over a selection: the words it touches (widened to whole words) become one OR group,
+/// `cat dog -bird` -> `{cat ~ dog ~ -bird}`, caret after the `}`. Existing `{`, `}` and `~` marks
+/// in the selection are dropped (groups do not nest); the words keep their `-`. A single word
+/// becomes `{cat ~ }` with the caret in the empty second slot. Nullopt when the selection holds no
+/// term.
+std::optional<QueryEdit> wrapQueryGroup(const QString &text, int selectionStart, int selectionEnd);
+
 /// Backspace right after the `{` of an untouched scaffold `{ ~ }`: removes the whole scaffold.
 std::optional<QueryEdit> removeEmptyQueryGroup(const QString &text, int cursor);
 

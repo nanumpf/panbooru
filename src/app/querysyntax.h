@@ -15,6 +15,8 @@
 ///     cursor, what autocomplete completes)
 ///   replaceWord(text, cursor, name) -> {text, cursor}   (keeps the word's prefix and closing braces;
 ///     inside an OR group the caret moves to the next slot or out of the group)
+///   wrapGroup(text, selectionStart, selectionEnd) -> {text, cursor} or null: selected words as
+///     one OR group
 ///   openGroup(text, cursor), advanceGroup(text, cursor), removeEmptyGroup(text, cursor)
 ///     -> {text, cursor} or null: auto-closing `{ ~ }` groups (core/querytokens.h)
 ///   tidy(query) -> the query with empty OR slots and groups removed (as it is submitted)
@@ -30,6 +32,7 @@ public:
 
     Q_INVOKABLE QVariantMap wordAt(const QString &text, int cursor) const;
     Q_INVOKABLE QVariantMap replaceWord(const QString &text, int cursor, const QString &name) const;
+    Q_INVOKABLE QVariant wrapGroup(const QString &text, int selectionStart, int selectionEnd) const;
     Q_INVOKABLE QVariant openGroup(const QString &text, int cursor) const;
     Q_INVOKABLE QVariant advanceGroup(const QString &text, int cursor) const;
     Q_INVOKABLE QVariant removeEmptyGroup(const QString &text, int cursor) const;

@@ -17,7 +17,8 @@ import Panbooru
 //
 // OR groups close themselves: typing `{` (before a space or the end) inserts `{ ~ }` with the
 // caret in the first slot; Space or a picked suggestion moves to the second slot, then out of the
-// group; Backspace in an untouched `{ ~ }` removes it. Empty slots are tidied away on Search.
+// group; Backspace in an untouched `{ ~ }` removes it. `{` over a selection wraps the selected
+// words in one group (`cat dog` -> `{cat ~ dog}`). Empty slots are tidied away on Search.
 //
 // Autocomplete rules: Up/Down select, Tab or Enter on a selection inserts it plus a space, Tab
 // with none selected inserts the first, Enter otherwise submits, Escape closes. The page feeds
@@ -442,7 +443,10 @@ Item {
                         Keys.onPressed: event => {
                             const plain = (event.modifiers & ~Qt.ShiftModifier) === 0 && input.selectedText === "";
                             let group = null;
-                            if (plain && event.text === "{")
+                            if (event.text === "{" && input.selectedText !== ""
+                                    && (event.modifiers & ~Qt.ShiftModifier) === 0)
+                                group = QuerySyntax.wrapGroup(input.text, input.selectionStart, input.selectionEnd);
+                            else if (plain && event.text === "{")
                                 group = QuerySyntax.openGroup(input.text, input.cursorPosition);
                             else if (plain && event.key === Qt.Key_Space && event.modifiers === 0)
                                 group = QuerySyntax.advanceGroup(input.text, input.cursorPosition);
