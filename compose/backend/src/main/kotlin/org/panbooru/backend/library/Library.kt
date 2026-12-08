@@ -3,6 +3,7 @@ package org.panbooru.backend.library
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import org.panbooru.core.library.collectionSort
 import org.panbooru.store.Database
 import org.panbooru.store.exec
 import org.panbooru.store.inChunks
@@ -127,4 +128,18 @@ class Library(
         for (tag in c.readCachedTags("gelbooru", names)) if (tag.category.isNotEmpty()) out[tag.name] = tag.category
         out
     }
+
+    /** The whole favorites list for [query], in [sort] order (an unknown sort reads as "Date added"). */
+    suspend fun favoritesPage(query: String, sort: String): CollectionPage {
+        val order = collectionSort(sort)
+        val result = db.read { c ->
+            val found = c.searchItems(SearchSpec(SearchSpec.Scope.Favorites, query = query, sort = order))
+            c.presentItems(found.rows) to found.explanation
+        }
+        return CollectionPage(result.first, query, query.isNotEmpty(), result.second, order)
+    }
+
+    /** Tags of the favorites that start with [pattern], most used first. */
+    suspend fun favoriteSuggestions(pattern: String): List<TagSuggestion> =
+        db.read { c -> c.suggestTags(SearchSpec.Scope.Favorites, null, pattern) }
 }
