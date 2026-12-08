@@ -70,6 +70,8 @@ if(ANDROID)
         QT_ANDROID_PACKAGE_NAME org.panbooru.app
         QT_ANDROID_APP_NAME Panbooru
         QT_ANDROID_VERSION_NAME ${PROJECT_VERSION}
+        # Java sources (android/src): SecretVault backs the secret store with the Android Keystore.
+        QT_ANDROID_PACKAGE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/android
     )
     # Android has no system OpenSSL for Qt to load: bundle KDAB's prebuilt libraries
     # (https://github.com/KDAB/android_openssl), or every HTTPS request fails.
