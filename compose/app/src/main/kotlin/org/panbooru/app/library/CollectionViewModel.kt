@@ -211,7 +211,13 @@ class CollectionViewModel(
                         return@launch
                     }
                 }
-                else -> library.favoritesPage(query, sort)
+                else -> when (val r = library.favoritesPage(query, sort)) {
+                    is LibraryResult.Ok -> r.value
+                    is LibraryResult.Failed -> {
+                        _state.update { it.copy(loading = false, error = r.message) }
+                        return@launch
+                    }
+                }
             }
             val favoriteMap: Map<String, String> = if (list == ListId.Favorites) {
                 page.posts.associate { it.remoteId to it.id }

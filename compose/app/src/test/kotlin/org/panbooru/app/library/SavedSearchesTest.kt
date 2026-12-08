@@ -36,6 +36,7 @@ import org.panbooru.backend.library.CoverImages
 import org.panbooru.backend.library.CoverWorker
 import org.panbooru.backend.library.Library
 import org.panbooru.backend.library.LibraryResult
+import org.panbooru.backend.library.READ_FAILED
 import org.panbooru.backend.library.SavedSearch
 import org.panbooru.backend.source.MediaKey
 import org.panbooru.backend.source.MediaType
@@ -46,6 +47,7 @@ import org.panbooru.backend.source.SourceResult
 import org.panbooru.backend.source.Tag
 import org.panbooru.core.library.AppliedSearch
 import org.panbooru.core.library.fromQuery
+import org.panbooru.store.exec
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -107,6 +109,43 @@ class SavedSearchesTest {
     }
 
     private fun saved(type: String = ""): List<SavedSearch> = runBlocking { (library.listSavedSearches("", type) as LibraryResult.Ok).value }
+
+    /** Makes the library fail to read saved searches: the table is gone, as after a corrupt page or an I/O error. */
+    private fun breakSavedSearches() = runBlocking {
+        library.db.write { c ->
+            c.exec("pragma foreign_keys = off")
+            c.exec("drop table saved_searches")
+        }
+    }
+
+    @Test
+    fun savedSearchesSayTheLibraryCouldNotBeRead() {
+        create("cat_ears")
+        breakSavedSearches()
+        showShell(Screen.SavedSearches)
+        await { rule.shows(READ_FAILED) }
+        assertTrue(!rule.shows("No saved searches yet"))
+        rule.onNodeWithText("Retry").assertExists()
+    }
+
+    @Test
+    fun coverEditorThatCannotReadTheSavedSearchSaysSo() {
+        val s = create("cat_ears")
+        breakSavedSearches()
+        val toaster = Toaster()
+        var done = false
+        rule.setContent {
+            PanbooruTheme {
+                CompositionLocalProvider(LocalBackend provides backend, LocalToaster provides toaster) {
+                    CoverEditor(CoverTarget.Saved(s.id), onDone = { done = true }, source = source)
+                }
+            }
+        }
+        await { done }
+        assertEquals(READ_FAILED, toaster.current?.text)
+        // The saved search was never read, so its query never ran.
+        assertTrue(source.searched.isEmpty())
+    }
 
     private fun create(query: String, type: String = "search", name: String? = null): SavedSearch =
         runBlocking { (library.createSavedSearch(AppliedSearch.fromQuery(query), type, name) as LibraryResult.Ok).value }

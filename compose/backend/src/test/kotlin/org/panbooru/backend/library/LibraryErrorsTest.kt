@@ -16,7 +16,7 @@ import org.panbooru.core.library.fromQuery
 import org.panbooru.store.exec
 import java.io.File
 
-/** A broken database (here: tables gone) is a Failed result or an empty read, never a throw. */
+/** A broken database (here: tables gone) is a Failed result or an empty lookup, never a throw. */
 class LibraryErrorsTest {
     @get:Rule
     val folder = TemporaryFolder()
@@ -62,29 +62,37 @@ class LibraryErrorsTest {
         internal(t.library.addAlbumItem(album.id, SaveSource.Item(item)), "Album could not be updated")
         internal(t.library.removeAlbumItem(album.id, item), "Album could not be updated")
         internal(t.library.setAlbumCover(album.id, listOf(item, null, null, null)), "Cover could not be saved")
-        internal(t.library.albumPage(album.id, "", ""), "Album could not be loaded")
+        internal(t.library.albumPage(album.id, "", ""), READ_FAILED)
         internal(t.library.createSavedSearch(AppliedSearch.fromQuery("cat"), "search", null), "Search could not be saved")
         internal(t.library.deleteSavedSearch("x"), "Saved search could not be deleted")
-        internal(t.library.listSavedSearches("", ""), "Saved searches could not be loaded")
+        internal(t.library.listSavedSearches("", ""), READ_FAILED)
+        internal(t.library.getSavedSearch("x"), READ_FAILED)
+        internal(t.library.favoritesPage("", ""), READ_FAILED)
+        internal(t.library.listAlbums(), READ_FAILED)
         assertNull(t.library.currentRemoval())
         t.library.expireRemovals()
         assertTrue(logged.isNotEmpty())
-        // Only the exception's class name: never SQL text or values.
-        assertTrue(logged.toString(), logged.all { it == "Library error: SQLiteException" })
+        // Only the exception's class name and SQLite result code (1, SQLITE_ERROR): never SQL text or values.
+        assertTrue(logged.toString(), logged.all { it == "Library error: SQLiteException (code 1)" })
     }
 
     @Test
-    fun readsOnABrokenDatabaseAreEmpty() = runBlocking {
+    fun lookupsOnABrokenDatabaseAreEmpty() = runBlocking {
         val item = (t.library.addFavorite(SaveSource.Remote(testPost("1"))) as LibraryResult.Ok).value.itemId
         drop("favorites", "album_items", "albums", "saved_searches")
         assertEquals(emptyMap<String, String>(), t.library.favoriteIds(listOf("1")))
-        assertTrue(t.library.favoritesPage("", "").posts.isEmpty())
-        assertTrue(t.library.listAlbums().albums.isEmpty())
         assertTrue(t.library.albumPosts("a").isEmpty())
         assertTrue(t.library.albumMemberships(item, "1").isEmpty())
         assertTrue(t.library.favoriteSuggestions("so").isEmpty())
         assertNull(t.library.matchSavedSearch(AppliedSearch.fromQuery("cat")))
-        assertTrue(logged.all { it == "Library error: SQLiteException" })
+        assertTrue(logged.toString(), logged.all { it == "Library error: SQLiteException (code 1)" })
+    }
+
+    @Test
+    fun sqliteCodeIsTheLeadingNumberOnly() {
+        assertEquals(11, sqliteCode(Exception("Error code: 11, message: database disk image is malformed")))
+        assertNull(sqliteCode(Exception("no such table: favorites")))
+        assertNull(sqliteCode(Exception()))
     }
 
     @Test

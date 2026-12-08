@@ -203,7 +203,7 @@ class ViewerLibraryTest {
         rule.onNodeWithTag("album-name").performTextInput("Cats")
         rule.onNodeWithText("Create").performClick()
         await { rule.onAllNodes(hasText("Added to Cats")).fetchSemanticsNodes().isNotEmpty() }
-        val albums = runBlocking { library.listAlbums().albums }
+        val albums = runBlocking { (library.listAlbums() as LibraryResult.Ok).value.albums }
         assertEquals(listOf("Cats"), albums.map { it.name })
         val memberships = runBlocking { library.albumMemberships(null, "p3") }
         assertEquals(listOf(albums.single().id), memberships.map { it.first })

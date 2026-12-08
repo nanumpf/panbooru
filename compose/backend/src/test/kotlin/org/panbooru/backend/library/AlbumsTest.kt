@@ -142,7 +142,7 @@ class AlbumsTest {
 
         // a stored slot (even without the manual lock) shows the stored slots only
         t.db.write { it.exec("update albums set cover_primary = ? where id = ?", ids[4], a.id) }
-        val stored = t.library.listAlbums().albums.single().cover
+        val stored = t.library.albums().albums.single().cover
         assertEquals(listOf(ids[4], null, null, null), stored.faces.map { it?.itemId })
     }
 
@@ -152,7 +152,7 @@ class AlbumsTest {
         val gone = "ghost-item"
         File(t.paths.coverPreviews, "$gone.webp").apply { parentFile!!.mkdirs() }.writeText("x")
         t.db.write { it.exec("update albums set cover_saved = 1, cover_primary = ? where id = ?", gone, a.id) }
-        val face = t.library.listAlbums().albums.single().cover.faces[0]
+        val face = t.library.albums().albums.single().cover.faces[0]
         assertEquals(CoverFace(gone, inLibrary = false, hasPreview = true), face)
     }
 
@@ -162,7 +162,7 @@ class AlbumsTest {
         val used = File(t.paths.coverPreviews, "used.webp").apply { parentFile!!.mkdirs() }.also { it.writeText("x") }
         val stray = File(t.paths.coverPreviews, "stray.webp").also { it.writeText("x") }
         t.db.write { it.exec("update albums set cover_saved = 1, cover_primary = 'used' where id = ?", a.id) }
-        t.library.listAlbums()
+        t.library.albums()
         assertTrue(used.exists())
         assertFalse(stray.exists())
     }
@@ -172,7 +172,7 @@ class AlbumsTest {
         val a = album()
         t.now = 2_000
         val item = addTo(a.id, "1")
-        assertEquals(2_000, t.library.listAlbums().albums.single().updatedAt)
+        assertEquals(2_000, t.library.albums().albums.single().updatedAt)
         t.now = 3_000
         assertTrue(t.library.removeAlbumItem(a.id, item) is LibraryResult.Ok)
         assertEquals(0, t.count("select count(*) from album_items"))
@@ -237,14 +237,14 @@ class AlbumsTest {
         val preview = File(t.paths.coverPreviews, "far-away.webp").apply { parentFile!!.mkdirs() }.also { it.writeText("x") }
         t.db.write { it.exec("update albums set cover_saved = 1, cover_primary = 'far-away' where id = ?", a.id) }
         val removal = ok(t.library.deleteAlbum(a.id))
-        t.library.listAlbums()
+        t.library.albums()
         assertTrue(preview.exists())
         ok(t.library.undoRemoval(removal))
-        assertEquals(CoverFace("far-away", inLibrary = false, hasPreview = true), t.library.listAlbums().albums.single().cover.faces[0])
+        assertEquals(CoverFace("far-away", inLibrary = false, hasPreview = true), t.library.albums().albums.single().cover.faces[0])
         ok(t.library.deleteAlbum(a.id))
         t.now += REMOVAL_HOLD_MS + 1
         t.library.expireRemovals()
-        t.library.listAlbums()
+        t.library.albums()
         assertFalse(preview.exists())
     }
 
@@ -322,6 +322,6 @@ class AlbumsTest {
         assertTrue(page.page.searched)
         assertEquals(2, page.album.itemCount)
         assertEquals(LibraryResult.Failed.Code.NotFound, code(t.library.albumPage("nope", "", "")))
-        assertNotNull(t.library.listAlbums().albums.firstOrNull { it.id == b.id })
+        assertNotNull(t.library.albums().albums.firstOrNull { it.id == b.id })
     }
 }

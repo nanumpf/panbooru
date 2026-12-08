@@ -32,3 +32,9 @@ fun testPost(remoteId: String, file: String = "a.jpg", tags: List<String> = list
 )
 
 fun TemporaryFolder.libraryDb() = LibraryTestDb(newFolder())
+
+/** [Library.listAlbums] on a database that works. */
+suspend fun Library.albums(): AlbumCollection = (listAlbums() as LibraryResult.Ok).value
+
+/** [Library.favoritesPage] on a database that works. */
+suspend fun Library.favorites(query: String, sort: String): CollectionPage = (favoritesPage(query, sort) as LibraryResult.Ok).value

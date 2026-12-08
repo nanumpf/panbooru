@@ -119,7 +119,10 @@ private fun AlbumChoices(library: Library, post: SaveSource, toaster: Toaster) {
     val itemId = post.itemId
 
     suspend fun refresh() {
-        albums = library.listAlbums().albums
+        when (val r = library.listAlbums()) {
+            is LibraryResult.Ok -> albums = r.value.albums
+            is LibraryResult.Failed -> message = r.message
+        }
         members = library.albumMemberships(itemId, remoteId).toMap()
         loaded = true
     }

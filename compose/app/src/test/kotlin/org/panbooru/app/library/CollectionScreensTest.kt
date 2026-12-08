@@ -45,6 +45,7 @@ import org.panbooru.app.shell.Toaster
 import org.panbooru.app.theme.PanbooruTheme
 import org.panbooru.backend.library.Library
 import org.panbooru.backend.library.LibraryResult
+import org.panbooru.backend.library.READ_FAILED
 import org.panbooru.backend.library.SaveSource
 import org.panbooru.backend.source.Post
 import org.panbooru.backend.source.SearchPage
@@ -52,6 +53,7 @@ import org.panbooru.backend.source.Source
 import org.panbooru.backend.source.SourceResult
 import org.panbooru.backend.source.Tag
 import org.panbooru.core.library.PostMetadata
+import org.panbooru.store.exec
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -117,7 +119,66 @@ class CollectionScreensTest {
         return navigator
     }
 
-    private fun albums() = runBlocking { library.listAlbums().albums }
+    private fun albums() = runBlocking { (library.listAlbums() as LibraryResult.Ok).value.albums }
+
+    /** Makes the library fail to read [tables]: they are gone, as after a corrupt page or an I/O error. */
+    private fun breakTables(vararg tables: String) = runBlocking {
+        library.db.write { c ->
+            c.exec("pragma foreign_keys = off")
+            for (table in tables) c.exec("drop table $table")
+        }
+    }
+
+    @Test
+    fun favoritesSayTheLibraryCouldNotBeRead() {
+        runBlocking { library.addFavorite(post("p0", "solo")) }
+        breakTables("favorites")
+        showShell(Screen.Favorites)
+        await { rule.shows(READ_FAILED) }
+        assertTrue(!rule.shows("No favorites yet"))
+        rule.onNodeWithText("Retry").assertIsDisplayed()
+    }
+
+    @Test
+    fun albumsSayTheLibraryCouldNotBeRead() {
+        runBlocking { library.createAlbum("Cats") }
+        breakTables("album_items", "albums")
+        showShell(Screen.Albums)
+        await { rule.shows(READ_FAILED) }
+        assertTrue(!rule.shows("No albums yet"))
+        rule.onNodeWithText("Retry").assertIsDisplayed()
+    }
+
+    @Test
+    fun anAlbumSaysTheLibraryCouldNotBeRead() {
+        val album = runBlocking {
+            val a = (library.createAlbum("Cats") as LibraryResult.Ok).value
+            library.addAlbumItem(a.id, post("p0", "cat"))
+            a
+        }
+        breakTables("album_items")
+        showShell(Screen.Album(album.id))
+        await { rule.shows(READ_FAILED) }
+        assertTrue(!rule.shows("No posts in this album."))
+        rule.onNodeWithText("Retry").assertIsDisplayed()
+    }
+
+    @Test
+    fun coverEditorThatCannotReadTheAlbumSaysSo() {
+        val album = runBlocking { (library.createAlbum("Cats") as LibraryResult.Ok).value }
+        breakTables("album_items", "albums")
+        val toaster = Toaster()
+        var done = false
+        rule.setContent {
+            PanbooruTheme {
+                CompositionLocalProvider(LocalBackend provides backend, LocalToaster provides toaster) {
+                    CoverEditor(CoverTarget.Album(album.id), onDone = { done = true })
+                }
+            }
+        }
+        await { done }
+        assertEquals(READ_FAILED, toaster.current?.text)
+    }
 
     @Test
     fun favoritesListsSavedPostsAndFiltersLocally() {
@@ -258,15 +319,18 @@ class CollectionScreensTest {
 
     @Test
     fun coverEditorOfAMissingSavedSearchCloses() {
+        val toaster = Toaster()
         var done = false
         rule.setContent {
             PanbooruTheme {
-                CompositionLocalProvider(LocalBackend provides backend, LocalToaster provides Toaster()) {
+                CompositionLocalProvider(LocalBackend provides backend, LocalToaster provides toaster) {
                     CoverEditor(CoverTarget.Saved("missing"), onDone = { done = true }, source = NoPosts)
                 }
             }
         }
         await { done }
+        // Gone is not an error: nothing to say.
+        assertNull(toaster.current)
     }
 
     @Test

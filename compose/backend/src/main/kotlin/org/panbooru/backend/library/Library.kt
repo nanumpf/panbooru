@@ -19,9 +19,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The library as the UI sees it: saves, memberships and lookups over [db]. SQL runs on the
  * database's own threads; [changes] says what a write touched.
  *
- * Nothing here throws an SQLite error (a full disk, an I/O error, a corrupt page): a write
- * answers [LibraryResult.Failed] with [LibraryResult.Failed.Code.Internal] and the message the UI
- * shows, a read answers an empty value. Either way the error's class name is logged.
+ * Nothing here throws an SQLite error (a full disk, an I/O error, a corrupt page): a write, and a
+ * read that fills a screen (a list, a page, one saved search), answers [LibraryResult.Failed] with
+ * [LibraryResult.Failed.Code.Internal] and the message the UI shows ([READ_FAILED] for those
+ * reads); a lookup behind a screen (hearts, suggestions, memberships) answers an empty value.
+ * Either way the error's class name and SQLite result code are logged, never its message.
  */
 class Library(
     val db: Database,
@@ -39,7 +41,7 @@ class Library(
         block()
     } catch (e: Exception) {
         if (!isSqliteError(e)) throw e
-        Log.redacted("panbooru", "Library error: ${e.javaClass.simpleName}")
+        Log.redacted("panbooru", "Library error: ${e.javaClass.simpleName}${sqliteCode(e)?.let { " (code $it)" }.orEmpty()}")
         fallback()
     }
 
@@ -159,15 +161,14 @@ class Library(
     }
 
     /** The whole favorites list for [query], in [sort] order (an unknown sort reads as "Date added"). */
-    suspend fun favoritesPage(query: String, sort: String): CollectionPage {
+    suspend fun favoritesPage(query: String, sort: String): LibraryResult<CollectionPage> {
         val order = collectionSort(sort)
-        val result = orElse({ emptyList<LibraryPost>() to "" }) {
+        return failing(READ_FAILED) {
             db.read { c ->
                 val found = c.searchItems(SearchSpec(SearchSpec.Scope.Favorites, query = query, sort = order))
-                c.presentItems(found.rows) to found.explanation
+                LibraryResult.Ok(CollectionPage(c.presentItems(found.rows), query, query.isNotEmpty(), found.explanation, order))
             }
         }
-        return CollectionPage(result.first, query, query.isNotEmpty(), result.second, order)
     }
 
     /** Tags of the favorites that start with [pattern], most used first. */
@@ -187,12 +188,12 @@ class Library(
         return result
     }
 
-    suspend fun listAlbums(): AlbumCollection =
-        orElse({ AlbumCollection(emptyList(), AlbumSidebar(emptyList(), emptyList())) }) { db.read { c -> c.listAlbumCollection(paths) } }
+    suspend fun listAlbums(): LibraryResult<AlbumCollection> =
+        failing(READ_FAILED) { LibraryResult.Ok(db.read { c -> c.listAlbumCollection(paths) }) }
 
     suspend fun albumPage(id: String, query: String, sort: String): LibraryResult<AlbumPage> {
         val order = collectionSort(sort)
-        return failing("Album could not be loaded") {
+        return failing(READ_FAILED) {
             db.read { c ->
                 val album = c.readAlbum(paths, id) ?: return@read LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Album was not found")
                 val found = c.searchItems(SearchSpec(SearchSpec.Scope.Album, albumId = id, query = query, sort = order))
@@ -305,10 +306,10 @@ class Library(
         if (type.isNotEmpty() && type !in SAVED_SEARCH_TYPES) {
             return LibraryResult.Failed(LibraryResult.Failed.Code.BadRequest, "Saved search type is invalid")
         }
-        return failing("Saved searches could not be loaded") { LibraryResult.Ok(db.read { c -> c.listSavedSearches(paths, q, type) }) }
+        return failing(READ_FAILED) { LibraryResult.Ok(db.read { c -> c.listSavedSearches(paths, q, type) }) }
     }
 
-    suspend fun getSavedSearch(id: String): LibraryResult<SavedSearch> = failing("Saved search could not be loaded") {
+    suspend fun getSavedSearch(id: String): LibraryResult<SavedSearch> = failing(READ_FAILED) {
         db.read { c -> c.readSavedSearch(paths, id) }?.let { LibraryResult.Ok(it) }
             ?: LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Saved search was not found")
     }
@@ -348,6 +349,9 @@ class Library(
     }
 }
 
+/** What a screen shows when the library could not be read: not an empty state, which would look like the library is gone. */
+const val READ_FAILED = "The library could not be read"
+
 private const val ALBUM_UPDATE = "Album could not be updated"
 private const val COVER_SAVE = "Cover could not be saved"
 
@@ -359,3 +363,9 @@ private const val COVER_SAVE = "Cover could not be saved"
 internal fun isSqliteError(e: Throwable): Boolean =
     e is SQLiteException || e.javaClass.name == "androidx.sqlite.SQLiteException"
 
+/**
+ * The SQLite result code of [e], or null. The bundled driver puts it at the start of the
+ * message ("Error code: 1, message: ..."); only the number is taken, never the rest.
+ */
+internal fun sqliteCode(e: Throwable): Int? =
+    e.message?.let { Regex("^Error code: (-?\\d+)").find(it) }?.groupValues?.get(1)?.toIntOrNull()

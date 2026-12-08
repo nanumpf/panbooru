@@ -28,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -99,9 +100,8 @@ private fun Progress() {
 
 @Composable
 private fun SavedGrid(library: Library, source: Source, onOpen: (SavedSearch) -> Unit) {
-    val searches by rememberLibraryValue(setOf(ChangeKind.Saved)) { lib ->
-        (lib.listSavedSearches("", "") as? LibraryResult.Ok)?.value ?: emptyList()
-    }
+    var attempt by remember { mutableIntStateOf(0) }
+    val searches by rememberLibraryValue(setOf(ChangeKind.Saved), attempt) { lib -> lib.listSavedSearches("", "") }
     val toaster = LocalToaster.current
     // Outlives the dialogs: a write cancelled after it committed would never announce its change.
     val scope = rememberCoroutineScope()
@@ -110,10 +110,12 @@ private fun SavedGrid(library: Library, source: Source, onOpen: (SavedSearch) ->
     var renaming by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<SavedDialog?>(null) }
 
-    val all = searches
+    val read = searches
+    val all = (read as? LibraryResult.Ok)?.value
     when {
-        all == null -> Progress()
-        all.isEmpty() -> Empty("No saved searches yet", "Save an applied search using the bookmark button beside the search field.")
+        read == null -> Progress()
+        read is LibraryResult.Failed -> LibraryReadError(read.message) { attempt++ }
+        all.isNullOrEmpty() -> Empty("No saved searches yet", "Save an applied search using the bookmark button beside the search field.")
         else -> Column(Modifier.fillMaxSize()) {
             PickerField(
                 filter,

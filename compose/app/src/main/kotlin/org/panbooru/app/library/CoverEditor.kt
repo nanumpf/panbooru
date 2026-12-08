@@ -50,12 +50,14 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import org.panbooru.app.LibraryState
 import org.panbooru.app.LocalBackend
+import org.panbooru.app.shell.LocalToaster
 import org.panbooru.app.theme.PbColors
 import org.panbooru.app.theme.SquircleShape
 import org.panbooru.backend.library.Cover
 import org.panbooru.backend.library.CoverFace
 import org.panbooru.backend.library.Library
 import org.panbooru.backend.library.LibraryResult
+import org.panbooru.backend.library.READ_FAILED
 import org.panbooru.backend.media.ItemMediaKey
 import org.panbooru.backend.source.MediaKey
 import org.panbooru.backend.source.Source
@@ -83,8 +85,8 @@ interface CoverModel {
     /** The candidate search's placeholder. */
     val searchPlaceholder: String
 
-    /** Null when the target is gone. */
-    suspend fun load(): CoverDraft?
+    /** NotFound when the target is gone; any other failure says why it could not be read. */
+    suspend fun load(): LibraryResult<CoverDraft>
 
     /** Stores the four slots (item ids, null = empty); returns an error message, or null when saved. */
     suspend fun save(slots: List<String?>): String?
@@ -93,12 +95,16 @@ interface CoverModel {
 private class AlbumCover(private val library: Library, private val id: String) : CoverModel {
     override val searchPlaceholder = "Find album images by tag…"
 
-    override suspend fun load(): CoverDraft? {
-        val album = library.listAlbums().albums.firstOrNull { it.id == id } ?: return null
+    override suspend fun load(): LibraryResult<CoverDraft> {
+        val albums = when (val r = library.listAlbums()) {
+            is LibraryResult.Ok -> r.value.albums
+            is LibraryResult.Failed -> return r
+        }
+        val album = albums.firstOrNull { it.id == id } ?: return GONE
         val candidates = library.albumPosts(id).map { post ->
             CoverPick(post.id, ItemMediaKey(post.id, MediaKey.Variant.Preview), post.tags.map { it.name })
         }
-        return CoverDraft(slotsOf(album.cover, candidates), candidates)
+        return LibraryResult.Ok(CoverDraft(slotsOf(album.cover, candidates), candidates))
     }
 
     override suspend fun save(slots: List<String?>): String? = when (val r = library.setAlbumCover(id, slots)) {
@@ -114,12 +120,17 @@ private class AlbumCover(private val library: Library, private val id: String) :
 private class SavedCover(private val library: Library, private val source: Source, private val id: String) : CoverModel {
     override val searchPlaceholder = "Find images by tag…"
 
-    override suspend fun load(): CoverDraft? {
-        val saved = (library.getSavedSearch(id) as? LibraryResult.Ok)?.value ?: return null
+    override suspend fun load(): LibraryResult<CoverDraft> {
+        val saved = when (val r = library.getSavedSearch(id)) {
+            is LibraryResult.Ok -> r.value
+            is LibraryResult.Failed -> return r
+        }
         val found = source.search(saved.applied.query, 0)
         val posts = (found as? SourceResult.Ok)?.value?.posts.orEmpty()
         val candidates = posts.map { CoverPick(it.id, MediaKey(it.id, MediaKey.Variant.Preview), it.tags) }
-        return CoverDraft(slotsOf(saved.cover, candidates, ::savedFaceImage), candidates, (found as? SourceResult.Failure)?.message)
+        return LibraryResult.Ok(
+            CoverDraft(slotsOf(saved.cover, candidates, ::savedFaceImage), candidates, (found as? SourceResult.Failure)?.message),
+        )
     }
 
     override suspend fun save(slots: List<String?>): String? = when (val r = library.setSavedSearchCover(id, slots)) {
@@ -145,11 +156,14 @@ fun coverModel(library: Library, target: CoverTarget, source: Source): CoverMode
 
 private const val SLOTS = 4
 
+private val GONE = LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "")
+
 /**
  * The cover editor (CoverEditor.qml) as a full-screen sheet: the primary slot large on top, the
  * three supporting slots below it, then the candidates, searchable by tag. Tap a candidate to put
  * it in the chosen slot (or the first free one); tap a slot to choose it. Nothing is stored until
- * Save. [onDone] runs after a save or Cancel, or when the target is gone. A saved search's
+ * Save. [onDone] runs after a save or Cancel, or when the target is gone or could not be read (a
+ * toast says which, unless it is simply gone). A saved search's
  * candidates are a fresh run of its query through [source].
  */
 @Composable
@@ -192,11 +206,15 @@ private fun EditorContent(model: CoverModel, onDone: () -> Unit) {
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
 
+    val toaster = LocalToaster.current
     LaunchedEffect(model) {
-        val loaded = model.load()
-        if (loaded == null) {
-            onDone()
-            return@LaunchedEffect
+        val loaded = when (val r = model.load()) {
+            is LibraryResult.Ok -> r.value
+            is LibraryResult.Failed -> {
+                if (r.code != LibraryResult.Failed.Code.NotFound) toaster.show(r.message.ifEmpty { READ_FAILED })
+                onDone()
+                return@LaunchedEffect
+            }
         }
         draft = loaded.slots + List(SLOTS - loaded.slots.size) { null }
         candidates = loaded.candidates

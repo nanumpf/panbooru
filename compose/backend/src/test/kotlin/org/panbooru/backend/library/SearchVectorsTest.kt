@@ -181,13 +181,13 @@ class SearchVectorsTest {
 
     @Test
     fun favoritesPageAndSuggestions() = runBlocking {
-        val page = t.library.favoritesPage("solo", "Oldest")
+        val page = t.library.favorites("solo", "Oldest")
         assertEquals("Oldest", page.sort)
         assertEquals(true, page.searched)
         assertEquals(page.posts.map { it.remoteId.toInt() }.sorted(), page.posts.map { it.remoteId.toInt() })
         assertEquals(true, page.posts.isNotEmpty())
-        assertEquals("Date added", t.library.favoritesPage("", "nonsense").sort)
-        assertEquals(false, t.library.favoritesPage("", "Newest").searched)
+        assertEquals("Date added", t.library.favorites("", "nonsense").sort)
+        assertEquals(false, t.library.favorites("", "Newest").searched)
         assertEquals(8, t.db.read { it.countItems(SearchSpec.Scope.Favorites) })
         assertEquals(4, t.db.read { it.countItems(SearchSpec.Scope.Album, "album-1") })
         assertEquals("solo", t.library.favoriteSuggestions("SO").first().name)

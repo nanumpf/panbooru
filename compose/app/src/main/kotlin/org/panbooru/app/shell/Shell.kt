@@ -56,7 +56,9 @@ import org.panbooru.app.settings.SettingsScreen
 import org.panbooru.app.theme.MenuIcon
 import org.panbooru.app.theme.PbColors
 import org.panbooru.app.viewer.ViewerScreen
+import org.panbooru.backend.library.AlbumSidebar
 import org.panbooru.backend.library.ChangeKind
+import org.panbooru.backend.library.LibraryResult
 
 /**
  * One activity, edge to edge: a modal drawer, the screen stack of [AppNavigator] with predictive
@@ -80,7 +82,10 @@ fun Shell(
     }
     // A collection's model lives while the stack names its list.
     LaunchedEffect(stack) { collections.retain(stack.mapNotNull { it.listId }.toSet()) }
-    val sidebar by rememberLibraryValue(setOf(ChangeKind.Albums)) { it.listAlbums().sidebar }
+    // A failed read shows no albums here; the Albums screen says why.
+    val sidebar by rememberLibraryValue(setOf(ChangeKind.Albums)) {
+        (it.listAlbums() as? LibraryResult.Ok)?.value?.sidebar ?: AlbumSidebar(emptyList(), emptyList())
+    }
     val libraryState by backend.libraryState.collectAsStateWithLifecycle()
 
     PredictiveBackHandler(enabled = stack.size > 1 && drawer.isClosed) { progress ->

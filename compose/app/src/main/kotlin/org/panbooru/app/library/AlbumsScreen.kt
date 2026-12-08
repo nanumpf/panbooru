@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -128,17 +129,20 @@ private fun Progress() {
 
 @Composable
 private fun AlbumGrid(library: Library, onOpenAlbum: (String) -> Unit, onCreate: () -> Unit) {
-    val albums by rememberLibraryValue(setOf(ChangeKind.Albums)) { it.listAlbums().albums }
+    var attempt by remember { mutableIntStateOf(0) }
+    val albums by rememberLibraryValue(setOf(ChangeKind.Albums), attempt) { it.listAlbums() }
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     var renaming by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
     var coverFor by remember { mutableStateOf<String?>(null) }
 
-    val list = albums
+    val read = albums
+    val list = (read as? LibraryResult.Ok)?.value?.albums
     when {
-        list == null -> Progress()
-        list.isEmpty() -> Column(Modifier.fillMaxWidth().padding(top = 96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        read == null -> Progress()
+        read is LibraryResult.Failed -> LibraryReadError(read.message) { attempt++ }
+        list.isNullOrEmpty() -> Column(Modifier.fillMaxWidth().padding(top = 96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("No albums yet", color = PbColors.textMuted)
             Button(onClick = onCreate, modifier = Modifier.padding(top = 12.dp).heightIn(min = 48.dp)) { Text("Create album") }
         }
