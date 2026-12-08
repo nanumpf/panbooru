@@ -6,7 +6,7 @@ plugins {
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    testImplementation(libs.serialization.json)
+    api(libs.serialization.json)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
