@@ -88,6 +88,18 @@ FocusScope {
         event.accepted = true;
     }
 
+    // Mouse side buttons. Back first closes the top layer (the viewer, a popover), like Escape,
+    // and only then goes back; Forward always goes forward.
+    MouseNavigation {
+        window: shell.Window.window
+        enabled: shell.ready
+        onBack: {
+            if (!Layers.closeTop())
+                Shell.back();
+        }
+        onForward: Shell.forward()
+    }
+
     Rectangle { anchors.fill: parent; color: Theme.background }
 
     RowLayout {
