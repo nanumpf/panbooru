@@ -104,8 +104,14 @@ FocusScope {
 
     Rectangle { anchors.fill: parent; color: Theme.background }
 
+    // Outside the system bars and display cutouts (Android draws the app edge to edge; on
+    // desktop the margins are 0).
     RowLayout {
         anchors.fill: parent
+        anchors.topMargin: shell.SafeArea.margins.top
+        anchors.bottomMargin: shell.SafeArea.margins.bottom
+        anchors.leftMargin: shell.SafeArea.margins.left
+        anchors.rightMargin: shell.SafeArea.margins.right
         spacing: 0
 
         Sidebar {

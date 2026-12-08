@@ -852,7 +852,12 @@ FocusScope {
 
     ViewerChrome {
         id: chrome
+        // The image uses the whole screen; its controls stay clear of the system bars.
         anchors.fill: parent
+        anchors.topMargin: root.SafeArea.margins.top
+        anchors.bottomMargin: root.SafeArea.margins.bottom
+        anchors.leftMargin: root.SafeArea.margins.left
+        anchors.rightMargin: root.SafeArea.margins.right
         controlsShown: root.controlsShown
         panelOpen: root.panelOpen
         canPrev: (root.posts, root.revealed, root.stepTarget(-1) >= 0)

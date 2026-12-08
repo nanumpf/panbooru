@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- No action bar; the app draws edge to edge under transparent system bars and pads its
+         content with QML's SafeArea margins (src/app/qml/AppShell.qml). The window background
+         is Theme.background, so nothing flashes light before the first frame. -->
+    <style name="PanbooruTheme" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/panbooru_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+    <color name="panbooru_background">#0c0d10</color>
+</resources>
