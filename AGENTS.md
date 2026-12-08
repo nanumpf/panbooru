@@ -95,7 +95,9 @@ Import a legacy library (read-only against the source; run against a copy first)
 
 `compose/` is a separate Gradle project: a pure Kotlin/Jetpack Compose Android app with no Qt and
 no C++ (design: `docs/superpowers/specs/2026-12-08-compose-app-design.md`). Modules: `core` (pure
-Kotlin ports of `src/core`, no Android imports), `backend` (network, secrets, Gelbooru source,
+Kotlin ports of `src/core`, no Android imports), `store` (bundled SQLite, the migrations copied from
+`src/store/migrations.cpp`, one writer and one reader; no Compose; its test reads the C++ source via
+the `qtSourceDir` Gradle property), `backend` (network, secrets, Gelbooru source,
 media; no Compose), `app` (Compose UI). Its ports run the same `tests/vectors/*.json`; a failing
 vector is a bug in the port. It needs `JAVA_HOME` (JDK 21) and the Android SDK in
 `compose/local.properties` (`sdk.dir=...`, not committed):

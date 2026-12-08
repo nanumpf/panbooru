@@ -15,6 +15,7 @@ android {
 
 dependencies {
     api(project(":core"))
+    api(project(":store"))
     api(libs.okhttp)
     implementation(libs.coroutines.core)
     implementation(libs.serialization.json)

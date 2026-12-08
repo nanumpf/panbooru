@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "panbooru-compose"
-include(":core", ":backend", ":app")
+include(":core", ":store", ":backend", ":app")
