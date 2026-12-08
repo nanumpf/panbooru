@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,45 +34,62 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Spacer
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.panbooru.app.LibraryState
 import org.panbooru.app.LocalBackend
-import org.panbooru.app.explore.ExploreViewModel
-import org.panbooru.app.explore.PageState
+import org.panbooru.app.gallery.PostList
+import org.panbooru.app.library.AlbumPicker
+import org.panbooru.app.library.toggleFavorite
+import org.panbooru.app.shell.LocalToaster
+import org.panbooru.app.theme.AlbumIcon
+import org.panbooru.app.theme.HeartIcon
 import org.panbooru.app.theme.PbColors
-import org.panbooru.backend.source.MediaKey
-import org.panbooru.backend.source.MediaType
+import org.panbooru.backend.library.SaveSource
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Full-screen pager over Explore's posts. Swipe down (unzoomed) or back closes; predictive back
- * shrinks the page while the gesture runs.
+ * Full-screen pager over a [PostList] (Explore's search, Favorites, an album). Swipe down
+ * (unzoomed) or back closes; predictive back shrinks the page while the gesture runs. The chrome
+ * favorites the post and opens the album picker; [onTag] searches a tag from the info sheet.
  */
 @Composable
-fun ViewerScreen(start: Int, explore: ExploreViewModel, onClose: () -> Unit) {
-    val s by explore.state.collectAsStateWithLifecycle()
+fun ViewerScreen(
+    start: Int,
+    list: PostList,
+    onClose: () -> Unit,
+    onTag: (String) -> Unit,
+    onViewed: (Int) -> Unit = {},
+) {
+    val items by list.items.collectAsStateWithLifecycle()
     val backend = LocalBackend.current
+    val toaster = LocalToaster.current
+    val libraryState by backend.libraryState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val pager = rememberPagerState(initialPage = start) { s.posts.size }
+    val pager = rememberPagerState(initialPage = start) { items.size }
     var zoomed by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
+    var albumFor by remember { mutableStateOf<SaveSource?>(null) }
+    var favoriteBusy by remember { mutableStateOf(false) }
     var backProgress by remember { mutableFloatStateOf(0f) }
     val drag = remember { Animatable(0f) }
     val closeDistance = with(density) { 140.dp.toPx() }
 
     LaunchedEffect(pager) {
-        snapshotFlow { pager.currentPage >= s.posts.size - 3 && s.paging == PageState.Idle }
-            .collect { if (it) explore.loadMore() }
+        snapshotFlow { items.size to (pager.currentPage >= items.size - 3) }
+            .collect { (_, nearEnd) -> if (nearEnd) list.loadMore() }
     }
-    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { explore.viewed(it); zoomed = false } }
+    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { onViewed(it); zoomed = false } }
 
-    PredictiveBackHandler(enabled = !info) { progress ->
+    PredictiveBackHandler(enabled = !info && albumFor == null) { progress ->
         try {
             progress.collect { backProgress = it.progress }
             onClose()
@@ -100,7 +118,7 @@ fun ViewerScreen(start: Int, explore: ExploreViewModel, onClose: () -> Unit) {
     ) {
         HorizontalPager(
             state = pager,
-            key = { s.posts.getOrNull(it)?.id ?: it },
+            key = { items.getOrNull(it)?.key ?: it },
             beyondViewportPageCount = 1,
             userScrollEnabled = !zoomed,
             modifier = Modifier.fillMaxSize().graphicsLayer {
@@ -110,47 +128,95 @@ fun ViewerScreen(start: Int, explore: ExploreViewModel, onClose: () -> Unit) {
                 scaleY = scale
             },
         ) { page ->
-            val post = s.posts.getOrNull(page) ?: return@HorizontalPager
+            val item = items.getOrNull(page) ?: return@HorizontalPager
+            val description = "Post ${item.remoteId}"
             Box(Modifier.fillMaxSize().testTag("page-$page")) {
-                when (post.mediaType) {
-                    MediaType.Video -> VideoPage(post.id, active = pager.settledPage == page, files = backend.media, imageLoader = backend.imageLoader)
-                    MediaType.Animated -> ImagePage(MediaKey(post.id, MediaKey.Variant.File), backend.imageLoader, onZoomed = { if (pager.settledPage == page) zoomed = it })
-                    MediaType.Image -> ImagePage(MediaKey(post.id, MediaKey.Variant.Sample), backend.imageLoader, onZoomed = { if (pager.settledPage == page) zoomed = it })
+                if (item.isVideo) {
+                    VideoPage(item.full, item.thumb, description, active = pager.settledPage == page, fetch = backend::mediaFile, imageLoader = backend.imageLoader)
+                } else {
+                    ImagePage(item.full, description, backend.imageLoader, onZoomed = { if (pager.settledPage == page) zoomed = it })
                 }
             }
         }
 
+        val current = items.getOrNull(pager.currentPage)
         if (shrink == 0f) {
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                ChromeButton("✕", "Close", Modifier.testTag("close"), onClose)
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChromeButton("Close", Modifier.testTag("close"), onClose) { Text("✕", color = PbColors.text) }
                 Spacer(Modifier.weight(1f))
-                ChromeButton("ⓘ", "Info", Modifier.testTag("info")) { info = true }
+                when (val library = libraryState) {
+                    // The library's actions give way to why they cannot work.
+                    is LibraryState.Failed -> Text(
+                        library.message,
+                        color = PbColors.red,
+                        modifier = Modifier.weight(3f, fill = false)
+                            .background(PbColors.glassBg.copy(alpha = 0.55f), CircleShape)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                    is LibraryState.Ready -> if (current != null) {
+                        val page = pager.currentPage
+                        ChromeButton("Add to album", Modifier.testTag("album"), onClick = {
+                            albumFor = list.saveSourceOf(page)
+                            if (albumFor == null) toaster.show("Post could not be saved")
+                        }) { AlbumIcon(PbColors.text) }
+                        ChromeButton(
+                            if (current.favorite) "Unfavorite" else "Favorite",
+                            Modifier.testTag(if (current.favorite) "favorite-filled" else "favorite"),
+                            enabled = !favoriteBusy,
+                            onClick = {
+                                favoriteBusy = true
+                                scope.launch {
+                                    try {
+                                        toggleFavorite(library.library, list, page, toaster)
+                                    } finally {
+                                        favoriteBusy = false
+                                    }
+                                }
+                            },
+                        ) { HeartIcon(current.favorite, if (current.favorite) PbColors.red else PbColors.text) }
+                    }
+                    // Opening: nothing to act on yet.
+                    LibraryState.Opening -> {}
+                }
+                ChromeButton("Info", Modifier.testTag("info"), onClick = { info = true }) { Text("ⓘ", color = PbColors.text) }
             }
         }
     }
 
-    val current = s.posts.getOrNull(pager.currentPage)
+    val current = items.getOrNull(pager.currentPage)
     if (info && current != null) {
         InfoSheet(
-            post = current,
+            list = list,
+            index = pager.currentPage,
             onTag = { tag ->
                 info = false
-                explore.submit(tag)
-                onClose()
+                onTag(tag)
             },
             onDismiss = { info = false },
         )
     }
+    albumFor?.let { post -> AlbumPicker(post, onDismiss = { albumFor = null }) }
 }
 
 @Composable
-private fun ChromeButton(glyph: String, label: String, modifier: Modifier, onClick: () -> Unit) {
+private fun ChromeButton(
+    label: String,
+    modifier: Modifier,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     Box(
         modifier
             .clip(CircleShape)
             .background(PbColors.glassBg.copy(alpha = 0.55f))
-            .clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, onClickLabel = label, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label }
             .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(glyph, color = PbColors.text) }
+    ) { content() }
 }

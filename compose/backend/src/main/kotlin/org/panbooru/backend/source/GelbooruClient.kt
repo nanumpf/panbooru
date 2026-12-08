@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import org.panbooru.backend.SecretKeys
+import org.panbooru.backend.library.SaveSource
 import org.panbooru.backend.Secrets
 import org.panbooru.backend.net.FetchKind
 import org.panbooru.backend.net.FetchResult
@@ -180,6 +181,8 @@ class GelbooruClient internal constructor(
         else secrets.set(SecretKeys.USER_ID, previousUserId)
         return false
     }
+
+    override fun saveSourceFor(post: Post): SaveSource? = metadataFor(post)?.let { SaveSource.Remote(it) }
 
     /**
      * What a save needs of [post]: the post as the source handed it out, with the file and preview

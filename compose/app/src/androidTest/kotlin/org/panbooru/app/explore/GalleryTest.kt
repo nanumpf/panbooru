@@ -12,7 +12,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.panbooru.app.gallery.GalleryItem
 import org.panbooru.app.theme.PanbooruTheme
+import org.panbooru.backend.source.MediaKey
 import org.panbooru.core.GalleryLayout
 import org.panbooru.core.GalleryPost
 import kotlin.math.abs
@@ -26,10 +28,14 @@ class GalleryTest {
         setPosts((0 until 12).map { GalleryPost(it.toString(), 200.0 + it * 30, 300.0) })
     }
 
+    private val items = (0 until 12).map {
+        GalleryItem(it.toString(), it.toString(), 200 + it * 30, 300, MediaKey(it.toString(), MediaKey.Variant.Preview), MediaKey(it.toString(), MediaKey.Variant.Sample), false, favorite = it == 2)
+    }
+
     private fun show(onOpen: (Int) -> Unit = {}) {
         val loader = ImageLoader(InstrumentationRegistry.getInstrumentation().targetContext)
         rule.setContent {
-            PanbooruTheme { Gallery(rows = layout.rows, imageLoader = loader, onOpen = onOpen) }
+            PanbooruTheme { Gallery(rows = layout.rows, items = items, imageLoader = loader, onOpen = onOpen) }
         }
     }
 
@@ -39,6 +45,13 @@ class GalleryTest {
         show { opened = it }
         rule.onNodeWithTag("tile-3").performClick()
         assertEquals(3, opened)
+    }
+
+    @Test
+    fun favoritesShowTheHeart() {
+        show()
+        rule.onNodeWithTag("tile-heart-2", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("tile-heart-3", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

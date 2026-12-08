@@ -17,9 +17,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.panbooru.app.Backend
+import org.panbooru.app.PanbooruApp
 import org.panbooru.app.LocalBackend
 import org.panbooru.app.explore.ExploreViewModel
+import org.panbooru.app.shell.LocalToaster
+import org.panbooru.app.shell.Toaster
 import org.panbooru.app.theme.PanbooruTheme
 import org.panbooru.backend.source.MediaType
 import org.panbooru.backend.source.Post
@@ -51,14 +53,19 @@ class ViewerTest {
     private var closed = 0
 
     private fun show(start: Int): ExploreViewModel {
-        val vm = ExploreViewModel(source)
+        val backend = (rule.activity.application as PanbooruApp).backend
+        val vm = ExploreViewModel(source, backend.libraryState)
         rule.runOnUiThread { vm.width(400.0); vm.submit("") }
         rule.waitUntil(5_000) { vm.state.value.posts.size == 20 }
-        val backend = Backend(rule.activity)
         rule.setContent {
             PanbooruTheme {
-                CompositionLocalProvider(LocalBackend provides backend) {
-                    ViewerScreen(start = start, explore = vm, onClose = { closed++ })
+                CompositionLocalProvider(LocalBackend provides backend, LocalToaster provides Toaster()) {
+                    ViewerScreen(
+                        start = start,
+                        list = vm,
+                        onClose = { closed++ },
+                        onTag = { vm.submit(it); closed++ },
+                    )
                 }
             }
         }

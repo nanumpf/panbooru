@@ -2,13 +2,26 @@ package org.panbooru.app.explore
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.panbooru.app.LibraryState
+import org.panbooru.app.gallery.GalleryItem
+import org.panbooru.app.gallery.PostInfo
+import org.panbooru.app.gallery.PostList
+import org.panbooru.backend.library.ChangeKind
+import org.panbooru.backend.library.Library
+import org.panbooru.backend.library.LibraryDelta
+import org.panbooru.backend.library.SaveSource
+import org.panbooru.backend.library.TagRef
+import org.panbooru.backend.source.MediaKey
+import org.panbooru.backend.source.MediaType
 import org.panbooru.backend.source.Post
 import org.panbooru.backend.source.Source
 import org.panbooru.backend.source.SourceResult
@@ -32,7 +45,24 @@ data class ExploreState(
     val generation: Int = 0,
     /** The post the viewer shows (or last showed), so the gallery can keep it in view. */
     val viewedIndex: Int = -1,
+    /** Remote id to library item id of the loaded posts that are favorites. */
+    val favorites: Map<String, String> = emptyMap(),
 )
+
+/** How Explore shows [this] in the gallery and the viewer. */
+private fun Post.toItem(favorite: Boolean) = GalleryItem(
+    key = id,
+    remoteId = id,
+    width = width,
+    height = height,
+    thumb = MediaKey(id, MediaKey.Variant.Preview),
+    full = MediaKey(id, if (mediaType == MediaType.Image) MediaKey.Variant.Sample else MediaKey.Variant.File),
+    isVideo = mediaType == MediaType.Video,
+    favorite = favorite,
+)
+
+/** Remote ids per favorites lookup ([Library.favoriteIds] looks up at most 500). */
+private const val LOOKUP_BATCH = 500
 
 private val TOKEN_PREFIX = Regex("^[-~]+")
 
@@ -50,18 +80,37 @@ fun completeLastToken(text: String, tag: String): String {
 
 /**
  * Explore's search: pages of posts from [source], laid out by [GalleryLayout] (in dp). Shared by
- * the gallery and the viewer.
+ * the gallery and the viewer. Once [library] is open, the loaded posts that are favorites are
+ * looked up, and kept current as the library changes.
  */
-class ExploreViewModel(private val source: Source) : ViewModel() {
+class ExploreViewModel(
+    private val source: Source,
+    private val library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Opening),
+) : ViewModel(), PostList {
     private val layout = GalleryLayout()
     private val _state = MutableStateFlow(ExploreState())
     val state: StateFlow<ExploreState> = _state.asStateFlow()
+    private val _items = MutableStateFlow<List<GalleryItem>>(emptyList())
+    override val items: StateFlow<List<GalleryItem>> = _items.asStateFlow()
+
+    /** Set once the library is open. */
+    private var openLibrary: Library? = null
 
     private var nextPage = 0
     private var started = false
     private var pageJob: Job? = null
     private var suggestJob: Job? = null
     private val ids = HashSet<String>()
+
+    init {
+        viewModelScope.launch {
+            val ready = library.first { it !is LibraryState.Opening } as? LibraryState.Ready ?: return@launch
+            openLibrary = ready.library
+            // Undispatched: subscribed before anything else can write.
+            launch(start = CoroutineStart.UNDISPATCHED) { ready.library.changes.collect { change -> onLibraryChange(change.kinds, change.deltas) } }
+            lookUpFavorites(_state.value.posts.map { it.id })
+        }
+    }
 
     /** Runs the initial (empty) search once. */
     fun ensureStarted() {
@@ -76,12 +125,13 @@ class ExploreViewModel(private val source: Source) : ViewModel() {
         ids.clear()
         nextPage = 0
         _state.update {
-            ExploreState(query = query.trim(), paging = PageState.Idle, generation = it.generation + 1)
+            ExploreState(query = query.trim(), paging = PageState.Idle, generation = it.generation + 1, favorites = it.favorites)
         }
+        _items.value = emptyList()
         load()
     }
 
-    fun loadMore() {
+    override fun loadMore() {
         val s = _state.value
         if (s.paging != PageState.Idle || !started) return
         load()
@@ -150,9 +200,68 @@ class ExploreViewModel(private val source: Source) : ViewModel() {
                             error = null,
                         )
                     }
+                    val favorites = _state.value.favorites
+                    _items.value = _items.value + fresh.map { it.toItem(it.id in favorites) }
+                    if (openLibrary != null) launch { lookUpFavorites(fresh.map { it.id }) }
                 }
                 is SourceResult.Failure -> _state.update { it.copy(paging = PageState.Failed, error = r) }
             }
+        }
+    }
+
+    override fun tagsOf(index: Int): List<TagRef> =
+        _state.value.posts.getOrNull(index)?.tags.orEmpty().map { TagRef(it, "unknown") }
+
+    override fun infoOf(index: Int): PostInfo {
+        val post = _state.value.posts[index]
+        return PostInfo(post.width, post.height, post.rating, post.score?.toDouble(), post.postedAtMs)
+    }
+
+    override fun saveSourceOf(index: Int): SaveSource? = _state.value.posts.getOrNull(index)?.let(source::saveSourceFor)
+
+    override fun favoriteItemOf(index: Int): String? =
+        _state.value.posts.getOrNull(index)?.let { _state.value.favorites[it.id] }
+
+    /** Asks the library which of [remoteIds] are favorites; the answer replaces what was known of them. */
+    private suspend fun lookUpFavorites(remoteIds: List<String>) {
+        val library = openLibrary ?: return
+        for (batch in remoteIds.distinct().chunked(LOOKUP_BATCH)) {
+            val found = library.favoriteIds(batch)
+            setFavorites { map ->
+                for (id in batch) {
+                    val item = found[id]
+                    if (item != null) map[id] = item else map.remove(id)
+                }
+            }
+        }
+    }
+
+    private suspend fun onLibraryChange(kinds: Set<ChangeKind>, deltas: List<LibraryDelta>) {
+        if (ChangeKind.Favorites !in kinds) return
+        val favoriteDeltas = deltas.filter { it is LibraryDelta.FavoriteAdded || it is LibraryDelta.FavoriteRemoved }
+        if (favoriteDeltas.isEmpty()) {
+            // A change without deltas (an undo): ask again for everything loaded.
+            lookUpFavorites(_state.value.posts.map { it.id })
+            return
+        }
+        setFavorites { map ->
+            for (delta in favoriteDeltas) when (delta) {
+                is LibraryDelta.FavoriteAdded -> map[delta.remoteId] = delta.itemId
+                is LibraryDelta.FavoriteRemoved -> map.remove(delta.remoteId)
+                else -> {}
+            }
+        }
+    }
+
+    /** Edits the favorites map and refreshes the hearts of the items it changed. */
+    private fun setFavorites(edit: (MutableMap<String, String>) -> Unit) {
+        val before = _state.value.favorites
+        val after = before.toMutableMap().also(edit)
+        if (after == before) return
+        _state.update { it.copy(favorites = after) }
+        _items.value = _items.value.map { item ->
+            val favorite = item.remoteId in after
+            if (item.favorite == favorite) item else item.copy(favorite = favorite)
         }
     }
 

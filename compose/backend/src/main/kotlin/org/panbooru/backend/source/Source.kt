@@ -1,5 +1,7 @@
 package org.panbooru.backend.source
 
+import org.panbooru.backend.library.SaveSource
+
 /** What the UI may call on a post source. [GelbooruClient] is the real one; tests use fakes. */
 interface Source {
     suspend fun search(tags: String, page: Int): SourceResult<SearchPage>
@@ -10,6 +12,11 @@ interface Source {
     suspend fun lookupTags(names: List<String>): SourceResult<List<Tag>>
     /** A complete user id and API key pair is stored. Reads the keychain: call off the main thread. */
     fun hasCredentials(): Boolean
+    /**
+     * What the library saves for [post], opaque to the UI (it carries the upstream URLs); null when
+     * the source no longer knows the post's media.
+     */
+    fun saveSourceFor(post: Post): SaveSource? = null
 }
 
 data class SearchPage(val posts: List<Post>, val total: Long?)

@@ -26,8 +26,6 @@ import androidx.media3.ui.PlayerView
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import org.panbooru.app.theme.PbColors
-import org.panbooru.backend.media.MediaFiles
-import org.panbooru.backend.source.MediaKey
 import java.io.File
 import java.io.IOException
 
@@ -38,15 +36,24 @@ private sealed interface VideoFile {
 }
 
 /**
- * Plays the original from the media cache (fetched by [MediaFiles], never by URL here). Only the
- * [active] page holds a player; the others show the poster. Plays with sound and loops.
+ * Plays the file of [key] from the media cache ([fetch] resolves the key, never a URL here) over
+ * the [poster] image. Only the [active] page holds a player; the others show the poster. Plays
+ * with sound and loops.
  */
 @Composable
-fun VideoPage(postId: String, active: Boolean, files: MediaFiles, imageLoader: ImageLoader, modifier: Modifier = Modifier) {
-    val video by produceState<VideoFile>(VideoFile.Loading, postId, active) {
+fun VideoPage(
+    key: Any,
+    poster: Any,
+    description: String,
+    active: Boolean,
+    fetch: suspend (Any) -> File,
+    imageLoader: ImageLoader,
+    modifier: Modifier = Modifier,
+) {
+    val video by produceState<VideoFile>(VideoFile.Loading, key, active) {
         if (!active && value == VideoFile.Loading) return@produceState
         value = try {
-            VideoFile.Ready(files.get(MediaKey(postId, MediaKey.Variant.File)))
+            VideoFile.Ready(fetch(key))
         } catch (_: IOException) {
             VideoFile.Failed
         }
@@ -57,8 +64,8 @@ fun VideoPage(postId: String, active: Boolean, files: MediaFiles, imageLoader: I
             Player(v.file)
         } else {
             AsyncImage(
-                model = MediaKey(postId, MediaKey.Variant.Preview),
-                contentDescription = "Post $postId",
+                model = poster,
+                contentDescription = description,
                 imageLoader = imageLoader,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),

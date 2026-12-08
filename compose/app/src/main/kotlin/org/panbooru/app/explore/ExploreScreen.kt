@@ -59,6 +59,7 @@ fun ExploreScreen(
     onOpenDrawer: () -> Unit,
 ) {
     val s by vm.state.collectAsStateWithLifecycle()
+    val items by vm.items.collectAsStateWithLifecycle()
     val density = LocalDensity.current
     val focus: FocusManager = LocalFocusManager.current
     val listState = rememberLazyListState()
@@ -115,6 +116,7 @@ fun ExploreScreen(
     Box(Modifier.fillMaxSize().nestedScroll(hideOnScroll)) {
         Gallery(
             rows = s.rows,
+            items = items,
             imageLoader = imageLoader,
             onOpen = { focus.clearFocus(); onOpen(it) },
             state = listState,

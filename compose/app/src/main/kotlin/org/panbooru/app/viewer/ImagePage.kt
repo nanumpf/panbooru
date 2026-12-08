@@ -8,18 +8,20 @@ import androidx.compose.ui.Modifier
 import coil3.ImageLoader
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import me.saket.telephoto.zoomable.rememberZoomableImageState
-import org.panbooru.backend.source.MediaKey
 
-/** A zoomable image (double-tap zooms). Reports whether it is zoomed, so swipe-down can stay off. */
+/**
+ * A zoomable image (double-tap zooms) of [key], a media key for the image loader. Reports whether
+ * it is zoomed, so swipe-down can stay off.
+ */
 @Composable
-fun ImagePage(key: MediaKey, imageLoader: ImageLoader, onZoomed: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+fun ImagePage(key: Any, description: String, imageLoader: ImageLoader, onZoomed: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val state = rememberZoomableImageState()
     LaunchedEffect(state) {
         snapshotFlow { (state.zoomableState.zoomFraction ?: 0f) > 0.01f }.collect(onZoomed)
     }
     ZoomableAsyncImage(
         model = key,
-        contentDescription = "Post ${key.postId}",
+        contentDescription = description,
         imageLoader = imageLoader,
         state = state,
         modifier = modifier.fillMaxSize(),

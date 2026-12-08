@@ -15,6 +15,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
+    testOptions.unitTests.isIncludeAndroidResources = true
     buildTypes {
         // For the feel comparison: optimised like a shipped app, signed with the local debug key.
         release {
@@ -44,10 +45,23 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.compose)
     testImplementation(libs.junit4)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    // Host unit tests: the Android artifact cannot load natives on the JVM, so use the JVM one.
+    testImplementation(libs.sqlite.bundled.jvm)
+    testImplementation(libs.sqlite.jvm)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.espresso.core)
     debugImplementation(libs.compose.ui.test.manifest)
+}
+
+// Keep the Android sqlite variants off the host test classpath (see :store); the JVM artifacts
+// above provide the same classes.
+configurations.matching { it.name.startsWith("test") || it.name.contains("UnitTest") }.configureEach {
+    exclude(group = "androidx.sqlite", module = "sqlite-bundled")
+    exclude(group = "androidx.sqlite", module = "sqlite")
 }

@@ -5,9 +5,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** Which posts a viewer pages through. */
+sealed interface ListId {
+    data object Explore : ListId
+    data object Favorites : ListId
+    data class Album(val id: String) : ListId
+}
+
 sealed interface Screen {
     data object Explore : Screen
-    data class Viewer(val index: Int) : Screen
+    data class Viewer(val index: Int, val list: ListId) : Screen
     data object Settings : Screen
 }
 

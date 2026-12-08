@@ -97,8 +97,9 @@ private fun androidx.sqlite.SQLiteConnection.itemSource(itemId: String): ItemSou
     ItemSource(url("fileUrl"), url("previewUrl"), if (ready) st.getText(1) else null)
 }.firstOrNull()
 
-internal class ItemMediaFetcher(private val key: ItemMediaKey, private val items: ItemMedia) : Fetcher {
+internal class ItemMediaFetcher(private val key: ItemMediaKey, private val provider: suspend () -> ItemMedia) : Fetcher {
     override suspend fun fetch(): FetchResult {
+        val items = provider()
         val cached = items.cached(key)
         val file = cached ?: items.get(key)
         return SourceFetchResult(
@@ -108,7 +109,7 @@ internal class ItemMediaFetcher(private val key: ItemMediaKey, private val items
         )
     }
 
-    class Factory(private val items: ItemMedia) : Fetcher.Factory<ItemMediaKey> {
+    class Factory(private val items: suspend () -> ItemMedia) : Fetcher.Factory<ItemMediaKey> {
         override fun create(data: ItemMediaKey, options: Options, imageLoader: ImageLoader): Fetcher = ItemMediaFetcher(data, items)
     }
 }
@@ -117,14 +118,14 @@ internal class ItemMediaKeyer : Keyer<ItemMediaKey> {
     override fun key(data: ItemMediaKey, options: Options) = "panbooru:item:${data.variant}:${data.itemId}"
 }
 
-internal class CoverPreviewFetcher(private val key: CoverPreviewKey, private val items: ItemMedia) : Fetcher {
+internal class CoverPreviewFetcher(private val key: CoverPreviewKey, private val items: suspend () -> ItemMedia) : Fetcher {
     override suspend fun fetch(): FetchResult = SourceFetchResult(
-        ImageSource(items.coverPreview(key).toOkioPath(), FileSystem.SYSTEM),
+        ImageSource(items().coverPreview(key).toOkioPath(), FileSystem.SYSTEM),
         mimeType = "image/webp",
         dataSource = DataSource.DISK,
     )
 
-    class Factory(private val items: ItemMedia) : Fetcher.Factory<CoverPreviewKey> {
+    class Factory(private val items: suspend () -> ItemMedia) : Fetcher.Factory<CoverPreviewKey> {
         override fun create(data: CoverPreviewKey, options: Options, imageLoader: ImageLoader): Fetcher = CoverPreviewFetcher(data, items)
     }
 }
@@ -133,7 +134,14 @@ internal class CoverPreviewKeyer : Keyer<CoverPreviewKey> {
     override fun key(data: CoverPreviewKey, options: Options) = "panbooru:cover-preview:${data.itemId}"
 }
 
-internal fun coil3.ComponentRegistry.Builder.addItemMedia(items: ItemMedia) {
+internal fun coil3.ComponentRegistry.Builder.addItemMedia(items: ItemMedia) = addItemMedia { items }
+
+/**
+ * Registers the [ItemMediaKey] and [CoverPreviewKey] fetchers and keyers for an [ItemMedia] that
+ * becomes available later (the library opens off the main thread): a fetch suspends in [items]
+ * until it is, and fails with the [IOException] [items] throws when it never will be.
+ */
+fun coil3.ComponentRegistry.Builder.addItemMedia(items: suspend () -> ItemMedia): coil3.ComponentRegistry.Builder = apply {
     add(ItemMediaFetcher.Factory(items))
     add(ItemMediaKeyer())
     add(CoverPreviewFetcher.Factory(items))

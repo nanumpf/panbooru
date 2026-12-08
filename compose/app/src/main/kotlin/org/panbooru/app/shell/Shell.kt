@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -20,6 +21,8 @@ import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -27,6 +30,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -61,7 +65,8 @@ fun Shell(navigator: AppNavigator = viewModel { AppNavigator() }) {
     var backProgress by remember { mutableFloatStateOf(0f) }
     val openDrawer: () -> Unit = { scope.launch { drawer.open() } }
     val backend = LocalBackend.current
-    val explore: ExploreViewModel = viewModel { ExploreViewModel(backend.gelbooru) }
+    val explore: ExploreViewModel = viewModel { ExploreViewModel(backend.gelbooru, backend.libraryState) }
+    val toaster = remember { Toaster() }
 
     PredictiveBackHandler(enabled = stack.size > 1 && drawer.isClosed) { progress ->
         try {
@@ -102,43 +107,63 @@ fun Shell(navigator: AppNavigator = viewModel { AppNavigator() }) {
             }
         },
     ) {
-        Box(Modifier.fillMaxSize().background(PbColors.background)) {
-            // The root stays composed (its scroll position survives); the screen below the top
-            // one is composed only while a back gesture previews it.
-            val visible = buildList {
-                add(0)
-                if (backProgress > 0f && stack.size > 2) add(stack.size - 2)
-                if (stack.size > 1) add(stack.size - 1)
-            }
-            for (i in visible) {
-                val top = i == stack.size - 1 && stack.size > 1
-                Box(
-                    Modifier.fillMaxSize().graphicsLayer {
-                        if (top && backProgress > 0f) {
-                            val scale = 1f - 0.1f * backProgress
-                            scaleX = scale
-                            scaleY = scale
-                            translationX = size.width * 0.08f * backProgress
-                            alpha = 1f - 0.3f * backProgress
-                        }
-                    }.then(if (stack[i] is Screen.Viewer) Modifier else Modifier.background(PbColors.background)),
-                ) {
-                    ScreenContent(stack[i], navigator, explore, openDrawer)
+        CompositionLocalProvider(LocalToaster provides toaster) {
+            Box(Modifier.fillMaxSize().background(PbColors.background)) {
+                // The root stays composed (its scroll position survives); the screen below the top
+                // one is composed only while a back gesture previews it.
+                val visible = buildList {
+                    add(0)
+                    if (backProgress > 0f && stack.size > 2) add(stack.size - 2)
+                    if (stack.size > 1) add(stack.size - 1)
                 }
+                for (i in visible) {
+                    val top = i == stack.size - 1 && stack.size > 1
+                    Box(
+                        Modifier.fillMaxSize().graphicsLayer {
+                            if (top && backProgress > 0f) {
+                                val scale = 1f - 0.1f * backProgress
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = size.width * 0.08f * backProgress
+                                alpha = 1f - 0.3f * backProgress
+                            }
+                        }.then(if (stack[i] is Screen.Viewer) Modifier else Modifier.background(PbColors.background)),
+                    ) {
+                        ScreenContent(stack[i], navigator, explore, openDrawer)
+                    }
+                }
+                Box(
+                    Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars)
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent))),
+                )
+                // Above the bottom bar (Explore's search bar at the bottom).
+                ToastHost(toaster, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = TOAST_LIFT))
             }
-            Box(
-                Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars)
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent))),
-            )
         }
     }
 }
+
+/** Clears the bottom search bar (its height and margins). */
+private val TOAST_LIFT = 76.dp
 
 @Composable
 private fun ScreenContent(screen: Screen, navigator: AppNavigator, explore: ExploreViewModel, openDrawer: () -> Unit) {
     when (screen) {
         Screen.Explore -> ExploreRoute(explore, navigator, openDrawer)
-        is Screen.Viewer -> ViewerScreen(start = screen.index, explore = explore, onClose = { navigator.pop() })
+        is Screen.Viewer -> when (screen.list) {
+            ListId.Explore -> ViewerScreen(
+                start = screen.index,
+                list = explore,
+                onClose = { navigator.pop() },
+                onTag = { tag ->
+                    explore.submit(tag)
+                    navigator.pop()
+                },
+                onViewed = explore::viewed,
+            )
+            // Favorites and albums open their viewers once their screens exist.
+            ListId.Favorites, is ListId.Album -> LaunchedEffect(screen) { navigator.pop() }
+        }
         Screen.Settings -> SettingsRoute(openDrawer)
     }
 }
@@ -153,7 +178,7 @@ private fun ExploreRoute(vm: ExploreViewModel, navigator: AppNavigator, openDraw
         imageLoader = backend.imageLoader,
         rowHeight = rowHeight,
         position = position,
-        onOpen = { navigator.push(Screen.Viewer(it)) },
+        onOpen = { navigator.push(Screen.Viewer(it, ListId.Explore)) },
         onOpenDrawer = openDrawer,
     )
 }

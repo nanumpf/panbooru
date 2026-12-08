@@ -13,7 +13,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.panbooru.app.LibraryState
+import org.panbooru.backend.library.Library
+import org.panbooru.backend.library.LibraryPaths
+import org.panbooru.backend.library.SaveSource
+import org.panbooru.core.library.PostMetadata
+import org.panbooru.store.Database
+import org.panbooru.store.OpenResult
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
 import org.panbooru.backend.source.MediaType
 import org.panbooru.backend.source.Post
 import org.panbooru.backend.source.SearchPage
@@ -42,6 +53,9 @@ class FakeSource : Source {
     override suspend fun validate(userId: String, apiKey: String): SourceResult<Unit> = SourceResult.Ok(Unit)
     override suspend fun lookupTags(names: List<String>): SourceResult<List<Tag>> = SourceResult.Ok(emptyList())
     override fun hasCredentials() = false
+    override fun saveSourceFor(post: Post) = SaveSource.Remote(
+        PostMetadata(remoteId = post.id, tags = post.tags, width = 300.0, height = 300.0, fileUrl = "https://img4.gelbooru.com/images/aa/bb/${post.id}.jpg"),
+    )
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -52,7 +66,45 @@ class ExploreViewModelTest {
     @Before fun setUp() = Dispatchers.setMain(dispatcher)
     @After fun tearDown() = Dispatchers.resetMain()
 
+    @get:Rule val tmp = TemporaryFolder()
+
     private fun vm() = ExploreViewModel(source).apply { width(400.0) }
+
+    /** Runs the dispatcher until [done], giving the store's own threads real time to answer. */
+    private fun TestScope.awaitUntil(done: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (true) {
+            advanceUntilIdle()
+            if (done()) return
+            check(System.currentTimeMillis() < deadline) { "timed out" }
+            Thread.sleep(5)
+        }
+    }
+
+    @Test
+    fun favoritesMarkedAfterLookup() = runTest(dispatcher) {
+        val paths = LibraryPaths(tmp.newFolder())
+        val db = (Database.open(paths.database) as OpenResult.Ok).db
+        try {
+            val library = Library(db, paths)
+            check(library.addFavorite(source.saveSourceFor(post(3))) is org.panbooru.backend.library.LibraryResult.Ok)
+            source.pages[0] = page(0)
+            val state = MutableStateFlow<LibraryState>(LibraryState.Opening)
+            val vm = ExploreViewModel(source, state).apply { width(400.0) }
+            vm.submit("")
+            advanceUntilIdle()
+            assertEquals(20, vm.items.value.size)
+            assertTrue("no lookup before the library is open", vm.items.value.none { it.favorite })
+            state.value = LibraryState.Ready(library)
+            awaitUntil { vm.items.value[3].favorite }
+            assertEquals(listOf("3"), vm.items.value.filter { it.favorite }.map { it.remoteId })
+            // Follows the library: a favorite added elsewhere fills its heart.
+            library.addFavorite(source.saveSourceFor(post(5)))
+            awaitUntil { vm.items.value[5].favorite }
+        } finally {
+            db.close()
+        }
+    }
 
     @Test
     fun submitLoadsFirstPage() = runTest(dispatcher) {

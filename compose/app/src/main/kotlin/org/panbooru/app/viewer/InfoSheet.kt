@@ -19,14 +19,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.panbooru.app.theme.PbColors
-import org.panbooru.backend.source.Post
+import org.panbooru.app.gallery.PostList
 import java.text.DateFormat
 import java.util.Date
 
-/** Post details and its tags. Tapping a tag searches it (the tag action matrix is Milestone 4). */
+/**
+ * Details and tags of the post at [index] of [list]. Tapping a tag searches it (the tag action
+ * matrix is Milestone 4).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun InfoSheet(post: Post, onTag: (String) -> Unit, onDismiss: () -> Unit) {
+fun InfoSheet(list: PostList, index: Int, onTag: (String) -> Unit, onDismiss: () -> Unit) {
+    val post = list.infoOf(index)
+    val tags = list.tagsOf(index)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
@@ -38,14 +43,14 @@ fun InfoSheet(post: Post, onTag: (String) -> Unit, onDismiss: () -> Unit) {
         ) {
             val facts = buildList {
                 add("${post.width} × ${post.height}")
-                add(post.rating.replaceFirstChar { it.uppercase() })
-                post.score?.let { add("Score $it") }
+                post.rating?.takeIf { it.isNotBlank() }?.let { add(it.replaceFirstChar { c -> c.uppercase() }) }
+                post.score?.let { add("Score ${formatScore(it)}") }
                 post.postedAtMs?.let { add(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it))) }
             }
             Text(facts.joinToString("   "), color = PbColors.textMuted)
             Text("Tags", style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (tag in post.tags) {
+                for (tag in tags.map { it.name }) {
                     Text(
                         tag,
                         modifier = Modifier
@@ -59,3 +64,7 @@ fun InfoSheet(post: Post, onTag: (String) -> Unit, onDismiss: () -> Unit) {
         }
     }
 }
+
+/** A whole score without its ".0". */
+private fun formatScore(score: Double): String =
+    if (score == Math.rint(score) && !score.isInfinite()) score.toLong().toString() else score.toString()
