@@ -98,23 +98,33 @@ class CoverWorker(
 
     private suspend fun runChain(key: String, first: suspend () -> Unit) {
         var job: (suspend () -> Unit)? = first
-        while (job != null) {
-            try {
-                job()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.redacted("panbooru", "Cover update failed: ${e.javaClass.simpleName}")
+        try {
+            while (job != null) {
+                try {
+                    job()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.redacted("panbooru", "Cover update failed: ${e.javaClass.simpleName}")
+                }
+                job = synchronized(lock) {
+                    pending--
+                    val queue = chains.getValue(key)
+                    if (queue.isEmpty()) {
+                        chains.remove(key)
+                        if (pending == 0) idleFlow.value = true
+                        null
+                    } else {
+                        queue.removeFirst()
+                    }
+                }
             }
-            job = synchronized(lock) {
-                pending--
-                val queue = chains.getValue(key)
-                if (queue.isEmpty()) {
-                    chains.remove(key)
+        } finally {
+            if (job != null) {
+                // Cancelled: the running job and everything still queued for the key are dropped.
+                synchronized(lock) {
+                    pending -= 1 + (chains.remove(key)?.size ?: 0)
                     if (pending == 0) idleFlow.value = true
-                    null
-                } else {
-                    queue.removeFirst()
                 }
             }
         }
@@ -151,9 +161,13 @@ class CoverWorker(
         enqueue("saved:$id") {
             val row = library.db.read { c -> c.coverColumns(CoverTable.SavedSearches, id) } ?: return@enqueue
             if (row.saved || row.autoStopped) return@enqueue
+            // Failures are remembered too, so a duplicate id is not fetched again.
             val files = HashMap<String, File?>()
-            suspend fun usable(c: CoverCandidate): File? =
-                if (!ID_WORD.matches(c.id)) null else files.getOrPut(c.id) { images.remote(c.key) }
+            suspend fun usable(c: CoverCandidate): File? {
+                if (!ID_WORD.matches(c.id)) return null
+                if (c.id in files) return files[c.id]
+                return images.remote(c.key).also { files[c.id] = it }
+            }
             if (row.slotIds[0] == null) {
                 val first = results.firstOrNull { it.id.isNotEmpty() } ?: return@enqueue
                 if (usable(first) == null) return@enqueue

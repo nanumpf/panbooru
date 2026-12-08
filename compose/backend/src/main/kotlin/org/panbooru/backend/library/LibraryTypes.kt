@@ -15,6 +15,10 @@ class LibraryPaths(val root: File) {
      * references them commits; the unreferenced-preview sweep leaves them alone. Id to hold count.
      */
     internal val previewHolds = ConcurrentHashMap<String, Int>()
+
+    /** Test seam: runs inside the preview sweep, after it has read the referenced ids. */
+    @Volatile
+    internal var afterReferencedQuery: () -> Unit = {}
 }
 
 sealed interface LibraryResult<out T> {

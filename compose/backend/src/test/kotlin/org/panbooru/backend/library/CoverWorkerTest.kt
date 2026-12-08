@@ -50,7 +50,12 @@ private class FakeImages(private val dir: File) : CoverImages {
         }
     }
 
-    override suspend fun remote(key: MediaKey): File? = files[key.postId]
+    val remoteCalls = mutableListOf<String>()
+
+    override suspend fun remote(key: MediaKey): File? {
+        synchronized(remoteCalls) { remoteCalls += key.postId }
+        return files[key.postId]
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -178,5 +183,44 @@ class CoverWorkerTest {
         worker.refreshSavedSearch(saved, results)
         settle()
         assertEquals(listOf("0", "0", "100", "101", "104", "102"), cover("saved_searches", saved))
+    }
+    @Test
+    fun sweepKeepsAPreviewWhoseHoldEndsAfterTheReferencesWereRead() = runBlocking {
+        val file = File(t.paths.coverPreviews.apply { mkdirs() }, "x.webp").apply { writeText("p") }
+        t.paths.holdPreviews(listOf("x"))
+        // The worker commits its reference and releases the hold after the sweep read the references.
+        t.paths.afterReferencedQuery = { t.paths.releasePreviews(listOf("x")) }
+        t.db.read { c -> c.releaseUnreferencedCoverPreviews(t.paths) }
+        assertTrue(file.exists())
+        // Unheld and unreferenced: the next sweep removes it.
+        t.paths.afterReferencedQuery = {}
+        t.db.read { c -> c.releaseUnreferencedCoverPreviews(t.paths) }
+        assertTrue(!file.exists())
+    }
+
+    @Test
+    fun failedRemoteImagesAreNotFetchedTwice() = runBlocking {
+        val saved = ok(t.library.createSavedSearch(AppliedSearch("cat", listOf("General"), listOf("Images"), "Newest"), "search", null)).id
+        val ids = listOf("1", "2", "3", "4")
+        ids.forEach { images.color(it, Color.RED) }
+        val results = (ids + "9" + "9").map { CoverCandidate(it, MediaKey(it, MediaKey.Variant.Preview)) }
+        worker.refreshSavedSearch(saved, results)
+        settle()
+        assertEquals(1, images.remoteCalls.count { it == "9" })
+    }
+
+    @Test
+    fun cancelledWorkStillEndsIdle(): Unit = runBlocking {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        val cancellable = CoverWorker(t.library, images, scope)
+        val album = ok(t.library.createAlbum("A")).id
+        val ids = listOf(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW).mapIndexed { i, c -> item("$i", c) }
+        t.db.write { c -> for (id in ids) c.exec("insert into album_items (album_id, item_id, added_at) values (?, ?, 1)", album, id) }
+        images.delayMs = 10_000
+        cancellable.refreshAlbum(album)
+        cancellable.refreshAlbum(album)
+        withTimeout(5_000) { while (images.active.get() == 0) delay(5) }
+        scope.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+        withTimeout(5_000) { cancellable.idle.first { it } }
     }
 }

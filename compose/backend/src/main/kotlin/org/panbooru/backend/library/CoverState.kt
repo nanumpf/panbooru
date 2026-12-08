@@ -92,10 +92,14 @@ private fun SQLiteConnection.referencedCoverIds(): Set<String> {
 internal fun SQLiteConnection.releaseUnreferencedCoverPreviews(paths: LibraryPaths) {
     val files = paths.coverPreviews.listFiles { f -> f.isFile && (f.extension == "webp" || f.extension == "png") } ?: return
     if (files.isEmpty()) return
+    // Holds are read before the references: a hold released before this snapshot belongs to a
+    // cover write that committed before the references are read, so one of the two keeps the file.
+    val held = paths.previewHolds.keys.toSet()
     val referenced = referencedCoverIds()
+    paths.afterReferencedQuery()
     for (f in files) {
         val id = f.nameWithoutExtension
-        if (id !in referenced && !paths.previewHolds.containsKey(id)) f.delete()
+        if (id !in referenced && id !in held) f.delete()
     }
 }
 
