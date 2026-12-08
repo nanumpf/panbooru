@@ -16,6 +16,7 @@ dependencies {
     api(project(":core"))
     api(libs.okhttp)
     implementation(libs.coroutines.core)
+    implementation(libs.serialization.json)
     testImplementation(libs.junit4)
     testImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(libs.androidx.test.runner)
