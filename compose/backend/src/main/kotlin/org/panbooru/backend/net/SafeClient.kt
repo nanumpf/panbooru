@@ -70,7 +70,14 @@ class SafeClient internal constructor(
         val verdict = checkUrl(policyUrl(url), kind, options)
         if (!verdict.ok) return FetchResult.Rejected(verdict.reason)
         val httpUrl = url.toHttpUrlOrNull() ?: return FetchResult.Rejected("invalid-url")
-        val call = client.newCall(Request.Builder().url(httpUrl).get().build())
+        // As gelboorufetcher.cpp: a fixed UA and Accept; Gelbooru's image hosts redirect requests
+        // without a gelbooru.com referrer, so media (only) sends a fixed Referer.
+        val request = Request.Builder().url(httpUrl).get()
+            .header("User-Agent", "Panbooru/0.1")
+            .header("Accept", if (kind == FetchKind.Api) "application/json, */*;q=0.1" else "*/*")
+            .apply { if (kind == FetchKind.Media) header("Referer", "https://gelbooru.com/") }
+            .build()
+        val call = client.newCall(request)
         return suspendCancellableCoroutine { cont ->
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {

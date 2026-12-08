@@ -1,5 +1,6 @@
 package org.panbooru.backend.media
 
+import coil3.ComponentRegistry
 import coil3.ImageLoader
 import coil3.decode.DataSource
 import coil3.decode.ImageSource
@@ -86,12 +87,18 @@ internal class MediaKeyer : Keyer<MediaKey> {
     override fun key(data: MediaKey, options: Options) = "panbooru:${data.variant}:${data.postId}"
 }
 
-/** Registers the [MediaKey] fetcher and keyer. */
+/** Adds the [MediaKey] fetcher and keyer to a component registry. */
+fun ComponentRegistry.Builder.addPanbooruMedia(files: MediaFiles): ComponentRegistry.Builder = apply {
+    add(MediaFetcher.Factory(files))
+    add(MediaKeyer())
+}
+
+/**
+ * Registers the [MediaKey] fetcher and keyer. Coil's `components { }` replaces the whole registry,
+ * so a loader that needs more components uses [addPanbooruMedia] inside its one `components` block.
+ */
 fun ImageLoader.Builder.panbooruMedia(files: MediaFiles): ImageLoader.Builder =
-    components {
-        add(MediaFetcher.Factory(files))
-        add(MediaKeyer())
-    }
+    components { addPanbooruMedia(files) }
 
 fun ImageLoader.Builder.panbooruMedia(client: GelbooruClient, safe: SafeClient, cache: DerivativeCache): ImageLoader.Builder =
     panbooruMedia(MediaFiles(client, safe, cache))

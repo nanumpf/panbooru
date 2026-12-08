@@ -64,4 +64,24 @@ class SafeClientTest {
         server.enqueue(MockResponse().setResponseCode(503))
         assertEquals(FetchResult.RateLimited, testClient().get(apiUrl(), FetchKind.Api))
     }
+
+    @Test
+    fun mediaRequestsCarryTheGelbooruReferer() = runBlocking {
+        server.enqueue(MockResponse().setBody("img"))
+        testClient().get(server.url("/images/0a/1b/x.jpg").toString(), FetchKind.Media)
+        val req = server.takeRequest()
+        assertEquals("https://gelbooru.com/", req.getHeader("Referer"))
+        assertEquals("Panbooru/0.1", req.getHeader("User-Agent"))
+        assertEquals("*/*", req.getHeader("Accept"))
+    }
+
+    @Test
+    fun apiRequestsSendNoReferer() = runBlocking {
+        server.enqueue(MockResponse().setBody("{}"))
+        testClient().get(apiUrl(), FetchKind.Api)
+        val req = server.takeRequest()
+        assertEquals(null, req.getHeader("Referer"))
+        assertEquals("Panbooru/0.1", req.getHeader("User-Agent"))
+        assertEquals("application/json, */*;q=0.1", req.getHeader("Accept"))
+    }
 }

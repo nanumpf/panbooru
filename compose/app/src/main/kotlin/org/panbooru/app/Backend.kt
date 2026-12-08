@@ -1,6 +1,8 @@
 package org.panbooru.app
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import coil3.util.DebugLogger
 import androidx.compose.runtime.staticCompositionLocalOf
 import coil3.ImageLoader
 import org.panbooru.backend.SecretKeys
@@ -8,7 +10,7 @@ import org.panbooru.backend.SecretVault
 import coil3.gif.AnimatedImageDecoder
 import org.panbooru.backend.media.DerivativeCache
 import org.panbooru.backend.media.MediaFiles
-import org.panbooru.backend.media.panbooruMedia
+import org.panbooru.backend.media.addPanbooruMedia
 import org.panbooru.backend.net.SafeClient
 import org.panbooru.backend.source.GelbooruClient
 import java.io.File
@@ -22,8 +24,11 @@ class Backend(context: Context) {
     val prefs = Prefs(context)
     val media = MediaFiles(gelbooru, safe, cache)
     val imageLoader: ImageLoader = ImageLoader.Builder(context)
-        .panbooruMedia(media)
-        .components { add(AnimatedImageDecoder.Factory()) }
+        .components {
+            addPanbooruMedia(media)
+            add(AnimatedImageDecoder.Factory())
+        }
+        .apply { if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) logger(DebugLogger()) }
         .build()
 
     /** Reads the Keystore: call off the main thread. */
