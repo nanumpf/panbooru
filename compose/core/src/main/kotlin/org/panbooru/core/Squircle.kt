@@ -8,7 +8,7 @@ import kotlin.math.min
 /** Production squircle radius. Mirrors `squircleRadius` in the web client's `justify.ts`. */
 const val SQUIRCLE_RADIUS = 23.0
 
-private const val SQUIRCLE_CONTROL = 0.75
+const val SQUIRCLE_CONTROL = 0.75
 
 /** JavaScript `String(n)` for the magnitudes used here: shortest digits, no exponent, -0 as 0. */
 fun jsNumber(value: Double): String {

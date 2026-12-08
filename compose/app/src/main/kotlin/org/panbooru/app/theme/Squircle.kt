@@ -10,19 +10,37 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.panbooru.core.SQUIRCLE_RADIUS
-import org.panbooru.core.squirclePath
+import org.panbooru.core.SQUIRCLE_CONTROL
 
-/** The tile shape of the Qt app: [squirclePath] with its radius in dp. */
+/**
+ * The tile shape of the Qt app: the same curve as [org.panbooru.core.squirclePath] (radius in dp),
+ * built straight into a Path because tiles are created on every scroll.
+ */
 class SquircleShape(private val radius: Dp = SQUIRCLE_RADIUS.dp) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val path = squirclePath(size.width.toDouble(), size.height.toDouble(), with(density) { radius.toPx() }.toDouble())
-        return Outline.Generic(PathParser().parsePathString(path).toPath())
+        val w = size.width.coerceAtLeast(0f)
+        val h = size.height.coerceAtLeast(0f)
+        val r = with(density) { radius.toPx() }.coerceIn(0f, minOf(w / 2, h / 2))
+        val c = r * (1 - SQUIRCLE_CONTROL.toFloat())
+        val path = Path().apply {
+            moveTo(r, 0f)
+            lineTo(w - r, 0f)
+            cubicTo(w - c, 0f, w, c, w, r)
+            lineTo(w, h - r)
+            cubicTo(w, h - c, w - c, h, w - r, h)
+            lineTo(r, h)
+            cubicTo(c, h, 0f, h - c, 0f, h - r)
+            lineTo(0f, r)
+            cubicTo(0f, c, c, 0f, r, 0f)
+            close()
+        }
+        return Outline.Generic(path)
     }
 
     override fun equals(other: Any?) = other is SquircleShape && other.radius == radius

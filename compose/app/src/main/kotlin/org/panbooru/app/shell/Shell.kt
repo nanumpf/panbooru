@@ -40,7 +40,10 @@ import kotlinx.coroutines.withContext
 import org.panbooru.app.LocalBackend
 import org.panbooru.app.Prefs
 import org.panbooru.app.SearchBarPosition
+import org.panbooru.app.explore.ExploreScreen
+import org.panbooru.app.explore.ExploreViewModel
 import org.panbooru.app.settings.SettingsScreen
+import androidx.lifecycle.viewmodel.compose.viewModel
 import org.panbooru.app.theme.MenuIcon
 import org.panbooru.app.theme.PbColors
 
@@ -56,6 +59,8 @@ fun Shell(navigator: AppNavigator = remember { AppNavigator() }) {
     val scope = rememberCoroutineScope()
     var backProgress by remember { mutableFloatStateOf(0f) }
     val openDrawer: () -> Unit = { scope.launch { drawer.open() } }
+    val backend = LocalBackend.current
+    val explore: ExploreViewModel = viewModel { ExploreViewModel(backend.gelbooru) }
 
     PredictiveBackHandler(enabled = stack.size > 1 && drawer.isClosed) { progress ->
         try {
@@ -117,7 +122,7 @@ fun Shell(navigator: AppNavigator = remember { AppNavigator() }) {
                         }
                     }.background(PbColors.background),
                 ) {
-                    ScreenContent(stack[i], navigator, openDrawer)
+                    ScreenContent(stack[i], navigator, explore, openDrawer)
                 }
             }
             Box(
@@ -129,12 +134,27 @@ fun Shell(navigator: AppNavigator = remember { AppNavigator() }) {
 }
 
 @Composable
-private fun ScreenContent(screen: Screen, navigator: AppNavigator, openDrawer: () -> Unit) {
+private fun ScreenContent(screen: Screen, navigator: AppNavigator, explore: ExploreViewModel, openDrawer: () -> Unit) {
     when (screen) {
-        Screen.Explore -> PlaceholderScreen("Explore", openDrawer)
+        Screen.Explore -> ExploreRoute(explore, navigator, openDrawer)
         is Screen.Viewer -> PlaceholderScreen("Viewer", openDrawer)
         Screen.Settings -> SettingsRoute(openDrawer)
     }
+}
+
+@Composable
+private fun ExploreRoute(vm: ExploreViewModel, navigator: AppNavigator, openDrawer: () -> Unit) {
+    val backend = LocalBackend.current
+    val rowHeight by backend.prefs.rowHeight.collectAsStateWithLifecycle(Prefs.DEFAULT_ROW_HEIGHT)
+    val position by backend.prefs.searchBarPosition.collectAsStateWithLifecycle(SearchBarPosition.Bottom)
+    ExploreScreen(
+        vm = vm,
+        imageLoader = backend.imageLoader,
+        rowHeight = rowHeight,
+        position = position,
+        onOpen = { navigator.push(Screen.Viewer(it)) },
+        onOpenDrawer = openDrawer,
+    )
 }
 
 @Composable
