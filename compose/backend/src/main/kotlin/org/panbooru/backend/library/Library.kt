@@ -47,21 +47,60 @@ class Library(
         return saved
     }
 
-    /** Takes the favorite away. Task 4 turns this into the undoable removal. */
+    /** Takes the favorite away into the open removal, which [undoRemoval] can bring back for a minute. */
     suspend fun removeFavorite(itemId: String): LibraryResult<Unit> {
-        val remoteId = db.write { c ->
+        val now = clock()
+        val (remoteId, released) = db.write { c ->
             c.transaction {
-                val remote = c.query(
-                    "select saved_items.remote_id from favorites join saved_items on saved_items.id = favorites.item_id " +
-                        "where favorites.item_id = ?",
-                    itemId,
-                ) { it.getText(0) }.firstOrNull()
-                if (remote != null) c.exec("delete from favorites where item_id = ?", itemId)
-                remote
+                val remote = c.query("select remote_id from saved_items where id = ?", itemId) { it.getText(0) }.firstOrNull()
+                val expired = c.expireRemovals(now)
+                val held = c.removeMembership(itemId, "favorite", "", now)
+                if (held == null) {
+                    null to expired
+                } else {
+                    remote to (expired + c.recordHold(listOf(held), now))
+                }
             }
-        } ?: return LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Favorite was not found")
+        }
+        releaseFiles(paths.root, released)
+        if (remoteId == null) return LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Favorite was not found")
         emit(setOf(ChangeKind.Favorites, ChangeKind.Items), listOf(LibraryDelta.FavoriteRemoved(itemId, remoteId)))
         return LibraryResult.Ok(Unit)
+    }
+
+    /** The open removal's id, if its hold has not ended. */
+    suspend fun currentRemoval(): String? {
+        val now = clock()
+        val (id, released) = db.write { c -> c.transaction { c.expireRemovals(now).let { c.openRemoval() to it } } }
+        releaseFiles(paths.root, released)
+        return id
+    }
+
+    /** Drops removals whose hold ended and deletes the files of items nothing references. */
+    suspend fun expireRemovals() {
+        val now = clock()
+        val released = db.write { c -> c.transaction { c.expireRemovals(now) } }
+        releaseFiles(paths.root, released)
+    }
+
+    /** Puts removal [id] back; NotFound when it is unknown or its hold ended. */
+    suspend fun undoRemoval(id: String): LibraryResult<UndoResult> {
+        val now = clock()
+        val outcome = db.write { c ->
+            c.transaction {
+                val hadAlbumMemberships =
+                    c.query("select 1 from removal_memberships where action_id = ? and kind = 'album'", id) { 1 }.isNotEmpty()
+                c.undoRemoval(id, now) to hadAlbumMemberships
+            }
+        }
+        val (undo, hadAlbums) = outcome
+        releaseFiles(paths.root, undo.releasedPaths)
+        val result = undo.result
+            ?: return LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Removal can no longer be undone")
+        val kinds = mutableSetOf(ChangeKind.Favorites, ChangeKind.Items)
+        if (hadAlbums || result.albumId != null) kinds.add(ChangeKind.Albums)
+        emit(kinds)
+        return LibraryResult.Ok(result)
     }
 
     /** Remote id to item id for the favorites among [remoteIds] (the first 500 distinct ones are looked up). */
