@@ -1,0 +1,34 @@
+package org.panbooru.app.shell
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+sealed interface Screen {
+    data object Explore : Screen
+    data class Viewer(val index: Int) : Screen
+    data object Settings : Screen
+}
+
+/** The app's own back stack. Explore is always the root. */
+class AppNavigator {
+    private val _stack = MutableStateFlow<List<Screen>>(listOf(Screen.Explore))
+    val stack: StateFlow<List<Screen>> = _stack.asStateFlow()
+
+    fun push(screen: Screen) {
+        _stack.value = _stack.value + screen
+    }
+
+    /** False at the root, so the system's back (to home, with its predictive preview) runs. */
+    fun pop(): Boolean {
+        val s = _stack.value
+        if (s.size <= 1) return false
+        _stack.value = s.dropLast(1)
+        return true
+    }
+
+    /** A drawer destination: Explore, or Explore plus that one screen. */
+    fun navigateTo(screen: Screen) {
+        _stack.value = if (screen == Screen.Explore) listOf(Screen.Explore) else listOf(Screen.Explore, screen)
+    }
+}
