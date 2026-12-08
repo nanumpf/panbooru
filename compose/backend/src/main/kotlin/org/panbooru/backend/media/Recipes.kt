@@ -36,7 +36,7 @@ private fun fitInside(size: Size, recipe: Recipe): Size {
     return Size(maxOf(1, (size.width * scale).roundToInt()), maxOf(1, (size.height * scale).roundToInt()))
 }
 
-private fun exifOrientation(source: ByteArray): Int = try {
+internal fun exifOrientation(source: ByteArray): Int = try {
     ExifInterface(ByteArrayInputStream(source)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
 } catch (_: IOException) {
     ExifInterface.ORIENTATION_NORMAL

@@ -30,6 +30,8 @@ private class FakeSource(var validateResult: SourceResult<Unit>) : Source {
         validated += userId to apiKey
         return validateResult
     }
+    override suspend fun lookupTags(names: List<String>): SourceResult<List<Tag>> = SourceResult.Ok(emptyList())
+    override fun hasCredentials() = false
 }
 
 @RunWith(AndroidJUnit4::class)

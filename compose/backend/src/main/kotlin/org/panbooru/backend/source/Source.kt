@@ -6,6 +6,10 @@ interface Source {
     suspend fun autocomplete(prefix: String): SourceResult<List<Tag>>
     /** Probes the pair and stores it (and the validated flag) only when Gelbooru accepts it. */
     suspend fun validate(userId: String, apiKey: String): SourceResult<Unit>
+    /** Tag categories of [names] from upstream (duplicates and empty names dropped). */
+    suspend fun lookupTags(names: List<String>): SourceResult<List<Tag>>
+    /** A complete user id and API key pair is stored. Reads the keychain: call off the main thread. */
+    fun hasCredentials(): Boolean
 }
 
 data class SearchPage(val posts: List<Post>, val total: Long?)

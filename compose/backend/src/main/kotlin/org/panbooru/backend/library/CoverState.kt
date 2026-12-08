@@ -88,10 +88,22 @@ private fun SQLiteConnection.referencedCoverIds(): Set<String> {
     return ids
 }
 
-/** Removes preview files that no cover references. Run it on a connection, file work follows. */
+/** Removes preview files that no cover references (nor a pending cover write holds). Run it on a connection, file work follows. */
 internal fun SQLiteConnection.releaseUnreferencedCoverPreviews(paths: LibraryPaths) {
     val files = paths.coverPreviews.listFiles { f -> f.isFile && (f.extension == "webp" || f.extension == "png") } ?: return
     if (files.isEmpty()) return
     val referenced = referencedCoverIds()
-    for (f in files) if (f.nameWithoutExtension !in referenced) f.delete()
+    for (f in files) {
+        val id = f.nameWithoutExtension
+        if (id !in referenced && !paths.previewHolds.containsKey(id)) f.delete()
+    }
+}
+
+/** Keeps the previews of [ids] from the sweep until [releasePreviews]. */
+internal fun LibraryPaths.holdPreviews(ids: Collection<String>) {
+    for (id in ids) previewHolds.merge(id, 1, Int::plus)
+}
+
+internal fun LibraryPaths.releasePreviews(ids: Collection<String>) {
+    for (id in ids) previewHolds.computeIfPresent(id) { _, n -> if (n <= 1) null else n - 1 }
 }

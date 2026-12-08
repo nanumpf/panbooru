@@ -2,12 +2,19 @@ package org.panbooru.backend.library
 
 import org.panbooru.core.library.PostMetadata
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /** Where the library lives under [root] (`context.filesDir`), laid out as on desktop. */
 class LibraryPaths(val root: File) {
     val database: File = File(root, "library.sqlite")
     val originals: File = File(root, "originals")
     val coverPreviews: File = File(root, "cover-previews")
+
+    /**
+     * Preview files the cover worker has written (or is writing) before the cover row that
+     * references them commits; the unreferenced-preview sweep leaves them alone. Id to hold count.
+     */
+    internal val previewHolds = ConcurrentHashMap<String, Int>()
 }
 
 sealed interface LibraryResult<out T> {

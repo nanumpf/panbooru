@@ -40,6 +40,8 @@ class FakeSource : Source {
         return SourceResult.Ok(listOf(Tag(prefix + "_tag", "general", 5)))
     }
     override suspend fun validate(userId: String, apiKey: String): SourceResult<Unit> = SourceResult.Ok(Unit)
+    override suspend fun lookupTags(names: List<String>): SourceResult<List<Tag>> = SourceResult.Ok(emptyList())
+    override fun hasCredentials() = false
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

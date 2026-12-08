@@ -19,6 +19,8 @@ import java.util.concurrent.ConcurrentHashMap
 private const val API_BASE = "https://gelbooru.com/index.php"
 private const val MAX_USER_ID = 64
 private const val MAX_API_KEY = 256
+/** Names per tag lookup request (sourceservice.cpp kTagChunk). */
+private const val TAG_CHUNK = 100
 
 private const val MSG_AUTH = "Gelbooru rejected the request"
 private const val MSG_RATE_LIMITED = "Gelbooru is rate limiting requests. Try again shortly."
@@ -129,6 +131,27 @@ class GelbooruClient internal constructor(
         if (r is Upstream.Failed) return r.failure
         return SourceResult.Ok(normalizeTags((r as Upstream.Ok).json))
     }
+
+    /**
+     * Port of the upstream half of SourceService::lookupTags: chunks of [TAG_CHUNK] names. Fails only
+     * when a chunk failed and no tag came back at all.
+     */
+    override suspend fun lookupTags(names: List<String>): SourceResult<List<Tag>> {
+        val unique = names.filter { it.isNotEmpty() }.distinct()
+        val fresh = LinkedHashMap<String, Tag>()
+        var failure: SourceResult.Failure? = null
+        for (chunk in unique.chunked(TAG_CHUNK)) {
+            when (val r = request(listOf("s" to "tag", "q" to "index", "names" to chunk.joinToString(" ")))) {
+                is Upstream.Ok -> for (t in normalizeTags(r.json)) if (t.name.isNotEmpty()) fresh[t.name] = t
+                is Upstream.Failed -> if (failure == null) failure = r.failure
+            }
+        }
+        failure?.let { if (fresh.isEmpty()) return it }
+        return SourceResult.Ok(fresh.values.toList())
+    }
+
+    override fun hasCredentials(): Boolean =
+        !secrets.get(SecretKeys.USER_ID).isNullOrEmpty() && !secrets.get(SecretKeys.API_KEY).isNullOrEmpty()
 
     override suspend fun validate(userId: String, apiKey: String): SourceResult<Unit> {
         val probe = Credentials(userId.trim(), apiKey.trim())

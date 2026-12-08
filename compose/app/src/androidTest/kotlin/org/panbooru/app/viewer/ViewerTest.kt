@@ -40,6 +40,8 @@ private class PagedSource : Source {
     }
     override suspend fun autocomplete(prefix: String): SourceResult<List<Tag>> = SourceResult.Ok(emptyList())
     override suspend fun validate(userId: String, apiKey: String): SourceResult<Unit> = SourceResult.Ok(Unit)
+    override suspend fun lookupTags(names: List<String>): SourceResult<List<Tag>> = SourceResult.Ok(emptyList())
+    override fun hasCredentials() = false
 }
 
 @RunWith(AndroidJUnit4::class)

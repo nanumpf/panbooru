@@ -44,7 +44,7 @@ class MediaFiles(
     /** The cached file for [key], or null when it has not been fetched yet. */
     suspend fun cached(key: MediaKey): java.io.File? = withContext(io) { cachedNow(key) }
 
-    private fun cachedNow(key: MediaKey) = cache.get(recipeFor(key.variant)?.dirName ?: "original", key.postId)
+    private fun cachedNow(key: MediaKey) = cache.get(dirFor(key.variant), key.postId)
 
     /**
      * Throws [IOException] when the post is unknown, the fetch fails or the image cannot be rendered.
@@ -52,20 +52,45 @@ class MediaFiles(
      */
     suspend fun get(key: MediaKey): java.io.File = withContext(io) {
         cachedNow(key)?.let { return@withContext it }
-        val recipe = recipeFor(key.variant)
-        val dirName = recipe?.dirName ?: "original"
         val url = client.mediaUrl(key) ?: throw IOException("unknown media")
+        fetch(url, key.variant, key.postId)
+    }
+
+    /** The cached file of [variant] stored under [id], or null. */
+    internal suspend fun cachedAs(variant: MediaKey.Variant, id: String): java.io.File? =
+        withContext(io) { cache.get(dirFor(variant), id) }
+
+    /**
+     * Fetches [url] through [SafeClient] (the media request: headers and destination policy) and
+     * stores it under [id]: as is for File, rendered with the variant's recipe otherwise.
+     */
+    internal suspend fun fetch(url: String, variant: MediaKey.Variant, id: String): java.io.File = withContext(io) {
+        val recipe = recipeFor(variant)
+        val dirName = dirFor(variant)
         if (recipe == null) {
             val ext = EXTENSION.find(url.substringBefore('?'))?.groupValues?.get(1)?.lowercase() ?: "bin"
             val staged = cache.staging() ?: throw IOException("media could not be cached")
             check(safe.download(url, FetchKind.Media, staged))
-            return@withContext cache.adopt(dirName, key.postId, ext, staged) ?: throw IOException("media could not be cached")
+            return@withContext cache.adopt(dirName, id, ext, staged) ?: throw IOException("media could not be cached")
         }
         val bytes = (check(safe.get(url, FetchKind.Media)) as NetResult.Ok).bytes
+        store(bytes, recipe, id)
+    }
+
+    /** Renders a local [source] file with the recipe of [variant] (not File) and stores it under [id]. */
+    internal suspend fun renderLocal(source: java.io.File, variant: MediaKey.Variant, id: String): java.io.File = withContext(io) {
+        val recipe = recipeFor(variant) ?: throw IOException("media could not be rendered")
+        if (source.length() > MAX_SOURCE_BYTES) throw IOException("media could not be rendered")
+        store(source.readBytes(), recipe, id)
+    }
+
+    private suspend fun store(bytes: ByteArray, recipe: Recipe, id: String): java.io.File {
         val rendered = withContext(Dispatchers.Default) { render(bytes, recipe) }
             ?: throw IOException("media could not be rendered")
-        cache.put(dirName, key.postId, rendered.extension, rendered.bytes) ?: throw IOException("media could not be cached")
+        return cache.put(recipe.dirName, id, rendered.extension, rendered.bytes) ?: throw IOException("media could not be cached")
     }
+
+    private fun dirFor(variant: MediaKey.Variant) = recipeFor(variant)?.dirName ?: "original"
 
     private fun check(r: NetResult): NetResult = when (r) {
         is NetResult.Ok -> r
@@ -97,18 +122,22 @@ internal class MediaKeyer : Keyer<MediaKey> {
     override fun key(data: MediaKey, options: Options) = "panbooru:${data.variant}:${data.postId}"
 }
 
-/** Adds the [MediaKey] fetcher and keyer to a component registry. */
-fun ComponentRegistry.Builder.addPanbooruMedia(files: MediaFiles): ComponentRegistry.Builder = apply {
+/**
+ * Adds the [MediaKey] fetcher and keyer to a component registry, and with [items] those of
+ * [ItemMediaKey] and [CoverPreviewKey].
+ */
+fun ComponentRegistry.Builder.addPanbooruMedia(files: MediaFiles, items: ItemMedia? = null): ComponentRegistry.Builder = apply {
     add(MediaFetcher.Factory(files))
     add(MediaKeyer())
+    if (items != null) addItemMedia(items)
 }
 
 /**
  * Registers the [MediaKey] fetcher and keyer. Coil's `components { }` replaces the whole registry,
  * so a loader that needs more components uses [addPanbooruMedia] inside its one `components` block.
  */
-fun ImageLoader.Builder.panbooruMedia(files: MediaFiles): ImageLoader.Builder =
-    components { addPanbooruMedia(files) }
+fun ImageLoader.Builder.panbooruMedia(files: MediaFiles, items: ItemMedia? = null): ImageLoader.Builder =
+    components { addPanbooruMedia(files, items) }
 
 fun ImageLoader.Builder.panbooruMedia(client: GelbooruClient, safe: SafeClient, cache: DerivativeCache): ImageLoader.Builder =
     panbooruMedia(MediaFiles(client, safe, cache))

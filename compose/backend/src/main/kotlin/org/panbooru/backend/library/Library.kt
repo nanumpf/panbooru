@@ -11,6 +11,7 @@ import org.panbooru.store.exec
 import org.panbooru.store.inChunks
 import org.panbooru.store.query
 import org.panbooru.store.transaction
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The library as the UI sees it: saves, memberships and lookups over [db]. SQL runs on the
@@ -23,6 +24,9 @@ class Library(
 ) {
     private val changeFlow = MutableSharedFlow<LibraryChange>(extraBufferCapacity = 64)
     val changes: SharedFlow<LibraryChange> = changeFlow.asSharedFlow()
+
+    /** A [refreshSavedTags] pass is running. */
+    internal val tagRefreshRunning = AtomicBoolean(false)
 
     internal fun emit(kinds: Set<ChangeKind>, deltas: List<LibraryDelta> = emptyList()) {
         changeFlow.tryEmit(LibraryChange(kinds, deltas))
@@ -150,6 +154,9 @@ class Library(
     /** Called after [addAlbumItem] added a new membership (the cover worker hooks in here). */
     internal var onAlbumItemAdded: (albumId: String) -> Unit = {}
 
+    /** Called after a manual cover was stored, with its four slots (the cover worker makes their previews). */
+    internal var onManualCover: (table: CoverTable, id: String, slots: List<String?>) -> Unit = { _, _, _ -> }
+
     private fun <T> albumWrite(kinds: Set<ChangeKind>, result: LibraryResult<T>): LibraryResult<T> {
         if (result is LibraryResult.Ok) emit(kinds)
         return result
@@ -205,7 +212,9 @@ class Library(
     /** Sets the manual cover: four item ids (null = empty), all members of the album. */
     suspend fun setAlbumCover(id: String, slots: List<String?>): LibraryResult<Album> {
         val now = clock()
-        return albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.saveAlbumCover(paths, id, slots, now) } })
+        val result = albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.saveAlbumCover(paths, id, slots, now) } })
+        if (result is LibraryResult.Ok) onManualCover(CoverTable.Albums, id, result.value.cover.faces.map { it?.itemId })
+        return result
     }
 
     /** Deletes the album into the open removal; returns the removal's id for [undoRemoval]. */
@@ -288,6 +297,8 @@ class Library(
 
     suspend fun setSavedSearchCover(id: String, slots: List<String?>): LibraryResult<SavedSearch> {
         val now = clock()
-        return albumWrite(setOf(ChangeKind.Saved), db.write { c -> c.transaction { c.saveSavedSearchCover(paths, id, slots, now) } })
+        val result = albumWrite(setOf(ChangeKind.Saved), db.write { c -> c.transaction { c.saveSavedSearchCover(paths, id, slots, now) } })
+        if (result is LibraryResult.Ok) onManualCover(CoverTable.SavedSearches, id, result.value.cover.faces.map { it?.itemId })
+        return result
     }
 }

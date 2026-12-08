@@ -198,4 +198,29 @@ class GelbooruClientTest {
         assertEquals(SourceResult.Reason.Credentials, blank.reason)
         assertEquals(1, server.requestCount)
     }
+    @Test
+    fun lookupTagsAsksForNamesInChunksOf100() = runBlocking {
+        saveCreds()
+        assertTrue(client.hasCredentials())
+        val names = (0 until 150).map { "t$it" }
+        server.enqueue(ok("""{"tag":[{"name":"t0","type":1,"count":3}]}"""))
+        server.enqueue(ok("""{"tag":[{"name":"t149","type":4,"count":2}]}"""))
+        val r = client.lookupTags(names + "t0" + "")
+        assertEquals(listOf(Tag("t0", "artist", 3), Tag("t149", "character", 2)), (r as SourceResult.Ok).value)
+        val first = server.takeRequest()
+        assertEquals(listOf("tag"), first.param("s"))
+        assertEquals(listOf("index"), first.param("q"))
+        assertEquals(listOf(names.take(100).joinToString(" ")), first.param("names"))
+        assertEquals(listOf(names.drop(100).joinToString(" ")), server.takeRequest().param("names"))
+        assertTrue((client.lookupTags(emptyList()) as SourceResult.Ok).value.isEmpty())
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun lookupTagsFailsWhenNothingCameBack() = runBlocking {
+        assertFalse(client.hasCredentials())
+        server.enqueue(MockResponse().setResponseCode(404))
+        val r = client.lookupTags(listOf("a"))
+        assertEquals(SourceResult.Reason.Invalid, (r as SourceResult.Failure).reason)
+    }
 }
