@@ -10,3 +10,6 @@ target_link_libraries(panbooru_backend PUBLIC panbooru_core panbooru_store Qt6::
 if(APPLE)
     target_link_libraries(panbooru_backend PUBLIC "-framework Security" "-framework CoreFoundation")
 endif()
+if(ANDROID)
+    target_link_libraries(panbooru_backend PRIVATE log) # __android_log_write in log.cpp
+endif()

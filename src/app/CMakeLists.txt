@@ -71,6 +71,16 @@ if(ANDROID)
         QT_ANDROID_APP_NAME Panbooru
         QT_ANDROID_VERSION_NAME ${PROJECT_VERSION}
     )
+    # Android has no system OpenSSL for Qt to load: bundle KDAB's prebuilt libraries
+    # (https://github.com/KDAB/android_openssl), or every HTTPS request fails.
+    set(PANBOORU_ANDROID_OPENSSL "" CACHE PATH "Checkout of KDAB/android_openssl")
+    if(EXISTS "${PANBOORU_ANDROID_OPENSSL}/android_openssl.cmake")
+        include("${PANBOORU_ANDROID_OPENSSL}/android_openssl.cmake")
+        add_android_openssl_libraries(panbooru)
+    else()
+        message(WARNING "PANBOORU_ANDROID_OPENSSL does not point at a KDAB/android_openssl checkout; "
+                        "the APK will have no TLS and HTTPS requests will fail.")
+    endif()
 endif()
 
 # Shaders for the UI kit (squircle clip, icon tint). Compiled to .qsb at build time.
