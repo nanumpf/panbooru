@@ -43,6 +43,7 @@ import org.panbooru.app.SearchBarPosition
 import org.panbooru.app.explore.ExploreScreen
 import org.panbooru.app.explore.ExploreViewModel
 import org.panbooru.app.settings.SettingsScreen
+import org.panbooru.app.viewer.ViewerScreen
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.panbooru.app.theme.MenuIcon
 import org.panbooru.app.theme.PbColors
@@ -120,7 +121,7 @@ fun Shell(navigator: AppNavigator = remember { AppNavigator() }) {
                             translationX = size.width * 0.08f * backProgress
                             alpha = 1f - 0.3f * backProgress
                         }
-                    }.background(PbColors.background),
+                    }.then(if (stack[i] is Screen.Viewer) Modifier else Modifier.background(PbColors.background)),
                 ) {
                     ScreenContent(stack[i], navigator, explore, openDrawer)
                 }
@@ -137,7 +138,7 @@ fun Shell(navigator: AppNavigator = remember { AppNavigator() }) {
 private fun ScreenContent(screen: Screen, navigator: AppNavigator, explore: ExploreViewModel, openDrawer: () -> Unit) {
     when (screen) {
         Screen.Explore -> ExploreRoute(explore, navigator, openDrawer)
-        is Screen.Viewer -> PlaceholderScreen("Viewer", openDrawer)
+        is Screen.Viewer -> ViewerScreen(start = screen.index, explore = explore, onClose = { navigator.pop() })
         Screen.Settings -> SettingsRoute(openDrawer)
     }
 }

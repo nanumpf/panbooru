@@ -29,19 +29,23 @@ fun recipeFor(variant: MediaKey.Variant): Recipe? = when (variant) {
 private val EXTENSION = Regex("""\.([A-Za-z0-9]{1,5})$""")
 
 /**
- * Loads a [MediaKey] for Coil: from the derivative cache, else fetched through [SafeClient] and
- * rendered with the variant's recipe. Upstream URLs never leave this class.
+ * Media files on disk for a [MediaKey]: from the derivative cache, else fetched through
+ * [SafeClient] and rendered with the variant's recipe (File variants are stored as is).
+ * Upstream URLs never leave this class; errors never contain them.
  */
-internal class MediaFetcher(
-    private val key: MediaKey,
+class MediaFiles(
     private val client: GelbooruClient,
     private val safe: SafeClient,
     private val cache: DerivativeCache,
-) : Fetcher {
-    override suspend fun fetch(): FetchResult {
+) {
+    /** The cached file for [key], or null when it has not been fetched yet. */
+    fun cached(key: MediaKey): java.io.File? = cache.get(recipeFor(key.variant)?.dirName ?: "original", key.postId)
+
+    /** Throws [IOException] when the post is unknown, the fetch fails or the image cannot be rendered. */
+    suspend fun get(key: MediaKey): java.io.File {
+        cached(key)?.let { return it }
         val recipe = recipeFor(key.variant)
         val dirName = recipe?.dirName ?: "original"
-        cache.get(dirName, key.postId)?.let { return result(it, DataSource.DISK) }
         val url = client.mediaUrl(key) ?: throw IOException("unknown media")
         val bytes = when (val r = safe.get(url, FetchKind.Media)) {
             is NetResult.Ok -> r.bytes
@@ -50,7 +54,7 @@ internal class MediaFetcher(
             is NetResult.RateLimited -> throw IOException("media request rate limited")
             is NetResult.Network -> throw IOException("media request failed: ${r.message}")
         }
-        val file = if (recipe == null) {
+        return if (recipe == null) {
             val ext = EXTENSION.find(url.substringBefore('?'))?.groupValues?.get(1)?.lowercase() ?: "bin"
             cache.put(dirName, key.postId, ext, bytes)
         } else {
@@ -58,19 +62,23 @@ internal class MediaFetcher(
                 ?: throw IOException("media could not be rendered")
             cache.put(dirName, key.postId, rendered.extension, rendered.bytes)
         } ?: throw IOException("media could not be cached")
-        return result(file, DataSource.NETWORK)
+    }
+}
+
+/** Loads a [MediaKey] for Coil through [MediaFiles]. */
+internal class MediaFetcher(private val key: MediaKey, private val files: MediaFiles) : Fetcher {
+    override suspend fun fetch(): FetchResult {
+        val cached = files.cached(key)
+        val file = cached ?: files.get(key)
+        return SourceFetchResult(
+            ImageSource(file.toOkioPath(), FileSystem.SYSTEM),
+            mimeType = null,
+            dataSource = if (cached != null) DataSource.DISK else DataSource.NETWORK,
+        )
     }
 
-    private fun result(file: java.io.File, source: DataSource) =
-        SourceFetchResult(ImageSource(file.toOkioPath(), FileSystem.SYSTEM), mimeType = null, dataSource = source)
-
-    class Factory(
-        private val client: GelbooruClient,
-        private val safe: SafeClient,
-        private val cache: DerivativeCache,
-    ) : Fetcher.Factory<MediaKey> {
-        override fun create(data: MediaKey, options: Options, imageLoader: ImageLoader): Fetcher =
-            MediaFetcher(data, client, safe, cache)
+    class Factory(private val files: MediaFiles) : Fetcher.Factory<MediaKey> {
+        override fun create(data: MediaKey, options: Options, imageLoader: ImageLoader): Fetcher = MediaFetcher(data, files)
     }
 }
 
@@ -79,8 +87,11 @@ internal class MediaKeyer : Keyer<MediaKey> {
 }
 
 /** Registers the [MediaKey] fetcher and keyer. */
-fun ImageLoader.Builder.panbooruMedia(client: GelbooruClient, safe: SafeClient, cache: DerivativeCache): ImageLoader.Builder =
+fun ImageLoader.Builder.panbooruMedia(files: MediaFiles): ImageLoader.Builder =
     components {
-        add(MediaFetcher.Factory(client, safe, cache))
+        add(MediaFetcher.Factory(files))
         add(MediaKeyer())
     }
+
+fun ImageLoader.Builder.panbooruMedia(client: GelbooruClient, safe: SafeClient, cache: DerivativeCache): ImageLoader.Builder =
+    panbooruMedia(MediaFiles(client, safe, cache))

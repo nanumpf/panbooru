@@ -71,6 +71,14 @@ fun ExploreScreen(
 
     LaunchedEffect(Unit) { vm.ensureStarted() }
     LaunchedEffect(rowHeight) { vm.rowHeight(rowHeight) }
+    LaunchedEffect(s.generation) { if (text.text.trim() != s.query) text = text.withText(s.query) }
+    // Back from the viewer: bring the last viewed post into view.
+    LaunchedEffect(s.viewedIndex) {
+        val i = s.viewedIndex
+        if (i < 0) return@LaunchedEffect
+        val row = s.rows.indexOfLast { it.firstIndex <= i }
+        if (row >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == row }) listState.scrollToItem(row)
+    }
     LaunchedEffect(s.generation) { if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) listState.scrollToItem(0) }
 
     // Load the next page once the end of the laid-out rows is within 1.5 screen heights.

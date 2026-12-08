@@ -5,7 +5,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import coil3.ImageLoader
 import org.panbooru.backend.SecretKeys
 import org.panbooru.backend.SecretVault
+import coil3.gif.AnimatedImageDecoder
 import org.panbooru.backend.media.DerivativeCache
+import org.panbooru.backend.media.MediaFiles
 import org.panbooru.backend.media.panbooruMedia
 import org.panbooru.backend.net.SafeClient
 import org.panbooru.backend.source.GelbooruClient
@@ -18,7 +20,11 @@ class Backend(context: Context) {
     val gelbooru = GelbooruClient(safe, secrets)
     val cache = DerivativeCache(File(context.cacheDir, "derivatives"))
     val prefs = Prefs(context)
-    val imageLoader: ImageLoader = ImageLoader.Builder(context).panbooruMedia(gelbooru, safe, cache).build()
+    val media = MediaFiles(gelbooru, safe, cache)
+    val imageLoader: ImageLoader = ImageLoader.Builder(context)
+        .panbooruMedia(media)
+        .components { add(AnimatedImageDecoder.Factory()) }
+        .build()
 
     /** Reads the Keystore: call off the main thread. */
     fun credentialsConfigured(): Boolean =

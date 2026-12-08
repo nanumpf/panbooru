@@ -30,6 +30,8 @@ data class ExploreState(
     val suggestions: List<Tag> = emptyList(),
     /** Bumps on every new search, so the gallery can scroll back to the top. */
     val generation: Int = 0,
+    /** The post the viewer shows (or last showed), so the gallery can keep it in view. */
+    val viewedIndex: Int = -1,
 )
 
 private val TOKEN_PREFIX = Regex("^[-~]+")
@@ -111,6 +113,10 @@ class ExploreViewModel(private val source: Source) : ViewModel() {
             val r = source.autocomplete(prefix)
             if (r is SourceResult.Ok) _state.update { it.copy(suggestions = r.value) }
         }
+    }
+
+    fun viewed(index: Int) {
+        _state.update { it.copy(viewedIndex = index) }
     }
 
     fun clearSuggestions() {
