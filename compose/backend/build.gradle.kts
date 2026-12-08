@@ -11,6 +11,8 @@ android {
 
 dependencies {
     api(project(":core"))
+    api(libs.okhttp)
     implementation(libs.coroutines.core)
     testImplementation(libs.junit4)
+    testImplementation(libs.okhttp.mockwebserver)
 }
