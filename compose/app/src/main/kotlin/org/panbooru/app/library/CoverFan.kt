@@ -50,10 +50,10 @@ fun CoverFace.imageKey(): Any? = when {
 /**
  * The fan cover of AlbumFan.qml: the primary face upright in front, the supporting faces behind it
  * at small stepped turns. Fills the width it is given. Empty slots are blank; no face at all
- * shows the album placeholder.
+ * shows the album placeholder. [image] says what draws a face (null: nothing).
  */
 @Composable
-fun CoverFan(cover: Cover, modifier: Modifier = Modifier) {
+fun CoverFan(cover: Cover, modifier: Modifier = Modifier, image: (CoverFace) -> Any? = { it.imageKey() }) {
     val faces = cover.faces
     val supports = faces.drop(1).filterNotNull()
     val empty = faces.firstOrNull() == null && supports.isEmpty()
@@ -68,6 +68,7 @@ fun CoverFan(cover: Cover, modifier: Modifier = Modifier) {
             val layer = supports.size - i
             Sheet(
                 face,
+                image,
                 shape,
                 sheet.align(Alignment.BottomStart).graphicsLayer {
                     transformOrigin = TransformOrigin(0.5f, 1f)
@@ -81,15 +82,15 @@ fun CoverFan(cover: Cover, modifier: Modifier = Modifier) {
                 AlbumIcon(PlaceholderInk, size = unit * 38f)
             }
         } else {
-            Sheet(faces.firstOrNull(), shape, sheet.align(Alignment.BottomStart))
+            Sheet(faces.firstOrNull(), image, shape, sheet.align(Alignment.BottomStart))
         }
     }
 }
 
 @Composable
-private fun Sheet(face: CoverFace?, shape: SquircleShape, modifier: Modifier) {
+private fun Sheet(face: CoverFace?, image: (CoverFace) -> Any?, shape: SquircleShape, modifier: Modifier) {
     Box(modifier.clip(shape).background(SheetFill)) {
-        val key = face?.imageKey()
+        val key = face?.let(image)
         if (key != null) {
             AsyncImage(
                 model = key,

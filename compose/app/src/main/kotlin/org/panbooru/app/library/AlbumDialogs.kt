@@ -114,11 +114,19 @@ fun DeleteAlbumDialog(confirm: String, onConfirm: () -> Unit, onDismiss: () -> U
 }
 
 /**
- * An album name edited in place (CollectionCard.qml's rename field): focused with the text
- * selected; Done submits a non-blank name, leaving the field cancels.
+ * A name edited in place (CollectionCard.qml's rename field): focused with the text selected; Done
+ * submits a non-blank name, leaving the field cancels. [maxLength] and [label] default to an album's.
  */
 @Composable
-fun InlineNameField(initial: String, onSubmit: (String) -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyLarge) {
+fun InlineNameField(
+    initial: String,
+    onSubmit: (String) -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyLarge,
+    maxLength: Int = ALBUM_NAME_MAX,
+    label: String = "Album name",
+) {
     var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
     var focused by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
@@ -126,7 +134,7 @@ fun InlineNameField(initial: String, onSubmit: (String) -> Unit, onCancel: () ->
     LaunchedEffect(Unit) { focus.requestFocus() }
     BasicTextField(
         value = value,
-        onValueChange = { value = it.copy(text = it.text.take(ALBUM_NAME_MAX)) },
+        onValueChange = { value = it.copy(text = it.text.take(maxLength)) },
         singleLine = true,
         textStyle = style.copy(color = PbColors.text),
         cursorBrush = SolidColor(PbColors.focus),
@@ -148,6 +156,6 @@ fun InlineNameField(initial: String, onSubmit: (String) -> Unit, onCancel: () ->
                 focused = it.isFocused
             }
             .testTag("rename-field")
-            .semantics { contentDescription = "Album name" },
+            .semantics { contentDescription = label },
     )
 }

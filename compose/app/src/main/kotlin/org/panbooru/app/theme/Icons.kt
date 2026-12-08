@@ -37,6 +37,26 @@ fun HeartIcon(filled: Boolean, color: Color, modifier: Modifier = Modifier, size
     }
 }
 
+/** The saved-search bookmark (`saved`): a ribbon with a notch, outlined, or [filled]. */
+@Composable
+fun BookmarkIcon(filled: Boolean, color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) {
+    Canvas(modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val path = Path().apply {
+            moveTo(w * 0.24f, h * 0.16f)
+            quadraticTo(w * 0.24f, h * 0.08f, w * 0.32f, h * 0.08f)
+            lineTo(w * 0.68f, h * 0.08f)
+            quadraticTo(w * 0.76f, h * 0.08f, w * 0.76f, h * 0.16f)
+            lineTo(w * 0.76f, h * 0.9f)
+            lineTo(w * 0.5f, h * 0.7f)
+            lineTo(w * 0.24f, h * 0.9f)
+            close()
+        }
+        drawPath(path, color, style = if (filled) Fill else iconStroke())
+    }
+}
+
 /** The album button (`book-image`): a book with a picture on its cover. */
 @Composable
 fun AlbumIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) {

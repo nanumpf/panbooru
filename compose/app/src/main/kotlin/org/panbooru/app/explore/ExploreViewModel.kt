@@ -16,9 +16,13 @@ import org.panbooru.app.gallery.GalleryItem
 import org.panbooru.app.gallery.PostInfo
 import org.panbooru.app.gallery.PostList
 import org.panbooru.backend.library.ChangeKind
+import org.panbooru.backend.library.CoverCandidate
+import org.panbooru.backend.library.CoverWorker
 import org.panbooru.backend.library.Library
 import org.panbooru.backend.library.LibraryDelta
+import org.panbooru.backend.library.LibraryResult
 import org.panbooru.backend.library.SaveSource
+import org.panbooru.backend.library.SavedSearch
 import org.panbooru.backend.library.TagRef
 import org.panbooru.backend.source.MediaKey
 import org.panbooru.backend.source.MediaType
@@ -29,6 +33,8 @@ import org.panbooru.backend.source.Tag
 import org.panbooru.core.GalleryLayout
 import org.panbooru.core.GalleryPost
 import org.panbooru.core.GalleryRow
+import org.panbooru.core.library.AppliedSearch
+import org.panbooru.core.library.fromQuery
 
 enum class PageState { Idle, Loading, Failed, End }
 
@@ -47,6 +53,8 @@ data class ExploreState(
     val viewedIndex: Int = -1,
     /** Remote id to library item id of the loaded posts that are favorites. */
     val favorites: Map<String, String> = emptyMap(),
+    /** The saved search matching the applied query, or null when it is not saved (or not known yet). */
+    val saved: SavedSearch? = null,
 )
 
 /** How Explore shows [this] in the gallery and the viewer. */
@@ -66,6 +74,9 @@ private const val LOOKUP_BATCH = 500
 
 private val TOKEN_PREFIX = Regex("^[-~]+")
 
+/** One tag, not negated and not a metatag (`loneTag` in exploresearch.cpp): it can be saved as an artist or character. */
+private val LONE_TAG = Regex("^[^\\s:-][^\\s:]*$")
+
 /** The last whitespace-separated token, without its `-` / `~` operators. */
 internal fun lastToken(text: String): String =
     if (text.isEmpty() || text.last().isWhitespace()) "" else text.substringAfterLast(' ').replace(TOKEN_PREFIX, "")
@@ -84,7 +95,8 @@ fun completeLastToken(text: String, tag: String): String {
  * looked up, and kept current as the library changes.
  */
 class ExploreViewModel(
-    private val source: Source,
+    /** Where Explore's posts come from; the saved-search cover editor runs queries through it too. */
+    val source: Source,
     private val library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Opening),
 ) : ViewModel(), PostList {
     private val layout = GalleryLayout()
@@ -95,6 +107,10 @@ class ExploreViewModel(
 
     /** Set once the library is open. */
     private var openLibrary: Library? = null
+    private var covers: CoverWorker? = null
+    /** The saved search being opened: its cover refreshes from the first page of results. */
+    private var coverFor: String? = null
+    private var savedJob: Job? = null
 
     private var nextPage = 0
     private var started = false
@@ -106,8 +122,10 @@ class ExploreViewModel(
         viewModelScope.launch {
             val ready = library.first { it !is LibraryState.Opening } as? LibraryState.Ready ?: return@launch
             openLibrary = ready.library
+            covers = ready.covers
             // Undispatched: subscribed before anything else can write.
             launch(start = CoroutineStart.UNDISPATCHED) { ready.library.changes.collect { change -> onLibraryChange(change.kinds, change.deltas) } }
+            if (started) lookUpSaved()
             lookUpFavorites(_state.value.posts.map { it.id })
         }
     }
@@ -117,18 +135,76 @@ class ExploreViewModel(
         if (!started) submit("")
     }
 
-    fun submit(query: String) {
+    fun submit(query: String) = start(query, coverFor = null)
+
+    /** Runs [saved]'s query; once its first page arrives, that page refreshes its automatic cover. */
+    fun openSaved(saved: SavedSearch) = start(saved.applied.query, coverFor = saved.id)
+
+    private fun start(query: String, coverFor: String?) {
         started = true
+        this.coverFor = coverFor
         pageJob?.cancel()
         suggestJob?.cancel()
         layout.clear()
         ids.clear()
         nextPage = 0
+        val trimmed = query.trim()
         _state.update {
-            ExploreState(query = query.trim(), paging = PageState.Idle, generation = it.generation + 1, favorites = it.favorites)
+            ExploreState(
+                query = trimmed,
+                paging = PageState.Idle,
+                generation = it.generation + 1,
+                favorites = it.favorites,
+                saved = it.saved.takeIf { _ -> it.query == trimmed },
+            )
         }
         _items.value = emptyList()
         load()
+        lookUpSaved()
+    }
+
+    /**
+     * Saves the applied search (an artist or character when it is one such tag) and fills the
+     * bookmark. Already saved (a Conflict) also fills it, with the existing entry. Returns the toast.
+     */
+    suspend fun saveSearch(): String {
+        val library = openLibrary ?: return "Library could not be opened"
+        val query = _state.value.query
+        val applied = AppliedSearch.fromQuery(query)
+        val type = if (LONE_TAG.matches(applied.query)) {
+            when (library.cachedTagCategories(listOf(applied.query))[applied.query]) {
+                "artist" -> "artist"
+                "character" -> "character"
+                else -> "search"
+            }
+        } else {
+            "search"
+        }
+        return when (val r = library.createSavedSearch(applied, type, null)) {
+            is LibraryResult.Ok -> {
+                setSaved(query, r.value)
+                "Saved search"
+            }
+            is LibraryResult.Failed -> {
+                val existing = r.matchId?.takeIf { r.code == LibraryResult.Failed.Code.Conflict }
+                    ?.let { library.getSavedSearch(it) as? LibraryResult.Ok }?.value
+                if (existing == null) return r.message.ifEmpty { "Search could not be saved" }
+                setSaved(query, existing)
+                "Saved search"
+            }
+        }
+    }
+
+    private fun setSaved(query: String, saved: SavedSearch?) {
+        if (_state.value.query == query) _state.update { it.copy(saved = saved) }
+    }
+
+    /** Asks the library whether the applied search is saved. */
+    private fun lookUpSaved() {
+        val library = openLibrary ?: return
+        val query = _state.value.query
+        savedJob?.cancel()
+        savedJob = viewModelScope.launch { setSaved(query, library.matchSavedSearch(AppliedSearch.fromQuery(query))) }
     }
 
     override fun loadMore() {
@@ -183,6 +259,11 @@ class ExploreViewModel(
                 is SourceResult.Ok -> {
                     val fresh = r.value.posts.filter { ids.add(it.id) }
                     nextPage = page + 1
+                    val opened = coverFor
+                    if (page == 0 && opened != null && r.value.posts.isNotEmpty()) {
+                        coverFor = null
+                        covers?.refreshSavedSearch(opened, r.value.posts.map { CoverCandidate(it.id, MediaKey(it.id, MediaKey.Variant.Preview)) })
+                    }
                     if (r.value.posts.isEmpty()) {
                         _state.update { it.copy(paging = PageState.End, error = null) }
                         return@launch
@@ -237,6 +318,7 @@ class ExploreViewModel(
     }
 
     private suspend fun onLibraryChange(kinds: Set<ChangeKind>, deltas: List<LibraryDelta>) {
+        if (ChangeKind.Saved in kinds && started) lookUpSaved()
         if (ChangeKind.Favorites !in kinds) return
         val favoriteDeltas = deltas.filter { it is LibraryDelta.FavoriteAdded || it is LibraryDelta.FavoriteRemoved }
         if (favoriteDeltas.isEmpty()) {

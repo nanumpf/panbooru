@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -43,11 +44,88 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.offset
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.ImageLoader
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import org.panbooru.app.LibraryState
+import org.panbooru.app.LocalBackend
 import org.panbooru.app.SearchBarPosition
+import org.panbooru.app.library.ChangeTypeDialog
+import org.panbooru.app.library.DeleteSavedSearchDialog
+import org.panbooru.app.library.RenameSavedSearchDialog
+import org.panbooru.app.library.SavedAction
+import org.panbooru.app.library.SavedSearchMenu
+import org.panbooru.app.library.deleteSavedSearch
+import org.panbooru.app.library.renameSavedSearch
+import org.panbooru.app.library.setSavedSearchType
+import org.panbooru.app.shell.LocalToaster
 import org.panbooru.app.theme.PbColors
+import org.panbooru.backend.library.Library
+import org.panbooru.backend.library.SavedSearch
+import org.panbooru.core.library.bookmarkLabel
 import kotlin.math.roundToInt
 
 private val BAR_MARGIN = 12.dp
+
+private val BOOKMARK_ACTIONS = listOf(SavedAction.Rename, SavedAction.ChangeType, SavedAction.Delete)
+
+/** What a saved search's bookmark menu has opened. */
+private enum class SavedDialog { Rename, ChangeType, Delete }
+
+/**
+ * The bookmark of the applied search: tapping an unsaved search saves it ("Saved search"); a saved
+ * one opens Rename, Change type and Delete. Null until the library is open.
+ */
+@Composable
+private fun rememberBookmark(vm: ExploreViewModel, saved: SavedSearch?): Bookmark? {
+    val backend = LocalBackend.current
+    val libraryState by backend.libraryState.collectAsStateWithLifecycle()
+    val library = (libraryState as? LibraryState.Ready)?.library ?: return null
+    val toaster = LocalToaster.current
+    // Explore is the root and stays composed: writes started here are not cancelled by leaving it.
+    val scope = rememberCoroutineScope()
+    var menu by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf<SavedDialog?>(null) }
+    if (saved != null) SavedDialogs(library, saved, dialog, scope, onDismiss = { dialog = null })
+    return Bookmark(
+        saved = saved != null,
+        label = bookmarkLabel(saved?.type ?: "search"),
+        onClick = {
+            if (saved != null) menu = true else scope.launch { toaster.show(vm.saveSearch()) }
+        },
+        menu = {
+            SavedSearchMenu(BOOKMARK_ACTIONS, expanded = menu && saved != null, onDismiss = { menu = false }) { action ->
+                dialog = when (action) {
+                    SavedAction.Rename -> SavedDialog.Rename
+                    SavedAction.ChangeType -> SavedDialog.ChangeType
+                    SavedAction.Delete -> SavedDialog.Delete
+                    SavedAction.EditCover -> null
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun SavedDialogs(library: Library, saved: SavedSearch, dialog: SavedDialog?, scope: CoroutineScope, onDismiss: () -> Unit) {
+    val toaster = LocalToaster.current
+    when (dialog) {
+        SavedDialog.Rename -> RenameSavedSearchDialog(
+            saved.name,
+            onRename = { name -> scope.launch { renameSavedSearch(library, toaster, saved.id, name) } },
+            onDismiss = onDismiss,
+        )
+        SavedDialog.ChangeType -> ChangeTypeDialog(
+            saved.type,
+            onSave = { type -> scope.launch { setSavedSearchType(library, toaster, saved.id, type) } },
+            onDismiss = onDismiss,
+        )
+        SavedDialog.Delete -> DeleteSavedSearchDialog(
+            onConfirm = { scope.launch { deleteSavedSearch(library, toaster, saved.id) } },
+            onDismiss = onDismiss,
+        )
+        null -> {}
+    }
+}
 
 @Composable
 fun ExploreScreen(
@@ -127,6 +205,7 @@ fun ExploreScreen(
         }
 
         val shift = if (focused) 0 else barShift.roundToInt()
+        val bookmark = rememberBookmark(vm, s.saved)
         SearchBar(
             value = text,
             onValueChange = {
@@ -147,6 +226,7 @@ fun ExploreScreen(
             onOpenDrawer = { focus.clearFocus(); onOpenDrawer() },
             position = position,
             onFocus = { focused = it; if (!it) vm.clearSuggestions() },
+            bookmark = bookmark,
             modifier = when (position) {
                 SearchBarPosition.Bottom -> Modifier.align(Alignment.BottomCenter)
                     .offset { IntOffset(0, shift) }

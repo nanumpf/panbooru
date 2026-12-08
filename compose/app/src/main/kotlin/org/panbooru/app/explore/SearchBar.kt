@@ -24,6 +24,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -31,6 +34,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.panbooru.app.SearchBarPosition
+import org.panbooru.app.theme.BookmarkIcon
 import org.panbooru.app.theme.MenuIcon
 import org.panbooru.app.theme.PbColors
 import org.panbooru.backend.source.Tag
@@ -38,9 +42,20 @@ import org.panbooru.backend.source.Tag
 val SEARCH_BAR_HEIGHT = 48.dp
 private val BarShape = RoundedCornerShape(24.dp)
 
+/** The bookmark beside the search field: whether the applied search is saved, and what tapping does. */
+class Bookmark(
+    val saved: Boolean,
+    /** `bookmarkLabel` of the saved type, or of the type a save would get. */
+    val label: String,
+    val onClick: () -> Unit,
+    /** The menu a saved search's bookmark opens, anchored to the button. */
+    val menu: @Composable () -> Unit,
+)
+
 /**
- * The floating search field with the drawer button. Suggestions open away from the screen edge
- * the bar sits on (upward at the bottom), best match nearest the field.
+ * The floating search field with the drawer button and, once the library is open, the [bookmark].
+ * Suggestions open away from the screen edge the bar sits on (upward at the bottom), best match
+ * nearest the field.
  */
 @Composable
 fun SearchBar(
@@ -53,6 +68,7 @@ fun SearchBar(
     position: SearchBarPosition,
     onFocus: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    bookmark: Bookmark? = null,
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val list = @Composable {
@@ -93,8 +109,24 @@ fun SearchBar(
                         .clickable(onClickLabel = "Clear search") { onValueChange(TextFieldValue("")) }
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 )
-            } else {
+            } else if (bookmark == null) {
                 Spacer(Modifier.padding(end = 8.dp))
+            }
+            if (bookmark != null) {
+                Box {
+                    IconButton(
+                        onClick = bookmark.onClick,
+                        modifier = Modifier
+                            .testTag(if (bookmark.saved) "bookmark-filled" else "bookmark")
+                            .semantics {
+                                contentDescription = bookmark.label
+                                stateDescription = if (bookmark.saved) "Saved" else "Not saved"
+                            },
+                    ) {
+                        BookmarkIcon(bookmark.saved, if (bookmark.saved) PbColors.blue else PbColors.textMuted)
+                    }
+                    bookmark.menu()
+                }
             }
         }
         if (position == SearchBarPosition.Top) list()

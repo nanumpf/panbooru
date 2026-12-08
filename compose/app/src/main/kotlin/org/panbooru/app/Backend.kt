@@ -38,7 +38,8 @@ import java.io.IOException
 /** The library as the UI sees it while it opens off the main thread. */
 sealed interface LibraryState {
     data object Opening : LibraryState
-    data class Ready(val library: Library) : LibraryState
+    /** [covers] refreshes saved-search covers from results the UI has fetched (null in tests that build their own state). */
+    data class Ready(val library: Library, val covers: CoverWorker? = null) : LibraryState
     /** [message] is shown where the library's actions would be. */
     data class Failed(val message: String) : LibraryState
 }
@@ -78,9 +79,9 @@ class Backend(context: Context, dataDir: File = context.filesDir, val safe: Safe
             is OpenResult.Ok -> {
                 val library = Library(opened.db, paths)
                 val items = ItemMedia(library, media)
-                CoverWorker(library, MediaCoverImages(items, media, paths))
+                val covers = CoverWorker(library, MediaCoverImages(items, media, paths))
                 itemMedia.value = items
-                LibraryState.Ready(library)
+                LibraryState.Ready(library, covers)
             }
         }
     } catch (e: Exception) {

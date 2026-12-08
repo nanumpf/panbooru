@@ -53,10 +53,13 @@ import org.panbooru.app.LocalBackend
 import org.panbooru.app.theme.PbColors
 import org.panbooru.app.theme.SquircleShape
 import org.panbooru.backend.library.Cover
+import org.panbooru.backend.library.CoverFace
 import org.panbooru.backend.library.Library
 import org.panbooru.backend.library.LibraryResult
 import org.panbooru.backend.media.ItemMediaKey
 import org.panbooru.backend.source.MediaKey
+import org.panbooru.backend.source.Source
+import org.panbooru.backend.source.SourceResult
 
 /** What a [CoverEditor] edits. */
 sealed interface CoverTarget {
@@ -72,11 +75,7 @@ data class CoverPick(val itemId: String, val image: Any?, val tags: List<String>
 /** What the editor opens with: the four current slots (primary first) and the candidates. */
 class CoverDraft(val slots: List<CoverPick?>, val candidates: List<CoverPick>)
 
-/**
- * Loads and stores one target's cover. The album version lives here; the saved-search version
- * (candidates from a fresh run of its query, Save through `setSavedSearchCover`) is supplied by the
- * saved-search screens through [CoverEditor]'s `cover` parameter.
- */
+/** Loads and stores one target's cover. */
 interface CoverModel {
     /** The candidate search's placeholder. */
     val searchPlaceholder: String
@@ -105,18 +104,39 @@ private class AlbumCover(private val library: Library, private val id: String) :
     }
 }
 
-/** The current faces of [cover] as picks, with the candidates' tags where the face is one of them. */
-fun slotsOf(cover: Cover, candidates: List<CoverPick>): List<CoverPick?> = cover.faces.map { face ->
-    face?.let { f -> candidates.firstOrNull { it.itemId == f.itemId } ?: CoverPick(f.itemId, f.imageKey(), emptyList()) }
+/**
+ * A saved search's cover (SavedPage.qml's editor): the candidates are the first page of a fresh run
+ * of its query through [source], the slots are post ids.
+ */
+private class SavedCover(private val library: Library, private val source: Source, private val id: String) : CoverModel {
+    override val searchPlaceholder = "Find images by tag…"
+
+    override suspend fun load(): CoverDraft? {
+        val saved = (library.getSavedSearch(id) as? LibraryResult.Ok)?.value ?: return null
+        val posts = (source.search(saved.applied.query, 0) as? SourceResult.Ok)?.value?.posts.orEmpty()
+        val candidates = posts.map { CoverPick(it.id, MediaKey(it.id, MediaKey.Variant.Preview), it.tags) }
+        return CoverDraft(slotsOf(saved.cover, candidates, ::savedFaceImage), candidates)
+    }
+
+    override suspend fun save(slots: List<String?>): String? = when (val r = library.setSavedSearchCover(id, slots)) {
+        is LibraryResult.Ok -> null
+        is LibraryResult.Failed -> r.message.ifEmpty { "Cover could not be saved" }
+    }
 }
 
-/**
- * The [CoverModel] for [target], or null when this file has none for it: a saved search's model
- * (a fresh run of its query) comes from the saved-search screens through [CoverEditor]'s `cover`.
- */
-fun coverModel(library: Library, target: CoverTarget): CoverModel? = when (target) {
+/** What draws a saved search's cover face: its stored preview, else the post's thumbnail. */
+fun savedFaceImage(face: CoverFace): Any = face.imageKey() ?: MediaKey(face.itemId, MediaKey.Variant.Preview)
+
+/** The current faces of [cover] as picks, with the candidates' tags where the face is one of them. */
+fun slotsOf(cover: Cover, candidates: List<CoverPick>, image: (CoverFace) -> Any? = { it.imageKey() }): List<CoverPick?> =
+    cover.faces.map { face ->
+        face?.let { f -> candidates.firstOrNull { it.itemId == f.itemId } ?: CoverPick(f.itemId, image(f), emptyList()) }
+    }
+
+/** The [CoverModel] for [target]; a saved search's candidates come from [source]. */
+fun coverModel(library: Library, target: CoverTarget, source: Source): CoverModel = when (target) {
     is CoverTarget.Album -> AlbumCover(library, target.id)
-    is CoverTarget.Saved -> null
+    is CoverTarget.Saved -> SavedCover(library, source, target.id)
 }
 
 private const val SLOTS = 4
@@ -125,26 +145,27 @@ private const val SLOTS = 4
  * The cover editor (CoverEditor.qml) as a full-screen sheet: the primary slot large on top, the
  * three supporting slots below it, then the candidates, searchable by tag. Tap a candidate to put
  * it in the chosen slot (or the first free one); tap a slot to choose it. Nothing is stored until
- * Save. [onDone] runs after a save or Cancel.
+ * Save. [onDone] runs after a save or Cancel, or when the target is gone. A saved search's
+ * candidates are a fresh run of its query through [source].
  */
 @Composable
-fun CoverEditor(target: CoverTarget, onDone: () -> Unit, cover: CoverModel? = null) {
+fun CoverEditor(target: CoverTarget, onDone: () -> Unit, cover: CoverModel? = null, source: Source = LocalBackend.current.gelbooru) {
     val state by LocalBackend.current.libraryState.collectAsStateWithLifecycle()
     val library = (state as? LibraryState.Ready)?.library
-    val model = remember(target, cover, library) { cover ?: library?.let { coverModel(it, target) } }
+    val model = remember(target, cover, library, source) { cover ?: library?.let { coverModel(it, target, source) } }
     Dialog(
         onDismissRequest = onDone,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false),
     ) {
         Box(Modifier.fillMaxSize().background(PbColors.dialogBg).safeDrawingPadding()) {
             if (model == null) {
-                // No library, or a target without a model (a saved search opened without its own).
+                // No library.
                 Column {
                     IconButton(onClick = onDone, modifier = Modifier.semantics { contentDescription = "Cancel" }) {
                         Text("✕", color = PbColors.textMuted)
                     }
                     Text(
-                        if (library == null) "Library could not be opened" else "Cover could not be loaded",
+                        "Library could not be opened",
                         color = PbColors.red,
                         modifier = Modifier.padding(24.dp),
                     )

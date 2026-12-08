@@ -3,7 +3,6 @@ package org.panbooru.app.shell
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,6 +48,7 @@ import org.panbooru.app.library.AlbumsScreen
 import org.panbooru.app.library.CollectionModels
 import org.panbooru.app.library.CollectionScreen
 import org.panbooru.app.library.CollectionViewModel
+import org.panbooru.app.library.SavedSearchesScreen
 import org.panbooru.app.library.ScreenTitle
 import org.panbooru.app.library.ScreenTopBar
 import org.panbooru.app.library.rememberLibraryValue
@@ -218,7 +218,14 @@ private fun ScreenContent(
                 onBackToAlbums = { navigator.navigateTo(Screen.Albums) },
             )
         }
-        Screen.SavedSearches -> PlaceholderScreen("Saved searches", openDrawer)
+        Screen.SavedSearches -> SavedSearchesScreen(
+            source = explore.source,
+            onOpenDrawer = openDrawer,
+            onOpen = { saved ->
+                navigator.navigateTo(Screen.Explore)
+                explore.openSaved(saved)
+            },
+        )
         Screen.Settings -> SettingsRoute(openDrawer)
     }
 }
@@ -267,12 +274,4 @@ private fun SettingsRoute(openDrawer: () -> Unit) {
         onSearchBarPosition = { scope.launch { backend.prefs.setSearchBarPosition(it) } },
         onOpenDrawer = openDrawer,
     )
-}
-
-/** Saved searches arrive with their own screens (the next task). */
-@Composable
-private fun PlaceholderScreen(title: String, openDrawer: () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        ScreenTopBar(leading = { IconButton(onClick = openDrawer) { MenuIcon() } }, title = { ScreenTitle(title) })
-    }
 }

@@ -64,7 +64,7 @@ fun countLabel(n: Int): String = when (n) {
 }
 
 /** Two columns on a phone in portrait (AlbumsPage.qml reflowed); more once each can be 160 dp wide. */
-private object AlbumColumns : GridCells {
+internal object AlbumColumns : GridCells {
     override fun Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): List<Int> {
         val count = maxOf(2, (availableSize + spacing) / (160.dp.roundToPx() + spacing))
         val cell = (availableSize - spacing * (count - 1)) / count

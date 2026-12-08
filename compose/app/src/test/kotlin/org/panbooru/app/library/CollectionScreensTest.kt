@@ -257,14 +257,15 @@ class CollectionScreensTest {
     }
 
     @Test
-    fun coverEditorWithoutAModelSaysSoInsteadOfCrashing() {
+    fun coverEditorOfAMissingSavedSearchCloses() {
+        var done = false
         rule.setContent {
             PanbooruTheme {
                 CompositionLocalProvider(LocalBackend provides backend, LocalToaster provides Toaster()) {
-                    CoverEditor(CoverTarget.Saved("missing"), onDone = {})
+                    CoverEditor(CoverTarget.Saved("missing"), onDone = { done = true }, source = NoPosts)
                 }
             }
         }
-        await { rule.shows("Cover could not be loaded") }
+        await { done }
     }
 }
