@@ -8,6 +8,11 @@ QtObject {
     id: root
 
     property bool sidebarVisible: true
+    /** Phone layout below this window width (logical pixels); width only, never the platform,
+        so a wide Android window (DeX, tablet) keeps the desktop layout. docs/features/phone-layout.md */
+    readonly property int compactBreakpoint: 700
+    readonly property bool compact: window !== null && window !== undefined
+                                    && window.width < compactBreakpoint
     /** Window-wide layer above the sidebar that pages put the viewer in (set by AppShell). */
     property Item viewerHost: null
     /** Set by Main.qml to the window; used by the View menu. */

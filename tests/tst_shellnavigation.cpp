@@ -176,9 +176,23 @@ QtObject {
         Shell.forward(); at();
         return steps.join(" ");
     }
+
+    // Shell.compact follows the window's width: below 700 logical pixels is compact.
+    function compactByWidth() {
+        const w = Qt.createQmlObject("import QtQuick\nQtObject { property real width: 1280 }", this);
+        Shell.window = w;
+        const out = [String(Shell.compact)];
+        w.width = 699; out.push(String(Shell.compact));
+        w.width = 700; out.push(String(Shell.compact));
+        return out.join(" ");
+    }
+    function compactWithoutWindow() { Shell.window = null; return String(Shell.compact); }
 }
 )");
     }
+
+    void compactByWidth() { QCOMPARE(run("compactByWidth"), "false true false"); }
+    void compactWithoutWindow() { QCOMPARE(run("compactWithoutWindow"), "false"); }
 
     void mixed()
     {

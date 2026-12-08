@@ -7,7 +7,7 @@ ApplicationWindow {
     id: window
     width: 1280
     height: 800
-    minimumWidth: 640
+    minimumWidth: 360
     minimumHeight: 420
     visible: true
     title: "Panbooru"

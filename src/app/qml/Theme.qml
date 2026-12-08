@@ -28,7 +28,10 @@ QtObject {
     readonly property int sidebarMin: 180
     readonly property int sidebarMax: 420
     readonly property int rightPanelWidth: 310
-    readonly property int rowHeight: 190
+    readonly property int rowHeight: Shell.compact ? 120 : 190
+    /// Minimum height of anything tappable in the compact (phone) layout; 0 otherwise, so
+    /// `Math.max(height, Theme.touchTarget)` leaves desktop sizes alone.
+    readonly property int touchTarget: Shell.compact ? 48 : 0
     readonly property int albumHeight: 160
     readonly property int thumbnailGap: 4
     readonly property int iconSize: 18
