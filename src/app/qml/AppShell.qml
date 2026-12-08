@@ -165,9 +165,9 @@ FocusScope {
         width: Math.min(shell.width * 0.85, 360)
         height: shell.height
         interactive: Shell.compact && shell.ready
-        topPadding: drawer.SafeArea.margins.top
-        bottomPadding: drawer.SafeArea.margins.bottom
-        leftPadding: drawer.SafeArea.margins.left
+        topPadding: parent ? parent.SafeArea.margins.top : 0 // the overlay's; the drawer's own would loop
+        bottomPadding: parent ? parent.SafeArea.margins.bottom : 0
+        leftPadding: parent ? parent.SafeArea.margins.left : 0
         rightPadding: 0
         background: Rectangle { color: Theme.background }
 

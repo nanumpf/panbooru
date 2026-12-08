@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include "core/selection.h"
+#include "selectioncontroller.h"
 #include "vectorutil.h"
 
 using namespace panbooru::core;
@@ -166,6 +167,51 @@ private slots:
         store.selectLoaded("k", {"a"}, query);
         query.rating.append("Explicit");
         QCOMPARE(store.selectionQuery("k")->rating, QStringList{"General"});
+    }
+
+    // Phone layout: a tap opens or toggles, a long-press starts a selection or extends it.
+    void touchTapOpens()
+    {
+        SelectionController selection;
+        QCOMPARE(selection.galleryTouch("k", "b", {"a", "b", "c"}, false), QString("open"));
+        QVERIFY(selection.selectedIds("k", {"a", "b", "c"}).isEmpty());
+    }
+
+    void touchLongPressSelects()
+    {
+        SelectionController selection;
+        QCOMPARE(selection.galleryTouch("k", "b", {"a", "b", "c"}, true), QString("select"));
+        QCOMPARE(selection.selectedIds("k", {"a", "b", "c"}), QStringList{"b"});
+    }
+
+    void touchTapTogglesWhileSelecting()
+    {
+        SelectionController selection;
+        const QStringList ordered{"a", "b", "c"};
+        selection.galleryTouch("k", "b", ordered, true);
+        QCOMPARE(selection.galleryTouch("k", "c", ordered, false), QString("select"));
+        QCOMPARE(selection.selectedIds("k", ordered), (QStringList{"b", "c"}));
+        QCOMPARE(selection.galleryTouch("k", "b", ordered, false), QString("select"));
+        QCOMPARE(selection.selectedIds("k", ordered), QStringList{"c"});
+    }
+
+    void touchLongPressRanges()
+    {
+        SelectionController selection;
+        const QStringList ordered{"a", "b", "c"};
+        selection.galleryTouch("k", "a", ordered, true);
+        QCOMPARE(selection.galleryTouch("k", "c", ordered, true), QString("select"));
+        QCOMPARE(selection.selectedIds("k", ordered), (QStringList{"a", "b", "c"}));
+    }
+
+    void touchLongPressRangesAfterTap()
+    {
+        SelectionController selection;
+        const QStringList ordered{"a", "b", "c", "d", "e"};
+        selection.galleryTouch("k", "a", ordered, true);
+        selection.galleryTouch("k", "b", ordered, false);
+        selection.galleryTouch("k", "e", ordered, true);
+        QCOMPARE(selection.selectedIds("k", ordered), (QStringList{"a", "b", "c", "d", "e"}));
     }
 };
 

@@ -16,8 +16,9 @@ Button {
     property bool active: false
     property bool showTooltip: true
 
-    implicitWidth: Theme.iconButtonSize
-    implicitHeight: Theme.iconButtonSize
+    // Phone layout: at least the touch target (48).
+    implicitWidth: Math.max(Theme.iconButtonSize, Theme.touchTarget)
+    implicitHeight: Math.max(Theme.iconButtonSize, Theme.touchTarget)
     padding: 0
     hoverEnabled: true
     opacity: enabled ? 1 : 0.35

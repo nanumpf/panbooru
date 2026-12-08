@@ -40,7 +40,7 @@ Popup {
     focus: true
     padding: 9
     topPadding: sheet ? 9 + sheetHandle.height : 9
-    bottomPadding: sheet && _keyboard === 0 ? 9 + root.SafeArea.margins.bottom : 9
+    bottomPadding: sheet && _keyboard === 0 && parent ? 9 + parent.SafeArea.margins.bottom : 9 // overlay's: own would loop
     width: sheet ? ow : implicitWidth
     height: sheet ? Math.min(implicitHeight, oh * 0.85 - _keyboard) : implicitHeight
     Overlay.modal: Rectangle { color: Theme.scrim }

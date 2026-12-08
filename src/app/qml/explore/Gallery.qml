@@ -304,6 +304,12 @@ Item {
         // Selection clicks (Shift / Cmd) never count as progress.
     }
 
+    // Phone layout: a long-press starts a selection, or selects a range while one is active.
+    // Taps go through _tileClicked (a plain click is the same as a touch tap).
+    function _tileLongPressed(post) {
+        Selection.galleryTouch(selectionKey, post.id, orderedIds(), true);
+    }
+
     // ---- actions ----
 
     function toggleFavorite(post) {
@@ -420,12 +426,28 @@ Item {
         return items;
     }
 
+    /// Phone layout: the selection bar's ⋮. The single-post entries of the tile menu when one post
+    /// is selected (the bar has the rest), then Deselect all.
+    function selectionMenu(anchor) {
+        const posts = selectedPosts();
+        const one = !Selection.selectionQuery(selectionKey) && posts.length === 1 ? posts[0] : null;
+        const items = one ? _menuItems(one).filter(it => it.id === "progress" || it.id === "source") : [];
+        items.push({ id: "deselect", label: qsTr("Deselect all"), icon: "x", separator: items.length > 0 });
+        _menuPost = one;
+        _menuAnchor = anchor;
+        menu.show(anchor, anchor.width / 2, anchor.height, items);
+    }
+
     property var _menuPost: null
     property Item _menuAnchor: null
 
     ContextMenu {
         id: menu
         onTriggered: id => {
+            if (id === "deselect") {
+                root.deselectAll();
+                return;
+            }
             const post = root._menuPost;
             if (!post)
                 return;
@@ -561,7 +583,7 @@ Item {
                     width: slot ? slot.width : 0
                     height: slot ? slot.height : 0
                     library: root.library && !post.mediaRef
-                    dragEnabled: root.dragEnabled
+                    dragEnabled: root.dragEnabled && !Shell.compact
                     blurred: slot !== null && root._blacklistedIds[post.id] === true
                              && root.revealed[post.id] !== true
                     selecting: root.selecting
@@ -580,6 +602,7 @@ Item {
                     Drag.onDragFinished: Drag.active = false
 
                     onClicked: mods => root._tileClicked(post, mods)
+                    onLongPressed: root._tileLongPressed(post)
                     onRevealClicked: root.revealRequested(post.id)
                     onHeartClicked: root.toggleFavorite(fullPost())
                     onAlbumClicked: anchor => root.tileAlbum(fullPost(), anchor)

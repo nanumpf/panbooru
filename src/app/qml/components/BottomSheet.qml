@@ -17,7 +17,8 @@ Popup {
     readonly property real _ow: parent ? parent.width : 0
     readonly property real _oh: parent ? parent.height : 0
     readonly property real _keyboard: Shell.keyboardHeight
-    readonly property real _bottomInset: _keyboard > 0 ? 0 : root.SafeArea.margins.bottom
+    // The overlay's safe area: the sheet's own depends on its geometry (a binding loop).
+    readonly property real _bottomInset: _keyboard > 0 || !parent ? 0 : parent.SafeArea.margins.bottom
 
     parent: Overlay.overlay
     modal: true

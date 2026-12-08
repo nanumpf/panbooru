@@ -85,6 +85,7 @@ Item {
     signal favoriteRequested()
     signal downloadRequested()
     signal removeRequested()
+    signal moreRequested(Item anchor)   // phone layout: the selection bar's ⋮
     signal datesStaged(string from, string to)
     signal blacklistToggleRequested()   // "Blacklist on" / "Blacklist off" clicked
 
@@ -255,6 +256,18 @@ Item {
         writeText(edit.text);
         input.cursorPosition = edit.cursor;
         onDraftEdited();
+    }
+
+    /// Phone layout: open one filter's popover from the filters sheet (`which`: rating, date,
+    /// sort, media, options).
+    function openFilter(which, anchor) {
+        switch (which) {
+        case "rating": ratingPop.toggle(anchor); break;
+        case "date": root.today = MediaLogic.today(); datePop.toggle(anchor); break;
+        case "sort": sortPop.toggle(anchor); break;
+        case "media": mediaPop.toggle(anchor); break;
+        case "options": optionsPop.toggle(anchor); break;
+        }
     }
 
     function submit() {
@@ -503,7 +516,7 @@ Item {
                 // Tag blacklist: "Blacklist on" / "Blacklist off" (Explore).
                 Rectangle {
                     id: blacklistButton
-                    visible: root.blacklistState !== ""
+                    visible: root.blacklistState !== "" && !Shell.compact   // filters sheet on phones
                     Layout.alignment: Qt.AlignVCenter
                     Layout.rightMargin: 4
                     implicitWidth: blacklistLabel.implicitWidth + 18
@@ -572,7 +585,7 @@ Item {
                 // Embedded filters.
                 IconButton {
                     id: ratingButton
-                    visible: root.showRating
+                    visible: root.showRating && !Shell.compact
                     iconName: "rating"
                     label: qsTr("Rating")
                     iconSize: 17
@@ -585,7 +598,7 @@ Item {
                 }
                 IconButton {
                     id: dateButton
-                    visible: root.showDates
+                    visible: root.showDates && !Shell.compact
                     iconName: "calendar"
                     label: root.dateCount ? qsTr("Posted: %1").arg(MediaLogic.postedSummary(root.draftFrom, root.draftTo).text)
                                           : qsTr("Posted date")
@@ -601,6 +614,7 @@ Item {
                 }
                 IconButton {
                     id: sortButton
+                    visible: !Shell.compact
                     iconName: root.sortIcon()
                     label: root.draftSort
                     iconSize: 17
@@ -611,7 +625,7 @@ Item {
                 }
                 IconButton {
                     id: mediaButton
-                    visible: root.showMedia
+                    visible: root.showMedia && !Shell.compact
                     iconName: root.mediaIcon()
                     label: qsTr("Media type")
                     iconSize: 17
@@ -621,12 +635,28 @@ Item {
                     onClicked: mediaPop.toggle(mediaButton)
                     Badge { count: root.draftMedia.length > 1 ? root.draftMedia.length : 0 }
                 }
+                // Phone layout: every filter is in the filters sheet.
+                IconButton {
+                    id: filtersButton
+                    visible: Shell.compact
+                    iconName: "sliders"
+                    label: qsTr("Filters")
+                    implicitWidth: 40; implicitHeight: 38
+                    active: filtersSheet.visible
+                    onClicked: {
+                        root.dismissed = true;
+                        filtersSheet.open();
+                    }
+                }
             }
         }
 
         // Search: the pending state only changes the fill (no weight, padding or border change).
         Rectangle {
             id: searchButton
+            // Phone layout: the keyboard's Enter and the filters sheet search; the button only
+            // shows while there is something to apply.
+            visible: !Shell.compact || root.dirty
             Layout.preferredWidth: 78
             Layout.preferredHeight: 38
             radius: Theme.radiusControl + 2
@@ -659,6 +689,7 @@ Item {
         }
 
         Rectangle {
+            visible: !Shell.compact
             Layout.preferredWidth: 1
             Layout.preferredHeight: 22
             color: Theme.separator
@@ -666,11 +697,17 @@ Item {
 
         IconButton {
             id: optionsButton
+            visible: !Shell.compact
             iconName: "sliders"
             label: qsTr("Gallery options")
             active: optionsPop.visible
             onClicked: optionsPop.toggle(optionsButton)
         }
+    }
+
+    FiltersSheet {
+        id: filtersSheet
+        row: root
     }
 
     // ---- selection bar ----
@@ -694,7 +731,10 @@ Item {
             onClicked: root.selectAllRequested()
         }
         Text {
-            text: root.allQuery ? qsTr("All %1 matching posts selected").arg(root.selectedCount)
+            Layout.fillWidth: Shell.compact
+            elide: Text.ElideRight
+            text: Shell.compact ? String(root.selectedCount)
+                : root.allQuery ? qsTr("All %1 matching posts selected").arg(root.selectedCount)
                                 : qsTr("%1 selected").arg(root.selectedCount)
             color: Theme.text
             font.pixelSize: Theme.fontSize
@@ -702,12 +742,13 @@ Item {
             font.family: Theme.fontFamily
         }
         PbButton {
+            visible: !Shell.compact   // in the ⋮ menu on phones
             text: qsTr("Deselect all")
             variant: "quiet"
             implicitHeight: 30
             onClicked: root.deselectRequested()
         }
-        Item { Layout.fillWidth: true }
+        Item { Layout.fillWidth: true; visible: !Shell.compact }
         IconButton {
             id: bulkAlbumButton
             iconName: "book-image"
@@ -730,6 +771,13 @@ Item {
             label: qsTr("Remove from collection")
             shortcut: "Mod+Backspace"
             onClicked: root.removeRequested()
+        }
+        IconButton {
+            id: moreButton
+            visible: Shell.compact
+            iconName: "ellipsis-vertical"
+            label: qsTr("More")
+            onClicked: root.moreRequested(moreButton)
         }
     }
 
@@ -1022,8 +1070,9 @@ Item {
         id: suggestPopup
         parent: shell
         y: shell.height + 6
-        x: 0
-        width: shell.width
+        // Phone layout: the whole row wide (the field alone is too narrow for tag names).
+        x: Shell.compact ? -shell.x : 0
+        width: Shell.compact ? root.width : shell.width
         padding: 6
         visible: root.suggestOpen
         focus: false

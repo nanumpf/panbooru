@@ -48,7 +48,7 @@ Popup {
     // Centered in the space above the on-screen keyboard, if one is up (as PbDialog).
     readonly property real _oh: parent ? parent.height : 0
     x: ((parent ? parent.width : 0) - width) / 2
-    y: Math.max(root.SafeArea.margins.top, (_oh - Shell.keyboardHeight - height) / 2)
+    y: Math.max(parent ? parent.SafeArea.margins.top : 0, (_oh - Shell.keyboardHeight - height) / 2)
     modal: true
     focus: true
     closePolicy: Popup.NoAutoClose

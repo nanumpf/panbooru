@@ -669,6 +669,7 @@ Item {
         onAlbumRequested: anchor => gallery.bulkAlbum(anchor)
         onFavoriteRequested: gallery.bulkFavorite()
         onDownloadRequested: gallery.bulkDownload()
+        onMoreRequested: anchor => gallery.selectionMenu(anchor)
         onDatesStaged: (from, to) => results.stageDates(from, to)
         blacklistState: page.blacklistIndicator.state
         blacklistTooltip: page.blacklistTooltip

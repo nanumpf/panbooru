@@ -20,7 +20,8 @@
 /// "";
 ///   isSelected(key, id), selectedIds(key, orderedIds), exit(key), deselectAll(key),
 ///   selectLoaded(key, orderedIds, queryMap) (toggles whole-query selection), adoptLoaded(key,
-///   orderedIds), forgetIds(key, ids), galleryClick(key, id, orderedIds, {shift, meta, ctrl})
+///   orderedIds), forgetIds(key, ids), galleryClick(key, id, orderedIds, {shift, meta, ctrl}),
+///   galleryTouch(key, id, orderedIds, longPress)
 ///   -> "open" | "select", carryDrag(key, id, orderedIds), selectionQuery(key) -> map or null,
 ///   excludedIds(key), importRequest(key, {operation, destination, albumId}) -> body or null,
 ///   exportRequest(key, explicitIds) -> body or null.
@@ -60,6 +61,10 @@ public:
     Q_INVOKABLE void forgetIds(const QString &key, const QStringList &ids);
     Q_INVOKABLE QString galleryClick(const QString &key, const QString &id,
                                      const QStringList &ordered, const QVariantMap &event);
+    /// Phone layout: a tap is a plain click; a long-press is Ctrl (start a selection) when none is
+    /// active and Shift (select a range) when one is. Returns "open" or "select".
+    Q_INVOKABLE QString galleryTouch(const QString &key, const QString &id,
+                                     const QStringList &orderedIds, bool longPress);
     Q_INVOKABLE QStringList carryDrag(const QString &key, const QString &id,
                                       const QStringList &ordered) const;
     Q_INVOKABLE QVariant selectionQuery(const QString &key) const;

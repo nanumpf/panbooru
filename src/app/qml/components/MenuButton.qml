@@ -7,7 +7,5 @@ IconButton {
     iconName: "menu"
     label: qsTr("Menu")
     visible: Shell.compact
-    implicitWidth: Math.max(Theme.iconButtonSize, Theme.touchTarget)
-    implicitHeight: Math.max(Theme.iconButtonSize, Theme.touchTarget)
     onClicked: Shell.openDrawer()
 }

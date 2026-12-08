@@ -168,6 +168,15 @@ QString SelectionController::galleryClick(const QString &key, const QString &id,
     return result == ClickResult::Open ? QStringLiteral("open") : QStringLiteral("select");
 }
 
+QString SelectionController::galleryTouch(const QString &key, const QString &id,
+                                          const QStringList &ordered, bool longPress)
+{
+    QVariantMap event;
+    if (longPress)
+        event.insert(m_store.snapshot(key).active ? QStringLiteral("shift") : QStringLiteral("ctrl"), true);
+    return galleryClick(key, id, ordered, event);
+}
+
 QStringList SelectionController::carryDrag(const QString &key, const QString &id,
                                            const QStringList &ordered) const
 {

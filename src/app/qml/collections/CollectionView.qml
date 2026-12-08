@@ -487,6 +487,7 @@ FocusScope {
                 onAlbumRequested: anchor => { if (gallery.item) gallery.item.bulkAlbum(anchor); }
                 onFavoriteRequested: if (gallery.item) gallery.item.bulkFavorite()
                 onDownloadRequested: if (gallery.item) gallery.item.bulkDownload()
+                onMoreRequested: anchor => { if (gallery.item) gallery.item.selectionMenu(anchor); }
                 onRemoveRequested: view.removeSelection()
             }
 

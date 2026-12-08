@@ -39,12 +39,14 @@ Item {
     signal dragStarted()
     signal hoverStarted()
     signal revealClicked()
+    signal longPressed()               // phone layout: press and hold without moving
 
     readonly property bool hovered: hover.hovered
     /// The decoded thumb (source + decode size), so the viewer's open morph reuses the cached pixmap.
     readonly property url thumbSource: image.source
     readonly property size thumbSize: image.sourceSize
-    readonly property bool actionsShown: hover.hovered || activeFocus || albumButton.activeFocus
+    // No hover on touch: the phone layout has the selection bar and long-press menus instead.
+    readonly property bool actionsShown: !Shell.compact && (hover.hovered || activeFocus || albumButton.activeFocus)
                                          || heartButton.activeFocus
     readonly property string kind: {
         if (post.kind === "video")
@@ -201,6 +203,15 @@ Item {
                            meta: (mouse.modifiers & Qt.MetaModifier) !== 0 });
         }
         // Qt maps Cmd to ControlModifier on macOS and Ctrl to MetaModifier; both toggle.
+        // A press that moves becomes the gallery's flick and cancels this, so a scroll never
+        // long-presses. Desktop keeps press-and-hold as a click.
+        onPressAndHold: mouse => {
+            // pressAndHold carries no `button` (NoButton); the held one is in `buttons`.
+            if (Shell.compact && (mouse.buttons & Qt.LeftButton))
+                root.longPressed();
+            else
+                mouse.accepted = false;
+        }
     }
 
     DragHandler {
@@ -247,7 +258,7 @@ Item {
             id: revealArea
             anchors.fill: parent
             hoverEnabled: true
-            enabled: reveal.open
+            enabled: reveal.open || Shell.compact   // the eye reveals on tap on touch
             cursorShape: Qt.PointingHandCursor
             onClicked: root.revealClicked()
         }
