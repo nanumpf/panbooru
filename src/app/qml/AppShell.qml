@@ -163,7 +163,8 @@ FocusScope {
         id: drawer
         edge: Qt.LeftEdge
         width: Math.min(shell.width * 0.85, 360)
-        height: shell.height
+        // Full window: the paddings below keep the content off the system bars.
+        height: parent ? parent.height : shell.height
         interactive: Shell.compact && shell.ready
         topPadding: parent ? parent.SafeArea.margins.top : 0 // the overlay's; the drawer's own would loop
         bottomPadding: parent ? parent.SafeArea.margins.bottom : 0
