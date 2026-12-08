@@ -113,9 +113,10 @@ private slots:
 
     void replaceWordKeepsSyntax()
     {
+        // Inside a group the caret moves on to the next slot.
         QueryEdit e = replaceQueryWord("{blu ~ x}", 4, "blue_hair");
         QCOMPARE(e.text, QStringLiteral("{blue_hair ~ x}"));
-        QCOMPARE(e.cursor, 11);
+        QCOMPARE(e.cursor, 13);
         e = replaceQueryWord("{a ~ re}", 7, "red_hair");
         QCOMPARE(e.text, QStringLiteral("{a ~ red_hair} "));
         QCOMPARE(e.cursor, 15);
@@ -123,6 +124,74 @@ private slots:
         QCOMPARE(e.text, QStringLiteral("solo -smile "));
         e = replaceQueryWord("~ca", 3, "cat");
         QCOMPARE(e.text, QStringLiteral("~cat "));
+    }
+
+    void autoClosedGroups()
+    {
+        // Typing `{` at a boundary: scaffold, caret in the first slot.
+        auto e = openQueryGroup("solo ", 5);
+        QVERIFY(e);
+        QCOMPARE(e->text, QStringLiteral("solo { ~ }"));
+        QCOMPARE(e->cursor, 6);
+        QVERIFY(openQueryGroup("solo cat", 5) == std::nullopt); // `{` in front of a word
+        QCOMPARE(openQueryGroup("a  b", 2)->text, QStringLiteral("a { ~ } b"));
+
+        // Space: first slot -> second slot -> out of the group.
+        e = advanceQueryGroup("{cat ~ }", 4);
+        QCOMPARE(e->text, QStringLiteral("{cat ~ }"));
+        QCOMPARE(e->cursor, 7);
+        e = advanceQueryGroup("{cat ~ dog}", 10);
+        QCOMPARE(e->text, QStringLiteral("{cat ~ dog} "));
+        QCOMPARE(e->cursor, 12);
+        e = advanceQueryGroup("{cat ~ dog} solo", 10);
+        QCOMPARE(e->text, QStringLiteral("{cat ~ dog} solo")); // reuses the space
+        QCOMPARE(e->cursor, 12);
+
+        // Empty slots swallow the space.
+        QCOMPARE(advanceQueryGroup("{ ~ }", 1)->cursor, 1);
+        QCOMPARE(advanceQueryGroup("{cat ~ }", 7)->cursor, 7);
+
+        // Elsewhere the space is typed normally.
+        QVERIFY(advanceQueryGroup("solo", 4) == std::nullopt);
+        QVERIFY(advanceQueryGroup("{ca ~ }", 2) == std::nullopt);       // mid-word
+        QVERIFY(advanceQueryGroup("{a ~ b} c ~ d", 9) == std::nullopt); // outside braces
+
+        // Backspace in an untouched scaffold removes it.
+        e = removeEmptyQueryGroup("solo { ~ }", 6);
+        QCOMPARE(e->text, QStringLiteral("solo "));
+        QCOMPARE(e->cursor, 5);
+        QVERIFY(removeEmptyQueryGroup("{cat ~ }", 4) == std::nullopt);
+    }
+
+    void autocompleteWalksTheGroup()
+    {
+        QueryEdit e = replaceQueryWord("{ca ~ }", 3, "cat");
+        QCOMPARE(e.text, QStringLiteral("{cat ~ }"));
+        QCOMPARE(e.cursor, 7);
+        e = replaceQueryWord(e.text + QString(), 7, "dog"); // empty second slot: word is "}"
+        QCOMPARE(e.text, QStringLiteral("{cat ~ dog} "));
+        QCOMPARE(e.cursor, 12);
+    }
+
+    void incompleteGroups()
+    {
+        // While typing, a waiting group is incomplete, not broken.
+        for (const QuerySpan &s : tokenizeQuery("{cat ~ }"))
+            QVERIFY(!s.invalid || s.incomplete);
+        for (const QuerySpan &s : tokenizeQuery("{cat"))
+            QVERIFY(!s.invalid || s.incomplete);
+        bool hard = false;
+        for (const QuerySpan &s : tokenizeQuery("a ~ b}"))
+            hard = hard || (s.invalid && !s.incomplete);
+        QVERIFY(hard);
+    }
+
+    void tidyGroups()
+    {
+        QCOMPARE(tidyQueryGroups("{cat ~ }"), QStringLiteral("cat"));
+        QCOMPARE(tidyQueryGroups("solo { ~ } x"), QStringLiteral("solo x"));
+        QCOMPARE(tidyQueryGroups("{ a ~ b }  c "), QStringLiteral("{a ~ b} c"));
+        QCOMPARE(tidyQueryGroups("{a ~ b ~ }"), QStringLiteral("{a ~ b}"));
     }
 
     void leadingTag()

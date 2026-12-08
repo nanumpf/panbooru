@@ -15,6 +15,10 @@ import Panbooru
 // when the view or its applied search changes. `search(query, filters)` carries
 // {rating[], media[], sort, postedFrom?, postedTo?} (dates only when `showDates`).
 //
+// OR groups close themselves: typing `{` (before a space or the end) inserts `{ ~ }` with the
+// caret in the first slot; Space or a picked suggestion moves to the second slot, then out of the
+// group; Backspace in an untouched `{ ~ }` removes it. Empty slots are tidied away on Search.
+//
 // Autocomplete rules: Up/Down select, Tab or Enter on a selection inserts it plus a space, Tab
 // with none selected inserts the first, Enter otherwise submits, Escape closes. The page feeds
 // `suggestions` after `queryEdited(value, term)`; `term` is the tag at the caret up to the caret,
@@ -236,10 +240,25 @@ Item {
         categoryTimer.restart();
     }
 
+    // Applies a {text, cursor} edit from QuerySyntax as if typed.
+    function applyEdit(edit) {
+        input.text = edit.text;
+        input.cursorPosition = edit.cursor;
+        onDraftEdited();
+    }
+
     function submit() {
         // Text set without keystrokes (accessibility, dictation) does not emit textEdited.
         if (input.text !== draft)
             onDraftEdited();
+        // `{cat ~ }` -> `cat`: drop the empty slots an auto-closed group left behind.
+        if (/[{}~]/.test(draft)) {
+            const tidy = QuerySyntax.tidy(draft);
+            if (tidy !== draft.trim()) {
+                draft = tidy;
+                input.text = tidy;
+            }
+        }
         let value = draft;
         if (showDates && /date:\S+\s*$/i.test(value)) {
             const absorbed = absorbDates(value + " ");
@@ -404,6 +423,7 @@ Item {
                             tagCategories: root.tagCategories
                             categoryColors: root.categoryColors
                             local: root.localSyntax
+                            showIncomplete: !input.activeFocus
                             textColor: Theme.text
                             faintColor: Theme.textFaint
                             mutedColor: Theme.textMuted
@@ -420,6 +440,19 @@ Item {
                         }
 
                         Keys.onPressed: event => {
+                            const plain = (event.modifiers & ~Qt.ShiftModifier) === 0 && input.selectedText === "";
+                            let group = null;
+                            if (plain && event.text === "{")
+                                group = QuerySyntax.openGroup(input.text, input.cursorPosition);
+                            else if (plain && event.key === Qt.Key_Space && event.modifiers === 0)
+                                group = QuerySyntax.advanceGroup(input.text, input.cursorPosition);
+                            else if (plain && event.key === Qt.Key_Backspace && event.modifiers === 0)
+                                group = QuerySyntax.removeEmptyGroup(input.text, input.cursorPosition);
+                            if (group) {
+                                root.applyEdit(group);
+                                event.accepted = true;
+                                return;
+                            }
                             if ((event.key === Qt.Key_Down || event.key === Qt.Key_Up) && root.suggestOpen) {
                                 const delta = event.key === Qt.Key_Down ? 1 : -1;
                                 root.suggestIndex = Math.max(0, Math.min(root.suggestions.length - 1,

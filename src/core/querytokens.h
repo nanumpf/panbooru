@@ -2,6 +2,8 @@
 
 #include <QList>
 #include <QString>
+#include <QStringList>
+#include <optional>
 
 namespace panbooru::core
 {
@@ -32,6 +34,9 @@ struct QuerySpan {
     /// side, two terms in a group without a `~`, a stray brace inside a term. With `local`, also
     /// what the local search cannot apply: parentheses, the word `or`, `score:`, `id:`, `date:`.
     bool invalid = false;
+    /// Part of `invalid` that typing finishes: a group still waiting for a term (`{`, `{a ~ }`),
+    /// an unclosed `{`. The field shows these only when it is not being edited.
+    bool incomplete = false;
 };
 
 /// Spans in text order. Whitespace is not covered. `local` marks operators the local (Favorites,
@@ -52,14 +57,39 @@ struct QueryWord {
 
 QueryWord queryWordAt(const QString &text, int cursor);
 
-/// Autocomplete: the word at `cursor` becomes prefix + `name` + its closing braces + one space
-/// (an existing space after the word is reused). `cursor` ends after that space.
 struct QueryEdit {
     QString text;
     int cursor = 0;
 };
 
+/// Autocomplete: the word at `cursor` becomes prefix + `name` + its closing braces. Inside an OR
+/// group the caret then moves on as `advanceQueryGroup` does (to the next slot, or out of the
+/// group); elsewhere one space follows (an existing space after the word is reused) and the caret
+/// ends after it.
 QueryEdit replaceQueryWord(const QString &text, int cursor, const QString &name);
+
+/// Auto-closing OR groups in the search field. Typing `{` where the next character is whitespace
+/// or the end inserts a scaffold `{ ~ }` with the caret after the `{`; anything else (a `{`
+/// typed in front of a word) is left to the field.
+std::optional<QueryEdit> openQueryGroup(const QString &text, int cursor);
+
+/// Space (or an accepted suggestion) at the end of a term inside an OR group: from a slot followed
+/// by ` ~ ` the caret moves past it into the next slot; from a slot followed by `}` it leaves the
+/// group, past the `}` and one space (inserted if missing). An empty slot keeps the caret where it
+/// is (the space is swallowed). Nullopt when the caret is not at such a place, so the space is
+/// typed normally.
+std::optional<QueryEdit> advanceQueryGroup(const QString &text, int cursor);
+
+/// Backspace right after the `{` of an untouched scaffold `{ ~ }`: removes the whole scaffold.
+std::optional<QueryEdit> removeEmptyQueryGroup(const QString &text, int cursor);
+
+/// The query split into pieces: "{", "}", "~" and terms (braces split off their terms).
+QStringList queryPieces(const QString &query);
+
+/// Tidies OR groups, as a query is submitted: a `~` without a term (or group) on both sides and
+/// empty `{}` groups are dropped, and a group left with one term becomes that term (`{cat ~ }` ->
+/// `cat`). Whitespace collapses to single spaces; braces are glued to their terms (`{a ~ b}`).
+QString tidyQueryGroups(const QString &query);
 
 /// The first word's tag with its syntax prefix and closing braces removed, or empty when it is a
 /// meta-tag (`key:value`) or the query is empty. Names the view (`{cat ~ dog}` -> "cat").

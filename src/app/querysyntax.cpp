@@ -20,6 +20,36 @@ QVariantMap QuerySyntax::replaceWord(const QString &text, int cursor, const QStr
     return {{"text", e.text}, {"cursor", e.cursor}};
 }
 
+namespace
+{
+QVariant editOrNull(const std::optional<panbooru::core::QueryEdit> &edit)
+{
+    if (!edit)
+        return {};
+    return QVariantMap{{"text", edit->text}, {"cursor", edit->cursor}};
+}
+} // namespace
+
+QVariant QuerySyntax::openGroup(const QString &text, int cursor) const
+{
+    return editOrNull(panbooru::core::openQueryGroup(text, cursor));
+}
+
+QVariant QuerySyntax::advanceGroup(const QString &text, int cursor) const
+{
+    return editOrNull(panbooru::core::advanceQueryGroup(text, cursor));
+}
+
+QVariant QuerySyntax::removeEmptyGroup(const QString &text, int cursor) const
+{
+    return editOrNull(panbooru::core::removeEmptyQueryGroup(text, cursor));
+}
+
+QString QuerySyntax::tidy(const QString &query) const
+{
+    return panbooru::core::tidyQueryGroups(query);
+}
+
 QString QuerySyntax::leadingTag(const QString &query) const
 {
     return panbooru::core::leadingQueryTag(query);
@@ -86,7 +116,7 @@ void QueryHighlighter::highlightBlock(const QString &text)
         case QueryTokenKind::MetaKey: format.setForeground(m_muted); break;
         case QueryTokenKind::MetaValue: format.setForeground(m_text); break;
         }
-        if (span.invalid) {
+        if (span.invalid && (!span.incomplete || m_showIncomplete)) {
             format.setForeground(m_invalid);
             format.setUnderlineStyle(QTextCharFormat::WaveUnderline);
             format.setUnderlineColor(m_invalid);

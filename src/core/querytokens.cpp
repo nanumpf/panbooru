@@ -70,13 +70,21 @@ public:
             i = end;
         }
         if (m_open >= 0)
-            m_spans[m_open].invalid = true;
+            incomplete(m_open);
         if (m_pendingOr >= 0)
-            m_spans[m_pendingOr].invalid = true;
+            incomplete(m_pendingOr);
         return m_spans;
     }
 
 private:
+    /// Invalid only until typing finishes it (unless it is broken for another reason already).
+    void incomplete(qsizetype index)
+    {
+        QuerySpan &span = m_spans[index];
+        if (!span.invalid)
+            span.invalid = span.incomplete = true;
+    }
+
     void add(int start, int length, QueryTokenKind kind, const QString &name = {}, bool invalid = false)
     {
         if (length > 0)
@@ -118,12 +126,13 @@ private:
             return;
         }
         // `{}` or `{a ~}`: the group ends where a term is still expected.
-        const bool bad = m_expectTerm;
-        add(at, 1, QueryTokenKind::GroupClose, {}, bad);
-        if (bad)
-            m_spans[m_open].invalid = true;
+        add(at, 1, QueryTokenKind::GroupClose);
+        if (m_expectTerm) {
+            incomplete(m_spans.size() - 1);
+            incomplete(m_open);
+        }
         if (m_pendingOr >= 0)
-            m_spans[m_pendingOr].invalid = true;
+            incomplete(m_pendingOr);
         m_open = -1;
         m_pendingOr = -1;
         m_expectTerm = false;
@@ -253,14 +262,154 @@ QueryWord queryWordAt(const QString &text, int cursor)
     return out;
 }
 
+namespace
+{
+/// True when `cursor` sits inside a `{`: the nearest brace before it is an opening one.
+bool insideGroup(const QString &text, int cursor)
+{
+    for (int i = cursor - 1; i >= 0; --i) {
+        if (text.at(i) == u'}')
+            return false;
+        if (text.at(i) == u'{')
+            return true;
+    }
+    return false;
+}
+
+bool isQueryMark(const QString &piece)
+{
+    return piece == u"{" || piece == u"}" || piece == u"~";
+}
+} // namespace
+
 QueryEdit replaceQueryWord(const QString &text, int cursor, const QString &name)
 {
     const QueryWord word = queryWordAt(text, cursor);
-    const QString insert = word.prefix + name + word.closing + u' ';
-    QString rest = text.mid(word.end);
+    const QString replaced = text.left(word.start) + word.prefix + name + word.closing + text.mid(word.end);
+    const int afterName = int(word.start + word.prefix.size() + name.size());
+    if (const auto moved = advanceQueryGroup(replaced, afterName); moved && moved->cursor != afterName)
+        return *moved;
+    const int wordEnd = int(afterName + word.closing.size());
+    QString rest = replaced.mid(wordEnd);
     if (rest.startsWith(u' '))
         rest.remove(0, 1);
-    return {text.left(word.start) + insert + rest, int(word.start + insert.size())};
+    return {replaced.left(wordEnd) + u' ' + rest, wordEnd + 1};
+}
+
+std::optional<QueryEdit> openQueryGroup(const QString &text, int cursor)
+{
+    if (cursor < 0 || cursor > text.size())
+        return std::nullopt;
+    if (cursor < text.size() && !text.at(cursor).isSpace())
+        return std::nullopt;
+    return QueryEdit{text.left(cursor) + QStringLiteral("{ ~ }") + text.mid(cursor), cursor + 1};
+}
+
+std::optional<QueryEdit> advanceQueryGroup(const QString &text, int cursor)
+{
+    if (cursor <= 0 || cursor > text.size() || !insideGroup(text, cursor))
+        return std::nullopt;
+    const QStringView before = QStringView(text).left(cursor);
+    const QStringView after = QStringView(text).mid(cursor);
+    if (after.startsWith(u" ~ ")) {
+        if (before.endsWith(u'{'))
+            return QueryEdit{text, cursor}; // first slot still empty
+        return QueryEdit{text, cursor + 3};
+    }
+    if (after.startsWith(u'}')) {
+        if (before.endsWith(u"~ ") || before.endsWith(u'{'))
+            return QueryEdit{text, cursor}; // second slot still empty
+        const int past = cursor + 1;
+        if (past < text.size() && text.at(past) == u' ')
+            return QueryEdit{text, past + 1};
+        return QueryEdit{text.left(past) + u' ' + text.mid(past), past + 1};
+    }
+    return std::nullopt;
+}
+
+std::optional<QueryEdit> removeEmptyQueryGroup(const QString &text, int cursor)
+{
+    if (cursor <= 0 || cursor > text.size() || text.at(cursor - 1) != u'{' ||
+        !QStringView(text).mid(cursor).startsWith(u" ~ }"))
+        return std::nullopt;
+    return QueryEdit{text.left(cursor - 1) + text.mid(cursor + 4), cursor - 1};
+}
+
+QStringList queryPieces(const QString &query)
+{
+    QStringList out;
+    const int n = int(query.size());
+    int i = 0;
+    while (i < n) {
+        while (i < n && query.at(i).isSpace())
+            ++i;
+        int end = i;
+        while (end < n && !query.at(end).isSpace())
+            ++end;
+        int start = i;
+        int stop = end;
+        while (start < stop && query.at(start) == u'{')
+            out.append(QStringLiteral("{")), ++start;
+        int closing = 0;
+        while (stop > start && query.at(stop - 1) == u'}')
+            ++closing, --stop;
+        if (stop > start)
+            out.append(query.mid(start, stop - start));
+        for (int c = 0; c < closing; ++c)
+            out.append(QStringLiteral("}"));
+        i = end;
+    }
+    return out;
+}
+
+QString tidyQueryGroups(const QString &query)
+{
+    QStringList list = queryPieces(query);
+
+    // Tidy until stable: a "~" needs a term (or group) on both sides; "{}" groups are empty.
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        QStringList next;
+        for (int i = 0; i < list.size(); ++i) {
+            const QString &piece = list.at(i);
+            if (piece == u"~") {
+                const QString prev = next.isEmpty() ? QString() : next.last();
+                const QString after = i + 1 < list.size() ? list.at(i + 1) : QString();
+                if (prev.isEmpty() || prev == u"{" || prev == u"~" || after.isEmpty() ||
+                    after == u"}" || after == u"~") {
+                    changed = true;
+                    continue;
+                }
+            }
+            if (piece == u"}" && !next.isEmpty() && next.last() == u"{") {
+                next.removeLast();
+                changed = true;
+                continue;
+            }
+            // A group left with a single term is just that term ("{a}" -> "a").
+            if (piece == u"}" && next.size() >= 2 && !isQueryMark(next.last()) &&
+                next.at(next.size() - 2) == u"{") {
+                const QString term = next.takeLast();
+                next.last() = term;
+                changed = true;
+                continue;
+            }
+            next.append(piece);
+        }
+        list = next;
+    }
+
+    // Glue braces back onto their neighbouring terms ("{a ~ b}").
+    QString out;
+    for (int i = 0; i < list.size(); ++i) {
+        const QString &piece = list.at(i);
+        const bool glue = !out.isEmpty() && (out.endsWith(QLatin1Char('{')) || piece == u"}");
+        if (!out.isEmpty() && !glue)
+            out += QLatin1Char(' ');
+        out += piece;
+    }
+    return out;
 }
 
 QString leadingQueryTag(const QString &query)

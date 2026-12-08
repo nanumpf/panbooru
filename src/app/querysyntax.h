@@ -13,7 +13,11 @@
 ///
 ///   wordAt(text, cursor) -> {start, end, prefix, name, closing, typed}   (typed: name up to the
 ///     cursor, what autocomplete completes)
-///   replaceWord(text, cursor, name) -> {text, cursor}   (keeps the word's prefix and closing braces)
+///   replaceWord(text, cursor, name) -> {text, cursor}   (keeps the word's prefix and closing braces;
+///     inside an OR group the caret moves to the next slot or out of the group)
+///   openGroup(text, cursor), advanceGroup(text, cursor), removeEmptyGroup(text, cursor)
+///     -> {text, cursor} or null: auto-closing `{ ~ }` groups (core/querytokens.h)
+///   tidy(query) -> the query with empty OR slots and groups removed (as it is submitted)
 ///   leadingTag(query) -> the first word's tag, "" for a meta-tag or an empty query
 ///   tags(query) -> the distinct tag names in the query (no meta-tags or wildcard patterns)
 class QuerySyntax : public QObject
@@ -26,6 +30,10 @@ public:
 
     Q_INVOKABLE QVariantMap wordAt(const QString &text, int cursor) const;
     Q_INVOKABLE QVariantMap replaceWord(const QString &text, int cursor, const QString &name) const;
+    Q_INVOKABLE QVariant openGroup(const QString &text, int cursor) const;
+    Q_INVOKABLE QVariant advanceGroup(const QString &text, int cursor) const;
+    Q_INVOKABLE QVariant removeEmptyGroup(const QString &text, int cursor) const;
+    Q_INVOKABLE QString tidy(const QString &query) const;
     Q_INVOKABLE QString leadingTag(const QString &query) const;
     Q_INVOKABLE QStringList tags(const QString &query) const;
 };
@@ -53,6 +61,8 @@ class QueryHighlighter : public QSyntaxHighlighter
     Q_PROPERTY(QColor orColor MEMBER m_or NOTIFY styleChanged)
     Q_PROPERTY(QColor invalidColor MEMBER m_invalid NOTIFY styleChanged)
     Q_PROPERTY(bool local MEMBER m_local NOTIFY styleChanged)
+    /// False while the user edits: a group still waiting for a term (`{cat ~ }`) is not flagged.
+    Q_PROPERTY(bool showIncomplete MEMBER m_showIncomplete NOTIFY styleChanged)
 public:
     explicit QueryHighlighter(QObject *parent = nullptr);
 
@@ -81,4 +91,5 @@ private:
     QColor m_or;
     QColor m_invalid;
     bool m_local = false;
+    bool m_showIncomplete = true;
 };
