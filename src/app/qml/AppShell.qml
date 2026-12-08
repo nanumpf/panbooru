@@ -114,10 +114,13 @@ FocusScope {
         anchors.rightMargin: shell.SafeArea.margins.right
         spacing: 0
 
-        Sidebar {
+        // Desktop: the sidebar's place in the row. In compact the same Sidebar moves into the
+        // drawer below, so its state (scroll, album section height) carries over.
+        Item {
+            id: sidebarSlot
             Layout.fillHeight: true
-            Layout.preferredWidth: width
-            visible: Shell.sidebarVisible && shell.ready
+            Layout.preferredWidth: Prefs.sidebarWidth
+            visible: !Shell.compact && Shell.sidebarVisible && shell.ready
         }
 
         Item {
@@ -143,6 +146,41 @@ FocusScope {
             Spinner {
                 anchors.centerIn: parent
                 visible: Workspace.phase === "booting"
+            }
+        }
+    }
+
+    Sidebar {
+        id: sidebar
+        parent: Shell.compact ? drawer.contentItem : sidebarSlot
+        anchors.fill: parent
+        visible: shell.ready
+    }
+
+    // Compact (phone) layout: the sidebar slides in from the left, from ☰ (MenuButton) or a swipe
+    // from the left edge. Shell.drawerOpen is the state; Back and Escape close it through Layers.
+    Drawer {
+        id: drawer
+        edge: Qt.LeftEdge
+        width: Math.min(shell.width * 0.85, 360)
+        height: shell.height
+        interactive: Shell.compact && shell.ready
+        topPadding: drawer.SafeArea.margins.top
+        bottomPadding: drawer.SafeArea.margins.bottom
+        leftPadding: drawer.SafeArea.margins.left
+        rightPadding: 0
+        background: Rectangle { color: Theme.background }
+
+        onAboutToShow: Shell.drawerOpen = true
+        onAboutToHide: Shell.drawerOpen = false
+        onOpened: Layers.push(drawer, () => Shell.closeDrawer())
+        onClosed: Layers.remove(drawer)
+
+        Connections {
+            target: Shell
+            function onDrawerOpenChanged() {
+                if (Shell.drawerOpen && !drawer.visible) drawer.open();
+                else if (!Shell.drawerOpen && drawer.visible) drawer.close();
             }
         }
     }

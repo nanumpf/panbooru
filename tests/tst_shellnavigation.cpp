@@ -187,12 +187,41 @@ QtObject {
         return out.join(" ");
     }
     function compactWithoutWindow() { Shell.window = null; return String(Shell.compact); }
+
+    // The sidebar is a drawer in compact: navigating closes it, the sidebar toggle opens it.
+    function phone() {
+        const w = Qt.createQmlObject("import QtQuick\nQtObject { property real width: 400 }", this);
+        Shell.window = w;
+        start();
+        return w;
+    }
+    function navigationClosesDrawer() {
+        phone();
+        Shell.openDrawer(); steps.push(Shell.drawerOpen);
+        Shell.go("settings"); steps.push(Shell.drawerOpen);
+        return steps.join(" ");
+    }
+    function toggleSidebarCompact() {
+        phone();
+        Shell.toggleSidebar(); steps.push(Shell.drawerOpen); steps.push(Shell.sidebarVisible);
+        Shell.toggleSidebar(); steps.push(Shell.drawerOpen);
+        return steps.join(" ");
+    }
+    function widenClosesDrawer() {
+        const w = phone();
+        Shell.openDrawer();
+        w.width = 1280; steps.push(Shell.drawerOpen);
+        return steps.join(" ");
+    }
 }
 )");
     }
 
     void compactByWidth() { QCOMPARE(run("compactByWidth"), "false true false"); }
     void compactWithoutWindow() { QCOMPARE(run("compactWithoutWindow"), "false"); }
+    void navigationClosesDrawer() { QCOMPARE(run("navigationClosesDrawer"), "true false"); }
+    void toggleSidebarCompact() { QCOMPARE(run("toggleSidebarCompact"), "true true false"); }
+    void widenClosesDrawer() { QCOMPARE(run("widenClosesDrawer"), "false"); }
 
     void mixed()
     {

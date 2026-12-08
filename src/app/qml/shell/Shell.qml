@@ -13,6 +13,12 @@ QtObject {
     readonly property int compactBreakpoint: 700
     readonly property bool compact: window !== null && window !== undefined
                                     && window.width < compactBreakpoint
+    /** Compact only: the sidebar is in a drawer (AppShell), open while this is true. */
+    property bool drawerOpen: false
+    onCompactChanged: if (!compact) drawerOpen = false
+
+    function openDrawer() { if (compact) drawerOpen = true; }
+    function closeDrawer() { drawerOpen = false; }
     /** Window-wide layer above the sidebar that pages put the viewer in (set by AppShell). */
     property Item viewerHost: null
     /** Set by Main.qml to the window; used by the View menu. */
@@ -22,14 +28,21 @@ QtObject {
     signal focusSearchRequested()
 
     function go(page, params) {
+        closeDrawer();
         if (Router.page === page && page !== "album")
             return;
         Router.go(page, params);
     }
 
-    function toggleSidebar() { sidebarVisible = !sidebarVisible; }
+    function toggleSidebar() {
+        if (compact)
+            drawerOpen = !drawerOpen;
+        else
+            sidebarVisible = !sidebarVisible;
+    }
 
     function newSearch() {
+        closeDrawer();
         Workspace.startSearch();
         if (Router.page !== "explore")
             Router.go("explore");
@@ -37,16 +50,19 @@ QtObject {
     }
 
     function activateView(id) {
+        closeDrawer();
         Workspace.chooseView(id);
         if (Router.page !== "explore")
             Router.go("explore");
     }
 
     function openAlbumPage(id) {
+        closeDrawer();
         Library.openAlbum(id, function () { Router.go("album", { id: id }); });
     }
 
     function activateAlbum(id) {
+        closeDrawer();
         if (Router.page === "album" && Router.params.id === id)
             return;
         // Navigate immediately; the open call only updates the sidebar entry.

@@ -354,6 +354,8 @@ Item {
         visible: !root.selecting
         spacing: 8
 
+        MenuButton {}
+
         IconButton {
             visible: root.showSaveSearch
             iconName: "saved"

@@ -254,13 +254,17 @@ Item {
         anchors.topMargin: 20
         spacing: 14
 
-        Text {
-            text: qsTr("Albums")
-            color: Theme.text
-            font.pixelSize: 22
-            font.weight: Font.Medium
-            font.family: Theme.fontFamily
-            Accessible.role: Accessible.Heading
+        RowLayout {
+            spacing: 8
+            MenuButton {}
+            Text {
+                text: qsTr("Albums")
+                color: Theme.text
+                font.pixelSize: 22
+                font.weight: Font.Medium
+                font.family: Theme.fontFamily
+                Accessible.role: Accessible.Heading
+            }
         }
 
         // Tools / selection bar

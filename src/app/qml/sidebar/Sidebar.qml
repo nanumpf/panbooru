@@ -465,9 +465,10 @@ Item {
         }
     }
 
-    // Width resize handle on the right edge
+    // Width resize handle on the right edge (not in the compact drawer, which has a fixed width)
     Item {
         id: sideHandle
+        visible: !Shell.compact
         x: parent.width - 3
         width: 6
         height: parent.height
