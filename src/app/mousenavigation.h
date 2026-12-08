@@ -10,13 +10,19 @@
 /// any item, including ones whose MouseArea accepts every button; the press and its release are
 /// consumed and never reach an item.
 ///
-///   MouseNavigation { window: window; onBack: Shell.back(); onForward: Shell.forward() }
+/// Android's Back key (Qt::Key_Back) also emits `back()`, but only while `backAvailable`: with
+/// nothing to close or go back to, the key passes through so Android's own handling runs.
+///
+///   MouseNavigation { window: window; backAvailable: Shell.canGoBack
+///                     onBack: Shell.back(); onForward: Shell.forward() }
 class MouseNavigation : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QQuickWindow *window READ window WRITE setWindow NOTIFY windowChanged)
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged)
+    Q_PROPERTY(bool backAvailable READ backAvailable WRITE setBackAvailable NOTIFY
+                   backAvailableChanged)
 public:
     explicit MouseNavigation(QObject *parent = nullptr) : QObject(parent) {}
 
@@ -24,10 +30,13 @@ public:
     void setWindow(QQuickWindow *window);
     bool enabled() const { return m_enabled; }
     void setEnabled(bool enabled);
+    bool backAvailable() const { return m_backAvailable; }
+    void setBackAvailable(bool available);
 
 signals:
     void windowChanged();
     void enabledChanged();
+    void backAvailableChanged();
     void back();
     void forward();
 
@@ -37,4 +46,6 @@ protected:
 private:
     QPointer<QQuickWindow> m_window;
     bool m_enabled = true;
+    bool m_backAvailable = false;
+    bool m_backPressConsumed = false; ///< The Back press was ours, so its release is too.
 };

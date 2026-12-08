@@ -1,5 +1,6 @@
 #include "mousenavigation.h"
 
+#include <QKeyEvent>
 #include <QMouseEvent>
 
 void MouseNavigation::setWindow(QQuickWindow *window)
@@ -22,6 +23,14 @@ void MouseNavigation::setEnabled(bool enabled)
     emit enabledChanged();
 }
 
+void MouseNavigation::setBackAvailable(bool available)
+{
+    if (m_backAvailable == available)
+        return;
+    m_backAvailable = available;
+    emit backAvailableChanged();
+}
+
 bool MouseNavigation::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched != m_window || !m_enabled)
@@ -40,6 +49,27 @@ bool MouseNavigation::eventFilter(QObject *watched, QEvent *event)
             else
                 emit forward();
         }
+        return true;
+    }
+    case QEvent::KeyPress:
+    case QEvent::KeyRelease: {
+        const auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() != Qt::Key_Back)
+            break;
+        if (event->type() == QEvent::KeyRelease) {
+            // The release belongs to its press: going back may have emptied the history (so
+            // `backAvailable` is false now), but Android must not see this Back as unhandled.
+            if (!m_backPressConsumed)
+                break;
+            m_backPressConsumed = false;
+            return true;
+        }
+        if (key->isAutoRepeat())
+            return m_backPressConsumed;
+        if (!m_backAvailable)
+            break;
+        m_backPressConsumed = true;
+        emit back();
         return true;
     }
     default:

@@ -88,11 +88,13 @@ FocusScope {
         event.accepted = true;
     }
 
-    // Mouse side buttons. Back first closes the top layer (the viewer, a popover), like Escape,
-    // and only then goes back; Forward always goes forward.
+    // Mouse side buttons and Android's Back key. Back first closes the top layer (the viewer, a
+    // popover), like Escape, and only then goes back; Forward always goes forward. With nothing to
+    // close or go back to, Android's Back is left to Android (the app goes to the background).
     MouseNavigation {
         window: shell.Window.window
         enabled: shell.ready
+        backAvailable: Layers.depth > 0 || Shell.canGoBack
         onBack: {
             if (!Layers.closeTop())
                 Shell.back();
