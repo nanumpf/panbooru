@@ -165,7 +165,7 @@ recipes and network rules.
   - `suspend fun autocomplete(prefix: String): SourceResult<List<Tag>>`, with `orderby=count`, `limit=10` and `name_pattern = tagPrefix(prefix)`;
   - `suspend fun validate(userId: String, apiKey: String): SourceResult<Unit>`;
   - `fun mediaUrl(key: MediaKey): HttpUrl?`
-- `SourceResult` failure reasons are `Auth`, `Invalid`, `RateLimited`, `Unavailable` and `Credentials`, mirroring `UpstreamResult::Reason`. Each carries the user message from `sourceservice.cpp`.
+- `sealed interface SourceResult<out T>` with `Ok<T>(val value: T)` and `Failure(val reason: Reason, val message: String)`. `enum class Reason { Auth, Invalid, RateLimited, Unavailable, Credentials }` mirrors `UpstreamResult::Reason`; `message` is the user message from `sourceservice.cpp`.
 
 - [ ] **Step 1: Write `GelbooruNormalizeTest`.**
   - Port the normalisation and `postedAtMs` cases from `tests/tst_gelboorufetcher.cpp`, and any other test covering `gelboorunormalize`.
@@ -192,7 +192,7 @@ recipes and network rules.
   - `enum class Recipe { Thumb, Display }`;
   - `fun render(source: ByteArray, recipe: Recipe): Rendered?`, where `Rendered(bytes, mime, width, height)`;
   - `class DerivativeCache(dir: File, maxBytes: Long = 512 MiB)`;
-  - `fun ImageLoader.Builder.panbooruMedia(backend: Backend)`, which registers the fetcher and keyer.
+  - `fun ImageLoader.Builder.panbooruMedia(client: GelbooruClient, safe: SafeClient, cache: DerivativeCache)`, which registers the fetcher and keyer.
 - Recipes (`docs/NATIVE-PLAN.md` section 5):
   - Thumb: fit inside 320x320, JPEG q85, or WebP q75 when the source has alpha.
   - Display: fit inside 1920x1080, WebP q75.
@@ -248,7 +248,7 @@ recipes and network rules.
 **Interfaces:**
 - Consumes: `GelbooruClient.search/autocomplete`, `GalleryLayout`, `MediaKey`, `Prefs`.
 - Produces: `class ExploreViewModel(client: GelbooruClient)` with:
-  - `val state: StateFlow<ExploreState>`, where `ExploreState(query, posts: List<Post>, rows: List<GalleryRow>, paging: PageState, error: SourceFailure?, suggestions: List<Tag>)` and `PageState` is `Idle`, `Loading`, `Failed` or `End`;
+  - `val state: StateFlow<ExploreState>`, where `ExploreState(query, posts: List<Post>, rows: List<GalleryRow>, paging: PageState, error: SourceResult.Failure?, suggestions: List<Tag>)` and `PageState` is `Idle`, `Loading`, `Failed` or `End`;
   - `fun submit(query: String)`, `fun loadMore()`, `fun retry()`, `fun width(px: Double)`, `fun suggest(prefix: String)`.
 - Behaviour:
   - Load the next page when the last laid-out row is within 1.5 screen heights.
