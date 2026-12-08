@@ -58,13 +58,20 @@ QtObject {
             focusSearchRequested();
     }
 
+    /** False for an album that was deleted or closed (neither temporary nor pinned). */
+    function pageOpen(page, params) {
+        if (page !== "album")
+            return true;
+        if (params.id && !Library.albumById(params.id))
+            return false;
+        return Library.isTemporary(params.id) || Library.isPinned(params.id);
+    }
+
     /** Return to the most recent history entry that still exists, else Explore. */
     function returnToPrevious() {
         while (Router.history.length > 0) {
-            Router.back();
-            if (Router.page === "album" && Router.params.id && !Library.albumById(Router.params.id))
-                continue;
-            if (Router.page === "album" && !Library.isTemporary(Router.params.id) && !Library.isPinned(Router.params.id))
+            Router.drop();
+            if (!pageOpen(Router.page, Router.params))
                 continue;
             return;
         }
@@ -114,16 +121,66 @@ QtObject {
         }
     }
 
+    // Back and forward walk two histories: the pages (Router) and, on Explore, the active views'
+    // queries (Workspace). Each back step records which one it used ("page" or "view"), so
+    // forward retraces them in reverse order. Any new navigation (Router.go, a new query) clears
+    // that history's forward entries, and with them this record, as a browser does.
+    property var _forwardSteps: []
+    property bool _stepping: false
+
+    readonly property bool canGoBack: (Router.page === "explore" && Workspace.canGoBack)
+                                      || Router.history.length > 0
+    readonly property bool canGoForward: _forwardSteps.length > 0
+
     function back() {
-        if (Router.page === "explore" && Workspace.canGoBack)
+        _stepping = true;
+        if (Router.page === "explore" && Workspace.canGoBack) {
             Workspace.back();
-        else
-            Router.back();
+            _forwardSteps = _forwardSteps.concat(["view"]);
+        } else if (Router.back()) {
+            _forwardSteps = _forwardSteps.concat(["page"]);
+        }
+        _stepping = false;
     }
 
     function forward() {
-        if (Router.page === "explore" && Workspace.canGoForward)
-            Workspace.forward();
+        _stepping = true;
+        let steps = _forwardSteps;
+        while (steps.length > 0) {
+            const step = steps[steps.length - 1];
+            steps = steps.slice(0, steps.length - 1);
+            if (step === "view") {
+                if (Router.page === "explore" && Workspace.canGoForward) {
+                    Workspace.forward();
+                    break;
+                }
+            } else if (Router.future.length > 0) {
+                const next = Router.future[Router.future.length - 1];
+                if (pageOpen(next.page, next.params)) {
+                    Router.forward();
+                    break;
+                }
+                Router.dropForward();
+            }
+        }
+        _forwardSteps = steps;
+        _stepping = false;
+    }
+
+    property Connections _pages: Connections {
+        target: Router
+        function onNavigated() {
+            if (!root._stepping && Router.future.length === 0)
+                root._forwardSteps = [];
+        }
+    }
+
+    property Connections _views: Connections {
+        target: Workspace
+        function onHistoryChanged() {
+            if (!root._stepping && !Workspace.canGoForward)
+                root._forwardSteps = [];
+        }
     }
 
     function toggleFullscreen() {

@@ -1,0 +1,155 @@
+#include <QtTest>
+
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QTemporaryDir>
+
+// Shell.back()/forward() across the two histories: pages (Router) and Explore queries
+// (Workspace). Runs the real Router.qml and Shell.qml in a scratch module next to stub Workspace
+// and Library singletons. Each scenario returns "page/albumId:query" after every step.
+class TstShellNavigation : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+
+    static QByteArray read(const QString &path)
+    {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly))
+            qFatal("cannot read %s", qPrintable(path));
+        return f.readAll();
+    }
+
+    void write(const QString &name, const QByteArray &data)
+    {
+        QFile f(m_dir.filePath(QStringLiteral("NavTest/") + name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(data);
+    }
+
+    QString run(const QString &scenario)
+    {
+        QQmlEngine engine;
+        engine.addImportPath(m_dir.path());
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nimport NavTest\n" + read(m_dir.filePath("driver.qml")),
+                          QUrl::fromLocalFile(m_dir.filePath("driver.qml")));
+        std::unique_ptr<QObject> driver(component.create());
+        if (!driver)
+            qFatal("%s", qPrintable(component.errorString()));
+        QVariant result;
+        QMetaObject::invokeMethod(driver.get(), scenario.toLatin1().constData(),
+                                  Q_RETURN_ARG(QVariant, result));
+        return result.toString();
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QVERIFY(m_dir.isValid());
+        QVERIFY(QDir(m_dir.path()).mkdir("NavTest"));
+        const QString qml = QStringLiteral(VECTORS_DIR "/../../src/app/qml/");
+        write("Router.qml", read(qml + "Router.qml"));
+        write("Shell.qml", read(qml + "shell/Shell.qml").replace("import Panbooru\n", "import NavTest\n"));
+        write("qmldir", "module NavTest\n"
+                        "singleton Router 1.0 Router.qml\n"
+                        "singleton Shell 1.0 Shell.qml\n"
+                        "singleton Workspace 1.0 Workspace.qml\n"
+                        "singleton Library 1.0 Library.qml\n");
+        write("Workspace.qml", R"(pragma Singleton
+import QtQuick
+QtObject {
+    property string query: "a"
+    property var past: []
+    property var future: []
+    readonly property bool canGoBack: past.length > 0
+    readonly property bool canGoForward: future.length > 0
+    signal historyChanged()
+    function replaceTag(q) { past = past.concat([query]); future = []; query = q; historyChanged(); }
+    function back() {
+        future = [query].concat(future); query = past[past.length - 1];
+        past = past.slice(0, past.length - 1); historyChanged();
+    }
+    function forward() {
+        past = past.concat([query]); query = future[0]; future = future.slice(1); historyChanged();
+    }
+}
+)");
+        write("Library.qml", R"(pragma Singleton
+import QtQuick
+QtObject {
+    property var albums: ({})
+    function albumById(id) { return albums[id] || null; }
+    function isTemporary(id) { return false; }
+    function isPinned(id) { return !!albums[id]; }
+}
+)");
+        QFile driver(m_dir.filePath("driver.qml"));
+        QVERIFY(driver.open(QIODevice::WriteOnly));
+        driver.write(R"(QtObject {
+    property var steps: []
+    function at() { steps.push(Router.page + "/" + (Router.params.id || "") + ":" + Workspace.query); }
+    function start() { steps = []; Library.albums = { x: {} }; Router.reset("explore"); }
+
+    // Back over a page and a query, then forward through both in order.
+    function mixed() {
+        start();
+        Workspace.replaceTag("b");
+        Router.go("album", { id: "x" });
+        Shell.back(); at();
+        Shell.back(); at();
+        Shell.forward(); at();
+        Shell.forward(); at();
+        Shell.forward(); at();
+        steps.push(Shell.canGoForward);
+        return steps.join(" ");
+    }
+
+    // A new query clears every forward step, pages included.
+    function newQuery() {
+        start();
+        Workspace.replaceTag("b");
+        Router.go("album", { id: "x" });
+        Shell.back(); Shell.back(); at();
+        Workspace.replaceTag("c");
+        steps.push(Shell.canGoForward);
+        Shell.forward(); at();
+        return steps.join(" ");
+    }
+
+    // Opening a page clears every forward step.
+    function newPage() {
+        start();
+        Router.go("album", { id: "x" });
+        Shell.back(); at();
+        Router.go("settings");
+        Shell.forward(); at();
+        return steps.join(" ");
+    }
+
+    // Forward skips an album deleted meanwhile.
+    function deletedAlbum() {
+        start();
+        Router.go("album", { id: "x" });
+        Router.go("settings");
+        Shell.back(); Shell.back(); at();
+        Library.albums = {};
+        Shell.forward(); at();
+        return steps.join(" ");
+    }
+}
+)");
+    }
+
+    void mixed()
+    {
+        QCOMPARE(run("mixed"), "explore/:b explore/:a explore/:b album/x:b album/x:b false");
+    }
+    void newQuery() { QCOMPARE(run("newQuery"), "explore/:a false explore/:c"); }
+    void newPage() { QCOMPARE(run("newPage"), "explore/:a settings/:a"); }
+    void deletedAlbum() { QCOMPARE(run("deletedAlbum"), "explore/:a settings/:a"); }
+};
+
+QTEST_MAIN(TstShellNavigation)
+#include "tst_shellnavigation.moc"

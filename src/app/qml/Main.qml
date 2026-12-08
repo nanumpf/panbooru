@@ -85,13 +85,13 @@ ApplicationWindow {
             Platform.MenuItem {
                 text: qsTr("Back")
                 shortcut: window.accel("Ctrl+[")
-                enabled: window.menuReady
+                enabled: window.menuReady && Shell.canGoBack
                 onTriggered: Shell.back()
             }
             Platform.MenuItem {
                 text: qsTr("Forward")
                 shortcut: window.accel("Ctrl+]")
-                enabled: window.menuReady
+                enabled: window.menuReady && Shell.canGoForward
                 onTriggered: Shell.forward()
             }
             Platform.MenuSeparator {}

@@ -525,7 +525,7 @@ FocusScope {
                 Library.refreshRemoval(function (removal) {
                     if (removal) Library.offerUndo(qsTr("Album deleted"), removal);
                 });
-                if (!Router.back())
+                if (!Router.drop())
                     Router.go("albums");
                 else if (Router.page === "album")
                     Router.go("albums");
