@@ -33,6 +33,15 @@ data class AppliedSearch(
     companion object
 }
 
+/**
+ * The Explore query with no filters: all ratings, all media, newest first. It goes through
+ * [readAppliedSearch] so the two never diverge; a query over [QUERY_LIMIT] is cut to fit.
+ */
+fun AppliedSearch.Companion.fromQuery(q: String): AppliedSearch {
+    val body = JsonObject(mapOf("query" to JsonPrimitive(qtTrim(q).take(QUERY_LIMIT))))
+    return (readAppliedSearch(body) as AppliedParse.Ok).applied
+}
+
 sealed interface AppliedParse {
     data class Ok(val applied: AppliedSearch) : AppliedParse
     data class Invalid(val message: String) : AppliedParse

@@ -3,6 +3,8 @@ package org.panbooru.backend.library
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import org.panbooru.core.library.AppliedSearch
+import org.panbooru.core.library.SAVED_SEARCH_TYPES
 import org.panbooru.core.library.collectionSort
 import org.panbooru.store.Database
 import org.panbooru.store.exec
@@ -250,5 +252,42 @@ class Library(
         if (!removed) return LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Album post was not found")
         emit(setOf(ChangeKind.Albums, ChangeKind.Items), listOf(LibraryDelta.AlbumItemRemoved(albumId, itemId)))
         return LibraryResult.Ok(Unit)
+    }
+
+    // ---- saved searches ----
+
+    suspend fun listSavedSearches(q: String, type: String): LibraryResult<List<SavedSearch>> {
+        if (type.isNotEmpty() && type !in SAVED_SEARCH_TYPES) {
+            return LibraryResult.Failed(LibraryResult.Failed.Code.BadRequest, "Saved search type is invalid")
+        }
+        return LibraryResult.Ok(db.read { c -> c.listSavedSearches(paths, q, type) })
+    }
+
+    suspend fun getSavedSearch(id: String): LibraryResult<SavedSearch> =
+        db.read { c -> c.readSavedSearch(paths, id) }?.let { LibraryResult.Ok(it) }
+            ?: LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Saved search was not found")
+
+    suspend fun matchSavedSearch(applied: AppliedSearch): SavedSearch? = db.read { c -> c.matchSavedSearch(paths, applied) }
+
+    suspend fun createSavedSearch(applied: AppliedSearch, type: String, name: String?): LibraryResult<SavedSearch> {
+        val now = clock()
+        return albumWrite(setOf(ChangeKind.Saved), db.write { c -> c.transaction { c.createSavedSearch(paths, applied, type, name, now) } })
+    }
+
+    suspend fun updateSavedSearch(id: String, name: String?, type: String?): LibraryResult<SavedSearch> {
+        val now = clock()
+        return albumWrite(setOf(ChangeKind.Saved), db.write { c -> c.transaction { c.updateSavedSearch(paths, id, name, type, now) } })
+    }
+
+    suspend fun deleteSavedSearch(id: String): LibraryResult<Unit> {
+        val removed = db.write { c -> c.transaction { c.deleteSavedSearch(paths, id) } }
+        if (!removed) return LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Saved search was not found")
+        emit(setOf(ChangeKind.Saved))
+        return LibraryResult.Ok(Unit)
+    }
+
+    suspend fun setSavedSearchCover(id: String, slots: List<String?>): LibraryResult<SavedSearch> {
+        val now = clock()
+        return albumWrite(setOf(ChangeKind.Saved), db.write { c -> c.transaction { c.saveSavedSearchCover(paths, id, slots, now) } })
     }
 }
