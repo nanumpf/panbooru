@@ -26,9 +26,10 @@ struct ExportOutcome {
 /// Default layout (legacy parity): originals at the archive root under their upstream file
 /// names, de-duplicated with `-2`, `-3`. With `archive: true` the layout is the importable
 /// `panbooru-archive-1`: `manifest.json` plus `files/<sha256>`.
-/// Query descriptors are accepted only for `source: favorites|album` without a search query
-/// (all members minus `excludedIds`); anything needing search answers NOT_IMPLEMENTED until the
-/// search service exists. Limits: 500 files, 2 GiB of originals (PAYLOAD_TOO_LARGE).
+/// Query descriptors (a whole-query selection) are accepted for `source: favorites|album`: the
+/// local search of that view (query, rating, media, sort, posted dates) minus `excludedIds`. A
+/// Gelbooru search descriptor answers NOT_IMPLEMENTED. Limits: 500 files, 2 GiB of originals
+/// (PAYLOAD_TOO_LARGE).
 /// Safe mode (docs/SAFE-MODE-PLAN.md), read from `Backend::safeMode()` when `run` is called: the
 /// selection is resolved right then to items rated General only (explicit ids that are not are
 /// dropped silently), an album not marked "Show in safe mode" answers NOT_FOUND, and an archive

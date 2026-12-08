@@ -3,7 +3,11 @@
 #include "backend/jobs/originalstore.h"
 #include "backend/jobs/zipwriter.h"
 #include "backend/library/album.h"
+#include "backend/library/collectioninput.h"
 #include "backend/library/safesql.h"
+#include "backend/library/search.h"
+#include "core/collectionsort.h"
+#include "core/posteddate.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -85,6 +89,45 @@ void fillMembership(QSqlDatabase &conn, Row &r, bool safe)
             r.albums.append(a.value(0).toString());
 }
 
+/// The local search a Favorites or album descriptor stands for: the view's query, ratings, media,
+/// sort and posted dates, minus `excludedIds`. Not filtered by the tag blacklist (exports act on
+/// what the owner selected, docs/features/tag-blacklist.md). Nullopt with `message` set when the
+/// descriptor is invalid.
+std::optional<library::SearchSpec> localSearch(const QJsonObject &body, bool safe, QString *message)
+{
+    // The view's sorts ("Date added", ...) are not the Gelbooru ones readAppliedSearch checks.
+    QJsonObject filters = body;
+    filters.remove(QStringLiteral("sort"));
+    if (!filters.contains(QStringLiteral("query")))
+        filters.insert(QStringLiteral("query"), QString());
+    const collection::AppliedParse parsed = collection::readAppliedSearch(filters);
+    if (!parsed.ok) {
+        *message = parsed.message;
+        return std::nullopt;
+    }
+    const collection::AppliedSearch &applied = parsed.applied;
+    library::SearchSpec spec;
+    if (body.value("source").toString() == QLatin1String("album")) {
+        spec.scope = library::SearchSpec::Scope::Album;
+        spec.albumId = body.value("sourceAlbumId").toString();
+    }
+    spec.query = applied.query;
+    for (const QString &r : applied.rating)
+        spec.ratings.append(r.toLower());
+    spec.media = applied.media;
+    spec.sort = core::collectionSort(body.value("sort").toString());
+    spec.seed = qint64(body.value("seed").toDouble());
+    const QString zone = core::validTimeZone(body.value("timeZone").toString());
+    if (!applied.postedFrom.isEmpty())
+        spec.postedFromMs = core::zonedDayStartMs(applied.postedFrom, zone);
+    if (!applied.postedTo.isEmpty())
+        spec.postedToMs = core::zonedDayStartMs(applied.postedTo, zone, true);
+    for (const QJsonValue &v : body.value("excludedIds").toArray())
+        spec.excludeIds.append(v.toString());
+    spec.safeOnly = safe;
+    return spec;
+}
+
 /// `safe`: the request arrived in a safe workspace (docs/SAFE-MODE-PLAN.md). Then only items rated
 /// General are resolved (a whole query through the filter, explicit ids by dropping the others),
 /// an album not marked "Show in safe mode" reads as not found, and manifests name visible albums
@@ -99,39 +142,23 @@ Plan gather(QSqlDatabase &conn, const QJsonObject &body, const QString &root, bo
                 ids.append(v.toString());
     } else if (body.contains("source")) {
         const QString source = body.value("source").toString();
-        const bool filtered = !body.value("query").toString().trimmed().isEmpty() ||
-                              !body.value("postedFrom").toString().isEmpty() ||
-                              !body.value("postedTo").toString().isEmpty();
-        if ((source != QLatin1String("favorites") && source != QLatin1String("album")) || filtered) {
+        if (source != QLatin1String("favorites") && source != QLatin1String("album")) {
             plan.code = QStringLiteral("NOT_IMPLEMENTED");
-            plan.message = QStringLiteral("Exporting a search needs the search service; export by "
+            plan.message = QStringLiteral("Exporting a Gelbooru search is not supported; export by "
                                           "selecting items instead");
             return plan;
         }
-        QSet<QString> excluded;
-        for (const QJsonValue &v : body.value("excludedIds").toArray())
-            excluded.insert(v.toString());
-        const QString safeFilter =
-            safe ? QStringLiteral(" and ") + library::safeItemSql(QStringLiteral("item_id")) : QString();
-        QSqlQuery q(conn);
-        if (source == QLatin1String("favorites")) {
-            q.prepare(QStringLiteral("select item_id from favorites where 1") + safeFilter +
-                      QStringLiteral(" order by favorited_at desc"));
-        } else {
-            const QString albumId = body.value("sourceAlbumId").toString();
-            if (safe && !collection::albumExists(conn, albumId, true)) {
-                plan.code = QStringLiteral("NOT_FOUND");
-                plan.message = QStringLiteral("Album was not found");
-                return plan;
-            }
-            q.prepare(QStringLiteral("select item_id from album_items where album_id = ?") + safeFilter +
-                      QStringLiteral(" order by added_at"));
-            q.addBindValue(albumId);
+        const auto spec = localSearch(body, safe, &plan.message);
+        if (!spec)
+            return plan;
+        if (spec->scope == library::SearchSpec::Scope::Album &&
+            !collection::albumExists(conn, spec->albumId, safe)) {
+            plan.code = QStringLiteral("NOT_FOUND");
+            plan.message = QStringLiteral("Album was not found");
+            return plan;
         }
-        if (q.exec())
-            while (q.next())
-                if (!excluded.contains(q.value(0).toString()))
-                    ids.append(q.value(0).toString());
+        for (const library::SavedRow &row : library::searchItems(conn, *spec).rows)
+            ids.append(row.id);
     }
     ids.removeDuplicates();
     if (ids.isEmpty())

@@ -414,6 +414,89 @@ private slots:
         QCOMPARE(run(QJsonObject{{"itemIds", many}}).code, QString("PAYLOAD_TOO_LARGE"));
     }
 
+    /// A whole-query selection in Favorites or an album exports what the filtered view shows:
+    /// the search text, ratings, media and posted dates all narrow it, excluded ids stay out.
+    void exportResolvesFilteredQueries()
+    {
+        Env env(newDir());
+        auto seed = [&](const QString &name, const QStringList &tags, const QString &rating,
+                        qint64 postedAt) {
+            const QString id =
+                env.seedItem("https://img.example/images/aa/bb/" + name, {}, true, name.left(3));
+            env.storeOriginal(id, encode(gradient(20, 20), "png"), "png");
+            env.backend->db().runBlocking([&](QSqlDatabase &c) {
+                QSqlQuery q(c);
+                q.prepare("select snapshot from post_snapshots where item_id = ?");
+                q.addBindValue(id);
+                MUST(q.exec() && q.next());
+                QJsonObject snap = QJsonDocument::fromJson(q.value(0).toByteArray()).object();
+                snap["tags"] = QJsonArray::fromStringList(tags);
+                snap["rating"] = rating;
+                snap["postedAt"] = double(postedAt);
+                q.prepare("update post_snapshots set snapshot = ? where item_id = ?");
+                q.addBindValue(QString::fromUtf8(QJsonDocument(snap).toJson(QJsonDocument::Compact)));
+                q.addBindValue(id);
+                MUST(q.exec());
+            });
+            return id;
+        };
+        const qint64 jan = QDateTime(QDate(2024, 1, 10), QTime(12, 0), QTimeZone::UTC).toMSecsSinceEpoch();
+        const qint64 mar = QDateTime(QDate(2024, 3, 10), QTime(12, 0), QTimeZone::UTC).toMSecsSinceEpoch();
+        const QString catG = seed("cat1.png", {"cat", "solo"}, "general", jan);
+        const QString catE = seed("cat2.png", {"cat"}, "explicit", mar);
+        const QString dog = seed("dog1.png", {"dog"}, "general", mar);
+        const QString album = "album-1";
+        env.backend->db().runBlocking([&](QSqlDatabase &c) {
+            QSqlQuery q(c);
+            MUST(q.exec("insert into albums (id, name, created_at, updated_at) values ('album-1', 'A', 1, 1)"));
+            for (const QString &id : {catG, dog}) {
+                q.prepare("insert into album_items (album_id, item_id, added_at) values ('album-1', ?, 1)");
+                q.addBindValue(id);
+                MUST(q.exec());
+            }
+        });
+
+        auto names = [&](const QJsonObject &body) {
+            ExportOutcome o;
+            bool done = false;
+            const QString dest = env.dir + "/" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".zip";
+            env.svc<ExportService>()->run(body, dest, this, [](qint64, qint64) {},
+                                          [&](const ExportOutcome &r) {
+                                              o = r;
+                                              done = true;
+                                          });
+            waitFor([&] { return done; });
+            if (!o.ok)
+                return QStringList{o.code};
+            ZipReader zip;
+            if (!zip.open(dest))
+                return QStringList{"UNREADABLE"};
+            QStringList out;
+            for (const auto &e : zip.entries())
+                out.append(e.name);
+            out.sort();
+            return out;
+        };
+        const QJsonObject fav{{"source", "favorites"}};
+        auto with = [](QJsonObject body, const QString &key, const QJsonValue &value) {
+            body.insert(key, value);
+            return body;
+        };
+        QCOMPARE(names(fav), QStringList({"cat1.png", "cat2.png", "dog1.png"}));
+        QCOMPARE(names(with(fav, "query", "cat")), QStringList({"cat1.png", "cat2.png"}));
+        QCOMPARE(names(with(fav, "query", "cat -solo")), QStringList({"cat2.png"}));
+        QCOMPARE(names(with(fav, "rating", QJsonArray{"General"})), QStringList({"cat1.png", "dog1.png"}));
+        QCOMPARE(names(with(with(fav, "query", "cat"), "excludedIds", QJsonArray{catE})),
+                 QStringList({"cat1.png"}));
+        QCOMPARE(names(with(with(with(fav, "postedFrom", "2024-03-01"), "postedTo", "2024-03-31"),
+                            "timeZone", "UTC")),
+                 QStringList({"cat2.png", "dog1.png"}));
+        QCOMPARE(names(with(fav, "query", "bird")), QStringList({"BAD_REQUEST"})); // nothing matches
+        QCOMPARE(names(with(fav, "rating", "nonsense")), QStringList({"BAD_REQUEST"}));
+        const QJsonObject inAlbum{{"source", "album"}, {"sourceAlbumId", album}, {"query", "cat"}};
+        QCOMPARE(names(inAlbum), QStringList({"cat1.png"}));
+    }
+
     void zipRejectsUnsafeNames()
     {
         QVERIFY(!ZipWriter::safeName("../x"));
