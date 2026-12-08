@@ -296,6 +296,8 @@ Item {
     }
 
     function _tileClicked(post, mods) {
+        if (touchScroller.stoppedFling) // the tap stopped a fling
+            return;
         const result = Selection.galleryClick(selectionKey, post.id, orderedIds(), mods);
         if (result === "open") {
             openPost(rowsModel.indexOfId(post.id));
@@ -483,8 +485,10 @@ Item {
         clip: true
         model: rowsModel
         boundsBehavior: Flickable.StopAtBounds
-        flickDeceleration: 4000
-        maximumFlickVelocity: 6000
+        // Touch drags go through the TouchScroller below; phones fling further, like Android.
+        interactive: !touchScroller.enabled
+        flickDeceleration: Shell.compact ? 2500 : 4000
+        maximumFlickVelocity: Shell.compact ? 8000 : 6000
         cacheBuffer: 900
         reuseItems: true
         visible: rowsModel.postCount > 0
@@ -623,6 +627,13 @@ Item {
                 }
             }
         }
+    }
+
+    TouchScroller {
+        id: touchScroller
+        flickable: list
+        anchors.fill: list
+        enabled: Shell.compact
     }
 
     // The view's armed album, looked up once for every tile.
