@@ -25,11 +25,20 @@ rm -rf "$SRC"
 mkdir -p "$SRC"
 {
 	git ls-files --cached --others --exclude-standard docs
-	git ls-files --cached --others --exclude-standard '*.md' | grep -v -e '^docs/' -e '^tests/vectors/'
+	git ls-files --cached --others --exclude-standard '*.md' | grep -v -e '^docs/' -e '^tests/vectors/' -e '^tools/docs/stubs/'
 } | sort -u | while IFS= read -r f; do
 	[[ -f "$f" ]] || continue
 	mkdir -p "$SRC/$(dirname "$f")"
 	ln -s "$REPO/$f" "$SRC/$f"
+done
+
+# Placeholders for files the docs link to that are not in this repository (see tools/docs/stubs).
+# A real file of the same name always wins.
+(cd tools/docs/stubs && find . -type f) | while IFS= read -r f; do
+	f="${f#./}"
+	[[ -e "$SRC/$f" ]] && continue
+	mkdir -p "$SRC/$(dirname "$f")"
+	ln -s "$REPO/tools/docs/stubs/$f" "$SRC/$f"
 done
 
 ZENSICAL="$VENV/bin/zensical"

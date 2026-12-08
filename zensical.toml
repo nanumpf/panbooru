@@ -8,7 +8,7 @@ docs_dir = "build/docs-src"
 site_dir = "build/docs"
 dev_addr = "localhost:8765"
 # The staged files are symlinks; watch their real locations so edits reload the preview.
-watch = ["docs", "README.md", "AGENTS.md", "tools/vision-bench/README.md"]
+watch = ["docs", "README.md", "AGENTS.md", "tools/vision-bench/README.md", "tools/docs/stubs"]
 
 # Files not listed here are still built and found by search; add them to keep the sidebar complete.
 nav = [
@@ -105,6 +105,8 @@ md_in_html = {}
 mdx_truly_sane_lists.nested_indent = 2
 tables = {}
 toc.permalink = true
+# GitHub-style anchors ("a — b" -> "a--b"), so links written for GitHub resolve here too.
+toc.slugify = { object = "pymdownx.slugs.slugify", kwds = { case = "lower" } }
 pymdownx.betterem = {}
 pymdownx.highlight.pygments_lang_class = true
 pymdownx.inlinehilite = {}

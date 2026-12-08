@@ -5,7 +5,7 @@
 
 Drafted 28 November 2026. Scope: replace the SvelteKit browser client with a native Qt 6 desktop client for macOS and Linux. **The Node server (`panbooru/src/lib/server/`, `dispatch()`) stays unchanged** and remains the only owner of the database, media, jobs and Gelbooru credentials.
 
-**Authority:** product behavior comes from [`Panbooru-UI-Decisions.md`](Panbooru-UI-Decisions.md) (authoritative for UI), then [`Panbooru-Specification.md`](Panbooru-Specification.md) and [`Panbooru-Album-Fan-Specification.md`](Panbooru-Album-Fan-Specification.md). This plan does not change product behavior. Where the spec says "browser" it is read as "client".
+**Authority:** product behavior comes from [`Panbooru-UI-Decisions.md`](spec/Panbooru-UI-Decisions.md) (authoritative for UI), then [`Panbooru-Specification.md`](spec/Panbooru-Specification.md) and [`Panbooru-Album-Fan-Specification.md`](spec/Panbooru-Album-Fan-Specification.md). This plan does not change product behavior. Where the spec says "browser" it is read as "client".
 
 **Measured from the current tree:** about 14.8k lines of Svelte (largest: `Viewer.svelte` 2,628, `Sidebar.svelte` 1,944, `SearchField.svelte` 1,013), about 5.4k lines of client TypeScript in `src/lib/`, and about 10k lines of server TypeScript (not ported). Page routes: `/`, `/albums`, `/albums/[id]`, `/favorites`, `/saved`, `/settings`, `/login`, `/setup`.
 
