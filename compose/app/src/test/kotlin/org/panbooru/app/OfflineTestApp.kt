@@ -37,6 +37,11 @@ class OfflineTestApp : PanbooruApp(), TestLifecycleApplication {
 
     override fun prepareTest(test: Any) {}
 
+    /**
+     * Fails a test that tried the network. Robolectric runs this after the test body and keeps
+     * the body's own failure first, with this one suppressed under it, so a network attempt
+     * never hides why a test failed (pinned by OfflineGuardTest).
+     */
     override fun afterTest(method: Method) {
         val tried = synchronized(dns.attempts) { dns.attempts.toList() }
         if (tried.isNotEmpty()) throw AssertionError("${method.name} tried to reach the network: ${tried.distinct()}")

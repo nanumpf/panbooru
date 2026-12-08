@@ -117,6 +117,15 @@ class ItemMediaTest {
     }
 
     @Test
+    fun aDatabaseErrorIsAnIOException() = runBlocking {
+        val id = save("14")
+        t.db.write { c -> c.exec("pragma foreign_keys = off"); c.exec("drop table post_snapshots") }
+        val e = runCatching { items.get(ItemMediaKey(id, MediaKey.Variant.Preview)) }.exceptionOrNull()
+        assertTrue(e.toString(), e is IOException)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
     fun failedFetchHidesTheUrl() = runBlocking {
         val id = save("13")
         server.enqueue(MockResponse().setResponseCode(404))

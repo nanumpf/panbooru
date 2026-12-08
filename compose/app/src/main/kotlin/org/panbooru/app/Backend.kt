@@ -73,11 +73,16 @@ class Backend(context: Context, dataDir: File = context.filesDir, val safe: Safe
         scope.launch { libraryFlow.value = openLibrary(LibraryPaths(dataDir)) }
     }
 
-    private fun openLibrary(paths: LibraryPaths): LibraryState = try {
+    private suspend fun openLibrary(paths: LibraryPaths): LibraryState = try {
         when (val opened = Database.open(paths.database)) {
-            is OpenResult.Failed -> LibraryState.Failed(opened.message)
+            is OpenResult.Failed -> {
+                opened.cause?.let { Log.redacted("panbooru", "Library could not be opened: $it") }
+                LibraryState.Failed(opened.message)
+            }
             is OpenResult.Ok -> {
                 val library = Library(opened.db, paths)
+                // Removals whose hold ended while the app was closed go now, with their files.
+                library.expireRemovals()
                 val items = ItemMedia(library, media)
                 val covers = CoverWorker(library, MediaCoverImages(items, media, paths))
                 itemMedia.value = items
@@ -86,7 +91,7 @@ class Backend(context: Context, dataDir: File = context.filesDir, val safe: Safe
         }
     } catch (e: Exception) {
         Log.redacted("panbooru", "Library could not be opened: ${e.javaClass.simpleName}")
-        LibraryState.Failed("Library could not be opened")
+        LibraryState.Failed(Database.OPEN_FAILED)
     }
 
     /** Suspends until the library has opened; throws [IOException] when it failed to. */

@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -59,6 +60,7 @@ import kotlin.math.min
  * Full-screen pager over a [PostList] (Explore's search, Favorites, an album). Swipe down
  * (unzoomed) or back closes; predictive back shrinks the page while the gesture runs. The chrome
  * favorites the post and opens the album picker; [onTag] searches a tag from the info sheet.
+ * With [closeWhenEmpty] (Favorites, an album) the viewer closes when its list empties under it.
  */
 @Composable
 fun ViewerScreen(
@@ -67,6 +69,7 @@ fun ViewerScreen(
     onClose: () -> Unit,
     onTag: (String) -> Unit,
     onViewed: (Int) -> Unit = {},
+    closeWhenEmpty: Boolean = false,
 ) {
     val items by list.items.collectAsStateWithLifecycle()
     val backend = LocalBackend.current
@@ -88,6 +91,18 @@ fun ViewerScreen(
             .collect { (_, nearEnd) -> if (nearEnd) list.loadMore() }
     }
     LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { onViewed(it); zoomed = false } }
+    // The list emptied under the viewer (the last favorite taken out): nothing is left to show.
+    // Undo stays on the toast. Not after a tag search, which leaves on its own.
+    var searchedTag by remember { mutableStateOf(false) }
+    val close by rememberUpdatedState(onClose)
+    if (closeWhenEmpty) {
+        LaunchedEffect(list) {
+            var seen = false
+            snapshotFlow { items.isEmpty() }.collect { empty ->
+                if (!empty) seen = true else if (seen && !searchedTag) close()
+            }
+        }
+    }
 
     PredictiveBackHandler(enabled = !info && albumFor == null) { progress ->
         try {
@@ -194,6 +209,7 @@ fun ViewerScreen(
             index = pager.currentPage,
             onTag = { tag ->
                 info = false
+                searchedTag = true
                 onTag(tag)
             },
             onDismiss = { info = false },

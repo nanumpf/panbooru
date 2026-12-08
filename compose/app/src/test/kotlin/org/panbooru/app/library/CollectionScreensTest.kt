@@ -268,4 +268,27 @@ class CollectionScreensTest {
         }
         await { done }
     }
+
+    @Test
+    fun albumHeartUnfavoritesTheFavoriteItemOfTheSamePost() {
+        // The same post twice in the library: favorited as one item, in the album as another.
+        val (album, favorite) = runBlocking {
+            val favorite = (library.addFavorite(post("p0", "fav_tags")) as LibraryResult.Ok).value.itemId
+            val a = (library.createAlbum("Mixed") as LibraryResult.Ok).value
+            val member = (library.addAlbumItem(a.id, post("p0", "album_tags")) as LibraryResult.Ok).value.itemId
+            assertTrue(member != favorite)
+            a to favorite
+        }
+        val vm = CollectionViewModel(ListId.Album(album.id), backend.libraryState, NoPosts)
+        val toaster = Toaster()
+        try {
+            await { vm.items.value.singleOrNull()?.favorite == true }
+            assertEquals(favorite, vm.favoriteItemOf(0))
+            rule.runOnUiThread { runBlocking { toggleFavorite(library, vm, 0, toaster) } }
+            assertEquals(emptyMap<String, String>(), runBlocking { library.favoriteIds(listOf("p0")) })
+            await { vm.items.value.singleOrNull()?.favorite == false }
+        } finally {
+            rule.runOnUiThread { vm.close() }
+        }
+    }
 }

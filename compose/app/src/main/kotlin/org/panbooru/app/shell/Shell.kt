@@ -197,6 +197,7 @@ private fun ScreenContent(
                         navigator.pop()
                     },
                     onViewed = vm::viewed,
+                    closeWhenEmpty = true,
                 )
             }
         }

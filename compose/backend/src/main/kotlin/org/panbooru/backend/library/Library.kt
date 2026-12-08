@@ -1,8 +1,10 @@
 package org.panbooru.backend.library
 
+import androidx.sqlite.SQLiteException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import org.panbooru.backend.Log
 import org.panbooru.core.library.AppliedSearch
 import org.panbooru.core.library.SAVED_SEARCH_TYPES
 import org.panbooru.core.library.collectionSort
@@ -16,6 +18,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * The library as the UI sees it: saves, memberships and lookups over [db]. SQL runs on the
  * database's own threads; [changes] says what a write touched.
+ *
+ * Nothing here throws an SQLite error (a full disk, an I/O error, a corrupt page): a write
+ * answers [LibraryResult.Failed] with [LibraryResult.Failed.Code.Internal] and the message the UI
+ * shows, a read answers an empty value. Either way the error's class name is logged.
  */
 class Library(
     val db: Database,
@@ -28,11 +34,24 @@ class Library(
     /** A [refreshSavedTags] pass is running. */
     internal val tagRefreshRunning = AtomicBoolean(false)
 
+    /** Runs [block]; an SQLite error is logged (class name only) and answers [fallback]. */
+    private suspend inline fun <T> orElse(fallback: () -> T, block: () -> T): T = try {
+        block()
+    } catch (e: Exception) {
+        if (!isSqliteError(e)) throw e
+        Log.redacted("panbooru", "Library error: ${e.javaClass.simpleName}")
+        fallback()
+    }
+
+    /** [orElse] for a write: an SQLite error is an Internal failure saying [message]. */
+    private suspend inline fun <T> failing(message: String, block: () -> LibraryResult<T>): LibraryResult<T> =
+        orElse({ LibraryResult.Failed(LibraryResult.Failed.Code.Internal, message) }, block)
+
     internal fun emit(kinds: Set<ChangeKind>, deltas: List<LibraryDelta> = emptyList()) {
         changeFlow.tryEmit(LibraryChange(kinds, deltas))
     }
 
-    suspend fun addFavorite(src: SaveSource): LibraryResult<SaveResult> {
+    suspend fun addFavorite(src: SaveSource): LibraryResult<SaveResult> = failing("Favorites could not be updated.") {
         val now = clock()
         val (saved, remoteId) = db.write { c ->
             val metadata = when (src) {
@@ -51,11 +70,11 @@ class Library(
                 listOf(LibraryDelta.FavoriteAdded(saved.value.itemId, remoteId)),
             )
         }
-        return saved
+        saved
     }
 
     /** Takes the favorite away into the open removal, which [undoRemoval] can bring back for a minute. */
-    suspend fun removeFavorite(itemId: String): LibraryResult<Unit> {
+    suspend fun removeFavorite(itemId: String): LibraryResult<Unit> = failing("Post could not be removed") {
         val now = clock()
         val (remoteId, released) = db.write { c ->
             c.transaction {
@@ -70,28 +89,28 @@ class Library(
             }
         }
         releaseFiles(paths.root, released)
-        if (remoteId == null) return LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Favorite was not found")
+        if (remoteId == null) return@failing LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Favorite was not found")
         emit(setOf(ChangeKind.Favorites, ChangeKind.Items), listOf(LibraryDelta.FavoriteRemoved(itemId, remoteId)))
-        return LibraryResult.Ok(Unit)
+        LibraryResult.Ok(Unit)
     }
 
     /** The open removal's id, if its hold has not ended. */
-    suspend fun currentRemoval(): String? {
+    suspend fun currentRemoval(): String? = orElse({ null }) {
         val now = clock()
         val (id, released) = db.write { c -> c.transaction { c.expireRemovals(now).let { c.openRemoval() to it } } }
         releaseFiles(paths.root, released)
-        return id
+        id
     }
 
     /** Drops removals whose hold ended and deletes the files of items nothing references. */
-    suspend fun expireRemovals() {
+    suspend fun expireRemovals() = orElse({}) {
         val now = clock()
         val released = db.write { c -> c.transaction { c.expireRemovals(now) } }
         releaseFiles(paths.root, released)
     }
 
     /** Puts removal [id] back; NotFound when it is unknown or its hold ended. */
-    suspend fun undoRemoval(id: String): LibraryResult<UndoResult> {
+    suspend fun undoRemoval(id: String): LibraryResult<UndoResult> = failing("Could not undo") {
         val now = clock()
         val outcome = db.write { c ->
             c.transaction {
@@ -103,51 +122,57 @@ class Library(
         val (undo, hadAlbums) = outcome
         releaseFiles(paths.root, undo.releasedPaths)
         val result = undo.result
-            ?: return LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Removal can no longer be undone")
+            ?: return@failing LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Removal can no longer be undone")
         val kinds = mutableSetOf(ChangeKind.Favorites, ChangeKind.Items)
         if (hadAlbums || result.albumId != null) kinds.add(ChangeKind.Albums)
         emit(kinds)
-        return LibraryResult.Ok(result)
+        LibraryResult.Ok(result)
     }
 
     /** Remote id to item id for the favorites among [remoteIds] (the first 500 distinct ones are looked up). */
     suspend fun favoriteIds(remoteIds: List<String>): Map<String, String> {
         val ids = remoteIds.distinct().take(500)
-        return db.read { c ->
-            val out = LinkedHashMap<String, String>()
-            inChunks(ids, 200) { chunk ->
-                c.query(
-                    "select saved_items.remote_id, saved_items.id from favorites " +
-                        "join saved_items on saved_items.id = favorites.item_id " +
-                        "where saved_items.source = 'gelbooru' and saved_items.remote_id in (${chunk.joinToString(",") { "?" }})",
-                    *chunk.toTypedArray(),
-                ) { it.getText(0) to it.getText(1) }.forEach { (remote, item) -> out[remote] = item }
+        return orElse({ emptyMap() }) {
+            db.read { c ->
+                val out = LinkedHashMap<String, String>()
+                inChunks(ids, 200) { chunk ->
+                    c.query(
+                        "select saved_items.remote_id, saved_items.id from favorites " +
+                            "join saved_items on saved_items.id = favorites.item_id " +
+                            "where saved_items.source = 'gelbooru' and saved_items.remote_id in (${chunk.joinToString(",") { "?" }})",
+                        *chunk.toTypedArray(),
+                    ) { it.getText(0) to it.getText(1) }.forEach { (remote, item) -> out[remote] = item }
+                }
+                out
             }
-            out
         }
     }
 
     /** The cached category of each of [names]; "unknown" for tags never seen. */
-    suspend fun cachedTagCategories(names: List<String>): Map<String, String> = db.read { c ->
-        val out = LinkedHashMap<String, String>()
-        for (name in names) out[name] = "unknown"
-        for (tag in c.readCachedTags("gelbooru", names)) if (tag.category.isNotEmpty()) out[tag.name] = tag.category
-        out
+    suspend fun cachedTagCategories(names: List<String>): Map<String, String> = orElse({ names.associateWith { "unknown" } }) {
+        db.read { c ->
+            val out = LinkedHashMap<String, String>()
+            for (name in names) out[name] = "unknown"
+            for (tag in c.readCachedTags("gelbooru", names)) if (tag.category.isNotEmpty()) out[tag.name] = tag.category
+            out
+        }
     }
 
     /** The whole favorites list for [query], in [sort] order (an unknown sort reads as "Date added"). */
     suspend fun favoritesPage(query: String, sort: String): CollectionPage {
         val order = collectionSort(sort)
-        val result = db.read { c ->
-            val found = c.searchItems(SearchSpec(SearchSpec.Scope.Favorites, query = query, sort = order))
-            c.presentItems(found.rows) to found.explanation
+        val result = orElse({ emptyList<LibraryPost>() to "" }) {
+            db.read { c ->
+                val found = c.searchItems(SearchSpec(SearchSpec.Scope.Favorites, query = query, sort = order))
+                c.presentItems(found.rows) to found.explanation
+            }
         }
         return CollectionPage(result.first, query, query.isNotEmpty(), result.second, order)
     }
 
     /** Tags of the favorites that start with [pattern], most used first. */
     suspend fun favoriteSuggestions(pattern: String): List<TagSuggestion> =
-        db.read { c -> c.suggestTags(SearchSpec.Scope.Favorites, null, pattern) }
+        orElse({ emptyList() }) { db.read { c -> c.suggestTags(SearchSpec.Scope.Favorites, null, pattern) } }
 
     // ---- albums ----
 
@@ -162,73 +187,84 @@ class Library(
         return result
     }
 
-    suspend fun listAlbums(): AlbumCollection = db.read { c -> c.listAlbumCollection(paths) }
+    suspend fun listAlbums(): AlbumCollection =
+        orElse({ AlbumCollection(emptyList(), AlbumSidebar(emptyList(), emptyList())) }) { db.read { c -> c.listAlbumCollection(paths) } }
 
     suspend fun albumPage(id: String, query: String, sort: String): LibraryResult<AlbumPage> {
         val order = collectionSort(sort)
-        return db.read { c ->
-            val album = c.readAlbum(paths, id) ?: return@read LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Album was not found")
-            val found = c.searchItems(SearchSpec(SearchSpec.Scope.Album, albumId = id, query = query, sort = order))
-            LibraryResult.Ok(AlbumPage(album, CollectionPage(c.presentItems(found.rows), query, query.isNotEmpty(), found.explanation, order)))
+        return failing("Album could not be loaded") {
+            db.read { c ->
+                val album = c.readAlbum(paths, id) ?: return@read LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Album was not found")
+                val found = c.searchItems(SearchSpec(SearchSpec.Scope.Album, albumId = id, query = query, sort = order))
+                LibraryResult.Ok(AlbumPage(album, CollectionPage(c.presentItems(found.rows), query, query.isNotEmpty(), found.explanation, order)))
+            }
         }
     }
 
     /** Every post of the album in Date added order, for the cover editor. */
-    suspend fun albumPosts(id: String): List<LibraryPost> = db.read { c ->
-        c.presentItems(c.searchItems(SearchSpec(SearchSpec.Scope.Album, albumId = id)).rows)
+    suspend fun albumPosts(id: String): List<LibraryPost> = orElse({ emptyList() }) {
+        db.read { c -> c.presentItems(c.searchItems(SearchSpec(SearchSpec.Scope.Album, albumId = id)).rows) }
     }
 
     suspend fun albumSuggestions(id: String, pattern: String): List<TagSuggestion> =
-        db.read { c -> c.suggestTags(SearchSpec.Scope.Album, id, pattern) }
+        orElse({ emptyList() }) { db.read { c -> c.suggestTags(SearchSpec.Scope.Album, id, pattern) } }
 
     /** (album id, item id) for each album holding the item, named by [itemId] or else by the source's [remoteId]. */
     suspend fun albumMemberships(itemId: String?, remoteId: String?): List<Pair<String, String>> =
-        db.read { c -> c.albumMemberships(itemId, remoteId) }
+        orElse({ emptyList() }) { db.read { c -> c.albumMemberships(itemId, remoteId) } }
 
-    suspend fun createAlbum(name: String): LibraryResult<Album> {
+    suspend fun createAlbum(name: String): LibraryResult<Album> = failing("Album could not be created") {
         val now = clock()
-        return albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.createAlbum(paths, name, now) } })
+        albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.createAlbum(paths, name, now) } })
     }
 
-    suspend fun renameAlbum(id: String, name: String): LibraryResult<Album> {
+    suspend fun renameAlbum(id: String, name: String): LibraryResult<Album> = failing("Album could not be renamed") {
         val now = clock()
-        return albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.renameAlbum(paths, id, name, now) } })
+        albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.renameAlbum(paths, id, name, now) } })
     }
 
     /** Pins the album at [position] (first when null), or unpins it; [keepOpen] leaves an unpinned album in the temporary list. */
-    suspend fun pinAlbum(id: String, pinned: Boolean, position: Int?, keepOpen: Boolean): LibraryResult<AlbumSidebar> {
-        val now = clock()
-        return albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.pinAlbum(paths, id, pinned, position, keepOpen, now) } })
+    suspend fun pinAlbum(id: String, pinned: Boolean, position: Int?, keepOpen: Boolean): LibraryResult<AlbumSidebar> =
+        failing(ALBUM_UPDATE) {
+            val now = clock()
+            albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.pinAlbum(paths, id, pinned, position, keepOpen, now) } })
     }
 
-    suspend fun openTemporaryAlbum(id: String): LibraryResult<AlbumSidebar> {
+    suspend fun openTemporaryAlbum(id: String): LibraryResult<AlbumSidebar> = failing(ALBUM_UPDATE) {
         val now = clock()
-        return albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.openTemporaryAlbum(paths, id, now) } })
+        albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.openTemporaryAlbum(paths, id, now) } })
     }
 
-    suspend fun closeTemporaryAlbum(id: String): LibraryResult<AlbumSidebar> =
+    suspend fun closeTemporaryAlbum(id: String): LibraryResult<AlbumSidebar> = failing(ALBUM_UPDATE) {
         albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.closeTemporaryAlbum(paths, id) } })
+    }
 
     /** Sets the manual cover: four item ids (null = empty), all members of the album. */
-    suspend fun setAlbumCover(id: String, slots: List<String?>): LibraryResult<Album> {
+    suspend fun setAlbumCover(id: String, slots: List<String?>): LibraryResult<Album> = failing(COVER_SAVE) {
         val now = clock()
         val result = albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.saveAlbumCover(paths, id, slots, now) } })
         if (result is LibraryResult.Ok) onManualCover(CoverTable.Albums, id, result.value.cover.faces.map { it?.itemId })
-        return result
+        result
     }
 
     /** Deletes the album into the open removal; returns the removal's id for [undoRemoval]. */
     suspend fun deleteAlbum(id: String): LibraryResult<String> {
         val now = clock()
-        val outcome = db.write { c -> c.transaction { c.deleteAlbum(id, now) } }
-            ?: return LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Album was not found")
-        releaseFiles(paths.root, outcome.second)
-        db.write { c -> c.releaseUnreferencedCoverPreviews(paths) }
+        val outcome = failing("Album could not be deleted") {
+            db.write { c -> c.transaction { c.deleteAlbum(id, now) } }?.let { LibraryResult.Ok(it) }
+                ?: LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Album was not found")
+        }
+        if (outcome !is LibraryResult.Ok) return outcome as LibraryResult.Failed
+        releaseFiles(paths.root, outcome.value.second)
+        sweepCoverPreviews()
         emit(setOf(ChangeKind.Albums, ChangeKind.Items))
-        return LibraryResult.Ok(outcome.first)
+        return LibraryResult.Ok(outcome.value.first)
     }
 
-    suspend fun addAlbumItem(albumId: String, src: SaveSource): LibraryResult<SaveResult> {
+    /** Deletes preview files no cover references; run after the write that dropped them has committed. */
+    private suspend fun sweepCoverPreviews() = orElse({}) { db.write { c -> c.releaseUnreferencedCoverPreviews(paths) } }
+
+    suspend fun addAlbumItem(albumId: String, src: SaveSource): LibraryResult<SaveResult> = failing(ALBUM_UPDATE) {
         val now = clock()
         val (saved, remoteId) = db.write { c ->
             if (!c.albumExists(albumId)) return@write LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Album was not found") to ""
@@ -237,18 +273,18 @@ class Library(
                 is SaveSource.Remote -> c.saveAlbumMembership(src.metadata, albumId, now) to src.metadata.remoteId
             }
         }
-        if (saved !is LibraryResult.Ok) return saved
+        if (saved !is LibraryResult.Ok) return@failing saved
         val added = saved.value.added
         emit(
             setOf(ChangeKind.Albums, ChangeKind.Items, ChangeKind.Jobs),
             if (added) listOf(LibraryDelta.AlbumItemAdded(albumId, saved.value.itemId)) else emptyList(),
         )
         if (added) onAlbumItemAdded(albumId)
-        return saved
+        saved
     }
 
     /** Takes the item out of the album into the open removal, which [undoRemoval] can bring back for a minute. */
-    suspend fun removeAlbumItem(albumId: String, itemId: String): LibraryResult<Unit> {
+    suspend fun removeAlbumItem(albumId: String, itemId: String): LibraryResult<Unit> = failing(ALBUM_UPDATE) {
         val now = clock()
         val (removed, released) = db.write { c ->
             c.transaction {
@@ -258,9 +294,9 @@ class Library(
             }
         }
         releaseFiles(paths.root, released)
-        if (!removed) return LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Album post was not found")
+        if (!removed) return@failing LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Album post was not found")
         emit(setOf(ChangeKind.Albums, ChangeKind.Items), listOf(LibraryDelta.AlbumItemRemoved(albumId, itemId)))
-        return LibraryResult.Ok(Unit)
+        LibraryResult.Ok(Unit)
     }
 
     // ---- saved searches ----
@@ -269,36 +305,57 @@ class Library(
         if (type.isNotEmpty() && type !in SAVED_SEARCH_TYPES) {
             return LibraryResult.Failed(LibraryResult.Failed.Code.BadRequest, "Saved search type is invalid")
         }
-        return LibraryResult.Ok(db.read { c -> c.listSavedSearches(paths, q, type) })
+        return failing("Saved searches could not be loaded") { LibraryResult.Ok(db.read { c -> c.listSavedSearches(paths, q, type) }) }
     }
 
-    suspend fun getSavedSearch(id: String): LibraryResult<SavedSearch> =
+    suspend fun getSavedSearch(id: String): LibraryResult<SavedSearch> = failing("Saved search could not be loaded") {
         db.read { c -> c.readSavedSearch(paths, id) }?.let { LibraryResult.Ok(it) }
             ?: LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Saved search was not found")
-
-    suspend fun matchSavedSearch(applied: AppliedSearch): SavedSearch? = db.read { c -> c.matchSavedSearch(paths, applied) }
-
-    suspend fun createSavedSearch(applied: AppliedSearch, type: String, name: String?): LibraryResult<SavedSearch> {
-        val now = clock()
-        return albumWrite(setOf(ChangeKind.Saved), db.write { c -> c.transaction { c.createSavedSearch(paths, applied, type, name, now) } })
     }
 
-    suspend fun updateSavedSearch(id: String, name: String?, type: String?): LibraryResult<SavedSearch> {
-        val now = clock()
-        return albumWrite(setOf(ChangeKind.Saved), db.write { c -> c.transaction { c.updateSavedSearch(paths, id, name, type, now) } })
+    suspend fun matchSavedSearch(applied: AppliedSearch): SavedSearch? =
+        orElse({ null }) { db.read { c -> c.matchSavedSearch(paths, applied) } }
+
+    suspend fun createSavedSearch(applied: AppliedSearch, type: String, name: String?): LibraryResult<SavedSearch> =
+        failing("Search could not be saved") {
+            val now = clock()
+            albumWrite(setOf(ChangeKind.Saved), db.write { c -> c.transaction { c.createSavedSearch(paths, applied, type, name, now) } })
+    }
+
+    suspend fun updateSavedSearch(id: String, name: String?, type: String?): LibraryResult<SavedSearch> =
+        failing("Saved search could not be updated") {
+            val now = clock()
+            albumWrite(setOf(ChangeKind.Saved), db.write { c -> c.transaction { c.updateSavedSearch(paths, id, name, type, now) } })
     }
 
     suspend fun deleteSavedSearch(id: String): LibraryResult<Unit> {
-        val removed = db.write { c -> c.transaction { c.deleteSavedSearch(paths, id) } }
-        if (!removed) return LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Saved search was not found")
+        val removed = failing("Saved search could not be deleted") {
+            LibraryResult.Ok(db.write { c -> c.transaction { c.deleteSavedSearch(id) } })
+        }
+        if (removed !is LibraryResult.Ok) return removed as LibraryResult.Failed
+        if (!removed.value) return LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Saved search was not found")
+        // After the delete has committed, as deleteAlbum does: no files go while the transaction is open.
+        sweepCoverPreviews()
         emit(setOf(ChangeKind.Saved))
         return LibraryResult.Ok(Unit)
     }
 
-    suspend fun setSavedSearchCover(id: String, slots: List<String?>): LibraryResult<SavedSearch> {
+    suspend fun setSavedSearchCover(id: String, slots: List<String?>): LibraryResult<SavedSearch> = failing(COVER_SAVE) {
         val now = clock()
         val result = albumWrite(setOf(ChangeKind.Saved), db.write { c -> c.transaction { c.saveSavedSearchCover(paths, id, slots, now) } })
         if (result is LibraryResult.Ok) onManualCover(CoverTable.SavedSearches, id, result.value.cover.faces.map { it?.itemId })
-        return result
+        result
     }
 }
+
+private const val ALBUM_UPDATE = "Album could not be updated"
+private const val COVER_SAVE = "Cover could not be saved"
+
+/**
+ * True for an error of the SQLite engine. On Android `androidx.sqlite.SQLiteException` is
+ * `android.database.SQLException`; host tests load the JVM driver, whose exception is a class of
+ * that name instead.
+ */
+internal fun isSqliteError(e: Throwable): Boolean =
+    e is SQLiteException || e.javaClass.name == "androidx.sqlite.SQLiteException"
+

@@ -59,6 +59,8 @@ import org.panbooru.backend.library.Album
 import org.panbooru.backend.library.Library
 import org.panbooru.backend.library.LibraryResult
 import org.panbooru.backend.library.SaveSource
+import org.panbooru.backend.library.itemId
+import org.panbooru.backend.library.remoteId
 
 /** Album names are at most this long (after trimming, as the library checks). */
 private const val NAME_MAX = 80
@@ -113,8 +115,8 @@ private fun AlbumChoices(library: Library, post: SaveSource, toaster: Toaster) {
     var creating by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
 
-    val remoteId = (post as? SaveSource.Remote)?.metadata?.remoteId
-    val itemId = (post as? SaveSource.Item)?.itemId
+    val remoteId = post.remoteId
+    val itemId = post.itemId
 
     suspend fun refresh() {
         albums = library.listAlbums().albums

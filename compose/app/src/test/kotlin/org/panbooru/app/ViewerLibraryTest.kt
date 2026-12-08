@@ -23,12 +23,16 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.panbooru.app.explore.ExploreViewModel
+import org.panbooru.app.gallery.PostList
+import org.panbooru.app.library.CollectionViewModel
+import org.panbooru.app.shell.ListId
 import org.panbooru.app.shell.ToastHost
 import org.panbooru.app.shell.LocalToaster
 import org.panbooru.app.shell.Toaster
 import org.panbooru.app.theme.PanbooruTheme
 import org.panbooru.app.viewer.ViewerScreen
 import org.panbooru.backend.library.Library
+import org.panbooru.backend.library.LibraryResult
 import org.panbooru.backend.library.SaveSource
 import org.panbooru.backend.source.MediaType
 import org.panbooru.backend.source.Post
@@ -37,6 +41,7 @@ import org.panbooru.backend.source.Source
 import org.panbooru.backend.source.SourceResult
 import org.panbooru.backend.source.Tag
 import org.panbooru.core.library.PostMetadata
+import org.panbooru.store.exec
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.RuntimeEnvironment
@@ -85,18 +90,27 @@ class ViewerLibraryTest {
         val vm = ExploreViewModel(SavableSource(), backend.libraryState)
         rule.runOnUiThread { vm.width(400.0); vm.submit("") }
         await { vm.items.value.size == 5 }
+        showViewer(start, vm)
+        return vm
+    }
+
+    private fun showViewer(start: Int, list: PostList, onClose: () -> Unit = {}, closeWhenEmpty: Boolean = false) {
         rule.setContent {
             PanbooruTheme {
                 CompositionLocalProvider(LocalBackend provides backend, LocalToaster provides toaster) {
                     Box(Modifier.fillMaxSize()) {
-                        ViewerScreen(start = start, list = vm, onClose = {}, onTag = {})
+                        ViewerScreen(start = start, list = list, onClose = onClose, onTag = {}, closeWhenEmpty = closeWhenEmpty)
                         ToastHost(toaster, Modifier.align(Alignment.BottomCenter))
                     }
                 }
             }
         }
-        return vm
     }
+
+    private fun shows(text: String) = rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+
+    private fun save(id: String): String =
+        runBlocking { (library.addFavorite(SavableSource().saveSourceFor(Post(id, listOf("tag_$id"), 600, 400, "general", 3, null, MediaType.Image))) as LibraryResult.Ok).value.itemId }
 
     /**
      * Waits for [done]. Library calls answer on the store's threads and resume on the main
@@ -132,6 +146,52 @@ class ViewerLibraryTest {
         await { "p2" in favorites() }
         await { vm.items.value[2].favorite }
         rule.onNodeWithTag("favorite-filled").assertIsDisplayed()
+    }
+
+    @Test
+    fun undoOfAReplacedRemovalSaysItCouldNot() {
+        save("p2")
+        val p3 = save("p3")
+        val vm = show(2)
+        await { vm.items.value[2].favorite }
+        rule.onNodeWithTag("favorite-filled").performClick()
+        await { shows("Removed from Favorites") }
+        val first = toaster.current!!
+        // A second removal replaces the first: the first toast's Undo has nothing to put back.
+        runBlocking { library.removeFavorite(p3) }
+        rule.runOnUiThread { toaster.runAction(first) }
+        await { shows("Could not undo") }
+        assertTrue("p2" !in favorites())
+    }
+
+    @Test
+    fun aFailingFavoriteIsAToastNotACrash() {
+        val vm = show(1)
+        // A database that cannot write (here its table is gone) answers a failure, not an exception.
+        runBlocking { library.db.write { c -> c.exec("pragma foreign_keys = off"); c.exec("drop table favorites") } }
+        rule.onNodeWithTag("favorite").performClick()
+        await { shows("Favorites could not be updated.") }
+        assertTrue(!vm.items.value[1].favorite)
+        rule.onNodeWithTag("viewer").assertIsDisplayed()
+    }
+
+    @Test
+    fun unfavoritingTheLastFavoriteClosesTheViewerWithUndo() {
+        save("p0")
+        val vm = CollectionViewModel(ListId.Favorites, backend.libraryState, SavableSource())
+        try {
+            await { vm.items.value.size == 1 }
+            var closed = false
+            showViewer(0, vm, onClose = { closed = true }, closeWhenEmpty = true)
+            rule.onNodeWithTag("favorite-filled").performClick()
+            await { closed }
+            await { shows("Removed from Favorites") }
+            rule.onNodeWithText("Undo").performClick()
+            await { "p0" in favorites() }
+            await { vm.items.value.size == 1 }
+        } finally {
+            rule.runOnUiThread { vm.close() }
+        }
     }
 
     @Test

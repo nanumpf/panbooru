@@ -243,6 +243,24 @@ class SavedSearchesTest {
     }
 
     @Test
+    fun coverEditorSaysWhyTheQueryFailed() {
+        val s = create("cat_ears")
+        val failing = object : Source by source {
+            override suspend fun search(tags: String, page: Int): SourceResult<SearchPage> =
+                SourceResult.Failure(SourceResult.Reason.Credentials, "Add your Gelbooru API key in Settings to search.")
+        }
+        rule.setContent {
+            PanbooruTheme {
+                CompositionLocalProvider(LocalBackend provides backend, LocalToaster provides Toaster()) {
+                    CoverEditor(CoverTarget.Saved(s.id), onDone = {}, source = failing)
+                }
+            }
+        }
+        await { rule.shows("Add your Gelbooru API key in Settings to search.") }
+        assertTrue(!rule.shows("No images to choose from yet."))
+    }
+
+    @Test
     fun openingASavedSearchRefreshesItsCoverFromTheFirstPage() {
         val s = create("cat_ears")
         val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())

@@ -25,7 +25,7 @@ sealed interface LibraryResult<out T> {
     data class Ok<T>(val value: T) : LibraryResult<T>
 
     data class Failed(val code: Code, val message: String, val matchId: String? = null) : LibraryResult<Nothing> {
-        enum class Code { BadRequest, NotFound, Conflict }
+        enum class Code { BadRequest, NotFound, Conflict, Internal }
     }
 }
 
@@ -41,12 +41,23 @@ sealed interface LibraryDelta {
 data class LibraryChange(val kinds: Set<ChangeKind>, val deltas: List<LibraryDelta> = emptyList())
 
 sealed interface SaveSource {
-    /** A post as the source handed it out. */
-    data class Remote(val metadata: PostMetadata) : SaveSource
+    /**
+     * A post as the source handed it out. [metadata] holds upstream URLs, so only the backend
+     * reads it (and [toString] leaves it out); the UI asks [remoteId].
+     */
+    data class Remote(internal val metadata: PostMetadata) : SaveSource {
+        override fun toString() = "Remote(remoteId=${metadata.remoteId})"
+    }
 
     /** An item already in the library, saved again from its stored snapshot. */
     data class Item(val itemId: String) : SaveSource
 }
+
+/** The source's post id of a [SaveSource.Remote], else null. */
+val SaveSource.remoteId: String? get() = (this as? SaveSource.Remote)?.metadata?.remoteId
+
+/** The library item of a [SaveSource.Item], else null. */
+val SaveSource.itemId: String? get() = (this as? SaveSource.Item)?.itemId
 
 /** [membership] is "favorite" or "album"; [original] is "queued" or "ready". */
 data class SaveResult(

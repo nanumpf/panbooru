@@ -156,11 +156,10 @@ internal fun SQLiteConnection.updateSavedSearch(
 }
 
 /** Deletes saved search [id]; true when a row went. */
-internal fun SQLiteConnection.deleteSavedSearch(paths: LibraryPaths, id: String): Boolean {
+/** Deletes the row only: the caller sweeps cover previews once the transaction has committed. */
+internal fun SQLiteConnection.deleteSavedSearch(id: String): Boolean {
     exec("delete from saved_searches where id = ?", id)
-    if (query("select changes()") { it.getLong(0) }.first() <= 0) return false
-    releaseUnreferencedCoverPreviews(paths)
-    return true
+    return query("select changes()") { it.getLong(0) }.first() > 0
 }
 
 /** Saves a manual cover; slots are remote post ids of the applied query, not library members. */

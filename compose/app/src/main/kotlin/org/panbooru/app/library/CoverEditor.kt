@@ -72,8 +72,11 @@ sealed interface CoverTarget {
 /** An image the cover can use: a library item, drawn by [image], found by its [tags]. */
 data class CoverPick(val itemId: String, val image: Any?, val tags: List<String>)
 
-/** What the editor opens with: the four current slots (primary first) and the candidates. */
-class CoverDraft(val slots: List<CoverPick?>, val candidates: List<CoverPick>)
+/**
+ * What the editor opens with: the four current slots (primary first) and the candidates.
+ * [candidatesError] says why there are no candidates when finding them failed (offline, no API key).
+ */
+class CoverDraft(val slots: List<CoverPick?>, val candidates: List<CoverPick>, val candidatesError: String? = null)
 
 /** Loads and stores one target's cover. */
 interface CoverModel {
@@ -113,9 +116,10 @@ private class SavedCover(private val library: Library, private val source: Sourc
 
     override suspend fun load(): CoverDraft? {
         val saved = (library.getSavedSearch(id) as? LibraryResult.Ok)?.value ?: return null
-        val posts = (source.search(saved.applied.query, 0) as? SourceResult.Ok)?.value?.posts.orEmpty()
+        val found = source.search(saved.applied.query, 0)
+        val posts = (found as? SourceResult.Ok)?.value?.posts.orEmpty()
         val candidates = posts.map { CoverPick(it.id, MediaKey(it.id, MediaKey.Variant.Preview), it.tags) }
-        return CoverDraft(slotsOf(saved.cover, candidates, ::savedFaceImage), candidates)
+        return CoverDraft(slotsOf(saved.cover, candidates, ::savedFaceImage), candidates, (found as? SourceResult.Failure)?.message)
     }
 
     override suspend fun save(slots: List<String?>): String? = when (val r = library.setSavedSearchCover(id, slots)) {
@@ -182,6 +186,7 @@ private fun EditorContent(model: CoverModel, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     var draft by remember { mutableStateOf<List<CoverPick?>>(List(SLOTS) { null }) }
     var candidates by remember { mutableStateOf<List<CoverPick>?>(null) }
+    var candidatesError by remember { mutableStateOf<String?>(null) }
     var chosen by remember { mutableIntStateOf(-1) }
     var query by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
@@ -195,6 +200,7 @@ private fun EditorContent(model: CoverModel, onDone: () -> Unit) {
         }
         draft = loaded.slots + List(SLOTS - loaded.slots.size) { null }
         candidates = loaded.candidates
+        candidatesError = loaded.candidatesError
     }
 
     val ids = draft.mapNotNull { it?.itemId }
@@ -277,6 +283,11 @@ private fun EditorContent(model: CoverModel, onDone: () -> Unit) {
                     )
                     when {
                         all == null -> CircularProgressIndicator(Modifier.padding(24.dp).size(28.dp), color = PbColors.textMuted, strokeWidth = 2.5.dp)
+                        all.isEmpty() && candidatesError != null -> Text(
+                            candidatesError.orEmpty(),
+                            color = PbColors.red,
+                            modifier = Modifier.padding(24.dp).testTag("cover-candidates-error"),
+                        )
                         visible.isEmpty() -> Text(
                             if (all.isEmpty()) "No images to choose from yet." else "No matching images.",
                             color = PbColors.textFaint,

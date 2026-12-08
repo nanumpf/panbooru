@@ -74,6 +74,15 @@ class DatabaseTest {
     }
 
     @Test
+    fun unreadableFileIsAFixedMessage() {
+        file.writeText("this is not a database, it only says so at some length to fill a page header")
+        val result = Database.open(file) as OpenResult.Failed
+        // SQLite's own text (paths, error codes) never reaches the UI; the class name goes to the log.
+        assertEquals("The library could not be opened.", result.message)
+        assertEquals("SQLiteException", result.cause)
+    }
+
+    @Test
     fun foreignKeysOn() = runBlocking {
         val db = openOk()
         val e = assertThrows(Exception::class.java) {

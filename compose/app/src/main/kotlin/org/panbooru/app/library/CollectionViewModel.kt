@@ -91,6 +91,8 @@ class CollectionViewModel(
     override val items: StateFlow<List<GalleryItem>> = _items.asStateFlow()
 
     private var library: Library? = null
+    /** Album lists: remote id to the item id of its favorite (which may be another item than the album's). */
+    private var favoriteItems: Map<String, String> = emptyMap()
     private var loadJob: Job? = null
     private var suggestJob: Job? = null
 
@@ -180,8 +182,12 @@ class CollectionViewModel(
 
     override fun saveSourceOf(index: Int): SaveSource? = _state.value.posts.getOrNull(index)?.let { SaveSource.Item(it.id) }
 
-    override fun favoriteItemOf(index: Int): String? =
-        _items.value.getOrNull(index)?.takeIf { it.favorite }?.let { _state.value.posts.getOrNull(index)?.id }
+    /** The heart follows the post's remote id, so in an album the favorite is looked up the same way (as Explore does). */
+    override fun favoriteItemOf(index: Int): String? {
+        if (_items.value.getOrNull(index)?.favorite != true) return null
+        val post = _state.value.posts.getOrNull(index) ?: return null
+        return if (list == ListId.Favorites) post.id else favoriteItems[post.remoteId]
+    }
 
     /** Stops loading and listening; the model is not used after this. */
     fun close() {
@@ -207,10 +213,10 @@ class CollectionViewModel(
                 }
                 else -> library.favoritesPage(query, sort)
             }
-            val favorites: Set<String> = if (list == ListId.Favorites) {
-                page.posts.mapTo(HashSet()) { it.remoteId }
+            val favoriteMap: Map<String, String> = if (list == ListId.Favorites) {
+                page.posts.associate { it.remoteId to it.id }
             } else {
-                page.posts.map { it.remoteId }.distinct().chunked(LOOKUP_BATCH).flatMapTo(HashSet()) { library.favoriteIds(it).keys }
+                page.posts.map { it.remoteId }.distinct().chunked(LOOKUP_BATCH).fold(HashMap()) { map, ids -> map.apply { putAll(library.favoriteIds(ids)) } }
             }
             layout.clear()
             layout.append(page.posts.map { GalleryPost(it.id, it.shownWidth().toDouble(), it.shownHeight().toDouble()) })
@@ -227,7 +233,8 @@ class CollectionViewModel(
                     notFound = false,
                 )
             }
-            _items.value = page.posts.map { it.toItem(it.remoteId in favorites) }
+            favoriteItems = favoriteMap
+            _items.value = page.posts.map { it.toItem(it.remoteId in favoriteMap) }
         }
     }
 

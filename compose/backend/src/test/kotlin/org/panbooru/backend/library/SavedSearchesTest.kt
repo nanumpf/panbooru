@@ -14,6 +14,8 @@ import org.panbooru.core.library.MEDIA_CHOICES
 import org.panbooru.core.library.RATING_CHOICES
 import org.panbooru.core.library.fromQuery
 import org.panbooru.store.exec
+import org.panbooru.store.query
+import java.io.File
 
 class SavedSearchesTest {
     @get:Rule
@@ -142,5 +144,21 @@ class SavedSearchesTest {
         ok(t.library.deleteSavedSearch(s.id))
         assertEquals(LibraryResult.Failed.Code.NotFound, code(t.library.deleteSavedSearch(s.id)))
         assertEquals(0, t.count("select count(*) from saved_searches"))
+    }
+
+    @Test
+    fun deleteSweepsPreviewsAfterTheDeleteCommitted() = runBlocking {
+        val s = ok(t.library.createSavedSearch(AppliedSearch.fromQuery("c"), "search", null))
+        ok(t.library.setSavedSearchCover(s.id, listOf("101", null, null, null)))
+        val preview = File(t.paths.coverPreviews.apply { mkdirs() }, "101.webp").apply { writeText("p") }
+        // The sweep runs on the writer thread; the reader sees only committed rows.
+        var rowsSeenBySweep = -1L
+        t.paths.afterReferencedQuery = {
+            rowsSeenBySweep = runBlocking { t.db.read { c -> c.query("select count(*) from saved_searches") { it.getLong(0) }.first() } }
+        }
+        ok(t.library.deleteSavedSearch(s.id))
+        t.paths.afterReferencedQuery = {}
+        assertEquals(0L, rowsSeenBySweep)
+        assertEquals(false, preview.exists())
     }
 }

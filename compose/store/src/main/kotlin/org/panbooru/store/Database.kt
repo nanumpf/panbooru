@@ -15,7 +15,11 @@ import java.util.concurrent.Executors
 
 sealed interface OpenResult {
     data class Ok(val db: Database) : OpenResult
-    data class Failed(val message: String) : OpenResult
+    /**
+     * [message] is for the UI. [cause] is the class name of the error behind it, for the redacted
+     * log (null for the newer-schema refusal); SQLite's own text is never kept, it may hold paths.
+     */
+    data class Failed(val message: String, val cause: String? = null) : OpenResult
 }
 
 /**
@@ -49,6 +53,9 @@ class Database private constructor(
     companion object {
         private const val BUSY_TIMEOUT_MS = 5000
 
+        /** What the UI says when the database could not be opened or migrated. */
+        const val OPEN_FAILED = "The library could not be opened."
+
         /**
          * Creates [file]'s directory and database, migrates it and returns it. Blocks: call it off
          * the main thread.
@@ -74,7 +81,7 @@ class Database private constructor(
                 return OpenResult.Ok(db)
             } catch (t: Throwable) {
                 db.close()
-                return OpenResult.Failed(t.message ?: t.javaClass.simpleName)
+                return OpenResult.Failed(OPEN_FAILED, t.javaClass.simpleName)
             }
         }
 

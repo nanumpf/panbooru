@@ -16,6 +16,7 @@ import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import org.panbooru.backend.library.Library
 import org.panbooru.backend.library.LibraryPaths
+import org.panbooru.backend.library.isSqliteError
 import org.panbooru.backend.library.parseSnapshot
 import org.panbooru.backend.source.MediaKey
 import org.panbooru.store.Database
@@ -59,7 +60,13 @@ class ItemMedia(
     /** Throws [IOException] when the item is unknown, the fetch fails or the image cannot be rendered. */
     suspend fun get(key: ItemMediaKey): File {
         if (!ID_WORD.matches(key.itemId)) throw IOException("unknown media")
-        val source = db.read { c -> c.itemSource(key.itemId) } ?: throw IOException("unknown media")
+        val source = try {
+            db.read { c -> c.itemSource(key.itemId) }
+        } catch (e: Exception) {
+            // A database error is a missing file to the viewer and Coil, which expect IOException.
+            if (!isSqliteError(e)) throw e
+            throw IOException("library unavailable")
+        } ?: throw IOException("unknown media")
         val original = source.originalPath?.let { withContext(io) { resolveStored(it) } }
         if (original != null && key.variant == MediaKey.Variant.File) return original
         files.cachedAs(key.variant, cacheId(key.itemId))?.let { return it }
