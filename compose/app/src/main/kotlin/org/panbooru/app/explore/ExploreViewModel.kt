@@ -212,8 +212,8 @@ class ExploreViewModel(
     override fun tagsOf(index: Int): List<TagRef> =
         _state.value.posts.getOrNull(index)?.tags.orEmpty().map { TagRef(it, "unknown") }
 
-    override fun infoOf(index: Int): PostInfo {
-        val post = _state.value.posts[index]
+    override fun infoOf(index: Int): PostInfo? {
+        val post = _state.value.posts.getOrNull(index) ?: return null
         return PostInfo(post.width, post.height, post.rating, post.score?.toDouble(), post.postedAtMs)
     }
 

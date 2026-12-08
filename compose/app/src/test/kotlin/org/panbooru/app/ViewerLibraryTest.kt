@@ -59,7 +59,8 @@ private class SavableSource : Source {
             tags = post.tags,
             width = post.width.toDouble(),
             height = post.height.toDouble(),
-            fileUrl = "https://img4.gelbooru.com/images/aa/bb/${post.id}.jpg",
+            // A host the destination policy refuses: media fails locally (OfflineTestApp).
+            fileUrl = "https://media.invalid/images/aa/bb/${post.id}.jpg",
             rating = post.rating,
         ),
     )

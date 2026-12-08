@@ -110,10 +110,13 @@ fun slotsOf(cover: Cover, candidates: List<CoverPick>): List<CoverPick?> = cover
     face?.let { f -> candidates.firstOrNull { it.itemId == f.itemId } ?: CoverPick(f.itemId, f.imageKey(), emptyList()) }
 }
 
-/** The [CoverModel] for [target]. Saved searches need the saved-search screens' model. */
-fun coverModel(library: Library, target: CoverTarget): CoverModel = when (target) {
+/**
+ * The [CoverModel] for [target], or null when this file has none for it: a saved search's model
+ * (a fresh run of its query) comes from the saved-search screens through [CoverEditor]'s `cover`.
+ */
+fun coverModel(library: Library, target: CoverTarget): CoverModel? = when (target) {
     is CoverTarget.Album -> AlbumCover(library, target.id)
-    is CoverTarget.Saved -> error("A saved search's cover model comes from the saved-search screens")
+    is CoverTarget.Saved -> null
 }
 
 private const val SLOTS = 4
@@ -127,16 +130,25 @@ private const val SLOTS = 4
 @Composable
 fun CoverEditor(target: CoverTarget, onDone: () -> Unit, cover: CoverModel? = null) {
     val state by LocalBackend.current.libraryState.collectAsStateWithLifecycle()
-    val model = remember(target, cover, state) {
-        cover ?: (state as? LibraryState.Ready)?.library?.let { coverModel(it, target) }
-    }
+    val library = (state as? LibraryState.Ready)?.library
+    val model = remember(target, cover, library) { cover ?: library?.let { coverModel(it, target) } }
     Dialog(
         onDismissRequest = onDone,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false),
     ) {
         Box(Modifier.fillMaxSize().background(PbColors.dialogBg).safeDrawingPadding()) {
             if (model == null) {
-                Text("Library could not be opened", color = PbColors.red, modifier = Modifier.padding(24.dp))
+                // No library, or a target without a model (a saved search opened without its own).
+                Column {
+                    IconButton(onClick = onDone, modifier = Modifier.semantics { contentDescription = "Cancel" }) {
+                        Text("✕", color = PbColors.textMuted)
+                    }
+                    Text(
+                        if (library == null) "Library could not be opened" else "Cover could not be loaded",
+                        color = PbColors.red,
+                        modifier = Modifier.padding(24.dp),
+                    )
+                }
             } else {
                 EditorContent(model, onDone)
             }

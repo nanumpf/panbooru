@@ -54,7 +54,7 @@ class FakeSource : Source {
     override suspend fun lookupTags(names: List<String>): SourceResult<List<Tag>> = SourceResult.Ok(emptyList())
     override fun hasCredentials() = false
     override fun saveSourceFor(post: Post) = SaveSource.Remote(
-        PostMetadata(remoteId = post.id, tags = post.tags, width = 300.0, height = 300.0, fileUrl = "https://img4.gelbooru.com/images/aa/bb/${post.id}.jpg"),
+        PostMetadata(remoteId = post.id, tags = post.tags, width = 300.0, height = 300.0, fileUrl = "https://media.invalid/images/aa/bb/${post.id}.jpg"),
     )
 }
 

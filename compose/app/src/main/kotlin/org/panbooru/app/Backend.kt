@@ -43,10 +43,12 @@ sealed interface LibraryState {
     data class Failed(val message: String) : LibraryState
 }
 
-/** Everything in-process the UI talks to. Built once in [PanbooruApp]; screens get it via [LocalBackend]. */
-class Backend(context: Context, dataDir: File = context.filesDir) {
+/**
+ * Everything in-process the UI talks to. Built once in [PanbooruApp]; screens get it via [LocalBackend].
+ * [safe] is the only way out to the network (tests pass one that refuses every host).
+ */
+class Backend(context: Context, dataDir: File = context.filesDir, val safe: SafeClient = SafeClient()) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val safe = SafeClient()
     val secrets = SecretVault(context)
     val gelbooru = GelbooruClient(safe, secrets)
     val cache = DerivativeCache(File(context.cacheDir, "derivatives"))

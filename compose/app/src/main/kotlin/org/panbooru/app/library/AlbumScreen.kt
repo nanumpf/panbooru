@@ -56,10 +56,12 @@ fun AlbumScreen(
     var renaming by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    /** Set once this screen deleted the album: the reload's NotFound is expected, not shown. */
+    var deleted by remember { mutableStateOf(false) }
     var editingCover by remember { mutableStateOf(false) }
     val album = s.album
 
-    if (s.notFound) {
+    if (s.notFound && !deleted) {
         Column(Modifier.fillMaxSize()) {
             ScreenTopBar(leading = { IconButton(onClick = onBack) { BackIcon() } }, title = {})
             Column(Modifier.fillMaxWidth().padding(top = 96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -117,7 +119,10 @@ fun AlbumScreen(
     if (deleting && library != null) {
         DeleteAlbumDialog(
             confirm = "Delete album",
-            onConfirm = { scope.launch { if (deleteAlbum(library, toaster, id)) onGone() } },
+            onConfirm = {
+                deleted = true
+                scope.launch { if (deleteAlbum(library, toaster, id)) onGone() else deleted = false }
+            },
             onDismiss = { deleting = false },
         )
     }

@@ -16,6 +16,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.panbooru.app.theme.PbColors
@@ -30,7 +31,11 @@ import java.util.Date
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InfoSheet(list: PostList, index: Int, onTag: (String) -> Unit, onDismiss: () -> Unit) {
-    val post = list.infoOf(index)
+    // The post left the list (unfavorited, removed): close instead of showing nothing.
+    val post = list.infoOf(index) ?: run {
+        LaunchedEffect(index) { onDismiss() }
+        return
+    }
     val tags = list.tagsOf(index)
     ModalBottomSheet(
         onDismissRequest = onDismiss,

@@ -26,6 +26,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -36,6 +37,7 @@ import org.panbooru.app.LocalBackend
 import org.panbooru.app.PanbooruApp
 import org.panbooru.app.explore.ExploreViewModel
 import org.panbooru.app.shell.AppNavigator
+import org.panbooru.app.shell.ListId
 import org.panbooru.app.shell.LocalToaster
 import org.panbooru.app.shell.Screen
 import org.panbooru.app.shell.Shell
@@ -71,7 +73,8 @@ private fun post(id: String, vararg tags: String) = SaveSource.Remote(
         tags = tags.toList(),
         width = 600.0,
         height = 400.0,
-        fileUrl = "https://img4.gelbooru.com/images/aa/bb/$id.jpg",
+        // A host the destination policy refuses: media fails locally (OfflineTestApp).
+        fileUrl = "https://media.invalid/images/aa/bb/$id.jpg",
         rating = "general",
     ),
 )
@@ -223,5 +226,45 @@ class CollectionScreensTest {
         assertTrue(rule.onAllNodes(hasText("Undo")).fetchSemanticsNodes().isEmpty())
         gate.complete(Unit)
         await { ran }
+    }
+
+    @Test
+    fun albumsGridHasTwoColumnsOnANarrowPhone() {
+        runBlocking {
+            library.createAlbum("One")
+            library.createAlbum("Two")
+        }
+        showShell(Screen.Albums)
+        val ids = albums().map { it.id }
+        await { ids.all { rule.hasTag("album-card-$it") } }
+        // Robolectric's default screen is 320 dp wide, the narrowest phones.
+        val (a, b) = ids.map { rule.onNodeWithTag("album-card-$it").fetchSemanticsNode().boundsInRoot }
+        assertEquals(a.top, b.top, 1f)
+        assertTrue(a.left != b.left)
+    }
+
+    @Test
+    fun infoOfAPostThatLeftTheListIsNull() {
+        runBlocking { library.addFavorite(post("p0", "solo")) }
+        val vm = CollectionViewModel(ListId.Favorites, backend.libraryState, NoPosts)
+        try {
+            await { vm.items.value.size == 1 }
+            assertEquals(600, vm.infoOf(0)?.width)
+            assertNull(vm.infoOf(1))
+        } finally {
+            rule.runOnUiThread { vm.close() }
+        }
+    }
+
+    @Test
+    fun coverEditorWithoutAModelSaysSoInsteadOfCrashing() {
+        rule.setContent {
+            PanbooruTheme {
+                CompositionLocalProvider(LocalBackend provides backend, LocalToaster provides Toaster()) {
+                    CoverEditor(CoverTarget.Saved("missing"), onDone = {})
+                }
+            }
+        }
+        await { rule.shows("Cover could not be loaded") }
     }
 }

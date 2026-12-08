@@ -22,7 +22,8 @@ interface PostList {
 
     fun tagsOf(index: Int): List<TagRef>
 
-    fun infoOf(index: Int): PostInfo
+    /** Null when [index] is no longer in the list (a collection shrank while it was shown). */
+    fun infoOf(index: Int): PostInfo?
 
     /** What saving the post stores (opaque to the UI); null when it cannot be saved. */
     fun saveSourceOf(index: Int): SaveSource?

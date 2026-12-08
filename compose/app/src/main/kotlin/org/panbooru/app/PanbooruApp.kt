@@ -2,12 +2,15 @@ package org.panbooru.app
 
 import android.app.Application
 
-class PanbooruApp : Application() {
+open class PanbooruApp : Application() {
     lateinit var backend: Backend
         private set
 
     override fun onCreate() {
         super.onCreate()
-        backend = Backend(this)
+        backend = createBackend()
     }
+
+    /** Host tests replace this with a backend that cannot reach the network. */
+    protected open fun createBackend(): Backend = Backend(this)
 }

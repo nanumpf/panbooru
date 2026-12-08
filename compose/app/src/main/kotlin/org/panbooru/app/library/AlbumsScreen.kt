@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,6 +61,16 @@ fun countLabel(n: Int): String = when (n) {
     0 -> "Empty"
     1 -> "1 item"
     else -> "$n items"
+}
+
+/** Two columns on a phone in portrait (AlbumsPage.qml reflowed); more once each can be 160 dp wide. */
+private object AlbumColumns : GridCells {
+    override fun Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): List<Int> {
+        val count = maxOf(2, (availableSize + spacing) / (160.dp.roundToPx() + spacing))
+        val cell = (availableSize - spacing * (count - 1)) / count
+        val extra = (availableSize - spacing * (count - 1)) % count
+        return List(count) { cell + if (it < extra) 1 else 0 }
+    }
 }
 
 private val CARD_ACTIONS = listOf(AlbumAction.Rename, AlbumAction.Pin, AlbumAction.EditCover, AlbumAction.Delete)
@@ -132,7 +143,7 @@ private fun AlbumGrid(library: Library, onOpenAlbum: (String) -> Unit, onCreate:
             Button(onClick = onCreate, modifier = Modifier.padding(top = 12.dp).heightIn(min = 48.dp)) { Text("Create album") }
         }
         else -> LazyVerticalGrid(
-            columns = GridCells.Adaptive(160.dp),
+            columns = AlbumColumns,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 12.dp,
@@ -215,7 +226,7 @@ private fun AlbumCard(
                     Modifier
                         .padding(top = 8.dp)
                         .fillMaxWidth()
-                        .heightIn(min = 40.dp)
+                        .heightIn(min = 48.dp)
                         .background(PbColors.fieldBg, RoundedCornerShape(8.dp))
                         .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.Center,
