@@ -17,7 +17,13 @@ import Panbooru
 //
 // Autocomplete rules: Up/Down select, Tab or Enter on a selection inserts it plus a space, Tab
 // with none selected inserts the first, Enter otherwise submits, Escape closes. The page feeds
-// `suggestions` after `queryEdited(value)`.
+// `suggestions` after `queryEdited(value, term)`; `term` is the tag at the caret up to the caret,
+// without its `-`, `{` or `~` (OR groups), which a picked suggestion keeps.
+//
+// The field colors the query (QueryHighlighter): tags by category, OR marks, meta-tags, and broken
+// syntax underlined. Categories come from suggestions and from `categoryLookup(names, done)`,
+// which the page sets: `done({name: category})`. `localSyntax` also flags what the local search
+// cannot apply.
 Item {
     id: root
 
@@ -38,6 +44,9 @@ Item {
     property bool saved: false
     property string bookmarkLabel: qsTr("Save search")
     property var suggestions: []
+    property var categoryLookup: null
+    property bool localSyntax: false
+    property var tagCategories: ({})     // learned {name: category}; "unknown" once looked up
     property bool selecting: false
     property int selectedCount: 0
     property bool allQuery: false
@@ -61,7 +70,7 @@ Item {
         || (showDates && (draftFrom !== (dates.from || "") || draftTo !== (dates.to || "")))
     readonly property alias inputItem: input
 
-    signal queryEdited(string value)
+    signal queryEdited(string value, string term)
     signal search(string query, var filters)
     signal bookmarkRequested()
     signal exitSelection()
@@ -121,6 +130,43 @@ Item {
         draftTo = dates.to || "";
         dismissed = true;
         suggestIndex = -1;
+        categoryTimer.restart();
+    }
+
+    onSuggestionsChanged: {
+        let next = null;
+        for (const s of suggestions || []) {
+            if (s && s.name && s.category && tagCategories[s.name] !== s.category) {
+                next = next || Object.assign({}, tagCategories);
+                next[s.name] = s.category;
+            }
+        }
+        if (next)
+            tagCategories = next;
+    }
+
+    // Looks up the categories of the query's tags, except the one still being typed at the caret.
+    Timer {
+        id: categoryTimer
+        interval: 250
+        onTriggered: root.lookupCategories()
+    }
+
+    function lookupCategories() {
+        if (typeof categoryLookup !== "function")
+            return;
+        const text = input.text;
+        const word = QuerySyntax.wordAt(text, input.cursorPosition);
+        const typing = input.activeFocus && word.name.length > 0;
+        const names = QuerySyntax.tags(text).filter(n => !(n in tagCategories) && !(typing && n === word.name));
+        if (names.length === 0)
+            return;
+        categoryLookup(names.slice(0, 50), function (found) {
+            const next = Object.assign({}, root.tagCategories);
+            for (const n of names.slice(0, 50))
+                next[n] = (found && found[n]) || "unknown";
+            root.tagCategories = next;
+        });
     }
 
     /** Focus the input with the caret at the end after one trailing space (tag actions). */
@@ -186,7 +232,8 @@ Item {
         draftRating = absorbed.ratings;
         suggestIndex = -1;
         dismissed = false;
-        queryEdited(draft);
+        queryEdited(draft, QuerySyntax.wordAt(input.text, input.cursorPosition).typed);
+        categoryTimer.restart();
     }
 
     function submit() {
@@ -220,23 +267,15 @@ Item {
     function insertSuggestion(suggestion) {
         if (!suggestion)
             return;
-        const text = input.text;
-        const pos = input.cursorPosition;
-        const before = text.slice(0, pos);
-        const start = Math.max(0, before.search(/\S*$/));
-        const rest = text.slice(pos).match(/^\S*/);
-        const end = pos + (rest ? rest[0].length : 0);
-        // Keep the term's prefix: `-` (exclusion), `{` / `~` (OR group).
-        const prefix = text.slice(start).match(/^[{~-]*/)[0];
-        const closing = text.slice(start, end).match(/}*$/)[0];
-        const insert = prefix + suggestion.name + closing + " ";
-        const next = text.slice(0, start) + insert + text.slice(end).replace(/^ /, "");
-        input.text = next;
-        draft = next;
-        input.cursorPosition = start + insert.length;
+        // Keeps the word's `-`, `{`, `~` prefix and closing `}`.
+        const edit = QuerySyntax.replaceWord(input.text, input.cursorPosition, suggestion.name);
+        input.text = edit.text;
+        draft = edit.text;
+        input.cursorPosition = edit.cursor;
         dismissed = true;
         suggestIndex = -1;
-        queryEdited(draft);
+        queryEdited(draft, "");
+        categoryTimer.restart();
         input.forceActiveFocus();
     }
 
@@ -312,52 +351,103 @@ Item {
                 anchors.rightMargin: 4
                 spacing: 2
 
-                TextInput {
-                    id: input
+                // A single-line TextEdit (not TextInput) so QueryHighlighter can color the query;
+                // the Flickable scrolls it horizontally to keep the caret in view.
+                Flickable {
+                    id: inputFlick
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignVCenter
+                    Layout.preferredHeight: input.implicitHeight
                     clip: true
-                    color: Theme.text
-                    selectionColor: "#664d6a96"
-                    selectedTextColor: Theme.text
-                    font.pixelSize: 14
-                    font.family: Theme.fontFamily
-                    selectByMouse: true
-                    inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
-                    Accessible.name: qsTr("Tags")
-                    text: root.draft
-                    onTextEdited: root.onDraftEdited()
-                    onActiveFocusChanged: if (activeFocus) root.dismissed = false
+                    interactive: false
+                    contentWidth: input.width
+                    contentHeight: input.height
+                    boundsBehavior: Flickable.StopAtBounds
 
-                    Text {
-                        visible: input.text.length === 0 && !input.preeditText
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Search tags…")
-                        color: Theme.textFaint
-                        font: input.font
+                    function keepVisible(r) {
+                        if (r.x < contentX)
+                            contentX = r.x;
+                        else if (r.x + r.width > contentX + width)
+                            contentX = r.x + r.width - width;
+                        contentX = Math.max(0, Math.min(contentX, contentWidth - width));
                     }
 
-                    Keys.onPressed: event => {
-                        if ((event.key === Qt.Key_Down || event.key === Qt.Key_Up) && root.suggestOpen) {
-                            const delta = event.key === Qt.Key_Down ? 1 : -1;
-                            root.suggestIndex = Math.max(0, Math.min(root.suggestions.length - 1,
-                                                                    root.suggestIndex + delta));
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Tab && root.suggestOpen) {
-                            root.insertSuggestion(root.suggestions[Math.max(0, root.highlighted)]);
-                            event.accepted = true;
-                        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-                                   && root.suggestOpen && root.highlighted >= 0) {
-                            root.insertSuggestion(root.suggestions[root.highlighted]);
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            root.submit();
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Escape && (root.menuOpen || root.suggestOpen)) {
-                            root.closePopovers();
-                            root.dismissed = true;
-                            root.suggestIndex = -1;
-                            event.accepted = true;
+                    TextEdit {
+                        id: input
+                        width: Math.max(inputFlick.width, implicitWidth + 2)
+                        textFormat: TextEdit.PlainText
+                        wrapMode: TextEdit.NoWrap
+                        color: Theme.text
+                        selectionColor: "#664d6a96"
+                        selectedTextColor: Theme.text
+                        font.pixelSize: 14
+                        font.family: Theme.fontFamily
+                        selectByMouse: true
+                        activeFocusOnTab: true
+                        inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                        Accessible.name: qsTr("Tags")
+                        text: root.draft
+                        onTextEdited: {
+                            // Pasted line breaks become spaces: the query is one line.
+                            if (/[\r\n]/.test(text)) {
+                                const pos = cursorPosition;
+                                text = text.replace(/[\r\n]+/g, " ");
+                                cursorPosition = Math.min(pos, length);
+                            }
+                            root.onDraftEdited();
+                        }
+                        onActiveFocusChanged: if (activeFocus) root.dismissed = false
+                        onCursorRectangleChanged: inputFlick.keepVisible(cursorRectangle)
+
+                        QueryHighlighter {
+                            document: input.textDocument
+                            tagCategories: root.tagCategories
+                            categoryColors: root.categoryColors
+                            local: root.localSyntax
+                            textColor: Theme.text
+                            faintColor: Theme.textFaint
+                            mutedColor: Theme.textMuted
+                            orColor: Theme.queryOr
+                            invalidColor: Theme.danger
+                        }
+
+                        Text {
+                            visible: input.text.length === 0 && !input.preeditText
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Search tags…")
+                            color: Theme.textFaint
+                            font: input.font
+                        }
+
+                        Keys.onPressed: event => {
+                            if ((event.key === Qt.Key_Down || event.key === Qt.Key_Up) && root.suggestOpen) {
+                                const delta = event.key === Qt.Key_Down ? 1 : -1;
+                                root.suggestIndex = Math.max(0, Math.min(root.suggestions.length - 1,
+                                                                        root.suggestIndex + delta));
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Tab && root.suggestOpen) {
+                                root.insertSuggestion(root.suggestions[Math.max(0, root.highlighted)]);
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+                                // TextEdit would insert a tab; move focus like TextInput does.
+                                const next = input.nextItemInFocusChain(event.key === Qt.Key_Tab);
+                                if (next)
+                                    next.forceActiveFocus(event.key === Qt.Key_Tab ? Qt.TabFocusReason
+                                                                                   : Qt.BacktabFocusReason);
+                                event.accepted = true;
+                            } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                                       && root.suggestOpen && root.highlighted >= 0) {
+                                root.insertSuggestion(root.suggestions[root.highlighted]);
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                root.submit();
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Escape && (root.menuOpen || root.suggestOpen)) {
+                                root.closePopovers();
+                                root.dismissed = true;
+                                root.suggestIndex = -1;
+                                event.accepted = true;
+                            }
                         }
                     }
                 }

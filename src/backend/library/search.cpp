@@ -5,6 +5,7 @@
 #include "safesql.h"
 #include "query.h"
 #include "sqlutil.h"
+#include "tags.h"
 
 #include <QCollator>
 #include <QHash>
@@ -230,7 +231,7 @@ QList<TagSuggestion> suggestTags(QSqlDatabase &db, SearchSpec::Scope scope, cons
     }
     QList<TagSuggestion> out;
     for (auto it = counts.cbegin(); it != counts.cend(); ++it)
-        out.push_back({it.key(), it.value()});
+        out.push_back({it.key(), it.value(), {}});
     QCollator collator(QLocale(QStringLiteral("en_US")));
     std::sort(out.begin(), out.end(), [&](const TagSuggestion &a, const TagSuggestion &b) {
         if (a.count != b.count)
@@ -238,6 +239,25 @@ QList<TagSuggestion> suggestTags(QSqlDatabase &db, SearchSpec::Scope scope, cons
         const int c = collator.compare(a.name, b.name);
         return c != 0 ? c < 0 : a.name < b.name;
     });
+    QStringList names;
+    for (const TagSuggestion &s : out)
+        names.append(s.name);
+    QHash<QString, QString> categories;
+    for (const CachedTag &tag : readCachedTags(db, QStringLiteral("gelbooru"), names))
+        categories.insert(tag.name, tag.category);
+    for (TagSuggestion &s : out)
+        s.category = categories.value(s.name, QStringLiteral("unknown"));
+    return out;
+}
+
+QJsonObject cachedTagCategories(QSqlDatabase &db, const QStringList &names)
+{
+    QJsonObject out;
+    for (const QString &name : names)
+        out.insert(name, QStringLiteral("unknown"));
+    for (const CachedTag &tag : readCachedTags(db, QStringLiteral("gelbooru"), names))
+        if (!tag.category.isEmpty())
+            out.insert(tag.name, tag.category);
     return out;
 }
 

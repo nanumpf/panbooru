@@ -1,0 +1,275 @@
+#include "querytokens.h"
+
+#include <algorithm>
+
+namespace panbooru::core
+{
+namespace
+{
+bool isPrefixMark(QChar c)
+{
+    return c == u'{' || c == u'~' || c == u'-';
+}
+
+/// Gelbooru meta-tags (lowercase). Any other `a:b` is a tag name (`re:zero`).
+bool isMetaKey(QStringView key)
+{
+    static const QStringList keys = {
+        QStringLiteral("rating"), QStringLiteral("score"),  QStringLiteral("id"),
+        QStringLiteral("date"),   QStringLiteral("sort"),   QStringLiteral("order"),
+        QStringLiteral("width"),  QStringLiteral("height"), QStringLiteral("md5"),
+        QStringLiteral("user"),   QStringLiteral("fav"),    QStringLiteral("pool"),
+        QStringLiteral("parent"), QStringLiteral("source"), QStringLiteral("filetype"),
+        QStringLiteral("ratio"),  QStringLiteral("favcount"), QStringLiteral("updated"),
+        QStringLiteral("status"), QStringLiteral("title"),
+    };
+    for (const QString &k : keys)
+        if (key.compare(k, Qt::CaseInsensitive) == 0)
+            return true;
+    return false;
+}
+
+/// Index of the `:` that makes `term` a meta-tag, or -1.
+qsizetype metaColon(QStringView term)
+{
+    const qsizetype colon = term.indexOf(u':');
+    return colon > 0 && isMetaKey(term.left(colon)) ? colon : -1;
+}
+
+bool unsupportedLocally(QStringView term)
+{
+    if (term.contains(u'(') || term.contains(u')'))
+        return true;
+    if (term.compare(u"or", Qt::CaseInsensitive) == 0)
+        return true;
+    const qsizetype colon = term.indexOf(u':');
+    if (colon <= 0)
+        return false;
+    const QStringView key = term.left(colon);
+    return key.compare(u"score", Qt::CaseInsensitive) == 0 || key.compare(u"id", Qt::CaseInsensitive) == 0 ||
+           key.compare(u"date", Qt::CaseInsensitive) == 0;
+}
+
+class Tokenizer
+{
+public:
+    Tokenizer(const QString &text, bool local) : m_text(text), m_local(local) {}
+
+    QList<QuerySpan> run()
+    {
+        const int n = int(m_text.size());
+        int i = 0;
+        while (i < n) {
+            while (i < n && m_text.at(i).isSpace())
+                ++i;
+            int end = i;
+            while (end < n && !m_text.at(end).isSpace())
+                ++end;
+            if (end > i)
+                word(i, end);
+            i = end;
+        }
+        if (m_open >= 0)
+            m_spans[m_open].invalid = true;
+        if (m_pendingOr >= 0)
+            m_spans[m_pendingOr].invalid = true;
+        return m_spans;
+    }
+
+private:
+    void add(int start, int length, QueryTokenKind kind, const QString &name = {}, bool invalid = false)
+    {
+        if (length > 0)
+            m_spans.append({start, length, kind, name, invalid});
+    }
+
+    void word(int from, int to)
+    {
+        // Leading `{`s, then trailing `}`s, then the term between them.
+        int opens = from;
+        while (opens < to && m_text.at(opens) == u'{')
+            ++opens;
+        int closes = to;
+        while (closes > opens && m_text.at(closes - 1) == u'}')
+            --closes;
+
+        for (int i = from; i < opens; ++i)
+            openGroup(i);
+        term(opens, closes);
+        for (int i = closes; i < to; ++i)
+            closeGroup(i);
+    }
+
+    void openGroup(int at)
+    {
+        const bool nested = m_open >= 0;
+        add(at, 1, QueryTokenKind::GroupOpen, {}, nested);
+        if (nested)
+            return;
+        m_open = int(m_spans.size()) - 1;
+        m_expectTerm = true;
+        m_pendingOr = -1;
+    }
+
+    void closeGroup(int at)
+    {
+        if (m_open < 0) {
+            add(at, 1, QueryTokenKind::GroupClose, {}, true);
+            return;
+        }
+        // `{}` or `{a ~}`: the group ends where a term is still expected.
+        const bool bad = m_expectTerm;
+        add(at, 1, QueryTokenKind::GroupClose, {}, bad);
+        if (bad)
+            m_spans[m_open].invalid = true;
+        if (m_pendingOr >= 0)
+            m_spans[m_pendingOr].invalid = true;
+        m_open = -1;
+        m_pendingOr = -1;
+        m_expectTerm = false;
+    }
+
+    void term(int from, int to)
+    {
+        if (from >= to)
+            return;
+        const bool inGroup = m_open >= 0;
+        int p = from;
+        if (m_text.at(p) == u'~') {
+            // Inside a group a `~` separates terms; outside one it marks a loose OR term.
+            const bool bad = inGroup && m_expectTerm;
+            add(p, 1, QueryTokenKind::Or, {}, bad);
+            ++p;
+            if (inGroup) {
+                m_expectTerm = true;
+                m_pendingOr = bad ? -1 : int(m_spans.size()) - 1;
+            }
+            if (p == to) {
+                if (!inGroup) // a standalone `~` outside braces joins nothing
+                    m_spans.last().invalid = true;
+                return;
+            }
+        }
+        const int negation = p;
+        if (m_text.at(p) == u'-')
+            ++p;
+        const QStringView name = QStringView(m_text).mid(p, to - p);
+        if (name.isEmpty()) {
+            // A bare `-` (or `~-`): ignored by the plain search, broken inside an OR term.
+            const bool bad = inGroup || p - from > 1 || m_text.at(from) == u'~';
+            add(negation, p - negation, QueryTokenKind::Negation, {}, bad);
+            if (bad && from < negation)
+                m_spans[m_spans.size() - 2].invalid = true;
+            return;
+        }
+        add(negation, p - negation, QueryTokenKind::Negation);
+
+        bool bad = name.contains(u'{') || name.contains(u'}') || (m_local && unsupportedLocally(name));
+        if (inGroup) {
+            if (!m_expectTerm)
+                bad = true; // `{a b}`: two terms without a `~`
+            m_expectTerm = false;
+            m_pendingOr = -1;
+        }
+        const qsizetype colon = metaColon(name);
+        if (colon >= 0)
+            meta(p, to, int(colon), bad);
+        else
+            tag(p, to, name.toString(), bad);
+    }
+
+    void meta(int from, int to, int colon, bool bad)
+    {
+        add(from, colon, QueryTokenKind::MetaKey, {}, bad);
+        int p = from + colon;
+        int op = p + 1;
+        while (op < to && (m_text.at(op) == u'<' || m_text.at(op) == u'>' || m_text.at(op) == u'='))
+            ++op;
+        add(p, op - p, QueryTokenKind::MetaOperator, {}, bad);
+        p = op;
+        // `a..b` ranges: the `..` is an operator.
+        while (p < to) {
+            const qsizetype dots = m_text.indexOf(QStringLiteral(".."), p);
+            const int stop = dots < 0 || dots >= to ? to : int(dots);
+            add(p, stop - p, QueryTokenKind::MetaValue, {}, bad);
+            if (stop == to)
+                break;
+            add(stop, 2, QueryTokenKind::MetaOperator, {}, bad);
+            p = stop + 2;
+        }
+    }
+
+    void tag(int from, int to, const QString &name, bool bad)
+    {
+        int p = from;
+        while (p < to) {
+            int stop = p;
+            while (stop < to && m_text.at(stop) != u'*')
+                ++stop;
+            add(p, stop - p, QueryTokenKind::Tag, name, bad);
+            if (stop < to)
+                add(stop, 1, QueryTokenKind::Wildcard, {}, bad);
+            p = stop + 1;
+        }
+    }
+
+    const QString &m_text;
+    const bool m_local;
+    QList<QuerySpan> m_spans;
+    int m_open = -1;        ///< span index of the open group's `{`
+    int m_pendingOr = -1;   ///< span index of a group's `~` still waiting for its term
+    bool m_expectTerm = false;
+};
+} // namespace
+
+QList<QuerySpan> tokenizeQuery(const QString &text, bool local)
+{
+    return Tokenizer(text, local).run();
+}
+
+QueryWord queryWordAt(const QString &text, int cursor)
+{
+    QueryWord out;
+    const int n = int(text.size());
+    cursor = std::clamp(cursor, 0, n);
+    int start = cursor;
+    while (start > 0 && !text.at(start - 1).isSpace())
+        --start;
+    int end = cursor;
+    while (end < n && !text.at(end).isSpace())
+        ++end;
+    out.start = start;
+    out.end = end;
+    int nameFrom = start;
+    while (nameFrom < end && isPrefixMark(text.at(nameFrom)))
+        ++nameFrom;
+    int nameTo = end;
+    while (nameTo > nameFrom && text.at(nameTo - 1) == u'}')
+        --nameTo;
+    out.prefix = text.mid(start, nameFrom - start);
+    out.name = text.mid(nameFrom, nameTo - nameFrom);
+    out.closing = text.mid(nameTo, end - nameTo);
+    out.typed = text.mid(nameFrom, std::clamp(cursor, nameFrom, nameTo) - nameFrom);
+    return out;
+}
+
+QueryEdit replaceQueryWord(const QString &text, int cursor, const QString &name)
+{
+    const QueryWord word = queryWordAt(text, cursor);
+    const QString insert = word.prefix + name + word.closing + u' ';
+    QString rest = text.mid(word.end);
+    if (rest.startsWith(u' '))
+        rest.remove(0, 1);
+    return {text.left(word.start) + insert + rest, int(word.start + insert.size())};
+}
+
+QString leadingQueryTag(const QString &query)
+{
+    const QString trimmed = query.trimmed();
+    const QueryWord word = queryWordAt(trimmed, 0);
+    if (word.name.isEmpty() || metaColon(word.name) >= 0)
+        return {};
+    return word.name;
+}
+
+} // namespace panbooru::core

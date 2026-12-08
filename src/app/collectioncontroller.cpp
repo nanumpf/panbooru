@@ -184,6 +184,17 @@ void CollectionController::suggest(const QString &pattern, const QJSValue &callb
     suggest(pattern, library::jsDone(this, callback));
 }
 
+void CollectionController::tagCategories(const QStringList &names, Done done)
+{
+    if (auto *items = service<backend::library::ItemService>())
+        items->cachedTagCategories(names, replyOn(this, std::move(done)));
+}
+
+void CollectionController::tagCategories(const QStringList &names, const QJSValue &callback)
+{
+    tagCategories(names, library::jsDone(this, callback));
+}
+
 void CollectionController::removeItem(const QString &itemId, Done done)
 {
     if (isAlbum()) {

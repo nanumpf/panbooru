@@ -125,15 +125,10 @@ FocusScope {
     property var suggestions: []
     property int _suggestSeq: 0
 
-    function lastToken(text) {
-        const m = text.match(/(\S+)$/);
-        // `{blu`, `~blu` and `-blu` all suggest for "blu" (OR groups, exclusions).
-        return m ? m[1].replace(/^[{~-]+/, "").replace(/}+$/, "") : "";
-    }
-
-    function suggest(text) {
-        const pattern = lastToken(text);
-        if (pattern.length < 2 || text.length === 0 || text.charAt(text.length - 1) === " ") {
+    // `term`: the tag at the caret without its `-`, `{` or `~` (SearchRow.queryEdited).
+    function suggest(text, term) {
+        const pattern = term || "";
+        if (pattern.length < 2 || text.length === 0) {
             suggestions = [];
             return;
         }
@@ -431,7 +426,11 @@ FocusScope {
                                              && view.galleryItem.selection.excluded === 0 : false
                 removable: true
 
-                onQueryEdited: value => view.suggest(value)
+                localSyntax: true
+                categoryLookup: (names, done) => store.tagCategories(names, function (r) {
+                    done(r.ok && r.data ? r.data.categories : {});
+                })
+                onQueryEdited: (value, term) => view.suggest(value, term)
                 onSearch: (text, filters) => view.search(text, filters.sort, filters.rating, filters.media)
                 onExitSelection: Selection.exit(view.selectionKey)
                 onSelectAllRequested: if (gallery.item) gallery.item.toggleSelectAll()

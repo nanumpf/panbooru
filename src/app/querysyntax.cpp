@@ -1,0 +1,96 @@
+#include "querysyntax.h"
+
+#include "core/querytokens.h"
+
+#include <QSet>
+#include <QTextCharFormat>
+
+using panbooru::core::QueryTokenKind;
+
+QVariantMap QuerySyntax::wordAt(const QString &text, int cursor) const
+{
+    const panbooru::core::QueryWord w = panbooru::core::queryWordAt(text, cursor);
+    return {{"start", w.start}, {"end", w.end},         {"prefix", w.prefix},
+            {"name", w.name},   {"closing", w.closing}, {"typed", w.typed}};
+}
+
+QVariantMap QuerySyntax::replaceWord(const QString &text, int cursor, const QString &name) const
+{
+    const panbooru::core::QueryEdit e = panbooru::core::replaceQueryWord(text, cursor, name);
+    return {{"text", e.text}, {"cursor", e.cursor}};
+}
+
+QString QuerySyntax::leadingTag(const QString &query) const
+{
+    return panbooru::core::leadingQueryTag(query);
+}
+
+QStringList QuerySyntax::tags(const QString &query) const
+{
+    QStringList out;
+    QSet<QString> seen;
+    for (const auto &span : panbooru::core::tokenizeQuery(query)) {
+        if (span.kind != QueryTokenKind::Tag || span.name.contains(u'*') || seen.contains(span.name))
+            continue;
+        seen.insert(span.name);
+        out.append(span.name);
+    }
+    return out;
+}
+
+QueryHighlighter::QueryHighlighter(QObject *parent) : QSyntaxHighlighter(parent)
+{
+    connect(this, &QueryHighlighter::styleChanged, this, &QSyntaxHighlighter::rehighlight);
+}
+
+void QueryHighlighter::setDocument(QQuickTextDocument *document)
+{
+    if (m_document == document)
+        return;
+    m_document = document;
+    QSyntaxHighlighter::setDocument(document ? document->textDocument() : nullptr);
+    emit documentChanged();
+}
+
+void QueryHighlighter::setTagCategories(const QVariantMap &categories)
+{
+    if (m_tagCategories == categories)
+        return;
+    m_tagCategories = categories;
+    rehighlight();
+    emit tagCategoriesChanged();
+}
+
+QColor QueryHighlighter::tagColor(const QString &name) const
+{
+    const QString category = m_tagCategories.value(name).toString();
+    const QVariant color = m_categoryColors.value(category);
+    return color.isValid() ? color.value<QColor>() : m_text;
+}
+
+void QueryHighlighter::highlightBlock(const QString &text)
+{
+    for (const auto &span : panbooru::core::tokenizeQuery(text, m_local)) {
+        QTextCharFormat format;
+        switch (span.kind) {
+        case QueryTokenKind::Tag: format.setForeground(tagColor(span.name)); break;
+        case QueryTokenKind::Negation:
+        case QueryTokenKind::MetaOperator:
+        case QueryTokenKind::Wildcard: format.setForeground(m_faint); break;
+        case QueryTokenKind::GroupOpen:
+        case QueryTokenKind::GroupClose:
+        case QueryTokenKind::Or:
+            format.setForeground(m_or);
+            format.setFontWeight(QFont::DemiBold);
+            break;
+        case QueryTokenKind::MetaKey: format.setForeground(m_muted); break;
+        case QueryTokenKind::MetaValue: format.setForeground(m_text); break;
+        }
+        if (span.invalid) {
+            format.setForeground(m_invalid);
+            format.setUnderlineStyle(QTextCharFormat::WaveUnderline);
+            format.setUnderlineColor(m_invalid);
+        }
+        setFormat(span.start, span.length, format);
+    }
+}

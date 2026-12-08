@@ -59,8 +59,10 @@ public:
     /// `{favorites: [{remoteId, itemId}]}` for the Gelbooru posts among `remoteIds` that are
     /// favorites (deduplicated, at most 500 looked up).
     void lookupFavorites(const QStringList &remoteIds, Reply reply);
-    /// `{suggestions: [{name, count}]}`: tags of favorites matching the last typed term.
+    /// `{suggestions: [{name, count, category}]}`: tags of favorites matching the typed term.
     void favoriteSuggestions(const QString &pattern, Reply reply);
+    /// `{categories: {name: category}}` from the local tag cache only ("unknown" when absent).
+    void cachedTagCategories(const QStringList &names, Reply reply);
     /// Unfavorites library item `itemId` (undoable): `{removed: true}`. NOT_FOUND when it is not a
     /// favorite (or not visible in safe mode).
     void removeFavorite(const QString &itemId, Reply reply);

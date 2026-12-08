@@ -35,10 +35,9 @@ Item {
         return t || qsTr("Untitled search");
     }
 
+    // `{cat ~ dog}` and `~cat` name "cat"; meta-tags name nothing.
     function firstTag(query) {
-        const token = String(query || "").trim().split(/\s+/).find(s => s.length > 0) || "";
-        const bare = token.startsWith("-") ? token.slice(1) : token;
-        return (!bare || bare.indexOf(":") >= 0) ? "" : bare;
+        return QuerySyntax.leadingTag(String(query || ""));
     }
 
     function viewIconColor(query, active) {

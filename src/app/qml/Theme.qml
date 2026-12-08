@@ -67,6 +67,7 @@ QtObject {
     readonly property color primaryHover: "#d3ddee"
     readonly property color primaryText: "#182032"
     readonly property color accent: "#bcc9e4"
+    readonly property color queryOr: "#b7a6ef"   // `{`, `}`, `~` of OR groups in search fields
     readonly property color danger: "#ef9ba7"
     readonly property color dangerBg: "#3a2429"
     readonly property color dangerHover: "#4a2d33"

@@ -61,9 +61,14 @@ public:
     Q_INVOKABLE void load(const QString &query, const QString &sort, const QJSValue &callback);
     void load(const QString &query, const QString &sort, Done done);
 
-    /// Tag suggestions for the last typed token: `data.suggestions = [{name, count}]`.
+    /// Tag suggestions for the typed term: `data.suggestions = [{name, count, category}]`.
     Q_INVOKABLE void suggest(const QString &pattern, const QJSValue &callback);
     void suggest(const QString &pattern, Done done);
+
+    /// Categories from the local tag cache, no upstream lookup:
+    /// `data.categories = {name: category}` ("unknown" when not cached). Colors the search field.
+    Q_INVOKABLE void tagCategories(const QStringList &names, const QJSValue &callback);
+    void tagCategories(const QStringList &names, Done done);
 
     /// Removes one library item from the collection (album membership or favorite).
     Q_INVOKABLE void removeItem(const QString &itemId, const QJSValue &callback);

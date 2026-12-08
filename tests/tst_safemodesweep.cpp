@@ -69,6 +69,7 @@ const QHash<QString, QString> kNotSwept{
     {"BlacklistService::setUseGlobal", "write; replies the switch"},
     {"SourceService::validateSettings", "write"},
     {"SourceService::clearSettings", "write"},
+    {"ItemService::cachedTagCategories", "categories of the given tag names, no posts"},
     {"ItemService::addFavorite", "write; returns the item id only"},
     {"ItemService::removeFavorite", "write"},
     {"ItemService::undoRemoval", "write; safe-mode previews are covered by tst_safemodebackend"},

@@ -70,7 +70,7 @@ QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QStr
     QJsonArray out;
     for (const library::TagSuggestion &tag :
          library::suggestTags(db, library::SearchSpec::Scope::Album, albumId, pattern, safe))
-        out.append(QJsonObject{{"name", tag.name}, {"count", tag.count}});
+        out.append(QJsonObject{{"name", tag.name}, {"count", tag.count}, {"category", tag.category}});
     return out;
 }
 

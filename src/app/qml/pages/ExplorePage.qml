@@ -459,14 +459,14 @@ Item {
         onTriggered: page.fetchSuggestions(value)
     }
 
-    function fetchSuggestions(value) {
-        const last = (value.split(/\s+/).pop() || "").replace(/^-/, "");
-        if (last.length < 2) {
+    // `term`: the tag at the caret without its `-`, `{` or `~` (SearchRow.queryEdited).
+    function fetchSuggestions(term) {
+        if (term.length < 2) {
             suggestions = [];
             SourceController.cancel(suggestToken);
             return;
         }
-        suggestToken = SourceController.suggest(value);
+        suggestToken = SourceController.suggest(term);
     }
 
     // ---- progress and tile actions ----
@@ -658,7 +658,10 @@ Item {
         z: 5
         Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
-        onQueryEdited: value => { suggestTimer.value = value; suggestTimer.restart(); }
+        categoryLookup: (names, done) => SourceController.tagCategories(names, function (r) {
+            done(r && r.ok ? r.categories : {});
+        })
+        onQueryEdited: (value, term) => { suggestTimer.value = term; suggestTimer.restart(); }
         onSearch: (query, filters) => page.runSearch(query, filters)
         onBookmarkRequested: page.requestSaveSearch()
         onExitSelection: gallery.exitSelection()

@@ -226,10 +226,21 @@ void ItemService::favoriteSuggestions(const QString &pattern, Reply reply)
     backend().db().read(
         [pattern, out, safe](QSqlDatabase &db) {
             for (const TagSuggestion &s : suggestTags(db, SearchSpec::Scope::Favorites, {}, pattern, safe))
-                out->append(QJsonObject{{QStringLiteral("name"), s.name}, {QStringLiteral("count"), s.count}});
+                out->append(QJsonObject{{QStringLiteral("name"), s.name},
+                                        {QStringLiteral("count"), s.count},
+                                        {QStringLiteral("category"), s.category}});
         },
         this,
         [out, reply] { reply(Result::success(QJsonObject{{QStringLiteral("suggestions"), *out}})); });
+}
+
+void ItemService::cachedTagCategories(const QStringList &names, Reply reply)
+{
+    auto out = std::make_shared<QJsonObject>();
+    backend().db().read([names, out](QSqlDatabase &db) { *out = library::cachedTagCategories(db, names); },
+                        this, [out, reply] {
+                            reply(Result::success(QJsonObject{{QStringLiteral("categories"), *out}}));
+                        });
 }
 
 void ItemService::removeFavorite(const QString &itemId, Reply reply)

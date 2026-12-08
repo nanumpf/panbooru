@@ -4,6 +4,7 @@
 #include "itemjson.h"
 
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QList>
 #include <QSqlDatabase>
 #include <QString>
@@ -88,11 +89,17 @@ int countItems(QSqlDatabase &db, SearchSpec::Scope scope, const QString &albumId
 struct TagSuggestion {
     QString name;
     int count = 0;
+    QString category; ///< From the `source_tags` cache (stale is fine); "unknown" when absent.
 };
 
 /// Tags present on posts of the scope that start with `pattern` (case-insensitive), most used
 /// first, then alphabetical. Empty for a blank pattern. With `safeOnly`, only General posts count.
 QList<TagSuggestion> suggestTags(QSqlDatabase &db, SearchSpec::Scope scope, const QString &albumId,
                                  const QString &pattern, bool safeOnly = false);
+
+/// `{name: category}` for `names` from the `source_tags` cache (Gelbooru, stale entries included,
+/// no upstream lookup); names missing from the cache map to "unknown". Colors the collection
+/// search field.
+QJsonObject cachedTagCategories(QSqlDatabase &db, const QStringList &names);
 
 } // namespace panbooru::backend::library

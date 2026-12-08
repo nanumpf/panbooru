@@ -15,7 +15,19 @@ Search-to-update stays exactly as it is.
   when the total count is detected as 0. Come up with multiple ways to inform the user early,
   without adding unneeded clutter."
 
-## What exists today
+## Status
+
+Section 1 (colored tags) is built: `QueryHighlighter` and the `QuerySyntax` singleton in
+`src/app/querysyntax.h` over the pure tokenizer `src/core/querytokens.h` (tested by
+`tst_querytokens`). Beyond the table below, OR groups are styled: `{`, `}` and `~` in
+`Theme.queryOr`, and broken syntax (an unbalanced brace, a `~` without a term on each side) in
+`Theme.danger` with a wavy underline. Collection search also flags what the local search cannot
+apply (parentheses, `or`, `score:`, `id:`, `date:`). Autocomplete works on the tag at the caret and
+keeps its `-`, `{`, `~` and closing `}`. Explore colors through `SourceController.tagCategories`,
+collections through the local tag cache only (`CollectionController.tagCategories`). Sections 2
+and 3 (live count, zero-result hints) are not built.
+
+## What existed before
 
 The search field does **not** color tags. `src/app/qml/explore/SearchRow.qml` uses a plain
 `TextInput` with one `color: Theme.text`. The category colors live only in the autocomplete popup
