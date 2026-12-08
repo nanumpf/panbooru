@@ -103,8 +103,11 @@ vector is a bug in the port. It needs `JAVA_HOME` (JDK 21) and the Android SDK i
 `compose/local.properties` (`sdk.dir=...`, not committed):
 
 ```bash
-cd compose && ./gradlew :core:test :backend:testDebugUnitTest :app:assembleDebug
+cd compose && ./gradlew :core:test :store:testDebugUnitTest :backend:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
 ```
+
+The library lives in the app's `filesDir`: `library.sqlite`, `originals/` and `cover-previews/`, as
+on desktop. App unit tests run offline (`OfflineTestApp`): any network lookup fails the test.
 
 Install with `adb install -r compose/app/build/outputs/apk/debug/app-debug.apk` (package
 `org.panbooru.compose`, installable next to the Qt build).

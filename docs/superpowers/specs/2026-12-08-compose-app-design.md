@@ -178,3 +178,13 @@ Phone layout only, following `docs/features/phone-layout.md`:
 - Milestone 1 has no library, so the feel can be compared early.
 - No downloads after the app is closed (no WorkManager) in this experiment.
 - Minimum Android version 10.
+
+## Milestone 2 notes
+
+- The schema is v7. The Qt app added the v6 and v7 blacklist migrations after this design was
+  written; all seven are copied, and their checksums match the Qt ones.
+- Moved to milestone 4: safe mode, the tag blacklist, the filters sheet, quick album, selection and
+  the selection bar.
+- Queued posts are shown in collections until milestone 3 runs downloads. Desktop hides them until
+  they are downloaded.
+- Deleting an album can be undone.
