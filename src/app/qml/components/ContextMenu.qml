@@ -102,7 +102,7 @@ Popover {
                     Layout.fillWidth: true
                     implicitWidth: Math.max(190, label.implicitWidth + (iconSlot.visible ? 26 : 0)
                                             + caps.width + (checkMark.visible ? 26 : 0) + 36)
-                    implicitHeight: 32
+                    implicitHeight: Math.max(32, Theme.touchTarget)
                     radius: Theme.radiusMenuItem
                     readonly property bool selected: root.currentIndex === row.index
                     readonly property bool off: row.modelData.disabled === true

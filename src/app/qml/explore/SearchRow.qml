@@ -545,7 +545,7 @@ Item {
                     FocusRing { baseRadius: 7; shown: blacklistButton.activeFocus }
                     ToolTip {
                         id: blacklistTip
-                        visible: blacklistArea.containsMouse && !blacklistArea.pressed
+                        visible: !Shell.compact && blacklistArea.containsMouse && !blacklistArea.pressed
                                  && root.blacklistTooltip !== ""
                         delay: 550
                         timeout: -1

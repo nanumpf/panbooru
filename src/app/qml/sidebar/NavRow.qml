@@ -176,7 +176,7 @@ FocusScope {
 
     ToolTip {
         text: root.toolTipText
-        visible: hover.hovered && root.toolTipText !== "" && content.children[1].truncated
+        visible: !Shell.compact && hover.hovered && root.toolTipText !== "" && content.children[1].truncated
         delay: 700
     }
 }

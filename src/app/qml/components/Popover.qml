@@ -30,10 +30,20 @@ Popup {
     property double closedAt: 0
     property bool closedByOutside: false
 
+    // Phone layout: a popover wider than the window minus 32 opens as a bottom sheet instead
+    // (full width, scrim, grab handle, above the keyboard). Decided when it opens.
+    property bool sheet: false
+    readonly property real _keyboard: sheet ? Shell.keyboardHeight : 0
+
     parent: Overlay.overlay
-    modal: false
+    modal: sheet
     focus: true
     padding: 9
+    topPadding: sheet ? 9 + sheetHandle.height : 9
+    bottomPadding: sheet && _keyboard === 0 ? 9 + root.SafeArea.margins.bottom : 9
+    width: sheet ? ow : implicitWidth
+    height: sheet ? Math.min(implicitHeight, oh * 0.85 - _keyboard) : implicitHeight
+    Overlay.modal: Rectangle { color: Theme.scrim }
     closePolicy: Popup.CloseOnPressOutside
 
     readonly property real ow: Overlay.overlay ? Overlay.overlay.width : 0
@@ -42,6 +52,8 @@ Popup {
     readonly property bool flipY: ay + ah + gap + height > oh - edgeMargin && ay - gap - height >= edgeMargin
 
     x: {
+        if (sheet)
+            return 0;
         let v;
         if (pointMode)
             v = flipX ? ax - width - 4 : ax + 4;
@@ -50,6 +62,8 @@ Popup {
         return Math.max(edgeMargin, Math.min(v, ow - width - edgeMargin));
     }
     y: {
+        if (sheet)
+            return oh - height - _keyboard + sheetHandle.offset;
         let v = pointMode ? (flipY ? ay - height - 4 : ay + 4)
                           : (flipY ? ay - height - gap : ay + ah + gap);
         return Math.max(edgeMargin, Math.min(v, oh - height - edgeMargin));
@@ -62,6 +76,27 @@ Popup {
             ax = p.x; ay = p.y;
             aw = px === undefined ? item.width : 0;
             ah = py === undefined ? item.height : 0;
+        }
+        _decideSheet();
+    }
+
+    // As a sheet the child takes the sheet's width; its own width comes back when it is a
+    // popover again (restored as a value).
+    property var _childWidths: null
+    function _decideSheet() {
+        const kids = holder.children;
+        if (_childWidths) {
+            for (let i = 0; i < kids.length && i < _childWidths.length; ++i)
+                kids[i].width = _childWidths[i];
+            _childWidths = null;
+        }
+        sheet = Shell.compact && scope.implicitWidth + leftPadding + rightPadding > ow - 32;
+        if (sheet) {
+            _childWidths = [];
+            for (let i = 0; i < kids.length; ++i) {
+                _childWidths.push(kids[i].width);
+                kids[i].width = Qt.binding(() => holder.width);
+            }
         }
     }
 
@@ -99,7 +134,11 @@ Popup {
         close();
     }
 
+    // Android Back closes it (Escape already does through Keys).
+    onOpened: if (Shell.compact) Layers.push(root, () => root.closeExplicit())
+
     onClosed: {
+        Layers.remove(root);
         closedAt = Date.now();
         closedByOutside = !_explicit;
         _explicit = false;
@@ -118,7 +157,7 @@ Popup {
     background: PopupSurface {
         id: surface
         Rectangle {
-            visible: root.arrow && !root.pointMode
+            visible: root.arrow && !root.pointMode && !root.sheet
             width: 10; height: 10; rotation: 45
             color: Theme.popupBg
             border.width: 1
@@ -138,6 +177,15 @@ Popup {
         Item {
             id: holder
             anchors.fill: parent
+        }
+
+        SheetHandle {
+            id: sheetHandle
+            visible: root.sheet
+            height: root.sheet ? implicitHeight : 0
+            y: -height - 4
+            anchors.horizontalCenter: parent.horizontalCenter
+            onDismissed: root.closeExplicit()
         }
 
         Keys.onEscapePressed: event => {

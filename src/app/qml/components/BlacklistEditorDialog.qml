@@ -45,12 +45,16 @@ Popup {
     }
 
     parent: Overlay.overlay
-    anchors.centerIn: Overlay.overlay
+    // Centered in the space above the on-screen keyboard, if one is up (as PbDialog).
+    readonly property real _oh: parent ? parent.height : 0
+    x: ((parent ? parent.width : 0) - width) / 2
+    y: Math.max(root.SafeArea.margins.top, (_oh - Shell.keyboardHeight - height) / 2)
     modal: true
     focus: true
     closePolicy: Popup.NoAutoClose
     padding: 26
-    width: Math.min(560, (parent ? parent.width : 560) - 40)
+    width: Shell.compact ? (parent ? parent.width : 560) - 32
+                         : Math.min(560, (parent ? parent.width : 560) - 40)
 
     onAboutToShow: {
         loading = true;
@@ -66,8 +70,13 @@ Popup {
         savedFlash = false;
         controller.lookupCategories(area.text);
     }
-    onOpened: area.forceActiveFocus()
+    onOpened: {
+        area.forceActiveFocus();
+        if (Shell.compact)
+            Layers.push(root, () => root.close()); // Android Back
+    }
     onClosed: {
+        Layers.remove(root);
         controller.flush();
         suggestions = [];
         if (opener && opener.visible)

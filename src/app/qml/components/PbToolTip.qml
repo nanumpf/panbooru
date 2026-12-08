@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 import Panbooru
 
-// Tooltip with the action name and, when there is one, its shortcut as key caps.
+// Tooltip with the action name and, when there is one, its shortcut as key caps. Never shows in
+// the phone layout (there is no hover on touch; a press would flash it).
 ToolTip {
     id: root
     property string shortcut
@@ -19,6 +20,7 @@ ToolTip {
     }
 
     contentItem: Row {
+        visible: !Shell.compact
         spacing: 8
         leftPadding: 10
         rightPadding: 10
@@ -37,6 +39,7 @@ ToolTip {
         }
     }
     background: Rectangle {
+        visible: !Shell.compact
         radius: 8
         color: "#f2181b21"
         border.width: 1

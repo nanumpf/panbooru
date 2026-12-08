@@ -13,6 +13,18 @@ QtObject {
     readonly property int compactBreakpoint: 700
     readonly property bool compact: window !== null && window !== undefined
                                     && window.width < compactBreakpoint
+
+    /// Height of the on-screen keyboard in item units (0 when none is up). Android reports the
+    /// keyboard rectangle in physical pixels.
+    readonly property real keyboardHeight: {
+        if (!Qt.inputMethod.visible)
+            return 0;
+        const h = Qt.inputMethod.keyboardRectangle.height;
+        if (Qt.platform.os !== "android")
+            return h;
+        const screen = window && window.screen ? window.screen : null;
+        return screen ? h / screen.devicePixelRatio : h;
+    }
     /** Compact only: the sidebar is in a drawer (AppShell), open while this is true. */
     property bool drawerOpen: false
     onCompactChanged: if (!compact) drawerOpen = false

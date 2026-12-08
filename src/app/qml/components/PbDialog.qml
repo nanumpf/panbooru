@@ -28,12 +28,17 @@ Popup {
     signal rejected()
 
     parent: Overlay.overlay
-    anchors.centerIn: Overlay.overlay
+    // Centered in the space above the on-screen keyboard, if one is up.
+    readonly property real _oh: parent ? parent.height : 0
+    x: ((parent ? parent.width : 0) - width) / 2
+    y: Math.max(root.SafeArea.margins.top, (_oh - Shell.keyboardHeight - height) / 2)
     modal: true
     focus: true
     closePolicy: Popup.NoAutoClose
     padding: 26
-    width: Math.min(dialogWidth, (parent ? parent.width : dialogWidth) - 40)
+    // Phone layout: the window width minus 32.
+    width: Shell.compact ? (parent ? parent.width : dialogWidth) - 32
+                         : Math.min(dialogWidth, (parent ? parent.width : dialogWidth) - 40)
     property bool _accepted: false
 
     function accept() {
@@ -47,9 +52,14 @@ Popup {
         close();
     }
 
-    onOpened: (initialFocus ? initialFocus : danger ? cancelBtn : confirmBtn).forceActiveFocus()
+    onOpened: {
+        (initialFocus ? initialFocus : danger ? cancelBtn : confirmBtn).forceActiveFocus();
+        if (Shell.compact)
+            Layers.push(root, () => root.reject()); // Android Back
+    }
 
     onClosed: {
+        Layers.remove(root);
         if (_accepted)
             accepted();
         else

@@ -1,0 +1,100 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import Panbooru
+
+// Full-width sheet that slides up from the bottom of the window (phone layout). At most 85% of
+// the window high; its content scrolls past that. Closes on a scrim tap, on dragging the handle
+// down, on Escape and on Android Back (through Layers). Stays above the on-screen keyboard.
+//
+//   BottomSheet { id: sheet; title: qsTr("Filters"); ColumnLayout { ... } }   sheet.open()
+Popup {
+    id: root
+
+    default property alias content: body.data
+    property string title
+
+    readonly property real _ow: parent ? parent.width : 0
+    readonly property real _oh: parent ? parent.height : 0
+    readonly property real _keyboard: Shell.keyboardHeight
+    readonly property real _bottomInset: _keyboard > 0 ? 0 : root.SafeArea.margins.bottom
+
+    parent: Overlay.overlay
+    modal: true
+    focus: true
+    closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
+    padding: 0
+    bottomPadding: _bottomInset
+    x: 0
+    width: _ow
+    height: Math.min(implicitHeight, _oh * 0.85 - _keyboard)
+    y: _oh - height - _keyboard + handle.offset
+
+    onOpened: Layers.push(root, () => root.close())
+    onClosed: Layers.remove(root)
+
+    Overlay.modal: Rectangle { color: Theme.scrim }
+
+    enter: Transition {
+        NumberAnimation { property: "y"; from: root._oh; duration: Theme.popoverMs * 1.5; easing.type: Easing.OutCubic }
+    }
+    exit: Transition {
+        NumberAnimation { property: "y"; to: root._oh; duration: Theme.popoverMs; easing.type: Easing.InCubic }
+    }
+
+    background: Rectangle {
+        color: Theme.popupBg
+        radius: 16
+        // Square off the bottom corners.
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: parent.radius
+            color: parent.color
+        }
+    }
+
+    contentItem: ColumnLayout {
+        spacing: 0
+
+        SheetHandle {
+            id: handle
+            Layout.alignment: Qt.AlignHCenter
+            onDismissed: root.close()
+        }
+
+        Text {
+            visible: root.title !== ""
+            Layout.fillWidth: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            Layout.bottomMargin: 8
+            text: root.title
+            color: Theme.text
+            font.pixelSize: 17
+            font.weight: Font.Medium
+            font.family: Theme.fontFamily
+            elide: Text.ElideRight
+            Accessible.role: Accessible.Heading
+        }
+
+        Flickable {
+            id: flick
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: contentHeight
+            contentWidth: width
+            contentHeight: body.childrenRect.height + 16
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            Item {
+                id: body
+                x: 16
+                width: flick.width - 32
+                height: childrenRect.height
+            }
+        }
+    }
+}
