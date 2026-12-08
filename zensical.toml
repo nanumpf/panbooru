@@ -19,6 +19,7 @@ nav = [
   { "Plans" = [
     { "Native plan (current)" = "docs/NATIVE-PLAN.md" },
     { "Safe mode plan" = "docs/SAFE-MODE-PLAN.md" },
+    { "Phone layout plan" = "docs/superpowers/plans/2026-12-08-phone-layout.md" },
     { "Qt client port plan (historical)" = "docs/PORT-PLAN.md" },
     { "Work packages (historical)" = "docs/WORK-PACKAGES.md" },
   ] },
