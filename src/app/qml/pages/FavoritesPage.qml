@@ -9,5 +9,6 @@ Item {
     CollectionView {
         anchors.fill: parent
         kind: "favorites"
+        route: page.params
     }
 }

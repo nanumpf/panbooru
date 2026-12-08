@@ -10,6 +10,7 @@ Item {
         id: collection
         anchors.fill: parent
         kind: "album"
+        route: page.params
         albumId: page.params ? (page.params.id || page.params.section || "") : ""
     }
 }

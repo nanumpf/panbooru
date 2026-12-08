@@ -7,7 +7,12 @@ import Panbooru
 // local-library search (query, sort, tag suggestions), the Gallery over the library posts,
 // selection actions (album, favorite, download, remove with undo) and the Viewer overlay.
 //
-//   CollectionView { kind: "album"; albumId: "..." }   or   CollectionView { kind: "favorites" }
+//   CollectionView { kind: "album"; albumId: "..."; route: page.params }
+//   CollectionView { kind: "favorites"; route: page.params }
+//
+// Each search is a page in the Router: `route.search` ({query, sort, rating, media}) is the
+// applied search, a new search is Router.go() to the same page with the new one, and
+// Shell.back()/forward() step through searches as they do through Explore queries.
 //
 // Data comes from a CollectionController (album contents or favorites, with query and sort);
 // see docs/library-shapes.md for the post shape.
@@ -16,6 +21,7 @@ FocusScope {
 
     property string kind: "favorites"       // "album" | "favorites"
     property string albumId: ""
+    property var route: ({})                // this page's Router params
 
     property var album: null
     property var items: []                  // raw library posts from the server
@@ -109,13 +115,47 @@ FocusScope {
 
     function reload() { load(); }
 
-    onAlbumIdChanged: if (isAlbum && albumId) { items = []; posts = []; album = null; revealed = ({}); load(""); }
+    // ---- search history (Router) ----
+    readonly property string routePage: isAlbum ? "album" : "favorites"
+
+    function searchState() {
+        return { query: query, sort: sort, rating: ratingFilter.slice(), media: mediaFilter.slice() };
+    }
+    function routeSearch() {
+        const s = (route && route.search) || {};
+        return { query: s.query || "", sort: CollectionData.collectionSort(s.sort),
+                 rating: (s.rating || []).slice(), media: (s.media || []).slice() };
+    }
+    function sameSearch(a, b) {
+        return JSON.stringify(a) === JSON.stringify(b);
+    }
+
+    /** Show the search the route names (back/forward, opening the page). */
+    function applyRoute(force) {
+        if (Router.page !== routePage)
+            return;
+        if (isAlbum && (!albumId || (Router.params.id || Router.params.section) !== albumId))
+            return;
+        const next = routeSearch();
+        if (!force && sameSearch(next, searchState()))
+            return;
+        suggestions = [];
+        Selection.exit(selectionKey);
+        if (viewerIndex >= 0)
+            closeViewer();
+        ratingFilter = next.rating;
+        mediaFilter = next.media;
+        load(next.query, next.sort);
+    }
+    onRouteChanged: applyRoute(false)
+
+    onAlbumIdChanged: if (isAlbum && albumId) { items = []; posts = []; album = null; revealed = ({}); applyRoute(true); }
     function reveal(id) {
         const next = Object.assign({}, revealed);
         next[id] = true;
         revealed = next;
     }
-    Component.onCompleted: { syncSearchRow(); load(); }
+    Component.onCompleted: { syncSearchRow(); applyRoute(true); }
     Component.onDestruction: Layers.remove(view)
 
     // No Library.libraryChanged reload: every change to this collection reaches `store` as a
@@ -140,12 +180,21 @@ FocusScope {
         });
     }
 
+    /** A new search: a history entry, like a query in Explore. The same search again reloads. */
     function search(text, nextSort, nextRating, nextMedia) {
+        const next = {
+            query: text.trim() === "" ? "" : text,
+            sort: CollectionData.collectionSort(nextSort !== undefined ? nextSort : sort),
+            rating: (nextRating !== undefined ? nextRating || [] : ratingFilter).slice(),
+            media: (nextMedia !== undefined ? nextMedia || [] : mediaFilter).slice()
+        };
         suggestions = [];
         Selection.exit(selectionKey);
-        if (nextRating !== undefined) ratingFilter = (nextRating || []).slice();
-        if (nextMedia !== undefined) mediaFilter = (nextMedia || []).slice();
-        load(text.trim() === "" ? "" : text, nextSort !== undefined ? nextSort : sort);
+        if (sameSearch(next, searchState())) {
+            load();
+            return;
+        }
+        Router.go(routePage, Object.assign({}, Router.params, { search: next }));
     }
 
     // ---- removal ----

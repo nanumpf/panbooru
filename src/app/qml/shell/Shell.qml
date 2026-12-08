@@ -67,10 +67,15 @@ QtObject {
         return Library.isTemporary(params.id) || Library.isPinned(params.id);
     }
 
-    /** Return to the most recent history entry that still exists, else Explore. */
+    /** Leave the current page, all its searches included, for the most recent entry that still
+        exists, else Explore. */
     function returnToPrevious() {
+        const page = Router.page;
+        const id = Router.params.id;
         while (Router.history.length > 0) {
             Router.drop();
+            if (Router.page === page && Router.params.id === id)
+                continue;
             if (!pageOpen(Router.page, Router.params))
                 continue;
             return;
@@ -121,8 +126,8 @@ QtObject {
         }
     }
 
-    // Back and forward walk two histories: the pages (Router) and, on Explore, the active views'
-    // queries (Workspace). Each back step records which one it used ("page" or "view"), so
+    // Back and forward walk two histories: the pages (Router, which includes each album and
+    // Favorites search) and, on Explore, the active views' queries (Workspace). Each back step records which one it used ("page" or "view"), so
     // forward retraces them in reverse order. Any new navigation (Router.go, a new query) clears
     // that history's forward entries, and with them this record, as a browser does.
     property var _forwardSteps: []
@@ -138,6 +143,8 @@ QtObject {
             Workspace.back();
             _forwardSteps = _forwardSteps.concat(["view"]);
         } else if (Router.back()) {
+            // Skip pages closed meanwhile (a deleted or closed album).
+            while (!pageOpen(Router.page, Router.params) && Router.drop()) {}
             _forwardSteps = _forwardSteps.concat(["page"]);
         }
         _stepping = false;

@@ -89,7 +89,11 @@ QtObject {
         QVERIFY(driver.open(QIODevice::WriteOnly));
         driver.write(R"(QtObject {
     property var steps: []
-    function at() { steps.push(Router.page + "/" + (Router.params.id || "") + ":" + Workspace.query); }
+    function at() {
+        const search = Router.params.search ? "?" + Router.params.search.query : "";
+        steps.push(Router.page + "/" + (Router.params.id || "") + search + ":" + Workspace.query);
+    }
+    function find(q) { Router.go("favorites", { search: { query: q } }); }
     function start() { steps = []; Library.albums = { x: {} }; Router.reset("explore"); }
 
     // Back over a page and a query, then forward through both in order.
@@ -128,6 +132,40 @@ QtObject {
         return steps.join(" ");
     }
 
+    // Favorites searches are history steps, interleaved with Explore queries.
+    function collectionSearch() {
+        start();
+        Workspace.replaceTag("b");
+        find("f1");
+        find("f2");
+        Shell.back(); at();
+        Shell.back(); at();
+        Shell.back(); at();
+        Shell.forward(); at();
+        Shell.forward(); at();
+        Shell.forward(); at();
+        return steps.join(" ");
+    }
+
+    // Closing a page leaves all of its searches at once.
+    function closeLeavesPage() {
+        start();
+        find("f1");
+        find("f2");
+        Shell.closeActive(); at();
+        return steps.join(" ");
+    }
+
+    // Back skips an album deleted meanwhile.
+    function backSkipsDeleted() {
+        start();
+        Router.go("album", { id: "x" });
+        find("f1");
+        Library.albums = {};
+        Shell.back(); at();
+        return steps.join(" ");
+    }
+
     // Forward skips an album deleted meanwhile.
     function deletedAlbum() {
         start();
@@ -148,6 +186,13 @@ QtObject {
     }
     void newQuery() { QCOMPARE(run("newQuery"), "explore/:a false explore/:c"); }
     void newPage() { QCOMPARE(run("newPage"), "explore/:a settings/:a"); }
+    void collectionSearch()
+    {
+        QCOMPARE(run("collectionSearch"),
+                 "favorites/?f1:b explore/:b explore/:a explore/:b favorites/?f1:b favorites/?f2:b");
+    }
+    void closeLeavesPage() { QCOMPARE(run("closeLeavesPage"), "explore/:a"); }
+    void backSkipsDeleted() { QCOMPARE(run("backSkipsDeleted"), "explore/:a"); }
     void deletedAlbum() { QCOMPARE(run("deletedAlbum"), "explore/:a settings/:a"); }
 };
 
