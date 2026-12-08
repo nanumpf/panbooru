@@ -13,6 +13,7 @@ import org.panbooru.backend.Secrets
 import org.panbooru.backend.net.FetchKind
 import org.panbooru.backend.net.FetchResult
 import org.panbooru.backend.net.SafeClient
+import org.panbooru.core.library.PostMetadata
 import java.util.concurrent.ConcurrentHashMap
 
 private const val API_BASE = "https://gelbooru.com/index.php"
@@ -155,6 +156,26 @@ class GelbooruClient internal constructor(
         if (previousUserId.isEmpty()) secrets.remove(SecretKeys.USER_ID)
         else secrets.set(SecretKeys.USER_ID, previousUserId)
         return false
+    }
+
+    /**
+     * What a save needs of [post]: the post as the source handed it out, with the file and preview
+     * URLs this client remembers for it. Null when the URLs are unknown. The file size is not part
+     * of the normalized post, so it stays unset.
+     */
+    internal fun metadataFor(post: Post): PostMetadata? {
+        val urls = mediaUrls[post.id] ?: return null
+        return PostMetadata(
+            remoteId = post.id,
+            tags = post.tags,
+            width = post.width.toDouble(),
+            height = post.height.toDouble(),
+            fileUrl = urls.file,
+            previewUrl = urls.preview,
+            rating = post.rating.trim(),
+            score = post.score?.toDouble(),
+            postedAt = post.postedAtMs?.toDouble(),
+        )
     }
 
     /** The upstream URL for [key], from the posts this client has returned; a missing sample is the file. */

@@ -152,6 +152,23 @@ class GelbooruClientTest {
     }
 
     @Test
+    fun metadataForCarriesThePostAndItsRememberedUrls() = runBlocking {
+        server.enqueue(ok(fixture("posts.json")))
+        val video = (client.search("a", 0) as SourceResult.Ok).value.posts[0]
+        val m = client.metadataFor(video)!!
+        assertEquals(video.id, m.remoteId)
+        assertEquals(video.tags, m.tags)
+        assertEquals(video.width.toDouble(), m.width, 0.0)
+        assertEquals(video.rating.trim(), m.rating)
+        assertEquals(video.score?.toDouble(), m.score)
+        assertEquals(video.postedAtMs?.toDouble(), m.postedAt)
+        assertEquals(client.mediaUrl(MediaKey(video.id, MediaKey.Variant.File)), m.fileUrl)
+        assertEquals(client.mediaUrl(MediaKey(video.id, MediaKey.Variant.Preview)), m.previewUrl)
+        assertNull(m.fileSize)
+        assertNull(client.metadataFor(video.copy(id = "nope")))
+    }
+
+    @Test
     fun validateProbesAndStores() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
         val bad = client.validate("12345", "KEYabcdef123456") as SourceResult.Failure

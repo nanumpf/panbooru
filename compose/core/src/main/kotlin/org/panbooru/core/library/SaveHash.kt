@@ -1,5 +1,8 @@
 package org.panbooru.core.library
 
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.net.IDN
 import java.security.MessageDigest
 
@@ -153,18 +156,43 @@ private fun sortedTags(tags: List<String>): List<String> = tags.sorted() // UTF-
 
 private fun jsonStringArray(values: List<String>): String = values.joinToString(",", "[", "]") { jsQuote(it) }
 
-private fun optionalFields(m: PostMetadata, canonicalUrl: String): String {
-    val out = StringBuilder()
-    val preview = jsTrim(m.previewUrl)
-    if (preview.isNotEmpty()) {
-        val canonical = canonicalFileUrl(preview)
-        if (canonical.isNotEmpty() && canonical != canonicalUrl) out.append(",\"previewUrl\":").append(jsQuote(canonical))
+private fun optionalPairs(m: PostMetadata, canonicalUrl: String, withPreview: Boolean): List<Pair<String, String>> {
+    val out = ArrayList<Pair<String, String>>()
+    if (withPreview) {
+        val preview = jsTrim(m.previewUrl)
+        if (preview.isNotEmpty()) {
+            val canonical = canonicalFileUrl(preview)
+            if (canonical.isNotEmpty() && canonical != canonicalUrl) out.add("previewUrl" to jsQuote(canonical))
+        }
     }
-    if (m.rating.isNotEmpty()) out.append(",\"rating\":").append(jsQuote(m.rating))
-    m.score?.takeIf { it.isFinite() }?.let { out.append(",\"score\":").append(jsNumber(it)) }
-    m.fileSize?.takeIf { it.isFinite() && it >= 0 }?.let { out.append(",\"fileSize\":").append(jsNumber(it)) }
-    m.postedAt?.takeIf { it.isFinite() }?.let { out.append(",\"postedAt\":").append(jsNumber(it)) }
-    return out.toString()
+    if (m.rating.isNotEmpty()) out.add("rating" to jsQuote(m.rating))
+    m.score?.takeIf { it.isFinite() }?.let { out.add("score" to jsNumber(it)) }
+    m.fileSize?.takeIf { it.isFinite() && it >= 0 }?.let { out.add("fileSize" to jsNumber(it)) }
+    m.postedAt?.takeIf { it.isFinite() }?.let { out.add("postedAt" to jsNumber(it)) }
+    return out
+}
+
+private fun optionalFields(m: PostMetadata, canonicalUrl: String): String =
+    optionalPairs(m, canonicalUrl, true).joinToString("") { (key, value) -> ",\"$key\":$value" }
+
+/**
+ * [text] (a stored snapshot) with the optional fields [m] has and it lacks appended, never
+ * overwriting; the existing key order and number formatting stay as written. Null when nothing
+ * changes or the text is not an object (`enrichSnapshot` in itemstore.cpp).
+ */
+fun enrichedSnapshot(text: String, m: PostMetadata): String? {
+    val current = try {
+        Json.parseToJsonElement(text) as? JsonObject
+    } catch (_: SerializationException) {
+        null
+    } ?: return null
+    val addition = optionalPairs(m, canonicalFileUrl(m.fileUrl), false)
+        .filter { (key, _) -> key !in current }
+        .joinToString("") { (key, value) -> ",\"$key\":$value" }
+    if (addition.isEmpty()) return null
+    val trimmed = jsTrim(text)
+    if (!trimmed.endsWith('}')) return null
+    return trimmed.dropLast(1) + (if (current.isEmpty()) addition.substring(1) else addition) + "}"
 }
 
 /** Lowercase SHA-256 hex of `[source,remoteId,sortedTags,width,height,canonicalFileUrl]` as JSON text. */
