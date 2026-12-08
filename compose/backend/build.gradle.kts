@@ -6,7 +6,10 @@ plugins {
 android {
     namespace = "org.panbooru.backend"
     compileSdk = 37
-    defaultConfig { minSdk = 29 }
+    defaultConfig {
+        minSdk = 29
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
 }
 
 dependencies {
@@ -15,4 +18,6 @@ dependencies {
     implementation(libs.coroutines.core)
     testImplementation(libs.junit4)
     testImplementation(libs.okhttp.mockwebserver)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
 }
