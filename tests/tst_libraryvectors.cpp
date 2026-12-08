@@ -37,6 +37,19 @@ PostMetadata metadataFrom(const QJsonObject &o)
     return m;
 }
 
+/// Native OR groups (`{a ~ b}`, `~a ~b`) diverge from the legacy matcher, which explained all
+/// grouping as unsupported: those vector cases are skipped (tst_localquery covers them), and the
+/// unsupported-operator explanation names the new syntax.
+bool usesOrSyntax(const QString &query)
+{
+    return query.contains(u'{') || query.contains(u'}') || query.contains(u'~');
+}
+
+QString expectedExplanation(const QJsonValue &legacy)
+{
+    return legacy.toString().isEmpty() ? QString() : unsupportedExplanation();
+}
+
 QJsonObject stripNative(QJsonObject post)
 {
     post.remove("mediaRef"); // native addition; the legacy payload has no such key
@@ -122,6 +135,8 @@ private slots:
         QVERIFY(!cases.isEmpty());
         for (const QJsonValue &c : cases) {
             const QJsonObject o = c.toObject();
+            if (usesOrSyntax(o.value("query").toString()))
+                continue;
             const MatchOutcome out =
                 matchSavedPosts(posts, o.value("query").toString(), vectors::strings(o.value("ratings")));
             QJsonArray indexes;
@@ -129,7 +144,7 @@ private slots:
                 indexes.append(i);
             const QString what = QStringLiteral("query '%1'").arg(o.value("query").toString());
             QVERIFY2(indexes == o.value("indexes").toArray(), qPrintable(what));
-            QCOMPARE(out.explanation, o.value("explanation").toString());
+            QCOMPARE(out.explanation, expectedExplanation(o.value("explanation")));
         }
     }
 
@@ -208,6 +223,8 @@ private slots:
             QVERIFY(searches.size() > 100);
             for (const QJsonValue &v : searches) {
                 const QJsonObject c = v.toObject();
+                if (usesOrSyntax(c.value("query").toString()))
+                    continue;
                 SearchSpec spec;
                 spec.scope = c.value("scope").toString() == "album" ? SearchSpec::Scope::Album
                                                                     : SearchSpec::Scope::Favorites;
@@ -225,7 +242,7 @@ private slots:
                          qPrintable(what + "\nactual:   " +
                                     QJsonDocument(actual).toJson(QJsonDocument::Compact) + "\nexpected: " +
                                     QJsonDocument(c.value("posts").toArray()).toJson(QJsonDocument::Compact)));
-                QCOMPARE(result.explanation, c.value("explanation").toString());
+                QCOMPARE(result.explanation, expectedExplanation(c.value("explanation")));
             }
 
             for (const QJsonValue &v : lib.value("suggestions").toArray()) {
@@ -243,6 +260,8 @@ private slots:
             QVERIFY(!orders.isEmpty());
             for (const QJsonValue &v : orders) {
                 const QJsonObject c = v.toObject();
+                if (usesOrSyntax(c.value("query").toString()))
+                    continue;
                 SearchSpec spec;
                 spec.scope = c.value("scope").toString() == "album" ? SearchSpec::Scope::Album
                                                                     : SearchSpec::Scope::Favorites;

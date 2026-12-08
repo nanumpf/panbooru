@@ -42,6 +42,8 @@ Sources for this plan: the client in this repo, `docs/spec/`, and a read of the 
 | `media/policy.ts`, `derivative.ts`, `serve.ts`, `refs.ts`, `range.ts` (~890) | `src/media/` | Derivatives and file access. Refs and Range logic disappear (N5, N6). |
 | `workspaces/*` (~420) | `src/library/workspaces` | Keep checkpoints. Drop claim/heartbeat/release leases (one process). |
 
+Deliberate divergence from the legacy local search (`query.ts`), which explained all grouping as unsupported: Favorites and album search understand OR in Gelbooru's syntax, so a query works the same locally and in exploration. `{a ~ b ~ c}` matches posts with any of the terms; groups and plain terms combine with AND; loose `~a ~b` terms form one more group; terms may be negated (`{a ~ -b}`). Groups do not nest, and a malformed group is explained instead of searched. Parentheses, the word `or`, `score:`, `id:` and `date:` stay unsupported. The vectors stay as they are; `tst_libraryvectors` skips the cases that use braces or `~`, and `tst_localquery` covers the native syntax.
+
 ---
 
 ## 3. Architecture

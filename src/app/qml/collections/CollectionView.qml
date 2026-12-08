@@ -127,7 +127,8 @@ FocusScope {
 
     function lastToken(text) {
         const m = text.match(/(\S+)$/);
-        return m ? m[1].replace(/^-/, "") : "";
+        // `{blu`, `~blu` and `-blu` all suggest for "blu" (OR groups, exclusions).
+        return m ? m[1].replace(/^[{~-]+/, "").replace(/}+$/, "") : "";
     }
 
     function suggest(text) {

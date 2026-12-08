@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QLocale>
 #include <QSet>
+#include <algorithm>
 #include <cmath>
 
 namespace panbooru::backend::library
@@ -79,33 +80,128 @@ QStringList splitQuery(const QString &query)
 
 QString unsupportedExplanation()
 {
-    return QStringLiteral("Local search does not support grouping, or, score:, id:, or date:. "
-                          "Posted dates only filter exploration.");
+    return QStringLiteral("Local search does not support parentheses, or, score:, id:, or date:. "
+                          "For either of two tags, write {a ~ b}. Posted dates only filter exploration.");
+}
+
+QString malformedGroupExplanation()
+{
+    return QStringLiteral("Local search could not read this OR group. Write it as {a ~ b ~ c}: "
+                          "terms separated by ~, one level of braces.");
 }
 
 bool unsupportedQuery(const QString &query)
 {
     for (QChar c : query)
-        if (c == u'(' || c == u')' || c == u'{' || c == u'}')
+        if (c == u'(' || c == u')')
             return true;
     for (const QString &token : splitQuery(query)) {
-        const QString name = (token.startsWith(u'-') ? token.mid(1) : token).toLower();
-        if (name == QLatin1String("or") || name.startsWith(QLatin1String("score:")) ||
-            name.startsWith(QLatin1String("id:")) || name.startsWith(QLatin1String("date:")))
+        QStringView name(token);
+        while (!name.isEmpty() && (name.front() == u'{' || name.front() == u'~' || name.front() == u'-'))
+            name = name.mid(1);
+        while (!name.isEmpty() && name.back() == u'}')
+            name.chop(1);
+        const QString lower = name.toString().toLower();
+        if (lower == QLatin1String("or") || lower.startsWith(QLatin1String("score:")) ||
+            lower.startsWith(QLatin1String("id:")) || lower.startsWith(QLatin1String("date:")))
             return true;
     }
     return false;
+}
+
+namespace
+{
+QueryTerm termOf(const QString &text)
+{
+    const bool negated = text.startsWith(u'-');
+    return {negated ? text.mid(1) : text, negated};
+}
+} // namespace
+
+LocalQuery parseLocalQuery(const QString &query)
+{
+    LocalQuery out;
+    if (unsupportedQuery(query)) {
+        out.explanation = unsupportedExplanation();
+        return out;
+    }
+    auto malformed = [&] {
+        out.groups.clear();
+        out.explanation = malformedGroupExplanation();
+        return out;
+    };
+    QList<QueryTerm> loose; // `~a ~b` outside braces
+    QList<QueryTerm> group;
+    bool inGroup = false;
+    bool expectTerm = false; // inside a group: at its start or right after a `~`
+    for (const QString &token : splitQuery(query)) {
+        int from = 0;
+        int to = int(token.size());
+        int opens = 0;
+        int closes = 0;
+        while (from < to && token.at(from) == u'{')
+            ++opens, ++from;
+        while (to > from && token.at(to - 1) == u'}')
+            ++closes, --to;
+        QString core = token.mid(from, to - from);
+        if (opens > 1 || closes > 1 || core.contains(u'{') || core.contains(u'}'))
+            return malformed();
+        if (opens) {
+            if (inGroup)
+                return malformed();
+            inGroup = true;
+            expectTerm = true;
+            group.clear();
+        }
+        if (!core.isEmpty()) {
+            if (inGroup) {
+                if (core.startsWith(u'~')) {
+                    if (expectTerm)
+                        return malformed();
+                    expectTerm = true;
+                    core.remove(0, 1);
+                }
+                if (!core.isEmpty()) {
+                    const QueryTerm term = termOf(core);
+                    if (!expectTerm || term.name.isEmpty())
+                        return malformed();
+                    group.append(term);
+                    expectTerm = false;
+                }
+            } else if (core.startsWith(u'~')) {
+                const QueryTerm term = termOf(core.mid(1));
+                if (term.name.isEmpty())
+                    return malformed();
+                loose.append(term);
+            } else {
+                const QueryTerm term = termOf(core);
+                if (!term.name.isEmpty()) // a lone "-" is ignored, as in the legacy matcher
+                    out.groups.append({term});
+            }
+        }
+        if (closes) {
+            if (!inGroup || expectTerm)
+                return malformed();
+            out.groups.append(group);
+            inGroup = false;
+        }
+    }
+    if (inGroup)
+        return malformed();
+    if (!loose.isEmpty())
+        out.groups.append(loose);
+    return out;
 }
 
 MatchOutcome matchSavedPosts(const QList<MatchCandidate> &posts, const QString &query,
                              const QStringList &ratings)
 {
     MatchOutcome out;
-    if (unsupportedQuery(query)) {
-        out.explanation = unsupportedExplanation();
+    const LocalQuery parsed = parseLocalQuery(query);
+    if (!parsed.explanation.isEmpty()) {
+        out.explanation = parsed.explanation;
         return out;
     }
-    const QStringList tokens = splitQuery(query);
     const bool open = ratingsOpen(ratings);
     const QSet<QString> chosen = [&] {
         const QStringList list = chosenRatings(ratings);
@@ -115,18 +211,11 @@ MatchOutcome matchSavedPosts(const QList<MatchCandidate> &posts, const QString &
         const MatchCandidate &post = posts.at(i);
         if (!open && !chosen.contains(post.rating))
             continue;
-        bool all = true;
-        for (const QString &token : tokens) {
-            const bool excluded = token.startsWith(u'-');
-            const QString name = excluded ? token.mid(1) : token;
-            if (name.isEmpty())
-                continue;
-            const bool present = post.tags.contains(name);
-            if (excluded ? present : !present) {
-                all = false;
-                break;
-            }
-        }
+        const bool all = std::all_of(parsed.groups.cbegin(), parsed.groups.cend(), [&](const QList<QueryTerm> &group) {
+            return std::any_of(group.cbegin(), group.cend(), [&](const QueryTerm &term) {
+                return post.tags.contains(term.name) != term.negated;
+            });
+        });
         if (all)
             out.indexes.append(i);
     }

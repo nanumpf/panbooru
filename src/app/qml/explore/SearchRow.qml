@@ -226,8 +226,10 @@ Item {
         const start = Math.max(0, before.search(/\S*$/));
         const rest = text.slice(pos).match(/^\S*/);
         const end = pos + (rest ? rest[0].length : 0);
-        const negative = text.charAt(start) === "-";
-        const insert = (negative ? "-" : "") + suggestion.name + " ";
+        // Keep the term's prefix: `-` (exclusion), `{` / `~` (OR group).
+        const prefix = text.slice(start).match(/^[{~-]*/)[0];
+        const closing = text.slice(start, end).match(/}*$/)[0];
+        const insert = prefix + suggestion.name + closing + " ";
         const next = text.slice(0, start) + insert + text.slice(end).replace(/^ /, "");
         input.text = next;
         draft = next;

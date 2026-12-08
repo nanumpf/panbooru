@@ -18,8 +18,9 @@ namespace panbooru::backend::library
 /// reading local sources). Call on the DB thread (or any thread with its own connection).
 ///
 /// Semantics are the legacy `search.ts` / `query.ts`: a query is whitespace-separated exact tags,
-/// `-tag` excludes, grouping / `or` / `score:` / `id:` / `date:` are explained as unsupported and
-/// match nothing; `ratings` restricts to stored ratings unless it is empty or has all four.
+/// `-tag` excludes, parentheses / `or` / `score:` / `id:` / `date:` are explained as unsupported
+/// and match nothing. Native extension: OR groups in Gelbooru's syntax, `{a ~ b}` and `~a ~b`
+/// (see `LocalQuery` in query.h); `ratings` restricts to stored ratings unless it is empty or has all four.
 /// Tag blacklist for albums and favorites (docs/features/tag-blacklist.md, "In albums and
 /// favorites"). Collections use the current effective list (`Backend::blacklist()`) on every load.
 struct SearchBlacklist {
@@ -67,7 +68,7 @@ struct SearchSpec {
 struct SearchResult {
     QList<SavedRow> rows; ///< The requested page of matches, in order.
     int total = 0;        ///< Matches before offset/limit.
-    QString explanation;  ///< Non-empty when the query used an unsupported operator.
+    QString explanation;  ///< Non-empty when the query used an unsupported operator or a malformed OR group.
 };
 
 SearchResult searchItems(QSqlDatabase &db, const SearchSpec &spec);

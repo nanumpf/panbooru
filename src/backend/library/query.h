@@ -25,8 +25,30 @@ QStringList splitQuery(const QString &query);
 
 /// The explanation shown instead of results for an operator local search cannot apply.
 QString unsupportedExplanation();
-/// True when the query contains grouping, `or`, `score:`, `id:` or `date:` tokens.
+/// The explanation shown instead of results for an OR group local search cannot read.
+QString malformedGroupExplanation();
+/// True when the query contains parentheses, `or`, `score:`, `id:` or `date:` tokens.
 bool unsupportedQuery(const QString &query);
+
+/// One tag term: the post must have `name`, or must not have it when `negated` (`-tag`).
+struct QueryTerm {
+    QString name;
+    bool negated = false;
+};
+
+/// A parsed local query. Every group must match; a group matches when any of its terms does. A
+/// plain term is a group of one.
+///
+/// Native extension of the legacy `query.ts` (which explained all grouping as unsupported): OR
+/// in Gelbooru's syntax. `{a ~ b ~ c}` is one group, several groups and plain terms combine with
+/// AND, and the loose form `~a ~b` puts every `~` term outside braces into one more group. Terms
+/// may be negated (`{a ~ -b}`). Groups do not nest. When `explanation` is set, nothing matches.
+struct LocalQuery {
+    QList<QList<QueryTerm>> groups;
+    QString explanation;
+};
+
+LocalQuery parseLocalQuery(const QString &query);
 
 /// What the matcher needs to know of one post. `rating` is empty when the post has none.
 struct MatchCandidate {
@@ -39,8 +61,9 @@ struct MatchOutcome {
     QString explanation;
 };
 
-/// Port of `matchSavedPosts`: every plain token must be present as an exact tag, `-tag` must be
-/// absent, and a restricting rating selection must contain the post's rating.
+/// Port of `matchSavedPosts`, extended with OR groups (see `LocalQuery`): every group must have a
+/// matching term (an exact tag present, or a `-tag` absent), and a restricting rating selection
+/// must contain the post's rating.
 MatchOutcome matchSavedPosts(const QList<MatchCandidate> &posts, const QString &query,
                              const QStringList &ratings);
 
