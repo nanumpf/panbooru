@@ -11,6 +11,8 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -50,7 +52,7 @@ class SquircleShape(private val radius: Dp = SQUIRCLE_RADIUS.dp) : Shape {
 /** Three lines, for the drawer button (no icon library). */
 @Composable
 fun MenuIcon(color: Color = PbColors.text, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(18.dp)) {
+    Canvas(modifier.size(18.dp).semantics { contentDescription = "Open navigation" }) {
         val stroke = 1.8.dp.toPx()
         for (i in 0..2) {
             val y = size.height * (0.22f + 0.28f * i)

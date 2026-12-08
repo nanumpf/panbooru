@@ -1,5 +1,6 @@
 package org.panbooru.app.shell
 
+import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -10,8 +11,11 @@ sealed interface Screen {
     data object Settings : Screen
 }
 
-/** The app's own back stack. Explore is always the root. */
-class AppNavigator {
+/**
+ * The app's own back stack. Explore is always the root. A [ViewModel] so the stack survives
+ * configuration changes (rotation, dark mode, font scale), like the Explore state it sits over.
+ */
+class AppNavigator : ViewModel() {
     private val _stack = MutableStateFlow<List<Screen>>(listOf(Screen.Explore))
     val stack: StateFlow<List<Screen>> = _stack.asStateFlow()
 

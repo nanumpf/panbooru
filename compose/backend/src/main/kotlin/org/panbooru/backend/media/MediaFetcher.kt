@@ -9,6 +9,7 @@ import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import coil3.key.Keyer
 import coil3.request.Options
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okio.FileSystem
@@ -38,31 +39,40 @@ class MediaFiles(
     private val client: GelbooruClient,
     private val safe: SafeClient,
     private val cache: DerivativeCache,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     /** The cached file for [key], or null when it has not been fetched yet. */
-    fun cached(key: MediaKey): java.io.File? = cache.get(recipeFor(key.variant)?.dirName ?: "original", key.postId)
+    suspend fun cached(key: MediaKey): java.io.File? = withContext(io) { cachedNow(key) }
 
-    /** Throws [IOException] when the post is unknown, the fetch fails or the image cannot be rendered. */
-    suspend fun get(key: MediaKey): java.io.File {
-        cached(key)?.let { return it }
+    private fun cachedNow(key: MediaKey) = cache.get(recipeFor(key.variant)?.dirName ?: "original", key.postId)
+
+    /**
+     * Throws [IOException] when the post is unknown, the fetch fails or the image cannot be rendered.
+     * Originals stream to disk; derivatives are read into memory (capped by [SafeClient.get]) to render.
+     */
+    suspend fun get(key: MediaKey): java.io.File = withContext(io) {
+        cachedNow(key)?.let { return@withContext it }
         val recipe = recipeFor(key.variant)
         val dirName = recipe?.dirName ?: "original"
         val url = client.mediaUrl(key) ?: throw IOException("unknown media")
-        val bytes = when (val r = safe.get(url, FetchKind.Media)) {
-            is NetResult.Ok -> r.bytes
-            is NetResult.Http -> throw IOException("media request failed: HTTP ${r.status}")
-            is NetResult.Rejected -> throw IOException("media request refused: ${r.reason}")
-            is NetResult.RateLimited -> throw IOException("media request rate limited")
-            is NetResult.Network -> throw IOException("media request failed: ${r.message}")
-        }
-        return if (recipe == null) {
+        if (recipe == null) {
             val ext = EXTENSION.find(url.substringBefore('?'))?.groupValues?.get(1)?.lowercase() ?: "bin"
-            cache.put(dirName, key.postId, ext, bytes)
-        } else {
-            val rendered = withContext(Dispatchers.Default) { render(bytes, recipe) }
-                ?: throw IOException("media could not be rendered")
-            cache.put(dirName, key.postId, rendered.extension, rendered.bytes)
-        } ?: throw IOException("media could not be cached")
+            val staged = cache.staging() ?: throw IOException("media could not be cached")
+            check(safe.download(url, FetchKind.Media, staged))
+            return@withContext cache.adopt(dirName, key.postId, ext, staged) ?: throw IOException("media could not be cached")
+        }
+        val bytes = (check(safe.get(url, FetchKind.Media)) as NetResult.Ok).bytes
+        val rendered = withContext(Dispatchers.Default) { render(bytes, recipe) }
+            ?: throw IOException("media could not be rendered")
+        cache.put(dirName, key.postId, rendered.extension, rendered.bytes) ?: throw IOException("media could not be cached")
+    }
+
+    private fun check(r: NetResult): NetResult = when (r) {
+        is NetResult.Ok -> r
+        is NetResult.Http -> throw IOException("media request failed: HTTP ${r.status}")
+        is NetResult.Rejected -> throw IOException("media request refused: ${r.reason}")
+        is NetResult.RateLimited -> throw IOException("media request rate limited")
+        is NetResult.Network -> throw IOException("media request failed: ${r.message}")
     }
 }
 

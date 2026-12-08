@@ -84,4 +84,84 @@ class SafeClientTest {
         assertEquals("Panbooru/0.1", req.getHeader("User-Agent"))
         assertEquals("application/json, */*;q=0.1", req.getHeader("Accept"))
     }
+
+    private var now = 1_000_000L
+    private fun clockClient() = SafeClient(DestinationOptions(), Dns.SYSTEM, testOrigin = server.url("/"), clock = { now })
+
+    @Test
+    fun oversizedBodyIsRefused() = runBlocking {
+        server.enqueue(MockResponse().setBody("x".repeat(2000)))
+        assertEquals(FetchResult.Rejected("size"), testClient().get(apiUrl(), FetchKind.Api, maxBytes = 1000))
+        server.enqueue(MockResponse().setChunkedBody("x".repeat(2000), 100)) // no Content-Length
+        assertEquals(FetchResult.Rejected("size"), testClient().get(apiUrl(), FetchKind.Api, maxBytes = 1000))
+    }
+
+    @Test
+    fun downloadStreamsToFileWithinTheCap() = runBlocking {
+        val dest = java.io.File.createTempFile("download", ".bin")
+        server.enqueue(MockResponse().setBody("VIDEO-BYTES"))
+        val url = server.url("/images/0a/1b/v.mp4").toString()
+        assertTrue(testClient().download(url, FetchKind.Media, dest) is FetchResult.Ok)
+        assertEquals("VIDEO-BYTES", dest.readText())
+        server.enqueue(MockResponse().setChunkedBody("y".repeat(5000), 512))
+        assertEquals(FetchResult.Rejected("size"), testClient().download(url, FetchKind.Media, dest, maxBytes = 1000))
+        assertTrue("a refused download leaves no partial file", !dest.exists())
+    }
+
+    @Test
+    fun rateLimitBlocksFurtherRequestsUntilTheWaitPassed() = runBlocking {
+        val client = clockClient()
+        server.enqueue(MockResponse().setResponseCode(429))
+        assertEquals(FetchResult.RateLimited, client.get(apiUrl(), FetchKind.Api))
+        // Within the 2 s backoff: refused without a request; media has its own state.
+        assertEquals(FetchResult.RateLimited, client.get(apiUrl(), FetchKind.Api))
+        assertEquals(1, server.requestCount)
+        now += 2_001
+        server.enqueue(MockResponse().setBody("{}"))
+        assertTrue(client.get(apiUrl(), FetchKind.Api) is FetchResult.Ok)
+        // Success resets: the next 429 waits the base 2 s again, not 4 s.
+        server.enqueue(MockResponse().setResponseCode(503))
+        client.get(apiUrl(), FetchKind.Api)
+        now += 2_001
+        server.enqueue(MockResponse().setBody("{}"))
+        assertTrue(client.get(apiUrl(), FetchKind.Api) is FetchResult.Ok)
+    }
+
+    @Test
+    fun consecutiveFailuresBackOffExponentially() = runBlocking {
+        val client = clockClient()
+        server.enqueue(MockResponse().setResponseCode(429))
+        client.get(apiUrl(), FetchKind.Api)
+        now += 2_001
+        server.enqueue(MockResponse().setResponseCode(429))
+        client.get(apiUrl(), FetchKind.Api) // second failure: 4 s
+        now += 3_000
+        assertEquals(FetchResult.RateLimited, client.get(apiUrl(), FetchKind.Api))
+        assertEquals(2, server.requestCount)
+        now += 1_001
+        server.enqueue(MockResponse().setBody("{}"))
+        assertTrue(client.get(apiUrl(), FetchKind.Api) is FetchResult.Ok)
+    }
+
+    @Test
+    fun retryAfterLongerThanBackoffWins() = runBlocking {
+        val client = clockClient()
+        server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "20"))
+        client.get(apiUrl(), FetchKind.Api)
+        now += 10_000
+        assertEquals(FetchResult.RateLimited, client.get(apiUrl(), FetchKind.Api))
+        now += 10_001
+        server.enqueue(MockResponse().setBody("{}"))
+        assertTrue(client.get(apiUrl(), FetchKind.Api) is FetchResult.Ok)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun mediaBackoffDoesNotBlockApi() = runBlocking {
+        val client = clockClient()
+        server.enqueue(MockResponse().setResponseCode(429))
+        client.get(server.url("/images/0a/1b/x.jpg").toString(), FetchKind.Media)
+        server.enqueue(MockResponse().setBody("{}"))
+        assertTrue(client.get(apiUrl(), FetchKind.Api) is FetchResult.Ok)
+    }
 }

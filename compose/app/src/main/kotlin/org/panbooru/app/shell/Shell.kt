@@ -54,7 +54,7 @@ import org.panbooru.app.theme.PbColors
  * so Android previews going home.
  */
 @Composable
-fun Shell(navigator: AppNavigator = remember { AppNavigator() }) {
+fun Shell(navigator: AppNavigator = viewModel { AppNavigator() }) {
     val stack by navigator.stack.collectAsState()
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
