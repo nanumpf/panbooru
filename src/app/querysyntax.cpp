@@ -4,6 +4,9 @@
 
 #include <QSet>
 #include <QTextCharFormat>
+#include <QTextCursor>
+#include <QTextDocument>
+#include <algorithm>
 
 using panbooru::core::QueryTokenKind;
 
@@ -53,6 +56,30 @@ QVariant QuerySyntax::removeEmptyGroup(const QString &text, int cursor) const
 QString QuerySyntax::tidy(const QString &query) const
 {
     return panbooru::core::tidyQueryGroups(query);
+}
+
+void QuerySyntax::setText(QQuickTextDocument *document, const QString &text) const
+{
+    QTextDocument *doc = document ? document->textDocument() : nullptr;
+    if (!doc)
+        return;
+    const QString old = doc->toPlainText();
+    if (old == text)
+        return;
+    // Rewrite only what differs, so the undo step (and the caret's neighbourhood) stays small.
+    qsizetype prefix = 0;
+    const qsizetype limit = std::min(old.size(), text.size());
+    while (prefix < limit && old.at(prefix) == text.at(prefix))
+        ++prefix;
+    qsizetype suffix = 0;
+    while (suffix < limit - prefix && old.at(old.size() - 1 - suffix) == text.at(text.size() - 1 - suffix))
+        ++suffix;
+    QTextCursor cursor(doc);
+    cursor.beginEditBlock();
+    cursor.setPosition(int(prefix));
+    cursor.setPosition(int(old.size() - suffix), QTextCursor::KeepAnchor);
+    cursor.insertText(text.mid(prefix, text.size() - suffix - prefix));
+    cursor.endEditBlock();
 }
 
 QString QuerySyntax::leadingTag(const QString &query) const

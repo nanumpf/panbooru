@@ -176,8 +176,10 @@ Item {
 
     /** Focus the input with the caret at the end after one trailing space (tag actions). */
     function focusEnd() {
-        if (draft.length > 0 && !/\s$/.test(draft))
-            draft += " ";
+        if (draft.length > 0 && !/\s$/.test(draft)) {
+            writeText(input.text + " ");
+            draft = input.text;
+        }
         input.forceActiveFocus();
         input.cursorPosition = input.length;
     }
@@ -230,7 +232,7 @@ Item {
         const absorbed = absorbRating(absorbDates(input.text), draftRating);
         if (absorbed.value !== input.text) {
             const pos = input.cursorPosition;
-            input.text = absorbed.value;
+            writeText(absorbed.value);
             input.cursorPosition = Math.min(pos, input.length);
         }
         draft = absorbed.value;
@@ -241,9 +243,16 @@ Item {
         categoryTimer.restart();
     }
 
+    // Every change the field makes to its own text goes through here: one undoable step, so
+    // Cmd/Ctrl+Z takes it back. Assigning `input.text` (or `draft` while it differs) would wipe
+    // the undo history instead; that is right only when a new search is loaded (`reset`).
+    function writeText(value) {
+        QuerySyntax.setText(input.textDocument, value);
+    }
+
     // Applies a {text, cursor} edit from QuerySyntax as if typed.
     function applyEdit(edit) {
-        input.text = edit.text;
+        writeText(edit.text);
         input.cursorPosition = edit.cursor;
         onDraftEdited();
     }
@@ -256,8 +265,8 @@ Item {
         if (/[{}~]/.test(draft)) {
             const tidy = QuerySyntax.tidy(draft);
             if (tidy !== draft.trim()) {
+                writeText(tidy);
                 draft = tidy;
-                input.text = tidy;
             }
         }
         let value = draft;
@@ -265,8 +274,8 @@ Item {
             const absorbed = absorbDates(value + " ");
             if (absorbed !== value + " ")
                 value = absorbed.trimEnd();
+            writeText(value);
             draft = value;
-            input.text = value;
         }
         if (showDates && datesInverted) {
             dismissed = true;
@@ -289,7 +298,7 @@ Item {
             return;
         // Keeps the word's `-`, `{`, `~` prefix and closing `}`.
         const edit = QuerySyntax.replaceWord(input.text, input.cursorPosition, suggestion.name);
-        input.text = edit.text;
+        writeText(edit.text);
         draft = edit.text;
         input.cursorPosition = edit.cursor;
         dismissed = true;
@@ -411,7 +420,7 @@ Item {
                             // Pasted line breaks become spaces: the query is one line.
                             if (/[\r\n]/.test(text)) {
                                 const pos = cursorPosition;
-                                text = text.replace(/[\r\n]+/g, " ");
+                                root.writeText(text.replace(/[\r\n]+/g, " "));
                                 cursorPosition = Math.min(pos, length);
                             }
                             root.onDraftEdited();
