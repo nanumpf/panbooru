@@ -91,6 +91,22 @@ Import a legacy library (read-only against the source; run against a copy first)
 ./build/dev/tools/import-legacy/import-legacy --from <legacy data dir> --to <new data dir> [--verify-only] [--copy]
 ```
 
+## Compose app (experiment)
+
+`compose/` is a separate Gradle project: a pure Kotlin/Jetpack Compose Android app with no Qt and
+no C++ (design: `docs/superpowers/specs/2026-12-08-compose-app-design.md`). Modules: `core` (pure
+Kotlin ports of `src/core`, no Android imports), `backend` (network, secrets, Gelbooru source,
+media; no Compose), `app` (Compose UI). Its ports run the same `tests/vectors/*.json`; a failing
+vector is a bug in the port. It needs `JAVA_HOME` (JDK 21) and the Android SDK in
+`compose/local.properties` (`sdk.dir=...`, not committed):
+
+```bash
+cd compose && ./gradlew :core:test :backend:testDebugUnitTest :app:assembleDebug
+```
+
+Install with `adb install -r compose/app/build/outputs/apk/debug/app-debug.apk` (package
+`org.panbooru.compose`, installable next to the Qt build).
+
 ## Invariants
 
 - The database is touched only from `DbThread`. The GUI thread never runs SQL or blocks on I/O.
