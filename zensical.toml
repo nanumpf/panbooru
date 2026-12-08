@@ -36,6 +36,7 @@ nav = [
     { "Library stats and tasks" = "docs/features/library-stats-and-jobs.md" },
     { "Local sources and auto-tagging" = "docs/features/local-sources-and-autotagging.md" },
     { "Metadata refresh" = "docs/features/metadata-refresh.md" },
+    { "Phone layout" = "docs/features/phone-layout.md" },
     { "Related posts and reading" = "docs/features/related-posts-and-reading.md" },
     { "Search field" = "docs/features/search-field.md" },
     { "Slideshow" = "docs/features/slideshow.md" },
