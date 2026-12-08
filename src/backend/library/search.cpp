@@ -137,8 +137,21 @@ SearchResult searchItems(QSqlDatabase &db, const SearchSpec &spec)
     const QList<SavedRow> rows = loadRows(db, spec.scope, spec.albumId, spec.sort, spec.seed);
     QList<MatchCandidate> candidates;
     candidates.reserve(rows.size());
-    for (const SavedRow &row : rows)
-        candidates.push_back({tagsOf(row), ratingOf(row)});
+    auto number = [](const QJsonValue &v) -> std::optional<double> {
+        if (v.isDouble())
+            return v.toDouble();
+        bool ok = false;
+        const double n = v.toString().toDouble(&ok);
+        return ok && v.isString() ? std::optional<double>(n) : std::nullopt;
+    };
+    for (const SavedRow &row : rows) {
+        const QJsonObject &snap = row.snapshot;
+        candidates.push_back({tagsOf(row), ratingOf(row), number(snap.value(QLatin1String("score"))),
+                              number(snap.value(QLatin1String("width"))),
+                              number(snap.value(QLatin1String("height"))),
+                              number(snap.value(QLatin1String("remoteId"))),
+                              md5FromFileUrl(snap.value(QLatin1String("fileUrl")).toString())});
+    }
     const MatchOutcome matched = matchSavedPosts(candidates, spec.query, spec.ratings);
     result.explanation = matched.explanation;
 

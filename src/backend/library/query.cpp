@@ -1,5 +1,7 @@
 #include "query.h"
 
+#include "core/querytokens.h"
+
 #include <QByteArray>
 #include <QLocale>
 #include <QSet>
@@ -80,14 +82,28 @@ QStringList splitQuery(const QString &query)
 
 QString unsupportedExplanation()
 {
-    return QStringLiteral("Local search does not support parentheses, or, score:, id:, or date:. "
-                          "For either of two tags, write {a ~ b}. Posted dates only filter exploration.");
+    return QStringLiteral("Local search does not support parentheses, or, date:, sort:, user:, fav: "
+                          "or pool:. For either of two tags, write {a ~ b}. Posted dates only filter "
+                          "exploration.");
 }
 
 QString malformedGroupExplanation()
 {
     return QStringLiteral("Local search could not read this OR group. Write it as {a ~ b ~ c}: "
                           "terms separated by ~, one level of braces.");
+}
+
+QString malformedValueExplanation(const QString &term)
+{
+    const QString key = term.section(u':', 0, 0).toLower();
+    QString hint;
+    if (key == QLatin1String("rating"))
+        hint = QStringLiteral("Ratings are general, sensitive, questionable or explicit.");
+    else if (key == QLatin1String("md5"))
+        hint = QStringLiteral("Write an MD5 as md5:<hex digits>, or md5:<prefix>* for its start.");
+    else
+        hint = QStringLiteral("Compare numbers like score:>=10, width:<1000 or id:12345.");
+    return QStringLiteral("Local search could not read %1. %2").arg(term, hint);
 }
 
 bool unsupportedQuery(const QString &query)
@@ -101,20 +117,158 @@ bool unsupportedQuery(const QString &query)
             name = name.mid(1);
         while (!name.isEmpty() && name.back() == u'}')
             name.chop(1);
-        const QString lower = name.toString().toLower();
-        if (lower == QLatin1String("or") || lower.startsWith(QLatin1String("score:")) ||
-            lower.startsWith(QLatin1String("id:")) || lower.startsWith(QLatin1String("date:")))
+        if (name.compare(u"or", Qt::CaseInsensitive) == 0)
+            return true;
+        const qsizetype colon = name.indexOf(u':');
+        if (colon > 0 && core::isQueryMetaKey(name.left(colon)) &&
+            !core::isLocalQueryMetaKey(name.left(colon)))
             return true;
     }
     return false;
 }
 
+QString md5FromFileUrl(const QString &fileUrl)
+{
+    QStringView path(fileUrl);
+    const qsizetype cut = path.indexOf(u'?');
+    if (cut >= 0)
+        path = path.left(cut);
+    QStringView file = path.mid(path.lastIndexOf(u'/') + 1);
+    const qsizetype dot = file.indexOf(u'.');
+    if (dot >= 0)
+        file = file.left(dot);
+    if (file.size() != 32)
+        return {};
+    for (QChar c : file)
+        if (!c.isDigit() && !(c.toLower() >= u'a' && c.toLower() <= u'f'))
+            return {};
+    return file.toString().toLower();
+}
+
 namespace
 {
-QueryTerm termOf(const QString &text)
+using Kind = QueryTerm::Kind;
+
+/// `*` matches any run of characters; nothing else is special. Case-sensitive, like exact tags.
+bool globMatch(QStringView pattern, QStringView text)
 {
-    const bool negated = text.startsWith(u'-');
-    return {negated ? text.mid(1) : text, negated};
+    const qsizetype star = pattern.indexOf(u'*');
+    if (star < 0)
+        return pattern == text;
+    if (!text.startsWith(pattern.left(star)))
+        return false;
+    QStringView rest = pattern.mid(star + 1);
+    QStringView subject = text.mid(star);
+    // Each later piece must appear in order; the last must end the text.
+    while (true) {
+        const qsizetype next = rest.indexOf(u'*');
+        if (next < 0)
+            return subject.size() >= rest.size() && subject.endsWith(rest);
+        const QStringView piece = rest.left(next);
+        const qsizetype at = subject.indexOf(piece);
+        if (at < 0)
+            return false;
+        subject = subject.mid(at + piece.size());
+        rest = rest.mid(next + 1);
+    }
+}
+
+QString ratingValue(const QString &value)
+{
+    const QString v = value.toLower();
+    if (v == u"general" || v == u"g" || v == u"safe")
+        return QStringLiteral("general");
+    if (v == u"sensitive" || v == u"s")
+        return QStringLiteral("sensitive");
+    if (v == u"questionable" || v == u"q")
+        return QStringLiteral("questionable");
+    if (v == u"explicit" || v == u"e")
+        return QStringLiteral("explicit");
+    return {};
+}
+
+/// Parses one term (without its group marks). `*bad` is set to the term when its meta-tag value
+/// cannot be read.
+QueryTerm termOf(const QString &text, QString *bad)
+{
+    QueryTerm term;
+    term.negated = text.startsWith(u'-');
+    term.name = term.negated ? text.mid(1) : text;
+    const qsizetype colon = term.name.indexOf(u':');
+    const QString key = colon > 0 ? term.name.left(colon).toLower() : QString();
+    if (colon <= 0 || !core::isLocalQueryMetaKey(key)) {
+        term.kind = term.name.contains(u'*') ? Kind::Pattern : Kind::Tag;
+        return term;
+    }
+    const QString value = term.name.mid(colon + 1);
+    if (key == u"rating") {
+        term.kind = Kind::Rating;
+        term.text = ratingValue(value);
+        if (term.text.isEmpty())
+            *bad = term.name;
+        return term;
+    }
+    if (key == u"md5") {
+        term.kind = Kind::Md5;
+        term.text = value.toLower();
+        bool ok = !term.text.isEmpty();
+        for (QChar c : term.text)
+            ok = ok && (c.isDigit() || (c >= u'a' && c <= u'f') || c == u'*');
+        if (!ok)
+            *bad = term.name;
+        return term;
+    }
+    term.kind = key == u"score" ? Kind::Score : key == u"width" ? Kind::Width
+              : key == u"height" ? Kind::Height : Kind::Id;
+    static const QStringList ops = {QStringLiteral(">="), QStringLiteral("<="), QStringLiteral(">"),
+                                    QStringLiteral("<"), QStringLiteral("=")};
+    QString rest = value;
+    term.op = QStringLiteral("=");
+    for (const QString &op : ops) {
+        if (rest.startsWith(op)) {
+            term.op = op;
+            rest = rest.mid(op.size());
+            break;
+        }
+    }
+    bool ok = false;
+    term.number = rest.toDouble(&ok);
+    if (!ok || !std::isfinite(term.number))
+        *bad = term.name;
+    return term;
+}
+
+bool compare(const std::optional<double> &value, const QString &op, double number)
+{
+    if (!value)
+        return false;
+    const double v = *value;
+    if (op == u">=")
+        return v >= number;
+    if (op == u"<=")
+        return v <= number;
+    if (op == u">")
+        return v > number;
+    if (op == u"<")
+        return v < number;
+    return v == number;
+}
+
+bool termMatches(const QueryTerm &term, const MatchCandidate &post)
+{
+    switch (term.kind) {
+    case Kind::Tag: return post.tags.contains(term.name);
+    case Kind::Pattern:
+        return std::any_of(post.tags.cbegin(), post.tags.cend(),
+                           [&](const QString &tag) { return globMatch(term.name, tag); });
+    case Kind::Rating: return post.rating.compare(term.text, Qt::CaseInsensitive) == 0;
+    case Kind::Score: return compare(post.score, term.op, term.number);
+    case Kind::Width: return compare(post.width, term.op, term.number);
+    case Kind::Height: return compare(post.height, term.op, term.number);
+    case Kind::Id: return compare(post.id, term.op, term.number);
+    case Kind::Md5: return !post.md5.isEmpty() && globMatch(term.text, post.md5);
+    }
+    return false;
 }
 } // namespace
 
@@ -130,6 +284,7 @@ LocalQuery parseLocalQuery(const QString &query)
         out.explanation = malformedGroupExplanation();
         return out;
     };
+    QString bad; // a meta-tag value that cannot be read
     QList<QueryTerm> loose; // `~a ~b` outside braces
     QList<QueryTerm> group;
     bool inGroup = false;
@@ -162,19 +317,19 @@ LocalQuery parseLocalQuery(const QString &query)
                     core.remove(0, 1);
                 }
                 if (!core.isEmpty()) {
-                    const QueryTerm term = termOf(core);
+                    const QueryTerm term = termOf(core, &bad);
                     if (!expectTerm || term.name.isEmpty())
                         return malformed();
                     group.append(term);
                     expectTerm = false;
                 }
             } else if (core.startsWith(u'~')) {
-                const QueryTerm term = termOf(core.mid(1));
+                const QueryTerm term = termOf(core.mid(1), &bad);
                 if (term.name.isEmpty())
                     return malformed();
                 loose.append(term);
             } else {
-                const QueryTerm term = termOf(core);
+                const QueryTerm term = termOf(core, &bad);
                 if (!term.name.isEmpty()) // a lone "-" is ignored, as in the legacy matcher
                     out.groups.append({term});
             }
@@ -188,6 +343,11 @@ LocalQuery parseLocalQuery(const QString &query)
     }
     if (inGroup)
         return malformed();
+    if (!bad.isEmpty()) {
+        out.groups.clear();
+        out.explanation = malformedValueExplanation(bad);
+        return out;
+    }
     if (!loose.isEmpty())
         out.groups.append(loose);
     return out;
@@ -213,7 +373,7 @@ MatchOutcome matchSavedPosts(const QList<MatchCandidate> &posts, const QString &
             continue;
         const bool all = std::all_of(parsed.groups.cbegin(), parsed.groups.cend(), [&](const QList<QueryTerm> &group) {
             return std::any_of(group.cbegin(), group.cend(), [&](const QueryTerm &term) {
-                return post.tags.contains(term.name) != term.negated;
+                return termMatches(term, post) != term.negated;
             });
         });
         if (all)

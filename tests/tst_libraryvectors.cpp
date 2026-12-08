@@ -4,6 +4,7 @@
 #include "backend/library/itemstore.h"
 #include "backend/library/query.h"
 #include "backend/library/search.h"
+#include "core/querytokens.h"
 #include "backendtestutil.h"
 #include "vectorutil.h"
 
@@ -37,12 +38,21 @@ PostMetadata metadataFrom(const QJsonObject &o)
     return m;
 }
 
-/// Native OR groups (`{a ~ b}`, `~a ~b`) diverge from the legacy matcher, which explained all
-/// grouping as unsupported: those vector cases are skipped (tst_localquery covers them), and the
+/// Native extensions diverge from the legacy matcher, which explained grouping, `score:` and `id:`
+/// as unsupported and had no wildcards: vector cases that use OR groups (`{a ~ b}`, `~a`), `*`,
+/// or a meta-tag local search now applies are skipped (tst_localquery covers them), and the
 /// unsupported-operator explanation names the new syntax.
-bool usesOrSyntax(const QString &query)
+bool usesNativeSyntax(const QString &query)
 {
-    return query.contains(u'{') || query.contains(u'}') || query.contains(u'~');
+    if (query.contains(u'{') || query.contains(u'}') || query.contains(u'~') || query.contains(u'*'))
+        return true;
+    for (const QString &token : splitQuery(query)) {
+        const QString name = token.startsWith(u'-') ? token.mid(1) : token;
+        const qsizetype colon = name.indexOf(u':');
+        if (colon > 0 && panbooru::core::isLocalQueryMetaKey(QStringView(name).left(colon)))
+            return true;
+    }
+    return false;
 }
 
 QString expectedExplanation(const QJsonValue &legacy)
@@ -135,7 +145,7 @@ private slots:
         QVERIFY(!cases.isEmpty());
         for (const QJsonValue &c : cases) {
             const QJsonObject o = c.toObject();
-            if (usesOrSyntax(o.value("query").toString()))
+            if (usesNativeSyntax(o.value("query").toString()))
                 continue;
             const MatchOutcome out =
                 matchSavedPosts(posts, o.value("query").toString(), vectors::strings(o.value("ratings")));
@@ -223,7 +233,7 @@ private slots:
             QVERIFY(searches.size() > 100);
             for (const QJsonValue &v : searches) {
                 const QJsonObject c = v.toObject();
-                if (usesOrSyntax(c.value("query").toString()))
+                if (usesNativeSyntax(c.value("query").toString()))
                     continue;
                 SearchSpec spec;
                 spec.scope = c.value("scope").toString() == "album" ? SearchSpec::Scope::Album
@@ -260,7 +270,7 @@ private slots:
             QVERIFY(!orders.isEmpty());
             for (const QJsonValue &v : orders) {
                 const QJsonObject c = v.toObject();
-                if (usesOrSyntax(c.value("query").toString()))
+                if (usesNativeSyntax(c.value("query").toString()))
                     continue;
                 SearchSpec spec;
                 spec.scope = c.value("scope").toString() == "album" ? SearchSpec::Scope::Album

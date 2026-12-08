@@ -87,7 +87,9 @@ private slots:
     {
         QCOMPARE(invalid("solo or 1girl"), QStringList{});
         QCOMPARE(invalid("solo or 1girl", true), QStringList{"or"});
-        QCOMPARE(invalid("{a ~ score:5}", true), (QStringList{"score", ":", "5"}));
+        QCOMPARE(invalid("{a ~ user:bob}", true), (QStringList{"user", ":", "bob"}));
+        QCOMPARE(invalid("score:>5 width:<10 md5:ab* id:3 -rating:e", true), QStringList{});
+        QCOMPARE(invalid("date:2024 sort:score", true), (QStringList{"date", ":", "2024", "sort", ":", "score"}));
         QCOMPARE(invalid("x_(y)", true), QStringList{"x_(y)"});
         QCOMPARE(invalid("rating:general", true), QStringList{});
     }

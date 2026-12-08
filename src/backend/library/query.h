@@ -3,6 +3,7 @@
 #include <QList>
 #include <QString>
 #include <QStringList>
+#include <optional>
 
 namespace panbooru::backend::library
 {
@@ -27,20 +28,40 @@ QStringList splitQuery(const QString &query);
 QString unsupportedExplanation();
 /// The explanation shown instead of results for an OR group local search cannot read.
 QString malformedGroupExplanation();
-/// True when the query contains parentheses, `or`, `score:`, `id:` or `date:` tokens.
+/// The explanation shown instead of results for a meta-tag whose value local search cannot read
+/// (`score:abc`, `rating:x`, `md5:zz`).
+QString malformedValueExplanation(const QString &term);
+/// True when the query contains parentheses, `or`, or a meta-tag local search has no data for
+/// (`date:`, `user:`, `sort:` ...; see core::isLocalQueryMetaKey).
 bool unsupportedQuery(const QString &query);
 
-/// One tag term: the post must have `name`, or must not have it when `negated` (`-tag`).
+/// One term. The post must match it, or must not when `negated` (`-term`).
 struct QueryTerm {
-    QString name;
+    enum class Kind {
+        Tag,     ///< has the exact tag `name`
+        Pattern, ///< has a tag matching `name` with `*` wildcards (`*_hair`, `blue_*`)
+        Rating,  ///< `rating:x`: the post's rating is `text` (general/sensitive/questionable/explicit)
+        Score,   ///< `score:`, `width:`, `height:`, `id:` compare a number: `op` is one of
+        Width,   ///< "=", ">", ">=", "<", "<=" (no operator means "=")
+        Height,
+        Id,
+        Md5,     ///< `md5:x`: the file's MD5 (its file name) matches `text`, `*` wildcards allowed
+    };
+    QString name; ///< the term as written, without its `-`
     bool negated = false;
+    Kind kind = Kind::Tag;
+    QString op;   ///< numeric kinds
+    double number = 0;
+    QString text; ///< Rating, Md5
 };
 
 /// A parsed local query. Every group must match; a group matches when any of its terms does. A
 /// plain term is a group of one.
 ///
-/// Native extension of the legacy `query.ts` (which explained all grouping as unsupported): OR
-/// in Gelbooru's syntax. `{a ~ b ~ c}` is one group, several groups and plain terms combine with
+/// Native extensions of the legacy `query.ts` (which explained grouping, `score:` and `id:` as
+/// unsupported), in Gelbooru's syntax: `*` wildcards in tags; the meta-tags `rating:`, `score:`,
+/// `width:`, `height:`, `id:` (with `>`, `>=`, `<`, `<=`, `=`) and `md5:` (MD5 or `prefix*`); OR
+/// groups. `{a ~ b ~ c}` is one group, several groups and plain terms combine with
 /// AND, and the loose form `~a ~b` puts every `~` term outside braces into one more group. Terms
 /// may be negated (`{a ~ -b}`). Groups do not nest. When `explanation` is set, nothing matches.
 struct LocalQuery {
@@ -50,20 +71,30 @@ struct LocalQuery {
 
 LocalQuery parseLocalQuery(const QString &query);
 
-/// What the matcher needs to know of one post. `rating` is empty when the post has none.
+/// What the matcher needs to know of one post. `rating` is empty when the post has none; a number
+/// that is unknown never matches a comparison (so `-score:>5` keeps posts without a score).
 struct MatchCandidate {
     QStringList tags;
     QString rating;
+    std::optional<double> score = std::nullopt;
+    std::optional<double> width = std::nullopt;
+    std::optional<double> height = std::nullopt;
+    std::optional<double> id = std::nullopt; ///< the source's post id (remoteId)
+    QString md5 = {};                         ///< lowercase; from the file name
 };
+
+/// The MD5 Gelbooru names its files with: the file URL's last path segment without extension,
+/// lowercase. Empty when that is not 32 hex digits.
+QString md5FromFileUrl(const QString &fileUrl);
 
 struct MatchOutcome {
     QList<int> indexes; ///< Candidates that matched, in input order.
     QString explanation;
 };
 
-/// Port of `matchSavedPosts`, extended with OR groups (see `LocalQuery`): every group must have a
-/// matching term (an exact tag present, or a `-tag` absent), and a restricting rating selection
-/// must contain the post's rating.
+/// Port of `matchSavedPosts`, extended as `LocalQuery` describes: every group must have a matching
+/// term (or a negated term that does not match), and a restricting rating selection must contain
+/// the post's rating.
 MatchOutcome matchSavedPosts(const QList<MatchCandidate> &posts, const QString &query,
                              const QStringList &ratings);
 

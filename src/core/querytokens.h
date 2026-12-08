@@ -3,6 +3,7 @@
 #include <QList>
 #include <QString>
 #include <QStringList>
+#include <QStringView>
 #include <optional>
 
 namespace panbooru::core
@@ -32,12 +33,20 @@ struct QuerySpan {
     QString name; ///< Tag: the full tag name (wildcard patterns included); else empty
     /// The span breaks the syntax: an unbalanced or nested brace, a `~` without a term on each
     /// side, two terms in a group without a `~`, a stray brace inside a term. With `local`, also
-    /// what the local search cannot apply: parentheses, the word `or`, `score:`, `id:`, `date:`.
+    /// what the local search cannot apply: parentheses, the word `or`, meta-tags other than
+    /// those `isLocalQueryMetaKey` names (`date:`, `user:`, `sort:` ...).
     bool invalid = false;
     /// Part of `invalid` that typing finishes: a group still waiting for a term (`{`, `{a ~ }`),
     /// an unclosed `{`. The field shows these only when it is not being edited.
     bool incomplete = false;
 };
+
+/// Gelbooru meta-tag keys (`rating`, `score`, `user`, `sort` ...), case-insensitive. Any other
+/// `a:b` is a tag name (`re:zero`).
+bool isQueryMetaKey(QStringView key);
+/// The meta-tags the local (Favorites, album) search applies: `rating`, `score`, `width`,
+/// `height`, `id`, `md5`. Other meta-tags are unsupported there.
+bool isLocalQueryMetaKey(QStringView key);
 
 /// Spans in text order. Whitespace is not covered. `local` marks operators the local (Favorites,
 /// album) search does not support as invalid.

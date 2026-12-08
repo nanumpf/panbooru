@@ -203,6 +203,18 @@ private slots:
         QVERIFY(!item.contains("fileUrl"));
         QVERIFY(!QJsonDocument(item).toJson().contains("gelbooru.com"));
 
+        // Local meta-tags read the stored snapshot (remoteId, score, size, file name).
+        const QString md5 = "0123456789abcdef0123456789abcdef";
+        svc::addFavorite(svc::be(tb), post("30", md5 + ".jpg", {"meta"}));
+        for (const auto &[query, count] :
+             QList<QPair<QString, int>>{{"meta id:30", 1}, {"meta id:>30", 0}, {"meta score:>=5", 1},
+                                        {"meta width:800 height:<601", 1}, {"meta md5:0123*", 1},
+                                        {"meta rating:general", 1}, {"m*a", 1}}) {
+            r = svc::favoritesPage(svc::be(tb), query);
+            QVERIFY2(r.data.toObject().value("explanation").toString().isEmpty(), qPrintable(query));
+            QCOMPARE(r.data.toObject().value("favorites").toArray().size(), count);
+        }
+
         r = svc::favoritesPage(svc::be(tb), "a or b");
         page = r.data.toObject();
         QCOMPARE(page.value("favorites").toArray().size(), 0);
@@ -210,7 +222,7 @@ private slots:
 
         r = svc::favoritesPage(svc::be(tb));
         QVERIFY(!r.data.toObject().value("searched").toBool());
-        QCOMPARE(r.data.toObject().value("favorites").toArray().size(), 2);
+        QCOMPARE(r.data.toObject().value("favorites").toArray().size(), 3);
     }
 
 };

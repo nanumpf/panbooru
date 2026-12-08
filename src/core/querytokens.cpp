@@ -11,29 +11,11 @@ bool isPrefixMark(QChar c)
     return c == u'{' || c == u'~' || c == u'-';
 }
 
-/// Gelbooru meta-tags (lowercase). Any other `a:b` is a tag name (`re:zero`).
-bool isMetaKey(QStringView key)
-{
-    static const QStringList keys = {
-        QStringLiteral("rating"), QStringLiteral("score"),  QStringLiteral("id"),
-        QStringLiteral("date"),   QStringLiteral("sort"),   QStringLiteral("order"),
-        QStringLiteral("width"),  QStringLiteral("height"), QStringLiteral("md5"),
-        QStringLiteral("user"),   QStringLiteral("fav"),    QStringLiteral("pool"),
-        QStringLiteral("parent"), QStringLiteral("source"), QStringLiteral("filetype"),
-        QStringLiteral("ratio"),  QStringLiteral("favcount"), QStringLiteral("updated"),
-        QStringLiteral("status"), QStringLiteral("title"),
-    };
-    for (const QString &k : keys)
-        if (key.compare(k, Qt::CaseInsensitive) == 0)
-            return true;
-    return false;
-}
-
 /// Index of the `:` that makes `term` a meta-tag, or -1.
 qsizetype metaColon(QStringView term)
 {
     const qsizetype colon = term.indexOf(u':');
-    return colon > 0 && isMetaKey(term.left(colon)) ? colon : -1;
+    return colon > 0 && isQueryMetaKey(term.left(colon)) ? colon : -1;
 }
 
 bool unsupportedLocally(QStringView term)
@@ -42,12 +24,8 @@ bool unsupportedLocally(QStringView term)
         return true;
     if (term.compare(u"or", Qt::CaseInsensitive) == 0)
         return true;
-    const qsizetype colon = term.indexOf(u':');
-    if (colon <= 0)
-        return false;
-    const QStringView key = term.left(colon);
-    return key.compare(u"score", Qt::CaseInsensitive) == 0 || key.compare(u"id", Qt::CaseInsensitive) == 0 ||
-           key.compare(u"date", Qt::CaseInsensitive) == 0;
+    const qsizetype colon = metaColon(term);
+    return colon >= 0 && !isLocalQueryMetaKey(term.left(colon));
 }
 
 class Tokenizer
@@ -230,6 +208,34 @@ private:
     bool m_expectTerm = false;
 };
 } // namespace
+
+bool isQueryMetaKey(QStringView key)
+{
+    static const QStringList keys = {
+        QStringLiteral("rating"), QStringLiteral("score"),  QStringLiteral("id"),
+        QStringLiteral("date"),   QStringLiteral("sort"),   QStringLiteral("order"),
+        QStringLiteral("width"),  QStringLiteral("height"), QStringLiteral("md5"),
+        QStringLiteral("user"),   QStringLiteral("fav"),    QStringLiteral("pool"),
+        QStringLiteral("parent"), QStringLiteral("source"), QStringLiteral("filetype"),
+        QStringLiteral("ratio"),  QStringLiteral("favcount"), QStringLiteral("updated"),
+        QStringLiteral("status"), QStringLiteral("title"),
+    };
+    for (const QString &k : keys)
+        if (key.compare(k, Qt::CaseInsensitive) == 0)
+            return true;
+    return false;
+}
+
+bool isLocalQueryMetaKey(QStringView key)
+{
+    static const QStringList keys = {QStringLiteral("rating"), QStringLiteral("score"),
+                                     QStringLiteral("width"),  QStringLiteral("height"),
+                                     QStringLiteral("id"),     QStringLiteral("md5")};
+    for (const QString &k : keys)
+        if (key.compare(k, Qt::CaseInsensitive) == 0)
+            return true;
+    return false;
+}
 
 QList<QuerySpan> tokenizeQuery(const QString &text, bool local)
 {

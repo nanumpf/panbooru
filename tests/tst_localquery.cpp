@@ -80,13 +80,84 @@ private slots:
 
     void unsupportedOperatorsWinOverGroups()
     {
-        for (const QString &query : {QStringLiteral("{solo ~ or}"), QStringLiteral("{solo ~ score:5}"),
-                                     QStringLiteral("~id:3"), QStringLiteral("(solo ~ 1boy)"),
+        for (const QString &query : {QStringLiteral("{solo ~ or}"), QStringLiteral("{solo ~ user:bob}"),
+                                     QStringLiteral("date:2024"), QStringLiteral("sort:score"),
+                                     QStringLiteral("~pool:3"), QStringLiteral("(solo ~ 1boy)"),
                                      QStringLiteral("solo or 1boy")}) {
             const MatchOutcome out = matchSavedPosts(posts(), query, {});
             QVERIFY2(out.indexes.isEmpty(), qPrintable(query));
             QVERIFY2(out.explanation == unsupportedExplanation(), qPrintable(query));
         }
+    }
+
+    void wildcards()
+    {
+        QCOMPARE(match("*_hair"), (QList<int>{0, 2, 3}));
+        QCOMPARE(match("blue_*"), (QList<int>{0, 2}));
+        QCOMPARE(match("*girl*"), (QList<int>{0, 2, 3}));
+        QCOMPARE(match("-*hair"), (QList<int>{1, 4}));
+        QCOMPARE(match("{1b* ~ land*}"), (QList<int>{1, 4}));
+        QCOMPARE(match("b*e_h*r"), (QList<int>{0, 2}));
+        QCOMPARE(match("Blue_*"), QList<int>{}); // case-sensitive, like exact tags
+    }
+
+    static QList<MatchCandidate> numbered()
+    {
+        // score, width, height, id, md5
+        return {
+            {{"a"}, "general", 10.0, 800.0, 600.0, 100.0, "0123456789abcdef0123456789abcdef"},
+            {{"a"}, "explicit", 50.0, 1920.0, 1080.0, 200.0, "fedcba9876543210fedcba9876543210"},
+            {{"a"}, "Sensitive", std::nullopt, 1000.0, 1000.0, 300.0, QString()},
+        };
+    }
+
+    static QList<int> matchNumbered(const QString &query)
+    {
+        const MatchOutcome out = matchSavedPosts(numbered(), query, {});
+        if (!out.explanation.isEmpty())
+            qWarning() << query << out.explanation;
+        return out.indexes;
+    }
+
+    void numericMetaTags()
+    {
+        QCOMPARE(matchNumbered("score:>=10"), (QList<int>{0, 1}));
+        QCOMPARE(matchNumbered("score:>10"), QList<int>{1});
+        QCOMPARE(matchNumbered("score:10"), QList<int>{0});
+        QCOMPARE(matchNumbered("-score:>20"), (QList<int>{0, 2})); // unknown score never compares
+        QCOMPARE(matchNumbered("width:>=1000 height:<=1000"), QList<int>{2});
+        QCOMPARE(matchNumbered("id:<200"), QList<int>{0});
+        QCOMPARE(matchNumbered("ID:=300"), QList<int>{2});
+        QCOMPARE(matchNumbered("{score:>40 ~ id:300}"), (QList<int>{1, 2}));
+    }
+
+    void ratingAndMd5()
+    {
+        QCOMPARE(matchNumbered("rating:explicit"), QList<int>{1});
+        QCOMPARE(matchNumbered("rating:s"), QList<int>{2});
+        QCOMPARE(matchNumbered("-rating:g"), (QList<int>{1, 2}));
+        QCOMPARE(matchNumbered("rating:safe"), QList<int>{0});
+        QCOMPARE(matchNumbered("md5:0123456789ABCDEF0123456789ABCDEF"), QList<int>{0});
+        QCOMPARE(matchNumbered("md5:fed*"), QList<int>{1});
+        QCOMPARE(matchNumbered("-md5:fed*"), (QList<int>{0, 2}));
+    }
+
+    void unreadableValuesExplain()
+    {
+        for (const QString &query : {QStringLiteral("score:abc"), QStringLiteral("width:>"),
+                                     QStringLiteral("rating:x"), QStringLiteral("md5:xyz"),
+                                     QStringLiteral("{a ~ id:}")}) {
+            const MatchOutcome out = matchSavedPosts(numbered(), query, {});
+            QVERIFY2(out.indexes.isEmpty(), qPrintable(query));
+            QVERIFY2(out.explanation.startsWith("Local search could not read"), qPrintable(query));
+        }
+    }
+
+    void md5FromFileName()
+    {
+        QCOMPARE(md5FromFileUrl("https://img4.gelbooru.com/images/ab/cd/ABCDEF0123456789abcdef0123456789.jpg"),
+                 QStringLiteral("abcdef0123456789abcdef0123456789"));
+        QCOMPARE(md5FromFileUrl("https://example.com/images/preview.jpg"), QString());
     }
 
     void parsedShape()
