@@ -128,6 +128,9 @@ fun readSavedSearchName(value: JsonElement?, absent: Boolean): NameParse {
     return NameParse(true, name)
 }
 
+/** An album name trimmed as Qt does; null when it is empty or longer than [ALBUM_NAME_LIMIT]. */
+fun readAlbumName(raw: String): String? = qtTrim(raw).takeIf { it.isNotEmpty() && it.length <= ALBUM_NAME_LIMIT }
+
 private val SLOT_ID = Regex("[A-Za-z0-9_-]+")
 
 /**

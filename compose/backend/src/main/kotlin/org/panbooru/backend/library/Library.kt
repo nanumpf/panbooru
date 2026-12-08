@@ -142,4 +142,113 @@ class Library(
     /** Tags of the favorites that start with [pattern], most used first. */
     suspend fun favoriteSuggestions(pattern: String): List<TagSuggestion> =
         db.read { c -> c.suggestTags(SearchSpec.Scope.Favorites, null, pattern) }
+
+    // ---- albums ----
+
+    /** Called after [addAlbumItem] added a new membership (the cover worker hooks in here). */
+    internal var onAlbumItemAdded: (albumId: String) -> Unit = {}
+
+    private fun <T> albumWrite(kinds: Set<ChangeKind>, result: LibraryResult<T>): LibraryResult<T> {
+        if (result is LibraryResult.Ok) emit(kinds)
+        return result
+    }
+
+    suspend fun listAlbums(): AlbumCollection = db.read { c -> c.listAlbumCollection(paths) }
+
+    suspend fun albumPage(id: String, query: String, sort: String): LibraryResult<AlbumPage> {
+        val order = collectionSort(sort)
+        return db.read { c ->
+            val album = c.readAlbum(paths, id) ?: return@read LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Album was not found")
+            val found = c.searchItems(SearchSpec(SearchSpec.Scope.Album, albumId = id, query = query, sort = order))
+            LibraryResult.Ok(AlbumPage(album, CollectionPage(c.presentItems(found.rows), query, query.isNotEmpty(), found.explanation, order)))
+        }
+    }
+
+    /** Every post of the album in Date added order, for the cover editor. */
+    suspend fun albumPosts(id: String): List<LibraryPost> = db.read { c ->
+        c.presentItems(c.searchItems(SearchSpec(SearchSpec.Scope.Album, albumId = id)).rows)
+    }
+
+    suspend fun albumSuggestions(id: String, pattern: String): List<TagSuggestion> =
+        db.read { c -> c.suggestTags(SearchSpec.Scope.Album, id, pattern) }
+
+    /** (album id, item id) for each album holding the item, named by [itemId] or else by the source's [remoteId]. */
+    suspend fun albumMemberships(itemId: String?, remoteId: String?): List<Pair<String, String>> =
+        db.read { c -> c.albumMemberships(itemId, remoteId) }
+
+    suspend fun createAlbum(name: String): LibraryResult<Album> {
+        val now = clock()
+        return albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.createAlbum(paths, name, now) } })
+    }
+
+    suspend fun renameAlbum(id: String, name: String): LibraryResult<Album> {
+        val now = clock()
+        return albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.renameAlbum(paths, id, name, now) } })
+    }
+
+    /** Pins the album at [position] (first when null), or unpins it; [keepOpen] leaves an unpinned album in the temporary list. */
+    suspend fun pinAlbum(id: String, pinned: Boolean, position: Int?, keepOpen: Boolean): LibraryResult<AlbumSidebar> {
+        val now = clock()
+        return albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.pinAlbum(paths, id, pinned, position, keepOpen, now) } })
+    }
+
+    suspend fun openTemporaryAlbum(id: String): LibraryResult<AlbumSidebar> {
+        val now = clock()
+        return albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.openTemporaryAlbum(paths, id, now) } })
+    }
+
+    suspend fun closeTemporaryAlbum(id: String): LibraryResult<AlbumSidebar> =
+        albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.closeTemporaryAlbum(paths, id) } })
+
+    /** Sets the manual cover: four item ids (null = empty), all members of the album. */
+    suspend fun setAlbumCover(id: String, slots: List<String?>): LibraryResult<Album> {
+        val now = clock()
+        return albumWrite(setOf(ChangeKind.Albums), db.write { c -> c.transaction { c.saveAlbumCover(paths, id, slots, now) } })
+    }
+
+    /** Deletes the album into the open removal; returns the removal's id for [undoRemoval]. */
+    suspend fun deleteAlbum(id: String): LibraryResult<String> {
+        val now = clock()
+        val outcome = db.write { c -> c.transaction { c.deleteAlbum(id, now) } }
+            ?: return LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Album was not found")
+        releaseFiles(paths.root, outcome.second)
+        db.write { c -> c.releaseUnreferencedCoverPreviews(paths) }
+        emit(setOf(ChangeKind.Albums, ChangeKind.Items))
+        return LibraryResult.Ok(outcome.first)
+    }
+
+    suspend fun addAlbumItem(albumId: String, src: SaveSource): LibraryResult<SaveResult> {
+        val now = clock()
+        val (saved, remoteId) = db.write { c ->
+            if (!c.albumExists(albumId)) return@write LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Album was not found") to ""
+            when (src) {
+                is SaveSource.Item -> c.transaction { c.addLibraryItemToAlbum(src.itemId, albumId, now) } to ""
+                is SaveSource.Remote -> c.saveAlbumMembership(src.metadata, albumId, now) to src.metadata.remoteId
+            }
+        }
+        if (saved !is LibraryResult.Ok) return saved
+        val added = saved.value.added
+        emit(
+            setOf(ChangeKind.Albums, ChangeKind.Items, ChangeKind.Jobs),
+            if (added) listOf(LibraryDelta.AlbumItemAdded(albumId, saved.value.itemId)) else emptyList(),
+        )
+        if (added) onAlbumItemAdded(albumId)
+        return saved
+    }
+
+    /** Takes the item out of the album into the open removal, which [undoRemoval] can bring back for a minute. */
+    suspend fun removeAlbumItem(albumId: String, itemId: String): LibraryResult<Unit> {
+        val now = clock()
+        val (removed, released) = db.write { c ->
+            c.transaction {
+                val expired = c.expireRemovals(now)
+                val held = c.removeMembership(itemId, "album", albumId, now)
+                if (held == null) false to expired else true to (expired + c.recordHold(listOf(held), now))
+            }
+        }
+        releaseFiles(paths.root, released)
+        if (!removed) return LibraryResult.Failed(LibraryResult.Failed.Code.NotFound, "Album post was not found")
+        emit(setOf(ChangeKind.Albums, ChangeKind.Items), listOf(LibraryDelta.AlbumItemRemoved(albumId, itemId)))
+        return LibraryResult.Ok(Unit)
+    }
 }
