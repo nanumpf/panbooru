@@ -65,6 +65,13 @@ set_target_properties(panbooru PROPERTIES
     MACOSX_BUNDLE ON
     WIN32_EXECUTABLE ON
 )
+if(ANDROID)
+    set_target_properties(panbooru PROPERTIES
+        QT_ANDROID_PACKAGE_NAME org.panbooru.app
+        QT_ANDROID_APP_NAME Panbooru
+        QT_ANDROID_VERSION_NAME ${PROJECT_VERSION}
+    )
+endif()
 
 # Shaders for the UI kit (squircle clip, icon tint). Compiled to .qsb at build time.
 qt_add_shaders(panbooru_app "shaders"
@@ -108,8 +115,11 @@ if(APPLE)
 endif()
 
 # Dev only: debug builds load QML from the source tree and take reload/quit commands from
-# build/<preset>/dev-reload/ (src/app/devreload.h, tools/dev/reload).
-target_compile_definitions(panbooru_app PUBLIC
-    $<$<CONFIG:Debug>:PANBOORU_DEV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}">
-    $<$<CONFIG:Debug>:PANBOORU_DEV_RELOAD_DIR="${CMAKE_BINARY_DIR}/dev-reload">
-)
+# build/<preset>/dev-reload/ (src/app/devreload.h, tools/dev/reload). Not on Android, where the
+# app cannot see the host's source tree.
+if(NOT ANDROID)
+    target_compile_definitions(panbooru_app PUBLIC
+        $<$<CONFIG:Debug>:PANBOORU_DEV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}">
+        $<$<CONFIG:Debug>:PANBOORU_DEV_RELOAD_DIR="${CMAKE_BINARY_DIR}/dev-reload">
+    )
+endif()

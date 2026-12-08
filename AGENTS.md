@@ -41,6 +41,18 @@ next to its budget and warns when one is over.
 Run the app: `./build/dev/src/app/panbooru` (Linux) or `open build/dev/src/app/panbooru.app` (macOS).
 `PANBOORU_DATA_DIR` points it at another data directory.
 
+Android (experimental, arm64 only; tests and tools are not built). Needs Qt for
+`android_arm64_v8a` plus a desktop Qt of the same version (e.g. `aqt install-qt all_os android 6.12.0
+android_arm64_v8a -m qtmultimedia qtshadertools qtimageformats --autodesktop`, then add
+`qtshadertools` to the desktop Qt), and the NDK version Qt was built with (`ndk_version` in the
+Android Qt's `modules/Core.json`). Set `QT_ANDROID_ROOT`, `QT_HOST_PATH`, `ANDROID_SDK_ROOT`,
+`ANDROID_NDK_ROOT` and `JAVA_HOME`, then:
+
+```bash
+cmake --preset android && cmake --build --preset android
+adb install -r build/android/src/app/android-build/panbooru.apk
+```
+
 Live reload while developing. When you finish a change (not after every edit), run:
 
 ```bash

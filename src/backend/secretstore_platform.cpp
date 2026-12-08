@@ -30,9 +30,9 @@ namespace panbooru::backend
 namespace
 {
 
-constexpr const char *kServiceName = "Panbooru";
-
 #ifdef Q_OS_MACOS
+
+constexpr const char *kServiceName = "Panbooru";
 
 /// Generic-password items in the login keychain, service "Panbooru", account = key.
 class KeychainSecretStore : public SecretStore
