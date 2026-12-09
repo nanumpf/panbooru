@@ -74,16 +74,30 @@ Item {
                font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 1.6 }
         Column {
             Layout.fillWidth: true; Layout.bottomMargin: 10
-            spacing: 2
+            spacing: 4
             Repeater {
                 model: root.albums
+                // Static copy of sidebar/AlbumBanner.qml with placeholder art as the cover.
                 Item {
                     required property var modelData
-                    width: parent.width - 4; height: 36
-                    NavRow { anchors.fill: parent; label: modelData.label; active: !!modelData.active
-                             kind: modelData.temporary ? "temporary" : "" ; iconName: "book-image" }
-                    Tile { x: Theme.navIconX + 2; anchors.verticalCenter: parent.verticalCenter; width: 25; height: 25; radius: 6
-                           hue: modelData.hue; seed: 7 }
+                    width: parent.width - 4; height: 42
+                    readonly property var scrim: modelData.active ? [0.90, 0.40, 0.06] : [0.90, 0.60, 0.25]
+                    SquircleMask {
+                        anchors.fill: parent; radius: 9
+                        Art { anchors.fill: parent; hue: modelData.hue; seed: 7; light: 0.5 }
+                    }
+                    Rectangle {
+                        anchors.fill: parent; radius: 9
+                        gradient: Gradient { orientation: Gradient.Horizontal
+                            GradientStop { position: 0.0; color: Qt.rgba(0.063, 0.067, 0.082, scrim[0]) }
+                            GradientStop { position: 0.55; color: Qt.rgba(0.063, 0.067, 0.082, scrim[1]) }
+                            GradientStop { position: 1.0; color: Qt.rgba(0.063, 0.067, 0.082, scrim[2]) } }
+                    }
+                    Rectangle { anchors.fill: parent; radius: 9; color: "transparent"
+                                border.width: modelData.active ? 1 : 0; border.color: "#c4d0e4" }
+                    Text { x: Theme.navTextX; width: parent.width - x - 10; anchors.verticalCenter: parent.verticalCenter
+                           text: modelData.label; elide: Text.ElideRight; font.pixelSize: Theme.fontSize; font.family: Theme.fontFamily
+                           color: modelData.active ? "#ffffff" : "#d6d9e0"; font.weight: modelData.active ? Font.DemiBold : Font.Normal }
                 }
             }
         }

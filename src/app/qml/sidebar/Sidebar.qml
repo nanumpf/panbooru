@@ -371,15 +371,16 @@ Item {
             clip: true
             model: Library.sidebarAlbums
             boundsBehavior: Flickable.StopAtBounds
+            spacing: 4
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
-            delegate: NavRow {
+            delegate: AlbumBanner {
                 id: albumRow
                 required property var modelData
                 readonly property bool pinned: modelData.kind === "pinned"
                 width: ListView.view.width - 4
-                height: 36
                 label: modelData.name
-                iconName: "book-image"
+                coverSource: root.coverSrc(modelData)
+                coverBlurred: CollectionData.faceBlurred(root.coverFace(modelData))
                 kind: modelData.kind
                 active: Router.page === "album" && Router.params.id === modelData.id
                 dropTarget: root.dropTarget === modelData.id
