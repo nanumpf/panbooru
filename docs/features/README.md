@@ -25,7 +25,7 @@ follow. They use abstract placeholder art, never library content.
 | [Slideshow](slideshow.md) | No shuffle toggle: it plays the view's order, and Random sort already exists. Auto-hiding glass bar, a hairline progress line, videos play to the end (capped), an in-app idle screensaver. | 4 |
 | [Smart prefetch](smart-prefetch.md) | Neighbor warming is a no-op today; making it real is phase 1. Then a prediction based on viewing direction and dwell time, a bandwidth estimate per host, and choosing the image size from the expected wait. A quiet "Sample" chip; one "Image quality" setting. | 2 |
 | [Color sort and filter](color-sort.md) | Hue and Brightness in the sort popover (Explore: loaded posts only; collections: the whole library), plus 11 color swatches to filter by. | 3 |
-| [Drag and hover actions](drag-and-hover-actions.md) | Keys act on the hovered tile, or on the whole selection when it is under the pointer. Space opens a Quick Look peek; Enter opens the viewer. Drag tiles out as files; drop or paste Gelbooru links to open them. | 4 |
+| [Drag and hover actions](drag-and-hover-actions.md) | Keys act on the hovered tile, or on the whole selection when it is under the pointer. Drag tiles out as files; drop or paste Gelbooru links to open them. | 4 |
 | [Export, import and sharing](interop-and-sharing.md) | One Export sheet (Files with sidecars, CBZ, Web gallery, Panbooru) and one Import sheet (Panbooru, Hydrus, Eagle, gallery-dl folder). Album sharing as a small link file (default) or a full package. | 7 |
 | [Local folders, auto-tagging, other boorus](local-sources-and-autotagging.md) | Folders are copied in (an APFS clone). The tagger suggests tags at once, and a SauceNAO match (opt-in per folder) replaces them with the real Gelbooru post. A review screen handles uncertain matches. | 7 |
 
@@ -52,7 +52,6 @@ These are real today, independent of any feature:
 
 - **Cmd+K** belongs to the command palette. View lineage's "Go to view" becomes the palette's
   Views section.
-- **Space** on a gallery tile opens Quick Look instead of the viewer; Enter still opens the viewer.
 - Several designs need **new hosts** in the destination policy (SauceNAO; Hugging Face for model
   downloads, which redirects to a CDN). Decide once: allow one rechecked redirect hop, or host the
   pinned model files ourselves.
