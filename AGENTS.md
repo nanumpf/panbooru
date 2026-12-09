@@ -75,6 +75,10 @@ Debug builds load QML from `src/app/qml` instead of the compiled-in copy, so the
 always shows the source tree. Set `PANBOORU_QML_LIVE=0` to turn this off, or
 `PANBOORU_QML_LIVE=watch` to also reload on every QML save.
 
+Don't use computer use (screenshots, clicking or typing in the desktop app) to verify a fix. Verify
+with tests and `tools/dev/reload`, and when only the running app can show the result, say what to
+check and leave that to the user.
+
 When the work is completely done (built, tests pass, `tools/dev/reload` run where it applies),
 commit it. Don't commit half-finished work along the way, and commit only the files your change
 touched, not unrelated edits already in the working tree.
