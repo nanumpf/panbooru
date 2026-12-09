@@ -108,6 +108,52 @@ private slots:
         QCOMPARE(xIn(label, row), 44.0);
         QVERIFY(xIn(label, row) + label->width() <= row->width());
     }
+    void bannerScrimByState()
+    {
+        auto *b = make("import Panbooru\nAlbumBanner { width: 221; label: \"Sketches\" }");
+        QCOMPARE(b->height(), 42.0);
+        QCOMPARE(b->property("scrim").toList(), (QVariantList{0.90, 0.60, 0.25}));
+        b->setProperty("active", true);
+        QCOMPARE(b->property("scrim").toList(), (QVariantList{0.90, 0.40, 0.06}));
+    }
+
+    // A cover that does not load leaves a readable row: fallback fill and icon, name on the grid.
+    void coverFailedShowsFallback()
+    {
+        auto *b = make("import Panbooru\nAlbumBanner { width: 221; label: \"Inbox\"; "
+                       "coverSource: \"file:///nonexistent/cover.png\" }");
+        QTRY_VERIFY(b->property("coverFailed").toBool());
+        QVERIFY(!b->property("showsCover").toBool());
+        QVERIFY(itemProp(b, "fallbackIcon")->isVisible());
+        QCOMPARE(xIn(itemProp(b, "labelItem"), b), 44.0);
+    }
+
+    void blacklistedCoverBlurs()
+    {
+        auto *b = make("import Panbooru\nAlbumBanner { width: 221; label: \"A\"; "
+                       "coverSource: \"file:///nonexistent/cover.png\"; coverBlurred: true }");
+        QVERIFY(b->findChild<QObject *>("blurredCover"));
+        auto *sharp = b->findChild<QQuickItem *>("sharpCover");
+        QVERIFY(!sharp || !sharp->isVisible());
+    }
+
+    void dropTargetBeatsActive()
+    {
+        auto *b = make("import Panbooru\nAlbumBanner { width: 221; label: \"A\"; active: true; dropTarget: true }");
+        QCOMPARE(b->property("outlineColor").value<QColor>(), QColor("#90a9c5"));
+        b->setProperty("dropTarget", false);
+        QCOMPARE(b->property("outlineColor").value<QColor>(), QColor("#c4d0e4"));
+    }
+
+    void longNameElides()
+    {
+        auto *b = make("import Panbooru\nAlbumBanner { width: 221; closable: true; "
+                       "label: \"Portrait studies of the long winter and the spring after\" }");
+        auto *label = itemProp(b, "labelItem");
+        auto *close = itemProp(b, "closeItem");
+        QVERIFY(label->property("truncated").toBool());
+        QVERIFY(xIn(label, b) + label->width() <= xIn(close, b));
+    }
 };
 
 QTEST_MAIN(TstSidebarRows)
