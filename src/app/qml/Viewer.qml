@@ -238,7 +238,10 @@ FocusScope {
             return;
         }
         if (picker) {
-            picker.openFor(chrome.albumButton, [current]);
+            // The picker takes drag posts, as the gallery passes them: an Explore post carries its
+            // Gelbooru id as `id`, which the membership lookup cannot use as it is.
+            const itemId = library ? (current.remoteId ? "" : current.id) : Favorites.itemId(current);
+            picker.openFor(chrome.albumButton, [QuickAlbum.dragPost(current, itemId)]);
             albumOpen = true;
         }
     }
