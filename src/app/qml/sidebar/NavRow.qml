@@ -2,15 +2,13 @@ import QtQuick
 import QtQuick.Controls.Basic
 import Panbooru
 
-// One sidebar row: icon or cover, one-line label, optional hover close button, optional
+// One sidebar row: icon, one-line label, optional hover close button, optional
 // drop-target look. `kind`: "" | "temporary" (dashed border) | "pinned" (solid border).
 FocusScope {
     id: root
 
     property string label
     property string iconName
-    property string coverSource
-    property bool coverBlurred: false     // a blacklisted post as the cover (tag blacklist)
     property color iconColor: active ? "#f1f1f7" : "#a5a9b4"
     property bool active: false
     property bool dropTarget: false
@@ -88,51 +86,30 @@ FocusScope {
     property int focusReason: Qt.OtherFocusReason
     onActiveFocusChanged: if (!activeFocus) focusReason = Qt.OtherFocusReason
 
-    Row {
-        id: content
-        anchors.left: parent.left
-        anchors.right: closeBtn.left
-        anchors.leftMargin: 10
-        anchors.verticalCenter: parent.verticalCenter
-        spacing: 10
+    // Icon centred in the grid's icon column; label on the text line (Theme.nav*).
+    readonly property Item iconItem: icon
+    readonly property Item labelItem: labelText
 
-        Item {
-            width: 25
-            height: 25
-            anchors.verticalCenter: parent.verticalCenter
-            visible: root.coverSource !== "" || root.iconName !== ""
-            // Reserve the cover slot only when a cover is shown; icons are 15px.
-            SquircleImage {
-                id: cover
-                visible: root.coverSource !== "" && !root.coverBlurred
-                anchors.fill: parent
-                radius: 6
-                source: root.coverSource
-                sourceSize: Qt.size(50, 50)
-            }
-            Loader {
-                anchors.fill: parent
-                active: root.coverSource !== "" && root.coverBlurred
-                sourceComponent: BlurredCover { radius: 6; source: root.coverSource }
-            }
-            Icon {
-                visible: root.coverSource === ""
-                anchors.centerIn: parent
-                name: root.iconName
-                size: 15
-                color: root.iconColor
-            }
-        }
-        Text {
-            width: parent.width - 35
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.label
-            color: root.active ? "#f1f1f7" : root.iconColor
-            font.pixelSize: Theme.fontSize
-            font.family: Theme.fontFamily
-            elide: Text.ElideRight
-            maximumLineCount: 1
-        }
+    Icon {
+        id: icon
+        visible: root.iconName !== ""
+        x: Theme.navIconX + (Theme.navIconSlot - size) / 2
+        anchors.verticalCenter: parent.verticalCenter
+        name: root.iconName
+        size: 15
+        color: root.iconColor
+    }
+    Text {
+        id: labelText
+        x: Theme.navTextX
+        width: Math.max(0, closeBtn.x - x)
+        anchors.verticalCenter: parent.verticalCenter
+        text: root.label
+        color: root.active ? "#f1f1f7" : root.iconColor
+        font.pixelSize: Theme.fontSize
+        font.family: Theme.fontFamily
+        elide: Text.ElideRight
+        maximumLineCount: 1
     }
 
     Item {
@@ -176,7 +153,7 @@ FocusScope {
 
     ToolTip {
         text: root.toolTipText
-        visible: !Shell.compact && hover.hovered && root.toolTipText !== "" && content.children[1].truncated
+        visible: !Shell.compact && hover.hovered && root.toolTipText !== "" && labelText.truncated
         delay: 700
     }
 }

@@ -143,7 +143,7 @@ Item {
     // ---------- layout ----------
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: 10
+        anchors.leftMargin: Theme.sidebarInset
         anchors.rightMargin: 11
         anchors.bottomMargin: 12
         spacing: 0
@@ -157,9 +157,9 @@ Item {
                 id: brand
                 anchors.left: parent.left
                 // Logo and the nav icons below share one column; labels share the next.
-                anchors.leftMargin: 9
+                anchors.leftMargin: Theme.navIconX + (Theme.navIconSlot - 24) / 2
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 12
+                spacing: Theme.navTextX - anchors.leftMargin - 24
                 Rectangle {
                     width: 24; height: 24; radius: 7
                     color: "transparent"; border.width: 1; border.color: "#575c69"
@@ -251,9 +251,9 @@ Item {
             Keys.onSpacePressed: Shell.newSearch()
             Row {
                 anchors.left: parent.left
-                anchors.leftMargin: 12
+                anchors.leftMargin: Theme.navIconX + (Theme.navIconSlot - 18) / 2
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 10
+                spacing: Theme.navTextX - anchors.leftMargin - 18
                 Icon { name: "plus"; size: 18; color: "#a5a9b4"; anchors.verticalCenter: parent.verticalCenter }
                 Text { text: qsTr("New search"); color: "#a5a9b4"; font.pixelSize: Theme.fontSize
                        anchors.verticalCenter: parent.verticalCenter }
@@ -352,7 +352,7 @@ Item {
         }
 
         Text {
-            Layout.leftMargin: 12
+            Layout.leftMargin: Theme.navIconX
             Layout.bottomMargin: 11
             text: qsTr("ALBUMS")
             color: "#6e7482"
@@ -380,8 +380,6 @@ Item {
                 height: 36
                 label: modelData.name
                 iconName: "book-image"
-                coverSource: root.coverSrc(modelData)
-                coverBlurred: CollectionData.faceBlurred(root.coverFace(modelData))
                 kind: modelData.kind
                 active: Router.page === "album" && Router.params.id === modelData.id
                 dropTarget: root.dropTarget === modelData.id

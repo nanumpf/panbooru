@@ -24,3 +24,6 @@ foreach(source IN LISTS PANBOORU_BENCHES)
     set_tests_properties(${target} PROPERTIES LABELS bench TIMEOUT 600
                          ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endforeach()
+
+# Loads the real Panbooru QML module (sidebar rows).
+target_link_libraries(tst_sidebarrows PRIVATE panbooru_appplugin Qt6::Quick)

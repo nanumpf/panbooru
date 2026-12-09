@@ -27,6 +27,12 @@ QtObject {
     readonly property int sidebarWidth: 246
     readonly property int sidebarMin: 180
     readonly property int sidebarMax: 420
+    // Sidebar grid: the list sits sidebarInset from the edge; in every row the icon (or cover)
+    // column starts at navIconX and is navIconSlot wide, and text starts at navTextX.
+    readonly property int sidebarInset: 8
+    readonly property int navIconX: 6
+    readonly property int navIconSlot: 30
+    readonly property int navTextX: 44
     readonly property int rightPanelWidth: 310
     readonly property int rowHeight: Shell.compact ? 120 : 190
     /// Minimum height of anything tappable in the compact (phone) layout; 0 otherwise, so

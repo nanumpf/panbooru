@@ -27,13 +27,13 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: 10; anchors.rightMargin: 11; anchors.bottomMargin: 12
+        anchors.leftMargin: Theme.sidebarInset; anchors.rightMargin: 11; anchors.bottomMargin: 12
         spacing: 0
         Item {
             Layout.fillWidth: true; Layout.preferredHeight: 48
             Row {
-                anchors.left: parent.left; anchors.leftMargin: 9; anchors.verticalCenter: parent.verticalCenter
-                spacing: 12
+                anchors.left: parent.left; anchors.leftMargin: Theme.navIconX + 3; anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.navTextX - Theme.navIconX - 3 - 24
                 Rectangle { width: 24; height: 24; radius: 7; color: "transparent"; border.width: 1; border.color: "#575c69" }
                 Text { text: "Panbooru"; color: Theme.text; font.pixelSize: 17; font.weight: Font.DemiBold; font.letterSpacing: -0.5 }
             }
@@ -48,7 +48,7 @@ Item {
         Rectangle {
             Layout.fillWidth: true; Layout.preferredHeight: 40; Layout.bottomMargin: 16
             radius: 9; color: "#1b1d24"
-            Row { anchors.left: parent.left; anchors.leftMargin: 12; anchors.verticalCenter: parent.verticalCenter; spacing: 10
+            Row { anchors.left: parent.left; anchors.leftMargin: Theme.navIconX + 6; anchors.verticalCenter: parent.verticalCenter; spacing: Theme.navTextX - Theme.navIconX - 6 - 18
                 Icon { name: "plus"; size: 18; color: "#a5a9b4" }
                 Text { text: "New search"; color: "#a5a9b4"; font.pixelSize: Theme.fontSize; anchors.verticalCenter: parent.verticalCenter } }
         }
@@ -70,7 +70,7 @@ Item {
         Item { id: slot; Layout.fillWidth: true; Layout.preferredHeight: childrenRect.height }
         Item { Layout.fillHeight: true }
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.bottomMargin: 14; color: "#282b33" }
-        Text { Layout.leftMargin: 12; Layout.bottomMargin: 11; text: "ALBUMS"; color: "#6e7482"
+        Text { Layout.leftMargin: Theme.navIconX; Layout.bottomMargin: 11; text: "ALBUMS"; color: "#6e7482"
                font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 1.6 }
         Column {
             Layout.fillWidth: true; Layout.bottomMargin: 10
@@ -82,7 +82,7 @@ Item {
                     width: parent.width - 4; height: 36
                     NavRow { anchors.fill: parent; label: modelData.label; active: !!modelData.active
                              kind: modelData.temporary ? "temporary" : "" ; iconName: "book-image" }
-                    Tile { x: 10; anchors.verticalCenter: parent.verticalCenter; width: 25; height: 25; radius: 6
+                    Tile { x: Theme.navIconX + 2; anchors.verticalCenter: parent.verticalCenter; width: 25; height: 25; radius: 6
                            hue: modelData.hue; seed: 7 }
                 }
             }

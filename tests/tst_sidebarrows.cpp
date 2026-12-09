@@ -1,0 +1,114 @@
+#include "apibridge.h"
+#include "appcontext.h"
+#include "backend/backend.h"
+
+#include <QtTest>
+
+#include <QDir>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QTemporaryDir>
+
+#include <memory>
+
+Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
+
+// Sidebar row geometry and album banner states, from the real Panbooru module (offscreen).
+// The engine gets an empty scratch library, as the app's controllers expect an AppContext.
+class TstSidebarRows : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    std::unique_ptr<panbooru::backend::Backend> m_backend;
+    std::unique_ptr<ApiBridge> m_bridge;
+    std::unique_ptr<panbooru::app::AppContext> m_context;
+    std::unique_ptr<QQmlEngine> m_engine;
+    std::vector<std::unique_ptr<QObject>> m_made;
+
+    QQuickItem *make(const QByteArray &qml)
+    {
+        QQmlComponent component(m_engine.get());
+        component.setData("import QtQuick\n" + qml, QUrl::fromLocalFile(m_dir.filePath("test.qml")));
+        QObject *object = component.create();
+        if (!object)
+            qFatal("%s", qPrintable(component.errorString()));
+        m_made.emplace_back(object);
+        auto *item = qobject_cast<QQuickItem *>(object);
+        if (!item)
+            qFatal("not an item");
+        return item;
+    }
+
+    static qreal xIn(QQuickItem *item, QQuickItem *row) { return item->mapToItem(row, QPointF(0, 0)).x(); }
+
+    static QQuickItem *itemProp(QQuickItem *row, const char *name)
+    {
+        auto *item = row->property(name).value<QQuickItem *>();
+        if (!item)
+            qFatal("no %s", name);
+        return item;
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QVERIFY(m_dir.isValid());
+        panbooru::backend::DataPaths paths;
+        paths.root = m_dir.filePath("data");
+        paths.cache = m_dir.filePath("cache");
+        QDir().mkpath(paths.root);
+        m_backend = std::make_unique<panbooru::backend::Backend>(paths);
+        QString error;
+        QVERIFY2(m_backend->open(&error), qPrintable(error));
+        m_bridge = std::make_unique<ApiBridge>(m_backend.get());
+        m_context = std::make_unique<panbooru::app::AppContext>(m_backend.get(), m_bridge.get());
+        m_engine = std::make_unique<QQmlEngine>();
+        panbooru::app::AppContext::attach(m_engine.get(), m_context.get());
+    }
+
+    void cleanupTestCase()
+    {
+        m_made.clear();
+        m_engine.reset();
+        m_context.reset();
+        m_bridge.reset();
+        m_backend.reset();
+    }
+
+    void themeTokens()
+    {
+        auto *t = make("import Panbooru\nItem { property int a: Theme.sidebarInset; property int b: Theme.navIconX\n"
+                       "property int c: Theme.navIconSlot; property int d: Theme.navTextX }");
+        QCOMPARE(t->property("a").toInt(), 8);
+        QCOMPARE(t->property("b").toInt(), 6);
+        QCOMPARE(t->property("c").toInt(), 30);
+        QCOMPARE(t->property("d").toInt(), 44);
+    }
+
+    void navRowGrid()
+    {
+        auto *row = make("import Panbooru\nNavRow { width: 221; label: \"Favorites\"; iconName: \"heart\" }");
+        auto *icon = itemProp(row, "iconItem");
+        auto *label = itemProp(row, "labelItem");
+        QCOMPARE(xIn(icon, row) + icon->width() / 2, 6 + 30 / 2.0);
+        QCOMPARE(xIn(label, row), 44.0);
+        QCOMPARE(row->height(), 33.0);
+    }
+
+    // The compact drawer is wider (85% of the window, up to 360); a narrow desktop sidebar is the
+    // tightest case.
+    void gridHoldsAtCompactWidth()
+    {
+        auto *row = make("import Panbooru\nNavRow { width: 180; label: \"A very long saved search name\"; "
+                         "iconName: \"saved\" }");
+        auto *label = itemProp(row, "labelItem");
+        QCOMPARE(xIn(label, row), 44.0);
+        QVERIFY(xIn(label, row) + label->width() <= row->width());
+    }
+};
+
+QTEST_MAIN(TstSidebarRows)
+#include "tst_sidebarrows.moc"
