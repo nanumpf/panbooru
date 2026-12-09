@@ -51,6 +51,7 @@ FocusScope {
     onActiveFocusChanged: if (!activeFocus) focusReason = Qt.OtherFocusReason
 
     readonly property int radius: 9
+    readonly property real decodeScale: Math.max(2, Screen.devicePixelRatio)
 
     // Base: what shows with no cover, or while it loads.
     Rectangle { anchors.fill: parent; radius: root.radius; color: "#1b1e25" }
@@ -63,7 +64,9 @@ FocusScope {
         radius: root.radius
         placeholderColor: "#1b1e25"
         source: root.coverBlurred ? "" : root.coverSource
-        sourceSize.width: Math.ceil(root.width * Screen.devicePixelRatio)
+        // One decode size for every sidebar width (a size change restarts the load), with the
+        // row's height so wide covers stay sharp when cropped.
+        sourceSize: Qt.size(Theme.sidebarMax * root.decodeScale, root.height * root.decodeScale)
     }
     Loader {
         anchors.fill: parent
@@ -157,6 +160,7 @@ FocusScope {
         anchors.verticalCenter: parent.verticalCenter
         width: root.closable ? 30 : 10
         height: parent.height
+        visible: root.closable // keeps its place for the label either way; hidden from screen readers
         readonly property bool shown: root.closable && (hover.hovered || root.activeFocus || closeArea.containsMouse)
         Icon {
             visible: closeBtn.shown

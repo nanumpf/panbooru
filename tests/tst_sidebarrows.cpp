@@ -154,6 +154,29 @@ private slots:
         QVERIFY(label->property("truncated").toBool());
         QVERIFY(xIn(label, b) + label->width() <= xIn(close, b));
     }
+    // Resizing the sidebar must not restart the cover's load (the banner would blink), and the
+    // decode keeps enough height for a 42 px row at 2x.
+    void coverSizeIgnoresWidth()
+    {
+        auto *b = make("import Panbooru\nAlbumBanner { width: 221; label: \"A\"; "
+                       "coverSource: \"file:///nonexistent/cover.png\" }");
+        auto *sharp = b->findChild<QQuickItem *>("sharpCover");
+        QVERIFY(sharp);
+        const QSize before = sharp->property("sourceSize").toSize();
+        b->setWidth(300);
+        QCOMPARE(sharp->property("sourceSize").toSize(), before);
+        QVERIFY(before.height() >= 84);
+        QVERIFY(before.width() >= 420);
+    }
+
+    // A pinned album has no close button, for screen readers either.
+    void pinnedHasNoCloseButton()
+    {
+        auto *b = make("import Panbooru\nAlbumBanner { width: 221; label: \"A\"; kind: \"pinned\"; closable: false }");
+        QVERIFY(!itemProp(b, "closeItem")->isVisible());
+        b->setProperty("closable", true);
+        QVERIFY(itemProp(b, "closeItem")->isVisible());
+    }
 };
 
 QTEST_MAIN(TstSidebarRows)
