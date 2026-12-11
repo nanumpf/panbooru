@@ -91,70 +91,16 @@ Popup {
                 clip: true
                 spacing: 6
                 model: Workspace.workspaces
-                delegate: Rectangle {
-                    id: row
+                delegate: WorkspaceRow {
                     required property var modelData
                     width: ListView.view.width
-                    height: 56
-                    radius: 10
-                    color: "#08ffffff"
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 14
-                        anchors.rightMargin: 10
-                        spacing: 6
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 6
-                                // Safe workspace: an indicator, not a control.
-                                Icon {
-                                    visible: row.modelData.safeMode === true
-                                    name: "rating"
-                                    size: 14
-                                    color: Theme.green
-                                    Accessible.ignored: false
-                                    Accessible.role: Accessible.Graphic
-                                    Accessible.name: qsTr("Safe workspace")
-                                    HoverHandler { id: rowShieldHover }
-                                    PbToolTip { visible: rowShieldHover.hovered; text: qsTr("Safe workspace") }
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: row.modelData.name
-                                    color: Theme.text
-                                    font.pixelSize: 14
-                                    elide: Text.ElideRight
-                                }
-                            }
-                            Text {
-                                text: qsTr("Last used %1").arg(root.lastUsed(row.modelData.lastAccessedAt))
-                                color: Theme.textMuted
-                                font.pixelSize: 11
-                            }
-                        }
-                        PbButton {
-                            text: qsTr("Open")
-                            variant: "primary"
-                            enabled: !Workspace.busy
-                            implicitHeight: 30
-                            onClicked: Workspace.openWorkspace(row.modelData.id)
-                        }
-                        PbButton {
-                            text: qsTr("Rename")
-                            variant: "quiet"
-                            implicitHeight: 30
-                            onClicked: { root.pending = { workspace: row.modelData }; prompt.ask(qsTr("Rename workspace"), row.modelData.name); }
-                        }
-                        PbButton {
-                            text: qsTr("Delete")
-                            variant: "quiet"
-                            implicitHeight: 30
-                            onClicked: { root.pending = { kind: "delete", workspace: row.modelData }; confirm.open(); }
-                        }
-                    }
+                    name: modelData.name
+                    detail: qsTr("Last used %1").arg(root.lastUsed(modelData.lastAccessedAt))
+                    safe: modelData.safeMode === true
+                    busy: Workspace.busy
+                    onOpenRequested: Workspace.openWorkspace(modelData.id)
+                    onRenameRequested: { root.pending = { workspace: modelData }; prompt.ask(qsTr("Rename workspace"), modelData.name); }
+                    onDeleteRequested: { root.pending = { kind: "delete", workspace: modelData }; confirm.open(); }
                 }
             }
 

@@ -162,63 +162,16 @@ Item {
                 }
             }
 
-            Rectangle {
+            WorkspaceChip {
                 id: workspaceChip
                 visible: Workspace.currentName !== ""
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 // Room left of the brand; the name elides to fit it.
-                readonly property real room: parent.width - brand.anchors.leftMargin - brand.width - 10
-                width: chipRow.implicitWidth
-                height: 28
-                radius: 8
-                color: chipHover.hovered ? "#22252d" : "#1b1d24"
-                activeFocusOnTab: true
-                Accessible.role: Accessible.Button
-                Accessible.name: qsTr("Close workspace “%1”").arg(Workspace.currentName)
-                Accessible.description: Workspace.safeMode ? qsTr("Safe workspace") : ""
-                Accessible.onPressAction: Workspace.switchWorkspace()
-                Keys.onReturnPressed: Workspace.switchWorkspace()
-                Keys.onSpacePressed: Workspace.switchWorkspace()
-
-                Row {
-                    id: chipRow
-                    anchors.verticalCenter: parent.verticalCenter
-                    leftPadding: 9
-                    rightPadding: 7
-                    spacing: 6
-                    Icon {
-                        visible: Workspace.safeMode
-                        name: "rating"
-                        size: 13
-                        color: Theme.green
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    Text {
-                        id: chipName
-                        width: Math.max(0, Math.min(implicitWidth, workspaceChip.room - chipRow.leftPadding
-                                        - chipRow.rightPadding - chipRow.spacing - 14
-                                        - (Workspace.safeMode ? 13 + chipRow.spacing : 0)))
-                        text: Workspace.currentName
-                        color: Theme.textMuted
-                        font.pixelSize: 12
-                        elide: Text.ElideRight
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    Icon {
-                        name: "log-out"
-                        size: 14
-                        color: chipHover.hovered ? Theme.text : Theme.textMuted
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                }
-                FocusRing { shown: workspaceChip.activeFocus; baseRadius: 8 }
-                HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: Workspace.switchWorkspace() }
-                PbToolTip {
-                    visible: chipHover.hovered
-                    text: Workspace.safeMode ? qsTr("Close safe workspace") : qsTr("Close workspace")
-                }
+                room: parent.width - brand.anchors.leftMargin - brand.width - 10
+                name: Workspace.currentName
+                safe: Workspace.safeMode
+                onActivated: Workspace.switchWorkspace()
             }
         }
 

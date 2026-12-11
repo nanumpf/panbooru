@@ -379,6 +379,47 @@ private slots:
         QCOMPARE(in[1], 6.0);
         QCOMPARE(in[3], 6.0);
     }
+
+    // ---- workspace chip and picker row ---------------------------------------------------------
+
+    // Sidebar workspace chip: the 14 px shield 7 from the left, top and bottom, like the log-out
+    // icon on the right; without the shield the name starts 9 from the left.
+    void workspaceChipEvenPadding()
+    {
+        auto *chip = item("WorkspaceChip { name: \"Default\"; safe: true; room: 200 }");
+        QCOMPARE(chip->height(), 28.0);
+        QQuickItem *shield = one(chip, "chipShield");
+        QCOMPARE(shield->width(), 14.0);
+        auto in = insets(shield, chip);
+        QCOMPARE(in[0], 7.0);
+        QCOMPARE(in[1], 7.0);
+        QCOMPARE(in[3], 7.0);
+        in = insets(one(chip, "chipLeave"), chip);
+        QCOMPARE(in[1], 7.0);
+        QCOMPARE(in[2], 7.0);
+        QCOMPARE(in[3], 7.0);
+
+        auto *plain = item("WorkspaceChip { name: \"Default\"; safe: false; room: 200 }");
+        QCOMPARE(at(one(plain, "chipName"), plain).x(), 9.0);
+    }
+
+    // Workspace picker row: the buttons as far from the right as from the top and bottom, the
+    // name block as far from the left.
+    void workspaceRowEvenPadding()
+    {
+        auto *w = window("property alias row: r\nWorkspaceRow { id: r; width: 468; name: \"Default\"; "
+                         "detail: \"Last used 3 min ago\" }");
+        auto *row = w->property("row").value<QQuickItem *>();
+        QCOMPARE(row->height(), 56.0);
+        QQuickItem *buttons = one(row, "rowButtons");
+        QTRY_VERIFY(buttons->width() > 0);
+        const auto in = insets(buttons, row);
+        QCOMPARE(buttons->height(), 30.0);
+        QCOMPARE(in[1], 13.0);
+        QCOMPARE(in[2], 13.0);
+        QCOMPARE(in[3], 13.0);
+        QCOMPARE(at(one(row, "rowText"), row).x(), 13.0);
+    }
 };
 
 QTEST_MAIN(TstEvenPadding)
