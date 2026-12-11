@@ -3,8 +3,8 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Panbooru
 
-// Album picker popover (UI Decisions section 6): searchable album list with checkboxes
-// (indeterminate when some of the posts are in the album), immediate membership changes, inline
+// Album picker popover (UI Decisions section 6): searchable album list with a check mark on the
+// albums the posts are in (a dash when only some of them are), immediate membership changes, inline
 // album creation and "Use as target" for the exploration view that opened it.
 //
 //   AlbumPicker { id: picker }
@@ -214,77 +214,44 @@ Popover {
             clip: true
             model: root.visibleAlbums
             boundsBehavior: Flickable.StopAtBounds
-            delegate: RowLayout {
+            // A row is the 20 px cover 4 from the left, top and bottom, the name at labelX and, when
+            // the posts are in the album, a check mark 6 from the right (a dash when only some
+            // are). The whole row toggles. "Use as target" sits left of the mark and shows while
+            // the row is hovered, focused or the target.
+            delegate: Item {
                 id: albumRow
                 required property var modelData
                 readonly property var face: CollectionData.albumFace(modelData)
+                readonly property int membership: !root.whole && root.memberships.length >= 0
+                    ? root.stateOf(modelData.id) : Qt.Unchecked
+                readonly property bool targetable: !root.whole && root.viewId !== ""
+                readonly property int markInset: (height - Theme.menuIconSize) / 2
                 width: ListView.view.width
-                spacing: 2
-                // The cover 4 from the left, top and bottom; the name at labelX.
-                Item {
-                    objectName: "pickerQueryRow"
-                    visible: root.whole
-                    Layout.fillWidth: true
-                    implicitHeight: root.rowHeight
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: Theme.radiusMenuItem
-                        color: wholeArea.containsMouse ? Theme.popupHover : "transparent"
-                    }
-                    AlbumCover {
-                        objectName: "pickerQueryCover"
-                        x: (parent.height - height) / 2
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: root.coverSize
-                        height: root.coverSize
-                        source: CollectionData.faceSource(albumRow.face)
-                        blurred: CollectionData.faceBlurred(albumRow.face)
-                    }
-                    Text {
-                        objectName: "pickerQueryLabel"
-                        anchors.verticalCenter: parent.verticalCenter
-                        x: root.labelX
-                        width: parent.width - x - 10
-                        text: albumRow.modelData.name
-                        color: Theme.text
-                        elide: Text.ElideRight
-                        font.pixelSize: Theme.fontSize
-                        font.family: Theme.fontFamily
-                    }
-                    MouseArea {
-                        id: wholeArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.addQuery(albumRow.modelData.id)
-                    }
-                }
-                // The menu's hover fill: the 16 px box 6 from the left, top and bottom, the cover
-                // 4 from the top and bottom.
-                PbCheckBox {
-                    id: box
-                    objectName: "pickerBox"
-                    visible: !root.whole
-                    Layout.fillWidth: true
-                    implicitHeight: root.rowHeight
-                    tristate: true
-                    boxSize: 16
-                    spacing: 8
+                height: root.rowHeight
+
+                HoverHandler { id: rowHover }
+
+                AbstractButton {
+                    id: rowButton
+                    objectName: "pickerRow"
+                    anchors.fill: parent
+                    padding: 0
+                    hoverEnabled: true
                     text: albumRow.modelData.name
-                    checkState: root.memberships.length >= 0 ? root.stateOf(albumRow.modelData.id) : Qt.Unchecked
-                    nextCheckState: function () { return box.checkState; }
-                    enabled: !root.busy
-                    // Checkbox, then the album's cover, then its name.
+                    Accessible.name: text
+                    Accessible.role: root.whole ? Accessible.Button : Accessible.CheckBox
+                    Accessible.checkable: !root.whole
+                    Accessible.checked: albumRow.membership === Qt.Checked
                     background: Rectangle {
                         radius: Theme.radiusMenuItem
-                        color: box.hovered && box.enabled ? Theme.popupHover : "transparent"
+                        color: rowButton.down ? Theme.buttonPressed
+                            : rowHover.hovered ? Theme.popupHover : "transparent"
+                        FocusRing { shown: rowButton.visualFocus; baseRadius: Theme.radiusMenuItem }
                     }
                     contentItem: Item {
-                        implicitHeight: root.coverSize
-                        implicitWidth: name.x + name.implicitWidth
                         AlbumCover {
                             objectName: "pickerCover"
-                            x: box.indicator.width + box.spacing
+                            x: (rowButton.height - height) / 2
                             anchors.verticalCenter: parent.verticalCenter
                             width: root.coverSize
                             height: root.coverSize
@@ -292,22 +259,52 @@ Popover {
                             blurred: CollectionData.faceBlurred(albumRow.face)
                         }
                         Text {
-                            id: name
-                            x: box.indicator.width + box.spacing + root.coverSize + 8
-                            width: parent.width - x
+                            objectName: "pickerLabel"
+                            x: root.labelX
+                            width: parent.width - x - (root.whole ? 10
+                                : albumRow.markInset + Theme.menuIconSize + 8
+                                  + (albumRow.targetable ? pickerTarget.width + 4 : 0))
                             anchors.verticalCenter: parent.verticalCenter
-                            text: box.text
-                            font: box.font
+                            text: rowButton.text
                             color: Theme.text
                             elide: Text.ElideRight
+                            font.pixelSize: Theme.fontSize
+                            font.family: Theme.fontFamily
+                        }
+                        Icon {
+                            objectName: "pickerCheck"
+                            visible: albumRow.membership === Qt.Checked
+                            x: parent.width - width - albumRow.markInset
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "check"
+                            size: Theme.menuIconSize
+                            color: Theme.accent
+                        }
+                        Rectangle {
+                            objectName: "pickerPartial"
+                            visible: albumRow.membership === Qt.PartiallyChecked
+                            x: parent.width - albumRow.markInset - (Theme.menuIconSize + width) / 2
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 10
+                            height: 2
+                            radius: 1
+                            color: Theme.accent
                         }
                     }
-                    onClicked: root.toggleAlbum(albumRow.modelData.id)
+                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                    onClicked: {
+                        if (root.whole) root.addQuery(albumRow.modelData.id);
+                        else root.toggleAlbum(albumRow.modelData.id);
+                    }
                 }
                 IconButton {
+                    id: pickerTarget
                     objectName: "pickerTarget"
-                    Layout.rightMargin: 2
-                    visible: !root.whole && root.viewId !== ""
+                    anchors.right: parent.right
+                    anchors.rightMargin: albumRow.markInset + Theme.menuIconSize + 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: albumRow.targetable
+                    opacity: active || rowHover.hovered || activeFocus ? 1 : 0
                     iconName: "target"
                     iconSize: 14
                     implicitWidth: 24

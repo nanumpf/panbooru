@@ -236,9 +236,11 @@ private slots:
         QCOMPARE(in[3], 5.0);
     }
 
-    // Album picker: 6 around everything; 28 px rows with the 16 px checkbox 6 and the 20 px cover 4
-    // from the row's top and bottom; the target button 2 from the row's right, top and bottom;
-    // Create album is a row of the same height (icon 6 on every side, label at 32).
+    // Album picker: 6 around everything; 28 px rows with the 20 px cover 4 from the row's left, top
+    // and bottom and the name at 32; no checkbox: a 16 px check mark 6 from the right, top and
+    // bottom on albums the posts are in, a dash on albums only some are in; the target button left
+    // of the mark, shown only on hover or when it is the target; Create album is a row of the same
+    // height (icon 6 on every side, label at 32).
     void albumPickerEvenPadding()
     {
         auto *w = window("property alias picker: pk\nAlbumPicker { id: pk }");
@@ -249,28 +251,49 @@ private slots:
         QCOMPARE(picker->property("topPadding").toReal(), 6.0);
         QQuickItem *root = popupItem(picker);
 
-        QTRY_VERIFY(named(root, "pickerBox").size() == 2);
-        QQuickItem *box = named(root, "pickerBox").first();
-        QTRY_COMPARE(box->height(), 28.0);
-        auto *indicator = box->property("indicator").value<QQuickItem *>();
-        auto in = insets(indicator, box);
-        QCOMPARE(indicator->width(), 16.0);
-        QCOMPARE(in[0], 6.0);
-        QCOMPARE(in[1], 6.0);
-        QCOMPARE(in[3], 6.0);
-        QQuickItem *cover = one(box, "pickerCover");
+        QTRY_VERIFY(named(root, "pickerRow").size() == 2);
+        QVERIFY(named(root, "pickerBox").isEmpty());
+        QQuickItem *row = named(root, "pickerRow").first();
+        QTRY_COMPARE(row->height(), 28.0);
+        QQuickItem *cover = one(row, "pickerCover");
         QCOMPARE(cover->width(), 20.0);
         QCOMPARE(cover->height(), 20.0);
-        in = insets(cover, box);
+        auto in = insets(cover, row);
+        QCOMPARE(in[0], 4.0);
         QCOMPARE(in[1], 4.0);
         QCOMPARE(in[3], 4.0);
+        QCOMPARE(at(one(row, "pickerLabel"), row).x(), 32.0);
 
+        // Not in the album: no mark. In it: the check mark. Two posts, one in it: the dash.
+        QQuickItem *check = one(row, "pickerCheck");
+        QQuickItem *partial = one(row, "pickerPartial");
+        QVERIFY(!check->isVisible());
+        QVERIFY(!partial->isVisible());
+        picker->setProperty("memberships", QVariantList{QVariantMap{{"albumId", "a1"}, {"itemId", "i1"}}});
+        QTRY_VERIFY(check->isVisible());
+        QVERIFY(!partial->isVisible());
+        QCOMPARE(check->width(), 16.0);
+        in = insets(check, row);
+        QCOMPARE(in[1], 6.0);
+        QCOMPARE(in[2], 6.0);
+        QCOMPARE(in[3], 6.0);
+        picker->setProperty("posts", QVariantList{QVariantMap{{"remoteId", "1"}}, QVariantMap{{"remoteId", "2"}}});
+        QTRY_VERIFY(partial->isVisible());
+        QVERIFY(!check->isVisible());
+        // The dash is centered where the check mark sits.
+        QCOMPARE(at(partial, row).x() + partial->width() / 2, at(check, row).x() + check->width() / 2);
+
+        // The target button: 2 from the row's top and bottom, 4 left of the mark, hidden at rest.
         QQuickItem *target = one(root, "pickerTarget");
         QVERIFY(target->isVisible());
+        QCOMPARE(target->opacity(), 0.0);
         in = insets(target, target->parentItem());
         QCOMPARE(in[1], 2.0);
-        QCOMPARE(in[2], 2.0);
+        QCOMPARE(in[2], 26.0);
         QCOMPARE(in[3], 2.0);
+        // The name ends before the target button.
+        QQuickItem *label = one(row, "pickerLabel");
+        QVERIFY(at(label, row).x() + label->width() <= at(target, row).x());
 
         QQuickItem *create = one(root, "pickerCreate");
         QCOMPARE(create->height(), 28.0);
@@ -284,24 +307,25 @@ private slots:
         QTRY_VERIFY(!picker->property("visible").toBool());
     }
 
-    // Query mode (a whole-query selection): rows with the 20 px cover 4 from the row's left,
-    // top and bottom and the name at 32.
+    // Query mode (a whole-query selection): the same rows without a mark or a target button.
     void albumPickerQueryRows()
     {
         auto *w = window("property alias picker: pk\nAlbumPicker { id: pk }");
         QObject *picker = openPicker(w, {{"whole", true}, {"selectionKey", "k"}},
                                      {QVariantMap{{"id", "a1"}, {"name", "Cats"}}});
         QQuickItem *root = popupItem(picker);
-        QTRY_VERIFY(!named(root, "pickerQueryRow").isEmpty());
-        QQuickItem *row = named(root, "pickerQueryRow").first();
+        QTRY_VERIFY(!named(root, "pickerRow").isEmpty());
+        QQuickItem *row = named(root, "pickerRow").first();
         QTRY_COMPARE(row->height(), 28.0);
-        QQuickItem *cover = one(row, "pickerQueryCover");
+        QQuickItem *cover = one(row, "pickerCover");
         QCOMPARE(cover->width(), 20.0);
         const auto in = insets(cover, row);
         QCOMPARE(in[0], 4.0);
         QCOMPARE(in[1], 4.0);
         QCOMPARE(in[3], 4.0);
-        QCOMPARE(at(one(row, "pickerQueryLabel"), row).x(), 32.0);
+        QCOMPARE(at(one(row, "pickerLabel"), row).x(), 32.0);
+        QVERIFY(!one(row, "pickerCheck")->isVisible());
+        QVERIFY(!one(root, "pickerTarget")->isVisible());
         QMetaObject::invokeMethod(picker, "closeExplicit");
         QTRY_VERIFY(!picker->property("visible").toBool());
     }
