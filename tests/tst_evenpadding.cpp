@@ -436,6 +436,34 @@ private slots:
         QTRY_VERIFY(area->property("containsMouse").toBool());
     }
 
+    // A menu item is highlighted while the pointer is on it and not after the pointer leaves
+    // the menu.
+    void contextMenuHighlightEndsWhenPointerLeaves()
+    {
+        auto *w = window("property alias menu: m\nContextMenu { id: m }");
+        QObject *menu = w->property("menu").value<QObject *>();
+        const QVariant anchor = QVariant::fromValue(w->contentItem());
+        const QVariant items = QVariantList{QVariantMap{{"id", "a"}, {"label", "Open"}},
+                                            QVariantMap{{"id", "b"}, {"label", "Close"}}};
+        QMetaObject::invokeMethod(menu, "show", Q_ARG(QVariant, anchor), Q_ARG(QVariant, 30), Q_ARG(QVariant, 20),
+                                  Q_ARG(QVariant, items), Q_ARG(QVariant, QVariant()));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        const auto entries = named(w->contentItem()->parentItem() ? w->contentItem()->parentItem() : w->contentItem(),
+                                   "menuEntry");
+        QCOMPARE(entries.size(), 2);
+        const QPoint on = entries[1]->mapToScene(QPointF(20, 10)).toPoint();
+        QTest::mouseMove(w, on - QPoint(2, 2));
+        QTest::mouseMove(w, on);
+        QTRY_COMPARE(menu->property("currentIndex").toInt(), 1);
+
+        const QPoint outside(w->width() - 20, w->height() - 20);
+        QTest::mouseMove(w, outside - QPoint(10, 10));
+        QTest::mouseMove(w, outside);
+        QTRY_COMPARE(menu->property("currentIndex").toInt(), -1);
+        QMetaObject::invokeMethod(menu, "closeExplicit");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+    }
+
     // ---- buttons and text fields ---------------------------------------------------------------
 
     // A text button's leading icon is as far from the left as from the top and bottom; text-only

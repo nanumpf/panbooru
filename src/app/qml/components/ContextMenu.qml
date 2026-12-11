@@ -167,6 +167,7 @@ Popover {
                         enabled: !entry.off
                         cursorShape: Qt.PointingHandCursor
                         onEntered: root.currentIndex = row.index
+                        onExited: if (root.currentIndex === row.index) root.currentIndex = -1
                         onClicked: root.activate(row.index)
                     }
                 }
