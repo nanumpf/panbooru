@@ -104,6 +104,20 @@ class TstEvenPadding : public QObject
         return bg->parentItem();
     }
 
+    QObject *openPicker(QQuickWindow *w, const QVariantMap &options, const QVariantList &albums)
+    {
+        QObject *picker = w->property("picker").value<QObject *>();
+        const QVariant anchor = QVariant::fromValue(w->contentItem());
+        const QVariant posts = QVariantList{QVariantMap{{"remoteId", "1"}}};
+        const QVariant opts = options;
+        QMetaObject::invokeMethod(picker, "openFor", Q_ARG(QVariant, anchor), Q_ARG(QVariant, posts),
+                                  Q_ARG(QVariant, opts));
+        if (!QTest::qWaitFor([picker] { return picker->property("opened").toBool() && picker->property("loaded").toBool(); }, 5000))
+            qFatal("album picker did not open");
+        picker->setProperty("albums", albums);
+        return picker;
+    }
+
 private slots:
     void initTestCase()
     {
@@ -205,6 +219,90 @@ private slots:
         QTRY_COMPARE(at(one(entry, "menuLabel"), entry).x(), 10.0);
         QMetaObject::invokeMethod(menu, "closeExplicit");
         QTRY_VERIFY(!menu->property("visible").toBool());
+    }
+
+    // ---- album picker and checkboxes -------------------------------------------------------------
+
+    // A checkbox's box sits as far from its left as from its top and bottom.
+    void checkBoxEvenPadding()
+    {
+        auto *box = item("PbCheckBox { text: \"General\" }");
+        auto *indicator = box->property("indicator").value<QQuickItem *>();
+        QVERIFY(indicator);
+        QCOMPARE(box->height(), 28.0);
+        const auto in = insets(indicator, box);
+        QCOMPARE(in[0], 5.0);
+        QCOMPARE(in[1], 5.0);
+        QCOMPARE(in[3], 5.0);
+    }
+
+    // Album picker: 6 around everything; 32 px rows with the checkbox 7 and the 24 px cover 4
+    // from the row's top and bottom; the target button 2 from the row's right, top and bottom;
+    // Create album is a menu row (icon 8 on every side, label at 36).
+    void albumPickerEvenPadding()
+    {
+        auto *w = window("property alias picker: pk\nAlbumPicker { id: pk }");
+        QObject *picker = openPicker(w, {{"viewId", "v1"}},
+                                     {QVariantMap{{"id", "a1"}, {"name", "Cats"}},
+                                      QVariantMap{{"id", "a2"}, {"name", "Dogs"}}});
+        QCOMPARE(picker->property("padding").toReal(), 6.0);
+        QCOMPARE(picker->property("topPadding").toReal(), 6.0);
+        QQuickItem *root = popupItem(picker);
+
+        QTRY_VERIFY(named(root, "pickerBox").size() == 2);
+        QQuickItem *box = named(root, "pickerBox").first();
+        QTRY_COMPARE(box->height(), 32.0);
+        auto *indicator = box->property("indicator").value<QQuickItem *>();
+        auto in = insets(indicator, box);
+        QCOMPARE(in[0], 7.0);
+        QCOMPARE(in[1], 7.0);
+        QCOMPARE(in[3], 7.0);
+        QQuickItem *cover = one(box, "pickerCover");
+        QCOMPARE(cover->width(), 24.0);
+        QCOMPARE(cover->height(), 24.0);
+        in = insets(cover, box);
+        QCOMPARE(in[1], 4.0);
+        QCOMPARE(in[3], 4.0);
+
+        QQuickItem *target = one(root, "pickerTarget");
+        QVERIFY(target->isVisible());
+        in = insets(target, target->parentItem());
+        QCOMPARE(in[1], 2.0);
+        QCOMPARE(in[2], 2.0);
+        QCOMPARE(in[3], 2.0);
+
+        QQuickItem *create = one(root, "pickerCreate");
+        QCOMPARE(create->height(), 32.0);
+        in = insets(one(create, "pickerCreateIcon"), create);
+        QCOMPARE(in[0], 8.0);
+        QCOMPARE(in[1], 8.0);
+        QCOMPARE(in[3], 8.0);
+        QCOMPARE(at(one(create, "pickerCreateLabel"), create).x(), 36.0);
+
+        QMetaObject::invokeMethod(picker, "closeExplicit");
+        QTRY_VERIFY(!picker->property("visible").toBool());
+    }
+
+    // Query mode (a whole-query selection): menu rows with the 24 px cover 4 from the row's left,
+    // top and bottom and the name at 36.
+    void albumPickerQueryRows()
+    {
+        auto *w = window("property alias picker: pk\nAlbumPicker { id: pk }");
+        QObject *picker = openPicker(w, {{"whole", true}, {"selectionKey", "k"}},
+                                     {QVariantMap{{"id", "a1"}, {"name", "Cats"}}});
+        QQuickItem *root = popupItem(picker);
+        QTRY_VERIFY(!named(root, "pickerQueryRow").isEmpty());
+        QQuickItem *row = named(root, "pickerQueryRow").first();
+        QTRY_COMPARE(row->height(), 32.0);
+        QQuickItem *cover = one(row, "pickerQueryCover");
+        QCOMPARE(cover->width(), 24.0);
+        const auto in = insets(cover, row);
+        QCOMPARE(in[0], 4.0);
+        QCOMPARE(in[1], 4.0);
+        QCOMPARE(in[3], 4.0);
+        QCOMPARE(at(one(row, "pickerQueryLabel"), row).x(), 36.0);
+        QMetaObject::invokeMethod(picker, "closeExplicit");
+        QTRY_VERIFY(!picker->property("visible").toBool());
     }
 };
 
