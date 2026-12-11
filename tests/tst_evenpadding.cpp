@@ -236,9 +236,9 @@ private slots:
         QCOMPARE(in[3], 5.0);
     }
 
-    // Album picker: 6 around everything; 32 px rows with the checkbox 7 and the 24 px cover 4
+    // Album picker: 6 around everything; 28 px rows with the 16 px checkbox 6 and the 20 px cover 4
     // from the row's top and bottom; the target button 2 from the row's right, top and bottom;
-    // Create album is a menu row (icon 8 on every side, label at 36).
+    // Create album is a row of the same height (icon 6 on every side, label at 32).
     void albumPickerEvenPadding()
     {
         auto *w = window("property alias picker: pk\nAlbumPicker { id: pk }");
@@ -251,15 +251,16 @@ private slots:
 
         QTRY_VERIFY(named(root, "pickerBox").size() == 2);
         QQuickItem *box = named(root, "pickerBox").first();
-        QTRY_COMPARE(box->height(), 32.0);
+        QTRY_COMPARE(box->height(), 28.0);
         auto *indicator = box->property("indicator").value<QQuickItem *>();
         auto in = insets(indicator, box);
-        QCOMPARE(in[0], 7.0);
-        QCOMPARE(in[1], 7.0);
-        QCOMPARE(in[3], 7.0);
+        QCOMPARE(indicator->width(), 16.0);
+        QCOMPARE(in[0], 6.0);
+        QCOMPARE(in[1], 6.0);
+        QCOMPARE(in[3], 6.0);
         QQuickItem *cover = one(box, "pickerCover");
-        QCOMPARE(cover->width(), 24.0);
-        QCOMPARE(cover->height(), 24.0);
+        QCOMPARE(cover->width(), 20.0);
+        QCOMPARE(cover->height(), 20.0);
         in = insets(cover, box);
         QCOMPARE(in[1], 4.0);
         QCOMPARE(in[3], 4.0);
@@ -272,19 +273,19 @@ private slots:
         QCOMPARE(in[3], 2.0);
 
         QQuickItem *create = one(root, "pickerCreate");
-        QCOMPARE(create->height(), 32.0);
+        QCOMPARE(create->height(), 28.0);
         in = insets(one(create, "pickerCreateIcon"), create);
-        QCOMPARE(in[0], 8.0);
-        QCOMPARE(in[1], 8.0);
-        QCOMPARE(in[3], 8.0);
-        QCOMPARE(at(one(create, "pickerCreateLabel"), create).x(), 36.0);
+        QCOMPARE(in[0], 6.0);
+        QCOMPARE(in[1], 6.0);
+        QCOMPARE(in[3], 6.0);
+        QCOMPARE(at(one(create, "pickerCreateLabel"), create).x(), 32.0);
 
         QMetaObject::invokeMethod(picker, "closeExplicit");
         QTRY_VERIFY(!picker->property("visible").toBool());
     }
 
-    // Query mode (a whole-query selection): menu rows with the 24 px cover 4 from the row's left,
-    // top and bottom and the name at 36.
+    // Query mode (a whole-query selection): rows with the 20 px cover 4 from the row's left,
+    // top and bottom and the name at 32.
     void albumPickerQueryRows()
     {
         auto *w = window("property alias picker: pk\nAlbumPicker { id: pk }");
@@ -293,14 +294,14 @@ private slots:
         QQuickItem *root = popupItem(picker);
         QTRY_VERIFY(!named(root, "pickerQueryRow").isEmpty());
         QQuickItem *row = named(root, "pickerQueryRow").first();
-        QTRY_COMPARE(row->height(), 32.0);
+        QTRY_COMPARE(row->height(), 28.0);
         QQuickItem *cover = one(row, "pickerQueryCover");
-        QCOMPARE(cover->width(), 24.0);
+        QCOMPARE(cover->width(), 20.0);
         const auto in = insets(cover, row);
         QCOMPARE(in[0], 4.0);
         QCOMPARE(in[1], 4.0);
         QCOMPARE(in[3], 4.0);
-        QCOMPARE(at(one(row, "pickerQueryLabel"), row).x(), 36.0);
+        QCOMPARE(at(one(row, "pickerQueryLabel"), row).x(), 32.0);
         QMetaObject::invokeMethod(picker, "closeExplicit");
         QTRY_VERIFY(!picker->property("visible").toBool());
     }

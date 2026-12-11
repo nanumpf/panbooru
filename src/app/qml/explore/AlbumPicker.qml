@@ -29,6 +29,11 @@ Popover {
     property bool creating: false
     property string filterText: ""
 
+    // Dense rows: 28 px high with a 20 px cover; labels of rows without a checkbox start at labelX.
+    readonly property int rowHeight: 28
+    readonly property int coverSize: 20
+    readonly property int labelX: 32
+
     signal changed()
     signal created(string albumId)
 
@@ -177,7 +182,7 @@ Popover {
 
     ColumnLayout {
         id: column
-        width: 268
+        width: 240
         spacing: 4
 
         Text {
@@ -215,13 +220,12 @@ Popover {
                 readonly property var face: CollectionData.albumFace(modelData)
                 width: ListView.view.width
                 spacing: 2
-                // A menu row: the 24 px cover 4 from the left, top and bottom; the name at
-                // menuTextX.
+                // The cover 4 from the left, top and bottom; the name at labelX.
                 Item {
                     objectName: "pickerQueryRow"
                     visible: root.whole
                     Layout.fillWidth: true
-                    implicitHeight: Theme.menuRowHeight
+                    implicitHeight: root.rowHeight
                     Rectangle {
                         anchors.fill: parent
                         radius: Theme.radiusMenuItem
@@ -231,15 +235,15 @@ Popover {
                         objectName: "pickerQueryCover"
                         x: (parent.height - height) / 2
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 24
-                        height: 24
+                        width: root.coverSize
+                        height: root.coverSize
                         source: CollectionData.faceSource(albumRow.face)
                         blurred: CollectionData.faceBlurred(albumRow.face)
                     }
                     Text {
                         objectName: "pickerQueryLabel"
                         anchors.verticalCenter: parent.verticalCenter
-                        x: Theme.menuTextX
+                        x: root.labelX
                         width: parent.width - x - 10
                         text: albumRow.modelData.name
                         color: Theme.text
@@ -255,15 +259,17 @@ Popover {
                         onClicked: root.addQuery(albumRow.modelData.id)
                     }
                 }
-                // 32 px like a menu row, with the menu's hover fill: the box 7 from the left,
-                // top and bottom, the 24 px cover 4 from the top and bottom.
+                // The menu's hover fill: the 16 px box 6 from the left, top and bottom, the cover
+                // 4 from the top and bottom.
                 PbCheckBox {
                     id: box
                     objectName: "pickerBox"
                     visible: !root.whole
                     Layout.fillWidth: true
-                    implicitHeight: Theme.menuRowHeight
+                    implicitHeight: root.rowHeight
                     tristate: true
+                    boxSize: 16
+                    spacing: 8
                     text: albumRow.modelData.name
                     checkState: root.memberships.length >= 0 ? root.stateOf(albumRow.modelData.id) : Qt.Unchecked
                     nextCheckState: function () { return box.checkState; }
@@ -274,20 +280,20 @@ Popover {
                         color: box.hovered && box.enabled ? Theme.popupHover : "transparent"
                     }
                     contentItem: Item {
-                        implicitHeight: 24
-                        implicitWidth: box.indicator.width + box.spacing + 24 + 10 + name.implicitWidth
+                        implicitHeight: root.coverSize
+                        implicitWidth: name.x + name.implicitWidth
                         AlbumCover {
                             objectName: "pickerCover"
                             x: box.indicator.width + box.spacing
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 24
-                            height: 24
+                            width: root.coverSize
+                            height: root.coverSize
                             source: CollectionData.faceSource(albumRow.face)
                             blurred: CollectionData.faceBlurred(albumRow.face)
                         }
                         Text {
                             id: name
-                            x: box.indicator.width + box.spacing + 24 + 10
+                            x: box.indicator.width + box.spacing + root.coverSize + 8
                             width: parent.width - x
                             anchors.verticalCenter: parent.verticalCenter
                             text: box.text
@@ -303,9 +309,9 @@ Popover {
                     Layout.rightMargin: 2
                     visible: !root.whole && root.viewId !== ""
                     iconName: "target"
-                    iconSize: 16
-                    implicitWidth: 28
-                    implicitHeight: 28
+                    iconSize: 14
+                    implicitWidth: 24
+                    implicitHeight: 24
                     active: root.target.id === albumRow.modelData.id
                     label: active ? qsTr("Stop using as target") : qsTr("Use as target")
                     iconColor: active ? Theme.green : Theme.textMuted
@@ -337,13 +343,13 @@ Popover {
             color: Theme.separator
         }
 
-        // A menu row: the icon 8 from the left, top and bottom, the label at menuTextX.
+        // The icon 6 from the left, top and bottom, the label at labelX.
         AbstractButton {
             id: createButton
             objectName: "pickerCreate"
             visible: !root.creating
             Layout.fillWidth: true
-            implicitHeight: Theme.menuRowHeight
+            implicitHeight: root.rowHeight
             padding: 0
             hoverEnabled: true
             text: qsTr("Create album")
@@ -363,7 +369,7 @@ Popover {
                 }
                 Text {
                     objectName: "pickerCreateLabel"
-                    x: Theme.menuTextX
+                    x: root.labelX
                     anchors.verticalCenter: parent.verticalCenter
                     text: createButton.text
                     color: Theme.text
@@ -385,7 +391,7 @@ Popover {
             PbTextField {
                 id: nameField
                 Layout.fillWidth: true
-                implicitHeight: 32
+                implicitHeight: 28
                 placeholderText: qsTr("Album name")
                 maximumLength: 80
                 Accessible.name: qsTr("New album title")
@@ -401,7 +407,7 @@ Popover {
             PbButton {
                 text: qsTr("Create")
                 variant: "primary"
-                implicitHeight: 32
+                implicitHeight: 28
                 leftPadding: 12
                 rightPadding: 12
                 enabled: !root.busy

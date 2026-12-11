@@ -6,11 +6,14 @@ import Panbooru
 CheckBox {
     id: root
 
+    // Side of the box; 16 in dense lists.
+    property int boxSize: 18
+
     implicitHeight: Math.max(28, contentItem.implicitHeight + 8)
     spacing: 10
     padding: 4
     // The box sits as far from the left as from the top and bottom.
-    leftPadding: (height - 18) / 2
+    leftPadding: (height - boxSize) / 2
     hoverEnabled: true
     opacity: enabled ? 1 : 0.35
     font.pixelSize: Theme.fontSize
@@ -20,8 +23,8 @@ CheckBox {
     indicator: Rectangle {
         x: root.leftPadding
         y: (root.height - height) / 2
-        width: 18
-        height: 18
+        width: root.boxSize
+        height: root.boxSize
         radius: 5
         color: root.checkState === Qt.Unchecked ? Theme.fieldBg : Theme.accent
         border.width: 1
@@ -32,7 +35,7 @@ CheckBox {
             anchors.centerIn: parent
             visible: root.checkState === Qt.Checked
             name: "check"
-            size: 14
+            size: root.boxSize - 4
             color: Theme.primaryText
         }
         Rectangle {
