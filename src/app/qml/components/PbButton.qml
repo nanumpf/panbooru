@@ -15,8 +15,10 @@ Button {
 
     implicitHeight: Theme.controlHeight
     implicitWidth: Math.max(implicitHeight, contentItem.implicitWidth + leftPadding + rightPadding)
-    leftPadding: 16
-    rightPadding: 16
+    // A leading icon sits as far from the left as from the top and bottom; text keeps 16.
+    readonly property bool hasIcon: iconName.length > 0
+    leftPadding: hasIcon ? (height - 16) / 2 : 16
+    rightPadding: hasIcon && text.length === 0 ? leftPadding : 16
     hoverEnabled: true
     opacity: enabled ? 1 : 0.35
     font.pixelSize: Theme.fontSize
@@ -40,7 +42,8 @@ Button {
     contentItem: Row {
         spacing: 8
         Icon {
-            visible: root.iconName.length > 0
+            objectName: "buttonIcon"
+            visible: root.hasIcon
             name: root.iconName
             size: 16
             color: root.fg

@@ -304,6 +304,46 @@ private slots:
         QMetaObject::invokeMethod(picker, "closeExplicit");
         QTRY_VERIFY(!picker->property("visible").toBool());
     }
+
+    // ---- buttons and text fields ---------------------------------------------------------------
+
+    // A text button's leading icon is as far from the left as from the top and bottom; text-only
+    // buttons keep 16 on both sides.
+    void buttonIconEvenPadding()
+    {
+        auto *b = item("PbButton { iconName: \"plus\"; text: \"Create album\" }");
+        QCOMPARE(b->height(), 34.0);
+        auto in = insets(one(b, "buttonIcon"), b);
+        QCOMPARE(in[0], 9.0);
+        QCOMPARE(in[1], 9.0);
+        QCOMPARE(in[3], 9.0);
+        QCOMPARE(b->property("rightPadding").toReal(), 16.0);
+
+        auto *small = item("PbButton { iconName: \"plus\"; text: \"Add\"; implicitHeight: 30 }");
+        in = insets(one(small, "buttonIcon"), small);
+        QCOMPARE(in[0], 7.0);
+        QCOMPARE(in[1], 7.0);
+
+        auto *plain = item("PbButton { text: \"Cancel\" }");
+        QCOMPARE(plain->property("leftPadding").toReal(), 16.0);
+        QCOMPARE(plain->property("rightPadding").toReal(), 16.0);
+    }
+
+    // A text field's leading icon: (height - 16) / 2 from the left, top and bottom.
+    void fieldIconEvenPadding()
+    {
+        for (int h : {30, 32, 36}) {
+            auto *f = item("PbTextField { width: 240; leadingIcon: \"search\"; implicitHeight: "
+                           + QByteArray::number(h) + " }");
+            QCOMPARE(f->height(), qreal(h));
+            const auto in = insets(one(f, "fieldIcon"), f);
+            const qreal want = (h - 16) / 2.0;
+            QCOMPARE(in[0], want);
+            QCOMPARE(in[1], want);
+            QCOMPARE(in[3], want);
+            QCOMPARE(f->property("leftPadding").toReal(), want + 16 + 8);
+        }
+    }
 };
 
 QTEST_MAIN(TstEvenPadding)

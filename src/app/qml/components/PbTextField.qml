@@ -10,7 +10,9 @@ TextField {
     property string leadingIcon: ""
 
     implicitHeight: 36
-    leftPadding: leadingIcon.length > 0 ? 34 : 12
+    // The leading icon sits as far from the left as from the top and bottom.
+    readonly property real iconInset: (height - 16) / 2
+    leftPadding: leadingIcon.length > 0 ? iconInset + 16 + 8 : 12
     rightPadding: 12
     font.pixelSize: Theme.fontSize
     font.family: Theme.fontFamily
@@ -30,11 +32,12 @@ TextField {
         border.color: root.error ? Theme.red : root.activeFocus ? Theme.focus
             : root.hovered ? "#46506a" : Theme.fieldBorder
         Icon {
+            objectName: "fieldIcon"
             visible: root.leadingIcon.length > 0
             name: root.leadingIcon
             size: 16
             color: Theme.textMuted
-            x: 11
+            x: root.iconInset
             anchors.verticalCenter: parent.verticalCenter
         }
     }
