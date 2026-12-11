@@ -213,6 +213,7 @@ Popover {
             delegate: RowLayout {
                 id: albumRow
                 required property var modelData
+                readonly property var face: CollectionData.albumFace(modelData)
                 width: ListView.view.width
                 spacing: 2
                 Item {
@@ -224,10 +225,19 @@ Popover {
                         radius: Theme.radiusMenuItem
                         color: wholeArea.containsMouse ? Theme.popupHover : "transparent"
                     }
+                    AlbumCover {
+                        objectName: "pickerQueryCover"
+                        x: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 25
+                        height: 25
+                        source: CollectionData.faceSource(albumRow.face)
+                        blurred: CollectionData.faceBlurred(albumRow.face)
+                    }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        x: 10
-                        width: parent.width - 20
+                        x: 4 + 25 + 10
+                        width: parent.width - x - 10
                         text: albumRow.modelData.name
                         color: Theme.text
                         elide: Text.ElideRight
@@ -251,6 +261,30 @@ Popover {
                     checkState: root.memberships.length >= 0 ? root.stateOf(albumRow.modelData.id) : Qt.Unchecked
                     nextCheckState: function () { return box.checkState; }
                     enabled: !root.busy
+                    // Checkbox, then the album's cover, then its name.
+                    contentItem: Item {
+                        implicitHeight: 25
+                        implicitWidth: box.indicator.width + box.spacing + 25 + 10 + name.implicitWidth
+                        AlbumCover {
+                            objectName: "pickerCover"
+                            x: box.indicator.width + box.spacing
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 25
+                            height: 25
+                            source: CollectionData.faceSource(albumRow.face)
+                            blurred: CollectionData.faceBlurred(albumRow.face)
+                        }
+                        Text {
+                            id: name
+                            x: box.indicator.width + box.spacing + 25 + 10
+                            width: parent.width - x
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: box.text
+                            font: box.font
+                            color: Theme.text
+                            elide: Text.ElideRight
+                        }
+                    }
                     onClicked: root.toggleAlbum(albumRow.modelData.id)
                 }
                 IconButton {

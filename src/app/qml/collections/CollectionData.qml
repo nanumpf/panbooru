@@ -40,6 +40,15 @@ QtObject {
         return out;
     }
 
+    // The face an album leads with (sidebar rows, album picker): slot 0 of a saved cover, else
+    // its first item. Null when it has none.
+    function albumFace(album) {
+        const cover = album ? album.cover : null;
+        if (!cover)
+            return null;
+        return (cover.saved ? (cover.slots || [])[0] : (cover.firstItems || [])[0]) || null;
+    }
+
     // A cover face is drawn blurred when its post is blacklisted, unless the collections mode is
     // "show" (docs/features/tag-blacklist.md, "Covers").
     // Open choice, pending the owner: Hide mode draws covers blurred too. To draw them plainly in

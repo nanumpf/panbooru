@@ -82,19 +82,6 @@ Item {
         }
     }
 
-    function coverFace(album) {
-        const cover = album.cover;
-        if (!cover) return null;
-        return (cover.saved ? (cover.slots || [])[0] : (cover.firstItems || [])[0]) || null;
-    }
-    function coverSrc(album) {
-        const cover = album.cover;
-        if (!cover) return "";
-        const ref = cover.saved ? (cover.slots || [])[0] : (cover.firstItems || [])[0];
-        if (!ref || ref.available === false || !ref.src) return "";
-        return Api.image(ref.src);
-    }
-
     function dropped(drop, target) {
         let raw = "";
         if (drop.hasText || drop.formats.indexOf(dropMime) >= 0)
@@ -359,8 +346,9 @@ Item {
                 readonly property bool pinned: modelData.kind === "pinned"
                 width: ListView.view.width - 4
                 label: modelData.name
-                coverSource: root.coverSrc(modelData)
-                coverBlurred: CollectionData.faceBlurred(root.coverFace(modelData))
+                readonly property var face: CollectionData.albumFace(modelData)
+                coverSource: CollectionData.faceSource(face)
+                coverBlurred: CollectionData.faceBlurred(face)
                 kind: modelData.kind
                 active: Router.page === "album" && Router.params.id === modelData.id
                 dropTarget: root.dropTarget === modelData.id

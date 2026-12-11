@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Window
 import Panbooru
 
 // One album in the sidebar: a square cover in the icon column and the name on the text line
@@ -20,15 +19,15 @@ FocusScope {
     property string toolTipText: label
     readonly property bool hovered: hover.hovered
 
-    readonly property bool coverFailed: coverSource !== "" && !coverBlurred && sharp.status === Image.Error
-    readonly property bool showsCover: coverSource !== "" && (coverBlurred || sharp.status === Image.Ready)
+    readonly property bool coverFailed: coverSlot.coverFailed
+    readonly property bool showsCover: coverSlot.showsCover
     readonly property color fillColor: dropTarget ? "#34465a" : active ? "#252a35" : hovered ? "#1b1e25" : "transparent"
     readonly property color outlineColor: dropTarget ? "#90a9c5" : "transparent"
 
     readonly property Item coverItem: coverSlot
     readonly property Item labelItem: labelText
     readonly property Item closeItem: closeBtn
-    readonly property Item fallbackIcon: placeholder
+    readonly property Item fallbackIcon: coverSlot.fallbackIcon
 
     signal activated()
     signal closeRequested()
@@ -51,7 +50,6 @@ FocusScope {
     onActiveFocusChanged: if (!activeFocus) focusReason = Qt.OtherFocusReason
 
     readonly property int radius: 8
-    readonly property real decodeScale: Math.max(2, Screen.devicePixelRatio)
 
     Rectangle {
         anchors.fill: parent
@@ -87,46 +85,15 @@ FocusScope {
         FocusRing { shown: root.visualFocus; baseRadius: root.radius }
     }
 
-    // The cover: a square in the icon column. A quiet tile while it loads or when there is none.
-    Item {
+    // The cover: a square in the icon column.
+    AlbumCover {
         id: coverSlot
         x: Theme.navIconX
         width: Theme.navIconSlot
         height: Theme.navIconSlot
         anchors.verticalCenter: parent.verticalCenter
-        Rectangle {
-            anchors.fill: parent
-            visible: !root.showsCover
-            radius: 6
-            color: "#1b1e25"
-            border.width: 1
-            border.color: "#282c35"
-        }
-        SquircleImage {
-            id: sharp
-            objectName: "sharpCover"
-            anchors.fill: parent
-            visible: !root.coverBlurred && status === Image.Ready
-            radius: 6
-            source: root.coverBlurred ? "" : root.coverSource
-            // One decode size for every sidebar width (a size change restarts the load).
-            sourceSize: Qt.size(Theme.navIconSlot * root.decodeScale, Theme.navIconSlot * root.decodeScale)
-        }
-        Loader {
-            anchors.fill: parent
-            active: root.coverSource !== "" && root.coverBlurred
-            sourceComponent: BlurredCover { objectName: "blurredCover"; radius: 6; source: root.coverSource }
-        }
-    }
-
-    Icon {
-        id: placeholder
-        parent: coverSlot
-        visible: !root.showsCover
-        anchors.centerIn: parent
-        name: "book-image"
-        size: 14
-        color: "#6e7482"
+        source: root.coverSource
+        blurred: root.coverBlurred
     }
     Text {
         id: labelText

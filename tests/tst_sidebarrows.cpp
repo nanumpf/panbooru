@@ -11,6 +11,7 @@
 #include <QQuickItem>
 #include <QTemporaryDir>
 
+#include <functional>
 #include <memory>
 
 Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
@@ -197,6 +198,53 @@ private slots:
         QCOMPARE(xIn(icon, b), 8.0);
         QCOMPARE(icon->mapToItem(b, QPointF(0, 0)).y(), 8.0);
         QCOMPARE(xIn(itemProp(b, "labelItem"), b), 36.0);
+    }
+    // The face an album leads with: slot 0 of a saved cover, else its first item.
+    void albumFace()
+    {
+        auto *t = make("import Panbooru\nItem {\n"
+                       "property var saved: CollectionData.albumFace({ cover: { saved: true, slots: [{ src: \"s0\" }, null] } })\n"
+                       "property var first: CollectionData.albumFace({ cover: { saved: false, firstItems: [{ src: \"f0\" }] } })\n"
+                       "property var none: CollectionData.albumFace({ name: \"x\" }) }");
+        QCOMPARE(t->property("saved").toMap().value("src").toString(), QString("s0"));
+        QCOMPARE(t->property("first").toMap().value("src").toString(), QString("f0"));
+        QVERIFY(t->property("none").isNull() || !t->property("none").isValid());
+    }
+
+    void albumCoverStates()
+    {
+        auto *c = make("import Panbooru\nAlbumCover { width: 25; height: 25 }");
+        QVERIFY(!c->property("showsCover").toBool());
+        QVERIFY(itemProp(c, "fallbackIcon")->isVisible());
+        auto *b = make("import Panbooru\nAlbumCover { width: 25; height: 25; "
+                       "source: \"file:///nonexistent/cover.png\"; blurred: true }");
+        QVERIFY(b->findChild<QObject *>("blurredCover"));
+    }
+
+    // Each album in the picker shows its cover next to the checkbox.
+    void pickerRowsShowCovers()
+    {
+        auto *p = make("import Panbooru\nItem { property alias picker: pk; width: 300; height: 400\n"
+                       "AlbumPicker { id: pk } }");
+        QObject *picker = p->property("picker").value<QObject *>();
+        QVERIFY(picker);
+        picker->setProperty("albums", QVariantList{QVariantMap{{"id", "a1"}, {"name", "Cats"}},
+                                                   QVariantMap{{"id", "a2"}, {"name", "Dogs"}}});
+        picker->setProperty("posts", QVariantList{QVariantMap{{"remoteId", "1"}}});
+        auto *content = picker->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content);
+        const auto covers = [content] {
+            int n = 0;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+                if (it->objectName() == QLatin1String("pickerCover")) // the popup is closed: nothing is visible
+                    ++n;
+                for (QQuickItem *child : it->childItems())
+                    walk(child);
+            };
+            walk(content);
+            return n;
+        };
+        QTRY_VERIFY(covers() >= 1); // the closed popup lays out only the first row
     }
 };
 
