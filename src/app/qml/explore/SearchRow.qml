@@ -100,6 +100,7 @@ Item {
     property string draftFrom: ""
     property string draftTo: ""
     property bool dismissed: false
+    property bool focusAfterSheet: false   // insertExample: focus the field once the sheet closes
     property int suggestIndex: -1
     property string today: MediaLogic.today()
 
@@ -336,15 +337,24 @@ Item {
 
     /** Appends a Search help example as if typed (absorbing `rating:` and `date:`); no search. */
     function insertExample(example) {
-        const edit = QuerySyntax.appendExample(input.text, example);
-        writeText(edit.text);
-        input.cursorPosition = edit.cursor;
-        onDraftEdited();
+        applyEdit(QuerySyntax.appendExample(input.text, example));
+        dismissed = true;
+        suggestIndex = -1;
+        // Phone: the panel was opened from the Filters sheet, which covers the field. Close it and
+        // focus the field once it has gone, so focus is not handed back to the closing sheet.
+        if (filtersSheet.visible) {
+            focusAfterSheet = true;
+            filtersSheet.close();
+            return;
+        }
+        focusInserted();
+    }
+
+    function focusInserted() {
         // Focus first: gaining focus clears `dismissed`.
         input.forceActiveFocus();
         dismissed = true;
         suggestIndex = -1;
-        categoryTimer.restart();
     }
 
     function sortIcon() {
@@ -755,6 +765,12 @@ Item {
     FiltersSheet {
         id: filtersSheet
         row: root
+        onClosed: {
+            if (root.focusAfterSheet) {
+                root.focusAfterSheet = false;
+                Qt.callLater(root.focusInserted);
+            }
+        }
     }
 
     // ---- selection bar ----
@@ -974,6 +990,7 @@ Item {
     SearchHelp {
         id: helpPop
         local: root.localSyntax
+        ratingLocked: root.safeLocked
         onPicked: example => root.insertExample(example)
     }
 
