@@ -330,6 +330,73 @@ private slots:
         QTRY_VERIFY(!picker->property("visible").toBool());
     }
 
+    // Opened with a point (from the tile's context menu) the picker's corner is where the menu's
+    // was: 4 right of and below the point, not below the anchor item.
+    void albumPickerOpensAtPoint()
+    {
+        auto *w = window("property alias picker: pk\nAlbumPicker { id: pk }\n"
+                         "property alias menu: m\nContextMenu { id: m }\n"
+                         "property alias tile: t\nItem { id: t; x: 100; y: 60; width: 200; height: 150 }");
+        auto *tile = w->property("tile").value<QQuickItem *>();
+        QObject *menu = w->property("menu").value<QObject *>();
+        const QVariant anchor = QVariant::fromValue(tile);
+        const QVariant items = QVariantList{QVariantMap{{"id", "a"}, {"label", "Add to album"}}};
+        QMetaObject::invokeMethod(menu, "show", Q_ARG(QVariant, anchor), Q_ARG(QVariant, 30), Q_ARG(QVariant, 20),
+                                  Q_ARG(QVariant, items), Q_ARG(QVariant, QVariant()));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        const QPointF menuAt(menu->property("x").toReal(), menu->property("y").toReal());
+        QCOMPARE(menuAt, QPointF(134, 84));
+        QMetaObject::invokeMethod(menu, "closeExplicit");
+
+        QObject *picker = w->property("picker").value<QObject *>();
+        const QVariant posts = QVariantList{QVariantMap{{"remoteId", "1"}}};
+        const QVariant options = QVariantMap{{"viewId", "v1"}, {"at", QPointF(30, 20)}};
+        QMetaObject::invokeMethod(picker, "openFor", Q_ARG(QVariant, anchor), Q_ARG(QVariant, posts),
+                                  Q_ARG(QVariant, options));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QCOMPARE(QPointF(picker->property("x").toReal(), picker->property("y").toReal()), menuAt);
+        QMetaObject::invokeMethod(picker, "closeExplicit");
+        QTRY_VERIFY(!picker->property("visible").toBool());
+    }
+
+    // ---- scrolling behind a popup --------------------------------------------------------------
+
+    // While a popover (context menu, album picker) is open, the wheel does not scroll the page
+    // behind it; an outside press still closes it.
+    void popoverBlocksScrollingBehind()
+    {
+        auto *w = window("property alias pop: p\nPopover { id: p; Item { width: 100; height: 40 } }\n"
+                         "property alias view: f\n"
+                         "Flickable { id: f; anchors.fill: parent; contentHeight: 5000\n"
+                         "WheelScroller { flickable: f } }");
+        auto *view = w->property("view").value<QQuickItem *>();
+        QObject *pop = w->property("pop").value<QObject *>();
+        const QPointF outside(w->width() - 20, w->height() - 20);
+        auto wheel = [&] {
+            QWheelEvent e(outside, w->mapToGlobal(outside), QPoint(), QPoint(0, -120), Qt::NoButton,
+                          Qt::NoModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(w, &e);
+        };
+
+        wheel();
+        QTRY_VERIFY(view->property("contentY").toReal() > 0);
+        view->setProperty("contentY", 0);
+        QTest::qWait(250); // let the scroller's ease finish
+        view->setProperty("contentY", 0);
+
+        const QVariant anchor = QVariant::fromValue(w->contentItem());
+        QMetaObject::invokeMethod(pop, "openFor", Q_ARG(QVariant, anchor));
+        QTRY_VERIFY(pop->property("opened").toBool());
+        wheel();
+        QTest::qWait(250);
+        QCOMPARE(view->property("contentY").toReal(), 0.0);
+
+        QTest::mouseClick(w, Qt::LeftButton, Qt::NoModifier, outside.toPoint());
+        QTRY_VERIFY(!pop->property("visible").toBool());
+        wheel();
+        QTRY_VERIFY(view->property("contentY").toReal() > 0);
+    }
+
     // ---- buttons and text fields ---------------------------------------------------------------
 
     // A text button's leading icon is as far from the left as from the top and bottom; text-only

@@ -437,11 +437,13 @@ Item {
         items.push({ id: "deselect", label: qsTr("Deselect all"), icon: "x", separator: items.length > 0 });
         _menuPost = one;
         _menuAnchor = anchor;
+        _menuPoint = Qt.point(anchor.width / 2, anchor.height);
         menu.show(anchor, anchor.width / 2, anchor.height, items);
     }
 
     property var _menuPost: null
     property Item _menuAnchor: null
+    property point _menuPoint: Qt.point(0, 0)   // in _menuAnchor's coordinates
 
     ContextMenu {
         id: menu
@@ -454,7 +456,11 @@ Item {
             if (!post)
                 return;
             switch (id) {
-            case "album": root.openAlbumPicker(post, root._menuAnchor); break;
+            // Where the menu was, not below the tile.
+            case "album":
+                picker.openFor(root._menuAnchor, [root._dragPost(post)],
+                               { viewId: root.quickViewId, at: root._menuPoint });
+                break;
             case "favorite": root.toggleFavorite(post); break;
             case "progress": root.progressRequested(post); break;
             case "download": root.downloadPost(post); break;
@@ -614,6 +620,7 @@ Item {
                         const full = fullPost();
                         root._menuPost = full;
                         root._menuAnchor = tile;
+                        root._menuPoint = Qt.point(mx, my);
                         menu.show(tile, mx, my, root._menuItems(full));
                     }
                     onDragStarted: {

@@ -10,6 +10,8 @@ import Panbooru
 //   AlbumPicker { id: picker }
 //   picker.openFor(anchorItem, dragPosts, { viewId: "...", whole: false, selectionKey: "..." })
 //
+// With `at: Qt.point(x, y)` (in anchorItem's coordinates) it opens at that point like a context
+// menu instead of below the item: where the menu that led to it was.
 // `dragPosts`: maps shaped like QuickAlbum.dragPost(post). With `whole: true` (a whole-query
 // selection) the list is a plain menu: choosing an album starts the background import for the
 // selection `selectionKey`. Signals: `changed()` after memberships changed, `created(albumId)`.
@@ -61,8 +63,11 @@ Popover {
         refresh();
         anchor = item;
         opener = item;
-        pointMode = false;
-        _capture(item);
+        pointMode = o.at !== undefined;
+        if (pointMode)
+            _capture(item, o.at.x, o.at.y);
+        else
+            _capture(item);
         open();
     }
 

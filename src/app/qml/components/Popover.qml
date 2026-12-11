@@ -5,6 +5,8 @@ import Panbooru
 // Floating surface anchored to an item (left-aligned with it, below, flipped above when short of
 // room) or placed at a point (below/right, flipped per axis). Closes on outside press and Escape;
 // Escape returns focus to the opener. Put exactly one child in it (e.g. a ColumnLayout).
+// While it is open the page behind does not scroll: wheel and touchpad scrolling outside it is
+// swallowed (lists inside it still scroll).
 //
 //   Popover { id: pop }                       Button { onClicked: pop.toggle(this) }
 //
@@ -44,6 +46,16 @@ Popup {
     width: sheet ? ow : implicitWidth
     height: sheet ? Math.min(implicitHeight, oh * 0.85 - _keyboard) : implicitHeight
     Overlay.modal: Rectangle { color: Theme.scrim }
+    // An invisible layer under the popover that takes the wheel. Presses pass through it, so an
+    // outside press still closes the popover and reaches what is under it.
+    dim: true
+    Overlay.modeless: Item {
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.NoButton
+            onWheel: wheel => wheel.accepted = true
+        }
+    }
     closePolicy: Popup.CloseOnPressOutside
 
     readonly property real ow: Overlay.overlay ? Overlay.overlay.width : 0
