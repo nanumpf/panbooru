@@ -1,6 +1,7 @@
 # Sidebar album banners
 
-Status: design, 9 December 2026. Mockup: `docs/features/mockups/sidebar-albums/rows.qml`
+Status: design, 9 December 2026; revised 11 December 2026 (square cover instead of banner, see
+"Revision"). Mockup: `docs/features/mockups/sidebar-albums/rows.qml`
 (column B), rendered in `docs/features/img/sidebar-albums-rows.png`.
 
 ## Why
@@ -59,3 +60,21 @@ cover cards. The owner picked **B**.
 - Whether the banner is a mode of `NavRow` or its own `AlbumBanner` component.
 - The image size to request so the banner stays sharp at 2x (the cover face's preview size).
 - Matching `MockSidebar` in the mockup kit to the new grid.
+
+## Revision (11 December 2026)
+
+Built and tried, the banner did not hold up; the owner chose a square cover on the left instead
+(mockup column A, without the post count). The grid above stays. Album rows are now
+`sidebar/AlbumRow.qml`:
+
+- **Row:** 40 px tall, 2 px apart, NavRow's look: fill `#252a35` when active, `#1b1e25` on hover,
+  transparent otherwise; radius 8.
+- **Cover:** 30 px square (radius 7) in the icon column at x 6; the first cover slot, cropped,
+  decoded once at 30 px times max(2, device pixel ratio) so resizing the sidebar never reloads it.
+- **Name:** at x 44, `Theme.fontSize`, `#a5a9b4`, `#f1f1f7` when active; elided before the close
+  button.
+- **Temporary:** dashed outline `#424957`. **Drop target:** fill `#34465a`, outline `#90a9c5`
+  (wins over active).
+- **No cover / not loaded / failed:** a `#1b1e25` square with a `#282c35` border and the album icon.
+  **Blacklisted cover:** blurred (`BlurredCover`).
+- The banner, scrim and its colors above no longer apply.

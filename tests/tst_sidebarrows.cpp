@@ -108,19 +108,22 @@ private slots:
         QCOMPARE(xIn(label, row), 44.0);
         QVERIFY(xIn(label, row) + label->width() <= row->width());
     }
-    void bannerScrimByState()
+    // A square cover on the icon column, the name on the text line, like every sidebar row.
+    void albumRowGrid()
     {
-        auto *b = make("import Panbooru\nAlbumBanner { width: 221; label: \"Sketches\" }");
-        QCOMPARE(b->height(), 42.0);
-        QCOMPARE(b->property("scrim").toList(), (QVariantList{0.90, 0.60, 0.25}));
-        b->setProperty("active", true);
-        QCOMPARE(b->property("scrim").toList(), (QVariantList{0.90, 0.40, 0.06}));
+        auto *r = make("import Panbooru\nAlbumRow { width: 221; label: \"Sketches\" }");
+        QCOMPARE(r->height(), 40.0);
+        auto *cover = itemProp(r, "coverItem");
+        QCOMPARE(xIn(cover, r), 6.0);
+        QCOMPARE(cover->width(), 30.0);
+        QCOMPARE(cover->height(), 30.0);
+        QCOMPARE(xIn(itemProp(r, "labelItem"), r), 44.0);
     }
 
     // A cover that does not load leaves a readable row: fallback fill and icon, name on the grid.
     void coverFailedShowsFallback()
     {
-        auto *b = make("import Panbooru\nAlbumBanner { width: 221; label: \"Inbox\"; "
+        auto *b = make("import Panbooru\nAlbumRow { width: 221; label: \"Inbox\"; "
                        "coverSource: \"file:///nonexistent/cover.png\" }");
         QTRY_VERIFY(b->property("coverFailed").toBool());
         QVERIFY(!b->property("showsCover").toBool());
@@ -130,7 +133,7 @@ private slots:
 
     void blacklistedCoverBlurs()
     {
-        auto *b = make("import Panbooru\nAlbumBanner { width: 221; label: \"A\"; "
+        auto *b = make("import Panbooru\nAlbumRow { width: 221; label: \"A\"; "
                        "coverSource: \"file:///nonexistent/cover.png\"; coverBlurred: true }");
         QVERIFY(b->findChild<QObject *>("blurredCover"));
         auto *sharp = b->findChild<QQuickItem *>("sharpCover");
@@ -139,40 +142,41 @@ private slots:
 
     void dropTargetBeatsActive()
     {
-        auto *b = make("import Panbooru\nAlbumBanner { width: 221; label: \"A\"; active: true; dropTarget: true }");
-        QCOMPARE(b->property("outlineColor").value<QColor>(), QColor("#90a9c5"));
-        b->setProperty("dropTarget", false);
-        QCOMPARE(b->property("outlineColor").value<QColor>(), QColor("#c4d0e4"));
+        auto *r = make("import Panbooru\nAlbumRow { width: 221; label: \"A\"; active: true; dropTarget: true }");
+        QCOMPARE(r->property("fillColor").value<QColor>(), QColor("#34465a"));
+        QCOMPARE(r->property("outlineColor").value<QColor>(), QColor("#90a9c5"));
+        r->setProperty("dropTarget", false);
+        QCOMPARE(r->property("fillColor").value<QColor>(), QColor("#252a35"));
     }
 
     void longNameElides()
     {
-        auto *b = make("import Panbooru\nAlbumBanner { width: 221; closable: true; "
+        auto *b = make("import Panbooru\nAlbumRow { width: 221; closable: true; "
                        "label: \"Portrait studies of the long winter and the spring after\" }");
         auto *label = itemProp(b, "labelItem");
         auto *close = itemProp(b, "closeItem");
         QVERIFY(label->property("truncated").toBool());
         QVERIFY(xIn(label, b) + label->width() <= xIn(close, b));
     }
-    // Resizing the sidebar must not restart the cover's load (the banner would blink), and the
-    // decode keeps enough height for a 42 px row at 2x.
+    // Resizing the sidebar must not restart the cover's load (the cover would blink); the decode
+    // is square and at least 2x the 30 px cover.
     void coverSizeIgnoresWidth()
     {
-        auto *b = make("import Panbooru\nAlbumBanner { width: 221; label: \"A\"; "
+        auto *b = make("import Panbooru\nAlbumRow { width: 221; label: \"A\"; "
                        "coverSource: \"file:///nonexistent/cover.png\" }");
         auto *sharp = b->findChild<QQuickItem *>("sharpCover");
         QVERIFY(sharp);
         const QSize before = sharp->property("sourceSize").toSize();
         b->setWidth(300);
         QCOMPARE(sharp->property("sourceSize").toSize(), before);
-        QVERIFY(before.height() >= 84);
-        QVERIFY(before.width() >= 420);
+        QVERIFY(before.width() >= 60);
+        QCOMPARE(before.height(), before.width());
     }
 
     // A pinned album has no close button, for screen readers either.
     void pinnedHasNoCloseButton()
     {
-        auto *b = make("import Panbooru\nAlbumBanner { width: 221; label: \"A\"; kind: \"pinned\"; closable: false }");
+        auto *b = make("import Panbooru\nAlbumRow { width: 221; label: \"A\"; kind: \"pinned\"; closable: false }");
         QVERIFY(!itemProp(b, "closeItem")->isVisible());
         b->setProperty("closable", true);
         QVERIFY(itemProp(b, "closeItem")->isVisible());

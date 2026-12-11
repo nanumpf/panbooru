@@ -371,9 +371,9 @@ Item {
             clip: true
             model: Library.sidebarAlbums
             boundsBehavior: Flickable.StopAtBounds
-            spacing: 4
+            spacing: 2
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
-            delegate: AlbumBanner {
+            delegate: AlbumRow {
                 id: albumRow
                 required property var modelData
                 readonly property bool pinned: modelData.kind === "pinned"

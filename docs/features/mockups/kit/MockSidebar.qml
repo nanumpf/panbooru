@@ -74,30 +74,20 @@ Item {
                font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 1.6 }
         Column {
             Layout.fillWidth: true; Layout.bottomMargin: 10
-            spacing: 4
+            spacing: 2
             Repeater {
                 model: root.albums
-                // Static copy of sidebar/AlbumBanner.qml with placeholder art as the cover.
+                // Static copy of sidebar/AlbumRow.qml with placeholder art as the cover.
                 Item {
                     required property var modelData
-                    width: parent.width - 4; height: 42
-                    readonly property var scrim: modelData.active ? [0.90, 0.40, 0.06] : [0.90, 0.60, 0.25]
-                    SquircleMask {
-                        anchors.fill: parent; radius: 9
-                        Art { anchors.fill: parent; hue: modelData.hue; seed: 7; light: 0.5 }
-                    }
-                    Rectangle {
-                        anchors.fill: parent; radius: 9
-                        gradient: Gradient { orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: Qt.rgba(0.063, 0.067, 0.082, scrim[0]) }
-                            GradientStop { position: 0.55; color: Qt.rgba(0.063, 0.067, 0.082, scrim[1]) }
-                            GradientStop { position: 1.0; color: Qt.rgba(0.063, 0.067, 0.082, scrim[2]) } }
-                    }
-                    Rectangle { anchors.fill: parent; radius: 9; color: "transparent"
-                                border.width: modelData.active ? 1 : 0; border.color: "#c4d0e4" }
+                    width: parent.width - 4; height: 40
+                    Rectangle { anchors.fill: parent; anchors.topMargin: 1; anchors.bottomMargin: 1; radius: 8
+                                color: modelData.active ? "#252a35" : "transparent" }
+                    Tile { x: Theme.navIconX; anchors.verticalCenter: parent.verticalCenter
+                           width: Theme.navIconSlot; height: Theme.navIconSlot; radius: 7; hue: modelData.hue; seed: 7 }
                     Text { x: Theme.navTextX; width: parent.width - x - 10; anchors.verticalCenter: parent.verticalCenter
                            text: modelData.label; elide: Text.ElideRight; font.pixelSize: Theme.fontSize; font.family: Theme.fontFamily
-                           color: modelData.active ? "#ffffff" : "#d6d9e0"; font.weight: modelData.active ? Font.DemiBold : Font.Normal }
+                           color: modelData.active ? "#f1f1f7" : "#a5a9b4" }
                 }
             }
         }
