@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include "core/searchhelp.h"
+#include "querysyntax.h"
 
 using namespace panbooru::core;
 
@@ -100,6 +101,24 @@ private slots:
         const QueryEdit r = appendQueryExample("{cat ~ ", "*_hair");
         QCOMPARE(r.text, QString("{cat ~ *_hair "));
         QCOMPARE(r.cursor, 14);
+    }
+
+    // The QML bridge hands out the core data unchanged.
+    void bridgeMatchesCore()
+    {
+        const QuerySyntax q;
+        QCOMPARE(q.helpEntries(true).size(), searchHelpEntries(true).size());
+        QCOMPARE(q.helpEntries(false).size(), searchHelpEntries(false).size());
+        const QVariantMap first = q.helpEntries(false).first().toMap();
+        const SearchHelpEntry core = searchHelpEntries(false).first();
+        QCOMPARE(first.value("group").toString(), core.group);
+        QCOMPARE(first.value("example").toString(), core.example);
+        QCOMPARE(first.value("meaning").toString(), core.meaning);
+        QCOMPARE(q.helpNote(true), searchHelpNote(true));
+        QCOMPARE(q.helpNote(false), searchHelpNote(false));
+        const QVariantMap edit = q.appendExample("cat", "-hat");
+        QCOMPARE(edit.value("text").toString(), QString("cat -hat "));
+        QCOMPARE(edit.value("cursor").toInt(), 9);
     }
 };
 

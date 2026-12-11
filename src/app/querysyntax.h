@@ -24,6 +24,9 @@
 ///     changed middle is rewritten). Assigning `TextEdit.text` instead wipes the undo history.
 ///   leadingTag(query) -> the first word's tag, "" for a meta-tag or an empty query
 ///   tags(query) -> the distinct tag names in the query (no meta-tags or wildcard patterns)
+///   helpEntries(local) -> [{group, example, meaning}] for one place, in display order, and
+///     helpNote(local) -> its closing note (core/searchhelp.h, the "Search help" panel)
+///   appendExample(text, example) -> {text, cursor}: `example` appended after one space
 class QuerySyntax : public QObject
 {
     Q_OBJECT
@@ -42,6 +45,11 @@ public:
     Q_INVOKABLE void setText(QQuickTextDocument *document, const QString &text) const;
     Q_INVOKABLE QString leadingTag(const QString &query) const;
     Q_INVOKABLE QStringList tags(const QString &query) const;
+    /// [{group, example, meaning}] for one place, in display order.
+    Q_INVOKABLE QVariantList helpEntries(bool local) const;
+    Q_INVOKABLE QString helpNote(bool local) const;
+    /// {text, cursor}: core appendQueryExample.
+    Q_INVOKABLE QVariantMap appendExample(const QString &text, const QString &example) const;
 };
 
 /// Colors a single-line tag query in a TextEdit (docs/features/search-field.md, "Colored tags"):

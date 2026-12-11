@@ -51,6 +51,11 @@ BottomSheet {
             onActivated: root.row.openFilter("options", this)
         }
         FilterRow {
+            icon: "help"
+            label: qsTr("Search help")
+            onActivated: root.row.openFilter("help", this)
+        }
+        FilterRow {
             visible: root.row.blacklistState !== ""
             icon: "eye"
             label: root.row.blacklistState === "off" ? qsTr("Blacklist off") : qsTr("Blacklist on")
