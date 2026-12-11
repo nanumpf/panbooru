@@ -397,6 +397,45 @@ private slots:
         QTRY_VERIFY(view->property("contentY").toReal() > 0);
     }
 
+    // While a context menu is open, what is behind it shows no hover effect, and the press that
+    // closes the menu does not reach it. The next press does.
+    void contextMenuShieldsWhatIsBehind()
+    {
+        auto *w = window("property alias menu: m\nContextMenu { id: m }\n"
+                         "property int clicks: 0\n"
+                         "property alias area: a\nproperty alias hover: h\n"
+                         "MouseArea { id: a; anchors.fill: parent; hoverEnabled: true\n"
+                         "acceptedButtons: Qt.AllButtons; onPressed: clicks++\n"
+                         "HoverHandler { id: h } }");
+        QObject *menu = w->property("menu").value<QObject *>();
+        QObject *area = w->property("area").value<QObject *>();
+        QObject *hover = w->property("hover").value<QObject *>();
+        const QPoint outside(w->width() - 20, w->height() - 20);
+
+        QTest::mouseMove(w, outside - QPoint(10, 10));
+        QTest::mouseMove(w, outside);
+        QTRY_VERIFY(area->property("containsMouse").toBool());
+        QTRY_VERIFY(hover->property("hovered").toBool());
+
+        const QVariant anchor = QVariant::fromValue(w->contentItem());
+        const QVariant items = QVariantList{QVariantMap{{"id", "a"}, {"label", "Open"}}};
+        QMetaObject::invokeMethod(menu, "show", Q_ARG(QVariant, anchor), Q_ARG(QVariant, 30), Q_ARG(QVariant, 20),
+                                  Q_ARG(QVariant, items), Q_ARG(QVariant, QVariant()));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTest::mouseMove(w, outside - QPoint(10, 10));
+        QTest::mouseMove(w, outside);
+        QTRY_VERIFY(!area->property("containsMouse").toBool());
+        QTRY_VERIFY(!hover->property("hovered").toBool());
+
+        QTest::mouseClick(w, Qt::RightButton, Qt::NoModifier, outside);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QCOMPARE(w->property("clicks").toInt(), 0);
+
+        QTest::mouseClick(w, Qt::LeftButton, Qt::NoModifier, outside);
+        QCOMPARE(w->property("clicks").toInt(), 1);
+        QTRY_VERIFY(area->property("containsMouse").toBool());
+    }
+
     // ---- buttons and text fields ---------------------------------------------------------------
 
     // A text button's leading icon is as far from the left as from the top and bottom; text-only

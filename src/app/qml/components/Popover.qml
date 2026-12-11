@@ -5,13 +5,12 @@ import Panbooru
 // Floating surface anchored to an item (left-aligned with it, below, flipped above when short of
 // room) or placed at a point (below/right, flipped per axis). Closes on outside press and Escape;
 // Escape returns focus to the opener. Put exactly one child in it (e.g. a ColumnLayout).
-// While it is open the page behind does not scroll: wheel and touchpad scrolling outside it is
-// swallowed (lists inside it still scroll).
+// While it is open the page behind is inert: it does not scroll (lists inside the popover still
+// do), shows no hover effects, and the outside press that closes the popover is swallowed.
 //
 //   Popover { id: pop }                       Button { onClicked: pop.toggle(this) }
 //
-// toggle() makes a second click on the opener close the popover instead of reopening it, and
-// clicking another opener replaces it (the outside press closes this one first).
+// toggle() makes a second click on the opener close the popover instead of reopening it.
 Popup {
     id: root
 
@@ -38,24 +37,17 @@ Popup {
     readonly property real _keyboard: sheet ? Shell.keyboardHeight : 0
 
     parent: Overlay.overlay
-    modal: sheet
+    // Modal, so what is behind it is shielded: no hover effects or cursor shapes there, no
+    // scrolling, and the outside press that closes the popover goes no further. Only the sheet
+    // shows a scrim.
+    modal: true
     focus: true
     padding: Theme.popupPadding
     topPadding: sheet ? padding + sheetHandle.height : padding
     bottomPadding: sheet && _keyboard === 0 && parent ? padding + parent.SafeArea.margins.bottom : padding // overlay's: own would loop
     width: sheet ? ow : implicitWidth
     height: sheet ? Math.min(implicitHeight, oh * 0.85 - _keyboard) : implicitHeight
-    Overlay.modal: Rectangle { color: Theme.scrim }
-    // An invisible layer under the popover that takes the wheel. Presses pass through it, so an
-    // outside press still closes the popover and reaches what is under it.
-    dim: true
-    Overlay.modeless: Item {
-        MouseArea {
-            anchors.fill: parent
-            acceptedButtons: Qt.NoButton
-            onWheel: wheel => wheel.accepted = true
-        }
-    }
+    Overlay.modal: Rectangle { color: root.sheet ? Theme.scrim : "transparent" }
     closePolicy: Popup.CloseOnPressOutside
 
     readonly property real ow: Overlay.overlay ? Overlay.overlay.width : 0
