@@ -45,13 +45,7 @@ Item {
                     Icon { name: "log-out"; size: 14; color: Theme.textMuted; anchors.verticalCenter: parent.verticalCenter } }
             }
         }
-        Rectangle {
-            Layout.fillWidth: true; Layout.preferredHeight: 40; Layout.bottomMargin: 16
-            radius: 9; color: "#1b1d24"
-            Row { anchors.left: parent.left; anchors.leftMargin: Theme.navIconX + (Theme.navIconSlot - 18) / 2; anchors.verticalCenter: parent.verticalCenter; spacing: Theme.navTextX - anchors.leftMargin - 18
-                Icon { name: "plus"; size: 18; color: "#a5a9b4" }
-                Text { text: "New search"; color: "#a5a9b4"; font.pixelSize: Theme.fontSize; anchors.verticalCenter: parent.verticalCenter } }
-        }
+        NewSearchButton { Layout.fillWidth: true; Layout.preferredHeight: height; Layout.bottomMargin: 16 }
         Column {
             Layout.fillWidth: true
             spacing: 2

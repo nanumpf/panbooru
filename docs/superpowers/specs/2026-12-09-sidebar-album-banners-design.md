@@ -34014,3 +34014,5 @@ y- **Even padding (compact grid):** every row is 33 px tall with its highlight i
   transparent otherwise; radius 8.
 - **Cover:** 25 px square (radius 6) filling the icon slot; the first cover slot, cropped,
   decoded once at 25 px times max(2, device pixel ratio) so resizing the sidebar never reloads it.
+- **New search** (`sidebar/NewSearchButton.qml`): 31 px tall (a row highlight), radius 8, a 15 px
+  plus 8 px from the left, top and bottom, label at x 36.

@@ -236,31 +236,11 @@ Item {
         }
 
         // New search
-        Rectangle {
-            id: newSearch
+        NewSearchButton {
             Layout.fillWidth: true
-            Layout.preferredHeight: 40
+            Layout.preferredHeight: height
             Layout.bottomMargin: 16
-            radius: 9
-            color: newHover.hovered ? "#22252d" : "#1b1d24"
-            activeFocusOnTab: true
-            Accessible.role: Accessible.Button
-            Accessible.onPressAction: Shell.newSearch()
-            Accessible.name: qsTr("New search")
-            Keys.onReturnPressed: Shell.newSearch()
-            Keys.onSpacePressed: Shell.newSearch()
-            Row {
-                anchors.left: parent.left
-                anchors.leftMargin: Theme.navIconX + (Theme.navIconSlot - 18) / 2
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Theme.navTextX - anchors.leftMargin - 18
-                Icon { name: "plus"; size: 18; color: "#a5a9b4"; anchors.verticalCenter: parent.verticalCenter }
-                Text { text: qsTr("New search"); color: "#a5a9b4"; font.pixelSize: Theme.fontSize
-                       anchors.verticalCenter: parent.verticalCenter }
-            }
-            FocusRing { shown: newSearch.activeFocus; baseRadius: 9 }
-            HoverHandler { id: newHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: Shell.newSearch() }
+            onActivated: Shell.newSearch()
         }
 
         // Exploration views

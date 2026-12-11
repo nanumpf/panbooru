@@ -186,6 +186,18 @@ private slots:
         b->setProperty("closable", true);
         QVERIFY(itemProp(b, "closeItem")->isVisible());
     }
+    // New search is as tall as a row's highlight, with its icon 8 px from the left, top and
+    // bottom like every sidebar icon, and its label on the text line.
+    void newSearchEvenPadding()
+    {
+        auto *b = make("import Panbooru\nNewSearchButton { width: 225 }");
+        QCOMPARE(b->height(), 31.0);
+        auto *icon = itemProp(b, "iconItem");
+        QCOMPARE(icon->width(), 15.0);
+        QCOMPARE(xIn(icon, b), 8.0);
+        QCOMPARE(icon->mapToItem(b, QPointF(0, 0)).y(), 8.0);
+        QCOMPARE(xIn(itemProp(b, "labelItem"), b), 36.0);
+    }
 };
 
 QTEST_MAIN(TstSidebarRows)
