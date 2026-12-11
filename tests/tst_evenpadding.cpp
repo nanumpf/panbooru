@@ -1,0 +1,212 @@
+#include "apibridge.h"
+#include "appcontext.h"
+#include "backend/backend.h"
+
+#include <QtTest>
+
+#include <QDir>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QTemporaryDir>
+
+#include <functional>
+#include <memory>
+
+Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
+
+// Even padding (docs/features/mockups/even-padding): a leading icon, cover or checkbox is
+// centred in a square as tall as its container, so its left inset equals its top and bottom
+// insets; popups pad the same on every side. Real Panbooru QML, offscreen, with an empty
+// scratch library behind the AppContext.
+class TstEvenPadding : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    std::unique_ptr<panbooru::backend::Backend> m_backend;
+    std::unique_ptr<ApiBridge> m_bridge;
+    std::unique_ptr<panbooru::app::AppContext> m_context;
+    std::unique_ptr<QQmlEngine> m_engine;
+    std::vector<std::unique_ptr<QObject>> m_made;
+
+    QObject *make(const QByteArray &qml)
+    {
+        QQmlComponent component(m_engine.get());
+        component.setData("import QtQuick\nimport QtQuick.Controls.Basic\nimport Panbooru\n" + qml,
+                          QUrl::fromLocalFile(m_dir.filePath("test.qml")));
+        QObject *object = component.create();
+        if (!object)
+            qFatal("%s", qPrintable(component.errorString()));
+        m_made.emplace_back(object);
+        return object;
+    }
+
+    QQuickItem *item(const QByteArray &qml)
+    {
+        auto *it = qobject_cast<QQuickItem *>(make(qml));
+        if (!it)
+            qFatal("not an item");
+        return it;
+    }
+
+    /// A shown offscreen window holding `body`; `pop` must name a popup in it.
+    QQuickWindow *window(const QByteArray &body)
+    {
+        auto *w = qobject_cast<QQuickWindow *>(
+            make("Window { width: 900; height: 700; visible: true\n" + body + "\n}"));
+        if (!w)
+            qFatal("not a window");
+        if (!QTest::qWaitForWindowExposed(w))
+            qFatal("window not exposed");
+        return w;
+    }
+
+    /// Every item under `root` (visual tree) whose objectName is `name`.
+    static QList<QQuickItem *> named(QQuickItem *root, const QString &name)
+    {
+        QList<QQuickItem *> out;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+            if (it->objectName() == name)
+                out << it;
+            for (QQuickItem *child : it->childItems())
+                walk(child);
+        };
+        walk(root);
+        return out;
+    }
+
+    static QQuickItem *one(QQuickItem *root, const QString &name)
+    {
+        const auto all = named(root, name);
+        if (all.isEmpty())
+            qFatal("no %s", qPrintable(name));
+        return all.first();
+    }
+
+    static QPointF at(QQuickItem *item, QQuickItem *in) { return item->mapToItem(in, QPointF(0, 0)); }
+
+    /// Left, top, right and bottom inset of `inner` inside `outer`.
+    static QList<qreal> insets(QQuickItem *inner, QQuickItem *outer)
+    {
+        const QPointF p = at(inner, outer);
+        return {p.x(), p.y(), outer->width() - p.x() - inner->width(), outer->height() - p.y() - inner->height()};
+    }
+
+    static QQuickItem *popupItem(QObject *popup)
+    {
+        // QQuickPopup's visual root: the item that holds background and contentItem.
+        auto *bg = popup->property("background").value<QQuickItem *>();
+        if (!bg || !bg->parentItem())
+            qFatal("popup has no background");
+        return bg->parentItem();
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QVERIFY(m_dir.isValid());
+        panbooru::backend::DataPaths paths;
+        paths.root = m_dir.filePath("data");
+        paths.cache = m_dir.filePath("cache");
+        QDir().mkpath(paths.root);
+        m_backend = std::make_unique<panbooru::backend::Backend>(paths);
+        QString error;
+        QVERIFY2(m_backend->open(&error), qPrintable(error));
+        m_bridge = std::make_unique<ApiBridge>(m_backend.get());
+        m_context = std::make_unique<panbooru::app::AppContext>(m_backend.get(), m_bridge.get());
+        m_engine = std::make_unique<QQmlEngine>();
+        panbooru::app::AppContext::attach(m_engine.get(), m_context.get());
+    }
+
+    void cleanupTestCase()
+    {
+        m_made.clear();
+        m_engine.reset();
+        m_context.reset();
+        m_bridge.reset();
+        m_backend.reset();
+    }
+
+    // ---- popups and menus ------------------------------------------------------------------
+
+    void themeTokens()
+    {
+        auto *t = item("Item { property int a: Theme.popupPadding; property int b: Theme.menuRowHeight\n"
+                       "property int c: Theme.menuIconSize; property int d: Theme.menuTextX }");
+        QCOMPARE(t->property("a").toInt(), 6);
+        QCOMPARE(t->property("b").toInt(), 32);
+        QCOMPARE(t->property("c").toInt(), 16);
+        QCOMPARE(t->property("d").toInt(), 36);
+    }
+
+    // A popover's own padding applies to every side (it used to pin top and bottom to 9).
+    void popoverPadsEvenly()
+    {
+        auto *w = window("property alias pop: p\nPopover { id: p; Item { width: 100; height: 40 } }\n"
+                         "property alias wide: q\nPopover { id: q; padding: 11; Item { width: 100; height: 40 } }");
+        for (const char *name : {"pop", "wide"}) {
+            QObject *pop = w->property(name).value<QObject *>();
+            QMetaObject::invokeMethod(pop, "openAt", Q_ARG(QVariant, QVariant::fromValue(w->contentItem())),
+                                      Q_ARG(QVariant, 50), Q_ARG(QVariant, 50));
+            QTRY_VERIFY(pop->property("opened").toBool());
+            const qreal pad = pop->property("padding").toReal();
+            QCOMPARE(pad, qstrcmp(name, "pop") == 0 ? 6.0 : 11.0);
+            QCOMPARE(pop->property("leftPadding").toReal(), pad);
+            QCOMPARE(pop->property("rightPadding").toReal(), pad);
+            QCOMPARE(pop->property("topPadding").toReal(), pad);
+            QCOMPARE(pop->property("bottomPadding").toReal(), pad);
+            QMetaObject::invokeMethod(pop, "closeExplicit");
+            QTRY_VERIFY(!pop->property("visible").toBool());
+        }
+    }
+
+    // Context menu: 6 around the items; in a 32 px item a 16 px icon sits 8 from the left, top
+    // and bottom, and the label starts at 36. Text-only menus keep their label at 10.
+    void contextMenuEvenPadding()
+    {
+        auto *w = window("property alias menu: m\nContextMenu { id: m }");
+        QObject *menu = w->property("menu").value<QObject *>();
+        const QVariantList items{QVariantMap{{"id", "album"}, {"label", "Add to album"}, {"icon", "book-image"}},
+                                 QVariantMap{{"id", "fav"}, {"label", "Favorite"}, {"icon", "heart"}}};
+        QMetaObject::invokeMethod(menu, "show", Q_ARG(QVariant, QVariant::fromValue(w->contentItem())),
+                                  Q_ARG(QVariant, 40), Q_ARG(QVariant, 40), Q_ARG(QVariant, items),
+                                  Q_ARG(QVariant, QVariant()));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QQuickItem *root = popupItem(menu);
+
+        const auto entries = named(root, "menuEntry");
+        QCOMPARE(entries.size(), 2);
+        QQuickItem *first = entries.first();
+        QTRY_COMPARE(at(first, root), QPointF(6, 6));
+        QCOMPARE(first->height(), 32.0);
+        QCOMPARE(root->width() - at(first, root).x() - first->width(), 6.0);
+        QQuickItem *last = entries.last();
+        QCOMPARE(root->height() - at(last, root).y() - last->height(), 6.0);
+
+        QQuickItem *icon = one(first, "menuIcon");
+        QCOMPARE(icon->width(), 16.0);
+        const auto in = insets(icon, first);
+        QCOMPARE(in[0], 8.0);
+        QCOMPARE(in[1], 8.0);
+        QCOMPARE(in[3], 8.0);
+        QCOMPARE(at(one(first, "menuLabel"), first).x(), 36.0);
+
+        QMetaObject::invokeMethod(menu, "closeExplicit");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        const QVariantList plain{QVariantMap{{"id", "a"}, {"label", "Newest first"}}};
+        QMetaObject::invokeMethod(menu, "show", Q_ARG(QVariant, QVariant::fromValue(w->contentItem())),
+                                  Q_ARG(QVariant, 40), Q_ARG(QVariant, 40), Q_ARG(QVariant, plain),
+                                  Q_ARG(QVariant, QVariant()));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QQuickItem *entry = one(popupItem(menu), "menuEntry");
+        QTRY_COMPARE(at(one(entry, "menuLabel"), entry).x(), 10.0);
+        QMetaObject::invokeMethod(menu, "closeExplicit");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+    }
+};
+
+QTEST_MAIN(TstEvenPadding)
+#include "tst_evenpadding.moc"

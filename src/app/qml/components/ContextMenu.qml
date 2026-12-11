@@ -20,7 +20,6 @@ Popover {
     signal triggered(string id)
     property var _callback: null
 
-    padding: 6
     surface.radius: Theme.radiusPopup
 
     /** Open at (x, y) in `item`'s coordinates; `callback(id)` is optional. */
@@ -99,10 +98,17 @@ Popover {
 
                 Rectangle {
                     id: entry
+                    objectName: "menuEntry"
                     Layout.fillWidth: true
-                    implicitWidth: Math.max(190, label.implicitWidth + (iconSlot.visible ? 26 : 0)
-                                            + caps.width + (checkMark.visible ? 26 : 0) + 36)
-                    implicitHeight: Math.max(32, Theme.touchTarget)
+                    // With icons, the icon is centred in a square as tall as the item (8 from
+                    // the left, top and bottom at 32 px) and the label starts at menuTextX.
+                    readonly property real iconInset: (height - Theme.menuIconSize) / 2
+                    readonly property real labelX: iconSlot.visible
+                        ? Math.max(Theme.menuTextX, iconInset + Theme.menuIconSize + 10) : 10
+                    implicitWidth: Math.max(190, labelX + label.implicitWidth
+                                            + (caps.visible ? caps.width + 10 : 0)
+                                            + (checkMark.visible ? 26 : 0) + 10)
+                    implicitHeight: Math.max(Theme.menuRowHeight, Theme.touchTarget)
                     radius: Theme.radiusMenuItem
                     readonly property bool selected: root.currentIndex === row.index
                     readonly property bool off: row.modelData.disabled === true
@@ -116,20 +122,23 @@ Popover {
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 10
+                        anchors.leftMargin: iconSlot.visible ? entry.iconInset : entry.labelX
                         anchors.rightMargin: 10
                         spacing: 10
                         Icon {
                             id: iconSlot
+                            objectName: "menuIcon"
                             visible: root.items.some(it => !!it.icon)
                             name: row.modelData.icon || ""
-                            size: 16
+                            size: Theme.menuIconSize
                             color: row.modelData.danger ? Theme.danger : Theme.text
-                            Layout.preferredWidth: 16
-                            Layout.preferredHeight: 16
+                            Layout.preferredWidth: Theme.menuIconSize
+                            Layout.preferredHeight: Theme.menuIconSize
+                            Layout.rightMargin: entry.labelX - entry.iconInset - Theme.menuIconSize - 10
                         }
                         Text {
                             id: label
+                            objectName: "menuLabel"
                             Layout.fillWidth: true
                             text: row.modelData.label
                             color: row.modelData.danger ? Theme.danger : Theme.text

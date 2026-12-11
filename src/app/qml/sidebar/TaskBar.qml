@@ -98,7 +98,6 @@ Item {
 
     Popover {
         id: pop
-        padding: 6
         onOpened: Layers.push(pop, function () { pop.closeExplicit(); })
         onClosed: Layers.remove(pop)
 

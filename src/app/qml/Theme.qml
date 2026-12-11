@@ -107,6 +107,14 @@ QtObject {
     readonly property int radiusToolbar: 14
     readonly property int controlHeight: 34
     readonly property int iconButtonSize: 32
+    // Even padding: popups pad the same on every side (radiusPopup = radiusMenuItem + 6). In a
+    // menu row a leading icon is centred in a square as tall as the row, so it sits
+    // (menuRowHeight - menuIconSize) / 2 = 8 from the row's left, top and bottom; text starts
+    // at menuTextX.
+    readonly property int popupPadding: 6
+    readonly property int menuRowHeight: 32
+    readonly property int menuIconSize: 16
+    readonly property int menuTextX: 36
     readonly property int focusRingWidth: 2
     readonly property int focusRingOffset: 3
     // Squircle thumbnails: corner radius and the superellipse exponent that matches the web

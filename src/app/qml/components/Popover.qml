@@ -38,9 +38,9 @@ Popup {
     parent: Overlay.overlay
     modal: sheet
     focus: true
-    padding: 9
-    topPadding: sheet ? 9 + sheetHandle.height : 9
-    bottomPadding: sheet && _keyboard === 0 && parent ? 9 + parent.SafeArea.margins.bottom : 9 // overlay's: own would loop
+    padding: Theme.popupPadding
+    topPadding: sheet ? padding + sheetHandle.height : padding
+    bottomPadding: sheet && _keyboard === 0 && parent ? padding + parent.SafeArea.margins.bottom : padding // overlay's: own would loop
     width: sheet ? ow : implicitWidth
     height: sheet ? Math.min(implicitHeight, oh * 0.85 - _keyboard) : implicitHeight
     Overlay.modal: Rectangle { color: Theme.scrim }
