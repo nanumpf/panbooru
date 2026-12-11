@@ -344,6 +344,41 @@ private slots:
             QCOMPARE(f->property("leftPadding").toReal(), want + 16 + 8);
         }
     }
+
+    // ---- toast and blacklist pill --------------------------------------------------------------
+
+    // Toast: the icon 10 from the left, top and bottom; the Undo button 5 from the right, top and
+    // bottom.
+    void toastEvenPadding()
+    {
+        auto *w = window("property alias pill: p\nToastPill { id: p; x: 20; y: 20; width: implicitWidth\n"
+                         "tid: \"t\"; message: \"Added to Wallpapers\"; tone: \"success\"; actionLabel: \"Undo\" }");
+        auto *pill = w->property("pill").value<QQuickItem *>();
+        QCOMPARE(pill->height(), 36.0);
+        QQuickItem *icon = one(pill, "toastIcon");
+        QTRY_COMPARE(at(icon, pill).x(), 10.0);
+        auto in = insets(icon, pill);
+        QCOMPARE(in[1], 10.0);
+        QCOMPARE(in[3], 10.0);
+        in = insets(one(pill, "toastAction"), pill);
+        QCOMPARE(in[1], 5.0);
+        QCOMPARE(in[2], 5.0);
+        QCOMPARE(in[3], 5.0);
+    }
+
+    // Blacklist pill in the search field: the eye 6 from the left, top and bottom.
+    void blacklistPillEvenPadding()
+    {
+        auto *w = window("property alias row: r\nSearchRow { id: r; x: 10; y: 10; width: 860; blacklistState: \"on\" }");
+        auto *row = w->property("row").value<QQuickItem *>();
+        QQuickItem *pill = one(row, "blacklistPill");
+        QTRY_VERIFY(pill->isVisible() && pill->width() > 0);
+        QCOMPARE(pill->height(), 26.0);
+        const auto in = insets(one(pill, "blacklistIcon"), pill);
+        QCOMPARE(in[0], 6.0);
+        QCOMPARE(in[1], 6.0);
+        QCOMPARE(in[3], 6.0);
+    }
 };
 
 QTEST_MAIN(TstEvenPadding)

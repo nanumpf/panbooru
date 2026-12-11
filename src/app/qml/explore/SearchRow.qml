@@ -516,10 +516,11 @@ Item {
                 // Tag blacklist: "Blacklist on" / "Blacklist off" (Explore).
                 Rectangle {
                     id: blacklistButton
+                    objectName: "blacklistPill"
                     visible: root.blacklistState !== "" && !Shell.compact   // filters sheet on phones
                     Layout.alignment: Qt.AlignVCenter
                     Layout.rightMargin: 4
-                    implicitWidth: blacklistLabel.implicitWidth + 18
+                    implicitWidth: blacklistLabel.implicitWidth
                     implicitHeight: 26
                     radius: 7
                     color: blacklistArea.pressed ? Theme.buttonPressed : Theme.buttonHover
@@ -529,11 +530,15 @@ Item {
                     Accessible.onPressAction: root.blacklistToggleRequested()
                     Keys.onReturnPressed: root.blacklistToggleRequested()
                     Keys.onSpacePressed: root.blacklistToggleRequested()
+                    // The eye sits as far from the left as from the top and bottom.
                     Row {
                         id: blacklistLabel
-                        anchors.centerIn: parent
+                        anchors.verticalCenter: parent.verticalCenter
+                        leftPadding: (blacklistButton.height - 14) / 2
+                        rightPadding: 9
                         spacing: 6
                         Icon {
+                            objectName: "blacklistIcon"
                             name: "eye"; size: 14
                             color: blacklistArea.containsMouse ? Theme.text : Theme.textMuted
                             anchors.verticalCenter: parent.verticalCenter

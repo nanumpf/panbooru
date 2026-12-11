@@ -19,7 +19,12 @@ PopupSurface {
     border.color: tone === "info" ? Theme.toastInfoBorder : Theme.toastSuccessBorder
     shadowStrength: 0.5
     implicitHeight: 36
-    implicitWidth: row.implicitWidth + 12 + (actionLabel.length > 0 ? 6 : 12)
+    // The icon sits as far from the left as from the top and bottom, and so does the action
+    // button from the right; a message without an action ends 12 from the edge.
+    readonly property real iconInset: (height - 16) / 2
+    readonly property real actionInset: (height - 26) / 2
+    readonly property real endInset: actionLabel.length > 0 ? actionInset : 12
+    implicitWidth: row.implicitWidth + iconInset + endInset
 
     Accessible.role: Accessible.AlertMessage
     Accessible.name: message
@@ -30,11 +35,11 @@ PopupSurface {
     RowLayout {
         id: row
         anchors.fill: parent
-        anchors.leftMargin: 12
-        anchors.rightMargin: root.actionLabel.length > 0 ? 6 : 12
+        anchors.leftMargin: root.iconInset
+        anchors.rightMargin: root.endInset
         spacing: 8
 
-        Icon { name: "check"; size: 16; color: root.accent }
+        Icon { objectName: "toastIcon"; name: "check"; size: 16; color: root.accent }
         Text {
             text: root.message
             color: "#e8ecf4"
@@ -44,6 +49,7 @@ PopupSurface {
         }
         Rectangle {
             id: actionButton
+            objectName: "toastAction"
             visible: root.actionLabel.length > 0
             implicitWidth: actionText.implicitWidth + 22
             implicitHeight: 26
