@@ -35,7 +35,7 @@ FocusScope {
     signal middleClicked()
     signal contextRequested(real x, real y)
 
-    height: 40
+    height: 33
     width: parent ? parent.width : 200
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
@@ -97,7 +97,7 @@ FocusScope {
         Rectangle {
             anchors.fill: parent
             visible: !root.showsCover
-            radius: 7
+            radius: 6
             color: "#1b1e25"
             border.width: 1
             border.color: "#282c35"
@@ -107,7 +107,7 @@ FocusScope {
             objectName: "sharpCover"
             anchors.fill: parent
             visible: !root.coverBlurred && status === Image.Ready
-            radius: 7
+            radius: 6
             source: root.coverBlurred ? "" : root.coverSource
             // One decode size for every sidebar width (a size change restarts the load).
             sourceSize: Qt.size(Theme.navIconSlot * root.decodeScale, Theme.navIconSlot * root.decodeScale)
@@ -115,7 +115,7 @@ FocusScope {
         Loader {
             anchors.fill: parent
             active: root.coverSource !== "" && root.coverBlurred
-            sourceComponent: BlurredCover { objectName: "blurredCover"; radius: 7; source: root.coverSource }
+            sourceComponent: BlurredCover { objectName: "blurredCover"; radius: 6; source: root.coverSource }
         }
     }
 

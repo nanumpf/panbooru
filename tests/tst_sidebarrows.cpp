@@ -83,9 +83,9 @@ private slots:
         auto *t = make("import Panbooru\nItem { property int a: Theme.sidebarInset; property int b: Theme.navIconX\n"
                        "property int c: Theme.navIconSlot; property int d: Theme.navTextX }");
         QCOMPARE(t->property("a").toInt(), 8);
-        QCOMPARE(t->property("b").toInt(), 6);
-        QCOMPARE(t->property("c").toInt(), 30);
-        QCOMPARE(t->property("d").toInt(), 44);
+        QCOMPARE(t->property("b").toInt(), 3);
+        QCOMPARE(t->property("c").toInt(), 25);
+        QCOMPARE(t->property("d").toInt(), 36);
     }
 
     void navRowGrid()
@@ -93,9 +93,12 @@ private slots:
         auto *row = make("import Panbooru\nNavRow { width: 221; label: \"Favorites\"; iconName: \"heart\" }");
         auto *icon = itemProp(row, "iconItem");
         auto *label = itemProp(row, "labelItem");
-        QCOMPARE(xIn(icon, row) + icon->width() / 2, 6 + 30 / 2.0);
-        QCOMPARE(xIn(label, row), 44.0);
+        QCOMPARE(xIn(icon, row) + icon->width() / 2, 3 + 25 / 2.0);
+        QCOMPARE(xIn(label, row), 36.0);
         QCOMPARE(row->height(), 33.0);
+        // Even padding inside the row's highlight (inset 1 px top and bottom): 8 on every side.
+        QCOMPARE(xIn(icon, row), 8.0);
+        QCOMPARE(icon->mapToItem(row, QPointF(0, 0)).y() - 1, 8.0);
     }
 
     // The compact drawer is wider (85% of the window, up to 360); a narrow desktop sidebar is the
@@ -105,19 +108,21 @@ private slots:
         auto *row = make("import Panbooru\nNavRow { width: 180; label: \"A very long saved search name\"; "
                          "iconName: \"saved\" }");
         auto *label = itemProp(row, "labelItem");
-        QCOMPARE(xIn(label, row), 44.0);
+        QCOMPARE(xIn(label, row), 36.0);
         QVERIFY(xIn(label, row) + label->width() <= row->width());
     }
-    // A square cover on the icon column, the name on the text line, like every sidebar row.
+    // A square cover centred on the icons' line, 3 px from the highlight on every side, the name
+    // on the text line; as tall as every other sidebar row.
     void albumRowGrid()
     {
         auto *r = make("import Panbooru\nAlbumRow { width: 221; label: \"Sketches\" }");
-        QCOMPARE(r->height(), 40.0);
+        QCOMPARE(r->height(), 33.0);
         auto *cover = itemProp(r, "coverItem");
-        QCOMPARE(xIn(cover, r), 6.0);
-        QCOMPARE(cover->width(), 30.0);
-        QCOMPARE(cover->height(), 30.0);
-        QCOMPARE(xIn(itemProp(r, "labelItem"), r), 44.0);
+        QCOMPARE(xIn(cover, r), 3.0);
+        QCOMPARE(cover->mapToItem(r, QPointF(0, 0)).y() - 1, 3.0);
+        QCOMPARE(cover->width(), 25.0);
+        QCOMPARE(cover->height(), 25.0);
+        QCOMPARE(xIn(itemProp(r, "labelItem"), r), 36.0);
     }
 
     // A cover that does not load leaves a readable row: fallback fill and icon, name on the grid.
@@ -128,7 +133,7 @@ private slots:
         QTRY_VERIFY(b->property("coverFailed").toBool());
         QVERIFY(!b->property("showsCover").toBool());
         QVERIFY(itemProp(b, "fallbackIcon")->isVisible());
-        QCOMPARE(xIn(itemProp(b, "labelItem"), b), 44.0);
+        QCOMPARE(xIn(itemProp(b, "labelItem"), b), 36.0);
     }
 
     void blacklistedCoverBlurs()
@@ -159,7 +164,7 @@ private slots:
         QVERIFY(xIn(label, b) + label->width() <= xIn(close, b));
     }
     // Resizing the sidebar must not restart the cover's load (the cover would blink); the decode
-    // is square and at least 2x the 30 px cover.
+    // is square and at least 2x the 25 px cover.
     void coverSizeIgnoresWidth()
     {
         auto *b = make("import Panbooru\nAlbumRow { width: 221; label: \"A\"; "
@@ -169,7 +174,7 @@ private slots:
         const QSize before = sharp->property("sourceSize").toSize();
         b->setWidth(300);
         QCOMPARE(sharp->property("sourceSize").toSize(), before);
-        QVERIFY(before.width() >= 60);
+        QVERIFY(before.width() >= 50);
         QCOMPARE(before.height(), before.width());
     }
 
