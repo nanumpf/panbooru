@@ -1,7 +1,6 @@
 #include "querysyntax.h"
 
 #include "core/querytokens.h"
-#include "core/searchhelp.h"
 
 #include <QSet>
 #include <QTextCharFormat>
@@ -99,25 +98,6 @@ QStringList QuerySyntax::tags(const QString &query) const
         out.append(span.name);
     }
     return out;
-}
-
-QVariantList QuerySyntax::helpEntries(bool local) const
-{
-    QVariantList out;
-    for (const panbooru::core::SearchHelpEntry &e : panbooru::core::searchHelpEntries(local))
-        out.append(QVariantMap{{"group", e.group}, {"example", e.example}, {"meaning", e.meaning}});
-    return out;
-}
-
-QString QuerySyntax::helpNote(bool local) const
-{
-    return panbooru::core::searchHelpNote(local);
-}
-
-QVariantMap QuerySyntax::appendExample(const QString &text, const QString &example) const
-{
-    const panbooru::core::QueryEdit e = panbooru::core::appendQueryExample(text, example);
-    return {{"text", e.text}, {"cursor", e.cursor}};
 }
 
 QueryHighlighter::QueryHighlighter(QObject *parent) : QSyntaxHighlighter(parent)

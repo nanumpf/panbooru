@@ -29,10 +29,6 @@ import Panbooru
 // syntax underlined. Categories come from suggestions and from `categoryLookup(names, done)`,
 // which the page sets: `done({name: category})`. `localSyntax` also flags what the local search
 // cannot apply.
-//
-// The help button (or F1 in the field) opens Search help: examples for this place
-// (`localSyntax`). `insertExample(example)` appends a picked one as if typed, so `rating:` and
-// `date:` are staged into their filters; it never searches.
 Item {
     id: root
 
@@ -70,7 +66,7 @@ Item {
     property string blacklistState: ""
     property string blacklistTooltip: ""
     readonly property bool menuOpen: ratingPop.visible || sortPop.visible || mediaPop.visible
-                                     || datePop.visible || optionsPop.visible || helpPop.visible
+                                     || datePop.visible || optionsPop.visible
     readonly property bool fieldFocused: input.activeFocus
     readonly property bool dirty: draft.trim() !== initialQuery.trim()
         || draftRating.join("\0") !== appliedRating.join("\0")
@@ -100,7 +96,6 @@ Item {
     property string draftFrom: ""
     property string draftTo: ""
     property bool dismissed: false
-    property bool focusAfterSheet: false   // insertExample: focus the field once the sheet closes
     property int suggestIndex: -1
     property string today: MediaLogic.today()
 
@@ -192,7 +187,6 @@ Item {
 
     function closePopovers() {
         ratingPop.close(); sortPop.close(); mediaPop.close(); datePop.close(); optionsPop.close();
-        helpPop.close();
     }
 
     function toggleChoice(choices, selected, choice) {
@@ -265,7 +259,7 @@ Item {
     }
 
     /// Phone layout: open one filter's popover from the filters sheet (`which`: rating, date,
-    /// sort, media, options, help).
+    /// sort, media, options).
     function openFilter(which, anchor) {
         switch (which) {
         case "rating": ratingPop.toggle(anchor); break;
@@ -273,15 +267,7 @@ Item {
         case "sort": sortPop.toggle(anchor); break;
         case "media": mediaPop.toggle(anchor); break;
         case "options": optionsPop.toggle(anchor); break;
-        case "help": toggleHelp(anchor, anchor); break;
         }
-    }
-
-    // Escape (or F1 in the panel) gives focus back to `opener`: the field when F1 opened it.
-    function toggleHelp(anchor, opener) {
-        if (!helpPop.visible)
-            helpPop.opener = opener;
-        helpPop.toggle(anchor);
     }
 
     function submit() {
@@ -333,28 +319,6 @@ Item {
         queryEdited(draft, "");
         categoryTimer.restart();
         input.forceActiveFocus();
-    }
-
-    /** Appends a Search help example as if typed (absorbing `rating:` and `date:`); no search. */
-    function insertExample(example) {
-        applyEdit(QuerySyntax.appendExample(input.text, example));
-        dismissed = true;
-        suggestIndex = -1;
-        // Phone: the panel was opened from the Filters sheet, which covers the field. Close it and
-        // focus the field once it has gone, so focus is not handed back to the closing sheet.
-        if (filtersSheet.visible) {
-            focusAfterSheet = true;
-            filtersSheet.close();
-            return;
-        }
-        focusInserted();
-    }
-
-    function focusInserted() {
-        // Focus first: gaining focus clears `dismissed`.
-        input.forceActiveFocus();
-        dismissed = true;
-        suggestIndex = -1;
     }
 
     function sortIcon() {
@@ -539,9 +503,6 @@ Item {
                             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                                 root.submit();
                                 event.accepted = true;
-                            } else if (event.key === Qt.Key_F1) {
-                                root.toggleHelp(Shell.compact ? filtersButton : helpButton, input);
-                                event.accepted = true;
                             } else if (event.key === Qt.Key_Escape && (root.menuOpen || root.suggestOpen)) {
                                 root.closePopovers();
                                 root.dismissed = true;
@@ -679,19 +640,6 @@ Item {
                     onClicked: mediaPop.toggle(mediaButton)
                     Badge { count: root.draftMedia.length > 1 ? root.draftMedia.length : 0 }
                 }
-                IconButton {
-                    id: helpButton
-                    visible: !Shell.compact
-                    iconName: "help"
-                    label: qsTr("Search help")
-                    shortcut: "F1"
-                    iconSize: 17
-                    implicitWidth: 30; implicitHeight: 30
-                    active: helpPop.visible
-                    focusPolicy: Qt.TabFocus
-                    onPressed: root.dismissed = true
-                    onClicked: root.toggleHelp(helpButton, helpButton)
-                }
                 // Phone layout: every filter is in the filters sheet.
                 IconButton {
                     id: filtersButton
@@ -765,12 +713,6 @@ Item {
     FiltersSheet {
         id: filtersSheet
         row: root
-        onClosed: {
-            if (root.focusAfterSheet) {
-                root.focusAfterSheet = false;
-                Qt.callLater(root.focusInserted);
-            }
-        }
     }
 
     // ---- selection bar ----
@@ -985,13 +927,6 @@ Item {
                 }
             }
         }
-    }
-
-    SearchHelp {
-        id: helpPop
-        local: root.localSyntax
-        ratingLocked: root.safeLocked
-        onPicked: example => root.insertExample(example)
     }
 
     Popover {

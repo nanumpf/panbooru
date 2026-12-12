@@ -190,29 +190,6 @@ gallery shows the quiet **No results**.
 | Hover the count | `1,284 posts` (plus the reachable note when capped) |
 | Escape | Closes autocomplete as today; the underline stays |
 
-### Search help
-
-A help button (circled question mark) sits in the field after the media filter, or F1 in the
-field. On phones it is the "Search help" row of the Filters sheet, and the panel opens as a bottom
-sheet. The panel lists example queries in two groups, Tags and Filters, each with its meaning,
-and a closing note. The list depends on the place: Explore shows `date:` and `sort:`, Favorites
-and albums show `md5:` instead and say which filters they cannot apply.
-
-Clicking an example (or Enter or Space on it) appends it to the query as if typed and closes the
-panel; it never searches. `rating:` and `date:` examples are staged into the rating and date
-filters like typed ones. A safe workspace leaves out the `rating:` example, since a typed rating
-changes nothing there. On phones, picking an example also closes the Filters sheet, so the field
-shows the text with focus, as on desktop. Escape or F1 closes the panel and returns focus to where
-it was opened from.
-
-Focus starts on the first example; Tab or Up and Down move between them. The example column is as
-wide as the longest example, so none is cut off. When the window is too short for every row (a
-phone, or a short desktop window) the rows scroll between the fixed title and note; rows are at
-least a touch target tall on phones.
-
-The examples live in `src/core/searchhelp.cpp`. `tst_searchhelp` checks each one against the
-query tokenizer for every place it is shown in.
-
 ## Behavior and rules
 
 - The count and the zero hints never change the query or filters, and never submit (UI Decisions §2).
