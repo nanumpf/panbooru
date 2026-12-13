@@ -162,8 +162,16 @@ changes stored covers.
 - **Remote media refs.** `SourceService` records the rating of every `r:` ref it hands out, in a
   bounded LRU. In a safe workspace the media service only serves refs recorded as safe and refuses
   unknown ones.
-- **Autocomplete / tag lookup** isn't filtered, because Gelbooru has no per-tag rating. Tag names
-  can still appear while you type; images can't.
+- **Autocomplete** leaves out mostly explicit tags. Gelbooru has no per-tag rating, so a tag's
+  General count (the post count of `<tag> rating:general`) stands in for one: a tag with no
+  General posts, or with fewer than 10% of its total, isn't suggested, and a suggestion shows its
+  General count. A tag whose check failed or took longer than 1.5 s, and a name Gelbooru would read
+  as query syntax (`-_-`, `~`, `*`), is left out. Checks are stored in `tag_safety` and reused until
+  the tag's total changes by more than 20% or the check is 90 days old. While a safe workspace is
+  open, a background walk checks Gelbooru's 20,000 most-used tags at about one request a second, so
+  most suggestions need no extra request
+  ([design](superpowers/specs/2026-12-13-safe-mode-tag-suggestions-design.md)). Tag lookup for a post's tag
+  list isn't filtered: those posts are General already.
 - **Saved searches**: opening one, its previews (`loadPreview`) and `matchSaved` all go through the
   same rewrite. Saving a saved-search cover records `saved_searches.cover_unsafe` unless every slot
   is a remote post the registry knows to be General or a General library item. In a safe
