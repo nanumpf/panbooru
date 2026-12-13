@@ -22,6 +22,7 @@ FocusScope {
     // after a press-and-hold. `dragMoved` reports the pointer in `root` coordinates.
     property bool draggable: false
     readonly property bool dragging: rowArea.dragging
+    readonly property real pressY: rowArea.pressY   // where in the row the drag was picked up
 
     signal activated()
     signal closeRequested()

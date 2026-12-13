@@ -194,6 +194,8 @@ Item {
             model: Workspace.views
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
+            // Rows make way for a dragged row (and close up after a closed one) with a short slide.
+            displaced: Transition { NumberAnimation { property: "y"; duration: 140; easing.type: Easing.OutQuad } }
             delegate: NavRow {
                 id: viewRow
                 required property int index
@@ -215,13 +217,21 @@ Item {
                                                   && Selection.quickTarget(viewRow.id).id !== "")
                 progress: tracking && progressKnown ? progressPercent : -1
                 draggable: viewList.count > 1
-                z: dragging ? 1 : 0
-                // Reorder live: the row under the pointer makes room as the dragged row passes it.
+                z: dragging || settle.running ? 1 : 0
+                // While dragged, the row is drawn at `dragTop` (list content coordinates), under the
+                // pointer, wherever its slot is; the other rows slide out of its way as it passes
+                // their middle, and on release it slides into its slot.
+                property real dragTop: 0
+                transform: Translate { id: lift }
+                onYChanged: if (dragging) lift.y = dragTop - y
+                NumberAnimation { id: settle; target: lift; property: "y"; to: 0; duration: 140; easing.type: Easing.OutQuad }
                 onDragMoved: (x, y) => {
+                    settle.stop();
                     const p = mapToItem(viewList.contentItem, x, y);
-                    const y0 = Math.max(0, Math.min(viewList.contentHeight - 1, p.y));
-                    const to = viewList.indexAt(4, y0);
-                    if (to >= 0 && to !== viewRow.index)
+                    dragTop = Math.max(0, Math.min(viewList.contentHeight - height, p.y - pressY));
+                    lift.y = dragTop - viewRow.y;
+                    const to = Math.max(0, Math.min(viewList.count - 1, Math.floor((dragTop + height / 2) / height)));
+                    if (to !== viewRow.index)
                         Workspace.moveView(viewRow.id, to);
                     // Scroll when dragging past the visible edge.
                     const local = mapToItem(viewList, x, y).y;
@@ -230,6 +240,7 @@ Item {
                         viewList.contentY = Math.min(Math.max(0, viewList.contentHeight - viewList.height),
                                                      viewList.contentY + 8);
                 }
+                onDragEnded: settle.start()
                 onActivated: Shell.activateView(viewRow.id)
                 onCloseRequested: Shell.closeView(viewRow.id)
                 onMiddleClicked: Shell.closeView(viewRow.id)
