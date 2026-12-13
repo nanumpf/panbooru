@@ -1,0 +1,977 @@
+#include "searchdownloadservice.h"
+
+#include "backend/jobs/collectionimportstore.h"
+#include "backend/jobs/originalstore.h"
+#include "backend/library/sqlutil.h"
+#include "backend/source/gelboorunormalize.h"
+#include "backend/source/sourceservice.h"
+#include "core/downloadmanifest.h"
+#include "core/downloadquery.h"
+#include "core/posteddate.h"
+
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QMimeDatabase>
+#include <QSaveFile>
+#include <QStorageInfo>
+#include <QTimer>
+#include <algorithm>
+
+namespace panbooru::backend
+{
+
+using namespace downloads;
+
+namespace
+{
+qint64 nowMs()
+{
+    return QDateTime::currentMSecsSinceEpoch();
+}
+
+constexpr int kMaxAttempts = 3;
+constexpr int kTagLookupChunk = 500;
+const QString kPartSuffix = QStringLiteral(".panbooru-part");
+
+QStringList strings(const QJsonValue &value)
+{
+    QStringList out;
+    for (const QJsonValue &v : value.toArray())
+        if (v.isString())
+            out << v.toString();
+    return out;
+}
+
+QString hashFile(const QString &path, QCryptographicHash::Algorithm algorithm)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    QCryptographicHash hash(algorithm);
+    if (!hash.addData(&f))
+        return {};
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+QString mimeOf(const QString &path)
+{
+    const QString sniffed = OriginalStore::sniffMediaMime(path);
+    if (!sniffed.isEmpty())
+        return sniffed;
+    return QMimeDatabase().mimeTypeForFile(path, QMimeDatabase::MatchExtension).name();
+}
+
+/// Gelbooru tag categories to the download's (`metadata` -> `meta`; unknown ones are general).
+QString categoryName(const QString &category)
+{
+    if (category == QLatin1String("metadata"))
+        return QStringLiteral("meta");
+    if (category == QLatin1String("artist") || category == QLatin1String("character") ||
+        category == QLatin1String("copyright"))
+        return category;
+    return QStringLiteral("general");
+}
+
+void removeParts(const QString &folder)
+{
+    const QDir dir(folder);
+    for (const QString &name : dir.entryList({QStringLiteral("*") + kPartSuffix}, QDir::Files | QDir::Hidden))
+        QFile::remove(dir.filePath(name));
+}
+} // namespace
+
+struct SearchDownloadService::Run {
+    DownloadRow row;
+    core::ParsedTemplate tpl;
+    QSet<QString> names; ///< Case-folded names this download wrote or chose.
+    int counted = 0;     ///< Posts written or skipped so far (for the limit).
+    QList<DownloadPost> posts;
+    QHash<QString, QString> categories;
+    int index = 0;
+    int attempts = 0;
+    int apiAttempts = 0;
+    std::optional<qint64> lowest;
+    std::optional<qint64> total;
+    bool last = false;
+    bool finished = false; ///< The row ended (done, failed or removed).
+    QString part;          ///< The current `.panbooru-part` file.
+    std::shared_ptr<std::atomic_bool> abort = std::make_shared<std::atomic_bool>(false);
+};
+
+/// What writing one post on the pool came to.
+struct SearchDownloadService::Outcome {
+    enum class Fail { None, Post, FolderMissing, DiskFull, Unwritable } fail = Fail::None;
+    QString message;
+    core::DownloadedPost post;
+};
+
+SearchDownloadService::SearchDownloadService(Backend &backend) : Service(backend)
+{
+    m_pool.setMaxThreadCount(1);
+    connect(&backend, &Backend::maintenanceChanged, this, [this](bool on) {
+        if (!on)
+            kick();
+    });
+}
+
+SearchDownloadService::~SearchDownloadService()
+{
+    m_stopped = true;
+    m_pool.waitForDone();
+}
+
+void SearchDownloadService::start()
+{
+    backend().db().runBlocking([](QSqlDatabase &db) { recoverRunning(db); });
+    kick();
+}
+
+void SearchDownloadService::stop()
+{
+    m_stopped = true;
+    if (m_run)
+        m_run->abort->store(true);
+    m_pool.waitForDone();
+}
+
+void SearchDownloadService::kick()
+{
+    QMetaObject::invokeMethod(this, [this] { pump(); }, Qt::QueuedConnection);
+}
+
+void SearchDownloadService::changed()
+{
+    emit backend().changed(QStringLiteral("downloads"));
+}
+
+bool SearchDownloadService::current(const std::shared_ptr<Run> &run) const
+{
+    return !m_stopped && run && m_run == run;
+}
+
+// ---- Creating ----
+
+void SearchDownloadService::freeze(const QJsonObject &request,
+                                   std::function<void(const Result &, const Frozen &)> done)
+{
+    const QString source = request.value(QStringLiteral("source")).toString();
+    if (source != QLatin1String("gelbooru") && source != QLatin1String("saved-search")) {
+        done(Result::badRequest(QStringLiteral("Only Gelbooru searches can be downloaded")), {});
+        return;
+    }
+    const QString query = request.value(QStringLiteral("query")).toString();
+    QStringList ratings;
+    for (const QString &r : strings(request.value(QStringLiteral("rating"))))
+        ratings << r.toLower();
+    const QStringList media = strings(request.value(QStringLiteral("media")));
+    const std::optional<QString> frozen =
+        SourceService::frozenSearchTags(query, ratings, backend().blacklist(), backend().safeMode());
+    if (!frozen) {
+        done(Result::badRequest(QStringLiteral("A safe workspace shows nothing of this search")), {});
+        return;
+    }
+    QStringList parts{core::stripSortTerms(*frozen), jobs::mediaTag(media)};
+    if (!request.value(QStringLiteral("videos")).toBool(true))
+        parts << QStringLiteral("-video");
+    parts.removeAll(QString());
+    Frozen f;
+    f.tags = parts.join(u' ');
+    const QString postedFrom = request.value(QStringLiteral("postedFrom")).toString();
+    const QString postedTo = request.value(QStringLiteral("postedTo")).toString();
+    f.search = QJsonObject{{"source", source},
+                           {"query", query},
+                           {"rating", QJsonArray::fromStringList(strings(request.value(QStringLiteral("rating"))))},
+                           {"media", QJsonArray::fromStringList(media)},
+                           {"postedFrom", postedFrom},
+                           {"postedTo", postedTo}};
+    if (postedFrom.isEmpty() && postedTo.isEmpty()) {
+        done(Result::success(), f);
+        return;
+    }
+    SourceService *gelbooru = backend().service<SourceService>();
+    if (!gelbooru) {
+        done(Result::internal(QStringLiteral("The source is not available")), {});
+        return;
+    }
+    gelbooru->dateBounds(postedFrom, postedTo,
+                         core::validTimeZone(request.value(QStringLiteral("timeZone")).toString()),
+                         [f, done](const Result &bounds) mutable {
+                             if (!bounds.ok) {
+                                 done(bounds, {});
+                                 return;
+                             }
+                             const QJsonObject o = bounds.data.toObject();
+                             if (o.contains(QStringLiteral("fromId")))
+                                 f.fromId = o.value(QStringLiteral("fromId")).toInteger();
+                             if (o.contains(QStringLiteral("toId")))
+                                 f.toId = o.value(QStringLiteral("toId")).toInteger();
+                             done(Result::success(), f);
+                         });
+}
+
+void SearchDownloadService::create(const QJsonObject &request, Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    const QString folder = request.value(QStringLiteral("folder")).toString();
+    if (folder.isEmpty() || !QDir::isAbsolutePath(folder)) {
+        reply(Result::badRequest(QStringLiteral("Choose a folder")));
+        return;
+    }
+    QString templateText = request.value(QStringLiteral("template")).toString();
+    if (templateText.trimmed().isEmpty())
+        templateText = QStringLiteral("{id}.{ext}");
+    const core::ParsedTemplate tpl = core::parseTemplate(templateText);
+    if (!tpl.ok) {
+        reply(Result::badRequest(tpl.error));
+        return;
+    }
+    QJsonArray sidecars;
+    for (const QString &kind : strings(request.value(QStringLiteral("sidecars"))))
+        if (core::sidecarKinds().contains(kind))
+            sidecars.append(kind);
+    const QJsonObject options{{"template", templateText},
+                              {"sidecars", sidecars},
+                              {"limit", qMax(0, request.value(QStringLiteral("limit")).toInt())},
+                              {"videos", request.value(QStringLiteral("videos")).toBool(true)}};
+    const bool safe = backend().safeMode();
+    NewDownload draft;
+    draft.name = request.value(QStringLiteral("name")).toString().trimmed();
+    if (draft.name.isEmpty())
+        draft.name = request.value(QStringLiteral("query")).toString().trimmed();
+    draft.folder = QDir::cleanPath(folder);
+    draft.options = options;
+    draft.excludedIds = strings(request.value(QStringLiteral("excludedIds")));
+    draft.safe = safe;
+    freeze(request, [this, draft, reply](const Result &error, const Frozen &frozen) mutable {
+        if (!error.ok) {
+            reply(error);
+            return;
+        }
+        draft.tags = frozen.tags;
+        draft.search = frozen.search;
+        draft.fromId = frozen.fromId;
+        draft.toId = frozen.toId;
+        auto made = std::make_shared<bool>(false);
+        const QString path = draft.folder;
+        m_pool.start([this, path, made, draft, reply] {
+            *made = QDir().mkpath(path) && QFileInfo(path).isWritable();
+            QMetaObject::invokeMethod(this, [this, made, draft, reply] {
+                if (!*made) {
+                    reply(Result::badRequest(QStringLiteral("Folder can't be written to")));
+                    return;
+                }
+                auto view = std::make_shared<QJsonObject>();
+                backend().db().run(
+                    [draft, view](QSqlDatabase &db) {
+                        const QString id = insertDownload(db, draft, nowMs());
+                        if (const auto row = readDownload(db, id))
+                            *view = downloadView(db, *row);
+                    },
+                    this, [this, view, reply] {
+                        if (view->isEmpty()) {
+                            reply(Result::internal(QStringLiteral("The download could not be stored")));
+                            return;
+                        }
+                        reply(Result::success(QJsonObject{{"download", *view}}));
+                        changed();
+                        kick();
+                    });
+            });
+        });
+    });
+}
+
+void SearchDownloadService::preview(const QJsonObject &request, Reply reply)
+{
+    const QString folder = request.value(QStringLiteral("folder")).toString();
+    freeze(request, [this, folder, reply](const Result &error, const Frozen &frozen) {
+        if (!error.ok) {
+            reply(error);
+            return;
+        }
+        auto *source = backend().service<SourceService>();
+        if (!source) {
+            reply(Result::internal(QStringLiteral("The source is not available")));
+            return;
+        }
+        source->client().request(
+            {{"s", "post"},
+             {"q", "index"},
+             {"tags", core::batchTags(frozen.tags, frozen.fromId, frozen.toId, std::nullopt)},
+             {"limit", "1"},
+             {"pid", "0"}},
+            this, [this, folder, reply](UpstreamResult u) {
+                if (!u.ok) {
+                    reply(SourceService::failureFor(u));
+                    return;
+                }
+                const qint64 total = gelbooru::totalCount(u.json).value_or(0);
+                auto existing = std::make_shared<int>(0);
+                m_pool.start([this, folder, existing, total, reply] {
+                    QFile f(QDir(folder).filePath(QLatin1String(core::kDownloadManifestFile)));
+                    if (!folder.isEmpty() && f.open(QIODevice::ReadOnly))
+                        if (const auto m = core::parseDownloadManifest(f.readAll()))
+                            *existing = int(m->posts.size());
+                    QMetaObject::invokeMethod(this, [existing, total, reply] {
+                        reply(Result::success(QJsonObject{{"total", total}, {"existing", *existing}}));
+                    });
+                });
+            });
+    });
+}
+
+// ---- Controls ----
+
+void SearchDownloadService::replyView(const QString &id, Reply reply)
+{
+    auto view = std::make_shared<std::optional<QJsonObject>>();
+    const bool safe = backend().safeMode();
+    backend().db().read(
+        [id, view, safe](QSqlDatabase &db) {
+            if (const auto row = readDownload(db, id); row && (!safe || row->safe))
+                *view = downloadView(db, *row);
+        },
+        this, [view, reply] {
+            if (!*view)
+                reply(Result::notFound());
+            else
+                reply(Result::success(QJsonObject{{"download", **view}}));
+        });
+}
+
+void SearchDownloadService::act(const QString &id, const QString &from, const QString &to, Reply reply,
+                                bool kickAfter)
+{
+    auto moved = std::make_shared<bool>(false);
+    backend().db().run(
+        [id, from, to, moved](QSqlDatabase &db) { *moved = setState(db, id, from, to, {}, nowMs()); }, this,
+        [this, id, moved, reply, kickAfter] {
+            if (*moved) {
+                changed();
+                if (kickAfter)
+                    kick();
+            }
+            replyView(id, reply);
+        });
+}
+
+void SearchDownloadService::pause(const QString &id, Reply reply)
+{
+    Q_UNUSED(id);
+    reply(Result::error(QStringLiteral("NOT_IMPLEMENTED"), QStringLiteral("Not yet")));
+}
+
+void SearchDownloadService::resume(const QString &id, Reply reply)
+{
+    Q_UNUSED(id);
+    reply(Result::error(QStringLiteral("NOT_IMPLEMENTED"), QStringLiteral("Not yet")));
+}
+
+void SearchDownloadService::cancel(const QString &id, Reply reply)
+{
+    Q_UNUSED(id);
+    reply(Result::error(QStringLiteral("NOT_IMPLEMENTED"), QStringLiteral("Not yet")));
+}
+
+void SearchDownloadService::retry(const QString &id, Reply reply)
+{
+    Q_UNUSED(id);
+    reply(Result::error(QStringLiteral("NOT_IMPLEMENTED"), QStringLiteral("Not yet")));
+}
+
+void SearchDownloadService::retrySkipped(const QString &id, Reply reply)
+{
+    Q_UNUSED(id);
+    reply(Result::error(QStringLiteral("NOT_IMPLEMENTED"), QStringLiteral("Not yet")));
+}
+
+void SearchDownloadService::dismiss(const QString &id, Reply reply)
+{
+    Q_UNUSED(id);
+    reply(Result::error(QStringLiteral("NOT_IMPLEMENTED"), QStringLiteral("Not yet")));
+}
+
+void SearchDownloadService::list(QObject *context, std::function<void(QJsonArray)> done)
+{
+    auto out = std::make_shared<QJsonArray>();
+    const bool safe = backend().safeMode();
+    backend().db().read([out, safe](QSqlDatabase &db) { *out = listDownloads(db, safe); }, context,
+                        [out, done = std::move(done)] { done(*out); });
+}
+
+void SearchDownloadService::folderOf(const QString &id, QObject *context, std::function<void(QString)> done)
+{
+    auto out = std::make_shared<QString>();
+    backend().db().read(
+        [id, out](QSqlDatabase &db) {
+            if (const auto row = readDownload(db, id))
+                *out = row->folder;
+        },
+        context, [out, done = std::move(done)] { done(*out); });
+}
+
+// ---- The walk ----
+
+void SearchDownloadService::pump()
+{
+    if (m_stopped || m_busy || backend().inMaintenance())
+        return;
+    m_busy = true;
+    auto row = std::make_shared<std::optional<DownloadRow>>();
+    auto counted = std::make_shared<int>(0);
+    auto names = std::make_shared<QSet<QString>>();
+    backend().db().run(
+        [row, counted, names](QSqlDatabase &db) {
+            *row = claimNextDownload(db, nowMs());
+            if (!*row)
+                return;
+            const QJsonObject view = downloadView(db, **row);
+            *counted = view.value(QStringLiteral("written")).toInt() + view.value(QStringLiteral("skipped")).toInt();
+            *names = recordedNames(db, (*row)->id);
+        },
+        this, [this, row, counted, names] {
+            if (m_stopped) {
+                m_busy = false;
+                return;
+            }
+            if (!*row) {
+                m_busy = false;
+                emit idle();
+                return;
+            }
+            auto run = std::make_shared<Run>();
+            run->row = **row;
+            run->tpl = core::parseTemplate(run->row.templateText());
+            run->counted = *counted;
+            run->names = *names;
+            m_run = run;
+            m_pending = Pending::None;
+            changed();
+            begin(run);
+        });
+}
+
+void SearchDownloadService::begin(std::shared_ptr<Run> run)
+{
+    const QString folder = run->row.folder;
+    auto present = std::make_shared<bool>(false);
+    m_pool.start([this, run, folder, present] {
+        *present = QDir(folder).exists();
+        if (*present)
+            removeParts(folder);
+        QMetaObject::invokeMethod(this, [this, run, present] {
+            if (!current(run))
+                return;
+            if (!*present) {
+                failRow(run, QStringLiteral("Folder is not available"));
+                return;
+            }
+            if (!run->tpl.ok) {
+                failRow(run, QStringLiteral("The file name template is not valid"));
+                return;
+            }
+            fetchBatch(run);
+        });
+    });
+}
+
+void SearchDownloadService::fetchBatch(std::shared_ptr<Run> run)
+{
+    if (!current(run))
+        return;
+    if (m_pending != Pending::None) {
+        endRun(run);
+        return;
+    }
+    if (run->row.phase == QLatin1String("skipped")) {
+        fetchRetry(run);
+        return;
+    }
+    auto *source = backend().service<SourceService>();
+    if (!source) {
+        failRow(run, QStringLiteral("Gelbooru is not reachable"));
+        return;
+    }
+    source->client().request(
+        {{"s", "post"},
+         {"q", "index"},
+         {"tags", core::batchTags(run->row.tags, run->row.fromId, run->row.toId, run->row.cursor)},
+         {"limit", QString::number(core::kDownloadBatch)},
+         {"pid", "0"}},
+        this, [this, run](UpstreamResult u) {
+            if (!current(run))
+                return;
+            if (!u.ok) {
+                if (u.reason == UpstreamResult::Reason::Auth || u.reason == UpstreamResult::Reason::Credentials) {
+                    failRow(run, QStringLiteral("Gelbooru rejected the credentials"));
+                    return;
+                }
+                if (++run->apiAttempts > kMaxAttempts) {
+                    failRow(run, QStringLiteral("Gelbooru is not reachable"));
+                    return;
+                }
+                const qint64 wait = qMax<qint64>(u.retryAfterMs, qint64(m_retryMs) << (run->apiAttempts - 1));
+                QTimer::singleShot(wait, this, [this, run] { fetchBatch(run); });
+                return;
+            }
+            run->apiAttempts = 0;
+            const QList<qint64> ids = replyPostIds(u.json);
+            run->last = ids.size() < core::kDownloadBatch;
+            run->lowest = ids.isEmpty() ? std::nullopt : std::optional<qint64>(*std::min_element(ids.cbegin(), ids.cend()));
+            run->total = gelbooru::totalCount(u.json);
+            QList<DownloadPost> posts;
+            for (const DownloadPost &p : downloadPosts(u.json))
+                if (!run->row.excluded.contains(QString::number(p.id)))
+                    posts.append(p);
+            takeBatch(run, posts);
+        });
+}
+
+void SearchDownloadService::fetchRetry(std::shared_ptr<Run> run)
+{
+    failRow(run, QStringLiteral("Retrying skipped posts is not available yet"));
+}
+
+void SearchDownloadService::takeBatch(std::shared_ptr<Run> run, QList<DownloadPost> posts)
+{
+    auto fresh = std::make_shared<QList<DownloadPost>>();
+    const QString id = run->row.id;
+    backend().db().read(
+        [id, posts, fresh](QSqlDatabase &db) {
+            for (const DownloadPost &p : posts)
+                if (!isRecorded(db, id, p.id))
+                    fresh->append(p);
+        },
+        this, [this, run, fresh] {
+            if (!current(run))
+                return;
+            run->posts = *fresh;
+            const int limit = run->row.limit();
+            if (limit > 0) {
+                const int capacity = qMax(0, limit - run->counted);
+                if (run->posts.size() >= capacity) {
+                    run->posts = run->posts.mid(0, capacity);
+                    run->last = true;
+                }
+            }
+            run->index = 0;
+            run->attempts = 0;
+            run->categories.clear();
+            QStringList names;
+            QSet<QString> seen;
+            for (const DownloadPost &p : run->posts)
+                for (const QString &t : p.tags)
+                    if (!seen.contains(t)) {
+                        seen.insert(t);
+                        names << t;
+                    }
+            lookupCategories(run, names);
+        });
+}
+
+void SearchDownloadService::lookupCategories(std::shared_ptr<Run> run, QStringList names)
+{
+    auto *source = backend().service<SourceService>();
+    if (names.isEmpty() || !source) {
+        processNext(run);
+        return;
+    }
+    const QStringList chunk = names.mid(0, kTagLookupChunk);
+    const QStringList rest = names.mid(kTagLookupChunk);
+    source->lookupTags(chunk, this, [this, run, rest](SourceService::TagsResult r) {
+        if (!current(run))
+            return;
+        for (const gelbooru::Tag &t : r.tags)
+            run->categories.insert(t.name, categoryName(t.category));
+        lookupCategories(run, rest);
+    });
+}
+
+void SearchDownloadService::processNext(std::shared_ptr<Run> run)
+{
+    if (!current(run))
+        return;
+    if (m_pending != Pending::None) {
+        endRun(run);
+        return;
+    }
+    if (run->index >= run->posts.size()) {
+        finishBatch(run);
+        return;
+    }
+    const DownloadPost post = run->posts.at(run->index);
+    core::TemplatePost tp;
+    tp.id = QString::number(post.id);
+    tp.md5 = post.md5;
+    tp.ext = post.ext;
+    tp.rating = post.rating;
+    tp.score = post.score;
+    tp.width = post.width;
+    tp.height = post.height;
+    for (const QString &t : post.tags)
+        tp.tags[run->categories.value(t, QStringLiteral("general"))].append(t);
+    const QString base = core::renderFileName(run->tpl, tp);
+
+    // A saved original is copied instead of fetched.
+    auto library = std::make_shared<QString>();
+    const QString root = backend().paths().root;
+    backend().db().read(
+        [post, root, library](QSqlDatabase &db) {
+            const QString item = library::scalar(db,
+                                                 QStringLiteral("select id from saved_items where source = "
+                                                                "'gelbooru' and remote_id = ?"),
+                                                 {QString::number(post.id)})
+                                     .toString();
+            if (item.isEmpty())
+                return;
+            const OriginalInfo info = OriginalStore::readInfo(db, root, item);
+            if (info.ready)
+                *library = info.absolutePath;
+        },
+        this, [this, run, post, base, library] {
+            if (!current(run))
+                return;
+            // Pick the name on the pool: the folder is read there.
+            const QSet<QString> taken = run->names;
+            const QString folder = run->row.folder;
+            auto chosen = std::make_shared<QString>();
+            auto adopted = std::make_shared<bool>(false);
+            auto missing = std::make_shared<bool>(false);
+            m_pool.start([this, run, post, base, library, taken, folder, chosen, adopted, missing] {
+                const QDir dir(folder);
+                if (!dir.exists()) {
+                    *missing = true;
+                } else {
+                    for (int n = 1;; ++n) {
+                        const QString candidate = n == 1 ? base : core::numberedName(base, n);
+                        if (taken.contains(candidate.toCaseFolded()))
+                            continue;
+                        const QString path = dir.filePath(candidate);
+                        if (QFileInfo::exists(path)) {
+                            if (hashFile(path, QCryptographicHash::Md5) == post.md5) {
+                                *chosen = candidate;
+                                *adopted = true;
+                                break;
+                            }
+                            continue;
+                        }
+                        *chosen = candidate;
+                        break;
+                    }
+                }
+                QMetaObject::invokeMethod(this, [this, run, chosen, adopted, missing, library] {
+                    if (!current(run))
+                        return;
+                    if (*missing) {
+                        failRow(run, QStringLiteral("Folder is not available"));
+                        return;
+                    }
+                    run->names.insert(chosen->toCaseFolded());
+                    transfer(run, *chosen, *adopted, *library);
+                });
+            });
+        });
+}
+
+void SearchDownloadService::transfer(std::shared_ptr<Run> run, const QString &name, bool adopted,
+                                     const QString &libraryPath)
+{
+    const DownloadPost post = run->posts.at(run->index);
+    const QString folder = run->row.folder;
+    const QString target = QDir(folder).filePath(name);
+    const QString part = target + kPartSuffix;
+    const QStringList kinds = run->row.sidecarKinds();
+    run->part = part;
+
+    core::DownloadedPost record;
+    record.id = QString::number(post.id);
+    record.md5 = post.md5;
+    record.rating = post.rating;
+    record.score = post.score;
+    record.width = post.width;
+    record.height = post.height;
+    record.file = name;
+    static const QStringList order{QStringLiteral("artist"), QStringLiteral("character"),
+                                   QStringLiteral("copyright"), QStringLiteral("meta"),
+                                   QStringLiteral("general")};
+    for (const QString &category : order) {
+        QStringList tags;
+        for (const QString &t : post.tags)
+            if (run->categories.value(t, QStringLiteral("general")) == category)
+                tags << t;
+        if (!tags.isEmpty())
+            record.tags.append({category, tags});
+    }
+
+    // Runs on the pool once the bytes are at `part` (or, adopted, already at `target`).
+    auto finalize = [this, run, record, target, part, folder, kinds, adopted]() mutable {
+        auto outcome = std::make_shared<Outcome>();
+        auto classify = [&](QFileDevice::FileError error, const QString &fallback) {
+            if (!QDir(folder).exists()) {
+                outcome->fail = Outcome::Fail::FolderMissing;
+                outcome->message = QStringLiteral("Folder is not available");
+            } else if (error == QFileDevice::ResourceError || QStorageInfo(folder).bytesAvailable() < 64 * 1024) {
+                outcome->fail = Outcome::Fail::DiskFull;
+                outcome->message = QStringLiteral("Disk full");
+            } else if (!fallback.isEmpty()) {
+                outcome->fail = Outcome::Fail::Unwritable;
+                outcome->message = fallback;
+            }
+        };
+        const QString source = adopted ? target : part;
+        const QString md5 = hashFile(source, QCryptographicHash::Md5);
+        if (!adopted && md5 != record.md5) {
+            QFile::remove(part);
+            classify(QFileDevice::NoError, QString());
+            if (outcome->fail == Outcome::Fail::None) {
+                outcome->fail = Outcome::Fail::Post;
+                outcome->message = md5.isEmpty() ? QStringLiteral("The file could not be read")
+                                                 : QStringLiteral("The file did not match its checksum");
+            }
+        } else {
+            record.sha256 = hashFile(source, QCryptographicHash::Sha256);
+            record.size = QFileInfo(source).size();
+            record.mime = mimeOf(source);
+            bool ok = true;
+            if (!adopted) {
+                QFile file(part);
+                if (!file.rename(target)) {
+                    ok = false;
+                    classify(file.error(), QStringLiteral("Folder can't be written to"));
+                }
+            }
+            for (const QString &kind : kinds) {
+                if (!ok)
+                    break;
+                const QString name = record.file + u'.' + kind;
+                record.sidecars << name;
+                QSaveFile side(QDir(folder).filePath(name));
+                if (!side.open(QIODevice::WriteOnly) || side.write(core::sidecarFor(kind, record)) < 0 ||
+                    !side.commit()) {
+                    ok = false;
+                    classify(side.error(), QStringLiteral("Folder can't be written to"));
+                }
+            }
+            if (ok)
+                outcome->post = record;
+        }
+        QMetaObject::invokeMethod(this, [this, run, outcome] { settlePost(run, *outcome); });
+    };
+
+    if (adopted) {
+        m_pool.start(finalize);
+        return;
+    }
+    if (!libraryPath.isEmpty()) {
+        m_pool.start([this, run, libraryPath, part, folder, finalize]() mutable {
+            QFile::remove(part);
+            QFile in(libraryPath);
+            if (in.copy(part)) {
+                finalize();
+                return;
+            }
+            auto outcome = std::make_shared<Outcome>();
+            if (!QDir(folder).exists()) {
+                outcome->fail = Outcome::Fail::FolderMissing;
+                outcome->message = QStringLiteral("Folder is not available");
+            } else if (in.error() == QFileDevice::ResourceError ||
+                       QStorageInfo(folder).bytesAvailable() < 64 * 1024) {
+                outcome->fail = Outcome::Fail::DiskFull;
+                outcome->message = QStringLiteral("Disk full");
+            } else {
+                outcome->fail = Outcome::Fail::Unwritable;
+                outcome->message = QStringLiteral("Folder can't be written to");
+            }
+            QMetaObject::invokeMethod(this, [this, run, outcome] { settlePost(run, *outcome); });
+        });
+        return;
+    }
+    SafeFetcher *fetcher = backend().fetcher();
+    if (!fetcher) {
+        postFailed(run, QStringLiteral("Gelbooru is not reachable"), m_retryMs, true);
+        return;
+    }
+    auto abort = run->abort;
+    fetcher->download(
+        post.fileUrl, FetchKind::Media, part, this, {},
+        [this, run, part, folder, finalize](const FetchResult &r) mutable {
+            if (!current(run))
+                return;
+            if (r.ok()) {
+                m_pool.start(finalize);
+                return;
+            }
+            if (r.errorCode == QLatin1String("RATE_LIMITED")) {
+                postFailed(run, r.error, qMax<qint64>(r.retryAfterMs, m_retryMs), false);
+                return;
+            }
+            // A transfer that failed because the folder went away stops the download.
+            auto missing = std::make_shared<bool>(false);
+            const QString error = r.error.isEmpty() ? QStringLiteral("HTTP %1").arg(r.status) : r.error;
+            m_pool.start([this, run, part, folder, missing, error] {
+                QFile::remove(part);
+                *missing = !QDir(folder).exists();
+                QMetaObject::invokeMethod(this, [this, run, missing, error] {
+                    if (!current(run))
+                        return;
+                    if (*missing)
+                        failRow(run, QStringLiteral("Folder is not available"));
+                    else
+                        postFailed(run, error, -1, true);
+                });
+            });
+        },
+        [abort] { return abort->load(); });
+}
+
+void SearchDownloadService::settlePost(std::shared_ptr<Run> run, const Outcome &outcome)
+{
+    if (!current(run))
+        return;
+    run->part.clear();
+    switch (outcome.fail) {
+    case Outcome::Fail::None: {
+        const QString id = run->row.id;
+        const core::DownloadedPost post = outcome.post;
+        backend().db().run([id, post](QSqlDatabase &db) { recordWritten(db, id, post, nowMs()); }, this,
+                           [this, run] {
+                               if (!current(run))
+                                   return;
+                               ++run->counted;
+                               ++run->index;
+                               run->attempts = 0;
+                               changed();
+                               processNext(run);
+                           });
+        return;
+    }
+    case Outcome::Fail::Post:
+        postFailed(run, outcome.message, -1, true);
+        return;
+    default:
+        failRow(run, outcome.message);
+        return;
+    }
+}
+
+void SearchDownloadService::postFailed(std::shared_ptr<Run> run, const QString &error, qint64 waitMs,
+                                       bool chargeAttempt)
+{
+    if (!current(run))
+        return;
+    if (chargeAttempt)
+        ++run->attempts;
+    if (!chargeAttempt || run->attempts < kMaxAttempts) {
+        const qint64 wait = waitMs >= 0 ? waitMs : qint64(m_retryMs) * (run->attempts <= 1 ? 1 : 2);
+        QTimer::singleShot(wait, this, [this, run] { processNext(run); });
+        return;
+    }
+    const DownloadPost post = run->posts.at(run->index);
+    const QString id = run->row.id;
+    const QJsonObject info{{"rating", post.rating}, {"md5", post.md5}};
+    backend().db().run([id, post, info, error](QSqlDatabase &db) { recordSkipped(db, id, post.id, info, error, nowMs()); },
+                       this, [this, run] {
+                           if (!current(run))
+                               return;
+                           ++run->counted;
+                           ++run->index;
+                           run->attempts = 0;
+                           changed();
+                           processNext(run);
+                       });
+}
+
+void SearchDownloadService::finishBatch(std::shared_ptr<Run> run)
+{
+    // The manifest goes first: once the row reads done, its folder is complete.
+    writeManifest(run->row, [this, run] {
+        if (!current(run))
+            return;
+        const QString id = run->row.id;
+        const qint64 cursor = run->lowest.value_or(run->row.cursor.value_or(0));
+        const std::optional<qint64> total = run->total;
+        const bool last = run->last;
+        auto committed = std::make_shared<bool>(false);
+        backend().db().run(
+            [id, cursor, total, last, committed](QSqlDatabase &db) {
+                *committed = commitBatch(db, id, cursor, total, last, nowMs());
+            },
+            this, [this, run, cursor, last, committed] {
+                if (!current(run))
+                    return;
+                if (*committed) {
+                    run->row.cursor = cursor;
+                    if (last)
+                        run->finished = true;
+                }
+                if (run->finished)
+                    endRun(run);
+                else
+                    fetchBatch(run);
+            });
+    });
+}
+
+void SearchDownloadService::writeManifest(const DownloadRow &row, std::function<void()> then)
+{
+    auto manifest = std::make_shared<core::DownloadManifest>();
+    backend().db().read([row, manifest](QSqlDatabase &db) { *manifest = manifestFor(db, row); }, this,
+                        [this, row, manifest, then] {
+                            const QString folder = row.folder;
+                            m_pool.start([this, folder, manifest, then] {
+                                const QString path = QDir(folder).filePath(QLatin1String(core::kDownloadManifestFile));
+                                core::DownloadManifest merged = *manifest;
+                                QFile old(path);
+                                if (old.open(QIODevice::ReadOnly))
+                                    if (const auto previous = core::parseDownloadManifest(old.readAll()))
+                                        merged = core::mergeManifests(*previous, *manifest);
+                                old.close();
+                                if (QDir(folder).exists()) {
+                                    QSaveFile out(path);
+                                    if (out.open(QIODevice::WriteOnly))
+                                        if (out.write(core::downloadManifestJson(merged)) >= 0)
+                                            out.commit();
+                                }
+                                if (then)
+                                    QMetaObject::invokeMethod(this, then);
+                            });
+                        });
+}
+
+void SearchDownloadService::failRow(std::shared_ptr<Run> run, const QString &message)
+{
+    if (!current(run))
+        return;
+    writeManifest(run->row, [this, run, message] {
+        if (!current(run))
+            return;
+        const QString id = run->row.id;
+        backend().db().run(
+            [id, message](QSqlDatabase &db) {
+                setState(db, id, QStringLiteral("running|queued"), QStringLiteral("failed"), message, nowMs());
+            },
+            this, [this, run] {
+                if (!current(run))
+                    return;
+                run->finished = true;
+                endRun(run);
+            });
+    });
+}
+
+void SearchDownloadService::endRun(std::shared_ptr<Run> run)
+{
+    if (!current(run))
+        return;
+    m_run.reset();
+    m_pending = Pending::None;
+    m_busy = false;
+    changed();
+    pump();
+}
+
+} // namespace panbooru::backend

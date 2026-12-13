@@ -1,0 +1,111 @@
+#pragma once
+
+#include "backend/backend.h"
+#include "backend/downloads/downloadposts.h"
+#include "backend/downloads/searchdownloadstore.h"
+#include "core/filenametemplate.h"
+
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QSet>
+#include <QThreadPool>
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <optional>
+
+namespace panbooru::backend
+{
+
+/// Search downloads (docs/features/search-downloads.md): every post of a Gelbooru search or saved
+/// search into a plain folder outside the library, as a durable task.
+///
+/// The query is frozen when the download is created (safe-mode rewrite, the held workspace's
+/// blacklist, media terms; `sort:` dropped) and walked newest first by id in batches of 100
+/// (`core::batchTags`), one row at a time, one file at a time. Posts already saved with a ready
+/// original are copied from the original store; others are fetched through `Backend::fetcher()`
+/// and checked against their md5. Every written file is recorded at once, each batch's cursor when
+/// the batch is done, so a crash resumes without writing a file twice. A finished file that was
+/// not recorded yet is adopted by its md5. `.panbooru.json` is rewritten after every batch.
+///
+/// Replies carry `{download}` (the row's view, see `downloads::downloadView`) unless noted.
+/// Every visible change emits `Backend::changed("downloads")`.
+class SearchDownloadService : public Service
+{
+    Q_OBJECT
+public:
+    explicit SearchDownloadService(Backend &backend);
+    ~SearchDownloadService() override;
+
+    void start() override;
+    void stop() override;
+
+    /// `{source: "gelbooru"|"saved-search", query, rating[], media[], postedFrom?, postedTo?,
+    /// timeZone?, excludedIds[], name, folder, template, sidecars[], limit, videos}`. BAD_REQUEST
+    /// for a relative or empty folder ("Choose a folder"), a template that does not parse, a folder
+    /// that cannot be created, or a safe workspace that would show nothing of the search.
+    void create(const QJsonObject &request, Reply reply);
+    /// `{total, existing}`: Gelbooru's count for the frozen query, and the posts the folder's
+    /// manifest already lists (0 when there is none).
+    void preview(const QJsonObject &request, Reply reply);
+    void pause(const QString &id, Reply reply);
+    void resume(const QString &id, Reply reply);
+    /// `{removed: true}`. Finished files stay; the manifest lists them.
+    void cancel(const QString &id, Reply reply);
+    void retry(const QString &id, Reply reply);
+    void retrySkipped(const QString &id, Reply reply);
+    /// `{removed: true}` for a done or failed row (files stay).
+    void dismiss(const QString &id, Reply reply);
+
+    /// Every row's view (in a safe workspace only rows queued in one), newest first.
+    void list(QObject *context, std::function<void(QJsonArray)> done);
+    /// The absolute folder of a download (app side only, to reveal it); empty when unknown.
+    void folderOf(const QString &id, QObject *context, std::function<void(QString)> done);
+
+    /// Tests: wait before a post's second attempt (the third waits twice as long). Default 1000.
+    void setRetryDelayMs(int ms) { m_retryMs = ms; }
+    bool busy() const { return m_busy; }
+    void kick();
+    Q_SIGNAL void idle();
+
+private:
+    struct Frozen {
+        QString tags;
+        std::optional<qint64> fromId;
+        std::optional<qint64> toId;
+        QJsonObject search;
+    };
+    struct Run;
+    struct Outcome;
+    enum class Pending { None, Pause, Cancel };
+
+    void freeze(const QJsonObject &request, std::function<void(const Result &, const Frozen &)> done);
+    void pump();
+    void begin(std::shared_ptr<Run> run);
+    void fetchBatch(std::shared_ptr<Run> run);
+    void fetchRetry(std::shared_ptr<Run> run);
+    void takeBatch(std::shared_ptr<Run> run, QList<downloads::DownloadPost> posts);
+    void lookupCategories(std::shared_ptr<Run> run, QStringList names);
+    void processNext(std::shared_ptr<Run> run);
+    void transfer(std::shared_ptr<Run> run, const QString &name, bool adopted, const QString &libraryPath);
+    void settlePost(std::shared_ptr<Run> run, const Outcome &outcome);
+    void postFailed(std::shared_ptr<Run> run, const QString &error, qint64 waitMs, bool chargeAttempt);
+    void finishBatch(std::shared_ptr<Run> run);
+    void failRow(std::shared_ptr<Run> run, const QString &message);
+    void endRun(std::shared_ptr<Run> run);
+    void writeManifest(const downloads::DownloadRow &row, std::function<void()> then);
+    bool current(const std::shared_ptr<Run> &run) const;
+    void act(const QString &id, const QString &from, const QString &to, Reply reply, bool kickAfter);
+    void replyView(const QString &id, Reply reply);
+    void changed();
+
+    QThreadPool m_pool;
+    std::shared_ptr<Run> m_run;
+    Pending m_pending = Pending::None;
+    bool m_busy = false;
+    bool m_stopped = false;
+    int m_retryMs = 1000;
+};
+
+} // namespace panbooru::backend

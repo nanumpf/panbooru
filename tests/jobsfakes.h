@@ -5,6 +5,8 @@
 #include "backend/backend.h"
 #include "backend/net/safefetcher.h"
 
+#include <QCryptographicHash>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -48,9 +50,44 @@ public:
         }
         deliver(context, std::move(done), *body);
     }
-    void download(const QUrl &, panbooru::backend::FetchKind, const QString &, QObject *, Progress, Done,
-                  std::function<bool()>) override
+    /// Media bytes for a download (nullopt answers 404). With `holdMedia`, downloads never answer.
+    std::function<std::optional<QByteArray>(const QUrl &)> mediaHandler;
+    /// Overrides the result of a download (e.g. RATE_LIMITED); nullopt uses `mediaHandler`.
+    std::function<std::optional<panbooru::backend::FetchResult>(const QUrl &)> mediaResult;
+    QList<QUrl> downloads;
+    bool holdMedia = false;
+
+    void download(const QUrl &url, panbooru::backend::FetchKind, const QString &destFile, QObject *context,
+                  Progress, Done done, std::function<bool()>) override
     {
+        downloads.append(url);
+        if (holdMedia)
+            return;
+        panbooru::backend::FetchResult r;
+        if (const auto forced = mediaResult ? mediaResult(url) : std::nullopt) {
+            r = *forced;
+        } else if (const auto bytes = mediaHandler ? mediaHandler(url) : std::nullopt) {
+            QFile f(destFile);
+            if (f.open(QIODevice::WriteOnly) && f.write(*bytes) == bytes->size()) {
+                r.status = 200;
+            } else {
+                r.error = QStringLiteral("could not write");
+                r.errorCode = QStringLiteral("NETWORK");
+            }
+        } else {
+            r.status = 404;
+            r.error = QStringLiteral("not found");
+            r.errorCode = QStringLiteral("HTTP_404");
+        }
+        QTimer::singleShot(0, context, [done = std::move(done), r] { done(r); });
+    }
+    int downloadsOf(const QString &fileName) const
+    {
+        int n = 0;
+        for (const QUrl &u : downloads)
+            if (u.fileName() == fileName)
+                ++n;
+        return n;
     }
     void flush()
     {
@@ -82,9 +119,16 @@ private:
 
 namespace jobstest
 {
+/// The bytes FakeFetcher serves for post `id` (see mediaHandler).
+inline QByteArray mediaBytes(int id)
+{
+    return QByteArray("bytes-") + QByteArray::number(id);
+}
+
 inline QJsonObject gelbooruPost(int id)
 {
     return {{"id", id},
+            {"md5", QString::fromLatin1(QCryptographicHash::hash(mediaBytes(id), QCryptographicHash::Md5).toHex())},
             {"file_url", QStringLiteral("https://img3.gelbooru.com/images/ab/cd/%1.jpg").arg(id)},
             {"preview_url", QStringLiteral("https://img3.gelbooru.com/thumbnails/ab/cd/thumbnail_%1.jpg").arg(id)},
             {"tags", QStringLiteral("cat tag%1").arg(id)},
