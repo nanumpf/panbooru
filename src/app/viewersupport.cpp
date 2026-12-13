@@ -4,6 +4,7 @@
 #include "apibridge.h"
 #include "mediaimageprovider.h"
 #include "backend/media/derivativeservice.h"
+#include "backend/notes/notesservice.h"
 #include "backend/source/sourceservice.h"
 
 #include <QCryptographicHash>
@@ -120,6 +121,30 @@ void ViewerSupport::probeSize(const QString &path, const QJSValue &callback)
         if (cb.isCallable())
             cb.call({double(bytes)});
     });
+}
+
+void ViewerSupport::notes(const QVariantMap &post, const QJSValue &callback)
+{
+    QJSValue cb = callback;
+    auto *svc = service<panbooru::backend::NotesService>();
+    if (!svc) {
+        if (cb.isCallable())
+            cb.call({qjsEngine(this) ? qjsEngine(this)->newArray() : QJSValue()});
+        return;
+    }
+    QPointer<ViewerSupport> self(this);
+    svc->notes(QJsonObject::fromVariantMap(post),
+               panbooru::app::replyOn(this, [self, cb](const panbooru::backend::Result &r) mutable {
+                   if (!self || !cb.isCallable())
+                       return;
+                   QJSEngine *engine = qjsEngine(self.data());
+                   if (!engine)
+                       return;
+                   const QVariantList notes =
+                       r.ok ? r.data.toObject().value(QStringLiteral("notes")).toArray().toVariantList()
+                            : QVariantList();
+                   cb.call({engine->toScriptValue(notes)});
+               }));
 }
 
 void ViewerSupport::warm(const QVariantList &requests, const QString &stillPath, double width,

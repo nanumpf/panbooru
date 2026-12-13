@@ -53,6 +53,12 @@ FocusScope {
     readonly property bool fullscreen: Window.window !== null && Window.window.visibility === Window.FullScreen
     readonly property alias stage: stage
     property var current: null
+    /// Gelbooru notes of `current` ([] while loading, for video and for blurred posts).
+    property var notes: []
+    property string _notesFor: ""
+    /// Notes drawn over the image; remembered across posts and restarts.
+    property bool notesShown: Prefs.get("viewer/notes", true) !== false
+                              && Prefs.get("viewer/notes", true) !== "false"
     property int direction: 1
     property bool controlsShown: true
     property bool panelOpen: false
@@ -311,6 +317,32 @@ FocusScope {
     }
 
     // --- details panel --------------------------------------------------------------------------
+    function loadNotes() {
+        const p = current;
+        if (!p || blurred || p.kind === "video") {
+            notes = [];
+            _notesFor = "";
+            return;
+        }
+        if (_notesFor === p.id)
+            return;
+        notes = [];
+        const id = p.id;
+        _notesFor = id;
+        ViewerSupport.notes(p, function (list) {
+            if (root._notesFor === id && root.current && root.current.id === id)
+                root.notes = list || [];
+        });
+    }
+    onCurrentChanged: loadNotes()
+    onBlurredChanged: loadNotes()
+    function toggleNotes() {
+        if (notes.length === 0)
+            return false;
+        notesShown = !notesShown;
+        Prefs.set("viewer/notes", notesShown);
+        return true;
+    }
     function toggleDetails() {
         panelOpen = !panelOpen;
     }
@@ -431,6 +463,8 @@ FocusScope {
             toggleFullscreen();
         } else if (matches(event, "details", Qt.Key_I)) {
             toggleDetails();
+        } else if (matches(event, "notes", Qt.Key_N)) {
+            handled = toggleNotes();
         } else if (stage.videoPlayable && matches(event, "seek-back", Qt.Key_J)) {
             stage.videoSurface.seekBy(-10);
         } else if (stage.videoPlayable && matches(event, "seek-forward", Qt.Key_L)) {
@@ -682,6 +716,8 @@ FocusScope {
         post: root.current
         library: root.library
         blurred: root.blurred
+        notes: root.notes
+        notesShown: root.notesShown && root.morphPhase === "" && !root.closing
         reservedRight: root.reserved
         cursorHidden: !root.controlsShown && !chrome.pointerOverControls
         onFullscreenToggle: root.toggleFullscreen()
@@ -883,6 +919,9 @@ FocusScope {
         onExternalClicked: root.openExternal()
         onFullscreenClicked: root.toggleFullscreen()
         onPanelClicked: root.toggleDetails()
+        hasNotes: root.notes.length > 0
+        notesShown: root.notesShown
+        onNotesClicked: root.toggleNotes()
     }
 
     SidePanel {

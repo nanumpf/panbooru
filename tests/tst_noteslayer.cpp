@@ -1,0 +1,136 @@
+#include "apibridge.h"
+#include "appcontext.h"
+#include "backend/backend.h"
+
+#include <QtTest>
+
+#include <QDir>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QTemporaryDir>
+
+#include <functional>
+#include <memory>
+
+Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
+
+// The viewer's notes overlay (NotesLayer), from the real Panbooru module (offscreen).
+// The engine gets an empty scratch library, as the app's controllers expect an AppContext.
+class TstNotesLayer : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    std::unique_ptr<panbooru::backend::Backend> m_backend;
+    std::unique_ptr<ApiBridge> m_bridge;
+    std::unique_ptr<panbooru::app::AppContext> m_context;
+    std::unique_ptr<QQmlEngine> m_engine;
+    std::vector<std::unique_ptr<QObject>> m_made;
+
+    QQuickItem *make(const QByteArray &qml)
+    {
+        QQmlComponent component(m_engine.get());
+        component.setData("import QtQuick\n" + qml, QUrl::fromLocalFile(m_dir.filePath("test.qml")));
+        QObject *object = component.create();
+        if (!object)
+            qFatal("%s", qPrintable(component.errorString()));
+        m_made.emplace_back(object);
+        auto *item = qobject_cast<QQuickItem *>(object);
+        if (!item)
+            qFatal("not an item");
+        return item;
+    }
+
+    static constexpr const char *kLayer = R"(import Panbooru
+NotesLayer {
+    width: 1000; height: 800
+    postWidth: 2000; postHeight: 1000
+    imageLeft: 100; imageTop: 50; imageWidth: 800; imageHeight: 400
+    notes: [
+        { id: "1", x: 200, y: 100, width: 100, height: 50, body: "<i>Hi</i> & <script>x</script>" },
+        { id: "2", x: 1950, y: 0, width: 200, height: 50, body: "edge" }
+    ]
+})";
+
+    static QList<QQuickItem *> noteBoxes(QQuickItem *layer)
+    {
+        QList<QQuickItem *> out;
+        for (QQuickItem *child : layer->childItems())
+            if (child->property("modelData").isValid())
+                out.append(child);
+        return out;
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QVERIFY(m_dir.isValid());
+        panbooru::backend::DataPaths paths;
+        paths.root = m_dir.filePath("data");
+        paths.cache = m_dir.filePath("cache");
+        QDir().mkpath(paths.root);
+        m_backend = std::make_unique<panbooru::backend::Backend>(paths);
+        QString error;
+        QVERIFY2(m_backend->open(&error), qPrintable(error));
+        m_bridge = std::make_unique<ApiBridge>(m_backend.get());
+        m_context = std::make_unique<panbooru::app::AppContext>(m_backend.get(), m_bridge.get());
+        m_engine = std::make_unique<QQmlEngine>();
+        panbooru::app::AppContext::attach(m_engine.get(), m_context.get());
+    }
+
+    void cleanupTestCase()
+    {
+        m_made.clear();
+        m_engine.reset();
+        m_context.reset();
+        m_bridge.reset();
+        m_backend.reset();
+    }
+
+    void boxesFollowTheImageBox()
+    {
+        QQuickItem *layer = make(kLayer);
+        const QList<QQuickItem *> boxes = noteBoxes(layer);
+        QCOMPARE(boxes.size(), 2);
+        // Scale 0.4 (800 px shown for 2000), image box at (100, 50).
+        QCOMPARE(QRectF(boxes[0]->x(), boxes[0]->y(), boxes[0]->width(), boxes[0]->height()),
+                 QRectF(180, 90, 40, 20));
+        // Partly outside the post: clamped to the image box's right edge (900).
+        QCOMPARE(boxes[1]->x(), 880.0);
+        QCOMPARE(boxes[1]->width(), 20.0);
+
+        // Zoomed and panned: the boxes move with the image.
+        layer->setProperty("imageLeft", -300);
+        layer->setProperty("imageWidth", 1600);
+        layer->setProperty("imageHeight", 800);
+        QCOMPARE(boxes[0]->x(), -300 + 200 * 0.8);
+        QCOMPARE(boxes[0]->width(), 80.0);
+    }
+
+    void bubbleShowsSanitizedText()
+    {
+        QQuickItem *layer = make(kLayer);
+        QQuickItem *bubble = nullptr;
+        for (QQuickItem *child : layer->childItems())
+            if (child->property("note").isValid() && child->property("place").isValid())
+                bubble = child;
+        QVERIFY(bubble);
+        QVERIFY(!bubble->isVisible());
+        layer->setProperty("hoveredIndex", 0);
+        QVERIFY(bubble->isVisible());
+        QQuickItem *label = bubble->childItems().first();
+        QCOMPARE(label->property("text").toString(), QString("<i>Hi</i> &amp; x"));
+        // Right of the box (180 + 40 + 8).
+        QCOMPARE(bubble->x(), 228.0);
+        QCOMPARE(bubble->y(), 90.0);
+        // New notes (the next post) drop the bubble.
+        layer->setProperty("notes", QVariantList{});
+        QVERIFY(!bubble->isVisible());
+    }
+
+};
+
+QTEST_MAIN(TstNotesLayer)
+#include "tst_noteslayer.moc"

@@ -24,6 +24,9 @@ Item {
     /// (the media keeps loading underneath so Show is instant). Video does not autoplay, and zoom
     /// and pan are off.
     property bool blurred: false
+    /// Gelbooru notes of the post (NotesLayer) and whether to draw them now.
+    property var notes: []
+    property bool notesShown: false
     /// Box of the displayed artwork in this item's coordinates (the morph lands on it).
     function displayRect() {
         return { left: zoomCtl.imageLeft, top: zoomCtl.imageTop,
@@ -374,5 +377,18 @@ Item {
     HoverHandler {
         enabled: root.isVideo
         cursorShape: root.cursorHidden ? Qt.BlankCursor : Qt.ArrowCursor
+    }
+
+    NotesLayer {
+        anchors.fill: parent
+        visible: root.notesShown && notes.length > 0 && root.ready && !root.mediaHidden
+                 && !root.blurred && !root.isVideo
+        notes: root.notes
+        postWidth: root.pw
+        postHeight: root.ph
+        imageLeft: zoomCtl.imageLeft
+        imageTop: zoomCtl.imageTop
+        imageWidth: zoomCtl.displayWidth
+        imageHeight: zoomCtl.displayHeight
     }
 }

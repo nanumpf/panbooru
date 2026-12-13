@@ -14,6 +14,9 @@ Item {
     property bool favorite: false
     property bool albumOpen: false
     property bool fullscreen: false
+    /// The post has Gelbooru notes; `notesShown` when they are drawn.
+    property bool hasNotes: false
+    property bool notesShown: false
     property real reservedRight: 0
     /// Back button and icon bar slide in with the open morph and out on close (web `chrome-in`).
     property bool chromeIn: true
@@ -33,6 +36,7 @@ Item {
     signal externalClicked()
     signal fullscreenClicked()
     signal panelClicked()
+    signal notesClicked()
 
     // Over-the-edge hover zones (previous / next).
     Item {
@@ -113,7 +117,8 @@ Item {
         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.backClicked() }
     }
 
-    // Icon bar, top-right: album picker, favorite, download, Gelbooru page, fullscreen, panel.
+    // Icon bar, top-right: album picker, favorite, download, Gelbooru page, fullscreen, notes (when
+    // the post has some), panel.
     Rectangle {
         id: bar
         anchors.top: parent.top
@@ -161,6 +166,7 @@ Item {
             BarButton { iconName: "download"; label: qsTr("Download original"); onClicked: root.downloadClicked() }
             BarButton { iconName: "external"; label: qsTr("Open Gelbooru page"); onClicked: root.externalClicked() }
             BarButton { iconName: "full"; label: qsTr("Fullscreen"); active: root.fullscreen; onClicked: root.fullscreenClicked() }
+            BarButton { iconName: "notes"; label: qsTr("Notes"); visible: root.hasNotes; active: root.notesShown; tint: root.notesShown ? "white" : "#99ffffff"; onClicked: root.notesClicked() }
             BarButton { iconName: "panel"; label: qsTr("Details and tags"); active: root.panelOpen; onClicked: root.panelClicked() }
         }
     }

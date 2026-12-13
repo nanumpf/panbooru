@@ -20,6 +20,7 @@ class ApiBridge;
 ///   ViewerSupport.ensureTags(names)   fetches missing names; `tagsChanged()` fires when rows land
 ///   ViewerSupport.panelOpen(viewKey) / setPanelOpen(viewKey, open)   (default closed)
 ///   ViewerSupport.panelWidth(viewKey) / setPanelWidth(viewKey, px)   (default 310)
+///   ViewerSupport.notes(post, cb)     cb(notes) for the post's Gelbooru notes, [] on failure
 ///   ViewerSupport.probeSize(path, cb)  size of the original once on disk (saved or downloaded
 ///                                      for viewing); cb(bytes) or cb(-1). No network.
 class ViewerSupport : public QObject, public panbooru::app::BackendClient
@@ -45,6 +46,9 @@ public:
     Q_INVOKABLE int panelWidth(const QString &viewKey) const;
     Q_INVOKABLE void setPanelWidth(const QString &viewKey, int width);
     Q_INVOKABLE void probeSize(const QString &path, const QJSValue &callback);
+    /// Gelbooru notes of a viewer post (NotesService): cb([{id, x, y, width, height, body}]),
+    /// cb([]) on any failure.
+    Q_INVOKABLE void notes(const QVariantMap &post, const QJSValue &callback);
     /// Downloads `path` (an original) into the cache directory and calls cb(fileUrl) (or cb("")).
     /// Used for animated GIF/WebP, which AnimatedImage can only read from a URL or file.
     Q_INVOKABLE void fetchToFile(const QString &path, const QJSValue &callback);

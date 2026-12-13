@@ -30,3 +30,6 @@ target_link_libraries(tst_sidebarrows PRIVATE panbooru_appplugin Qt6::Quick)
 
 # Loads the real Panbooru QML module (even padding geometry).
 target_link_libraries(tst_evenpadding PRIVATE panbooru_appplugin Qt6::Quick)
+
+# Loads the real Panbooru QML module (viewer notes overlay).
+target_link_libraries(tst_noteslayer PRIVATE panbooru_appplugin Qt6::Quick)
