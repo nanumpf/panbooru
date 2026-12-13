@@ -24,6 +24,7 @@ struct JobInfo {
     QString state;       ///< queued | leased | retry | failed (queued with a retry time = retry)
     double progress = 0; ///< 0..1
     QString error;
+    QString postId; ///< Gelbooru post id of the item; empty for other sources
 };
 
 struct TransferInfo {

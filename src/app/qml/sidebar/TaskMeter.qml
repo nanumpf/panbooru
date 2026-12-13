@@ -7,13 +7,15 @@ Rectangle {
     property real percent: 0
     property bool indeterminate: false
     property string tone: "running"     // running | paused | failed | done
-    readonly property color fill: tone === "failed" ? "#e07a86" : tone === "done" ? "#86ba96"
-                                  : tone === "paused" ? "#7c8699" : "#9cb5dd"
+    readonly property color fill: tone === "failed" ? Theme.meterFailed : tone === "done" ? Theme.meterDone
+                                  : tone === "paused" ? Theme.meterPaused : Theme.meterRunning
     height: 4
     radius: 3
-    color: "#292f3c"
+    color: Theme.meterTrack
     clip: true
     Accessible.role: Accessible.ProgressBar
+    Accessible.name: indeterminate || percent < 0 ? qsTr("In progress")
+                                                  : qsTr("%1 percent").arg(Math.round(tone === "done" ? 100 : percent))
 
     Rectangle {
         id: bar

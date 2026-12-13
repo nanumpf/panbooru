@@ -85,6 +85,13 @@ QVariantMap downloadView(const QVariantMap &d)
         tone = QStringLiteral("running");
         actions = {QStringLiteral("pause"), QStringLiteral("cancel")};
     }
+    const int percent = downloadPercent(d);
+    const QString stateText = state == QLatin1String("failed")   ? QStringLiteral("Failed")
+                              : state == QLatin1String("paused") ? QStringLiteral("Paused")
+                              : state == QLatin1String("done")   ? QStringLiteral("Completed")
+                              : state == QLatin1String("queued") ? QStringLiteral("Queued")
+                              : percent >= 0 ? QStringLiteral("%1%").arg(percent)
+                                             : QString();
     return {
         {"id", d.value("id")},
         {"title", downloadTitle(d)},
@@ -92,7 +99,8 @@ QVariantMap downloadView(const QVariantMap &d)
         {"folderName", d.value("folderName")},
         {"state", state},
         {"tone", tone},
-        {"percent", downloadPercent(d)},
+        {"percent", percent},
+        {"stateText", stateText},
         {"detail",
          hasTotal
              ? QStringLiteral("%1 of %2").arg(counted, formatCount(d.value("total").toDouble()))
@@ -104,9 +112,75 @@ QVariantMap downloadView(const QVariantMap &d)
         {"actions", actions},
     };
 }
+QString originalsTitle(qsizetype count)
+{
+    return count == 1 ? QStringLiteral("Downloading 1 original")
+                      : QStringLiteral("Downloading %1 originals").arg(count);
+}
+
+/// Failed original downloads, one group per message shown (errors that read the same share a
+/// group), in order of first appearance. Each group
+/// names up to kGroupPosts posts (thumbnail and Gelbooru id) and acts on all of its job ids.
+constexpr int kGroupPosts = 6;
+QVariantList failedGroups(const QList<DownloadJob> &failed, const QHash<QString, QVariantMap> &raw)
+{
+    QStringList order;
+    QHash<QString, QVariantMap> groups;
+    for (const DownloadJob &j : failed) {
+        const QString key = downloadFailure(j.error);
+        if (!groups.contains(key)) {
+            order << key;
+            groups.insert(key, {{"key", key},
+                                {"message", downloadFailure(j.error)},
+                                {"ids", QVariantList()},
+                                {"posts", QVariantList()}});
+        }
+        QVariantMap &g = groups[key];
+        QVariantList ids = g.value("ids").toList();
+        ids << j.id;
+        g.insert("ids", ids);
+        QVariantList posts = g.value("posts").toList();
+        if (posts.size() < kGroupPosts) {
+            const QVariantMap r = raw.value(j.id);
+            posts << QVariantMap{{"jobId", j.id},
+                                 {"itemId", j.itemId},
+                                 {"postId", r.value("postId").toString()}};
+            g.insert("posts", posts);
+        }
+    }
+    QVariantList out;
+    for (const QString &key : std::as_const(order)) {
+        QVariantMap g = groups.value(key);
+        const qsizetype n = g.value("ids").toList().size();
+        const QVariantList posts = g.value("posts").toList();
+        const QString postId = posts.isEmpty() ? QString() : posts.first().toMap().value("postId").toString();
+        g.insert("count", int(n));
+        g.insert("extra", int(n - posts.size()));
+        g.insert("title", n == 1 ? (postId.isEmpty() ? QStringLiteral("1 original")
+                                                     : QStringLiteral("Original of post %1").arg(postId))
+                                 : QStringLiteral("%1 originals").arg(n));
+        out << g;
+    }
+    return out;
+}
+
+/// "2 running, 1 paused, 1 failed" for the popover header; "Background tasks" when all are 0.
+QString summaryText(int running, int queued, int paused, int failed)
+{
+    QStringList parts;
+    if (running)
+        parts << QStringLiteral("%1 running").arg(running);
+    if (queued)
+        parts << QStringLiteral("%1 queued").arg(queued);
+    if (paused)
+        parts << QStringLiteral("%1 paused").arg(paused);
+    if (failed)
+        parts << QStringLiteral("%1 failed").arg(failed);
+    return parts.isEmpty() ? QStringLiteral("Background tasks") : parts.join(QStringLiteral(", "));
+}
 } // namespace
 
-QVariantMap TaskLogic::view(const ImportTask &task) const
+QVariantMap TaskLogic::view(const ImportTask &task, const QVariantMap &raw) const
 {
     const std::optional<int> progress = importProgress(task);
     return {
@@ -126,17 +200,20 @@ QVariantMap TaskLogic::view(const ImportTask &task) const
         {"tone", task.state == "failed"   ? "failed"
                  : task.state == "paused" ? "paused"
                                           : "running"},
+        {"destinationKind", raw.value("destinationKind")},
+        {"albumId", raw.value("albumId")},
     };
 }
 
 QVariantMap TaskLogic::importView(const QVariant &json) const
 {
-    return view(importTaskFromJson(QJsonValue::fromVariant(json)));
+    return view(importTaskFromJson(QJsonValue::fromVariant(json)), json.toMap());
 }
 
 void TaskLogic::reset()
 {
     m_last = {};
+    m_lastRaw.clear();
     m_downloadStates.clear();
     m_downloadsSeen = false;
     m_tracker = {};
@@ -146,6 +223,12 @@ void TaskLogic::reset()
 QVariantMap TaskLogic::update(const QVariant &data)
 {
     const TaskSnapshot snap = taskSnapshotFromJson(QJsonValue::fromVariant(data));
+    // Fields the core snapshot does not carry: a job's post, an import's destination album.
+    QHash<QString, QVariantMap> rawJobs, rawImports;
+    for (const QVariant &v : data.toMap().value("jobs").toList())
+        rawJobs.insert(v.toMap().value("id").toString(), v.toMap());
+    for (const QVariant &v : data.toMap().value("imports").toList())
+        rawImports.insert(v.toMap().value("id").toString(), v.toMap());
 
     // Search downloads: native (no TypeScript original), straight from the service's views.
     QVariantList downloadViews;
@@ -188,7 +271,7 @@ QVariantMap TaskLogic::update(const QVariant &data)
         present.insert(i.id);
     for (const auto &old : m_last.imports) {
         if (importActive(old) && !present.contains(old.id) && !m_stopped.contains(old.id))
-            finished.append(view(old));
+            finished.append(view(old, m_lastRaw.value(old.id)));
     }
     // Forget cancelled ids that are gone.
     for (const auto &old : m_last.imports)
@@ -201,7 +284,7 @@ QVariantMap TaskLogic::update(const QVariant &data)
     QList<ImportTask> running, failedImports;
     QVariantList importViews;
     for (const auto &i : snap.imports) {
-        importViews.append(view(i));
+        importViews.append(view(i, rawImports.value(i.id)));
         if (importActive(i))
             running.append(i);
         if (i.state == "failed")
@@ -249,14 +332,12 @@ QVariantMap TaskLogic::update(const QVariant &data)
         failureCount ? QStringLiteral("%1 failed").arg(failureCount) : QString();
     const qsizetype tasks = running.size() + activeDownloads.size();
     if (activeDownloads.size() == 1 && tasks == 1) {
+        // The same title and state text as the card.
         const QVariantMap &d = activeDownloads.first();
-        const int p = downloadPercent(d);
+        const QString state = d.value("state").toString();
         caption = downloadTitle(d);
-        const bool paused = d.value("state").toString() == QLatin1String("paused");
-        captionEnd = paused   ? QStringLiteral("Paused")
-                     : p >= 0 ? QStringLiteral("%1%").arg(p)
-                              : QString();
-        captionEndIsProgress = !paused;
+        captionEnd = downloadView(d).value("stateText").toString();
+        captionEndIsProgress = state == QLatin1String("running") && downloadPercent(d) >= 0;
         captionFailed = failedText;
     } else if (!activeDownloads.isEmpty() && tasks > 1) {
         QList<int> tp;
@@ -276,10 +357,12 @@ QVariantMap TaskLogic::update(const QVariant &data)
         caption = QStringLiteral("%1 tasks").arg(tasks);
         captionFailed = failedText;
     } else if (running.size() == 1) {
+        // The same title and state text as the card ("Running" is what the meter already says).
         const auto &t = running.first();
+        const QString state = importState(t);
         caption = importTitle(t);
-        captionEnd = t.state == "paused" ? QStringLiteral("Paused") : importShort(t);
-        captionEndIsProgress = t.state != "paused";
+        captionEnd = state == QLatin1String("Running") ? QString() : state;
+        captionEndIsProgress = t.state == "leased" && importProgress(t).has_value();
         captionFailed = failedText;
     } else if (running.size() > 1) {
         QList<int> ip;
@@ -296,12 +379,16 @@ QVariantMap TaskLogic::update(const QVariant &data)
         caption = QStringLiteral("%1 imports").arg(running.size());
         captionFailed = failedText;
     } else if (!activeJobs.isEmpty()) {
-        caption = QStringLiteral("Downloading originals");
+        caption = originalsTitle(activeJobs.size());
+        if (originals >= 0) {
+            captionEnd = QStringLiteral("%1%").arg(originals);
+            captionEndIsProgress = true;
+        }
         captionFailed = failedText;
     } else if (failureCount == 1) {
         caption = !failedImports.isEmpty()     ? importTitle(failedImports.first()) + " failed"
                   : !failedDownloads.isEmpty() ? downloadTitle(failedDownloads.first()) + " failed"
-                                               : QStringLiteral("A download failed");
+                                               : QStringLiteral("An original failed");
     } else if (failureCount > 1) {
         caption = QStringLiteral("%1 tasks failed").arg(failureCount);
     } else {
@@ -311,8 +398,16 @@ QVariantMap TaskLogic::update(const QVariant &data)
     // Downloads card.
     QVariantMap downloads;
     if (!activeJobs.isEmpty()) {
+        // One file: its bytes say more than "0 of 1". Several: the file count.
+        const bool oneFile = activeJobs.size() == 1 && filesDone == 0;
+        const QString bytes = oneFile && snap.transfer && snap.transfer->total > 0
+                                  ? QStringLiteral("%1 of %2").arg(formatBytes(snap.transfer->loaded),
+                                                                   formatBytes(snap.transfer->total))
+                                  : QString();
         downloads = {
             {"count", int(activeJobs.size())},
+            {"title", originalsTitle(activeJobs.size())},
+            {"bytes", bytes},
             {"percent", originals},
             {"detail", snap.transfer ? transferDetail(*snap.transfer) : QString()},
             // Split parts of `detail` so the card can lay them out in fixed slots.
@@ -324,10 +419,6 @@ QVariantMap TaskLogic::update(const QVariant &data)
                           : QString()},
         };
     }
-    QVariantList failedJobViews;
-    for (int i = 0; i < std::min<qsizetype>(4, failedJobs.size()); ++i)
-        failedJobViews.append(
-            QVariantMap{{"id", failedJobs[i].id}, {"error", downloadFailure(failedJobs[i].error)}});
     QVariantList allFailedIds;
     for (const auto &j : failedJobs)
         allFailedIds.append(j.id);
@@ -340,6 +431,17 @@ QVariantMap TaskLogic::update(const QVariant &data)
         m_suppress = false;
 
     m_last = snap;
+    m_lastRaw = rawImports;
+
+    int runningCount = activeJobs.isEmpty() ? 0 : 1, queuedCount = 0, pausedCount = 0;
+    for (const auto &i : running)
+        (i.state == "paused" ? pausedCount : i.state == "queued" ? queuedCount : runningCount)++;
+    for (const QVariantMap &d : activeDownloads) {
+        const QString state = d.value("state").toString();
+        (state == QLatin1String("paused")   ? pausedCount
+         : state == QLatin1String("queued") ? queuedCount
+                                            : runningCount)++;
+    }
 
     return {
         {"reload", reload},
@@ -349,10 +451,9 @@ QVariantMap TaskLogic::update(const QVariant &data)
         {"finished", finished},
         {"imports", importViews},
         {"downloads", downloads},
-        {"failedJobs", failedJobViews},
+        {"failedGroups", failedGroups(failedJobs, rawJobs)},
         {"failedJobIds", allFailedIds},
-        {"failedJobCount", int(failedJobs.size())},
-        {"failedExtra", int(std::max<qsizetype>(0, failedJobs.size() - 4))},
+        {"summary", summaryText(runningCount, queuedCount, pausedCount, failureCount)},
         {"caption", caption},
         {"captionEnd", captionEnd},
         {"captionFailed", captionFailed},

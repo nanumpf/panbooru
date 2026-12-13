@@ -169,6 +169,12 @@ void JobsModel::resumeAll()
         jobs->resumeAll(app::replyOn(this, refreshOnSuccess()));
 }
 
+void JobsModel::actOn(const QStringList &ids, const QString &action)
+{
+    for (const QString &id : ids)
+        act(id, action);
+}
+
 void JobsModel::actOnFailed(const QString &action)
 {
     const QVariantList ids = m_tasks.value(QStringLiteral("failedJobIds")).toList();

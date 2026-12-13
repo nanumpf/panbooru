@@ -62,6 +62,8 @@ public:
     Q_INVOKABLE void cancel(const QString &id);
     /// `action` is "retry" or "dismiss"; applies to every failed original download.
     Q_INVOKABLE void actOnFailed(const QString &action);
+    /// `action` ("retry" | "dismiss") on each of `ids` (a group of failed originals).
+    Q_INVOKABLE void actOn(const QStringList &ids, const QString &action);
     Q_INVOKABLE void pauseAll();
     Q_INVOKABLE void resumeAll();
 

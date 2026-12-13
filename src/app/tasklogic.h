@@ -16,19 +16,27 @@
 ///   reload: bool        work that was already running changed (emit `libraryChanged`)
 ///   active, failed: bool; completed: bool (something just finished)
 ///   finished: [import view]   imports that just left the list (not cancelled here)
-///   imports: [import view]; downloads: {count, percent (-1 unknown), detail, sizes, rate,
-///     jobId} (sizes "x of y" and rate "z/s" are detail split in two; "" when unknown)
+///   imports: [import view]; downloads: {count, title, percent (-1 unknown), detail, sizes
+///     ("x of y" files), bytes ("12.0 MB of 48.0 MB" while one file downloads, else ""), jobId}
 ///   searchDownloads: [{id, title, name, folderName, state, tone ("running"|"paused"|"failed"|"done"),
-///     percent (-1 unknown), detail ("140 of 1,204"), detailEnd (bytes), failure, written, skipped,
+///     percent (-1 unknown), stateText ("42%", "Paused", "Queued", ...), detail ("140 of 1,204"),
+///     detailEnd (bytes), failure, written, skipped,
 ///     actions (ids: pause resume cancel retry dismiss show retry-skipped)}]
 ///   finishedDownloads: [{id, name, written}]  downloads that turned done since the last update
-///   failedJobs: [{id, error}] (max 4), failedJobCount, failedExtra
+///   failedGroups: failed original downloads by message, in order of first appearance:
+///     [{key, message, title ("Original of post 123" | "3 originals"), count, ids,
+///       posts: [{jobId, itemId, postId ("" unless Gelbooru)}] (max 6), extra (count - posts)}]
+///   failedJobIds: every failed original's job id
+///   summary: "2 running, 1 paused, 1 failed" ("Background tasks" when nothing counts)
 ///   caption, captionEnd, captionFailed (the bar's left, right and failure slots; "" when
 ///     empty), captionEndIsProgress (captionEnd is a count or percent the meter also shows, so
 ///     the bar may drop it to fit the caption), percent (-1 = indeterminate), indeterminate,
 ///     pausable, resumable, failureCount
 /// import view: {id, state, title, stateText, percent (-1), now, max, detail, detailEnd, failure,
-///   failedCount, tone ("running"|"paused"|"failed"), source, operation ("add"|"remove")}
+///   failedCount, tone ("running"|"paused"|"failed"), source, operation ("add"|"remove"),
+///   destinationKind ("album"|"favorite"), albumId (album destinations)}
+///
+/// The bar's caption uses the same title and state text as the card of a lone task.
 class TaskLogic : public QObject
 {
     Q_OBJECT
@@ -44,9 +52,11 @@ public:
     Q_INVOKABLE void reset();
 
 private:
-    QVariantMap view(const panbooru::core::ImportTask &task) const;
+    /// `raw` is the import's JSON: fields the core ImportTask does not carry.
+    QVariantMap view(const panbooru::core::ImportTask &task, const QVariantMap &raw) const;
 
     panbooru::core::TaskSnapshot m_last;
+    QHash<QString, QVariantMap> m_lastRaw; ///< Import id -> JSON of `m_last`'s imports.
     QHash<QString, QString> m_downloadStates; ///< Search download id -> state at the last update.
     bool m_downloadsSeen = false;
     panbooru::core::JobChangeTracker m_tracker;
