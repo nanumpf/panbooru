@@ -442,14 +442,14 @@ Item {
             Section {
                 sectionId: "blacklist"
                 title: qsTr("Blacklist")
-                keywords: "blacklist tags hide blur exclude filter block mute"
+                keywords: "blacklist tags hide blur exclude filter block mute edit"
                 Note {
                     Layout.bottomMargin: 8
                     text: qsTr("Gelbooru searches leave out posts with these tags. Space or a new line separates tags; # starts a comment line.")
                 }
                 // Global list: the switch for this workspace sits in its heading.
                 ColumnLayout {
-                    readonly property string searchText: qsTr("Global blacklist tags all workspaces use in %1").arg(Workspace.currentName)
+                    readonly property string searchText: qsTr("Edit global blacklist tags all workspaces use in %1, turn off to use only its own list").arg(Workspace.currentName)
                     readonly property bool sectionHit: parent && parent.parent ? parent.parent.titleHit === true : false
                     visible: sectionHit || page.matches(searchText)
                     Layout.fillWidth: true
@@ -486,7 +486,7 @@ Item {
                     }
                 }
                 ColumnLayout {
-                    readonly property string searchText: qsTr("Blacklist for %1").arg(Workspace.currentName) + " tags workspace"
+                    readonly property string searchText: qsTr("Edit blacklist for %1").arg(Workspace.currentName) + " tags workspace own list"
                     readonly property bool sectionHit: parent && parent.parent ? parent.parent.titleHit === true : false
                     visible: sectionHit || page.matches(searchText)
                     Layout.fillWidth: true

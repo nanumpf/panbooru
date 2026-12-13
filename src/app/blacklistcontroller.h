@@ -75,8 +75,8 @@ public:
     /// (`end` is exclusive).
     Q_INVOKABLE QVariantList parseTerms(const QString &text) const;
     /// An accepted suggestion: the term at `cursor` (see termAt) becomes `name` (a leading `-`
-    /// is kept), followed by a space unless one follows already. {text, cursor} with the cursor
-    /// after that space.
+    /// is kept), followed by a space unless whitespace follows already. {text, cursor} with the
+    /// cursor after that space (or tab), or at the term's end before a line break.
     Q_INVOKABLE QVariantMap acceptSuggestion(const QString &text, int cursor,
                                              const QString &name) const;
     /// The whitespace-free run touching `cursor` (the cursor may sit right after it), for

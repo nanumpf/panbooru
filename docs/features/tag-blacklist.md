@@ -215,6 +215,9 @@ appear as usual.
   an exception (`blood -comic`) would need "`-blood` OR `comic`". Gelbooru's OR groups don't
   work, so neither can be sent; matching them locally would bring back the broken counts for
   those lines. Combinations and negations were therefore dropped.
+  Lists saved by the earlier editor read the same, with one exception: a line like `blood guro`
+  that it kept as "Ignored: one tag per line" (after Undo on a split paste) now hides every
+  `blood` post and every `guro` post. Such lines are visible in Settings and can be edited there.
 - **Tags fixed per search.** Applying edits to open searches would shift every position under a
   partly reviewed search.
 - **The query wins.** Searching for a blacklisted tag (or selecting a blacklisted rating in the

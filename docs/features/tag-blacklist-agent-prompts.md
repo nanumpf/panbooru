@@ -1,5 +1,11 @@
 # Tag blacklist: implementation prompts
 
+> **Historical.** These prompts built the first version. Since then the editor dialog
+> (`BlacklistEditorDialog`), paste splitting (`splitPaste`), tag counts and Clear were replaced by
+> lists edited in place in Settings, with tags separated by any whitespace (`BlacklistField`,
+> `docs/superpowers/specs/2026-12-13-blacklist-settings-inline-design.md`). See
+> [tag-blacklist.md](tag-blacklist.md) for the current design.
+
 Prompts for coding agents that implement [tag-blacklist.md](tag-blacklist.md). The work is split
 so that most of it runs in parallel:
 

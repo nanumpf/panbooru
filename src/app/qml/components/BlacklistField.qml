@@ -39,6 +39,7 @@ Rectangle {
     property int suggestIndex: 0
     property int suggestToken: -1
     property int suggestStart: -1      // where the term the suggestions are for starts
+    property bool scrolling: false     // keepCaretVisible is moving the page
     property bool dismissed: true
     readonly property bool suggestOpen: area.activeFocus && !dismissed && suggestions.length > 0
 
@@ -88,7 +89,21 @@ Rectangle {
     Timer {
         id: checkTimer
         interval: 600
-        onTriggered: root.controller.lookupCategories(area.text)
+        onTriggered: if (root.controller) root.controller.lookupCategories(area.text)
+    }
+    // The on-screen keyboard slides in after focus: keep the caret line above it.
+    Connections {
+        target: Shell
+        function onKeyboardHeightChanged() { Qt.callLater(root.keepCaretVisible); }
+    }
+    // Scrolling the page by hand closes the suggestions, which would otherwise float over the
+    // page header or past the window (the popup lives in the overlay, outside the page's clip).
+    Connections {
+        target: root.suggestOpen ? root.scrollTarget : null
+        function onContentYChanged() {
+            if (!root.scrolling)
+                root.dismissed = true;
+        }
     }
     Connections {
         target: SourceController
@@ -161,7 +176,12 @@ Rectangle {
             y = bottom - visible;
         if (top < y)
             y = top;
-        f.contentY = Math.max(0, Math.min(y, Math.max(0, f.contentHeight - f.height)));
+        const target = Math.max(0, Math.min(y, Math.max(0, f.contentHeight - f.height)));
+        if (target === f.contentY)
+            return;
+        scrolling = true;
+        f.contentY = target;
+        scrolling = false;
     }
 
     // Ignored terms, and per line the distinct reasons joined.
@@ -223,7 +243,7 @@ Rectangle {
         }
 
         onTextChanged: {
-            if (root.loading || text === root.lastText)
+            if (root.loading || text === root.lastText || !root.controller)
                 return;
             root.lastText = text;
             root.controller.edit(root.list, text);
@@ -232,7 +252,7 @@ Rectangle {
             root.suggest();
         }
         onCursorPositionChanged: {
-            if (root.suggestions.length > 0
+            if (root.suggestions.length > 0 && root.controller
                 && (root.controller.termAt(text, cursorPosition) === ""
                     || root.termStart(cursorPosition) !== root.suggestStart))
                 root.dismissed = true;
@@ -244,6 +264,8 @@ Rectangle {
                 return;
             }
             root.dismissed = true;
+            if (!root.controller)
+                return; // the page is being torn down
             root.controller.flush();
             root.load(); // picks up a change made elsewhere while typing here
         }

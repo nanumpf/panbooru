@@ -183,6 +183,14 @@ private slots:
         r = c.acceptSuggestion("-insec", 6, "insect");
         QCOMPARE(r["text"].toString(), QString("-insect "));
         QCOMPARE(r["cursor"].toInt(), 8);
+
+        // A line break or tab already ends the term: no space before it.
+        r = c.acceptSuggestion("gore insec\nblood", 10, "insect");
+        QCOMPARE(r["text"].toString(), QString("gore insect\nblood"));
+        QCOMPARE(r["cursor"].toInt(), 11);
+        r = c.acceptSuggestion("insec\tblood", 5, "insect");
+        QCOMPARE(r["text"].toString(), QString("insect\tblood"));
+        QCOMPARE(r["cursor"].toInt(), 7);
     }
 
     void termAtWord()

@@ -15,9 +15,9 @@ namespace panbooru::core
 /// A list is plain text of terms separated by whitespace (spaces or line breaks): a tag (`gore`)
 /// or a rating (`rating:explicit`, also `rating:e`). Each term hides every post that has it; terms
 /// on one line are not combined. A line whose first non-space character is `#` is a comment;
-/// exceptions (`-tag`) and wildcards are reported and ignored. Tags are compared lowercase. Ratings are
-/// kept in one form: the lowercase full Gelbooru name (`general`, `sensitive`, `questionable`,
-/// `explicit`).
+/// exceptions (`-tag`) and wildcards are reported and ignored. Tags are compared lowercase.
+/// Ratings are kept in one form: the lowercase full Gelbooru name (`general`, `sensitive`,
+/// `questionable`, `explicit`).
 
 /// The terms that apply: tags (lowercase, no duplicates, in list order) and ratings (normalized,
 /// no duplicates, in list order). Empty means nothing is blacklisted.

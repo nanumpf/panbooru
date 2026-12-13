@@ -240,8 +240,12 @@ QVariantMap BlacklistController::acceptSuggestion(const QString &text, int curso
     const bool negative = end > start && text.at(start) == QLatin1Char('-');
     const QString term = (negative ? QStringLiteral("-") : QString()) + name;
     const QString rest = text.mid(end);
-    const QString space = rest.startsWith(QLatin1Char(' ')) ? QString() : QStringLiteral(" ");
-    return edited(text.left(start) + term + space + rest, start + term.size() + 1);
+    const qsizetype termEnd = start + term.size();
+    if (rest.startsWith(QLatin1Char('\n')))
+        return edited(text.left(start) + term + rest, termEnd); // the line break ends it
+    if (!rest.isEmpty() && rest.at(0).isSpace())
+        return edited(text.left(start) + term + rest, termEnd + 1); // step over it
+    return edited(text.left(start) + term + QLatin1Char(' ') + rest, termEnd + 1);
 }
 
 QString BlacklistController::termAt(const QString &text, int cursor) const
