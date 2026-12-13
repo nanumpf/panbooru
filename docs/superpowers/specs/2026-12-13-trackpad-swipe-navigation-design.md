@@ -21,7 +21,7 @@ commit in `docs/spec/SOURCE.md`).
   is the Compose app).
 - Anti-goal: one swipe moving more than one post; trackpad inertia after lift-off flipping a post;
   a pan of a zoomed image that hits the edge turning into a navigation; a blank or jumping frame
-  when the swipe completes; a mouse wheel (no phases) navigating.
+  when the swipe completes; a mouse wheel spin sliding or rubber-banding like a swipe.
 
 ## Behavior
 
@@ -56,7 +56,10 @@ commit in `docs/spec/SOURCE.md`).
   until it finishes. Keyboard navigation during a drag cancels the drag (snap back without
   animation) and then navigates. The open/close morph, `removing` and `closing` block swipes, as
   they block `move()`.
-- **Mouse wheels** send no phases (`Qt.NoScrollPhase`) and never navigate.
+- **Mouse wheels** (events with no phase, `Qt.NoScrollPhase`) act like the arrow keys at the
+  initial zoom: each notch (120 units of `angleDelta`, accumulated so high-resolution wheels add
+  up) steps one post through `move(±1)`, with no slide. Wheel down or right = next, up or left =
+  previous. Zoomed in, the wheel pans as today. (Owner's decision.)
 
 ## Approaches
 
@@ -79,7 +82,7 @@ commit in `docs/spec/SOURCE.md`).
   exposes `offset`, `axis` (none / horizontal / vertical), and on end an outcome (commit -1 / +1, or
   cancel) plus a release velocity. Pure logic, Qt Test coverage in a new `tests/tst_swipetracker.cpp`
   for: lock to axis, rubber band without neighbor, distance commit, flick commit, slow short drag
-  cancels, momentum ignored, mouse wheel (no phase) ignored.
+  cancels, momentum ignored, mouse wheel (no phase) steps one post per notch and accumulates partial notches.
 - **ViewerStage input:** the plain-`WheelHandler` routes phased events to the tracker when
   `atBaseline` (or video, or blurred), and to `panBy` otherwise, as now. Today the `input` item is
   disabled for video and blurred posts; the swipe handler needs to work there while the zoom, pan
