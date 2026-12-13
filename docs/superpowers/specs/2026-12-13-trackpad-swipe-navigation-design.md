@@ -52,8 +52,9 @@ commit in `docs/spec/SOURCE.md`).
   (`move(±1)`: direction, `goTo`, hide controls, prefetch). The neighbor preview stays on top, in
   the same place, until the real stage reports `ready` for the new post, then disappears; the
   existing post-change transition is skipped for swipe-initiated moves so nothing animates twice.
-- **Interruptions:** a new gesture starting while a commit/spring-back animation runs is ignored
-  until it finishes. Keyboard navigation during a drag cancels the drag (snap back without
+- **Interruptions:** a new gesture starting while a commit slide runs lands it at once and takes
+  over (a spring-back just stops), so quick successive swipes all count. (Changed after the
+  owner's trackpad test: ignoring them dropped 9 of ~50 swipes.) Keyboard navigation during a drag cancels the drag (snap back without
   animation) and then navigates. The open/close morph, `removing` and `closing` block swipes, as
   they block `move()`.
 - **Mouse wheels** (events with no phase, `Qt.NoScrollPhase`) act like the arrow keys at the

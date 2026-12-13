@@ -209,10 +209,19 @@ FocusScope {
         width: Math.max(1, stage.width - root.reserved)
         canPrevious: (root.posts, root.revealed, root.current !== null && root.stepTarget(-1) >= 0)
         canNext: (root.posts, root.revealed, root.current !== null && root.stepTarget(1) >= 0)
-        busy: root.swipeAnimating || root.removing || root.morphPhase !== "" || root.closing
+        busy: root.removing || root.morphPhase !== "" || root.closing
         onOffsetChanged: if (dragging) root.slideX = offset
-        // A new drag takes over from a landed swipe still waiting for its post.
-        onDraggingChanged: if (dragging) root.swipeHeld = null
+        // A new drag lands a slide still running (or drops a spring-back) and takes over, also
+        // from a landed swipe still waiting for its post: quick successive swipes all count.
+        onDraggingChanged: {
+            if (!dragging)
+                return;
+            if (root.swipeStep !== 0)
+                root.finishSwipe();
+            else
+                swipeSlide.stop();
+            root.swipeHeld = null;
+        }
         onReleased: (step, velocity) => root.swipeReleased(step)
     }
     NumberAnimation {
@@ -225,7 +234,7 @@ FocusScope {
     function handleWheel(event) {
         if (event.phase === Qt.NoScrollPhase) {
             const n = swipe.wheelSteps(event.angleDelta.x, event.angleDelta.y, event.inverted);
-            if (swipe.dragging || swipeAnimating)
+            if (swipe.dragging)
                 return;
             for (let k = 0; k < Math.abs(n); ++k)
                 move(n > 0 ? 1 : -1);

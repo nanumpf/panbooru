@@ -9,7 +9,7 @@
 ///
 ///   SwipeTracker {
 ///       id: swipe
-///       width: stage.width; canPrevious: ...; canNext: ...; busy: animating
+///       width: stage.width; canPrevious: ...; canNext: ...; busy: removing
 ///       onReleased: (step, velocity) => ...   // -1 previous, +1 next, 0 spring back
 ///   }
 ///   WheelHandler { onWheel: event => event.phase === Qt.NoScrollPhase
