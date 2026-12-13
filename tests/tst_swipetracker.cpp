@@ -1,0 +1,221 @@
+#include "swipetracker.h"
+
+#include <QSignalSpy>
+#include <QtTest>
+
+namespace {
+
+constexpr int Begin = Qt::ScrollBegin;
+constexpr int Update = Qt::ScrollUpdate;
+constexpr int End = Qt::ScrollEnd;
+constexpr int Momentum = Qt::ScrollMomentum;
+
+struct Clock
+{
+    double now = 1000;
+};
+
+// Feeds one gesture: Begin, one Update per dx (msPerEvent apart), then End unless `end` is false.
+void drag(SwipeTracker &t, Clock &c, const QList<double> &dxs, double msPerEvent,
+          bool inverted = true, bool end = true)
+{
+    t.feed(Begin, 0, 0, inverted, c.now);
+    for (double dx : dxs) {
+        c.now += msPerEvent;
+        t.feed(Update, dx, 0, inverted, c.now);
+    }
+    if (end) {
+        c.now += msPerEvent;
+        t.feed(End, 0, 0, inverted, c.now);
+    }
+}
+
+QList<double> repeat(double dx, int n)
+{
+    return QList<double>(n, dx);
+}
+
+} // namespace
+
+class TstSwipeTracker : public QObject
+{
+    Q_OBJECT
+private:
+    static void setup(SwipeTracker &t)
+    {
+        t.setWidth(1000);
+        t.setCanPrevious(true);
+        t.setCanNext(true);
+    }
+private slots:
+    void locksHorizontal()
+    {
+        SwipeTracker t;
+        setup(t);
+        Clock c;
+        drag(t, c, {10}, 10, true, false);
+        QVERIFY(t.dragging());
+        QCOMPARE(t.offset(), 10.0);
+    }
+    void locksVertical()
+    {
+        SwipeTracker t;
+        setup(t);
+        QSignalSpy released(&t, &SwipeTracker::released);
+        QVERIFY(t.feed(Begin, 0, 0, true, 0));
+        QVERIFY(t.feed(Update, 2, 10, true, 10));
+        QVERIFY(t.feed(Update, 50, 0, true, 20));
+        QVERIFY(!t.dragging());
+        QCOMPARE(t.offset(), 0.0);
+        QVERIFY(t.feed(End, 0, 0, true, 30));
+        QCOMPARE(released.count(), 0);
+    }
+    void followsFingersWhenNotInverted()
+    {
+        SwipeTracker t;
+        setup(t);
+        Clock c;
+        drag(t, c, {-10}, 10, false, false);
+        QCOMPARE(t.offset(), 10.0);
+    }
+    void distanceCommit()
+    {
+        SwipeTracker t;
+        setup(t);
+        QSignalSpy released(&t, &SwipeTracker::released);
+        Clock c;
+        drag(t, c, repeat(-10, 40), 40);
+        QCOMPARE(released.count(), 1);
+        QCOMPARE(released.at(0).at(0).toInt(), 1);
+        drag(t, c, repeat(10, 40), 40);
+        QCOMPARE(released.count(), 2);
+        QCOMPARE(released.at(1).at(0).toInt(), -1);
+        drag(t, c, repeat(-10, 30), 40);
+        QCOMPARE(released.count(), 3);
+        QCOMPARE(released.at(2).at(0).toInt(), 0);
+        QCOMPARE(t.offset(), 0.0);
+        QVERIFY(!t.dragging());
+    }
+    void flickCommit()
+    {
+        SwipeTracker t;
+        setup(t);
+        QSignalSpy released(&t, &SwipeTracker::released);
+        Clock c;
+        drag(t, c, repeat(-15, 3), 8);
+        QCOMPARE(released.count(), 1);
+        QCOMPARE(released.at(0).at(0).toInt(), 1);
+        QVERIFY(released.at(0).at(1).toDouble() < -0.5);
+    }
+    void slowShortCancels()
+    {
+        SwipeTracker t;
+        setup(t);
+        QSignalSpy released(&t, &SwipeTracker::released);
+        Clock c;
+        drag(t, c, repeat(-3, 10), 50);
+        QCOMPARE(released.count(), 1);
+        QCOMPARE(released.at(0).at(0).toInt(), 0);
+    }
+    void rubberBandWithoutNeighbor()
+    {
+        SwipeTracker t;
+        setup(t);
+        t.setCanNext(false);
+        QSignalSpy released(&t, &SwipeTracker::released);
+        Clock c;
+        drag(t, c, repeat(-10, 10), 10, true, false);
+        QCOMPARE(t.offset(), -30.0);
+        for (int i = 0; i < 60; ++i) {
+            c.now += 5;
+            t.feed(Update, -20, 0, true, c.now);
+        }
+        c.now += 5;
+        t.feed(End, 0, 0, true, c.now);
+        QCOMPARE(released.count(), 1);
+        QCOMPARE(released.at(0).at(0).toInt(), 0);
+        // The other direction is unaffected.
+        drag(t, c, repeat(10, 10), 10, true, false);
+        QCOMPARE(t.offset(), 100.0);
+    }
+    void momentumEndsGesture()
+    {
+        SwipeTracker t;
+        setup(t);
+        QSignalSpy released(&t, &SwipeTracker::released);
+        Clock c;
+        drag(t, c, repeat(-10, 40), 20, true, false);
+        c.now += 10;
+        QVERIFY(t.feed(Momentum, -5, 0, true, c.now));
+        c.now += 10;
+        t.feed(Momentum, -5, 0, true, c.now);
+        QCOMPARE(released.count(), 1);
+        QCOMPARE(released.at(0).at(0).toInt(), 1);
+    }
+    void momentumAfterReleaseIgnored()
+    {
+        SwipeTracker t;
+        setup(t);
+        QSignalSpy released(&t, &SwipeTracker::released);
+        Clock c;
+        drag(t, c, repeat(-10, 40), 40);
+        QCOMPARE(released.count(), 1);
+        for (int i = 0; i < 10; ++i) {
+            c.now += 10;
+            QVERIFY(t.feed(Momentum, -8, 0, true, c.now));
+        }
+        QCOMPARE(t.offset(), 0.0);
+        QVERIFY(!t.dragging());
+        QCOMPARE(released.count(), 1);
+    }
+    void beginWhileBusyIgnored()
+    {
+        SwipeTracker t;
+        setup(t);
+        QSignalSpy released(&t, &SwipeTracker::released);
+        Clock c;
+        t.setBusy(true);
+        drag(t, c, repeat(-10, 40), 20, true, false);
+        QCOMPARE(t.offset(), 0.0);
+        // Busy ends mid-gesture: the rest of that gesture is still ignored.
+        t.setBusy(false);
+        c.now += 20;
+        t.feed(Update, -10, 0, true, c.now);
+        t.feed(End, 0, 0, true, c.now + 20);
+        QCOMPARE(released.count(), 0);
+        QCOMPARE(t.offset(), 0.0);
+        drag(t, c, repeat(-10, 40), 40);
+        QCOMPARE(released.count(), 1);
+    }
+    void cancelDropsGesture()
+    {
+        SwipeTracker t;
+        setup(t);
+        QSignalSpy released(&t, &SwipeTracker::released);
+        Clock c;
+        drag(t, c, repeat(-10, 20), 20, true, false);
+        t.cancel();
+        QCOMPARE(t.offset(), 0.0);
+        QVERIFY(!t.dragging());
+        c.now += 20;
+        t.feed(Update, -10, 0, true, c.now);
+        t.feed(End, 0, 0, true, c.now + 20);
+        QCOMPARE(t.offset(), 0.0);
+        QCOMPARE(released.count(), 0);
+    }
+    void wheelStepsPerNotch()
+    {
+        SwipeTracker t;
+        QCOMPARE(t.wheelSteps(0, -120, false), 1);
+        QCOMPARE(t.wheelSteps(0, 120, false), -1);
+        QCOMPARE(t.wheelSteps(0, 120, true), 1);
+        QCOMPARE(t.wheelSteps(-120, 0, false), 1);
+        QCOMPARE(t.wheelSteps(0, -60, false), 0);
+        QCOMPARE(t.wheelSteps(0, -60, false), 1);
+        QCOMPARE(t.wheelSteps(0, -240, false), 2);
+        QCOMPARE(t.wheelSteps(-10, 120, false), -1);
+    }
+};
+
+QTEST_GUILESS_MAIN(TstSwipeTracker)
+#include "tst_swipetracker.moc"

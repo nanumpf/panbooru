@@ -1,0 +1,101 @@
+#pragma once
+
+#include <QList>
+#include <QObject>
+#include <QQmlEngine>
+
+/// Trackpad swipe and mouse-wheel stepping for the viewer
+/// (docs/superpowers/specs/2026-12-13-trackpad-swipe-navigation-design.md).
+///
+///   SwipeTracker {
+///       id: swipe
+///       width: stage.width; canPrevious: ...; canNext: ...; busy: animating
+///       onReleased: (step, velocity) => ...   // -1 previous, +1 next, 0 spring back
+///   }
+///   WheelHandler { onWheel: event => event.phase === Qt.NoScrollPhase
+///       ? steps = swipe.wheelSteps(event.angleDelta.x, event.angleDelta.y, event.inverted)
+///       : swipe.feed(event.phase, event.pixelDelta.x, event.pixelDelta.y, event.inverted, Date.now()) }
+///
+/// Phased events (trackpad): a gesture locks to an axis after 8 px. A vertical gesture is
+/// swallowed whole. A horizontal one follows the fingers (`offset`, + = content moved right,
+/// whatever the natural-scrolling setting), rubber-banded (x0.3) toward a side with no neighbor.
+/// Lift-off (ScrollEnd, or the first ScrollMomentum) emits `released` once: commit when the
+/// offset reaches width / 3, or on a flick (>= 0.5 px/ms over the last 80 ms, in the drag
+/// direction, offset >= 24 px); never toward a side with no neighbor. Momentum after that, a
+/// gesture begun while `busy`, and the rest of a `cancel`led gesture are ignored.
+///
+/// Unphased events (mouse wheel): `wheelSteps` returns whole steps (+ = next: wheel down or
+/// right), one per 120 units of angle delta on the dominant axis, keeping the remainder.
+class SwipeTracker : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(double width READ width WRITE setWidth NOTIFY widthChanged FINAL)
+    Q_PROPERTY(bool canPrevious READ canPrevious WRITE setCanPrevious NOTIFY canPreviousChanged FINAL)
+    Q_PROPERTY(bool canNext READ canNext WRITE setCanNext NOTIFY canNextChanged FINAL)
+    Q_PROPERTY(bool busy READ busy WRITE setBusy NOTIFY busyChanged FINAL)
+    Q_PROPERTY(double offset READ offset NOTIFY offsetChanged FINAL)
+    Q_PROPERTY(bool dragging READ dragging NOTIFY draggingChanged FINAL)
+public:
+    explicit SwipeTracker(QObject *parent = nullptr) : QObject(parent) {}
+
+    static constexpr double axisLockPx = 8;
+    static constexpr double commitFraction = 1.0 / 3.0;
+    static constexpr double flickVelocity = 0.5; // px/ms
+    static constexpr double flickMinOffset = 24;
+    static constexpr double rubberBand = 0.3;
+    static constexpr double velocityWindowMs = 80;
+    static constexpr double notch = 120;
+
+    double width() const { return m_width; }
+    void setWidth(double width);
+    bool canPrevious() const { return m_canPrevious; }
+    void setCanPrevious(bool can);
+    bool canNext() const { return m_canNext; }
+    void setCanNext(bool can);
+    bool busy() const { return m_busy; }
+    void setBusy(bool busy);
+    double offset() const { return m_offset; }
+    bool dragging() const { return m_state == State::Horizontal; }
+
+    /// One phased wheel event (`phase` is a Qt::ScrollPhase). Returns true when the event
+    /// belongs to a swipe gesture (the caller accepts it).
+    Q_INVOKABLE bool feed(int phase, double dx, double dy, bool inverted, double timeMs);
+    /// One unphased wheel event: whole steps to take (+ = next).
+    Q_INVOKABLE int wheelSteps(double angleX, double angleY, bool inverted);
+    /// Drops the live gesture without `released`; its remaining events are ignored.
+    Q_INVOKABLE void cancel();
+
+signals:
+    void widthChanged();
+    void canPreviousChanged();
+    void canNextChanged();
+    void busyChanged();
+    void offsetChanged();
+    void draggingChanged();
+    void released(int step, double velocity);
+
+private:
+    enum class State { Idle, Undecided, Horizontal, Ignored };
+    struct Sample
+    {
+        double time;
+        double offset;
+    };
+    void setState(State state);
+    void setOffset(double offset);
+    double shown(double raw) const;
+    double velocity() const;
+    void release();
+
+    double m_width = 1;
+    bool m_canPrevious = false;
+    bool m_canNext = false;
+    bool m_busy = false;
+    State m_state = State::Idle;
+    double m_rawX = 0;
+    double m_rawY = 0;
+    double m_offset = 0;
+    QList<Sample> m_samples;
+    double m_wheelRemainder = 0;
+};
