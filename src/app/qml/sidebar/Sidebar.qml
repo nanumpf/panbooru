@@ -257,11 +257,14 @@ Item {
                 NumberAnimation { id: settle; target: lift; property: "y"; to: 0; duration: 140; easing.type: Easing.OutQuad }
                 // Draws the row with its pick-up point at `pointerY` (list content coordinates) and
                 // moves it to the slot its middle is over.
+                // Rows start at originY, not 0: it drifts once rows are added, removed or moved
+                // while the list is scrolled (also during this drag).
                 function follow(pointerY) {
                     settle.stop();
-                    dragTop = Math.max(0, Math.min(viewList.contentHeight - height, pointerY - pressY));
+                    const first = viewList.originY;
+                    dragTop = Math.max(first, Math.min(first + viewList.contentHeight - height, pointerY - pressY));
                     lift.y = dragTop - viewRow.y;
-                    const to = Math.max(0, Math.min(viewList.count - 1, Math.floor((dragTop + height / 2) / height)));
+                    const to = Math.max(0, Math.min(viewList.count - 1, Math.floor((dragTop - first + height / 2) / height)));
                     if (to !== viewRow.index)
                         Workspace.moveView(viewRow.id, to);
                 }
