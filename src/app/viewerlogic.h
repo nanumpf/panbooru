@@ -19,10 +19,11 @@
 ///                                   shows <tn> (translator's note) as small italic on its own
 ///                                   line, drops every other tag (keeping its text), escapes the
 ///                                   rest
-///   noteBubble(box, w, h, areaW, areaH, topInset, rightInset) -> {x, y}: a note's text bubble
+///   noteBubble(box, w, h, areaW, areaH, avoid, rightInset) -> {x, y}: a note's text bubble
 ///                                   right of its box (left when it does not fit), clamped into
-///                                   the area minus the band the viewer controls take at the top
-///                                   (`topInset`) and the open details panel (`rightInset`)
+///                                   the area minus the open details panel (`rightInset`), and
+///                                   pushed below any of the `avoid` rects ({x, y, width,
+///                                   height}: the viewer's controls) it would cover
 ///   noteText: translator's notes (<tn>) come out smaller and dimmer
 class ViewerLogic : public QObject
 {
@@ -39,7 +40,8 @@ public:
     Q_INVOKABLE QString noteText(const QString &body) const;
     Q_INVOKABLE QVariantMap noteBubble(const QVariantMap &box, double bubbleWidth,
                                        double bubbleHeight, double areaWidth, double areaHeight,
-                                       double topInset = 0, double rightInset = 0) const;
+                                       const QVariantList &avoid = {},
+                                       double rightInset = 0) const;
     Q_INVOKABLE bool isBlurred(const QVariantMap &post, const QVariantMap &revealed) const;
     Q_INVOKABLE bool wantsMore(int index, int count) const;
     Q_INVOKABLE QVariantMap afterRemoval(const QVariantList &posts, const QString &removedId) const;

@@ -133,19 +133,38 @@ private slots:
         // Right of the box (180 + 40 + 8).
         QCOMPARE(bubble->x(), 228.0);
         QCOMPARE(bubble->y(), 90.0);
-        // New notes (the next post) drop the bubble (after its fade).
+        // New notes (the next post) drop the bubble at once.
         layer->setProperty("notes", QVariantList{});
-        QTRY_VERIFY(!bubble->isVisible());
+        QVERIFY(!bubble->isVisible());
+    }
+
+    void switchingNotesSwapsAtOnce()
+    {
+        QQuickItem *layer = make(kLayer);
+        QQuickItem *bubble = bubbleOf(layer);
+        QQuickItem *label = bubble->property("label").value<QQuickItem *>();
+        layer->setProperty("hoveredIndex", 0);
+        layer->setProperty("hoveredIndex", 1);
+        QCOMPARE(label->property("text").toString(), QString("edge"));
+        QCOMPARE(bubble->opacity(), 1.0);
+    }
+
+    void boxesShowAtOnce()
+    {
+        QQuickItem *layer = make(kLayer);
+        for (QQuickItem *box : noteBoxes(layer))
+            QCOMPARE(box->opacity(), 1.0);
     }
 
     void bubbleKeepsClearOfTheControls()
     {
         QQuickItem *layer = make(kLayer);
         QQuickItem *bubble = bubbleOf(layer);
-        layer->setProperty("topInset", 120);
-        layer->setProperty("hoveredIndex", 0); // Box at y 90.
+        // A control right of the box (where the bubble would go): the bubble drops below it.
+        layer->setProperty("avoid", QVariantList{QVariantMap{{"x", 200}, {"y", 0}, {"width", 400}, {"height", 112}}});
+        layer->setProperty("hoveredIndex", 0); // Box at (180, 90).
         QCOMPARE(bubble->y(), 120.0);
-        layer->setProperty("topInset", 0);
+        layer->setProperty("avoid", QVariantList{});
         QCOMPARE(bubble->y(), 90.0);
         layer->setProperty("rightInset", 760); // Too little room on the right: left of the box.
         QVERIFY(bubble->x() + bubble->width() <= 180);
@@ -162,9 +181,9 @@ private slots:
         QQuickItem *label = bubble->property("label").value<QQuickItem *>();
         QVERIFY(label);
         QCOMPARE(label->property("font").value<QFont>().pixelSize(), 14);
-        // Fades in rather than popping.
-        QVERIFY(bubble->opacity() < 1.0);
-        QTRY_COMPARE(bubble->opacity(), 1.0);
+        // Shows at once: no fade.
+        QCOMPARE(bubble->opacity(), 1.0);
+        QVERIFY(bubble->isVisible());
     }
 
 

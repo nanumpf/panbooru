@@ -31,8 +31,8 @@ Item {
     property real slideX: 0
     /// A plain wheel event at the initial zoom (or on a video / blurred post): swipe or step.
     signal navigateWheel(var event)
-    /// Band at the top the viewer controls take right now (note bubbles stay below it).
-    property real notesTopInset: 0
+    /// The viewer controls on screen, in this item's coordinates (note bubbles keep clear).
+    property var notesAvoid: []
     /// Box of the displayed artwork in this item's coordinates (the morph lands on it).
     function displayRect() {
         return { left: zoomCtl.imageLeft, top: zoomCtl.imageTop,
@@ -333,6 +333,7 @@ Item {
         acceptedButtons: Qt.NoButton
         enabled: !root.mediaHidden
         onWheel: event => {
+            console.log("WHEELPROBE", event.phase, event.pixelDelta.x, event.pixelDelta.y, event.angleDelta.x, event.angleDelta.y, event.inverted, Date.now(), "slideX", root.slideX);
             if (event.modifiers !== Qt.NoModifier) {
                 event.accepted = false;
                 return;
@@ -407,12 +408,9 @@ Item {
     NotesLayer {
         anchors.fill: parent
         transform: Translate { x: root.slideX }
-        readonly property bool shown: root.notesShown && notes.length > 0 && root.ready
-                                      && !root.mediaHidden && !root.blurred && !root.isVideo
-        opacity: shown ? 1 : 0
-        visible: opacity > 0
-        Behavior on opacity { NumberAnimation { duration: Theme.fastMs; easing.type: Easing.OutCubic } }
-        topInset: root.notesTopInset
+        visible: root.notesShown && notes.length > 0 && root.ready && !root.mediaHidden
+                 && !root.blurred && !root.isVideo
+        avoid: root.notesAvoid
         rightInset: root.reservedRight
         notes: root.notes
         postWidth: root.pw

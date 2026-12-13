@@ -78,22 +78,27 @@ private slots:
         QCOMPARE(at(logic.noteBubble(box(10, 10, 980, 30), 300, 80, 1000, 800)), QPointF(692, 10));
     }
 
-    void bubbleStaysBelowTheControls()
+    void bubbleStaysClearOfTheControls()
     {
         ViewerLogic logic;
-        // A note near the top: the bubble starts below the 72 px the viewer controls take.
-        QCOMPARE(at(logic.noteBubble(box(600, 20, 50, 30), 200, 80, 1000, 800, 72, 0)),
-                 QPointF(658, 72));
-        // Without controls the top margin is the usual 8 px.
-        QCOMPARE(at(logic.noteBubble(box(600, 20, 50, 30), 200, 80, 1000, 800, 0, 0)),
-                 QPointF(658, 20));
+        // The back button (top left) and the icon bar (top right).
+        const QVariantList avoid{box(20, 20, 44, 44), box(700, 8, 292, 48)};
+        // Under the icon bar: pushed below it, 8 px clear.
+        QCOMPARE(at(logic.noteBubble(box(600, 20, 50, 30), 200, 80, 1000, 800, avoid)),
+                 QPointF(658, 64));
+        // At the top left, beside the back button but not under it: stays where it is.
+        QCOMPARE(at(logic.noteBubble(box(80, 20, 50, 30), 200, 80, 1000, 800, avoid)),
+                 QPointF(138, 20));
+        // Over the back button: pushed below it.
+        QCOMPARE(at(logic.noteBubble(box(0, 10, 10, 30), 200, 80, 1000, 800, avoid)),
+                 QPointF(18, 72));
     }
 
     void bubbleAvoidsThePanel()
     {
         ViewerLogic logic;
         // A 310 px panel on the right: 658 + 200 > 1000 - 310 - 8, so the bubble goes left.
-        QCOMPARE(at(logic.noteBubble(box(600, 200, 50, 30), 200, 80, 1000, 800, 0, 310)),
+        QCOMPARE(at(logic.noteBubble(box(600, 200, 50, 30), 200, 80, 1000, 800, {}, 310)),
                  QPointF(392, 200));
     }
 };

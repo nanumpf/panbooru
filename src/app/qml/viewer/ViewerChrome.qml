@@ -171,6 +171,15 @@ Item {
         }
     }
 
+    /// The back button and icon bar while they are on screen, in this item's coordinates (note
+    /// bubbles keep clear of them).
+    readonly property var controlRects: {
+        const out = [];
+        for (const item of [back, bar])
+            if (item.visible)
+                out.push({ x: item.x, y: item.y, width: item.width, height: item.height });
+        return out;
+    }
     readonly property bool pointerOverControls: back.visible && backHover.hovered
         || bar.visible && barHover.hovered
     HoverHandler { id: backHover; parent: back }

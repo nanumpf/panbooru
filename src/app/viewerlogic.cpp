@@ -118,8 +118,8 @@ QString ViewerLogic::noteText(const QString &body) const
 }
 
 QVariantMap ViewerLogic::noteBubble(const QVariantMap &box, double bubbleWidth, double bubbleHeight,
-                                    double areaWidth, double areaHeight, double topInset,
-                                    double rightInset) const
+                                    double areaWidth, double areaHeight,
+                                    const QVariantList &avoid, double rightInset) const
 {
     constexpr double gap = 8;
     constexpr double margin = 8;
@@ -129,11 +129,30 @@ QVariantMap ViewerLogic::noteBubble(const QVariantMap &box, double bubbleWidth, 
     const double right = bx + bw + gap;
     const double left = bx - gap - bubbleWidth;
     const double rightEdge = areaWidth - std::max(0.0, rightInset) - margin;
-    const double top = std::max(margin, topInset);
     double x = right;
     if (right + bubbleWidth > rightEdge && left >= margin)
         x = left;
     x = std::max(margin, std::min(x, rightEdge - bubbleWidth));
-    const double y = std::max(top, std::min(by, areaHeight - margin - bubbleHeight));
+    double y = std::max(margin, std::min(by, areaHeight - margin - bubbleHeight));
+
+    // Below every control it would cover (the rects are few; a push can land on another one).
+    for (int pass = 0; pass <= avoid.size(); ++pass) {
+        bool moved = false;
+        for (const QVariant &v : avoid) {
+            const QVariantMap r = v.toMap();
+            const double rx = r.value(QStringLiteral("x")).toDouble();
+            const double ry = r.value(QStringLiteral("y")).toDouble();
+            const double rw = r.value(QStringLiteral("width")).toDouble();
+            const double rh = r.value(QStringLiteral("height")).toDouble();
+            const bool overlaps = x < rx + rw && x + bubbleWidth > rx && y < ry + rh &&
+                                  y + bubbleHeight > ry;
+            if (overlaps && rw > 0 && rh > 0) {
+                y = ry + rh + gap;
+                moved = true;
+            }
+        }
+        if (!moved)
+            break;
+    }
     return {{QStringLiteral("x"), x}, {QStringLiteral("y"), y}};
 }

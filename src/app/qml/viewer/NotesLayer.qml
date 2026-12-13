@@ -18,9 +18,9 @@ Item {
     property real imageTop: 0
     property real imageWidth: 1
     property real imageHeight: 1
-    /// Room the bubble keeps clear of: the band the viewer controls take at the top (0 while they
-    /// are hidden) and the open details panel on the right.
-    property real topInset: 0
+    /// What the bubble keeps clear of: the viewer controls on screen ([{x, y, width, height}] in
+    /// this item's coordinates, [] while they are hidden) and the open details panel on the right.
+    property var avoid: []
     property real rightInset: 0
 
     property int hoveredIndex: -1
@@ -75,12 +75,6 @@ Item {
             height: rect.height
             visible: width > 0 && height > 0
 
-            // Fades in when the notes arrive instead of popping in.
-            opacity: 0
-            NumberAnimation on opacity {
-                from: 0; to: 1; duration: Theme.fastMs; easing.type: Easing.OutCubic
-            }
-
             // Two-tone outline (dark outside, light inside) so the box reads on bright and dark
             // artwork alike; the hovered box's inner line takes the accent, tying it to its bubble.
             Rectangle {
@@ -112,59 +106,18 @@ Item {
         }
     }
 
-    // The note's text: a lightly darkened see-through card beside its box. It fades and slides
-    // out from the box's side; moving to another note dips it briefly and swaps the text.
-    onActiveIndexChanged: {
-        const next = activeIndex >= 0 && activeIndex < notes.length ? notes[activeIndex] : null;
-        if (!next) {
-            bubble.shown = false;
-            return;
-        }
-        if (bubble.shown && bubble.note !== null && bubble.note !== next) {
-            bubble.pending = next;
-            swap.restart();
-        } else {
-            swap.stop();
-            bubble.note = next;
-        }
-        bubble.shown = true;
-    }
-    Timer {
-        id: swap
-        interval: Theme.hoverMs
-        onTriggered: {
-            bubble.note = bubble.pending;
-            bubble.pending = null;
-        }
-    }
-
+    // The note's text: a lightly darkened see-through card beside its box. It shows and changes
+    // at once (no animation).
     Rectangle {
         id: bubble
-        property var note: null
-        property var pending: null
-        property bool shown: false
-        readonly property bool swapping: swap.running
+        readonly property var note: root.activeIndex >= 0 && root.activeIndex < root.notes.length
+            ? root.notes[root.activeIndex] : null
         readonly property alias label: label
-        readonly property var noteBox: note ? root.boxOf(note) : ({ x: 0, y: 0, width: 0, height: 0 })
         readonly property var place: note
-            ? ViewerLogic.noteBubble(noteBox, width, height, root.width, root.height,
-                                     root.topInset, root.rightInset)
+            ? ViewerLogic.noteBubble(root.boxOf(note), width, height, root.width, root.height,
+                                     root.avoid, root.rightInset)
             : ({ x: 0, y: 0 })
-        /// The bubble sits right of its box (slides in from the left) or left of it.
-        readonly property bool onRight: place.x >= noteBox.x
-
-        opacity: shown && !swapping ? 1 : 0
-        visible: shown || opacity > 0
-        Behavior on opacity {
-            NumberAnimation {
-                duration: bubble.shown && !bubble.swapping ? Theme.fastMs : Theme.hoverMs
-                easing.type: Easing.OutCubic
-            }
-        }
-        transform: Translate {
-            x: bubble.shown && !bubble.swapping ? 0 : (bubble.onRight ? -4 : 4)
-            Behavior on x { NumberAnimation { duration: Theme.fastMs; easing.type: Easing.OutCubic } }
-        }
+        visible: note !== null
 
         x: place.x
         y: place.y

@@ -821,8 +821,8 @@ FocusScope {
         blurred: root.blurred
         notes: root.notes
         notesShown: root.notesShown && root.morphPhase === "" && !root.closing
-        // The back button and icon bar (top 20 + 44 px) plus a gap, below the system bar.
-        notesTopInset: root.controlsShown ? root.SafeArea.margins.top + 72 : root.SafeArea.margins.top
+        notesAvoid: chrome.controlRects.map(r => ({ x: r.x + chrome.x - stage.x, y: r.y + chrome.y - stage.y,
+                                                     width: r.width, height: r.height }))
         reservedRight: root.reserved
         cursorHidden: !root.controlsShown && !chrome.pointerOverControls
         slideX: root.slideX
