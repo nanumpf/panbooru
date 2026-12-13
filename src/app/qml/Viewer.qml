@@ -602,6 +602,8 @@ FocusScope {
             toggleAlbum(true);
         } else if (matches(event, "download")) {
             download();
+        } else if (matches(event, "open-source")) {
+            openExternal();
         } else if (matches(event, "fullscreen", Qt.Key_F)) {
             toggleFullscreen();
         } else if (matches(event, "details", Qt.Key_I)) {

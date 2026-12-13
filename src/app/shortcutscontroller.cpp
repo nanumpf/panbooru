@@ -33,6 +33,8 @@ const QList<Definition> &definitionList()
         {"album", "Album picker",
          "Toggle the album picker, or the armed album, for the open image or the hovered tile"},
         {"download", "Download", "Download the original of the open image or the hovered tile"},
+        {"open-source", "Open booru page",
+         "Open the Gelbooru page of the open image or the hovered tile in the browser"},
         {"play", "Play or pause", "Video playback"},
         {"seek-back", "Seek back", "Video backward 10 seconds"},
         {"seek-forward", "Seek forward", "Video forward 10 seconds"},
@@ -66,6 +68,7 @@ const ShortcutMap &appDefaults()
         m.insert("details", {c("i")});
         m.insert("notes", {c("n")});
         m.insert("download", {c("s", true)});
+        m.insert("open-source", {c("b")});
         m.insert("play", {c(" ")});
         m.insert("seek-back", {c("j")});
         m.insert("seek-forward", {c("l")});

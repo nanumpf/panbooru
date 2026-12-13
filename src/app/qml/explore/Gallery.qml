@@ -429,8 +429,9 @@ Item {
         if (source === "gelbooru" && progressTracking)
             items.push({ id: "progress", label: qsTr("Mark reviewed up to here"), icon: "check" });
         items.push({ id: "download", label: qsTr("Download"), icon: "download" });
-        if (post.remoteId || source === "gelbooru")
-            items.push({ id: "source", label: qsTr("Open booru page"), icon: "external" });
+        if (hasSource(post))
+            items.push({ id: "source", label: qsTr("Open booru page"), icon: "external",
+                         shortcut: Shortcuts.label("open-source") });
         if (removable)
             items.push({ id: "remove", label: source === "favorites" ? qsTr("Remove from Favorites")
                                                                       : qsTr("Remove from album"),
@@ -449,6 +450,15 @@ Item {
         _menuAnchor = anchor;
         _menuPoint = Qt.point(anchor.width / 2, anchor.height);
         menu.show(anchor, anchor.width / 2, anchor.height, items);
+    }
+
+    function hasSource(post) {
+        return !!post && (!!post.remoteId || source === "gelbooru");
+    }
+    function openSource(post) {
+        if (hasSource(post))
+            Qt.openUrlExternally("https://gelbooru.com/index.php?page=post&s=view&id="
+                                 + Api.encode(String(post.remoteId || post.id)));
     }
 
     property var _menuPost: null
@@ -474,10 +484,7 @@ Item {
             case "favorite": root.toggleFavorite(post); break;
             case "progress": root.progressRequested(post); break;
             case "download": root.downloadPost(post); break;
-            case "source":
-                Qt.openUrlExternally("https://gelbooru.com/index.php?page=post&s=view&id="
-                                     + Api.encode(String(post.remoteId || post.id)));
-                break;
+            case "source": root.openSource(post); break;
             case "remove": root.removeRequested([post.id]); break;
             }
         }
@@ -745,8 +752,8 @@ Item {
         }
     }
 
-    /// Handles a favorite / album / download key for this gallery; false when it is not one or
-    /// there is nothing to act on.
+    /// Handles a favorite / album / download / open-source key for this gallery; false when it is
+    /// not one or there is nothing to act on.
     function actionKey(event) {
         // Not under the viewer or a menu; this gallery's own picker may be open (S closes it).
         if (Shell.compact || !visible || Layers.depth > (Layers.has(picker) ? 1 : 0))
@@ -758,6 +765,7 @@ Item {
         if (Shortcuts.matches(event, "favorite")) action = "favorite";
         else if (Shortcuts.matches(event, "album")) action = "album";
         else if (Shortcuts.matches(event, "download")) action = "download";
+        else if (Shortcuts.matches(event, "open-source")) action = "source";
         else if (plainShiftS) action = "picker";
         else return false;
 
@@ -773,6 +781,13 @@ Item {
         const tile = hovered && hovered.post.id === target.id ? hovered
                    : focused && focused.post.id === target.id ? focused
                    : hovered && _pointerMoved ? hovered : focused;
+        // One page, never one per selected post: the tile under the pointer or with focus.
+        if (action === "source") {
+            if (!tile || !hasSource(tile.post))
+                return false;
+            openSource(tile.fullPost());
+            return true;
+        }
         if (target.kind === "selection") {
             if (action === "favorite") bulkFavorite();
             else if (action === "download") bulkDownload();

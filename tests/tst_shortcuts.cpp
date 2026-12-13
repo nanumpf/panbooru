@@ -77,6 +77,19 @@ private slots:
             listed |= d.toMap().value("id").toString() == "notes";
         QVERIFY(listed);
     }
+
+    void openSourceIsB()
+    {
+        ShortcutsController shortcuts;
+        const QVariantList chords = shortcuts.chords("open-source");
+        QCOMPARE(chords.size(), 1);
+        QCOMPARE(chords.first().toMap().value("key").toString(), QString("b"));
+        QCOMPARE(chords.first().toMap().value("mod").toBool(), false);
+        bool listed = false;
+        for (const QVariant &d : shortcuts.definitions())
+            listed |= d.toMap().value("id").toString() == "open-source";
+        QVERIFY(listed);
+    }
 };
 
 QTEST_GUILESS_MAIN(TstShortcuts)
