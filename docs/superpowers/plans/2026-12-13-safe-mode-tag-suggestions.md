@@ -6,7 +6,7 @@
 
 **Architecture:** Pure rules in `src/core/safemode` (when a tag is shown, when a stored check is fresh, which names can be searched literally). A new `TagSafety` object owned by `SourceService` checks tags (`<tag> rating:general` post count), caches results in a new `tag_safety` table, filters `autocomplete` replies in safe mode, and runs a paced warm-up over Gelbooru's top tags.
 
-**Tech Stack:** Qt 6 / C++20, QtSql via `DbThread`, Qt Test with `FakeHttpServer`; Kotlin only to copy the migration into `compose/`.
+**Tech Stack:** Qt 6 / C++20, QtSql via `DbThread`, Qt Test with `FakeHttpServer`.
 
 **Spec:** `docs/superpowers/specs/2026-12-13-safe-mode-tag-suggestions-design.md`
 
@@ -49,10 +49,11 @@
 - [ ] **Step 4: Run** `ctest --preset dev -R tst_safemode` — expected: PASS.
 - [ ] **Step 5: Commit** `git commit -m "Core: tag rules for safe-mode suggestions" -- src/core/safemode.h src/core/safemode.cpp tests/tst_safemode.cpp`
 
-### Task 2: Migration v10 (and its Compose copy)
+### Task 2: Migration v10
 
 **Files:**
-- Modify: `src/store/migrations.cpp`, `compose/store/src/main/kotlin/org/panbooru/store/Migrations.kt`, `compose/store/src/test/kotlin/org/panbooru/store/MigrationsTest.kt`
+- Modify: `src/store/migrations.cpp`
+- Compose is out of scope (owner's call): its `MigrationsTest` will report the new migration as missing until someone copies it there.
 - Test: `tests/tst_store.cpp` (already asserts `latestVersion()`; add the table check)
 
 **Interfaces:**
@@ -76,9 +77,9 @@ CREATE TABLE tag_safety_warmup (
 
 - [ ] **Step 1: Write a failing test** in `tst_store.cpp`, `tagSafetyTables`: on a freshly opened store, `insert into tag_safety values ('gelbooru','hat',10,100,1)` and `insert into tag_safety_warmup (source, next_page) values ('gelbooru', 0)` succeed, and `latestVersion() == 10`.
 - [ ] **Step 2: Run** `ctest --preset dev -R tst_store` — expected: FAIL (no such table).
-- [ ] **Step 3: Add `kV10`** with the SQL above (comment line `// v10: safe-mode tag checks (docs/superpowers/specs/2026-12-13-safe-mode-tag-suggestions-design.md).`) and `{10, QString::fromUtf8(kV10)}`. Copy it byte for byte into Compose as `V10` / `Migration(10, V10)`; in `MigrationsTest` change `(1..9)` to `(1..10)` and `9` to `10`.
-- [ ] **Step 4: Run** `ctest --preset dev -R tst_store` — PASS; and `cd compose && ./gradlew :store:testDebugUnitTest` — PASS. If the Compose toolchain isn't available here, say so in the hand-back rather than skipping silently.
-- [ ] **Step 5: Commit** the five files.
+- [ ] **Step 3: Add `kV10`** with the SQL above (comment line `// v10: safe-mode tag checks (docs/superpowers/specs/2026-12-13-safe-mode-tag-suggestions-design.md).`) and `{10, QString::fromUtf8(kV10)}`.
+- [ ] **Step 4: Run** `ctest --preset dev -R tst_store` — PASS.
+- [ ] **Step 5: Commit** `src/store/migrations.cpp` and `tests/tst_store.cpp`.
 
 ### Task 3: Checking and filtering autocomplete
 

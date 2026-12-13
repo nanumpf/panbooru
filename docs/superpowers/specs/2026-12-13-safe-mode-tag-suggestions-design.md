@@ -13,7 +13,7 @@ per-tag rating"). The owner wants those suggestions gone too.
   `SourceService::autocomplete`) leave out tags that are mostly explicit.
 - Goal: a suggestion's count in a safe workspace is its General count.
 - Non-goal: workspaces without safe mode. They behave as today and send no extra requests.
-- Non-goal: the Compose app (beyond copying the migration, below).
+- Non-goal: the Compose app, including its copy of the migrations (owner's call, for now).
 - Non-goal: typed queries. A typed tag still searches; the existing rewrite forces
   `rating:general`.
 - Anti-goal: an unsafe tag shown because a check failed, timed out or hasn't run (fail closed).
@@ -63,9 +63,8 @@ staleness is handled lazily by the 20%/90-day rule.
 
 **Network.** All requests through the existing `GelbooruClient`/`SafeFetcher`.
 
-**Compose.** Compose's `MigrationsTest` compares its copy of the migrations with
-`src/store/migrations.cpp`, so the new migration is copied into Compose's `Migrations` (and the
-version in the test bumped). Compose doesn't use the table.
+**Compose.** Out of scope for now. Its `MigrationsTest` compares its copy of the migrations with
+`src/store/migrations.cpp`, so it will report v10 as missing until the migration is copied there.
 
 **Docs.** SAFE-MODE-PLAN.md §5: replace the "isn't filtered" line with this behaviour.
 
