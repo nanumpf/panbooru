@@ -4,6 +4,7 @@
 #include "backend/source/gelbooruclient.h"
 #include "backend/source/datewalk.h"
 #include "backend/source/gelboorunormalize.h"
+#include "backend/source/tagsafety.h"
 
 #include <QHash>
 #include <functional>
@@ -56,7 +57,9 @@ public:
     void postById(const QString &id, Reply reply);
     /// `{tags: [{name, category, count}]}`.
     void tags(const QStringList &names, Reply reply);
-    /// `{suggestions: [{name, category, count}]}` for the last typed term.
+    /// `{suggestions: [{name, category, count}]}` for the last typed term. In a safe workspace the
+    /// suggestions go through TagSafety::filter: mostly explicit tags are left out and `count` is
+    /// the tag's General count.
     void autocomplete(const QString &pattern, Reply reply);
     /// Rate-limit state: `{limited, retryAfterMs, consecutiveFailures, api, media}`.
     void status(Reply reply);
@@ -86,6 +89,7 @@ public:
     void lookupTags(const QStringList &names, QObject *context, std::function<void(TagsResult)> done);
 
     GelbooruClient &client() { return m_client; }
+    TagSafety &tagSafety() { return m_tagSafety; }
     /// The error result for an upstream failure (also used by NotesService).
     static Result failureFor(const UpstreamResult &upstream);
     GelbooruFetcher *gelbooruFetcher() const;
@@ -103,6 +107,7 @@ private:
     QJsonObject settingsJson() const;
 
     GelbooruClient m_client;
+    TagSafety m_tagSafety;
     QHash<qint64, qint64> m_resolved; ///< Resolved instants: ids never move once assigned.
     std::optional<DatePost> m_newest;
     qint64 m_newestAt = 0;

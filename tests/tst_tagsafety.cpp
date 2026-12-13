@@ -1,0 +1,260 @@
+// Safe mode: tag suggestions leave out mostly explicit tags, judged by each tag's General post
+// count (docs/superpowers/specs/2026-12-13-safe-mode-tag-suggestions-design.md).
+
+#include "backend/net/gelboorufetcher.h"
+#include "backend/source/sourceservice.h"
+#include "backend/source/tagsafety.h"
+#include "backendtestutil.h"
+#include "fakehttpserver.h"
+#include "svccall.h"
+
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSqlQuery>
+#include <QUrlQuery>
+#include <QtTest>
+
+using namespace panbooru::backend;
+
+namespace
+{
+QByteArray fixture(const QString &name)
+{
+    QFile f(QFileInfo(QStringLiteral(__FILE__)).absolutePath() + "/fixtures/gelbooru/" + name);
+    if (!f.open(QIODevice::ReadOnly))
+        qFatal("missing fixture %s", qPrintable(name));
+    return f.readAll();
+}
+
+QUrlQuery queryOf(const FakeRequest &r)
+{
+    return QUrlQuery(QString::fromLatin1(r.target.mid(r.target.indexOf('?') + 1)));
+}
+
+QString param(const FakeRequest &r, const QString &key)
+{
+    return queryOf(r).queryItemValue(key, QUrl::FullyDecoded);
+}
+
+FakeResponse countResponse(qint64 n)
+{
+    return FakeResponse::json(
+        200, QJsonDocument(QJsonObject{{"@attributes", QJsonObject{{"limit", 1}, {"offset", 0}, {"count", n}}},
+                                       {"post", QJsonArray()}})
+                 .toJson(QJsonDocument::Compact));
+}
+
+/// The tag a General-count check asks about, or empty for any other request.
+QString checkedTag(const FakeRequest &r)
+{
+    if (param(r, "s") != "post")
+        return {};
+    const QString tags = param(r, "tags");
+    const QString suffix = QStringLiteral(" rating:general");
+    return tags.endsWith(suffix) ? tags.chopped(suffix.size()) : QString();
+}
+
+QStringList names(const QJsonArray &suggestions)
+{
+    QStringList out;
+    for (const QJsonValue &s : suggestions)
+        out << s.toObject().value("name").toString();
+    return out;
+}
+
+/// Gelbooru with the autocomplete fixture (hat 1737201, hatsune_miku 156281, hat_only 942783)
+/// and General counts from `general`; a name missing there answers 500.
+struct FakeGelbooru {
+    QHash<QString, qint64> general;
+    QSet<QString> hang;
+    QByteArray autocomplete = fixture("autocomplete.json");
+    FakeHttpServer server{[this](const FakeRequest &r) {
+        if (param(r, "s") == "tag")
+            return FakeResponse::json(200, autocomplete);
+        const QString tag = checkedTag(r);
+        if (hang.contains(tag)) {
+            FakeResponse h;
+            h.hang = true;
+            return h;
+        }
+        if (general.contains(tag))
+            return countResponse(general.value(tag));
+        return FakeResponse::json(500, "{}");
+    }};
+    int checks(const QString &tag = {}) const
+    {
+        int n = 0;
+        for (const FakeRequest &r : server.requests())
+            if (!checkedTag(r).isEmpty() && (tag.isEmpty() || checkedTag(r) == tag))
+                ++n;
+        return n;
+    }
+};
+
+qint64 storedRows(Backend &b, const QString &name)
+{
+    qint64 n = -1;
+    b.db().runBlocking([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare("select count(*) from tag_safety where source = 'gelbooru' and name = ?");
+        q.addBindValue(name);
+        if (q.exec() && q.next())
+            n = q.value(0).toLongLong();
+    });
+    return n;
+}
+} // namespace
+
+class TstTagSafety : public QObject
+{
+    Q_OBJECT
+
+    static void setUp(TestBackend &tb, FakeGelbooru &g, bool safe = true)
+    {
+        auto *f = qobject_cast<GelbooruFetcher *>(tb.backend->fetcher());
+        f->setTestHostOverride("gelbooru.com", QUrl(g.server.baseUrl()));
+        const auto r = svc::saveSettings(svc::be(tb), QJsonObject{{"userId", "u1"}, {"apiKey", "k1"}});
+        QVERIFY2(r.ok, qPrintable(r.message));
+        tb.backend->setSafeMode(safe);
+    }
+
+    static QJsonArray suggest(TestBackend &tb)
+    {
+        const auto r = svc::autocomplete(svc::be(tb), QJsonObject{{"pattern", "hat"}});
+        if (!r.ok)
+            qWarning("autocomplete failed: %s", qPrintable(r.message));
+        return r.data.toObject().value("suggestions").toArray();
+    }
+
+private slots:
+    void hidesMostlyExplicit()
+    {
+        TestBackend tb;
+        FakeGelbooru g;
+        g.general = {{"hat", 500000}, {"hatsune_miku", 100000}, {"hat_only", 1000}};
+        setUp(tb, g);
+        const QJsonArray s = suggest(tb);
+        QCOMPARE(names(s), QStringList({"hat", "hatsune_miku"}));
+        QCOMPARE(s.at(0).toObject().value("count").toInteger(), 500000);
+        QCOMPARE(s.at(1).toObject().value("count").toInteger(), 100000);
+        QCOMPARE(s.at(1).toObject().value("category").toString(), QString("character"));
+    }
+
+    void notSafeSendsNoChecks()
+    {
+        TestBackend tb;
+        FakeGelbooru g;
+        setUp(tb, g, false);
+        const QJsonArray s = suggest(tb);
+        QCOMPARE(names(s), QStringList({"hat", "hatsune_miku", "hat_only"}));
+        QCOMPARE(s.at(0).toObject().value("count").toInteger(), 1737201);
+        QCOMPARE(g.server.requests().size(), 1);
+    }
+
+    void failedCheckHides()
+    {
+        TestBackend tb;
+        FakeGelbooru g;
+        g.general = {{"hat", 500000}, {"hatsune_miku", 100000}}; // hat_only answers 500
+        setUp(tb, g);
+        QCOMPARE(names(suggest(tb)), QStringList({"hat", "hatsune_miku"}));
+        QCOMPARE(storedRows(*tb.backend, "hat_only"), 0);
+        QCOMPARE(storedRows(*tb.backend, "hat"), 1);
+    }
+
+    void slowCheckHidesWithinTimeout()
+    {
+        TestBackend tb;
+        FakeGelbooru g;
+        g.general = {{"hatsune_miku", 100000}, {"hat_only", 942783}};
+        g.hang = {"hat"};
+        setUp(tb, g);
+        tb.svc<SourceService>()->tagSafety().setCheckTimeoutForTesting(200);
+        QElapsedTimer t;
+        t.start();
+        QCOMPARE(names(suggest(tb)), QStringList({"hatsune_miku", "hat_only"}));
+        QVERIFY(t.elapsed() < 5000);
+    }
+
+    void storedCheckReused()
+    {
+        TestBackend tb;
+        FakeGelbooru g;
+        g.general = {{"hat", 500000}, {"hatsune_miku", 100000}, {"hat_only", 1000}};
+        setUp(tb, g);
+        suggest(tb);
+        const int before = int(g.server.requests().size());
+        QCOMPARE(names(suggest(tb)), QStringList({"hat", "hatsune_miku"}));
+        QCOMPARE(int(g.server.requests().size()), before + 1); // only the suggestions
+    }
+
+    void bigTotalChangeRechecks()
+    {
+        TestBackend tb;
+        FakeGelbooru g;
+        g.general = {{"hat", 500000}, {"hatsune_miku", 100000}, {"hat_only", 1000}};
+        setUp(tb, g);
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("insert into tag_safety values ('gelbooru', ?, ?, ?, ?)");
+            for (const auto &[name, general, total] :
+                 {std::tuple{"hat", 500000, 1000000}, std::tuple{"hatsune_miku", 90000, 156281}}) {
+                q.addBindValue(QString::fromLatin1(name));
+                q.addBindValue(general);
+                q.addBindValue(total);
+                q.addBindValue(now);
+                QVERIFY(q.exec());
+            }
+        });
+        const QJsonArray s = suggest(tb);
+        QCOMPARE(g.checks("hat"), 1);          // stored at 1000000, now 1737201: +73%
+        QCOMPARE(g.checks("hatsune_miku"), 0); // stored total unchanged
+        QCOMPARE(s.at(1).toObject().value("count").toInteger(), 90000);
+    }
+
+    void syntaxTagHiddenWithoutRequest()
+    {
+        TestBackend tb;
+        FakeGelbooru g;
+        g.autocomplete = R"({"@attributes":{"limit":10,"offset":0,"count":2},"tag":[
+            {"id":1,"name":"-_-","count":5000,"type":0,"ambiguous":0},
+            {"id":2,"name":"hat","count":1737201,"type":0,"ambiguous":0}]})";
+        g.general = {{"-_-", 5000}, {"hat", 500000}};
+        setUp(tb, g);
+        QCOMPARE(names(suggest(tb)), QStringList({"hat"}));
+        QCOMPARE(g.checks("-_-"), 0);
+    }
+
+    void sameTagCheckedOnce()
+    {
+        TestBackend tb;
+        FakeGelbooru g;
+        g.general = {{"hat", 500000}, {"hatsune_miku", 100000}, {"hat_only", 1000}};
+        setUp(tb, g);
+        auto *source = tb.svc<SourceService>();
+        int replies = 0;
+        QStringList first, second;
+        QMetaObject::invokeMethod(source, [&] {
+            source->autocomplete("hat", [&](const Result &r) {
+                first = names(r.data.toObject().value("suggestions").toArray());
+                ++replies;
+            });
+            source->autocomplete("hat", [&](const Result &r) {
+                second = names(r.data.toObject().value("suggestions").toArray());
+                ++replies;
+            });
+        });
+        QTRY_COMPARE(replies, 2);
+        QCOMPARE(first, QStringList({"hat", "hatsune_miku"}));
+        QCOMPARE(second, first);
+        QCOMPARE(g.checks("hat"), 1);
+        QCOMPARE(g.checks("hatsune_miku"), 1);
+        QCOMPARE(g.checks("hat_only"), 1);
+    }
+};
+
+QTEST_GUILESS_MAIN(TstTagSafety)
+#include "tst_tagsafety.moc"

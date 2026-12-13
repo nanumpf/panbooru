@@ -51,7 +51,8 @@ QList<DatePost> parseDatePosts(const QJsonValue &json)
 
 } // namespace
 
-SourceService::SourceService(Backend &backend) : Service(backend), m_client(backend, this)
+SourceService::SourceService(Backend &backend)
+    : Service(backend), m_client(backend, this), m_tagSafety(backend, m_client, this)
 {
     if (!backend.fetcher())
         backend.setFetcher(std::make_unique<GelbooruFetcher>());
@@ -432,16 +433,24 @@ void SourceService::autocomplete(const QString &pattern, Reply reply)
 {
     m_client.request({{"s", "tag"}, {"q", "index"}, {"name_pattern", gelbooru::tagPrefix(pattern)},
                       {"orderby", "count"}, {"limit", "10"}},
-                     this, [reply](UpstreamResult u) {
+                     this, [this, reply](UpstreamResult u) {
                          if (!u.ok) {
                              reply(failureFor(u));
                              return;
                          }
-                         QJsonArray out;
-                         for (const gelbooru::Tag &t : gelbooru::normalizeTags(u.json))
-                             out.append(QJsonObject{
-                                 {"name", t.name}, {"category", t.category}, {"count", t.count}});
-                         reply(Result::success(QJsonObject{{"suggestions", out}}));
+                         auto send = [reply](const QList<gelbooru::Tag> &tags) {
+                             QJsonArray out;
+                             for (const gelbooru::Tag &t : tags)
+                                 out.append(QJsonObject{{"name", t.name},
+                                                        {"category", t.category},
+                                                        {"count", t.count}});
+                             reply(Result::success(QJsonObject{{"suggestions", out}}));
+                         };
+                         const QList<gelbooru::Tag> tags = gelbooru::normalizeTags(u.json);
+                         if (backend().safeMode())
+                             m_tagSafety.filter(tags, this, send);
+                         else
+                             send(tags);
                      });
 }
 

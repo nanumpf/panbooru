@@ -1,0 +1,62 @@
+#pragma once
+
+#include "backend/source/gelboorunormalize.h"
+
+#include <QHash>
+#include <QList>
+#include <QObject>
+#include <QString>
+#include <functional>
+
+namespace panbooru::backend
+{
+
+class Backend;
+class GelbooruClient;
+
+/// Safe-mode judging of Gelbooru tags (docs/superpowers/specs/2026-12-13-safe-mode-tag-suggestions-
+/// design.md). A tag's General count is the post count of `<tag> rating:general`; it is stored in
+/// `tag_safety` and reused while core::isTagCheckFresh holds. Lives on the GUI thread with its
+/// SourceService; all SQL runs on the DB thread.
+class TagSafety : public QObject
+{
+    Q_OBJECT
+public:
+    TagSafety(Backend &backend, GelbooruClient &client, QObject *parent = nullptr);
+
+    /// Safe-mode filter for suggestions: keeps the tags core::isTagShownInSafeMode accepts, in
+    /// input order, with `count` replaced by the General count. Calls `done` on this object's
+    /// thread once every check is back or after the check timeout (1.5 s); tags without a result
+    /// by then, failed checks and names that aren't literal search tags are left out. `done` is
+    /// skipped when `context` is gone.
+    void filter(const QList<gelbooru::Tag> &tags, QObject *context,
+                std::function<void(QList<gelbooru::Tag>)> done);
+    /// One check of `name`, which currently has `total` posts: the stored General count when fresh,
+    /// otherwise fetched and stored. `done(general)`; `general` < 0 means the check failed, 0 for a
+    /// name that isn't a literal search tag (nothing is sent or stored for it).
+    void check(const QString &name, qint64 total, QObject *context,
+               std::function<void(qint64 general)> done);
+
+    /// When `filter` last sent a check (ms since epoch, 0 = never).
+    qint64 lastUserCheckMs() const { return m_lastUserCheckMs; }
+    void setCheckTimeoutForTesting(int ms) { m_timeoutMs = ms; }
+
+private:
+    struct Stored {
+        qint64 general = 0;
+        qint64 total = 0;
+        qint64 checkedAt = 0;
+    };
+    /// Stored rows for `names`, read on the DB thread, delivered on this object's thread.
+    void readStored(const QStringList &names, std::function<void(QHash<QString, Stored>)> done);
+    /// Asks Gelbooru (one request per name however many callers wait) and stores a success.
+    void fetch(const QString &name, qint64 total, std::function<void(qint64)> done);
+
+    Backend &m_backend;
+    GelbooruClient &m_client;
+    QHash<QString, QList<std::function<void(qint64)>>> m_waiting;
+    qint64 m_lastUserCheckMs = 0;
+    int m_timeoutMs = 1500;
+};
+
+} // namespace panbooru::backend
