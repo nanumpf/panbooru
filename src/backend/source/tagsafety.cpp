@@ -1,6 +1,7 @@
 #include "tagsafety.h"
 
 #include "backend/backend.h"
+#include "backend/net/gelboorufetcher.h"
 #include "backend/source/gelbooruclient.h"
 #include "core/safemode.h"
 
@@ -16,6 +17,146 @@ namespace panbooru::backend
 TagSafety::TagSafety(Backend &backend, GelbooruClient &client, QObject *parent)
     : QObject(parent), m_backend(backend), m_client(client)
 {
+    m_timer.setInterval(1000);
+    connect(&m_timer, &QTimer::timeout, this, &TagSafety::tick);
+}
+
+namespace
+{
+constexpr int kPageSize = 100;
+constexpr qint64 kYieldMs = 2000;
+} // namespace
+
+void TagSafety::setWarmupTimingForTesting(int initialDelayMs, int intervalMs, int maxPages)
+{
+    m_initialDelayMs = initialDelayMs;
+    m_timer.setInterval(intervalMs);
+    m_maxPages = maxPages;
+}
+
+void TagSafety::setWarmupEnabled(bool on)
+{
+    if (on == m_enabled)
+        return;
+    m_enabled = on;
+    const int generation = ++m_generation;
+    m_timer.stop();
+    if (!on || m_done)
+        return;
+    QTimer::singleShot(m_initialDelayMs, this, [this, generation] {
+        if (generation != m_generation || !m_enabled || m_done)
+            return;
+        m_timer.start();
+        tick();
+    });
+}
+
+void TagSafety::tick()
+{
+    if (!m_enabled || m_busy || m_done)
+        return;
+    if (!m_loaded) {
+        m_busy = true;
+        auto row = std::make_shared<QPair<int, bool>>(0, false);
+        m_backend.db().read(
+            [row](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                if (q.exec(QStringLiteral("select next_page, done from tag_safety_warmup "
+                                          "where source = 'gelbooru'")) &&
+                    q.next())
+                    *row = {q.value(0).toInt(), q.value(1).toBool()};
+            },
+            this, [this, row] {
+                m_busy = false;
+                m_loaded = true;
+                m_nextPage = row->first;
+                m_done = row->second;
+                if (m_done)
+                    m_timer.stop();
+            });
+        return;
+    }
+    if (!m_client.storedCredentials().isComplete())
+        return;
+    if (auto *f = qobject_cast<GelbooruFetcher *>(m_backend.fetcher()); f && f->rateLimit(FetchKind::Api).limited)
+        return;
+    if (QDateTime::currentMSecsSinceEpoch() - m_lastUserCheckMs < kYieldMs)
+        return;
+    if (m_queue.isEmpty()) {
+        fetchPage();
+        return;
+    }
+    const gelbooru::Tag t = m_queue.takeFirst();
+    m_busy = true;
+    fetch(t.name, t.count, [this](qint64) {
+        m_busy = false;
+        if (m_queue.isEmpty())
+            saveProgress();
+    });
+}
+
+void TagSafety::fetchPage()
+{
+    if (m_nextPage >= m_maxPages) {
+        m_lastPage = true;
+        saveProgress();
+        return;
+    }
+    m_busy = true;
+    m_client.request(
+        {{"s", "tag"}, {"q", "index"}, {"orderby", "count"}, {"limit", QString::number(kPageSize)},
+         {"pid", QString::number(m_nextPage)}},
+        this, [this](UpstreamResult u) {
+            if (!u.ok) {
+                m_busy = false; // tried again on a later tick; the fetcher backs off on 429
+                return;
+            }
+            const QList<gelbooru::Tag> page = gelbooru::normalizeTags(u.json);
+            ++m_nextPage;
+            m_lastPage = page.size() < kPageSize || m_nextPage >= m_maxPages;
+            QStringList names;
+            for (const gelbooru::Tag &t : page)
+                if (core::isLiteralSearchTag(t.name))
+                    names << t.name;
+            if (names.isEmpty()) {
+                m_busy = false;
+                saveProgress();
+                return;
+            }
+            readStored(names, [this, page](const QHash<QString, Stored> &rows) {
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                for (const gelbooru::Tag &t : page) {
+                    if (!core::isLiteralSearchTag(t.name))
+                        continue;
+                    const auto it = rows.constFind(t.name);
+                    if (it == rows.constEnd() ||
+                        !core::isTagCheckFresh(it->total, t.count, it->checkedAt, now))
+                        m_queue.append(t);
+                }
+                m_busy = false;
+                if (m_queue.isEmpty())
+                    saveProgress();
+            });
+        });
+}
+
+void TagSafety::saveProgress()
+{
+    const int nextPage = m_nextPage;
+    const bool done = m_lastPage;
+    if (done) {
+        m_done = true;
+        m_timer.stop();
+    }
+    m_backend.db().run([nextPage, done](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("insert into tag_safety_warmup (source, next_page, done) values "
+                                 "('gelbooru', ?, ?) on conflict (source) do update set "
+                                 "next_page = excluded.next_page, done = excluded.done"));
+        q.addBindValue(nextPage);
+        q.addBindValue(done ? 1 : 0);
+        q.exec();
+    });
 }
 
 void TagSafety::readStored(const QStringList &names,

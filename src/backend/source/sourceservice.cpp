@@ -54,6 +54,12 @@ QList<DatePost> parseDatePosts(const QJsonValue &json)
 SourceService::SourceService(Backend &backend)
     : Service(backend), m_client(backend, this), m_tagSafety(backend, m_client, this)
 {
+    // The tag warm-up runs while the held workspace is safe (`changed` may come from the DB thread).
+    connect(&backend, &Backend::changed, this, [this](const QString &kind) {
+        if (kind == QLatin1String("safeMode"))
+            m_tagSafety.setWarmupEnabled(this->backend().safeMode());
+    });
+    m_tagSafety.setWarmupEnabled(backend.safeMode());
     if (!backend.fetcher())
         backend.setFetcher(std::make_unique<GelbooruFetcher>());
 }

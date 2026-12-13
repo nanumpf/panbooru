@@ -6,6 +6,7 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <functional>
 
 namespace panbooru::backend
@@ -37,6 +38,16 @@ public:
     void check(const QString &name, qint64 total, QObject *context,
                std::function<void(qint64 general)> done);
 
+    /// Background walk over Gelbooru's most-used tags (up to 200 pages of 100, by count), checking
+    /// each tag without a fresh stored check, one request per tick. A tick is skipped without
+    /// complete credentials, while the fetcher reports API rate limiting, or within 2 s of a check
+    /// sent by `filter`. Progress is stored in `tag_safety_warmup` after each page; once the walk
+    /// has finished it never runs again. SourceService turns it on while the workspace is safe.
+    void setWarmupEnabled(bool on);
+    bool warmupDone() const { return m_done; }
+    /// Defaults: 10000 ms before the first tick, 1000 ms between ticks, 200 pages.
+    void setWarmupTimingForTesting(int initialDelayMs, int intervalMs, int maxPages);
+
     /// When `filter` last sent a check (ms since epoch, 0 = never).
     qint64 lastUserCheckMs() const { return m_lastUserCheckMs; }
     void setCheckTimeoutForTesting(int ms) { m_timeoutMs = ms; }
@@ -52,11 +63,28 @@ private:
     /// Asks Gelbooru (one request per name however many callers wait) and stores a success.
     void fetch(const QString &name, qint64 total, std::function<void(qint64)> done);
 
+    void tick();
+    void fetchPage();
+    void saveProgress();
+
     Backend &m_backend;
     GelbooruClient &m_client;
     QHash<QString, QList<std::function<void(qint64)>>> m_waiting;
     qint64 m_lastUserCheckMs = 0;
     int m_timeoutMs = 1500;
+
+    // Warm-up
+    QTimer m_timer;
+    bool m_enabled = false;
+    int m_generation = 0; ///< bumped on every enable/disable, so a stale start does nothing
+    int m_initialDelayMs = 10000;
+    int m_maxPages = 200;
+    bool m_loaded = false; ///< progress read from the database
+    bool m_busy = false;   ///< a read or request of the warm-up is out
+    bool m_done = false;
+    int m_nextPage = 0;
+    bool m_lastPage = false; ///< the queued tags are from the last page
+    QList<gelbooru::Tag> m_queue;
 };
 
 } // namespace panbooru::backend

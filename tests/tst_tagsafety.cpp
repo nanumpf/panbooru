@@ -105,6 +105,59 @@ qint64 storedRows(Backend &b, const QString &name)
     });
     return n;
 }
+
+/// Gelbooru's tag list for the warm-up: page `pid` holds 100 tags `t<pid>_<i>` (General count
+/// half the total); General-count checks answer from the same rule. `failFirstPage` answers the
+/// first tag-list request with 429.
+struct FakeTagList {
+    bool failFirstPage = false;
+    int pages = 0;
+    FakeHttpServer server{[this](const FakeRequest &r) {
+        if (param(r, "s") == "tag") {
+            if (failFirstPage && pages++ == 0)
+                return FakeResponse::json(429, "{}");
+            const int pid = param(r, "pid").toInt();
+            QJsonArray tags;
+            for (int i = 0; i < 100; ++i)
+                tags.append(QJsonObject{{"id", pid * 100 + i},
+                                        {"name", QStringLiteral("t%1_%2").arg(pid).arg(i)},
+                                        {"count", 10000 - pid * 100 - i},
+                                        {"type", 0}});
+            return FakeResponse::json(
+                200, QJsonDocument(QJsonObject{{"@attributes", QJsonObject{{"count", 100}}}, {"tag", tags}})
+                         .toJson(QJsonDocument::Compact));
+        }
+        return countResponse(1000);
+    }};
+    int requests(const QString &key, const QString &value) const
+    {
+        int n = 0;
+        for (const FakeRequest &r : server.requests())
+            if (param(r, key) == value)
+                ++n;
+        return n;
+    }
+    /// Tag-list requests for page `pid`.
+    int pageRequests(int pid) const
+    {
+        int n = 0;
+        for (const FakeRequest &r : server.requests())
+            if (param(r, "s") == "tag" && param(r, "pid") == QString::number(pid))
+                ++n;
+        return n;
+    }
+};
+
+qint64 scalar(Backend &b, const QString &sql)
+{
+    qint64 n = -1;
+    b.db().runBlocking([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        if (q.exec(sql) && q.next())
+            n = q.value(0).toLongLong();
+    });
+    return n;
+}
 } // namespace
 
 class TstTagSafety : public QObject
@@ -126,6 +179,19 @@ class TstTagSafety : public QObject
         if (!r.ok)
             qWarning("autocomplete failed: %s", qPrintable(r.message));
         return r.data.toObject().value("suggestions").toArray();
+    }
+
+    /// Warm-up with test timing (no delay, 10 ms ticks, 2 pages) against `list`.
+    static TagSafety &warmUp(TestBackend &tb, FakeTagList &list, bool credentials = true)
+    {
+        auto *f = qobject_cast<GelbooruFetcher *>(tb.backend->fetcher());
+        f->setTestHostOverride("gelbooru.com", QUrl(list.server.baseUrl()));
+        if (credentials)
+            svc::saveSettings(svc::be(tb), QJsonObject{{"userId", "u1"}, {"apiKey", "k1"}});
+        TagSafety &ts = tb.svc<SourceService>()->tagSafety();
+        ts.setWarmupTimingForTesting(0, 10, 2);
+        tb.backend->setSafeMode(true);
+        return ts;
     }
 
 private slots:
@@ -253,6 +319,64 @@ private slots:
         QCOMPARE(g.checks("hat"), 1);
         QCOMPARE(g.checks("hatsune_miku"), 1);
         QCOMPARE(g.checks("hat_only"), 1);
+    }
+
+    void warmupChecksTopTags()
+    {
+        TestBackend tb;
+        FakeTagList list;
+        TagSafety &ts = warmUp(tb, list);
+        QTRY_VERIFY_WITH_TIMEOUT(ts.warmupDone(), 20000);
+        QCOMPARE(scalar(*tb.backend, "select count(*) from tag_safety"), 200);
+        QCOMPARE(scalar(*tb.backend, "select done from tag_safety_warmup where source = 'gelbooru'"), 1);
+        QCOMPARE(list.pageRequests(2), 0);
+    }
+
+    void warmupResumes()
+    {
+        TestBackend tb;
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("insert into tag_safety_warmup (source, next_page) values ('gelbooru', 1)"));
+        });
+        FakeTagList list;
+        TagSafety &ts = warmUp(tb, list);
+        QTRY_VERIFY_WITH_TIMEOUT(ts.warmupDone(), 20000);
+        QCOMPARE(list.pageRequests(0), 0);
+        QCOMPARE(scalar(*tb.backend, "select count(*) from tag_safety"), 100);
+    }
+
+    void warmupStopsWhenNotSafe()
+    {
+        TestBackend tb;
+        FakeTagList list;
+        warmUp(tb, list);
+        QTRY_VERIFY(list.requests("s", "post") > 0);
+        tb.backend->setSafeMode(false);
+        QTest::qWait(100); // let a request already out come back
+        const qsizetype sent = list.server.requests().size();
+        QTest::qWait(200);
+        QCOMPARE(list.server.requests().size(), sent);
+    }
+
+    void warmupNeedsCredentials()
+    {
+        TestBackend tb;
+        FakeTagList list;
+        warmUp(tb, list, false);
+        QTest::qWait(200);
+        QCOMPARE(list.server.requests().size(), 0);
+    }
+
+    void warmupPausesWhenRateLimited()
+    {
+        TestBackend tb;
+        FakeTagList list;
+        list.failFirstPage = true;
+        warmUp(tb, list);
+        QTRY_COMPARE(list.server.requests().size(), 1);
+        QTest::qWait(300); // the fetcher's backoff starts at 2 s
+        QCOMPARE(list.server.requests().size(), 1);
     }
 };
 
