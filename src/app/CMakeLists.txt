@@ -36,10 +36,12 @@ set_source_files_properties(${PANBOORU_QML_SINGLETONS} PROPERTIES QT_QML_SINGLET
 
 qt_add_library(panbooru_app STATIC ${PANBOORU_APP_SOURCES})
 # TrackpadFingers reads trackpad touches through AppKit on macOS (trackpadfingers_mac.mm).
-if(APPLE AND NOT IOS)
-    enable_language(OBJCXX)
+# Compiled by the C++ compiler in Objective-C++ mode rather than as a separate OBJCXX language,
+# whose compiler detection can disagree with an existing build directory's C++ one (SDK paths).
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     target_sources(panbooru_app PRIVATE trackpadfingers_mac.mm)
-    set_source_files_properties(trackpadfingers_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    set_source_files_properties(trackpadfingers_mac.mm PROPERTIES
+        LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
     target_link_libraries(panbooru_app PRIVATE "-framework AppKit")
 endif()
 
