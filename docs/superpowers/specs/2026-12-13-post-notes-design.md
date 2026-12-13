@@ -50,8 +50,10 @@ survive the post being edited or deleted upstream.
   may have notes (`hasNotes` true, or unknown for items saved before this change), fetch upstream,
   store the result for a saved item, and return it. For a remote post with `hasNotes` false: empty
   list, no request. Remote results are cached in memory per post id for the session.
-- Saving a post with `hasNotes` (favorite, album, importers) starts a notes fetch after the save
-  succeeds; a failure never fails the save, and the first view tries again.
+- Favoriting a post or adding it to an album starts a notes fetch after the save succeeds when
+  the post is known to have notes (stores `[]` without a request when known not to); a failure
+  never fails the save, and the first view tries again. Imports don't fetch notes (thousands of
+  requests against the rate limit); imported items get theirs on first view.
 - Viewer: once the artwork is ready, faint outlined boxes mark each note, positioned from the
   stage's image rect so they follow zoom and pan. Hovering a box (tapping on touch) shows its
   text in a bubble beside it, rendered as styled text from a whitelist (`b i u s br`; `tn` shown
