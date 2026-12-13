@@ -40,6 +40,17 @@ void SwipeTracker::setBusy(bool busy)
     emit busyChanged();
 }
 
+void SwipeTracker::setGain(double gain)
+{
+    gain = std::max(gain, 0.1);
+    if (gain == m_gain)
+        return;
+    m_gain = gain;
+    emit gainChanged();
+    if (m_state == State::Horizontal)
+        setOffset(shown(m_rawX));
+}
+
 void SwipeTracker::setState(State state)
 {
     const bool was = dragging();
@@ -58,9 +69,9 @@ void SwipeTracker::setOffset(double offset)
 
 double SwipeTracker::shown(double raw) const
 {
-    // Content moving right (raw > 0) brings in the previous post.
+    // Content moving right (raw > 0) brings in the previous post. `raw` is finger travel.
     const bool open = raw > 0 ? m_canPrevious : m_canNext;
-    return open ? raw : raw * rubberBand;
+    return raw * m_gain * (open ? 1 : rubberBand);
 }
 
 double SwipeTracker::velocity() const

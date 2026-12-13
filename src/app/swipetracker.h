@@ -16,7 +16,8 @@
 ///       ? steps = swipe.wheelSteps(event.angleDelta.x, event.angleDelta.y, event.inverted)
 ///       : swipe.feed(event.phase, event.pixelDelta.x, event.pixelDelta.y, event.inverted, Date.now()) }
 ///
-/// Phased events (trackpad): a gesture locks to an axis after 8 px. A vertical gesture is
+/// Phased events (trackpad): a gesture locks to an axis after 8 px of finger travel. The post
+/// moves `gain` times the finger travel (trackpad deltas are much smaller than the screen). A vertical gesture is
 /// swallowed whole. A horizontal one follows the fingers (`offset`, + = content moved right,
 /// whatever the natural-scrolling setting), rubber-banded (x0.3) toward a side with no neighbor.
 /// Lift-off (ScrollEnd, or the first ScrollMomentum) emits `released` once: commit when the
@@ -34,6 +35,7 @@ class SwipeTracker : public QObject
     Q_PROPERTY(bool canPrevious READ canPrevious WRITE setCanPrevious NOTIFY canPreviousChanged FINAL)
     Q_PROPERTY(bool canNext READ canNext WRITE setCanNext NOTIFY canNextChanged FINAL)
     Q_PROPERTY(bool busy READ busy WRITE setBusy NOTIFY busyChanged FINAL)
+    Q_PROPERTY(double gain READ gain WRITE setGain NOTIFY gainChanged FINAL)
     Q_PROPERTY(double offset READ offset NOTIFY offsetChanged FINAL)
     Q_PROPERTY(bool dragging READ dragging NOTIFY draggingChanged FINAL)
 public:
@@ -55,6 +57,8 @@ public:
     void setCanNext(bool can);
     bool busy() const { return m_busy; }
     void setBusy(bool busy);
+    double gain() const { return m_gain; }
+    void setGain(double gain);
     double offset() const { return m_offset; }
     bool dragging() const { return m_state == State::Horizontal; }
 
@@ -71,6 +75,7 @@ signals:
     void canPreviousChanged();
     void canNextChanged();
     void busyChanged();
+    void gainChanged();
     void offsetChanged();
     void draggingChanged();
     void released(int step, double velocity);
@@ -92,6 +97,7 @@ private:
     bool m_canPrevious = false;
     bool m_canNext = false;
     bool m_busy = false;
+    double m_gain = 1;
     State m_state = State::Idle;
     double m_rawX = 0;
     double m_rawY = 0;

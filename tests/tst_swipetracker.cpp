@@ -203,6 +203,25 @@ private slots:
         QCOMPARE(t.offset(), 0.0);
         QCOMPARE(released.count(), 0);
     }
+    void gainScalesOffset()
+    {
+        SwipeTracker t;
+        setup(t);
+        t.setGain(2.5);
+        Clock c;
+        // The axis still locks on finger travel: 6 px is not enough.
+        drag(t, c, {6}, 10, true, false);
+        QVERIFY(!t.dragging());
+        c.now += 10;
+        t.feed(Update, 4, 0, true, c.now);
+        QVERIFY(t.dragging());
+        QCOMPARE(t.offset(), 25.0);
+        // Rubber band applies on top of the gain.
+        t.cancel();
+        t.setCanNext(false);
+        drag(t, c, {-10}, 10, true, false);
+        QCOMPARE(t.offset(), -7.5);
+    }
     void wheelStepsPerNotch()
     {
         SwipeTracker t;
