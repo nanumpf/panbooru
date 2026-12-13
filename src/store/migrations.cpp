@@ -239,6 +239,17 @@ const char *const kV7 = R"SQL(
 ALTER TABLE collection_imports ADD COLUMN blacklist text;
 )SQL";
 
+// v8: Gelbooru notes of saved posts (docs/superpowers/specs/2026-12-13-post-notes-design.md).
+// `notes` is a JSON array of {id, x, y, width, height, body}; written once, never refreshed. An
+// empty array means the source was asked and had none.
+const char *const kV8 = R"SQL(
+CREATE TABLE post_notes (
+	item_id text primary key references saved_items(id),
+	notes text not null,
+	fetched_at integer not null
+);
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -249,6 +260,7 @@ const QList<Migration> &all()
         {5, QString::fromUtf8(kV5)},
         {6, QString::fromUtf8(kV6)},
         {7, QString::fromUtf8(kV7)},
+        {8, QString::fromUtf8(kV8)},
     };
     return list;
 }

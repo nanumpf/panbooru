@@ -13,8 +13,16 @@ using namespace panbooru;
 namespace
 {
 /// Turns a migrated database back into a version-6 one.
+void undoVersion8(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    QVERIFY(q.exec("drop table post_notes"));
+    QVERIFY(q.exec("delete from schema_migrations where version = 8"));
+}
+
 void undoVersion7(QSqlDatabase &db)
 {
+    undoVersion8(db);
     QSqlQuery q(db);
     QVERIFY(q.exec("alter table collection_imports drop column blacklist"));
     QVERIFY(q.exec("delete from schema_migrations where version = 7"));

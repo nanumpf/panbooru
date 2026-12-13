@@ -2,7 +2,9 @@
 #include "backend/source/gelbooruclient.h"
 #include "backend/source/gelboorunormalize.h"
 #include "backend/source/gelboorunotes.h"
-#include "backendtestutil.h"
+#include "backend/library/notesstore.h"
+#include "backend/library/itemstore.h"
+#include "librarytestutil.h"
 #include "fakehttpserver.h"
 #include "svccall.h"
 
@@ -14,6 +16,7 @@
 #include <QtTest>
 
 using namespace panbooru::backend;
+namespace library = panbooru::backend::library;
 
 namespace
 {
@@ -152,6 +155,57 @@ private slots:
         r = requestNotes(tb);
         QVERIFY(!r.ok);
         QCOMPARE(r.reason, UpstreamResult::Reason::Auth);
+    }
+    void storeRoundTrip()
+    {
+        TestBackend tb;
+        const QString item = makeItem(tb, "15465356", "a.png");
+        QVERIFY(!item.isEmpty());
+        const QJsonArray notes{QJsonObject{{"id", "1"}, {"x", 1}, {"y", 2}, {"width", 3}, {"height", 4}, {"body", "Hi"}}};
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QVERIFY(!library::storedNotes(db, item).has_value());
+            QVERIFY(!library::storedNotes(db, "unknown").has_value());
+            QVERIFY(library::storeNotes(db, item, notes, 1000));
+            QCOMPARE(library::storedNotes(db, item), std::optional<QJsonArray>(notes));
+            QCOMPARE(library::remoteIdOfItem(db, item), QString("15465356"));
+            QCOMPARE(library::remoteIdOfItem(db, "unknown"), QString());
+        });
+        const QString other = makeItem(tb, "2", "b.png");
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QVERIFY(library::storeNotes(db, other, QJsonArray{}, 1000));
+            QCOMPARE(library::storedNotes(db, other), std::optional<QJsonArray>(QJsonArray{}));
+        });
+    }
+
+    void storeKeepsFirst()
+    {
+        TestBackend tb;
+        const QString item = makeItem(tb, "3", "c.png");
+        const QJsonArray first{QJsonObject{{"id", "1"}, {"body", "first"}}};
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QVERIFY(library::storeNotes(db, item, first, 1000));
+            QVERIFY(library::storeNotes(db, item, QJsonArray{}, 2000));
+            QCOMPARE(library::storedNotes(db, item), std::optional<QJsonArray>(first));
+        });
+    }
+
+    void purgeDeletesNotes()
+    {
+        TestBackend tb;
+        const QString item = makeItem(tb, "4", "d.png");
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QVERIFY(library::storeNotes(db, item, QJsonArray{QJsonObject{{"id", "1"}}}, 1000));
+            QStringList paths;
+            QVERIFY(library::removeMemberships(db, {{item, "favorite", {}}}, 1000, &paths));
+        });
+        // The removal expired at once (now = 1000), which purged the orphaned item.
+        QTRY_COMPARE(svc::undoRemoval(svc::be(tb), "x").code, QString("NOT_FOUND"));
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QVERIFY(!library::storedNotes(db, item).has_value());
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select count(*) from saved_items") && q.next());
+            QCOMPARE(q.value(0).toInt(), 0);
+        });
     }
 };
 

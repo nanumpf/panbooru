@@ -179,6 +179,7 @@ QStringList unretainedPaths(QSqlDatabase &db, const QStringList &itemIds)
         run(db, QStringLiteral("delete from jobs where item_id = ?"), {itemId});
         run(db, QStringLiteral("delete from album_items where item_id = ?"), {itemId});
         run(db, QStringLiteral("delete from favorites where item_id = ?"), {itemId});
+        run(db, QStringLiteral("delete from post_notes where item_id = ?"), {itemId});
         run(db, QStringLiteral("delete from post_snapshots where item_id = ?"), {itemId});
         run(db, QStringLiteral("update saved_items set media_id = null where id = ?"), {itemId});
         run(db, QStringLiteral("delete from saved_items where id = ?"), {itemId});
