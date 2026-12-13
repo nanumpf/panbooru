@@ -183,12 +183,21 @@ FocusScope {
     property int swipeStep: 0
     readonly property bool swipeAnimating: swipeSlide.running
     readonly property real swipeSpan: Math.max(1, stage.width - reserved) + 24
+    /// The neighbor in the direction of the drag (or of the running slide), for the preview.
+    readonly property int swipeDir: swipeStep !== 0 ? swipeStep : (slideX < 0 ? 1 : -1)
+    readonly property var swipeNeighbor: swipe.dragging || swipeAnimating
+        ? (posts, revealed, postAt(stepTarget(swipeDir))) : null
+    /// The post a landed swipe moved to: its preview stays on top until the stage shows it.
+    property var swipeHeld: null
+    readonly property bool _swipeLanded: swipeHeld !== null && current !== null
+                                         && current.id === swipeHeld.id && !stage.loading
+    on_SwipeLandedChanged: if (_swipeLanded) swipeHeld = null
 
     SwipeTracker {
         id: swipe
         width: Math.max(1, stage.width - root.reserved)
-        canPrevious: root.current !== null && root.stepTarget(-1) >= 0
-        canNext: root.current !== null && root.stepTarget(1) >= 0
+        canPrevious: (root.posts, root.revealed, root.current !== null && root.stepTarget(-1) >= 0)
+        canNext: (root.posts, root.revealed, root.current !== null && root.stepTarget(1) >= 0)
         busy: root.swipeAnimating || root.removing || root.morphPhase !== "" || root.closing
         onOffsetChanged: if (dragging) root.slideX = offset
         onReleased: (step, velocity) => root.swipeReleased(step)
@@ -223,6 +232,7 @@ FocusScope {
     }
     function finishSwipe() {
         const s = swipeStep;
+        swipeHeld = s !== 0 ? postAt(stepTarget(s)) : null;
         swipeStep = 0;
         swipeSlide.stop();
         slideX = 0;
@@ -234,6 +244,7 @@ FocusScope {
         swipeStep = 0;
         swipeSlide.stop();
         slideX = 0;
+        swipeHeld = null;
     }
     // Another navigation lands a sliding swipe first, and drops a drag or a spring-back.
     function settleSwipe() {
@@ -241,6 +252,7 @@ FocusScope {
             finishSwipe();
         else if (swipe.dragging || swipeAnimating || slideX !== 0)
             cancelSwipe();
+        swipeHeld = null;
     }
 
     // --- prefetch / tags ----------------------------------------------------------------------
@@ -804,6 +816,20 @@ FocusScope {
         onNavigateWheel: event => root.handleWheel(event)
         onFullscreenToggle: root.toggleFullscreen()
         onInteracted: root.revealControls()
+    }
+
+    // The neighbor sliding in with a trackpad swipe, then standing in until the stage shows it.
+    SwipePreview {
+        width: parent.width
+        height: parent.height
+        post: root.swipeHeld || root.swipeNeighbor
+        visible: post !== null
+        x: root.swipeHeld ? 0 : root.slideX + root.swipeDir * root.swipeSpan
+        library: root.library
+        stage: stage
+        areaWidth: stage.width - root.reserved
+        areaHeight: stage.height
+        videoBarSpace: stage.videoBarSpace
     }
 
     // The flying copy of the artwork for the open/close morph.
