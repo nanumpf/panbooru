@@ -236,6 +236,7 @@ AGENTS.md currently says the server is a black box and its source is never read.
 - Invariants that remain: never log passwords, tokens, Gelbooru ids or API keys (one redacting logger); never commit `.env`, key files, cookies or data directories; no direct third-party URLs from QML; ported logic gets a vector case before it changes.
 - Invariants that are retired at cutover: "never send an `Origin` header" and everything about cookies.
 - New invariant: the DB is touched only from `DbThread`.
+- The viewer navigates with a horizontal two-finger trackpad swipe (the post follows the fingers) and one post per mouse-wheel notch, at the initial zoom only. This supersedes the spec snapshot's "no trackpad next/previous navigation" rule, which existed because Firefox could not report gesture phases. Design: `docs/superpowers/specs/2026-12-13-trackpad-swipe-navigation-design.md`.
 
 Also update `README.md` (build and run without a server), `docs/spec/SOURCE.md` (the spec snapshot is now the only product reference), and mark `PORT-PLAN.md` sections 2, 5.1 and 5.3 as superseded.
 
