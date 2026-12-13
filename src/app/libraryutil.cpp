@@ -94,6 +94,8 @@ QJsonObject dropBody(const QVariantMap &post)
                      {"height", post.value("height").toDouble()}};
     if (!mediaRef.isEmpty())
         body.insert("mediaRef", mediaRef);
+    if (!post.value("previewRef").toString().isEmpty())
+        body.insert("previewRef", post.value("previewRef").toString());
     if (!post.value("rating").toString().isEmpty())
         body.insert("rating", post.value("rating").toString());
     if (isNumber(post.value("score")))
@@ -114,6 +116,8 @@ QJsonObject favoriteBody(const QVariantMap &post)
                      {"height", post.value("height").toDouble()}};
     if (!post.value("mediaRef").toString().isEmpty())
         body.insert("mediaRef", post.value("mediaRef").toString());
+    if (!post.value("previewRef").toString().isEmpty())
+        body.insert("previewRef", post.value("previewRef").toString());
     if (isNumber(post.value("score")))
         body.insert("score", post.value("score").toDouble());
     if (isNumber(post.value("fileSize")))

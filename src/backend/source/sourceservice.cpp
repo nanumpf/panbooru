@@ -4,6 +4,7 @@
 #include "backend/media/mediaref.h"
 #include "backend/net/gelboorufetcher.h"
 #include "backend/notes/notesservice.h"
+#include "backend/library/itemstore.h"
 #include "backend/source/datewalk.h"
 #include "core/exploresearch.h"
 #include "core/posteddate.h"
@@ -12,6 +13,8 @@
 #include <QDateTime>
 #include <algorithm>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QSet>
 #include <QSqlQuery>
 #include <QRegularExpression>
 #include <memory>
@@ -100,12 +103,17 @@ void SourceService::annotate(const QList<gelbooru::Post> &posts,
         if (!p.id.isEmpty() && !p.fileUrl.isEmpty())
             ids << p.id;
     auto saved = std::make_shared<QHash<QString, QString>>();
+    // Saved items whose snapshot has no preview URL (saved before it was recorded).
+    auto noPreview = std::make_shared<QSet<QString>>();
     const bool safe = backend().safeMode();
+    Backend *be = &backend();
     RatingRegistry *ratings = &backend().ratings();
     RemoteMedia *remote = &backend().remoteMedia();
     NotesService *notes = backend().service<NotesService>(); // Thread-safe; lives with Backend.
-    auto finish = [posts, saved, safe, ratings, remote, notes, done = std::move(done)] {
+    auto finish = [posts, saved, noPreview, safe, ratings, remote, notes, be,
+                   done = std::move(done)] {
         QJsonArray out;
+        QList<std::pair<QString, QString>> backfill; // item id, preview URL
         for (const gelbooru::Post &p : posts) {
             QJsonObject o = p.json;
             const QString rating = o.value(QStringLiteral("rating")).toString();
@@ -125,6 +133,13 @@ void SourceService::annotate(const QList<gelbooru::Post> &posts,
                 o.insert(QStringLiteral("mediaRef"), ref);
                 o.insert(QStringLiteral("previewRef"), ref);
                 o.insert(QStringLiteral("sampleRef"), ref);
+                if (noPreview->contains(*it) && !p.previewUrl.isEmpty() &&
+                    p.previewUrl != p.fileUrl) {
+                    // The item can't make a video poster without it: use this page's preview and
+                    // record it so the library has it from now on.
+                    o.insert(QStringLiteral("previewRef"), MediaRef::remote(p.previewUrl));
+                    backfill.append({*it, QString::fromLatin1(p.previewUrl.toEncoded())});
+                }
             } else if (!p.fileUrl.isEmpty()) {
                 o.insert(QStringLiteral("mediaRef"), MediaRef::remote(p.fileUrl));
                 if (!p.previewUrl.isEmpty())
@@ -136,6 +151,11 @@ void SourceService::annotate(const QList<gelbooru::Post> &posts,
             }
             out.append(o);
         }
+        if (!backfill.isEmpty() && !be->inMaintenance())
+            be->db().run([backfill](QSqlDatabase &conn) {
+                for (const auto &[itemId, previewUrl] : backfill)
+                    library::addMissingPreviewUrl(conn, itemId, previewUrl);
+            });
         done(out);
     };
     if (ids.isEmpty()) {
@@ -143,16 +163,23 @@ void SourceService::annotate(const QList<gelbooru::Post> &posts,
         return;
     }
     backend().db().read(
-        [ids, saved](QSqlDatabase &db) {
+        [ids, saved, noPreview](QSqlDatabase &db) {
             QSqlQuery q(db);
-            q.prepare(QStringLiteral("select remote_id, id from saved_items where source = "
-                                     "'gelbooru' and remote_id in (") +
+            q.prepare(QStringLiteral("select si.remote_id, si.id, ps.snapshot from saved_items si "
+                                     "left join post_snapshots ps on ps.id = si.snapshot_id where "
+                                     "si.source = 'gelbooru' and si.remote_id in (") +
                       placeholders(int(ids.size())) + QLatin1Char(')'));
             for (const QString &id : ids)
                 q.addBindValue(id);
             if (q.exec())
-                while (q.next())
-                    saved->insert(q.value(0).toString(), q.value(1).toString());
+                while (q.next()) {
+                    const QString itemId = q.value(1).toString();
+                    saved->insert(q.value(0).toString(), itemId);
+                    const QJsonObject snap =
+                        QJsonDocument::fromJson(q.value(2).toString().toUtf8()).object();
+                    if (!snap.isEmpty() && !snap.contains(QLatin1String("previewUrl")))
+                        noPreview->insert(itemId);
+                }
         },
         this, finish);
 }

@@ -90,6 +90,7 @@ QtObject {
         const out = { remoteId: post.remoteId ? String(post.remoteId) : String(post.id),
                       tags: post.tags || [], width: post.width, height: post.height };
         if (post.mediaRef) out.mediaRef = post.mediaRef;
+        if (post.previewRef) out.previewRef = post.previewRef;
         if (post.rating) out.rating = post.rating;
         if (typeof post.score === "number") out.score = post.score;
         if (typeof post.fileSize === "number") out.fileSize = post.fileSize;

@@ -3,6 +3,7 @@
 #include "backend/net/gelboorufetcher.h"
 #include "backend/source/gelbooruclient.h"
 #include "backendtestutil.h"
+#include "libraryutil.h"
 #include "fakehttpserver.h"
 
 #include <QFile>
@@ -235,6 +236,61 @@ private slots:
         const QJsonArray posts = r.data.toObject().value("posts").toArray();
         QVERIFY(posts.at(0).toObject().value("mediaRef").toString().startsWith("r:"));
         QCOMPARE(posts.at(1).toObject().value("mediaRef").toString(), QString("i:item-1"));
+    }
+
+    // A video's poster comes only from the upstream preview: saving from a search must record it,
+    // and an item saved without one gets this page's preview (and keeps it from then on).
+    void savedVideosKeepTheirPreview()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return FakeResponse::json(200, fixture("posts.json"));
+        });
+        attach(tb, server);
+        const auto snapshotOf = [&](const QString &itemId) {
+            QJsonObject out;
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                q.prepare("select ps.snapshot from saved_items si join post_snapshots ps on "
+                          "ps.id = si.snapshot_id where si.id = ?");
+                q.addBindValue(itemId);
+                if (q.exec() && q.next())
+                    out = QJsonDocument::fromJson(q.value(0).toString().toUtf8()).object();
+            });
+            return out;
+        };
+        const QString thumb =
+            "https://img3.gelbooru.com/thumbnails/0a/1b/thumbnail_0a1b2c3d4e5f60718293a4b5c6d7e8f9.jpg";
+
+        // Saving the post as QML holds it (refs only) stores the preview URL.
+        auto r = svc::search(svc::be(tb), QJsonObject{});
+        QVERIFY(r.ok);
+        const QJsonObject video = r.data.toObject().value("posts").toArray().at(0).toObject();
+        const auto fav =
+            svc::addFavorite(svc::be(tb), panbooru::app::library::favoriteBody(video.toVariantMap()));
+        QVERIFY2(fav.ok, qPrintable(fav.message));
+        const QString itemId = fav.data.toObject().value("itemId").toString();
+        QCOMPARE(snapshotOf(itemId).value("previewUrl").toString(), thumb);
+
+        // An item saved before that: the search hands out the remote preview and repairs it.
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("update post_snapshots set snapshot = json_remove(snapshot, '$.previewUrl') "
+                      "where item_id = ?");
+            q.addBindValue(itemId);
+            QVERIFY(q.exec());
+        });
+        QVERIFY(!snapshotOf(itemId).contains("previewUrl"));
+        r = svc::search(svc::be(tb), QJsonObject{});
+        const QJsonObject again = r.data.toObject().value("posts").toArray().at(0).toObject();
+        QCOMPARE(again.value("mediaRef").toString(), "i:" + itemId);
+        QVERIFY(again.value("previewRef").toString().startsWith("r:"));
+        QTRY_COMPARE(snapshotOf(itemId).value("previewUrl").toString(), thumb);
+
+        // Repaired: the next search uses the item again.
+        r = svc::search(svc::be(tb), QJsonObject{});
+        const QJsonObject repaired = r.data.toObject().value("posts").toArray().at(0).toObject();
+        QCOMPARE(repaired.value("previewRef").toString(), "i:" + itemId);
     }
 
     void postById()

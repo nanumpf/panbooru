@@ -300,6 +300,8 @@ QJsonObject membershipPayload(const DragPost &post)
                      {"height", post.height}};
     if (!post.mediaRef.isEmpty())
         body.insert("mediaRef", post.mediaRef);
+    if (!post.previewRef.isEmpty())
+        body.insert("previewRef", post.previewRef);
     if (!post.rating.isEmpty())
         body.insert("rating", post.rating);
     if (post.score)

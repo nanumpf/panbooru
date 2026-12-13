@@ -33,7 +33,8 @@ public:
     /// The URL behind `ref`: remembered refs, and legacy refs that carried the URL itself.
     /// Invalid for unknown or non-remote refs.
     QUrl url(const QString &ref) const;
-    /// `body` with `fileUrl` filled from its remote `mediaRef` when it has none (save requests).
+    /// `body` with `fileUrl` and `previewUrl` filled from its remote `mediaRef` and `previewRef`
+    /// when it has none (save requests).
     QJsonObject withFileUrl(QJsonObject body) const;
 
     /// On the DB thread: loads the URLs of `refs` into memory and marks them as seen now.

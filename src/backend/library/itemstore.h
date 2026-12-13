@@ -58,6 +58,11 @@ bool validMetadata(const PostMetadata &metadata);
 /// snapshot is unusable. Used to re-save a library item into another collection by id.
 bool metadataFromItem(QSqlDatabase &db, const QString &itemId, PostMetadata *out);
 
+/// Adds `previewUrl` (canonicalized) to the snapshot of item `itemId` when it has none and it
+/// differs from the file URL. Repairs items saved before the preview was recorded: a video's
+/// poster comes from the upstream thumbnail only. Call on the DB thread; true when written.
+bool addMissingPreviewUrl(QSqlDatabase &db, const QString &itemId, const QString &previewUrl);
+
 /// Save as favorite: ensures the item (dedupe by metadata hash, enriching an older snapshot),
 /// inserts the favorite (ignored when present) and queues the original download job. Runs in its
 /// own transaction. Call on the DB thread.

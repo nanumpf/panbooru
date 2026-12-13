@@ -48,11 +48,16 @@ QUrl RemoteMedia::url(const QString &ref) const
 
 QJsonObject RemoteMedia::withFileUrl(QJsonObject body) const
 {
-    if (!body.value(QLatin1String("fileUrl")).toString().isEmpty())
-        return body;
-    const QUrl u = url(body.value(QLatin1String("mediaRef")).toString());
-    if (u.isValid())
-        body.insert(QStringLiteral("fileUrl"), QString::fromLatin1(u.toEncoded()));
+    const auto fill = [&](const char *urlKey, const char *refKey) {
+        if (!body.value(QLatin1String(urlKey)).toString().isEmpty())
+            return;
+        const QUrl u = url(body.value(QLatin1String(refKey)).toString());
+        if (u.isValid())
+            body.insert(QLatin1String(urlKey), QString::fromLatin1(u.toEncoded()));
+    };
+    fill("fileUrl", "mediaRef");
+    // Without it a saved video has no poster: its thumbnail comes from the upstream preview only.
+    fill("previewUrl", "previewRef");
     return body;
 }
 

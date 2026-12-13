@@ -125,6 +125,7 @@ struct DragPost {
     double width = 0;
     double height = 0;
     QString mediaRef;
+    QString previewRef; ///< Native: lets the save record a video's upstream poster.
     QString rating;
     std::optional<double> score;
     std::optional<double> fileSize;

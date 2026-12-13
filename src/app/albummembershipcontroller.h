@@ -19,8 +19,8 @@ class AlbumService;
 /// Which albums hold which posts, and adding/removing posts to/from an album in bulk
 /// (the backend half of `QuickAlbum` and the album picker). Singleton `AlbumMembershipController`.
 ///
-/// Posts are drag posts (`QuickAlbum.dragPost`): {remoteId, tags, width, height, mediaRef, rating,
-/// score, fileSize, postedAt, itemId}.
+/// Posts are drag posts (`QuickAlbum.dragPost`): {remoteId, tags, width, height, mediaRef,
+/// previewRef, rating, score, fileSize, postedAt, itemId}.
 ///
 ///   lookup(albumId, remoteIds, cb)       cb({ok, data: {members: [remoteId]}})
 ///   loadChoices(posts, cb)               cb({albums, memberships: [{albumId, itemId}]}) or cb(null)

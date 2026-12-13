@@ -48,6 +48,7 @@ DragPost dragFrom(const QVariantMap &map)
     post.width = map.value("width").toDouble();
     post.height = map.value("height").toDouble();
     post.mediaRef = map.value("mediaRef").toString();
+    post.previewRef = map.value("previewRef").toString();
     post.rating = map.value("rating").toString();
     if (map.value("score").isValid() && !map.value("score").isNull())
         post.score = map.value("score").toDouble();

@@ -152,6 +152,41 @@ void enrichSnapshot(QSqlDatabase &db, const QString &itemId, const QString &snap
         {updated, snapshotId, itemId});
 }
 
+} // namespace
+
+bool addMissingPreviewUrl(QSqlDatabase &db, const QString &itemId, const QString &previewUrl)
+{
+    QSqlQuery q(db);
+    if (!run(db,
+             QStringLiteral("select post_snapshots.id, post_snapshots.snapshot from saved_items "
+                            "join post_snapshots on post_snapshots.id = saved_items.snapshot_id "
+                            "where saved_items.id = ?"),
+             {itemId}, &q) ||
+        !q.next())
+        return false;
+    const QString snapshotId = q.value(0).toString();
+    const QString text = q.value(1).toString();
+    q.finish();
+    const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8());
+    if (!doc.isObject() || doc.object().contains(QLatin1String("previewUrl")))
+        return false;
+    const QString canonical = canonicalFileUrl(jsTrim(previewUrl));
+    if (canonical.isEmpty() ||
+        canonical == canonicalFileUrl(doc.object().value(QLatin1String("fileUrl")).toString()))
+        return false;
+    QString updated = jsTrim(text);
+    if (!updated.endsWith(u'}'))
+        return false;
+    updated.chop(1);
+    updated += (doc.object().isEmpty() ? QString() : QStringLiteral(",")) +
+               QStringLiteral("\"previewUrl\":") + jsQuote(canonical) + u'}';
+    return run(db,
+               QStringLiteral("update post_snapshots set snapshot = ? where id = ? and item_id = ?"),
+               {updated, snapshotId, itemId});
+}
+
+namespace
+{
 struct ItemRef {
     QString id;
     QString snapshotId;
