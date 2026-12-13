@@ -112,7 +112,8 @@ FocusScope {
         width: Math.max(0, closeBtn.x - x)
         anchors.verticalCenter: parent.verticalCenter
         text: root.label
-        color: root.active ? "#f1f1f7" : root.iconColor
+        // Active: the row's own color, lightened toward white (stays white for plain rows).
+        color: root.active ? Qt.tint(root.iconColor, "#50ffffff") : root.iconColor
         font.pixelSize: Theme.fontSize
         font.family: Theme.fontFamily
         elide: Text.ElideRight
