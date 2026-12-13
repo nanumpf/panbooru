@@ -445,51 +445,71 @@ Item {
                 keywords: "blacklist tags hide blur exclude filter block mute"
                 Note {
                     Layout.bottomMargin: 8
-                    text: qsTr("Gelbooru searches leave out posts with these tags. Your albums and favorites blur them.")
+                    text: qsTr("Gelbooru searches leave out posts with these tags. Space or a new line separates tags; # starts a comment line.")
                 }
-                SettingRow {
-                    label: qsTr("Use global blacklist")
-                    hint: qsTr("In %1. Turn off to use only %1's own list.").arg(Workspace.currentName)
-                    PbSwitch {
-                        checked: blacklist.useGlobal
+                // Global list: the switch for this workspace sits in its heading.
+                ColumnLayout {
+                    readonly property string searchText: qsTr("Global blacklist tags all workspaces use in %1").arg(Workspace.currentName)
+                    readonly property bool sectionHit: parent && parent.parent ? parent.parent.titleHit === true : false
+                    visible: sectionHit || page.matches(searchText)
+                    Layout.fillWidth: true
+                    spacing: 6
+                    SettingRow {
+                        visible: true
+                        label: qsTr("Global")
+                        hint: qsTr("All workspaces that use it.")
+                        Row {
+                            spacing: 10
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Use in %1").arg(Workspace.currentName)
+                                color: Theme.textMuted
+                                font.pixelSize: Theme.fontSize
+                                font.family: Theme.fontFamily
+                            }
+                            PbSwitch {
+                                checked: blacklist.useGlobal
+                                enabled: blacklist.loaded
+                                Accessible.name: qsTr("Use global blacklist in %1").arg(Workspace.currentName)
+                                onToggled: { blacklist.setUseGlobal(checked); checked = Qt.binding(() => blacklist.useGlobal); }
+                            }
+                        }
+                    }
+                    BlacklistField {
+                        Layout.fillWidth: true
+                        controller: blacklist
+                        list: "global"
+                        label: qsTr("Global blacklist")
+                        dimmed: !blacklist.useGlobal
                         enabled: blacklist.loaded
-                        Accessible.name: qsTr("Use global blacklist")
-                        onToggled: { blacklist.setUseGlobal(checked); checked = Qt.binding(() => blacklist.useGlobal); }
+                        scrollTarget: flick
                     }
                 }
-                ActionRow {
-                    Layout.topMargin: 6
-                    searchText: qsTr("Edit global blacklist") + " tags"
-                    CountButton {
-                        id: editGlobal
-                        text: qsTr("Edit global blacklist…")
-                        count: blacklist.globalCount
-                        enabled: blacklist.loaded
-                        onClicked: { blacklistEditor.opener = editGlobal; blacklistEditor.openList("global"); }
-                    }
-                }
-                ActionRow {
-                    Layout.topMargin: 4
+                ColumnLayout {
+                    readonly property string searchText: qsTr("Blacklist for %1").arg(Workspace.currentName) + " tags workspace"
+                    readonly property bool sectionHit: parent && parent.parent ? parent.parent.titleHit === true : false
+                    visible: sectionHit || page.matches(searchText)
+                    Layout.fillWidth: true
+                    Layout.topMargin: 10
                     Layout.bottomMargin: 10
-                    searchText: qsTr("Edit blacklist for %1").arg(Workspace.currentName) + " tags clear workspace"
-                    CountButton {
-                        id: editWorkspace
-                        text: qsTr("Edit blacklist for %1…").arg(Workspace.currentName)
-                        count: blacklist.workspaceCount
-                        enabled: blacklist.loaded
-                        onClicked: { blacklistEditor.opener = editWorkspace; blacklistEditor.openList("workspace"); }
+                    spacing: 6
+                    SettingRow {
+                        visible: true
+                        label: Workspace.currentName
+                        hint: qsTr("Only in %1.").arg(Workspace.currentName)
                     }
-                    PbButton {
-                        text: qsTr("Clear")
-                        variant: "quiet"
-                        enabled: blacklist.loaded && blacklist.workspaceText.trim() !== ""
-                        Accessible.name: qsTr("Clear blacklist for %1").arg(Workspace.currentName)
-                        onClicked: page.clearWorkspaceBlacklist()
+                    BlacklistField {
+                        Layout.fillWidth: true
+                        controller: blacklist
+                        list: "workspace"
+                        label: qsTr("Blacklist for %1").arg(Workspace.currentName)
+                        enabled: blacklist.loaded
+                        scrollTarget: flick
                     }
                 }
                 SettingRow {
                     label: qsTr("In albums and favorites")
-                    hint: qsTr("Your own saved posts are blurred by default; click one to see it.")
+                    hint: qsTr("How your own saved posts with these tags are shown. Blurred posts open blurred; Show reveals one.")
                     searchText: label + " " + hint + " blur hide show"
                     PbComboBox {
                         readonly property var modes: ["blur", "hide", "show"]
@@ -846,23 +866,6 @@ Item {
         onSaved: page.flashSaved()
         onSaveFailed: message => page.prefError = message || qsTr("Could not save the blacklist.")
     }
-    BlacklistEditorDialog {
-        id: blacklistEditor
-        controller: blacklist
-        workspaceName: Workspace.currentName
-    }
-    // Clear empties the workspace's list at once; the toast's Undo puts it back.
-    function clearWorkspaceBlacklist() {
-        const name = Workspace.currentName;
-        const controller = blacklist;
-        controller.clearWorkspace();
-        Toasts.show(qsTr("Cleared blacklist for %1").arg(name), {
-            id: "blacklist-cleared",
-            action: { label: qsTr("Undo"), run: function () {
-                if (controller && controller.canUndoClear) controller.undoClear();
-            } }
-        });
-    }
 
     onParamsChanged: if (params && params.section) Qt.callLater(function () { page.jumpTo(page.params.section); })
 
@@ -925,33 +928,6 @@ Item {
             Prefs.set(prefKey, String(n));
             saved();
         }
-    }
-
-    component ActionRow: RowLayout {
-        property string searchText
-        readonly property bool sectionHit: parent && parent.parent ? parent.parent.titleHit === true : false
-        visible: sectionHit || page.matches(searchText)
-        Layout.fillWidth: true
-        spacing: 8
-    }
-
-    // A wide button with a faint right-aligned count ("12 tags"; nothing when empty).
-    component CountButton: PbButton {
-        id: cb
-        property int count: 0
-        Layout.preferredWidth: 320
-        rightPadding: countText.implicitWidth + 32
-        Text {
-            id: countText
-            anchors.right: parent.right
-            anchors.rightMargin: 16
-            anchors.verticalCenter: parent.verticalCenter
-            text: cb.count === 1 ? qsTr("1 tag") : cb.count > 1 ? qsTr("%1 tags").arg(cb.count) : ""
-            color: Theme.textFaint
-            font.pixelSize: 12
-            font.family: Theme.fontFamily
-        }
-        Accessible.name: count > 0 ? text + " " + countText.text : text
     }
 
     component ShortcutRow: Item {
