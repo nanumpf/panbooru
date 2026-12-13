@@ -48,7 +48,8 @@ struct Upstream {
                 if (!gone.contains(id))
                     posts.append(jobstest::gelbooruPost(id));
         }
-        QJsonObject o{{"@attributes", QJsonObject{{"limit", 100}, {"offset", 0}, {"count", total}}}};
+        QJsonObject o{
+            {"@attributes", QJsonObject{{"limit", 100}, {"offset", 0}, {"count", total}}}};
         if (!posts.isEmpty())
             o.insert("post", posts);
         return QJsonDocument(o).toJson(QJsonDocument::Compact);
@@ -65,17 +66,26 @@ FakeFetcher *install(Backend &b, const Upstream &up)
     auto fake = std::make_unique<FakeFetcher>();
     FakeFetcher *raw = fake.get();
     raw->handler = [&up](const QUrlQuery &q) { return std::optional<QByteArray>(up.answer(q)); };
-    raw->mediaHandler = [](const QUrl &url) { return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url))); };
+    raw->mediaHandler = [](const QUrl &url) {
+        return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
+    };
     b.setFetcher(std::move(fake));
     return raw;
 }
 
 QJsonObject request(const QString &folder, const QJsonObject &extra = {})
 {
-    QJsonObject r{{"source", "gelbooru"},  {"query", "cat"},    {"rating", QJsonArray()},
-                  {"media", QJsonArray()}, {"name", "cat"},     {"folder", folder},
-                  {"template", "{id}.{ext}"}, {"sidecars", QJsonArray()}, {"limit", 0},
-                  {"videos", true},        {"excludedIds", QJsonArray()}};
+    QJsonObject r{{"source", "gelbooru"},
+                  {"query", "cat"},
+                  {"rating", QJsonArray()},
+                  {"media", QJsonArray()},
+                  {"name", "cat"},
+                  {"folder", folder},
+                  {"template", "{id}.{ext}"},
+                  {"sidecars", QJsonArray()},
+                  {"limit", 0},
+                  {"videos", true},
+                  {"excludedIds", QJsonArray()}};
     for (auto it = extra.begin(); it != extra.end(); ++it)
         r.insert(it.key(), it.value());
     return r;
@@ -91,7 +101,9 @@ QString create(Backend &b, const QJsonObject &body)
 
 QString stateOf(Backend &b, const QString &id)
 {
-    return jobstest::scalar(b, QStringLiteral("select state from search_downloads where id = '%1'").arg(id)).toString();
+    return jobstest::scalar(
+               b, QStringLiteral("select state from search_downloads where id = '%1'").arg(id))
+        .toString();
 }
 
 QStringList mediaFiles(const QString &folder)
@@ -130,7 +142,8 @@ QHash<qint64, QString> recordedFiles(Backend &b)
 /// Stores bytes as the item's ready original, as a finished original job would.
 void storeOriginal(Backend &b, const QString &itemId, const QByteArray &bytes)
 {
-    const QString sha = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    const QString sha =
+        QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
     QDir().mkpath(b.paths().tmp());
     const QString tmp = b.paths().tmp() + "/seed-" + sha;
     QFile f(tmp);
@@ -141,9 +154,30 @@ void storeOriginal(Backend &b, const QString &itemId, const QByteArray &bytes)
     QVERIFY(!rel.isEmpty());
     bool ok = false;
     b.db().runBlocking([&](QSqlDatabase &db) {
-        ok = backend::OriginalStore::recordOriginal(db, itemId, sha, rel, "image/jpeg", bytes.size());
+        ok = backend::OriginalStore::recordOriginal(db, itemId, sha, rel, "image/jpeg",
+                                                    bytes.size());
     });
     QVERIFY(ok);
+}
+
+QJsonObject viewOf(Backend &b, const QString &id)
+{
+    QJsonObject out;
+    b.db().runBlocking([&](QSqlDatabase &db) {
+        if (const auto row = backend::downloads::readDownload(db, id))
+            out = backend::downloads::downloadView(db, *row);
+    });
+    return out;
+}
+
+int rowCount(Backend &b)
+{
+    return jobstest::scalar(b, "select count(*) from search_downloads").toInt();
+}
+
+SearchDownloadService *service(Backend &b)
+{
+    return b.service<SearchDownloadService>();
 }
 } // namespace
 
@@ -153,10 +187,7 @@ class TstSearchDownload : public QObject
     Q_OBJECT
 
 private slots:
-    void init()
-    {
-        QVERIFY(m_out.isValid());
-    }
+    void init() { QVERIFY(m_out.isValid()); }
 
     void downloadsAllPosts()
     {
@@ -198,10 +229,15 @@ private slots:
         // Gelbooru has no file for 1002: only the stored original can fill it in.
         fake->mediaHandler = [](const QUrl &url) {
             const int id = idOf(url);
-            return id == 1002 ? std::optional<QByteArray>() : std::optional<QByteArray>(jobstest::mediaBytes(id));
+            return id == 1002 ? std::optional<QByteArray>()
+                              : std::optional<QByteArray>(jobstest::mediaBytes(id));
         };
-        const QJsonObject post{{"remoteId", "1002"}, {"tags", QJsonArray{"cat"}}, {"width", 100},
-                               {"height", 200},      {"rating", "general"},      {"score", 1},
+        const QJsonObject post{{"remoteId", "1002"},
+                               {"tags", QJsonArray{"cat"}},
+                               {"width", 100},
+                               {"height", 200},
+                               {"rating", "general"},
+                               {"score", 1},
                                {"fileUrl", "https://img3.gelbooru.com/images/ab/cd/1002.jpg"}};
         const Result added = svc::addFavorite(*b, post);
         QVERIFY2(added.ok, qPrintable(added.message));
@@ -425,7 +461,8 @@ private slots:
         QCOMPARE(r.message, QStringLiteral("Choose a folder"));
         r = runOn(*b, &SearchDownloadService::create, request(QStringLiteral("relative/path")));
         QCOMPARE(r.message, QStringLiteral("Choose a folder"));
-        r = runOn(*b, &SearchDownloadService::create, request(m_out.path() + "/x", {{"template", "{nope}"}}));
+        r = runOn(*b, &SearchDownloadService::create,
+                  request(m_out.path() + "/x", {{"template", "{nope}"}}));
         QCOMPARE(r.code, QStringLiteral("BAD_REQUEST"));
         QCOMPARE(r.message, QStringLiteral("Unknown token {nope}"));
     }
@@ -446,6 +483,257 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
         r = runOn(*b, &SearchDownloadService::preview, request(folder));
         QCOMPARE(r.data.toObject().value("existing").toInt(), 3);
+    }
+
+    void failingPostIsSkippedAfterThreeAttempts()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 5;
+        FakeFetcher *fake = install(*b, up);
+        fake->mediaHandler = [](const QUrl &url) {
+            const int id = idOf(url);
+            return id == 1002 ? std::optional<QByteArray>()
+                              : std::optional<QByteArray>(jobstest::mediaBytes(id));
+        };
+        service(*b)->setRetryDelayMs(10);
+        const QString folder = m_out.path() + "/skipped";
+        const QString id = create(*b, request(folder));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(fake->downloadsOf("1002.jpg"), 3);
+        QVERIFY(!QFile::exists(folder + "/1002.jpg"));
+        const QJsonObject view = viewOf(*b, id);
+        QCOMPARE(view.value("skipped").toInt(), 1);
+        QCOMPARE(view.value("written").toInt(), 4);
+    }
+
+    void retrySkippedRecovers()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 5;
+        FakeFetcher *fake = install(*b, up);
+        fake->mediaHandler = [](const QUrl &url) {
+            const int id = idOf(url);
+            return id == 1002 ? std::optional<QByteArray>()
+                              : std::optional<QByteArray>(jobstest::mediaBytes(id));
+        };
+        service(*b)->setRetryDelayMs(10);
+        const QString folder = m_out.path() + "/retryskipped";
+        const QString id = create(*b, request(folder));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 1);
+        fake->mediaHandler = [](const QUrl &url) {
+            return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
+        };
+        const Result r = runOn(*b, &SearchDownloadService::retrySkipped, id);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(folder + "/1002.jpg"), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        const QJsonObject view = viewOf(*b, id);
+        QCOMPARE(view.value("skipped").toInt(), 0);
+        QCOMPARE(view.value("written").toInt(), 5);
+        QCOMPARE(view.value("phase").toString(), QStringLiteral("walk"));
+        QCOMPARE(fake->downloadsOf("1001.jpg"), 1);
+        QCOMPARE(manifestIn(folder)->posts.size(), 5);
+    }
+
+    void retrySkippedKeepsDeletedPosts()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 5;
+        FakeFetcher *fake = install(*b, up);
+        fake->mediaHandler = [](const QUrl &url) {
+            const int id = idOf(url);
+            return id == 1002 ? std::optional<QByteArray>()
+                              : std::optional<QByteArray>(jobstest::mediaBytes(id));
+        };
+        service(*b)->setRetryDelayMs(10);
+        const QString id = create(*b, request(m_out.path() + "/deleted"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        up.gone.insert(1002);
+        QVERIFY(runOn(*b, &SearchDownloadService::retrySkipped, id).ok);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            jobstest::scalar(*b, "select error from search_download_files where post_id = 1002")
+                    .toString() == QStringLiteral("Deleted on Gelbooru"),
+            10000);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 1);
+        QCOMPARE(fake->downloadsOf("1002.jpg"), 3);
+    }
+
+    void rateLimitIsWaitedOut()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        int limited = 0;
+        fake->mediaResult = [&limited](const QUrl &url) -> std::optional<backend::FetchResult> {
+            if (idOf(url) != 1001 || limited++ > 0)
+                return std::nullopt;
+            backend::FetchResult r;
+            r.status = 429;
+            r.errorCode = QStringLiteral("RATE_LIMITED");
+            r.error = QStringLiteral("Too many requests");
+            r.retryAfterMs = 50;
+            return r;
+        };
+        service(*b)->setRetryDelayMs(10);
+        const QString folder = m_out.path() + "/ratelimit";
+        const QString id = create(*b, request(folder));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QVERIFY(QFile::exists(folder + "/1001.jpg"));
+        QCOMPARE(fake->downloadsOf("1001.jpg"), 2);
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 0);
+    }
+
+    void pauseAndResume()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 60;
+        FakeFetcher *fake = install(*b, up);
+        const QString folder = m_out.path() + "/pause";
+        const QString id = create(*b, request(folder));
+        QTRY_VERIFY_WITH_TIMEOUT(fake->downloads.size() >= 10, 10000);
+        Result r = runOn(*b, &SearchDownloadService::pause, id);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(r.data.toObject().value("download").toObject().value("state").toString(),
+                 QStringLiteral("paused"));
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        const qsizetype stopped = fake->downloads.size();
+        QVERIFY(stopped < 60);
+        QTest::qWait(200);
+        QCOMPARE(fake->downloads.size(), stopped);
+        QCOMPARE(stateOf(*b, id), QStringLiteral("paused"));
+        QVERIFY(manifestIn(folder));
+        r = runOn(*b, &SearchDownloadService::resume, id);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 20000);
+        QCOMPARE(mediaFiles(folder).size(), 60);
+        for (int post = 1000; post < 1060; ++post)
+            QCOMPARE(fake->downloadsOf(QStringLiteral("%1.jpg").arg(post)), 1);
+    }
+
+    void cancelKeepsFilesAndManifest()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 60;
+        FakeFetcher *fake = install(*b, up);
+        const QString folder = m_out.path() + "/cancel";
+        const QString id = create(*b, request(folder));
+        QTRY_VERIFY_WITH_TIMEOUT(fake->downloads.size() >= 10, 10000);
+        const Result r = runOn(*b, &SearchDownloadService::cancel, id);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(r.data.toObject().value("removed").toBool(), true);
+        QCOMPARE(rowCount(*b), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 5000);
+        const QStringList files = mediaFiles(folder);
+        QVERIFY(files.size() >= 10);
+        QVERIFY(files.size() < 60);
+        const auto manifest = manifestIn(folder);
+        QVERIFY(manifest);
+        QCOMPARE(manifest->posts.size(), files.size());
+        QVERIFY(QDir(folder).entryList({"*.panbooru-part"}, QDir::Files | QDir::Hidden).isEmpty());
+        QTest::qWait(200);
+        QCOMPARE(mediaFiles(folder).size(), files.size());
+    }
+
+    void cancelQueuedRow()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        fake->holdMedia = true;
+        const QString first = create(*b, request(m_out.path() + "/busy"));
+        const QString second = create(*b, request(m_out.path() + "/waiting"));
+        QCOMPARE(stateOf(*b, second), QStringLiteral("queued"));
+        const Result r = runOn(*b, &SearchDownloadService::cancel, second);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(rowCount(*b), 1);
+        QCOMPARE(stateOf(*b, first), QStringLiteral("running"));
+    }
+
+    void missingFolderFailsAndRetryContinues()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 150;
+        FakeFetcher *fake = install(*b, up);
+        const QString folder = m_out.path() + "/unplugged";
+        const QString away = m_out.path() + "/unplugged-away";
+        bool removed = false;
+        // The drive goes away during the second batch (1049..1000) and comes back with its files.
+        fake->mediaHandler = [folder, away, &removed](const QUrl &url) {
+            const int id = idOf(url);
+            if (id == 1040 && !removed) {
+                removed = true;
+                QDir().rename(folder, away);
+            }
+            return std::optional<QByteArray>(jobstest::mediaBytes(id));
+        };
+        const QString id = create(*b, request(folder));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("failed"), 20000);
+        QCOMPARE(viewOf(*b, id).value("error").toString(),
+                 QStringLiteral("Folder is not available"));
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        QVERIFY(QDir().rename(away, folder));
+        const Result r = runOn(*b, &SearchDownloadService::retry, id);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 20000);
+        for (int post = 1050; post < 1150; ++post)
+            QCOMPARE(fake->downloadsOf(QStringLiteral("%1.jpg").arg(post)), 1);
+        QCOMPARE(fake->downloadsOf("1040.jpg"), 2);
+        QCOMPARE(mediaFiles(folder).size(), 150);
+        QCOMPARE(manifestIn(folder)->posts.size(), 150);
+        QCOMPARE(viewOf(*b, id).value("error").toString(), QString());
+    }
+
+    void dismissRemovesRow()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        install(*b, up);
+        const QString folder = m_out.path() + "/dismiss";
+        const QString id = create(*b, request(folder));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        const Result r = runOn(*b, &SearchDownloadService::dismiss, id);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(r.data.toObject().value("removed").toBool(), true);
+        QCOMPARE(rowCount(*b), 0);
+        QCOMPARE(mediaFiles(folder).size(), 3);
+    }
+
+    void controlsHideOtherWorkspaceRows()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        install(*b, up);
+        const QString id = create(*b, request(m_out.path() + "/hidden"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        b->setSafeMode(true);
+        QCOMPARE(runOn(*b, &SearchDownloadService::dismiss, id).code, QStringLiteral("NOT_FOUND"));
+        QCOMPARE(runOn(*b, &SearchDownloadService::pause, id).code, QStringLiteral("NOT_FOUND"));
+        QCOMPARE(runOn(*b, &SearchDownloadService::cancel, id).code, QStringLiteral("NOT_FOUND"));
+        QCOMPARE(rowCount(*b), 1);
     }
 
 private:

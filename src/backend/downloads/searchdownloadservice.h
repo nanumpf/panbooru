@@ -80,29 +80,41 @@ private:
     struct Outcome;
     enum class Pending { None, Pause, Cancel };
 
-    void freeze(const QJsonObject &request, std::function<void(const Result &, const Frozen &)> done);
+    void freeze(const QJsonObject &request,
+                std::function<void(const Result &, const Frozen &)> done);
     void pump();
     void begin(std::shared_ptr<Run> run);
     void fetchBatch(std::shared_ptr<Run> run);
     void fetchRetry(std::shared_ptr<Run> run);
+    void lookupRetry(std::shared_ptr<Run> run, QList<qint64> ids,
+                     QList<downloads::DownloadPost> found);
+    void finishSkipped(std::shared_ptr<Run> run);
     void takeBatch(std::shared_ptr<Run> run, QList<downloads::DownloadPost> posts);
     void lookupCategories(std::shared_ptr<Run> run, QStringList names);
     void processNext(std::shared_ptr<Run> run);
-    void transfer(std::shared_ptr<Run> run, const QString &name, bool adopted, const QString &libraryPath);
+    void transfer(std::shared_ptr<Run> run, const QString &name, bool adopted,
+                  const QString &libraryPath);
     void settlePost(std::shared_ptr<Run> run, const Outcome &outcome);
-    void postFailed(std::shared_ptr<Run> run, const QString &error, qint64 waitMs, bool chargeAttempt);
+    void postFailed(std::shared_ptr<Run> run, const QString &error, qint64 waitMs,
+                    bool chargeAttempt);
     void finishBatch(std::shared_ptr<Run> run);
     void failRow(std::shared_ptr<Run> run, const QString &message);
+    void stopRun(std::shared_ptr<Run> run);
     void endRun(std::shared_ptr<Run> run);
+    void withRow(const QString &id,
+                 std::function<void(std::optional<downloads::DownloadRow>)> then);
+    bool running(const QString &id) const;
     void writeManifest(const downloads::DownloadRow &row, std::function<void()> then);
     bool current(const std::shared_ptr<Run> &run) const;
-    void act(const QString &id, const QString &from, const QString &to, Reply reply, bool kickAfter);
+    void act(const QString &id, const QString &from, const QString &to, Reply reply,
+             bool kickAfter);
     void replyView(const QString &id, Reply reply);
     void changed();
 
     QThreadPool m_pool;
     std::shared_ptr<Run> m_run;
     Pending m_pending = Pending::None;
+    QList<Reply> m_cancelReplies; ///< Cancels of the running row, answered when it stopped.
     bool m_busy = false;
     bool m_stopped = false;
     int m_retryMs = 1000;
