@@ -214,6 +214,22 @@ Item {
                 readonly property bool tracking: (Selection.quickRevision, Selection.quickTarget(viewRow.id).id !== undefined
                                                   && Selection.quickTarget(viewRow.id).id !== "")
                 progress: tracking && progressKnown ? progressPercent : -1
+                draggable: viewList.count > 1
+                z: dragging ? 1 : 0
+                // Reorder live: the row under the pointer makes room as the dragged row passes it.
+                onDragMoved: (x, y) => {
+                    const p = mapToItem(viewList.contentItem, x, y);
+                    const y0 = Math.max(0, Math.min(viewList.contentHeight - 1, p.y));
+                    const to = viewList.indexAt(4, y0);
+                    if (to >= 0 && to !== viewRow.index)
+                        Workspace.moveView(viewRow.id, to);
+                    // Scroll when dragging past the visible edge.
+                    const local = mapToItem(viewList, x, y).y;
+                    if (local < 0) viewList.contentY = Math.max(0, viewList.contentY - 8);
+                    else if (local > viewList.height)
+                        viewList.contentY = Math.min(Math.max(0, viewList.contentHeight - viewList.height),
+                                                     viewList.contentY + 8);
+                }
                 onActivated: Shell.activateView(viewRow.id)
                 onCloseRequested: Shell.closeView(viewRow.id)
                 onMiddleClicked: Shell.closeView(viewRow.id)

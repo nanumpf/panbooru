@@ -91,7 +91,9 @@ private:
 ///   returns its id; a background view opens after the active one without activating it
 /// - `chooseView(id)`, `removeView(id)` (pushes it on the closed stack), `reopenClosed()` returns
 ///   `{kind: "view"|"album"|"none", id}`; reopened views come back active, an album entry is only
-///   reported (emit `closedAlbumReopened`) so the albums page can reopen it on the server
+///   reported (emit `closedAlbumReopened`) so the albums page can reopen it on the server.
+///   `moveView(id, to)` moves a view to sidebar row `to` (clamped); the model moves the row
+///   rather than resetting, so a delegate being dragged survives
 /// - `replaceTag(tag)`, `appendTag(tag)`: change the active view's query, history entry added;
 ///   `back()`, `forward()`; `branchTag(tag)` opens a background view and returns its id (empty
 ///   when nothing was created). A new search resets mode, post, scroll and result paging
@@ -199,6 +201,7 @@ public:
     Q_INVOKABLE QString newView(const QString &query, bool background = false);
     Q_INVOKABLE void chooseView(const QString &id);
     Q_INVOKABLE void removeView(const QString &id);
+    Q_INVOKABLE void moveView(const QString &id, int to);
     Q_INVOKABLE QVariantMap reopenClosed();
     Q_INVOKABLE void replaceTag(const QString &tag);
     Q_INVOKABLE void appendTag(const QString &tag);

@@ -18,11 +18,17 @@ FocusScope {
     property string closeLabel: qsTr("Close view")
     property string toolTipText: label
     readonly property bool hovered: hover.hovered
+    // Rows that can be reordered by dragging: with the mouse past a small threshold, by touch
+    // after a press-and-hold. `dragMoved` reports the pointer in `root` coordinates.
+    property bool draggable: false
+    readonly property bool dragging: rowArea.dragging
 
     signal activated()
     signal closeRequested()
     signal middleClicked()
     signal contextRequested(real x, real y)
+    signal dragMoved(real x, real y)
+    signal dragEnded()
 
     height: 33
     width: parent ? parent.width : 200
@@ -41,7 +47,7 @@ FocusScope {
         anchors.topMargin: 1
         anchors.bottomMargin: 1
         radius: 8
-        color: root.dropTarget ? "#34465a" : root.active ? "#252a35" : hover.hovered ? "#1b1e25" : "transparent"
+        color: root.dropTarget ? "#34465a" : root.dragging ? "#2c3240" : root.active ? "#252a35" : hover.hovered ? "#1b1e25" : "transparent"
         border.width: root.dropTarget || root.kind !== "" ? 1 : 0
         border.color: root.dropTarget ? "#90a9c5" : "#303641"
 
@@ -137,12 +143,37 @@ FocusScope {
         }
     }
     MouseArea {
+        id: rowArea
         anchors.fill: parent
         anchors.rightMargin: closeBtn.visible ? closeBtn.width : 0
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
-        cursorShape: Qt.PointingHandCursor
-        onPressed: root.focusReason = Qt.MouseFocusReason
+        cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+        // Touch keeps flicking the list until a press-and-hold picks the row up.
+        preventStealing: root.draggable && (!Shell.compact || dragging)
+        property bool dragging: false
+        property bool dragged: false        // the press became a drag: no click on release
+        property real pressY: 0
+        onPressed: mouse => {
+            root.focusReason = Qt.MouseFocusReason;
+            pressY = mouse.y;
+            dragged = false;
+        }
+        onPressAndHold: mouse => {
+            if (root.draggable && Shell.compact && mouse.button === Qt.LeftButton)
+                dragging = dragged = true;
+        }
+        onPositionChanged: mouse => {
+            if (!root.draggable || !(mouse.buttons & Qt.LeftButton))
+                return;
+            if (!dragging && !Shell.compact && Math.abs(mouse.y - pressY) >= Qt.styleHints.startDragDistance)
+                dragging = dragged = true;
+            if (dragging)
+                root.dragMoved(mouse.x, mouse.y);
+        }
+        onReleased: if (dragging) { dragging = false; root.dragEnded(); }
+        onCanceled: if (dragging) { dragging = false; root.dragEnded(); }
         onClicked: mouse => {
+            if (dragged) return;
             if (mouse.button === Qt.MiddleButton) root.middleClicked();
             else if (mouse.button === Qt.RightButton) root.contextRequested(mouse.x, mouse.y);
             else root.activated();

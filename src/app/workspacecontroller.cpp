@@ -9,6 +9,7 @@
 #include "core/safemode.h"
 
 #include <QCoreApplication>
+#include <algorithm>
 #include <QDateTime>
 #include <QDir>
 #include <QJsonArray>
@@ -138,9 +139,38 @@ QVariant WorkspaceViewsModel::data(const QModelIndex &index, int role) const
     return {};
 }
 
+/// The row that moved when `to` is `from` with exactly one id relocated: `{source, destination}`
+/// in beginMoveRows terms, or nothing.
+static std::optional<std::pair<int, int>> singleMove(const QStringList &from, const QStringList &to)
+{
+    if (from.size() != to.size() || from == to)
+        return std::nullopt;
+    int first = 0;
+    while (from.at(first) == to.at(first))
+        ++first;
+    int last = int(from.size()) - 1;
+    while (from.at(last) == to.at(last))
+        --last;
+    // Moved down: from[first] now sits at `last`.
+    if (to.at(last) == from.at(first) && from.mid(first + 1, last - first) == to.mid(first, last - first))
+        return std::pair{first, last + 1};
+    // Moved up: from[last] now sits at `first`.
+    if (to.at(first) == from.at(last) && from.mid(first, last - first) == to.mid(first + 1, last - first))
+        return std::pair{last, first};
+    return std::nullopt;
+}
+
 void WorkspaceViewsModel::sync(const NavigationState &state)
 {
-    if (viewIds(state) != viewIds(m_state)) {
+    const QStringList oldIds = viewIds(m_state);
+    const QStringList newIds = viewIds(state);
+    if (const auto move = singleMove(oldIds, newIds)) {
+        // Keep the delegates (a drag in progress holds one): move the row, then diff as usual.
+        beginMoveRows({}, move->first, move->first, {}, move->second);
+        const int to = move->second > move->first ? move->second - 1 : move->second;
+        m_state.views.move(move->first, to);
+        endMoveRows();
+    } else if (newIds != oldIds) {
         beginResetModel();
         m_state = state;
         endResetModel();
@@ -739,6 +769,18 @@ void WorkspaceController::chooseView(const QString &id)
     if (indexOfView(m_nav, id) < 0)
         return;
     m_nav.activeId = id;
+    persist();
+}
+
+void WorkspaceController::moveView(const QString &id, int to)
+{
+    const int from = indexOfView(m_nav, id);
+    if (from < 0)
+        return;
+    to = std::clamp(to, 0, int(m_nav.views.size()) - 1);
+    if (to == from)
+        return;
+    m_nav.views.move(from, to);
     persist();
 }
 

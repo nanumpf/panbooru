@@ -114,6 +114,47 @@ private slots:
         QTRY_COMPARE(stored(tb).value("cat").size(), 10);
         QCOMPARE(workspace.closedCount(), 0);
     }
+
+    void movedViewsKeepTheirRowsAndOrder()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        workspace.newView("a");
+        workspace.newView("b");
+        workspace.newView("c");
+        const auto queries = [&] {
+            QStringList out;
+            for (const auto &view : workspace.navigation().views)
+                out.append(view.query);
+            return out;
+        };
+        const QStringList start = queries();
+        QCOMPARE(start.mid(0, 3), (QStringList{"c", "b", "a"}));
+        const QString active = workspace.activeId();
+        const QString aId = workspace.navigation().views.at(2).id;
+
+        QAbstractItemModel *model = workspace.views();
+        QSignalSpy resets(model, &QAbstractItemModel::modelReset);
+        QSignalSpy moves(model, &QAbstractItemModel::rowsMoved);
+
+        workspace.moveView(aId, 0);
+        QCOMPARE(queries().mid(0, 3), (QStringList{"a", "c", "b"}));
+        workspace.moveView(aId, 2);
+        QCOMPARE(queries().mid(0, 3), (QStringList{"c", "b", "a"}));
+        workspace.moveView(aId, 99); // clamped to the end
+        QCOMPARE(queries().last(), QString("a"));
+        workspace.moveView("missing", 0);
+        workspace.moveView(aId, -5); // clamped to the front
+        QCOMPARE(queries().first(), QString("a"));
+
+        QCOMPARE(resets.size(), 0);
+        QCOMPARE(moves.size(), 4);
+        QCOMPARE(workspace.activeId(), active);
+        for (int row = 0; row < model->rowCount(); ++row)
+            QCOMPARE(model->index(row, 0).data(WorkspaceViewsModel::QueryRole).toString(),
+                     queries().at(row));
+    }
 };
 
 QTEST_MAIN(TstWorkspaceController)
