@@ -291,6 +291,25 @@ CREATE TABLE search_download_files (
 CREATE INDEX search_download_files_name ON search_download_files (download_id, file);
 )SQL";
 
+// v10: safe-mode tag checks (docs/superpowers/specs/2026-12-13-safe-mode-tag-suggestions-design.md).
+// `tag_safety`: a tag's General post count, its total when checked, and when. `tag_safety_warmup`:
+// how far the background walk over the most-used tags got (`next_page`), and whether it finished.
+const char *const kV10 = R"SQL(
+CREATE TABLE tag_safety (
+	source text not null,
+	name text not null,
+	general_count integer not null,
+	total integer not null,
+	checked_at integer not null,
+	primary key (source, name)
+);
+CREATE TABLE tag_safety_warmup (
+	source text primary key,
+	next_page integer not null,
+	done integer not null default 0
+);
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -303,6 +322,7 @@ const QList<Migration> &all()
         {7, QString::fromUtf8(kV7)},
         {8, QString::fromUtf8(kV8)},
         {9, QString::fromUtf8(kV9)},
+        {10, QString::fromUtf8(kV10)},
     };
     return list;
 }

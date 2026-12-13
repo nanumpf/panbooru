@@ -12,8 +12,17 @@ using namespace panbooru;
 
 namespace
 {
+void undoVersion10(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    QVERIFY(q.exec("drop table tag_safety_warmup"));
+    QVERIFY(q.exec("drop table tag_safety"));
+    QVERIFY(q.exec("delete from schema_migrations where version = 10"));
+}
+
 void undoVersion9(QSqlDatabase &db)
 {
+    undoVersion10(db);
     QSqlQuery q(db);
     QVERIFY(q.exec("drop table search_download_files"));
     QVERIFY(q.exec("drop table search_downloads"));
@@ -71,6 +80,19 @@ private slots:
             QVERIFY(err.contains("newer"));
         });
         QCOMPARE(tables, 6);
+    }
+    void tagSafetyTables()
+    {
+        TestBackend tb;
+        QCOMPARE(store::latestVersion(), 10);
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("insert into tag_safety values ('gelbooru', 'hat', 10, 100, 1)"));
+            QVERIFY(q.exec("insert into tag_safety_warmup (source, next_page) values ('gelbooru', 0)"));
+            QVERIFY(q.exec("select done from tag_safety_warmup"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toInt(), 0);
+        });
     }
     void lookupIndexesComeWithVersion5()
     {
