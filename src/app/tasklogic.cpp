@@ -319,9 +319,6 @@ QVariantMap TaskLogic::update(const QVariant &data)
             {"sizes", QStringLiteral("%1 of %2")
                           .arg(formatCount(filesDone),
                                formatCount(filesDone + double(activeJobs.size())))},
-            {"rate", snap.transfer && snap.transfer->bytesPerSecond > 0
-                         ? formatBytes(snap.transfer->bytesPerSecond) + QStringLiteral("/s")
-                         : QString()},
             {"jobId", activeJobs.size() == 1 && activeJobs.first().state != "leased"
                           ? activeJobs.first().id
                           : QString()},

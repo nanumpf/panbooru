@@ -154,7 +154,7 @@ private slots:
         const QVariantMap dl = r.value("downloads").toMap();
         QCOMPARE(dl.value("percent").toInt(), 70);
         QCOMPARE(dl.value("sizes").toString(), QStringLiteral("3 of 5"));
-        QCOMPARE(dl.value("rate").toString(), QStringLiteral("1.00 MB/s"));
+        QVERIFY(!dl.contains("rate"));
         QCOMPARE(r.value("percent").toInt(), 70);
     }
 };

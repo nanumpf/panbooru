@@ -130,13 +130,12 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: root.downloading
         icon: "download"
-        // Files left in the title, files done and rate in the detail's two slots: no separators.
+        // Files left in the title, files done in the detail.
         title: (root.dl.count || 0) === 1 ? qsTr("Downloading 1 original")
                                            : qsTr("Downloading %1 originals").arg(root.dl.count || 0)
         stateText: root.dl.percent >= 0 ? root.dl.percent + "%" : ""
         percent: root.dl.percent !== undefined ? root.dl.percent : -1
         detail: root.dl.sizes || ""
-        detailEnd: root.dl.rate || ""
         note: root.dl.jobId ? qsTr("Saved posts stay saved if you cancel.") : ""
         actions: root.dl.jobId ? [{ id: "cancel", label: qsTr("Cancel"), quiet: true }] : []
         onAction: id => root.send("jobAction", root.dl.jobId, id)

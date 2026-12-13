@@ -22,8 +22,6 @@ Rectangle {
         radius: 3
         width: parent.width * (root.tone === "done" ? 100 : Math.max(0, Math.min(100, root.percent))) / 100
         color: root.fill
-        Behavior on width { NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
-        Behavior on color { ColorAnimation { duration: 200 } }
     }
     Rectangle {
         id: seg
@@ -32,10 +30,17 @@ Rectangle {
         height: parent.height
         radius: 3
         color: root.fill
-        SequentialAnimation on x {
+        // Phase from the wall clock, not from when this meter was made: the task list rebuilds
+        // its cards on every update, and a fresh meter carries on where the old one was.
+        x: -width * 1.3
+        FrameAnimation {
             running: root.indeterminate && root.visible
-            loops: Animation.Infinite
-            NumberAnimation { from: -seg.width * 1.3; to: root.width * 1.3; duration: 1100; easing.type: Easing.InOutQuad }
+            onTriggered: {
+                const t = (Date.now() % 1100) / 1100;
+                const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; // InOutQuad
+                const from = -seg.width * 1.3;
+                seg.x = from + (root.width * 1.3 - from) * eased;
+            }
         }
     }
 }
