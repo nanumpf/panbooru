@@ -63,6 +63,8 @@ void ExploreSearch::setSource(SourceController *source)
                 });
         connect(m_source, &SourceController::dateBoundsFinished, this,
                 &ExploreSearch::onDateBoundsFinished);
+        connect(m_source, &SourceController::countFinished, this,
+                &ExploreSearch::onCountFinished);
         if (panbooru::backend::Backend *backend = m_source->appBackend())
             m_backendConnection = connect(
                 backend, &panbooru::backend::Backend::changed, this, [this](const QString &kind) {
@@ -288,7 +290,8 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
             m_workspace->rememberResultsFilled(viewId, false);
         }
         fetchPage(tags, 0, full, blacklist.sent(),
-                  [this, id, viewId, query](bool ok, const QVariantList &list, double total) {
+                  [this, id, viewId, query, tags, full, blacklist](bool ok, const QVariantList &list,
+                                                                  double total) {
                       if (id != m_requestId)
                           return;
                       m_loading = false;
@@ -299,6 +302,7 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
                       }
                       if (m_workspace)
                           m_workspace->rememberTotal(viewId, total);
+                      countHidden(viewId, tags, full, blacklist.sent(), total);
                       // The first page is shown as delivered; later pages skip ids already here.
                       m_ids.clear();
                       for (const QVariant &post : list)
@@ -470,8 +474,41 @@ QVariantMap ExploreSearch::blacklistIndicator(const QVariantMap &view) const
         tags = upstreamQuery(view.value("query").toString(), f);
     const BlacklistIndicator indicator = panbooru::core::blacklistIndicator(
         viewBlacklist(view), tags, ratingRestriction(f), currentBlacklist(), safeMode());
-    return {
-        {"state", indicator.state}, {"leftOut", indicator.leftOut}, {"skipped", indicator.skipped}};
+    const int hidden = indicator.state == QLatin1String("on")
+                           ? m_hidden.value(hiddenKey(viewId, tags), -1)
+                           : -1;
+    return {{"state", indicator.state},
+            {"leftOut", indicator.leftOut},
+            {"skipped", indicator.skipped},
+            {"hidden", hidden}};
+}
+
+void ExploreSearch::countHidden(const QString &viewId, const QString &tags, const Filters &filters,
+                                const BlacklistList &sent, double pageTotal)
+{
+    const QString key = hiddenKey(viewId, tags);
+    m_hidden.remove(key); // a new search counts again
+    if (!m_source || pageTotal <= 0)
+        return; // no total to compare with
+    const QStringList ratings = ratingRestriction(filters);
+    if (panbooru::core::searchBlacklistTerms(tags, ratings, sent, safeMode()).terms.isEmpty())
+        return; // nothing was left out
+    const int token = m_source->countPosts(tags, ratings.isEmpty() ? QVariant() : QVariant(ratings));
+    m_counts.insert(token, {key, pageTotal});
+}
+
+void ExploreSearch::onCountFinished(int token, bool ok, double totalWithout)
+{
+    const auto it = m_counts.constFind(token);
+    if (it == m_counts.constEnd())
+        return;
+    const PendingCount pending = *it;
+    m_counts.erase(it);
+    if (!ok)
+        return; // no number; the label just says "Blacklist on"
+    m_hidden.insert(pending.key, int(qMax(0.0, totalWithout - pending.pageTotal)));
+    ++m_blacklistRevision;
+    emit blacklistChanged();
 }
 
 QVariantMap ExploreSearch::toggledApplied(const QVariantMap &view) const

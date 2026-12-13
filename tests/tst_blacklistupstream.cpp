@@ -100,9 +100,11 @@ class TstBlacklistUpstream : public QObject
         ExploreSearch search;
 
         Fixture()
+            // 45 posts, 40 of them without `gore` (the blacklist hides 5).
             : server([](const FakeRequest &r) {
+                  const int total = tagsOf(r).split(' ').contains("-gore") ? 40 : 45;
                   return FakeResponse::json(
-                      200, gelbooruPage(queryOf(r).queryItemValue("pid").toInt(), 45));
+                      200, gelbooruPage(queryOf(r).queryItemValue("pid").toInt(), total));
               }),
               source(tb.backend.get()), workspace(tb.backend.get())
         {
@@ -133,7 +135,25 @@ class TstBlacklistUpstream : public QObject
             return QTest::qWaitFor([&] { return !search.loading() && !search.paging(); }, ms);
         }
 
-        QString lastTags() const { return tagsOf(server.requests().last()); }
+        static bool isCount(const FakeRequest &r) { return queryOf(r).queryItemValue("limit") == "1"; }
+        /// Page requests only (the "N hidden" count requests one post).
+        QList<FakeRequest> pageRequests() const
+        {
+            QList<FakeRequest> out;
+            for (const FakeRequest &r : server.requests())
+                if (!isCount(r))
+                    out << r;
+            return out;
+        }
+        QList<FakeRequest> countRequests() const
+        {
+            QList<FakeRequest> out;
+            for (const FakeRequest &r : server.requests())
+                if (isCount(r))
+                    out << r;
+            return out;
+        }
+        QString lastTags() const { return tagsOf(pageRequests().last()); }
 
         /// A search from the search row, as ExplorePage runs it: the view's query, then restart.
         void run(const QString &query)
@@ -235,9 +255,9 @@ private slots:
         // Editing the blacklist affects only the next search: the next page keeps the old list.
         fx.setBlacklist(list({"cat"}));
         fx.search.loadMore();
-        QTRY_COMPARE(fx.server.requests().size(), 2);
+        QTRY_COMPARE(fx.pageRequests().size(), 2);
         QVERIFY(fx.waitIdle());
-        QCOMPARE(queryOf(fx.server.requests().last()).queryItemValue("pid"), QString("1"));
+        QCOMPARE(queryOf(fx.pageRequests().last()).queryItemValue("pid"), QString("1"));
         QCOMPARE(fx.lastTags(), QString("scenery blood -spider -gore -rating:explicit"));
 
         // A new search takes the current list.
@@ -277,6 +297,64 @@ private slots:
         QCOMPARE(tagsOf(safe.server.requests().last()), QString("cat rating:general"));
     }
 
+    void hiddenCountIsTheDifferenceOfTotals()
+    {
+        Fixture fx;
+        QVERIFY(fx.openWorkspace());
+        fx.setBlacklist(list({"gore"}));
+        fx.run("cat");
+        QVERIFY(fx.waitIdle());
+        QTRY_COMPARE(
+            fx.search.blacklistIndicator(fx.workspace.activeViewMap()).value("hidden").toInt(), 5);
+        QCOMPARE(fx.countRequests().size(), 1);
+        QCOMPARE(tagsOf(fx.countRequests().last()), QString("cat"));
+
+        // Later pages don't count again.
+        fx.search.loadMore();
+        QTRY_COMPARE(fx.pageRequests().size(), 2);
+        QVERIFY(fx.waitIdle());
+        QTest::qWait(100);
+        QCOMPARE(fx.countRequests().size(), 1);
+
+        // "Blacklist off": no count.
+        const QVariantMap off = fx.search.toggledApplied(fx.workspace.activeViewMap());
+        const QString offId = fx.workspace.newView("cat", true);
+        fx.workspace.setApplied(offId, off);
+        fx.workspace.chooseView(offId);
+        fx.search.load(offId, "cat", fx.search.filtersOf(fx.workspace.activeViewMap()));
+        QVERIFY(fx.waitIdle());
+        QTest::qWait(100);
+        QCOMPARE(fx.countRequests().size(), 1);
+        QCOMPARE(
+            fx.search.blacklistIndicator(fx.workspace.activeViewMap()).value("hidden").toInt(), -1);
+    }
+
+    void noCountWithoutBlacklistTerms()
+    {
+        Fixture fx;
+        QVERIFY(fx.openWorkspace());
+        fx.run("cat");
+        QVERIFY(fx.waitIdle());
+        QTest::qWait(100);
+        QVERIFY(fx.countRequests().isEmpty());
+        QCOMPARE(
+            fx.search.blacklistIndicator(fx.workspace.activeViewMap()).value("hidden").toInt(), -1);
+    }
+
+    void staleCountDoesNotLabelANewerSearch()
+    {
+        Fixture fx;
+        QVERIFY(fx.openWorkspace());
+        fx.setBlacklist(list({"gore"}));
+        fx.run("cat");
+        // A new search in the same view before the count answers: its own count, its own tags.
+        fx.run("dog");
+        QVERIFY(fx.waitIdle());
+        QTRY_COMPARE(
+            fx.search.blacklistIndicator(fx.workspace.activeViewMap()).value("hidden").toInt(), 5);
+        QCOMPARE(tagsOf(fx.countRequests().last()), QString("dog"));
+    }
+
     void newViewTakesTheCurrentListOnFirstLoad()
     {
         Fixture fx;
@@ -313,7 +391,7 @@ private slots:
             fx.search.blacklistIndicator(fx.workspace.activeViewMap()).value("state").toString(),
             QString("off"));
         fx.search.loadMore();
-        QTRY_COMPARE(fx.server.requests().size(), 3);
+        QTRY_COMPARE(fx.pageRequests().size(), 3);
         QVERIFY(fx.waitIdle());
         QCOMPARE(fx.lastTags(), QString("cat"));
 

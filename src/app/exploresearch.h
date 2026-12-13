@@ -55,8 +55,12 @@
 /// effective list into the view's applied map; its later pages, a reload and the checkpoint keep
 /// that list, and each page request sends it (an empty list for a view searched without it).
 /// - `blacklistRevision`: changes when the current list or safe mode changes (bind to it)
-/// - `blacklistIndicator(view)`: `{state: "" | "on" | "off", leftOut: [term], skipped: [term]}`
-///   for the search row's "Blacklist on" / "Blacklist off"
+/// - `blacklistIndicator(view)`: `{state: "" | "on" | "off", leftOut: [term], skipped: [term],
+///   hidden}` for the search row's "Blacklist on" / "Blacklist off". `hidden` is how many posts
+///   the blacklist removed from the whole search, -1 while unknown: after the first page of an
+///   "on" search arrives, Gelbooru is asked once for the total without the blacklist
+///   (`SourceController::countPosts`) and the page's total is subtracted. Kept per view and
+///   upstream tags, in memory only; later pages don't count again.
 /// - `toggledApplied(view)`: the applied map for "Search without the blacklist" (from an "on"
 ///   view) or "Search with the blacklist" (from an "off" view): same query and filters, the
 ///   other blacklist state. Store it on a new view before that view loads.
@@ -148,6 +152,13 @@ private:
     void resolveWindow(const Filters &filters, WindowHandler handler);
     void onSearchFinished(int token, bool ok, const QVariantList &posts, double total);
     void onDateBoundsFinished(int token, bool ok, const QVariantMap &bounds);
+    void countHidden(const QString &viewId, const QString &tags, const Filters &filters,
+                     const panbooru::core::BlacklistList &sent, double pageTotal);
+    void onCountFinished(int token, bool ok, double totalWithout);
+    static QString hiddenKey(const QString &viewId, const QString &tags)
+    {
+        return viewId + QLatin1Char('\n') + tags;
+    }
     void cancelSearches();
     void setPosts(const QVariantList &posts);
     void changed() { emit stateChanged(); }
@@ -176,4 +187,10 @@ private:
     QHash<int, PageHandler> m_searches;               // SourceController.search token -> handler
     QHash<int, std::shared_ptr<WindowEntry>> m_bounds; // SourceController.dateBounds token -> entry
     QHash<QString, std::shared_ptr<WindowEntry>> m_windows; // windowKey -> lookup
+    struct PendingCount {
+        QString key;
+        double pageTotal = 0;
+    };
+    QHash<int, PendingCount> m_counts; // SourceController.countPosts token -> what it counts
+    QHash<QString, int> m_hidden;      // hiddenKey -> posts the blacklist hid
 };
