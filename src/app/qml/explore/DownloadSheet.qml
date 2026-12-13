@@ -50,7 +50,7 @@ PbDialog {
         xmpBox.checked = kinds.indexOf("xmp") >= 0;
         textBox.checked = kinds.indexOf("txt") >= 0;
         const videos = Prefs.get("searchDownload/videos", true);
-        videosBox.currentIndex = videos === false || videos === "false" ? 1 : 0;
+        noVideos.checked = videos === false || videos === "false";
         newestOnly.checked = false;
         folder = controller.folderFor(parentFolder, name);
         refreshNames();
@@ -60,14 +60,14 @@ PbDialog {
 
     function requestBody() {
         const b = Object.assign({}, request);
-        b.videos = videosBox.currentIndex === 0;
+        b.videos = !noVideos.checked;
         b.folder = folder;
         return b;
     }
     function refreshCount() {
-        const asked = folder + "|" + videosBox.currentIndex;
+        const asked = folder + "|" + noVideos.checked;
         controller.preview(requestBody(), function (r) {
-            if (asked !== root.folder + "|" + videosBox.currentIndex)
+            if (asked !== root.folder + "|" + noVideos.checked)
                 return;
             root.total = r.ok ? r.total : -1;
             root.existing = r.ok ? r.existing : 0;
@@ -241,11 +241,10 @@ PbDialog {
             }
 
             Label { text: qsTr("Videos") }
-            PbComboBox {
-                id: videosBox
-                model: [qsTr("Include"), qsTr("Leave out")]
-                onActivated: root.refreshCount()
-                Accessible.name: qsTr("Videos")
+            PbCheckBox {
+                id: noVideos
+                text: qsTr("Leave out videos")
+                onToggled: root.refreshCount()
             }
 
             Label { text: qsTr("Folder") }

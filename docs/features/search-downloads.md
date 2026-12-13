@@ -79,7 +79,7 @@ A `PbDialog` (560 px wide).
 - **Which posts**: every post by default; a checkbox `Only the newest [500] posts` limits it. The
   faint line under it says what will happen: `Downloads every post, newest first, whatever the
   view's sort is` or `Downloads the 500 newest posts, then stops` (see Paging below).
-- **Videos**: `Include` (default) or `Leave out` (adds `-video` to the query).
+- **Videos**: a checkbox `Leave out videos`, off by default (on adds `-video` to the query).
 - **Folder**: the destination path (middle-elided) and `Change…`. The default is
   `<Downloads>/<name>`, where `<Downloads>` is the folder from Settings › Downloads and the name is
   the saved search's name, or the query made file-safe. When the folder already holds a Panbooru
@@ -232,7 +232,7 @@ The design above shipped with these changes and findings:
 - **Pause all and Resume all** in the task popover also pause and resume search downloads.
 - **Finished cards** stay until dismissed; a download that was already done when the app started
   gets no toast.
-- **The sheet**: `Include`/`Leave out` is a drop-down, and the post count appears once, under the
+- **The sheet**: the post count appears once, under the
   title; there is no size estimate. The
   name preview guesses the extension from the post's media type, because Explore posts carry no
   file URL; the download itself uses the file's real extension. `Download all…` in the sidebar has
