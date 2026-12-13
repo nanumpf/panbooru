@@ -128,6 +128,21 @@ Item {
             }
         },
         {
+            name: "Search download",
+            note: "A search downloads into a folder: pause, resume and cancel it; done stays until dismissed.",
+            cycle: 0,
+            snapshot: function (k, s) {
+                if (s.cancelled || s.dismissed) return { jobs: [], imports: [], searchDownloads: [] };
+                if (!s.paused) s.n = Math.min(240, (s.n || 0) + 4);
+                const done = s.n >= 240;
+                return { jobs: [], imports: [], searchDownloads: [{
+                    id: "sd1", name: "blue_sky", folderName: "blue_sky",
+                    state: done ? "done" : s.paused ? "paused" : "running", phase: "walk", error: "",
+                    written: s.n - (s.n > 100 ? 2 : 0), skipped: s.n > 100 ? 2 : 0, bytes: s.n * 1.8 * page.mb,
+                    total: 240 }] };
+            }
+        },
+        {
             name: "Several imports",
             note: "Two running and one queued. The bar caption switches to \"3 imports\", with the average percent on the right.",
             cycle: 240,
@@ -326,6 +341,13 @@ Item {
                                 if (a === "pause") cell.s.paused = true;
                                 if (a === "resume") { cell.s.paused = false; cell.s.resumed = true; }
                                 if (a === "cancel") { cell.s.cancelled = true; cell.logic.noteCancelled(id); }
+                                if (a === "dismiss") cell.s.dismissed = true;
+                            },
+                            downloadAction: function (id, a) {
+                                page.log(cell.sc.name, a + " " + id);
+                                if (a === "pause") cell.s.paused = true;
+                                if (a === "resume") cell.s.paused = false;
+                                if (a === "cancel") cell.s.cancelled = true;
                                 if (a === "dismiss") cell.s.dismissed = true;
                             },
                             allImports: function (a) { page.log(cell.sc.name, a);

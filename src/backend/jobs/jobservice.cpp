@@ -566,14 +566,26 @@ void JobService::replyJobs(Reply reply, bool withTransfer)
                                                                   {"bytesPerSecond", t.bytesPerSecond}})
                                          : QJsonValue(QJsonValue::Null));
         data.insert("paused", m_paused);
+        // Imports, then search downloads, each from its owner (empty when none is installed).
+        auto withDownloads = [this, reply](QJsonObject data) mutable {
+            if (!m_downloads) {
+                data.insert("searchDownloads", QJsonArray());
+                reply(Result::success(data));
+                return;
+            }
+            m_downloads(this, [reply, data](QJsonArray downloads) mutable {
+                data.insert("searchDownloads", downloads);
+                reply(Result::success(data));
+            });
+        };
         if (!m_imports) {
             data.insert("imports", QJsonArray());
-            reply(Result::success(data));
+            withDownloads(data);
             return;
         }
-        m_imports(this, [reply, data](QJsonArray imports) mutable {
+        m_imports(this, [withDownloads, data](QJsonArray imports) mutable {
             data.insert("imports", imports);
-            reply(Result::success(data));
+            withDownloads(data);
         });
     });
 }

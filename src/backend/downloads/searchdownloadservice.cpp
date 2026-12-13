@@ -1,6 +1,7 @@
 #include "searchdownloadservice.h"
 
 #include "backend/jobs/collectionimportstore.h"
+#include "backend/jobs/jobservice.h"
 #include "backend/jobs/originalstore.h"
 #include "backend/library/sqlutil.h"
 #include "backend/source/gelboorunormalize.h"
@@ -128,6 +129,11 @@ SearchDownloadService::~SearchDownloadService()
 
 void SearchDownloadService::start()
 {
+    // JobService::list embeds the download list (the task bar).
+    if (auto *jobs = backend().service<JobService>())
+        jobs->setDownloadsProvider([this](QObject *context, std::function<void(QJsonArray)> done) {
+            list(context, std::move(done));
+        });
     backend().db().runBlocking([](QSqlDatabase &db) { recoverRunning(db); });
     kick();
 }

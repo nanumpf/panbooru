@@ -61,7 +61,8 @@ void JobsModel::setActive(bool active)
         if (auto *be = appBackend()) {
             m_changedConnection =
                 connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
-                    if (kind == QLatin1String("jobs") || kind == QLatin1String("imports"))
+                    if (kind == QLatin1String("jobs") || kind == QLatin1String("imports") ||
+                        kind == QLatin1String("downloads"))
                         refresh();
                 });
         }

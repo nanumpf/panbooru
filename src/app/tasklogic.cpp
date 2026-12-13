@@ -1,5 +1,7 @@
 #include "tasklogic.h"
 
+#include "core/numberformat.h"
+
 #include <QJsonValue>
 #include <algorithm>
 #include <cmath>
@@ -11,6 +13,82 @@ namespace
 int percentOrNone(const std::optional<int> &v)
 {
     return v ? *v : -1;
+}
+QString downloadTitle(const QVariantMap &d)
+{
+    return QStringLiteral("Download “%1”").arg(d.value("name").toString());
+}
+
+bool downloadActive(const QVariantMap &d)
+{
+    const QString state = d.value("state").toString();
+    return state == QLatin1String("queued") || state == QLatin1String("running") ||
+           state == QLatin1String("paused");
+}
+
+bool downloadRunning(const QVariantMap &d)
+{
+    const QString state = d.value("state").toString();
+    return state == QLatin1String("queued") || state == QLatin1String("running");
+}
+
+/// written + skipped over total; -1 while the total is unknown, 100 once done.
+int downloadPercent(const QVariantMap &d)
+{
+    if (d.value("state").toString() == QLatin1String("done"))
+        return 100;
+    if (!d.contains("total") || d.value("total").isNull())
+        return -1;
+    const double total = d.value("total").toDouble();
+    if (total <= 0)
+        return -1;
+    const double counted = d.value("written").toDouble() + d.value("skipped").toDouble();
+    return std::clamp(int(std::round(counted / total * 100)), 0, 99); // 100 only once done
+}
+
+QVariantMap downloadView(const QVariantMap &d)
+{
+    const QString state = d.value("state").toString();
+    const double written = d.value("written").toDouble();
+    const double skipped = d.value("skipped").toDouble();
+    const bool hasTotal = d.contains("total") && !d.value("total").isNull();
+    const QString counted = formatCount(written + skipped);
+    QStringList actions;
+    QString tone;
+    if (state == QLatin1String("paused")) {
+        tone = QStringLiteral("paused");
+        actions = {QStringLiteral("resume"), QStringLiteral("cancel")};
+    } else if (state == QLatin1String("failed")) {
+        tone = QStringLiteral("failed");
+        actions = {QStringLiteral("retry"), QStringLiteral("dismiss")};
+    } else if (state == QLatin1String("done")) {
+        tone = QStringLiteral("done");
+        actions = {QStringLiteral("show")};
+        if (skipped > 0)
+            actions << QStringLiteral("retry-skipped");
+        actions << QStringLiteral("dismiss");
+    } else {
+        tone = QStringLiteral("running");
+        actions = {QStringLiteral("pause"), QStringLiteral("cancel")};
+    }
+    return {
+        {"id", d.value("id")},
+        {"title", downloadTitle(d)},
+        {"name", d.value("name")},
+        {"folderName", d.value("folderName")},
+        {"state", state},
+        {"tone", tone},
+        {"percent", downloadPercent(d)},
+        {"detail",
+         hasTotal
+             ? QStringLiteral("%1 of %2").arg(counted, formatCount(d.value("total").toDouble()))
+             : counted},
+        {"detailEnd", formatBytes(d.value("bytes").toDouble())},
+        {"failure", d.value("error")},
+        {"written", int(written)},
+        {"skipped", int(skipped)},
+        {"actions", actions},
+    };
 }
 } // namespace
 
@@ -45,6 +123,8 @@ QVariantMap TaskLogic::importView(const QVariant &json) const
 void TaskLogic::reset()
 {
     m_last = {};
+    m_downloadStates.clear();
+    m_downloadsSeen = false;
     m_tracker = {};
     m_sawActivity = false;
 }
@@ -52,6 +132,32 @@ void TaskLogic::reset()
 QVariantMap TaskLogic::update(const QVariant &data)
 {
     const TaskSnapshot snap = taskSnapshotFromJson(QJsonValue::fromVariant(data));
+
+    // Search downloads: native (no TypeScript original), straight from the service's views.
+    QVariantList downloadViews;
+    QVariantList finishedDownloads;
+    QList<QVariantMap> activeDownloads, failedDownloads;
+    QHash<QString, QString> downloadStates;
+    for (const QVariant &value : data.toMap().value("searchDownloads").toList()) {
+        const QVariantMap d = value.toMap();
+        const QString id = d.value("id").toString();
+        const QString state = d.value("state").toString();
+        downloadStates.insert(id, state);
+        downloadViews.append(downloadView(d));
+        if (downloadActive(d))
+            activeDownloads.append(d);
+        if (state == QLatin1String("failed"))
+            failedDownloads.append(d);
+        // Done since the last snapshot (rows already done when the bar first looked are not news).
+        if (state == QLatin1String("done") && m_downloadsSeen &&
+            m_downloadStates.value(id) != state)
+            finishedDownloads.append(QVariantMap{
+                {"id", id}, {"name", d.value("name")}, {"written", d.value("written")}});
+    }
+    m_downloadStates = downloadStates;
+    m_downloadsSeen = true;
+    const bool downloadsRunning =
+        std::any_of(activeDownloads.begin(), activeDownloads.end(), downloadRunning);
 
     // Change tracking for page reloads.
     QList<JobChangeTracker::Entry> entries;
@@ -94,7 +200,7 @@ QVariantMap TaskLogic::update(const QVariant &data)
         if (j.state == "failed")
             failedJobs.append(j);
     }
-    const int failureCount = int(failedImports.size() + failedJobs.size());
+    const int failureCount = int(failedImports.size() + failedJobs.size() + failedDownloads.size());
 
     // Mean percent over measurable parts.
     QList<int> parts;
@@ -104,6 +210,9 @@ QVariantMap TaskLogic::update(const QVariant &data)
     for (const auto &i : running)
         if (auto p = importProgress(i))
             parts.append(*p);
+    for (const QVariantMap &d : activeDownloads)
+        if (const int p = downloadPercent(d); p >= 0)
+            parts.append(p);
     int percent = -1;
     if (!parts.isEmpty()) {
         double sum = 0;
@@ -111,7 +220,8 @@ QVariantMap TaskLogic::update(const QVariant &data)
             sum += p;
         percent = int(std::round(sum / parts.size()));
     }
-    const bool runningAny = std::any_of(running.begin(), running.end(), importRunning);
+    const bool runningAny =
+        std::any_of(running.begin(), running.end(), importRunning) || downloadsRunning;
     const bool indeterminate = percent < 0 && (!activeJobs.isEmpty() || runningAny);
 
     // The bar lays these out in three slots: caption (left), captionFailed, captionEnd (right).
@@ -121,7 +231,35 @@ QVariantMap TaskLogic::update(const QVariant &data)
     bool captionEndIsProgress = false; // a count or percent the meter also shows (may be dropped)
     const QString failedText =
         failureCount ? QStringLiteral("%1 failed").arg(failureCount) : QString();
-    if (running.size() == 1) {
+    const qsizetype tasks = running.size() + activeDownloads.size();
+    if (activeDownloads.size() == 1 && tasks == 1) {
+        const QVariantMap &d = activeDownloads.first();
+        const int p = downloadPercent(d);
+        caption = downloadTitle(d);
+        const bool paused = d.value("state").toString() == QLatin1String("paused");
+        captionEnd = paused   ? QStringLiteral("Paused")
+                     : p >= 0 ? QStringLiteral("%1%").arg(p)
+                              : QString();
+        captionEndIsProgress = !paused;
+        captionFailed = failedText;
+    } else if (!activeDownloads.isEmpty() && tasks > 1) {
+        QList<int> tp;
+        for (const auto &i : running)
+            if (auto p = importProgress(i))
+                tp.append(*p);
+        for (const QVariantMap &d : activeDownloads)
+            if (const int p = downloadPercent(d); p >= 0)
+                tp.append(p);
+        if (!tp.isEmpty()) {
+            double s = 0;
+            for (int p : tp)
+                s += p;
+            captionEnd = QStringLiteral("%1%").arg(int(std::round(s / tp.size())));
+            captionEndIsProgress = true;
+        }
+        caption = QStringLiteral("%1 tasks").arg(tasks);
+        captionFailed = failedText;
+    } else if (running.size() == 1) {
         const auto &t = running.first();
         caption = importTitle(t);
         captionEnd = t.state == "paused" ? QStringLiteral("Paused") : importShort(t);
@@ -145,8 +283,9 @@ QVariantMap TaskLogic::update(const QVariant &data)
         caption = QStringLiteral("Downloading originals");
         captionFailed = failedText;
     } else if (failureCount == 1) {
-        caption = failedImports.isEmpty() ? QStringLiteral("A download failed")
-                                          : importTitle(failedImports.first()) + " failed";
+        caption = !failedImports.isEmpty()     ? importTitle(failedImports.first()) + " failed"
+                  : !failedDownloads.isEmpty() ? downloadTitle(failedDownloads.first()) + " failed"
+                                               : QStringLiteral("A download failed");
     } else if (failureCount > 1) {
         caption = QStringLiteral("%1 tasks failed").arg(failureCount);
     } else {
@@ -172,10 +311,11 @@ QVariantMap TaskLogic::update(const QVariant &data)
             {"percent", dp},
             {"detail", snap.transfer ? transferDetail(*snap.transfer) : QString()},
             // Split parts of `detail` so the card can lay them out in fixed slots.
-            {"sizes", snap.transfer && snap.transfer->total > 0
-                          ? QStringLiteral("%1 of %2").arg(formatBytes(snap.transfer->loaded),
-                                                           formatBytes(snap.transfer->total))
-                          : QString()},
+            {"sizes",
+             snap.transfer && snap.transfer->total > 0
+                 ? QStringLiteral("%1 of %2")
+                       .arg(formatBytes(snap.transfer->loaded), formatBytes(snap.transfer->total))
+                 : QString()},
             {"rate", snap.transfer && snap.transfer->bytesPerSecond > 0
                          ? formatBytes(snap.transfer->bytesPerSecond) + QStringLiteral("/s")
                          : QString()},
@@ -192,9 +332,10 @@ QVariantMap TaskLogic::update(const QVariant &data)
     for (const auto &j : failedJobs)
         allFailedIds.append(j.id);
 
-    const bool active = !activeJobs.isEmpty() || !running.isEmpty();
+    const bool active = !activeJobs.isEmpty() || !running.isEmpty() || !activeDownloads.isEmpty();
     const bool failed = failureCount > 0;
-    const bool completed = !finished.isEmpty() || (downloadsEnded && !m_suppress);
+    const bool completed =
+        !finished.isEmpty() || !finishedDownloads.isEmpty() || (downloadsEnded && !m_suppress);
     if (!active && !failed)
         m_suppress = false;
 
@@ -218,10 +359,17 @@ QVariantMap TaskLogic::update(const QVariant &data)
         {"captionEndIsProgress", captionEndIsProgress},
         {"percent", percent},
         {"indeterminate", indeterminate},
+        {"searchDownloads", downloadViews},
+        {"finishedDownloads", finishedDownloads},
         {"pausable", runningAny},
         {"resumable", std::any_of(snap.imports.begin(), snap.imports.end(),
-                                  [](const ImportTask &t) { return t.state == "paused"; })},
+                                  [](const ImportTask &t) { return t.state == "paused"; }) ||
+                          std::any_of(activeDownloads.begin(), activeDownloads.end(),
+                                      [](const QVariantMap &d) {
+                                          return d.value("state").toString() == "paused";
+                                      })},
         {"failureCount", failureCount},
-        {"empty", snap.imports.isEmpty() && activeJobs.isEmpty() && failedJobs.isEmpty()},
+        {"empty", snap.imports.isEmpty() && activeJobs.isEmpty() && failedJobs.isEmpty() &&
+                      downloadViews.isEmpty()},
     };
 }

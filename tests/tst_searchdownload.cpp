@@ -1,5 +1,6 @@
 #include "backend/downloads/searchdownloadservice.h"
 #include "backend/downloads/searchdownloadstore.h"
+#include "backend/jobs/jobservice.h"
 #include "backend/jobs/originalstore.h"
 #include "backendtestutil.h"
 #include "core/downloadmanifest.h"
@@ -718,6 +719,23 @@ private slots:
         QCOMPARE(r.data.toObject().value("removed").toBool(), true);
         QCOMPARE(rowCount(*b), 0);
         QCOMPARE(mediaFiles(folder).size(), 3);
+    }
+
+    void jobsListCarriesDownloads()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        install(*b, up);
+        const QString id = create(*b, request(m_out.path() + "/joblist"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        const Result r = runOn(*b, &backend::JobService::list);
+        QVERIFY(r.ok);
+        const QJsonArray list = r.data.toObject().value("searchDownloads").toArray();
+        QCOMPARE(list.size(), 1);
+        QCOMPARE(list.first().toObject().value("id").toString(), id);
+        QCOMPARE(list.first().toObject().value("written").toInt(), 3);
     }
 
     void controlsHideOtherWorkspaceRows()

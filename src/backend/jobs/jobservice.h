@@ -70,7 +70,7 @@ public:
     bool paused() const { return m_paused; }
 
     /// The task bar snapshot: `{jobs: [{id, state, progress, error, itemId}], transfer:
-    /// {loaded, total, bytesPerSecond} | null, paused, imports: [...]}`. Jobs that are done or
+    /// {loaded, total, bytesPerSecond} | null, paused, imports: [...], searchDownloads: [...]}`. Jobs that are done or
     /// dismissed are left out. In a safe workspace (`Backend::safeMode()` when called) jobs of
     /// items not rated General are left out too; the transfer batch still counts their bytes.
     void list(Reply reply);
@@ -89,6 +89,9 @@ public:
     /// `list` (call `done` with it, on any thread).
     using ImportsProvider = std::function<void(QObject *, std::function<void(QJsonArray)>)>;
     void setImportsProvider(ImportsProvider provider) { m_imports = std::move(provider); }
+    /// The same for `search_downloads` (the `searchDownloads` array).
+    using DownloadsProvider = ImportsProvider;
+    void setDownloadsProvider(DownloadsProvider provider) { m_downloads = std::move(provider); }
 
     /// How long `stopGracefully()` lets in-flight transfers finish before aborting them.
     void setGraceMs(int ms) { m_graceMs = ms; }
@@ -148,6 +151,7 @@ private:
     QTimer m_wake;
     QElapsedTimer m_lastEmit;
     ImportsProvider m_imports;
+    DownloadsProvider m_downloads;
 
     // Transfer batch (the task bar's "x of y, z/s"). Finished files stay in the batch until the
     // queue drains, so the bar does not fall back when a file leaves.

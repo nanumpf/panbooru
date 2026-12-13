@@ -141,6 +141,9 @@ QtObject {
         onTasksUpdated: t => root._applyTasks(t)
     }
     readonly property ImportsController imports: ImportsController { source: root.jobs }
+    readonly property SearchDownloadsController searchDownloads: SearchDownloadsController {
+        onActionFailed: message => Toasts.show(message)
+    }
     readonly property var tasks: jobs.tasks
     readonly property var finishedImports: imports.finished
 
@@ -148,7 +151,8 @@ QtObject {
         interval: 2600
         onTriggered: {
             if (root.taskTone !== "done" || (root.tasks.imports && root.tasks.imports.length)
-                    || (root.tasks.downloads && root.tasks.downloads.count))
+                    || (root.tasks.downloads && root.tasks.downloads.count)
+                    || (root.tasks.searchDownloads || []).some(d => d.state !== "done"))
                 return;
             root.taskVisible = false;
         }
@@ -165,6 +169,17 @@ QtObject {
     function refreshJobs() { jobs.refresh(); }
 
     function _applyTasks(t) {
+        for (const d of t.finishedDownloads || []) {
+            const id = d.id;
+            Toasts.show(d.written === 1 ? qsTr("Downloaded 1 post to %1").arg(d.name)
+                                        : qsTr("Downloaded %1 posts to %2").arg(d.written).arg(d.name), {
+                id: "search-download-" + id,
+                action: {
+                    label: Qt.platform.os === "osx" ? qsTr("Show in Finder") : qsTr("Show in folder"),
+                    run: function () { root.searchDownloads.reveal(id); }
+                }
+            });
+        }
         if (t.reload) {
             root.refreshAlbums();
             root.libraryChanged();
@@ -193,8 +208,17 @@ QtObject {
     }
     function allFailedJobs(action) { jobs.actOnFailed(action); }
     function importAction(id, action) { imports.act(id, action); }
+    function downloadAction(id, action) { searchDownloads.act(id, action); }
+    // "Pause all" and "Resume all" cover imports and search downloads.
     function allImports(action) {
-        if (action === "pause-all") imports.pauseAll();
+        const pause = action === "pause-all";
+        if (pause) imports.pauseAll();
         else imports.resumeAll();
+        for (const d of root.tasks.searchDownloads || []) {
+            if (pause && (d.state === "queued" || d.state === "running"))
+                searchDownloads.act(d.id, "pause");
+            else if (!pause && d.state === "paused")
+                searchDownloads.act(d.id, "resume");
+        }
     }
 }

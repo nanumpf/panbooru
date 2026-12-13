@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QObject>
 #include <QQmlEngine>
 #include <QVariantMap>
@@ -17,6 +18,10 @@
 ///   finished: [import view]   imports that just left the list (not cancelled here)
 ///   imports: [import view]; downloads: {count, percent (-1 unknown), detail, sizes, rate,
 ///     jobId} (sizes "x of y" and rate "z/s" are detail split in two; "" when unknown)
+///   searchDownloads: [{id, title, name, folderName, state, tone ("running"|"paused"|"failed"|"done"),
+///     percent (-1 unknown), detail ("140 of 1,204"), detailEnd (bytes), failure, written, skipped,
+///     actions (ids: pause resume cancel retry dismiss show retry-skipped)}]
+///   finishedDownloads: [{id, name, written}]  downloads that turned done since the last update
 ///   failedJobs: [{id, error}] (max 4), failedJobCount, failedExtra
 ///   caption, captionEnd, captionFailed (the bar's left, right and failure slots; "" when
 ///     empty), captionEndIsProgress (captionEnd is a count or percent the meter also shows, so
@@ -42,6 +47,8 @@ private:
     QVariantMap view(const panbooru::core::ImportTask &task) const;
 
     panbooru::core::TaskSnapshot m_last;
+    QHash<QString, QString> m_downloadStates; ///< Search download id -> state at the last update.
+    bool m_downloadsSeen = false;
     panbooru::core::JobChangeTracker m_tracker;
     panbooru::core::StoppedImports m_stopped;
     bool m_suppress = false;

@@ -6,8 +6,8 @@ import Panbooru
 // and sends actions to `handler`, so the dev gallery (PANBOORU_KIT=tasks) can drive it with
 // simulated snapshots.
 //
-//   handler: { jobAction(id, action), importAction(id, action), allImports(action),
-//              allFailedJobs(action) }
+//   handler: { jobAction(id, action), importAction(id, action), downloadAction(id, action),
+//              allImports(action), allFailedJobs(action) }
 ColumnLayout {
     id: root
 
@@ -22,6 +22,22 @@ ColumnLayout {
         if (v.state === "failed") return "alert";
         if (v.source === "gelbooru-favorites") return "heart";
         return v.operation === "remove" ? "trash" : "book-image";
+    }
+    readonly property var downloadLabels: ({
+        "pause": qsTr("Pause"), "resume": qsTr("Resume"), "cancel": qsTr("Cancel"),
+        "retry": qsTr("Retry"), "dismiss": qsTr("Dismiss"), "retry-skipped": qsTr("Retry skipped"),
+        "show": Qt.platform.os === "osx" ? qsTr("Show in Finder") : qsTr("Show in folder")
+    })
+    function downloadActions(v) {
+        return (v.actions || []).map(id => ({ id: id, label: root.downloadLabels[id] || id,
+                                              quiet: id === "cancel" || id === "dismiss" }));
+    }
+    function downloadState(v) {
+        if (v.state === "failed") return qsTr("Failed");
+        if (v.state === "paused") return qsTr("Paused");
+        if (v.state === "done") return qsTr("Completed");
+        if (v.state === "queued") return qsTr("Queued");
+        return v.percent >= 0 ? v.percent + "%" : "";
     }
     function send(fn, a, b) {
         if (root.handler && root.handler[fn]) root.handler[fn](a, b);
@@ -73,6 +89,28 @@ ColumnLayout {
                 ? [{ id: "resume", label: qsTr("Resume") }, { id: "cancel", label: qsTr("Cancel"), quiet: true }]
                 : [{ id: "pause", label: qsTr("Pause") }, { id: "cancel", label: qsTr("Cancel"), quiet: true }]
             onAction: id => root.send("importAction", modelData.id, id)
+        }
+    }
+    // Search downloads (docs/features/search-downloads.md): they stay until dismissed.
+    Repeater {
+        model: root.t.searchDownloads || []
+        delegate: TaskCard {
+            required property var modelData
+            Layout.fillWidth: true
+            icon: modelData.state === "failed" ? "alert" : modelData.state === "done" ? "check" : "download"
+            title: modelData.title
+            stateText: root.downloadState(modelData)
+            tone: modelData.tone
+            percent: modelData.state === "queued" && modelData.percent < 0 ? 0 : modelData.percent
+            detail: modelData.state === "failed" ? "" : modelData.detail
+            detailEnd: modelData.state === "failed" ? "" : (modelData.detailEnd || "")
+            error: modelData.state === "failed" ? modelData.failure : ""
+            note: modelData.skipped > 0
+                ? (modelData.skipped === 1 ? qsTr("1 post could not be downloaded")
+                                           : qsTr("%1 posts could not be downloaded").arg(modelData.skipped))
+                : ""
+            actions: root.downloadActions(modelData)
+            onAction: id => root.send("downloadAction", modelData.id, id)
         }
     }
     Repeater {
