@@ -152,25 +152,38 @@ void SourceService::search(const QString &query, const QStringList &ratings, qin
     searchWith(query, ratings, page, std::nullopt, std::move(reply));
 }
 
-void SourceService::searchWith(const QString &query, const QStringList &ratings, qint64 pageArg,
-                               const std::optional<core::BlacklistList> &blacklist, Reply reply)
+namespace
 {
-    const qint64 page = qMax<qint64>(0, pageArg);
+/// The tags a search sends before blacklist terms: the safe-mode rewrite and the rating filter.
+/// Empty optional when a safe workspace's rating filter leaves nothing to search.
+std::optional<QString> searchTags(const QString &query, const QStringList &ratings, bool safe)
+{
     QString effectiveQuery = query;
     QStringList effectiveRatings = ratings;
-    if (backend().safeMode()) {
+    if (safe) {
         // Safe workspace: the view's rating filter intersected with General, and no rating terms
         // of the query's own (docs/SAFE-MODE-PLAN.md section 5).
         effectiveQuery = core::stripRatingTerms(query);
         effectiveRatings = core::safeRatings(ratings);
-        if (effectiveRatings.isEmpty()) {
-            reply(Result::success(QJsonObject{{"posts", QJsonArray()}, {"total", 0}}));
-            return;
-        }
+        if (effectiveRatings.isEmpty())
+            return std::nullopt;
     }
     const QString ratingText = gelbooru::compileRatingTags(effectiveRatings);
-    QString tags = ratingText.isEmpty() ? effectiveQuery
-                                        : (effectiveQuery + QLatin1Char(' ') + ratingText).trimmed();
+    return ratingText.isEmpty() ? effectiveQuery
+                                : (effectiveQuery + QLatin1Char(' ') + ratingText).trimmed();
+}
+} // namespace
+
+void SourceService::searchWith(const QString &query, const QStringList &ratings, qint64 pageArg,
+                               const std::optional<core::BlacklistList> &blacklist, Reply reply)
+{
+    const qint64 page = qMax<qint64>(0, pageArg);
+    const std::optional<QString> base = searchTags(query, ratings, backend().safeMode());
+    if (!base) {
+        reply(Result::success(QJsonObject{{"posts", QJsonArray()}, {"total", 0}}));
+        return;
+    }
+    QString tags = *base;
     // The view's fixed blacklist, sent upstream after the safe-mode rewrite (the rewrite is
     // repeated inside searchBlacklistTerms so the "Blacklist on" tooltip computes the same terms).
     const core::UpstreamTerms excluded = core::searchBlacklistTerms(
@@ -192,6 +205,24 @@ void SourceService::searchWith(const QString &query, const QStringList &ratings,
                                  data.insert(QStringLiteral("total"), *total);
                              reply(Result::success(data));
                          });
+                     });
+}
+
+void SourceService::count(const QString &query, const QStringList &ratings, Reply reply)
+{
+    const std::optional<QString> tags = searchTags(query, ratings, backend().safeMode());
+    if (!tags) {
+        reply(Result::success(QJsonObject{{"total", 0}}));
+        return;
+    }
+    m_client.request({{"s", "post"}, {"q", "index"}, {"tags", *tags}, {"limit", "1"}, {"pid", "0"}},
+                     this, [reply](UpstreamResult u) {
+                         if (!u.ok) {
+                             reply(failureFor(u));
+                             return;
+                         }
+                         reply(Result::success(QJsonObject{
+                             {"total", double(gelbooru::totalCount(u.json).value_or(0))}}));
                      });
 }
 

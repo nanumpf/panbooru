@@ -41,6 +41,10 @@ public:
     void search(const QString &query, const QStringList &ratings, qint64 page, Reply reply);
     void searchWith(const QString &query, const QStringList &ratings, qint64 page,
                     const std::optional<core::BlacklistList> &blacklist, Reply reply);
+    /// `{total}` of the search without any blacklist terms (same safe-mode rewrite and rating
+    /// filter), from one request for a single post; 0 when Gelbooru gives no total. Explore
+    /// subtracts its page's total to show how many posts the blacklist hid.
+    void count(const QString &query, const QStringList &ratings, Reply reply);
     /// `{fromId?, toId?}` for local `YYYY-MM-DD` days in `timeZone` (either may be empty).
     /// BAD_REQUEST for invalid or inverted dates.
     void dateBounds(const QString &from, const QString &to, const QString &timeZone, Reply reply);

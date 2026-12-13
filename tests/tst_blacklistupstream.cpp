@@ -256,6 +256,27 @@ private slots:
         QCOMPARE(fx.lastTags(), QString("scenery blood rating:general -gore"));
     }
 
+    void countSendsNoBlacklistAndOnePost()
+    {
+        Fixture fx;
+        QVERIFY(fx.openWorkspace());
+        fx.setBlacklist(list({"gore"}, {"explicit"}));
+        const Result r = fx.tb.run(&SourceService::count, QString("cat"), QStringList());
+        QVERIFY(r.ok);
+        QCOMPARE(r.data.toObject().value("total").toInt(), 45);
+        QCOMPARE(fx.server.requests().size(), 1);
+        const QUrlQuery q = queryOf(fx.server.requests().last());
+        QCOMPARE(tagsOf(fx.server.requests().last()), QString("cat"));
+        QCOMPARE(q.queryItemValue("limit"), QString("1"));
+
+        // Safe workspace: the same rating rewrite as the search.
+        Fixture safe;
+        QVERIFY(safe.openWorkspace(true));
+        safe.setBlacklist(list({"gore"}));
+        QVERIFY(safe.tb.run(&SourceService::count, QString("cat rating:explicit"), QStringList()).ok);
+        QCOMPARE(tagsOf(safe.server.requests().last()), QString("cat rating:general"));
+    }
+
     void newViewTakesTheCurrentListOnFirstLoad()
     {
         Fixture fx;

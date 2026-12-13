@@ -31,6 +31,9 @@ class QJsonObject;
 ///       `ratings`: array of rating names ("General", ...) to restrict to, or undefined for all.
 ///       Transient failures (Gelbooru unreachable or unreadable) are retried twice (600 ms, 1500 ms) before
 ///       `ok` is false. Posts are the backend post objects (id, tags, width, height, rating, ...).
+///   countPosts(query, ratings)          -> token; countFinished(token, ok, total)
+///       Gelbooru's total for the search without any blacklist terms (one post fetched, no
+///       retries). Explore compares it with its page's total ("Blacklist on, 312 hidden").
 ///   suggest(value)                      -> token; suggestionsReady(token, suggestions)
 ///       Completes the last whitespace-separated token of `value` (leading "-" ignored, at least 2
 ///       characters, otherwise an empty list is emitted at once). Suggestions: {name, category, count}.
@@ -76,6 +79,7 @@ public:
     /// (docs/features/tag-blacklist.md).
     int search(const QString &query, int page, const QVariant &ratings,
                const panbooru::core::BlacklistList &blacklist);
+    int countPosts(const QString &query, const QVariant &ratings = QVariant());
     Q_INVOKABLE int suggest(const QString &value);
     Q_INVOKABLE int dateBounds(const QString &from, const QString &to);
     Q_INVOKABLE int lookupTags(const QStringList &names);
@@ -91,6 +95,7 @@ public:
 signals:
     void searchFinished(int token, bool ok, const QVariantList &posts, double total,
                         const QString &message);
+    void countFinished(int token, bool ok, double total);
     void suggestionsReady(int token, const QVariantList &suggestions);
     void dateBoundsFinished(int token, bool ok, const QVariantMap &bounds);
     void tagsFinished(int token, bool ok, const QVariantList &tags);

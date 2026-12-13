@@ -83,6 +83,22 @@ int SourceController::search(const QString &query, int page, const QVariant &rat
     return token;
 }
 
+int SourceController::countPosts(const QString &query, const QVariant &ratings)
+{
+    const int token = begin();
+    QStringList names;
+    if (ratings.isValid() && !ratings.isNull())
+        for (const QVariant &r : ratings.toList())
+            names.append(r.toString().toLower());
+    source()->count(query, names, panbooru::app::replyOn(this, [this, token](const Result &r) {
+                        if (!finish(token))
+                            return;
+                        emit countFinished(token, r.ok,
+                                           r.ok ? r.data.toObject().value("total").toDouble() : 0);
+                    }));
+    return token;
+}
+
 bool SourceController::isTransient(const Result &r)
 {
     return !r.ok && (r.code == QLatin1String("UPSTREAM_UNAVAILABLE")
