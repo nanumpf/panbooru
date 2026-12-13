@@ -85,6 +85,8 @@ private slots:
         const Result view = svc::getImport(*backend, id);
         const QJsonObject imp = view.data.toObject().value("import").toObject();
         QCOMPARE(imp.value("destinationName").toString(), QString("Favorites"));
+        QCOMPARE(imp.value("destinationKind").toString(), QString("favorite"));
+        QVERIFY(imp.value("albumId").isNull());
         QCOMPARE(imp.value("addedCount").toInt(), 45);
         QCOMPARE(imp.value("total").toInt(), 45);
         QVERIFY(imp.value("examined").isNull());
@@ -132,6 +134,8 @@ private slots:
         const QJsonObject view = svc::getImport(*backend, id)
                                      .data.toObject().value("import").toObject();
         QCOMPARE(view.value("destinationName").toString(), QString("Cats"));
+        QCOMPARE(view.value("destinationKind").toString(), QString("album"));
+        QCOMPARE(view.value("albumId").toString(), albumId);
 
         body.insert("operation", "remove");
         body.remove("excludedIds");

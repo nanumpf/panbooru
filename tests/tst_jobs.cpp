@@ -92,12 +92,17 @@ private slots:
     {
         Env env(newDir());
         const QString url = "https://img.example/images/aa/bb/gone.png";
-        const QString item = env.seedItem(url);
+        const QString item = env.seedItem(url, {}, false, "5150");
         env.enqueue(item, url); // fetcher answers 404
         env.svc<JobService>()->kick();
         QVERIFY(waitFor([&] { return env.jobState(item) == "failed"; }));
         QCOMPARE(env.jobError(item), QString("unavailable"));
         QCOMPARE(env.fetcher->downloads, 1);
+        // The task popover names the failed original's Gelbooru post.
+        const QJsonObject job =
+            svc::jobs(*env.backend).data.toObject().value("jobs").toArray().at(0).toObject();
+        QCOMPARE(job.value("itemId").toString(), item);
+        QCOMPARE(job.value("postId").toString(), QString("5150"));
     }
 
     void resumesAfterRestartAndCrash()

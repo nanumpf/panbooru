@@ -98,6 +98,24 @@ QtObject {
     readonly property int toastResumeMinMs: 1500
     readonly property int toastSlideMs: 260
 
+    // Background tasks (sidebar bar and its popover)
+    readonly property color taskCardBg: "#08ffffff"
+    readonly property color taskFailedBg: "#14e07a86"
+    readonly property color taskFailedBorder: "#24e07a86"
+    readonly property color taskTitle: "#dfe3ea"
+    readonly property color taskIcon: "#b4bccb"
+    /// Bar caption when hovered or open, and plain task button text.
+    readonly property color taskText: "#d5dae4"
+    /// Bar caption at rest, and quiet task button text.
+    readonly property color taskTextSoft: "#a5a9b4"
+    readonly property color taskButtonBg: "#262c37"
+    readonly property color taskButtonBorder: "#3a4252"
+    readonly property color meterTrack: "#292f3c"
+    readonly property color meterRunning: "#9cb5dd"
+    readonly property color meterPaused: "#7c8699"
+    readonly property color meterFailed: "#e07a86"
+    readonly property color meterDone: "#86ba96"
+
     // Geometry
     readonly property int radiusControl: 8
     readonly property int radiusField: 9

@@ -225,6 +225,10 @@ QJsonObject importView(QSqlDatabase &db, const ImportRow &row)
     o.insert(QStringLiteral("source"),
              row.gelbooruFavorites() ? QStringLiteral("gelbooru-favorites") : QStringLiteral("query"));
     o.insert(QStringLiteral("destinationName"), destinationName(db, row));
+    o.insert(QStringLiteral("destinationKind"), row.destinationKind);
+    o.insert(QStringLiteral("albumId"), row.destinationKind == QLatin1String("album")
+                                            ? QJsonValue(row.destinationAlbumId)
+                                            : QJsonValue(QJsonValue::Null));
     o.insert(QStringLiteral("addedCount"), row.addedCount);
     if (row.gelbooruFavorites())
         o.insert(QStringLiteral("examined"),

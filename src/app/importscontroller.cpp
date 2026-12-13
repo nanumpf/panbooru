@@ -5,13 +5,13 @@
 #include "backend/jobs/collectionimportservice.h"
 
 #include <QJsonObject>
-#include <QTimer>
+#include <QDateTime>
 
 using namespace panbooru;
 
 namespace
 {
-constexpr int kFinishedShownMs = 2600;
+constexpr int kFinishedKept = 5;
 }
 
 ImportsController::ImportsController(QObject *parent) : QAbstractListModel(parent) {}
@@ -99,12 +99,17 @@ void ImportsController::onTasks(const QVariantMap &tasks)
 
 void ImportsController::noteFinished(const QVariantList &views)
 {
-    m_finished += views;
+    const double now = double(QDateTime::currentMSecsSinceEpoch());
+    for (const QVariant &view : views) {
+        QVariantMap entry = view.toMap();
+        entry.insert(QStringLiteral("finishedAt"), now);
+        m_finished.prepend(entry);
+    }
+    while (m_finished.size() > kFinishedKept)
+        m_finished.removeLast();
     emit finishedChanged();
-    QStringList ids;
     for (const QVariant &view : views) {
         const QString id = view.toMap().value(QStringLiteral("id")).toString();
-        ids << id;
         // The last list entry predates the final counts: read the finished import once.
         auto *imports = service<backend::CollectionImportService>();
         if (!imports)
@@ -113,9 +118,11 @@ void ImportsController::noteFinished(const QVariantList &views)
                           const QJsonValue imported = r.data.toObject().value(QStringLiteral("import"));
                           if (!r.ok || !m_source || imported.isUndefined())
                               return;
-                          const QVariantMap fin = m_source->logic()->importView(imported.toVariant());
+                          QVariantMap fin = m_source->logic()->importView(imported.toVariant());
                           for (QVariant &entry : m_finished) {
                               if (entry.toMap().value(QStringLiteral("id")).toString() == id) {
+                                  fin.insert(QStringLiteral("finishedAt"),
+                                             entry.toMap().value(QStringLiteral("finishedAt")));
                                   entry = fin;
                                   emit finishedChanged();
                                   break;
@@ -123,14 +130,14 @@ void ImportsController::noteFinished(const QVariantList &views)
                           }
                       }));
     }
-    QTimer::singleShot(kFinishedShownMs, this, [this, ids]() {
-        QVariantList kept;
-        for (const QVariant &entry : std::as_const(m_finished))
-            if (!ids.contains(entry.toMap().value(QStringLiteral("id")).toString()))
-                kept.append(entry);
-        m_finished = kept;
-        emit finishedChanged();
-    });
+}
+
+void ImportsController::clearFinished()
+{
+    if (m_finished.isEmpty())
+        return;
+    m_finished.clear();
+    emit finishedChanged();
 }
 
 void ImportsController::start(const QVariantMap &body)

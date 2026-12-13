@@ -729,16 +729,16 @@ Item {
                                : modelData.state === "queued" ? qsTr("Import queued") : qsTr("Importing favorites")
                         stateText: modelData.stateText
                         tone: modelData.tone
-                        percent: modelData.percent
-                        detail: modelData.state === "failed" ? "" : modelData.detail
+                        percent: modelData.state === "queued" ? -2 : modelData.percent
+                        detail: modelData.state === "failed" ? "" : modelData.state === "queued" ? qsTr("Waiting to start") : modelData.detail
                         detailEnd: modelData.state === "failed" ? "" : (modelData.detailEnd || "")
                         error: modelData.state === "failed" ? modelData.failure : ""
                         errorTail: modelData.state === "failed" ? qsTr("%1 before it stopped.").arg(modelData.failedCount) : ""
-                        actions: modelData.state === "failed"
-                            ? [{ id: "retry", label: qsTr("Retry") }, { id: "dismiss", label: qsTr("Dismiss") }]
-                            : modelData.state === "paused"
-                            ? [{ id: "resume", label: qsTr("Resume") }, { id: "cancel", label: qsTr("Cancel"), quiet: true }]
-                            : [{ id: "pause", label: qsTr("Pause") }, { id: "cancel", label: qsTr("Cancel"), quiet: true }]
+                        actions: modelData.state === "failed" ? [{ id: "retry", label: qsTr("Retry") }]
+                            : modelData.state === "paused" ? [{ id: "resume", label: qsTr("Resume") }]
+                            : modelData.state === "queued" ? [] : [{ id: "pause", label: qsTr("Pause") }]
+                        closeAction: modelData.state === "failed" ? { id: "dismiss", label: qsTr("Dismiss") }
+                                                                  : { id: "cancel", label: qsTr("Cancel") }
                         onAction: id => Library.importAction(modelData.id, id)
                     }
                 }

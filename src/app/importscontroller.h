@@ -13,7 +13,7 @@
 #include "jobsmodel.h"
 
 /// Collection imports (from Gallery selections, saved searches, Gelbooru favorites): the live
-/// list, the actions on them and a short-lived "just finished" list for the task strip.
+/// list, the actions on them and the recently finished ones for the task popover.
 ///
 /// The list follows `source` (a JobsModel, which refreshes on `Backend::changed`); an instance
 /// without a source can still `start` imports.
@@ -30,7 +30,8 @@ class ImportsController : public QAbstractListModel, public panbooru::app::Backe
     QML_ELEMENT
     Q_PROPERTY(JobsModel *source READ source WRITE setSource NOTIFY sourceChanged)
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
-    /// Imports that just completed (views), kept for about 2.6 s with their final detail.
+    /// Imports that completed while the app ran (views with their final detail plus
+    /// `finishedAt`, ms since the epoch), newest first, at most 5, until `clearFinished()`.
     Q_PROPERTY(QVariantList finished READ finished NOTIFY finishedChanged)
 public:
     enum Role {
@@ -72,6 +73,7 @@ public:
     /// `action` is one of pause, resume, cancel, retry, dismiss.
     Q_INVOKABLE void act(const QString &id, const QString &action);
     Q_INVOKABLE void pauseAll() { all(QStringLiteral("pause-all")); }
+    Q_INVOKABLE void clearFinished();
     Q_INVOKABLE void resumeAll() { all(QStringLiteral("resume-all")); }
 
 signals:

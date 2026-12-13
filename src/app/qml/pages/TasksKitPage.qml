@@ -26,12 +26,16 @@ Item {
     readonly property real mb: 1000 * 1000
     function wave(k, period) { return 0.5 + 0.5 * Math.sin(k * 2 * Math.PI / period); }
     function noisyRate(k, base) { return base * (0.55 + 0.45 * wave(k, 13) + 0.25 * wave(k * 7, 5)); }
-    function job(id, state, progress, error) {
-        return { id: id, state: state, progress: progress || 0, error: error || "", itemId: "item-" + id };
+    function job(id, state, progress, error, postId) {
+        return { id: id, state: state, progress: progress || 0, error: error || "", itemId: "item-" + id,
+                 postId: postId || null };
     }
     function imp(o) {
-        return Object.assign({ id: "imp", state: "leased", operation: "add", source: "query",
-                               destinationName: "Wallpapers", addedCount: 0 }, o);
+        const v = Object.assign({ id: "imp", state: "leased", operation: "add", source: "query",
+                                  destinationName: "Wallpapers", addedCount: 0 }, o);
+        v.destinationKind = v.source === "gelbooru-favorites" ? "favorite" : "album";
+        v.albumId = v.destinationKind === "album" ? "album-" + v.destinationName : null;
+        return v;
     }
 
     // Each scenario: snapshot(k, s) returns raw jobs data for tick k; s is per-scenario state that
@@ -170,17 +174,19 @@ Item {
             note: "A single original that could not be verified.",
             cycle: 0,
             snapshot: function (k, s) {
-                return { jobs: s.dismissed ? [] : [page.job("x1", "failed", 0, "verification failed")], imports: [] };
+                return { jobs: s.dismissed ? [] : [page.job("x1", "failed", 0, "verification failed", "9120334")], imports: [] };
             }
         },
         {
             name: "Many failed downloads",
-            note: "Six failures: four cards, then \"2 more\" with Retry all / Dismiss all.",
+            note: "Ten failures, grouped by message: each group shows its posts (click one to open it) and retries or dismisses together.",
             cycle: 0,
             snapshot: function (k, s) {
-                if (s.dismissed) return { jobs: [], imports: [] };
-                const errs = ["unavailable", "verification failed", "timeout", "unavailable", "http 503", "unavailable"];
-                return { jobs: errs.map((e, i) => page.job("y" + i, "failed", 0, e)), imports: [] };
+                const errs = ["unavailable", "verification failed", "timeout", "unavailable", "http 503", "unavailable",
+                              "unavailable", "unavailable", "unavailable", "unavailable"];
+                const jobs = errs.map((e, i) => page.job("y" + i, "failed", 0, e, String(8800120 + i * 37)))
+                                 .filter(j => !(s.gone || {})[j.id]);
+                return { jobs: jobs, imports: [] };
             }
         },
         {
@@ -191,7 +197,7 @@ Item {
                 const total = 210 * page.mb;
                 return {
                     jobs: [page.job("z1", "leased", 0), page.job("z2", "queued", 0), page.job("z3", "queued", 0),
-                           page.job("z4", "failed", 0, "unavailable")],
+                           page.job("z4", "failed", 0, "unavailable", "7731002")],
                     transfer: { loaded: total * Math.min(1, k / 190), total: total, bytesPerSecond: page.noisyRate(k, 4.1 * page.mb) },
                     imports: [page.imp({ id: "e1", destinationName: "Reference", examined: Math.min(450, k * 3), total: 450,
                                          addedCount: Math.min(450, k * 2) })]
@@ -200,7 +206,7 @@ Item {
         },
         {
             name: "Finishing",
-            note: "An import completes: the card turns green, the bar says \"All tasks finished\", then hides.",
+            note: "An import completes: it moves to Recent (click it to open the album), the bar says \"All tasks finished\", then hides.",
             cycle: 80,
             snapshot: function (k, s) {
                 if (k >= 30) return { jobs: [], imports: [] };
@@ -304,8 +310,8 @@ Item {
                             let k = page.tick - start;
                             if (sc.cycle > 0 && k >= sc.cycle) { reset(); return; }
                             const v = logic.update(sc.snapshot(k, s));
-                            if (v.finished.length) { finished = finished.concat(v.finished); finishedAt = page.tick; }
-                            if (finishedAt >= 0 && page.tick - finishedAt > 10) { finished = []; finishedAt = -1; }
+                            if (v.finished.length)
+                                finished = v.finished.map(f => Object.assign({ finishedAt: Date.now() }, f)).concat(finished).slice(0, 5);
                             // Same tone rules as Library._applyTasks.
                             if (v.failed || v.active) {
                                 tone = v.failed ? "failed" : "running";
@@ -353,8 +359,18 @@ Item {
                             allImports: function (a) { page.log(cell.sc.name, a);
                                                        if (a === "pause-all") cell.s.paused = true;
                                                        else { cell.s.paused = false; cell.s.resumed = true; } },
-                            allFailedJobs: function (a) { page.log(cell.sc.name, a + " all failed");
-                                                          if (a === "dismiss") cell.s.dismissed = true; },
+                            failedGroupAction: function (ids, a) {
+                                page.log(cell.sc.name, a + " " + ids.join(", "));
+                                if (a === "dismiss" || a === "retry") {
+                                    const gone = Object.assign({}, cell.s.gone || {});
+                                    for (const id of ids) gone[id] = true;
+                                    cell.s.gone = gone;
+                                    if (ids.indexOf("x1") >= 0) cell.s.dismissed = true;
+                                }
+                            },
+                            openPost: function (postId) { page.log(cell.sc.name, "open post " + postId); },
+                            openImport: function (v) { page.log(cell.sc.name, "open " + (v.albumId || v.destinationKind)); },
+                            clearRecent: function () { page.log(cell.sc.name, "clear recent"); cell.finished = []; },
                             refreshJobs: function () {}
                         })
 
@@ -442,8 +458,10 @@ Item {
             const i = n++;
             if (i === 1) flick.contentY = Math.max(0, flick.contentHeight - flick.height) / 2;
             if (i === 2) flick.contentY = flick.contentHeight - flick.height;
-            page.grabToImage(r => r.saveToFile(base + i + ".png"));
-            if (i >= 2) Qt.callLater(Qt.quit);
+            page.grabToImage(r => {
+                r.saveToFile(base + i + ".png");
+                if (i >= 2) Qt.quit();
+            });
         }
     }
 }
