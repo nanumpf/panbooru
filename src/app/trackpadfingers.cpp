@@ -5,7 +5,11 @@
 
 TrackpadFingers::~TrackpadFingers()
 {
-    setWindow(nullptr);
+    // Not through setWindow: the window may already be gone (the QPointer null) while the
+    // platform side is still attached.
+    if (m_window)
+        m_window->removeEventFilter(this);
+    detach();
 }
 
 void TrackpadFingers::setWindow(QWindow *window)
@@ -14,13 +18,17 @@ void TrackpadFingers::setWindow(QWindow *window)
         return;
     if (m_window) {
         m_window->removeEventFilter(this);
-        detach();
+        disconnect(m_window, &QObject::destroyed, this, nullptr);
     }
+    detach(); // also when the old window was destroyed without telling us
     m_window = window;
     m_lastCentroid = -1;
     m_lastCount = 0;
     if (m_window) {
+#if defined(Q_OS_MACOS)
         m_window->installEventFilter(this);
+#endif
+        connect(m_window, &QObject::destroyed, this, [this] { detach(); });
         attach();
     }
     emit windowChanged();

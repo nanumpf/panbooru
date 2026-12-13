@@ -153,8 +153,9 @@ bool SwipeTracker::feed(int phase, double dx, double dy, bool inverted, double t
         if (m_state == State::Idle || m_state == State::Ignored)
             return m_state == State::Ignored;
         m_rawY += dy;
-        // Once the fingers report (macOS), they alone move the post horizontally.
-        applyX(m_fingerGesture ? 0 : dx, timeMs);
+        // While the fingers report (macOS), they alone move the post horizontally; if they go
+        // quiet mid-gesture (touches cancelled), the scroll deltas take over again.
+        applyX(m_fingerGesture && timeMs - m_lastFingerMs < fingerQuietMs ? 0 : dx, timeMs);
         return true;
     case Qt::ScrollEnd:
     case Qt::ScrollMomentum:
@@ -197,7 +198,12 @@ void SwipeTracker::fingerTravel(double dxMm, double timeMs)
 {
     if (m_state != State::Undecided && m_state != State::Horizontal)
         return;
+    // Before the lock, the scroll deltas so far stand for the same motion: start over from the
+    // fingers rather than counting it twice.
+    if (!m_fingerGesture && m_state == State::Undecided)
+        m_rawX = 0;
     m_fingerGesture = true;
+    m_lastFingerMs = timeMs;
     applyX(dxMm * m_fingerScale, timeMs);
 }
 

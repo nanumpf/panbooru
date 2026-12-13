@@ -1,4 +1,5 @@
 #include "swipetracker.h"
+#include "trackpadfingers.h"
 
 #include <QSignalSpy>
 #include <QtTest>
@@ -303,6 +304,50 @@ private slots:
         t.feed(End, 0, 0, true, 40);
         QCOMPARE(released.count(), 1);
         QCOMPARE(released.at(0).at(0).toInt(), 1);
+    }
+    void fingersStopFallsBackToScroll()
+    {
+        SwipeTracker t;
+        setup(t);
+        t.feed(Begin, 0, 0, true, 0);
+        t.feed(Update, -10, 0, true, 8);
+        t.fingerTravel(-10, 16); // offset -10 - 70
+        QCOMPARE(t.offset(), -80.0);
+        t.feed(Update, -10, 0, true, 50); // fingers reported recently: ignored
+        QCOMPARE(t.offset(), -80.0);
+        t.feed(Update, -10, 0, true, 200); // no finger data for a while: scroll moves it again
+        QCOMPARE(t.offset(), -90.0);
+    }
+    void fingersBeforeLockReplaceScroll()
+    {
+        SwipeTracker t;
+        setup(t);
+        t.feed(Begin, 0, 0, true, 0);
+        t.feed(Update, -5, 0, true, 4); // undecided; then the fingers report the same motion
+        t.fingerTravel(-2, 8);
+        QCOMPARE(t.offset(), -14.0); // not -19: the scroll's share is not counted twice
+        QVERIFY(t.dragging());
+    }
+    void trackpadCentroidTravel()
+    {
+        TrackpadFingers f;
+        QSignalSpy moved(&f, &TrackpadFingers::moved);
+        f.touches(2, 0.50, 100, 0); // fingers land: baseline only
+        QCOMPARE(moved.count(), 0);
+        f.touches(2, 0.45, 100, 8); // 5 % of 100 mm to the left
+        QCOMPARE(moved.count(), 1);
+        QVERIFY(qAbs(moved.at(0).at(0).toDouble() + 5.0) < 1e-9);
+        QCOMPARE(moved.at(0).at(1).toDouble(), 8.0);
+        f.touches(3, 0.60, 100, 16); // a third finger lands: rebase, no jump
+        QCOMPARE(moved.count(), 1);
+        f.touches(3, 0.62, 100, 24);
+        QCOMPARE(moved.count(), 2);
+        QVERIFY(qAbs(moved.at(1).at(0).toDouble() - 2.0) < 1e-9);
+        f.touches(0, 0, 100, 32); // all lifted
+        f.touches(2, 0.10, 100, 40); // land elsewhere: baseline again
+        QCOMPARE(moved.count(), 2);
+        f.touches(2, 0.20, 0, 48); // unknown device width: nothing reported
+        QCOMPARE(moved.count(), 2);
     }
     void wheelStepsPerNotch()
     {

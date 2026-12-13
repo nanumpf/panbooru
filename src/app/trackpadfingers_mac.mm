@@ -15,11 +15,11 @@ void TrackpadFingers::attach()
     m_previousTouchTypes = view.allowedTouchTypes;
     view.allowedTouchTypes = view.allowedTouchTypes | NSTouchTypeMaskIndirect;
     m_view = (__bridge_retained void *)view;
-    TrackpadFingers *self = this;
+    TrackpadFingers *owner = this;
     id monitor = [NSEvent
         addLocalMonitorForEventsMatchingMask:NSEventMaskGesture
                                      handler:^NSEvent *(NSEvent *event) {
-                                         NSView *own = (__bridge NSView *)self->m_view;
+                                         NSView *own = (__bridge NSView *)owner->m_view;
                                          // The view's window may not have existed at attach time.
                                          if (!own || event.window == nil || event.window != own.window)
                                              return event;
@@ -32,7 +32,7 @@ void TrackpadFingers::attach()
                                              widthMm = finger.deviceSize.width * 25.4 / 72.0; // points
                                          }
                                          const int count = int(fingers.count);
-                                         self->touches(count, count > 0 ? sum / count : 0, widthMm,
+                                         owner->touches(count, count > 0 ? sum / count : 0, widthMm,
                                                        double(QDateTime::currentMSecsSinceEpoch()));
                                          return event;
                                      }];

@@ -32,7 +32,8 @@
 /// the first call in a gesture, the horizontal travel comes only from the fingers, at
 /// `fingerScale` px per mm before `gain` (7: what macOS reports for a slow swipe), so the post
 /// moves by real finger travel instead of the accelerated scroll deltas. Scroll events still
-/// begin and end the gesture and feed the vertical axis lock.
+/// begin and end the gesture and feed the vertical axis lock; if finger data stops for 100 ms
+/// mid-gesture, the scroll deltas move the post again.
 ///
 /// Unphased events (mouse wheel): `wheelSteps` returns whole steps (+ = next: wheel down or
 /// right), one per 120 units of angle delta on the dominant axis, keeping the remainder.
@@ -60,6 +61,7 @@ public:
     static constexpr double easeTo = 1.0;
     static constexpr double velocityWindowMs = 80;
     static constexpr double notch = 120;
+    static constexpr double fingerQuietMs = 100; // no finger data that long: scroll deltas again
 
     double width() const { return m_width; }
     void setWidth(double width);
@@ -120,6 +122,7 @@ private:
     double m_gain = 1;
     double m_fingerScale = 7;
     bool m_fingerGesture = false;
+    double m_lastFingerMs = 0;
     State m_state = State::Idle;
     double m_rawX = 0;
     double m_rawY = 0;

@@ -37,14 +37,14 @@ The owner wants the post to move by how far the fingers actually travel.
   `trackpadfingers_mac.mm`, no-op elsewhere in `trackpadfingers.cpp`): property `window`
   (QWindow*). While set: the window's view allows indirect touches; gesture events of that window
   give the centroid of touching fingers (normalized x times the device width in mm, rebased when
-  the finger count changes); `signal moved(double dxMm)`. Qt `TouchBegin/Update/End/Cancel`
+  the finger count changes); `signal moved(double dxMm, double timeMs)`. Qt `TouchBegin/Update/End/Cancel`
   events from touchpad devices to that window are dropped. Unset or destroyed: touches off,
   monitor and filter removed (previous `allowedTouchTypes` restored).
-- `SwipeTracker::fingerTravel(double dxMm)` (+ `fingerScale`, px per mm before gain, default 7):
+- `SwipeTracker::fingerTravel(double dxMm, double timeMs)` (+ `fingerScale`, px per mm before gain, default 7):
   counted only while a gesture is undecided or horizontal; from the first call in a gesture the
   horizontal travel comes only from fingers (scroll dx still feeds the vertical axis lock).
   Velocity, flick, ease and release work on the resulting offset as before.
-- `Viewer.qml`: `TrackpadFingers { window: root.Window.window; onMoved: dxMm => swipe.fingerTravel(dxMm) }`.
+- `Viewer.qml`: `TrackpadFingers { window: root.Window.window; onMoved: (dxMm, timeMs) => swipe.fingerTravel(dxMm, timeMs) }`.
 
 ## Left to the builder
 
