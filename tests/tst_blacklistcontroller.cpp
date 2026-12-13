@@ -1,6 +1,6 @@
 // BlacklistController (docs/features/tag-blacklist.md, Settings > Blacklist and Editor): the
-// switch per workspace, saving, Clear with Undo, counts, category lookups, and the editor's text
-// helpers (paste splitting, Space, accepted suggestions).
+// switch per workspace, saving, category lookups, and the field's text helpers (terms, the term at
+// the cursor, accepted suggestions).
 
 #include "backend/blacklist/blacklistservice.h"
 #include "backend/net/gelboorufetcher.h"
@@ -32,7 +32,7 @@ class TstBlacklistController : public QObject
     Q_OBJECT
 
 private slots:
-    void loadsListsAndCounts()
+    void loadsLists()
     {
         TestBackend tb;
         const QString main = createWorkspace(tb, "Main");
@@ -45,8 +45,7 @@ private slots:
         QTRY_VERIFY(c.loaded());
         QCOMPARE(c.workspaceId(), main);
         QVERIFY(c.useGlobal());
-        QCOMPARE(c.globalCount(), 3); // gore, blood, rating:explicit; -comic is ignored
-        QCOMPARE(c.workspaceCount(), 2);
+        QCOMPARE(c.globalText(), QString("# body horror\ngore\nblood\n-comic\nrating:e"));
         QCOMPARE(c.workspaceText(), QString("spider\ninsect"));
     }
 
@@ -60,7 +59,6 @@ private slots:
 
         c.edit("global", "gore");
         c.edit("global", "gore\nblood");
-        QCOMPARE(c.globalCount(), 2);                    // counted at once
         QCOMPARE(stored(tb, main, "global"), QString()); // not yet: debounced
         QTRY_COMPARE_WITH_TIMEOUT(saved.size(), 1, 3000);
         QCOMPARE(stored(tb, main, "global"), QString("gore\nblood"));
@@ -73,41 +71,6 @@ private slots:
         QCOMPARE(stored(tb, main, "workspace"), QString("spider"));
         QTest::qWait(BlacklistController::kSaveDelayMs + 100);
         QCOMPARE(saved.size(), 2); // the timer was stopped
-    }
-
-    void clearAndUndo()
-    {
-        TestBackend tb;
-        const QString main = createWorkspace(tb, "Main");
-        QVERIFY(tb.run(&BlacklistService::saveList, main, QString("spider\n# bugs\ninsect")).ok);
-        BlacklistController c(tb.backend.get());
-        QTRY_VERIFY(c.loaded());
-        QSignalSpy saved(&c, &BlacklistController::saved);
-
-        c.clearWorkspace();
-        QCOMPARE(c.workspaceText(), QString());
-        QCOMPARE(c.workspaceCount(), 0);
-        QVERIFY(c.canUndoClear());
-        QTRY_COMPARE(saved.size(), 1); // no delay
-        QCOMPARE(stored(tb, main, "workspace"), QString());
-        QVERIFY(tb.backend->blacklist().isEmpty());
-
-        c.undoClear();
-        QVERIFY(!c.canUndoClear());
-        QCOMPARE(c.workspaceText(), QString("spider\n# bugs\ninsect")); // comments come back too
-        QCOMPARE(c.workspaceCount(), 2);
-        QTRY_COMPARE(saved.size(), 2);
-        QCOMPARE(stored(tb, main, "workspace"), QString("spider\n# bugs\ninsect"));
-
-        // An edit after Clear drops the undo; Clear on an empty list does nothing.
-        c.clearWorkspace();
-        c.edit("workspace", "gore");
-        QVERIFY(!c.canUndoClear());
-        c.edit("workspace", "");
-        c.flush();
-        QTRY_COMPARE(saved.size(), 4);
-        c.clearWorkspace();
-        QVERIFY(!c.canUndoClear());
     }
 
     void switchPerWorkspace()
@@ -129,8 +92,8 @@ private slots:
         const QString b = createWorkspace(tb, "B");
         QTRY_COMPARE(c.workspaceId(), b);
         QTRY_VERIFY(c.useGlobal());
-        QCOMPARE(c.globalCount(), 1);
-        QCOMPARE(c.workspaceCount(), 0);
+        QCOMPARE(c.globalText(), QString("gore"));
+        QCOMPARE(c.workspaceText(), QString());
 
         // A's switch stayed off.
         QVERIFY(!tb.run(&BlacklistService::lists, a).data["useGlobal"].toBool());
@@ -164,9 +127,9 @@ private slots:
         BlacklistController c(tb.backend.get());
         QSignalSpy changed(&c, &BlacklistController::tagCategoriesChanged);
 
-        c.lookupCategories("# comment\ngore\nartist_name\ntentcles\nrating:e\n-comic");
+        c.lookupCategories("# comment\ngore artist_name\ntentcles rating:e -comic");
         QTRY_COMPARE(changed.size(), 1);
-        QCOMPARE(requests, 1); // one request for all lines
+        QCOMPARE(requests, 1); // one request for all tags
         // Only the tags Gelbooru knows; nothing is marked for the others.
         QCOMPARE(c.tagCategories(), (QVariantMap{{"gore", "general"}, {"artist_name", "artist"}}));
 
@@ -191,73 +154,45 @@ private slots:
         QVERIFY(c.tagCategories().isEmpty());
     }
 
-    void parseLines()
+    void parseTerms()
     {
         BlacklistController c;
-        const QVariantList lines = c.parseLines("# x\ngore\n-comic\nrating:e\n\nblood guro");
-        QCOMPARE(lines.size(), 6);
-        QCOMPARE(lines[0].toMap()["kind"].toString(), QString("comment"));
-        QCOMPARE(lines[1].toMap()["kind"].toString(), QString("tag"));
-        QCOMPARE(lines[2].toMap()["message"].toString(), QString("Ignored: no exceptions"));
-        QCOMPARE(lines[3].toMap()["term"].toString(), QString("explicit"));
-        QCOMPARE(lines[4].toMap()["kind"].toString(), QString("blank"));
-        QCOMPARE(lines[5].toMap()["message"].toString(), QString("Ignored: one tag per line"));
+        const QVariantList terms = c.parseTerms("# x\ngore -comic\nrating:e");
+        QCOMPARE(terms.size(), 3);
+        QCOMPARE(terms[0].toMap()["kind"].toString(), QString("tag"));
+        const QVariantMap error = terms[1].toMap();
+        QCOMPARE(error["kind"].toString(), QString("error"));
+        QCOMPARE(error["message"].toString(), QString("Ignored: no exceptions"));
+        QCOMPARE(error["line"].toInt(), 1);
+        QCOMPARE(error["start"].toInt(), 9);
+        QCOMPARE(error["end"].toInt(), 15);
+        QCOMPARE(terms[2].toMap()["term"].toString(), QString("explicit"));
     }
 
-    void pasteSplits()
+    void suggestionReplacesTermOnly()
     {
         BlacklistController c;
-        const QVariantMap r = c.splitPaste("gore\nblood guro\nfeet socks\n-comic");
-        QCOMPARE(r["text"].toString(), QString("gore\nblood\nguro\nfeet\nsocks\n-comic"));
-        QCOMPARE(r["splitLines"].toInt(), 2);
-        QCOMPARE(r["splitTags"].toInt(), 4);
-        QCOMPARE(c.splitPaste("gore\nblood")["splitLines"].toInt(), 0); // silent
-    }
-
-    void spaceStartsLine()
-    {
-        BlacklistController c;
-        QVariantMap r = c.typeSpace("gore", 4);
-        QCOMPARE(r["text"].toString(), QString("gore\n"));
-        QCOMPARE(r["cursor"].toInt(), 5);
-
-        r = c.typeSpace("# body", 6); // comment: a real space
-        QCOMPARE(r["text"].toString(), QString("# body "));
-        QCOMPARE(r["cursor"].toInt(), 7);
-
-        r = c.typeSpace("gore\n", 5); // blank line: nothing
-        QCOMPARE(r["text"].toString(), QString("gore\n"));
-        QCOMPARE(r["cursor"].toInt(), 5);
-
-        r = c.typeSpace("goreblood", 4); // in the middle: splits
-        QCOMPARE(r["text"].toString(), QString("gore\nblood"));
-    }
-
-    void suggestionStartsLine()
-    {
-        BlacklistController c;
-        QVariantMap r = c.acceptSuggestion("gore\ninsec", 10, "insect");
-        QCOMPARE(r["text"].toString(), QString("gore\ninsect\n"));
+        QVariantMap r = c.acceptSuggestion("gore insec blood", 10, "insect");
+        QCOMPARE(r["text"].toString(), QString("gore insect blood"));
         QCOMPARE(r["cursor"].toInt(), 12);
 
-        r = c.acceptSuggestion("insec\nblood", 3, "insect");
-        QCOMPARE(r["text"].toString(), QString("insect\n\nblood"));
-        QCOMPARE(r["cursor"].toInt(), 7);
+        r = c.acceptSuggestion("gore insec", 10, "insect");
+        QCOMPARE(r["text"].toString(), QString("gore insect "));
+        QCOMPARE(r["cursor"].toInt(), 12);
 
-        r = c.acceptSuggestion("insec\n\nblood", 5, "insect"); // reuses the blank line
-        QCOMPARE(r["text"].toString(), QString("insect\n\nblood"));
-        QCOMPARE(r["cursor"].toInt(), 7);
-
-        QCOMPARE(c.termAt("gore\n# ins", 9), QString());
-        QCOMPARE(c.termAt("gore\ninsec", 10), QString("insec"));
+        r = c.acceptSuggestion("-insec", 6, "insect");
+        QCOMPARE(r["text"].toString(), QString("-insect "));
+        QCOMPARE(r["cursor"].toInt(), 8);
     }
 
-    void replaceLine()
+    void termAtWord()
     {
         BlacklistController c;
-        const QVariantMap r = c.replaceLine("gore\non_knees\nblood", 1, "kneeling");
-        QCOMPARE(r["text"].toString(), QString("gore\nkneeling\nblood"));
-        QCOMPARE(r["cursor"].toInt(), 13);
+        QCOMPARE(c.termAt("gore insec", 10), QString("insec"));
+        QCOMPARE(c.termAt("gore insec", 4), QString("gore"));
+        QCOMPARE(c.termAt("gore  x", 5), QString());
+        QCOMPARE(c.termAt("# ins", 5), QString());
+        QCOMPARE(c.termAt("gore\ninsec", 10), QString("insec"));
     }
 };
 

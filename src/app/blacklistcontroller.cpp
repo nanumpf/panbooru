@@ -3,8 +3,6 @@
 
 #include "core/blacklist.h"
 
-#include <QClipboard>
-#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QTextBlockFormat>
@@ -12,7 +10,7 @@
 #include <QTextDocument>
 
 using namespace panbooru;
-using core::BlacklistLine;
+using core::BlacklistTerm;
 
 namespace
 {
@@ -32,21 +30,42 @@ std::pair<qsizetype, qsizetype> lineAt(const QString &text, qsizetype cursor)
     return {start, end};
 }
 
-QString kindName(BlacklistLine::Kind kind)
+QString kindName(BlacklistTerm::Kind kind)
 {
     switch (kind) {
-    case BlacklistLine::Kind::Blank:
-        return QStringLiteral("blank");
-    case BlacklistLine::Kind::Comment:
-        return QStringLiteral("comment");
-    case BlacklistLine::Kind::Tag:
+    case BlacklistTerm::Kind::Tag:
         return QStringLiteral("tag");
-    case BlacklistLine::Kind::Rating:
+    case BlacklistTerm::Kind::Rating:
         return QStringLiteral("rating");
-    case BlacklistLine::Kind::Error:
+    case BlacklistTerm::Kind::Error:
         return QStringLiteral("error");
     }
     return {};
+}
+
+bool isCommentLine(const QString &text, qsizetype lineStart, qsizetype lineEnd)
+{
+    qsizetype i = lineStart;
+    while (i < lineEnd && text.at(i).isSpace())
+        ++i;
+    return i < lineEnd && text.at(i) == QLatin1Char('#');
+}
+
+/// Start and end (exclusive) of the whitespace-free run touching `cursor`; empty (start == end)
+/// when there is none or the line is a comment.
+std::pair<qsizetype, qsizetype> termRange(const QString &text, qsizetype cursor)
+{
+    cursor = std::clamp<qsizetype>(cursor, 0, text.size());
+    const auto [lineStart, lineEnd] = lineAt(text, cursor);
+    if (isCommentLine(text, lineStart, lineEnd))
+        return {cursor, cursor};
+    qsizetype start = cursor;
+    while (start > lineStart && !text.at(start - 1).isSpace())
+        --start;
+    qsizetype end = cursor;
+    while (end < lineEnd && !text.at(end).isSpace())
+        ++end;
+    return {start, end};
 }
 } // namespace
 
@@ -91,7 +110,6 @@ void BlacklistController::backendChanged()
         const QString held = appBackend()->blacklistWorkspace();
         if (held != m_workspaceId) {
             flush(); // pending edits belong to the workspace they were typed in
-            m_hasClearUndo = false;
             reload();
             return;
         }
@@ -117,7 +135,7 @@ void BlacklistController::reload()
                        return;
                    if (id != m_workspaceId) {
                        m_workspaceId = id;
-                       m_workspace = ListState{id, {}, 0, false, 0, m_workspace.timer};
+                       m_workspace = ListState{id, {}, false, 0, m_workspace.timer};
                    }
                    applyLists(r.data.toObject());
                }));
@@ -127,9 +145,8 @@ void BlacklistController::applyLists(const QJsonObject &data)
 {
     auto take = [](ListState &state, const QJsonObject &o) {
         if (state.pending || state.inFlight)
-            return; // the editor's text is newer
+            return; // the field's text is newer
         state.text = o.value(QStringLiteral("text")).toString();
-        state.count = o.value(QStringLiteral("count")).toInt();
     };
     take(m_global, data.value(QStringLiteral("global")).toObject());
     take(m_workspace, data.value(QStringLiteral("workspace")).toObject());
@@ -192,11 +209,8 @@ void BlacklistController::edit(const QString &list, const QString &text)
     if (!state || (text == state->text && !state->pending))
         return;
     state->text = text;
-    state->count = core::parseList(text).list.size();
     state->pending = true;
     state->timer->start();
-    if (state == &m_workspace)
-        m_hasClearUndo = false;
     emit listsChanged();
 }
 
@@ -206,104 +220,34 @@ void BlacklistController::flush()
     send(m_workspace);
 }
 
-void BlacklistController::clearWorkspace()
-{
-    if (m_workspaceId.isEmpty() || m_workspace.text.isEmpty())
-        return;
-    m_clearUndoText = m_workspace.text;
-    m_hasClearUndo = true;
-    m_workspace.text.clear();
-    m_workspace.count = 0;
-    m_workspace.pending = true;
-    send(m_workspace);
-    emit listsChanged();
-}
-
-void BlacklistController::undoClear()
-{
-    if (!m_hasClearUndo)
-        return;
-    m_hasClearUndo = false;
-    m_workspace.text = m_clearUndoText;
-    m_workspace.count = core::parseList(m_clearUndoText).list.size();
-    m_workspace.pending = true;
-    m_clearUndoText.clear();
-    send(m_workspace);
-    emit listsChanged();
-}
-
-QVariantList BlacklistController::parseLines(const QString &text) const
+QVariantList BlacklistController::parseTerms(const QString &text) const
 {
     QVariantList out;
-    for (const BlacklistLine &line : core::parseList(text).lines)
-        out.append(QVariantMap{{QStringLiteral("kind"), kindName(line.kind)},
-                               {QStringLiteral("term"), line.term},
-                               {QStringLiteral("message"), line.message}});
+    for (const BlacklistTerm &term : core::parseList(text).terms)
+        out.append(QVariantMap{{QStringLiteral("kind"), kindName(term.kind)},
+                               {QStringLiteral("term"), term.term},
+                               {QStringLiteral("message"), term.message},
+                               {QStringLiteral("line"), term.line},
+                               {QStringLiteral("start"), term.start},
+                               {QStringLiteral("end"), term.start + term.length}});
     return out;
-}
-
-QVariantMap BlacklistController::splitPaste(const QString &text) const
-{
-    const core::SplitPaste s = core::splitPaste(text);
-    return {{QStringLiteral("text"), s.text},
-            {QStringLiteral("splitLines"), s.splitLines},
-            {QStringLiteral("splitTags"), s.splitTags}};
-}
-
-QVariantMap BlacklistController::typeSpace(const QString &text, int cursor) const
-{
-    const qsizetype pos = std::clamp<qsizetype>(cursor, 0, text.size());
-    const auto [start, end] = lineAt(text, pos);
-    const QString before = text.mid(start, pos - start).trimmed();
-    if (before.startsWith(QLatin1Char('#')))
-        return edited(text.left(pos) + QLatin1Char(' ') + text.mid(pos), pos + 1);
-    if (before.isEmpty())
-        return edited(text, pos);
-    return edited(text.left(pos) + QLatin1Char('\n') + text.mid(pos), pos + 1);
 }
 
 QVariantMap BlacklistController::acceptSuggestion(const QString &text, int cursor,
                                                   const QString &name) const
 {
-    const auto [start, end] = lineAt(text, cursor);
-    const bool negative = text.mid(start, end - start).trimmed().startsWith(QLatin1Char('-'));
+    auto [start, end] = termRange(text, cursor);
+    const bool negative = end > start && text.at(start) == QLatin1Char('-');
     const QString term = (negative ? QStringLiteral("-") : QString()) + name;
     const QString rest = text.mid(end);
-    // Reuse a blank line that already follows; otherwise start one.
-    if (rest.startsWith(QLatin1Char('\n'))) {
-        const auto [nextStart, nextEnd] = lineAt(rest, 1);
-        if (rest.mid(nextStart, nextEnd - nextStart).trimmed().isEmpty())
-            return edited(text.left(start) + term + rest, start + term.size() + 1);
-    }
-    return edited(text.left(start) + term + QLatin1Char('\n') + rest, start + term.size() + 1);
-}
-
-QVariantMap BlacklistController::replaceLine(const QString &text, int line,
-                                             const QString &term) const
-{
-    QStringList lines = text.split(QLatin1Char('\n'));
-    if (line < 0 || line >= lines.size())
-        return edited(text, text.size());
-    lines[line] = term;
-    qsizetype cursor = 0;
-    for (int i = 0; i <= line; ++i)
-        cursor += lines[i].size() + (i < line ? 1 : 0);
-    return edited(lines.join(QLatin1Char('\n')), cursor);
+    const QString space = rest.startsWith(QLatin1Char(' ')) ? QString() : QStringLiteral(" ");
+    return edited(text.left(start) + term + space + rest, start + term.size() + 1);
 }
 
 QString BlacklistController::termAt(const QString &text, int cursor) const
 {
-    const auto [start, end] = lineAt(text, cursor);
-    const QString line = text.mid(start, end - start).trimmed();
-    if (line.startsWith(QLatin1Char('#')) || line.contains(QLatin1Char(' ')))
-        return {};
-    return line;
-}
-
-QString BlacklistController::clipboardText() const
-{
-    const QClipboard *clipboard = QGuiApplication::clipboard();
-    return clipboard ? clipboard->text() : QString();
+    const auto [start, end] = termRange(text, cursor);
+    return text.mid(start, end - start);
 }
 
 void BlacklistController::lookupCategories(const QString &text)
@@ -312,10 +256,10 @@ void BlacklistController::lookupCategories(const QString &text)
     if (!source)
         return;
     QStringList names;
-    for (const BlacklistLine &line : core::parseList(text).lines)
-        if (line.kind == BlacklistLine::Kind::Tag && !m_looked.contains(line.term) &&
-            !m_inFlight.contains(line.term) && !names.contains(line.term))
-            names << line.term;
+    for (const BlacklistTerm &term : core::parseList(text).terms)
+        if (term.kind == BlacklistTerm::Kind::Tag && !m_looked.contains(term.term) &&
+            !m_inFlight.contains(term.term) && !names.contains(term.term))
+            names << term.term;
     if (names.isEmpty())
         return;
     for (const QString &n : names)
@@ -324,7 +268,7 @@ void BlacklistController::lookupCategories(const QString &text)
                      for (const QString &n : names)
                          m_inFlight.remove(n);
                      if (!r.ok)
-                         return; // offline or limited: lines keep the general color
+                         return; // offline or limited: tags keep the general color
                      for (const QString &n : names)
                          m_looked.insert(n);
                      for (const QJsonValue &v :
@@ -393,25 +337,30 @@ QColor BlacklistHighlighter::tagColor(const QString &name) const
 
 void BlacklistHighlighter::highlightBlock(const QString &text)
 {
-    qsizetype start = 0;
-    while (start < text.size() && text.at(start).isSpace())
-        ++start;
-    const QString line = text.trimmed();
-    if (line.isEmpty())
-        return;
-    if (line.startsWith(QLatin1Char('#'))) {
+    if (text.trimmed().startsWith(QLatin1Char('#'))) {
         setFormat(0, int(text.size()), m_faint);
         return;
     }
-    if (line.startsWith(QLatin1String("rating:"), Qt::CaseInsensitive)) {
-        setFormat(0, int(text.size()), m_muted);
-        return;
+    qsizetype i = 0;
+    while (i < text.size()) {
+        while (i < text.size() && text.at(i).isSpace())
+            ++i;
+        const qsizetype start = i;
+        while (i < text.size() && !text.at(i).isSpace())
+            ++i;
+        if (i == start)
+            break;
+        const QStringView word = QStringView(text).mid(start, i - start);
+        if (word.startsWith(QLatin1String("rating:"), Qt::CaseInsensitive)) {
+            setFormat(int(start), int(word.size()), m_muted);
+            continue;
+        }
+        qsizetype termStart = start;
+        if (word.startsWith(QLatin1Char('-'))) {
+            setFormat(int(start), 1, m_faint);
+            ++termStart;
+        }
+        setFormat(int(termStart), int(i - termStart),
+                  tagColor(text.mid(termStart, i - termStart).toLower()));
     }
-    qsizetype termStart = start;
-    if (line.startsWith(QLatin1Char('-'))) {
-        setFormat(int(start), 1, m_faint);
-        ++termStart;
-    }
-    setFormat(int(termStart), int(text.size() - termStart),
-              tagColor(text.mid(termStart).trimmed().toLower()));
 }
