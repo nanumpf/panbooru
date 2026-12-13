@@ -32,11 +32,14 @@ QJsonObject postJson(const DownloadedPost &p)
     QJsonObject tags;
     for (const auto &category : p.tags)
         tags.insert(category.first, QJsonArray::fromStringList(category.second));
-    return {{"source", p.source}, {"id", p.id},         {"md5", p.md5},
+    QJsonObject o{{"source", p.source}, {"id", p.id},         {"md5", p.md5},
             {"sha256", p.sha256}, {"size", p.size},     {"mime", p.mime},
             {"width", p.width},   {"height", p.height}, {"rating", p.rating},
             {"score", p.score},   {"tags", tags},       {"page", postPageUrl(p.id)},
             {"file", p.file},     {"sidecars", QJsonArray::fromStringList(p.sidecars)}};
+    if (p.embedded)
+        o.insert(QStringLiteral("embedded"), true);
+    return o;
 }
 
 QStringList strings(const QJsonValue &value)
@@ -109,6 +112,7 @@ std::optional<DownloadManifest> parseDownloadManifest(const QByteArray &json, QS
         post.md5 = p.value(QStringLiteral("md5")).toString();
         post.sha256 = p.value(QStringLiteral("sha256")).toString();
         post.size = p.value(QStringLiteral("size")).toInteger();
+        post.embedded = p.value(QStringLiteral("embedded")).toBool();
         post.mime = p.value(QStringLiteral("mime")).toString();
         post.width = p.value(QStringLiteral("width")).toDouble();
         post.height = p.value(QStringLiteral("height")).toDouble();

@@ -73,6 +73,19 @@ private slots:
         QCOMPARE(b.mime, QStringLiteral("image/png"));
         QCOMPARE(b.tags, post("2", "x").tags);
         QCOMPARE(b.sidecars, QStringList({"2 (2).png.json"}));
+        QVERIFY(!b.embedded);
+        QVERIFY(!o.value("posts").toArray().first().toObject().contains("embedded"));
+    }
+
+    void embeddedRoundTrips()
+    {
+        DownloadedPost p = post("1", "1.png");
+        p.embedded = true;
+        const QByteArray json = downloadManifestJson(manifest({p}));
+        QVERIFY(QJsonDocument::fromJson(json).object().value("posts").toArray().first().toObject().value("embedded").toBool());
+        const auto parsed = parseDownloadManifest(json);
+        QVERIFY(parsed);
+        QVERIFY(parsed->posts.first().embedded);
     }
 
     void rejects_data()

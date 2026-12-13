@@ -26,7 +26,7 @@ struct DownloadRow {
     QString phase;  ///< walk | skipped
     QString error;
     QJsonObject search;  ///< {source, query, rating, media, postedFrom, postedTo}
-    QJsonObject options; ///< {template, sidecars, limit, videos}
+    QJsonObject options; ///< {template, sidecars, limit, videos, embed}
     QSet<QString> excluded;
     std::optional<qint64> fromId;
     std::optional<qint64> toId;
@@ -38,6 +38,7 @@ struct DownloadRow {
     bool videos() const;
     QString templateText() const;
     QStringList sidecarKinds() const;
+    bool embed() const; ///< Embed tags into JPEG and PNG files (off for rows from before it).
 };
 
 struct NewDownload {

@@ -1,6 +1,7 @@
 #include "archiveimport.h"
 #include "originalstore.h"
 #include "core/downloadmanifest.h"
+#include "core/embedxmp.h"
 
 #include "backend/library/albumservice.h"
 #include "backend/library/sqlutil.h"
@@ -19,6 +20,7 @@
 #include <QUuid>
 #include <cmath>
 #include <memory>
+#include <optional>
 
 namespace panbooru::backend::jobs
 {
@@ -456,8 +458,18 @@ ArchiveImportResult ArchiveImportService::runFolder(const QString &folder, const
             continue;
         }
         // The file must be the one the manifest describes.
+        // A file with embedded tags is checked, and stored, without them.
         const QString path = postFile(folder, post.file);
-        if (path.isEmpty() || post.sha256.isEmpty() || sha256Of(path) != post.sha256.toLower()) {
+        std::optional<QByteArray> original;
+        if (!path.isEmpty() && post.embedded) {
+            QFile f(path);
+            if (f.open(QIODevice::ReadOnly))
+                original = core::stripXmp(f.readAll());
+        }
+        const QString sha = original ? QString::fromLatin1(QCryptographicHash::hash(
+                                           *original, QCryptographicHash::Sha256).toHex())
+                                     : path.isEmpty() ? QString() : sha256Of(path);
+        if (path.isEmpty() || post.sha256.isEmpty() || sha != post.sha256.toLower()) {
             ++result.skipped;
             continue;
         }
@@ -469,7 +481,7 @@ ArchiveImportResult ArchiveImportService::runFolder(const QString &folder, const
         item.rating = post.rating;
         item.width = post.width;
         item.height = post.height;
-        item.byteSize = double(QFileInfo(path).size());
+        item.byteSize = double(original ? original->size() : QFileInfo(path).size());
         item.savedAt = double(now);
         item.favorite = favorite;
         if (!favorite)
@@ -494,7 +506,14 @@ ArchiveImportResult ArchiveImportService::runFolder(const QString &folder, const
         });
         if (!stored) {
             const QString temp = backend().paths().tmp() + QStringLiteral("/download-") + newId();
-            if (QFile::copy(path, temp) && sha256Of(temp) == item.originalSha256) {
+            bool copied = false;
+            if (original) {
+                QFile out(temp);
+                copied = out.open(QIODevice::WriteOnly) && out.write(*original) == original->size();
+            } else {
+                copied = QFile::copy(path, temp);
+            }
+            if (copied && sha256Of(temp) == item.originalSha256) {
                 item.mime = OriginalStore::sniffMediaMime(temp);
                 if (item.mime.isEmpty())
                     item.mime = post.mime.isEmpty() ? QStringLiteral("application/octet-stream") : post.mime;

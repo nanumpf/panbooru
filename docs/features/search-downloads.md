@@ -73,7 +73,8 @@ A `PbDialog` (560 px wide).
   and the token popover belong to the Export sheet and come with it.
 - **Tag files**: `JSON` (gallery-dl-shaped, on by default), `XMP` (digiKam, darktable, Lightroom)
   and `Text` (one tag per line with namespaces, for Hydrus). Sidecars are named
-  `<file>.json|.xmp|.txt`.
+  `<file>.json|.xmp|.txt`. Below them, `Embed tags in JPEG and PNG files`, on by default (see
+  [Embedded tags](#embedded-tags)).
 - **Limit**: every post by default; a checkbox `Only the newest [500] posts` limits it
   (newest by id, whatever the view's sort is; see Paging below).
 - **Videos**: a checkbox `Include videos`, on by default (off adds `-video` to the query).
@@ -136,6 +137,25 @@ cursor is committed when the batch is done.
   written again). The same rule adopts the files of an earlier download into the same folder.
 - A target name that exists with other content gets ` (2)`, ` (3)`, ….
 
+### Embedded tags
+
+Apps like macOS Photos read keywords only from inside a file and ignore sidecars, so by default the
+download also writes the XMP of the `.xmp` sidecar into each JPEG and PNG: one APP1 segment after
+the leading APP0/APP1 segments of a JPEG, one `iTXt` chunk (`XML:com.adobe.xmp`) after the IHDR of
+a PNG. The XMP carries `dc:subject`, `digiKam:TagsList`, `lr:hierarchicalSubject` and
+`xmp:Identifier` (`md5:<hex>`, `gelbooru:<id>`; the sidecar carries them too).
+
+- **Reversible.** Nothing else in the file changes, and a file that already carries XMP is
+  written as it is. Removing the block gives back the original bytes, so the original md5 still
+  identifies the file: resuming adopts an embedded file when its bytes without the block match the
+  post's md5, and the folder import strips the block before checking sha256 and stores the true
+  original.
+- **Other formats** (GIF, WebP, videos) are written unchanged; their sidecars still work.
+- The manifest marks such a post `"embedded": true`; its md5, sha256 and size describe the
+  original. An older Panbooru that does not know the flag skips those files on import.
+- The changed bytes no longer match the post's md5 upstream, which matters to tools that look a
+  file up by its hash; turn the option off for byte-exact copies.
+
 ### The manifest: importable Panbooru metadata
 
 Every download folder holds one hidden manifest, `.panbooru.json`, format `panbooru-download-1`:
@@ -144,7 +164,7 @@ Every download folder holds one hidden manifest, `.panbooru.json`, format `panbo
   its tags can be personal.
 - Per post: source and id, md5, sha256, size, mime, width, height, rating, score, tags by category,
   the Gelbooru post page URL built from the id, and `file`: the original's name in the folder,
-  plus the names of its sidecars.
+  plus the names of its sidecars, and `embedded: true` when the file carries embedded tags.
 
 The manifest is rewritten (to a temporary file, then renamed) after every batch and on pause,
 cancel and finish, from the database records. Posts already in an earlier manifest of the folder
@@ -175,7 +195,7 @@ workspace names.
 ## Architecture fit
 
 - **Pure logic (`src/core/`)**: `filenametemplate` (parse, render, safe names, unique names),
-  `sidecars` (JSON, XMP, text), `downloadmanifest` (build and parse `panbooru-download-1`),
+  `sidecars` (JSON, XMP, text), `embedxmp` (embed and strip XMP in JPEG and PNG), `downloadmanifest` (build and parse `panbooru-download-1`),
   `downloadquery` (frozen query, batch tags). Native, with Qt Test tables.
 - **Store (`src/store/`)**: migration 9 adds `search_downloads` and `search_download_files`.
 - **Backend (`src/backend/downloads/`)**: `SearchDownloadStore` (SQL on `DbThread`) and

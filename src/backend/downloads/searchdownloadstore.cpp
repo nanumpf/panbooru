@@ -67,8 +67,11 @@ QJsonObject postJson(const core::DownloadedPost &p)
     QJsonObject tags;
     for (const auto &category : p.tags)
         tags.insert(category.first, QJsonArray::fromStringList(category.second));
-    return {{"source", p.source}, {"rating", p.rating}, {"score", p.score},
-            {"width", p.width},   {"height", p.height}, {"tags", tags}};
+    QJsonObject o{{"source", p.source}, {"rating", p.rating}, {"score", p.score},
+                  {"width", p.width},   {"height", p.height}, {"tags", tags}};
+    if (p.embedded)
+        o.insert(QStringLiteral("embedded"), true);
+    return o;
 }
 } // namespace
 
@@ -95,6 +98,11 @@ QStringList DownloadRow::sidecarKinds() const
         if (core::sidecarKinds().contains(v.toString()) && !out.contains(v.toString()))
             out << v.toString();
     return out;
+}
+
+bool DownloadRow::embed() const
+{
+    return options.value(QStringLiteral("embed")).toBool(false);
 }
 
 QString insertDownload(QSqlDatabase &db, const NewDownload &d, qint64 now)

@@ -120,8 +120,17 @@ private:
 namespace jobstest
 {
 /// The bytes FakeFetcher serves for post `id` (see mediaHandler).
+/// Bytes a test wants served for an id instead of `bytes-<id>` (real image headers, say).
+inline QHash<int, QByteArray> &mediaOverrides()
+{
+    static QHash<int, QByteArray> overrides;
+    return overrides;
+}
+
 inline QByteArray mediaBytes(int id)
 {
+    if (const auto it = mediaOverrides().constFind(id); it != mediaOverrides().cend())
+        return *it;
     return QByteArray("bytes-") + QByteArray::number(id);
 }
 

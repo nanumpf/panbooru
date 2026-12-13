@@ -92,9 +92,17 @@ QByteArray sidecarXmp(const DownloadedPost &post)
     xml.writeAttribute(QStringLiteral("xmlns:dc"), QStringLiteral("http://purl.org/dc/elements/1.1/"));
     xml.writeAttribute(QStringLiteral("xmlns:digiKam"), QStringLiteral("http://www.digikam.org/ns/1.0/"));
     xml.writeAttribute(QStringLiteral("xmlns:lr"), QStringLiteral("http://ns.adobe.com/lightroom/1.0/"));
+    xml.writeAttribute(QStringLiteral("xmlns:xmp"), QStringLiteral("http://ns.adobe.com/xap/1.0/"));
     writeList(xml, QStringLiteral("dc:subject"), QStringLiteral("rdf:Bag"), allTags(post));
     writeList(xml, QStringLiteral("digiKam:TagsList"), QStringLiteral("rdf:Seq"), paths);
     writeList(xml, QStringLiteral("lr:hierarchicalSubject"), QStringLiteral("rdf:Bag"), hierarchy);
+    QStringList identifiers;
+    if (!post.md5.isEmpty())
+        identifiers << QStringLiteral("md5:") + post.md5;
+    if (!post.id.isEmpty())
+        identifiers << post.source + u':' + post.id;
+    if (!identifiers.isEmpty())
+        writeList(xml, QStringLiteral("xmp:Identifier"), QStringLiteral("rdf:Bag"), identifiers);
     xml.writeEndElement();
     xml.writeEndElement();
     xml.writeEndElement();

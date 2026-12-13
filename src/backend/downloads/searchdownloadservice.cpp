@@ -8,6 +8,7 @@
 #include "backend/source/sourceservice.h"
 #include "core/downloadmanifest.h"
 #include "core/downloadquery.h"
+#include "core/embedxmp.h"
 #include "core/posteddate.h"
 
 #include <QCryptographicHash>
@@ -59,6 +60,22 @@ QString hashFile(const QString &path, QCryptographicHash::Algorithm algorithm)
     if (!hash.addData(&f))
         return {};
     return QString::fromLatin1(hash.result().toHex());
+}
+
+/// The original bytes of a JPEG or PNG that Panbooru embedded tags into, when they hash to `md5`.
+std::optional<QByteArray> embeddedOriginal(const QString &path, const QString &md5)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return std::nullopt;
+    const QByteArray head = f.peek(4);
+    if (!head.startsWith("\xff\xd8") && !head.startsWith("\x89PNG"))
+        return std::nullopt;
+    const auto original = core::stripXmp(f.readAll());
+    if (!original ||
+        QCryptographicHash::hash(*original, QCryptographicHash::Md5).toHex() != md5.toLatin1())
+        return std::nullopt;
+    return original;
 }
 
 QString mimeOf(const QString &path)
@@ -256,7 +273,8 @@ void SearchDownloadService::create(const QJsonObject &request, Reply reply)
     const QJsonObject options{{"template", templateText},
                               {"sidecars", sidecars},
                               {"limit", qMax(0, request.value(QStringLiteral("limit")).toInt())},
-                              {"videos", request.value(QStringLiteral("videos")).toBool(true)}};
+                              {"videos", request.value(QStringLiteral("videos")).toBool(true)},
+                              {"embed", request.value(QStringLiteral("embed")).toBool(true)}};
     const bool safe = backend().safeMode();
     NewDownload draft;
     draft.name = request.value(QStringLiteral("name")).toString().trimmed();
@@ -939,7 +957,8 @@ void SearchDownloadService::pickName(std::shared_ptr<Run> run, std::shared_ptr<S
                     continue;
                 const QString path = dir.filePath(candidate);
                 if (QFileInfo::exists(path)) {
-                    if (hashFile(path, QCryptographicHash::Md5) == post.md5) {
+                    if (hashFile(path, QCryptographicHash::Md5) == post.md5 ||
+                        embeddedOriginal(path, post.md5)) {
                         *chosen = candidate;
                         *adopted = true;
                         break;
@@ -979,6 +998,7 @@ void SearchDownloadService::transfer(std::shared_ptr<Run> run, std::shared_ptr<S
     const QString target = QDir(folder).filePath(name);
     const QString part = target + kPartSuffix;
     const QStringList kinds = run->row.sidecarKinds();
+    const bool embed = run->row.embed();
 
     core::DownloadedPost record;
     record.id = QString::number(post.id);
@@ -1001,7 +1021,8 @@ void SearchDownloadService::transfer(std::shared_ptr<Run> run, std::shared_ptr<S
     }
 
     // Runs on the pool once the bytes are at `part` (or, adopted, already at `target`).
-    auto finalize = [this, run, slot, record, target, part, folder, kinds, adopted]() mutable {
+    auto finalize = [this, run, slot, record, target, part, folder, kinds, adopted,
+                     embed]() mutable {
         auto outcome = std::make_shared<Outcome>();
         auto classify = [&](QFileDevice::FileError error, const QString &fallback) {
             if (!QDir(folder).exists()) {
@@ -1028,11 +1049,41 @@ void SearchDownloadService::transfer(std::shared_ptr<Run> run, std::shared_ptr<S
                                        : QStringLiteral("The file did not match its checksum");
             }
         } else {
-            record.sha256 = hashFile(source, QCryptographicHash::Sha256);
-            record.size = QFileInfo(source).size();
+            // An adopted file may carry tags an earlier run embedded: hash the original.
+            const auto original = adopted && md5 != record.md5
+                                      ? embeddedOriginal(source, record.md5)
+                                      : std::nullopt;
+            if (original) {
+                record.embedded = true;
+                record.sha256 = QString::fromLatin1(
+                    QCryptographicHash::hash(*original, QCryptographicHash::Sha256).toHex());
+                record.size = original->size();
+            } else {
+                record.sha256 = hashFile(source, QCryptographicHash::Sha256);
+                record.size = QFileInfo(source).size();
+            }
             record.mime = mimeOf(source);
             bool ok = true;
-            if (!adopted) {
+            if (!adopted && embed &&
+                (record.mime == QLatin1String("image/jpeg") ||
+                 record.mime == QLatin1String("image/png"))) {
+                QFile in(part);
+                const auto embedded = in.open(QIODevice::ReadOnly)
+                                          ? core::embedXmp(in.readAll(), core::xmpPacket(record))
+                                          : std::nullopt;
+                in.close();
+                if (embedded) {
+                    QSaveFile out(part);
+                    if (!out.open(QIODevice::WriteOnly) || out.write(*embedded) < 0 ||
+                        !out.commit()) {
+                        ok = false;
+                        classify(out.error(), QStringLiteral("Folder can't be written to"));
+                    } else {
+                        record.embedded = true;
+                    }
+                }
+            }
+            if (ok && !adopted) {
                 QFile file(part);
                 if (!file.rename(target)) {
                     ok = false;

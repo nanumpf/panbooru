@@ -47,6 +47,8 @@ PbDialog {
         jsonBox.checked = kinds.indexOf("json") >= 0;
         xmpBox.checked = kinds.indexOf("xmp") >= 0;
         textBox.checked = kinds.indexOf("txt") >= 0;
+        const embed = Prefs.get("searchDownload/embed", true);
+        embedBox.checked = !(embed === false || embed === "false");
         const videos = Prefs.get("searchDownload/videos", true);
         videosBox.checked = !(videos === false || videos === "false");
         newestOnly.checked = false;
@@ -93,10 +95,12 @@ PbDialog {
         b.name = name;
         b.template = templateField.text.trim() || defaultTemplate;
         b.sidecars = sidecars();
+        b.embed = embedBox.checked;
         b.limit = newestOnly.checked ? limitField.value : 0;
         Prefs.set("searchDownload/template", b.template);
         Prefs.set("searchDownload/sidecars", b.sidecars.join(","));
         Prefs.set("searchDownload/videos", b.videos);
+        Prefs.set("searchDownload/embed", b.embed);
         startError = "";
         starting = true;
         controller.start(b);
@@ -191,11 +195,20 @@ PbDialog {
             }
 
             Label { text: qsTr("Tag files") }
-            RowLayout {
-                spacing: 16
-                PbCheckBox { id: jsonBox; text: qsTr("JSON"); checked: true }
-                PbCheckBox { id: xmpBox; text: qsTr("XMP") }
-                PbCheckBox { id: textBox; text: qsTr("Text") }
+            ColumnLayout {
+                spacing: 6
+                RowLayout {
+                    spacing: 16
+                    PbCheckBox { id: jsonBox; text: qsTr("JSON"); checked: true }
+                    PbCheckBox { id: xmpBox; text: qsTr("XMP") }
+                    PbCheckBox { id: textBox; text: qsTr("Text") }
+                }
+                // Photos and similar apps read keywords only from inside the file.
+                PbCheckBox {
+                    id: embedBox
+                    text: qsTr("Embed tags in JPEG and PNG files")
+                    checked: true
+                }
             }
 
             Label { text: qsTr("Limit") }

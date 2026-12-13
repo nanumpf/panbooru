@@ -4,6 +4,7 @@
 #include "backend/jobs/originalstore.h"
 #include "backendtestutil.h"
 #include "core/downloadmanifest.h"
+#include "core/embedxmp.h"
 #include "jobsfakes.h"
 #include "svccall.h"
 
@@ -179,6 +180,31 @@ QJsonObject viewOf(Backend &b, const QString &id)
             out = backend::downloads::downloadView(db, *row);
     });
     return out;
+}
+
+QByteArray tinyJpeg()
+{
+    // SOI, a JFIF APP0, SOS, scan data, EOI.
+    return QByteArray("\xff\xd8\xff\xe0\x00\x06JFIF\xff\xda\x00\x02\x12\x34\xff\xd9", 18);
+}
+
+QByteArray tinyPng()
+{
+    QByteArray out("\x89PNG\r\n\x1a\n", 8);
+    out += QByteArray("\x00\x00\x00\x0dIHDR", 8) + QByteArray(13, '\x01') + QByteArray(4, '\0');
+    out += QByteArray("\x00\x00\x00\x00IEND\xae\x42\x60\x82", 12);
+    return out;
+}
+
+QByteArray md5(const QByteArray &bytes)
+{
+    return QCryptographicHash::hash(bytes, QCryptographicHash::Md5).toHex();
+}
+
+QByteArray readAll(const QString &path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
 }
 
 int rowCount(Backend &b)
@@ -399,6 +425,88 @@ private slots:
         QVERIFY(files.contains("general.jpg"));
         QVERIFY(files.contains("general (30).jpg"));
         QCOMPARE(QSet<QString>(after.cbegin(), after.cend()).size(), 30);
+    }
+
+    void embedsTagsIntoJpegAndPng()
+    {
+        jobstest::mediaOverrides() = {{1000, tinyJpeg()}, {1001, tinyPng()}};
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3; // 1002 stays `bytes-1002`: not an image, written as it is
+        install(*b, up);
+        const QString folder = m_out.path() + "/embed";
+        const QString id = create(*b, request(folder, {{"sidecars", QJsonArray{"xmp"}}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        const QByteArray jpeg = readAll(folder + "/1000.jpg");
+        const QByteArray png = readAll(folder + "/1001.jpg");
+        QVERIFY(jpeg.contains("tag1000"));
+        QVERIFY(jpeg.contains("md5:" + md5(tinyJpeg())));
+        QVERIFY(png.contains("XML:com.adobe.xmp"));
+        QCOMPARE(core::stripXmp(jpeg), std::optional<QByteArray>(tinyJpeg()));
+        QCOMPARE(core::stripXmp(png), std::optional<QByteArray>(tinyPng()));
+        QCOMPARE(readAll(folder + "/1002.jpg"), jobstest::mediaBytes(1002));
+        const auto manifest = manifestIn(folder);
+        QVERIFY(manifest);
+        QHash<QString, core::DownloadedPost> posts;
+        for (const auto &p : manifest->posts)
+            posts.insert(p.id, p);
+        QVERIFY(posts.value("1000").embedded);
+        QVERIFY(posts.value("1001").embedded);
+        QVERIFY(!posts.value("1002").embedded);
+        // The manifest describes the original, so another Panbooru can check it.
+        QCOMPARE(posts.value("1000").size, tinyJpeg().size());
+        QCOMPARE(posts.value("1000").sha256,
+                 QString::fromLatin1(QCryptographicHash::hash(tinyJpeg(), QCryptographicHash::Sha256).toHex()));
+        jobstest::mediaOverrides().clear();
+    }
+
+    void embedOffWritesTheOriginal()
+    {
+        jobstest::mediaOverrides() = {{1000, tinyJpeg()}};
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 1;
+        install(*b, up);
+        const QString folder = m_out.path() + "/plain";
+        const QString id = create(*b, request(folder, {{"embed", false}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(readAll(folder + "/1000.jpg"), tinyJpeg());
+        QVERIFY(!manifestIn(folder)->posts.first().embedded);
+        jobstest::mediaOverrides().clear();
+    }
+
+    void embeddedButUnrecordedFileIsAdopted()
+    {
+        jobstest::mediaOverrides() = {{1001, tinyJpeg()}};
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        const QString folder = m_out.path() + "/adopt-embedded";
+        QVERIFY(QDir().mkpath(folder));
+        core::DownloadedPost tagged;
+        tagged.id = "1001";
+        tagged.md5 = QString::fromLatin1(md5(tinyJpeg()));
+        const auto embedded = core::embedXmp(tinyJpeg(), core::xmpPacket(tagged));
+        QVERIFY(embedded);
+        QFile pre(folder + "/1001.jpg");
+        QVERIFY(pre.open(QIODevice::WriteOnly));
+        pre.write(*embedded);
+        pre.close();
+        const QString id = create(*b, request(folder));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(fake->downloadsOf("1001.jpg"), 0);
+        QCOMPARE(mediaFiles(folder), QStringList({"1000.jpg", "1001.jpg", "1002.jpg"}));
+        QCOMPARE(readAll(folder + "/1001.jpg"), *embedded);
+        for (const auto &p : manifestIn(folder)->posts)
+            if (p.id == "1001") {
+                QVERIFY(p.embedded);
+                QCOMPARE(p.size, tinyJpeg().size());
+            }
+        jobstest::mediaOverrides().clear();
     }
 
     void renamedButUnrecordedFileIsAdopted()

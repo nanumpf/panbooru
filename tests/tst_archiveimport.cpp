@@ -1,5 +1,6 @@
 #include "backend/jobs/archiveimport.h"
 #include "core/downloadmanifest.h"
+#include "core/embedxmp.h"
 #include "jobsfakes.h"
 #include "svccall.h"
 #include "zipbuilder.h"
@@ -164,6 +165,43 @@ private slots:
         const QString tags = scalar(b, "select ps.snapshot from saved_items si join post_snapshots ps on ps.id = "
                                        "si.snapshot_id where si.remote_id = '1'").toString();
         QVERIFY2(tags.contains("kantoku") && tags.contains("cloud"), qPrintable(tags));
+    }
+
+    void downloadFolderWithEmbeddedTags()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        const QString folder = data.dir.path() + "/embedded";
+        QDir().mkpath(folder);
+        // SOI, a JFIF APP0, SOS, scan data, EOI.
+        const QByteArray original = QByteArray("\xff\xd8\xff\xe0\x00\x06JFIF\xff\xda\x00\x02\x12\x34\xff\xd9", 18);
+        panbooru::core::DownloadedPost p;
+        p.id = "7";
+        p.md5 = QString::fromLatin1(QCryptographicHash::hash(original, QCryptographicHash::Md5).toHex());
+        p.sha256 = sha(original);
+        p.mime = "image/jpeg";
+        p.rating = "general";
+        p.size = original.size();
+        p.tags = {{"general", {"blue_sky"}}};
+        p.file = "7.jpg";
+        p.embedded = true;
+        const auto embedded = panbooru::core::embedXmp(original, panbooru::core::xmpPacket(p));
+        QVERIFY(embedded);
+        writeFile(folder + "/7.jpg", *embedded);
+        panbooru::core::DownloadManifest m;
+        m.name = "embedded";
+        m.posts = {p};
+        writeFile(folder + "/" + panbooru::core::kDownloadManifestFile, panbooru::core::downloadManifestJson(m));
+        const ArchiveImportResult r = importFolder(b, folder, "favorites");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.imported, 1);
+        QCOMPARE(r.skipped, 0);
+        const QString rel = scalar(b, "select mo.relative_path from saved_items si join media_objects mo on mo.id = "
+                                      "si.media_id where si.remote_id = '7'").toString();
+        QFile stored(data.paths().root + "/" + rel);
+        QVERIFY(stored.open(QIODevice::ReadOnly));
+        QCOMPARE(stored.readAll(), original);
     }
 
     void downloadFolderIntoFavorites()
