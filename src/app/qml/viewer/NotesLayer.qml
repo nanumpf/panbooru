@@ -71,12 +71,22 @@ Item {
             height: rect.height
             visible: width > 0 && height > 0
 
+            // Two-tone outline (dark outside, white inside) so the box reads on bright and dark
+            // artwork alike.
             Rectangle {
                 anchors.fill: parent
-                radius: 3
-                color: box.active ? "#24ffffff" : "#14ffffff"
+                radius: 4
+                color: "transparent"
                 border.width: 1
-                border.color: box.active ? "#e6ffffff" : "#b3ffffff"
+                border.color: box.active ? "#b3000000" : "#80000000"
+            }
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: 3
+                color: box.active ? "#2effffff" : "#14ffffff"
+                border.width: box.active ? 2 : 1
+                border.color: box.active ? "#ffffffff" : "#d9ffffff"
             }
             HoverHandler {
                 onHoveredChanged: {
