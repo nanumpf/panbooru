@@ -76,6 +76,9 @@ bool setState(QSqlDatabase &db, const QString &id, const QString &from, const QS
               const QString &error, qint64 now);
 /// `skipped` files become `retry`, the row `queued` in phase `skipped`. Returns how many.
 int queueSkipped(QSqlDatabase &db, const QString &id, qint64 now);
+/// The walk ended: a `running` row's `skipped` files become `retry` and the row stays `running`
+/// in phase `skipped`. Returns how many (0 changes nothing).
+int beginRetryPass(QSqlDatabase &db, const QString &id, qint64 now);
 QList<qint64> retryPostIds(QSqlDatabase &db, const QString &id, int limit);
 /// Ends the `skipped` phase: the row goes back to phase `walk`.
 void endSkippedPhase(QSqlDatabase &db, const QString &id, qint64 now);

@@ -10,6 +10,8 @@
 #include <QDir>
 #include <QRegularExpression>
 #include <QtTest>
+#include <atomic>
+#include <memory>
 
 using namespace panbooru;
 using backend::Backend;
@@ -527,11 +529,41 @@ private slots:
         const QString folder = m_out.path() + "/skipped";
         const QString id = create(*b, request(folder));
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
-        QCOMPARE(fake->downloadsOf("1002.jpg"), 3);
+        // Three attempts in the walk, three more in the automatic retry pass at the end.
+        QCOMPARE(fake->downloadsOf("1002.jpg"), 6);
         QVERIFY(!QFile::exists(folder + "/1002.jpg"));
         const QJsonObject view = viewOf(*b, id);
         QCOMPARE(view.value("skipped").toInt(), 1);
         QCOMPARE(view.value("written").toInt(), 4);
+    }
+
+    void skippedPostsAreRetriedOnceWhenTheWalkEnds()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 5;
+        FakeFetcher *fake = install(*b, up);
+        auto failures = std::make_shared<std::atomic<int>>(0);
+        fake->mediaHandler = [failures](const QUrl &url) {
+            const int id = idOf(url);
+            return id == 1002 && (*failures)++ < 3
+                       ? std::optional<QByteArray>()
+                       : std::optional<QByteArray>(jobstest::mediaBytes(id));
+        };
+        service(*b)->setRetryDelayMs(10);
+        const QString folder = m_out.path() + "/autoretry";
+        const QString id = create(*b, request(folder));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        QVERIFY(QFile::exists(folder + "/1002.jpg"));
+        QCOMPARE(fake->downloadsOf("1002.jpg"), 4);
+        QCOMPARE(fake->downloadsOf("1001.jpg"), 1);
+        const QJsonObject view = viewOf(*b, id);
+        QCOMPARE(view.value("skipped").toInt(), 0);
+        QCOMPARE(view.value("written").toInt(), 5);
+        QCOMPARE(view.value("phase").toString(), QStringLiteral("walk"));
+        QCOMPARE(manifestIn(folder)->posts.size(), 5);
     }
 
     void retrySkippedRecovers()
@@ -590,7 +622,7 @@ private slots:
             10000);
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
         QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 1);
-        QCOMPARE(fake->downloadsOf("1002.jpg"), 3);
+        QCOMPARE(fake->downloadsOf("1002.jpg"), 6);
     }
 
     void rateLimitIsWaitedOut()

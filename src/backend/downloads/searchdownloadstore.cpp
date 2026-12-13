@@ -230,6 +230,24 @@ int queueSkipped(QSqlDatabase &db, const QString &id, qint64 now)
     return count;
 }
 
+int beginRetryPass(QSqlDatabase &db, const QString &id, qint64 now)
+{
+    QSqlQuery state(db);
+    run(db, QStringLiteral("select 1 from search_downloads where id = ? and state = 'running'"), {id}, &state);
+    if (!state.next())
+        return 0;
+    QSqlQuery q(db);
+    run(db,
+        QStringLiteral("update search_download_files set state = 'retry', error = null where download_id = ? "
+                       "and state = 'skipped'"),
+        {id}, &q);
+    const int count = q.numRowsAffected();
+    if (count > 0)
+        run(db, QStringLiteral("update search_downloads set phase = 'skipped', updated_at = ? where id = ?"),
+            {now, id});
+    return count;
+}
+
 QList<qint64> retryPostIds(QSqlDatabase &db, const QString &id, int limit)
 {
     QList<qint64> out;

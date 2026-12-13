@@ -105,8 +105,10 @@ that reveals the folder. The finished card stays in the task popover with `Show`
   (see Resuming).
 - **Cancel** keeps the finished files (they are the user's files now) and writes the manifest for
   them. The task leaves the list.
-- **Errors**: a post that fails three times is skipped and recorded; the finished card says `3
-  posts could not be downloaded` and offers `Retry skipped`. `Disk full`, `Folder can't be written
+- **Errors**: a post that fails three times is skipped and recorded. When the walk is through,
+  the task waits a few seconds and tries the skipped posts once more (as `Retry skipped` would)
+  before it finishes. What still fails stays skipped; the finished card says `3 posts could not be
+  downloaded` and offers `Retry skipped`. `Disk full`, `Folder can't be written
   to` and `Folder is not available` (an unplugged drive) stop the task as a failed card; `Retry`
   continues from where it stopped. A rate limit is waited out, not counted as an attempt.
 

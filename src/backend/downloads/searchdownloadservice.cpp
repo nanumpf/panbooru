@@ -1224,12 +1224,16 @@ void SearchDownloadService::finishBatch(std::shared_ptr<Run> run)
         const std::optional<qint64> total = run->row.cursor ? std::nullopt : run->total;
         const bool last = run->last;
         auto committed = std::make_shared<bool>(false);
+        auto retrying = std::make_shared<int>(0);
         backend().db().run(
-            [id, cursor, total, last, committed](QSqlDatabase &db) {
-                *committed = commitBatch(db, id, cursor, total, last, nowMs());
+            [id, cursor, total, last, committed, retrying](QSqlDatabase &db) {
+                // The walk is over: the posts it skipped get one more pass before the row is done.
+                if (last)
+                    *retrying = beginRetryPass(db, id, nowMs());
+                *committed = commitBatch(db, id, cursor, total, last && *retrying == 0, nowMs());
             },
             this,
-            [this, run, cursor, last, committed] {
+            [this, run, cursor, last, committed, retrying] {
                 if (!current(run))
                     return;
                 if (!*committed) {
@@ -1238,6 +1242,14 @@ void SearchDownloadService::finishBatch(std::shared_ptr<Run> run)
                     return;
                 }
                 run->row.cursor = cursor;
+                if (*retrying > 0) {
+                    run->row.phase = QStringLiteral("skipped");
+                    changed();
+                    // A short breather first: what failed three times in a row may have been a
+                    // passing outage.
+                    QTimer::singleShot(qint64(m_retryMs) * 5, this, [this, run] { fetchBatch(run); });
+                    return;
+                }
                 if (last)
                     run->finished = true;
                 if (run->finished)
