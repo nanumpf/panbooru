@@ -18,8 +18,9 @@
 ///
 /// Phased events (trackpad): a gesture locks to an axis after 8 px of finger travel. The post
 /// moves `gain` times the finger travel (trackpad deltas are much smaller than the screen) up to
-/// 40 % of the width; then ever slower, approaching 50 % without reaching it (no hard stop, the
-/// release slide does the rest). Turning back follows the fingers at once. A vertical gesture is
+/// 90 % of `width` (the distance to the neighbor's landing spot); then ever slower into the
+/// landing spot without passing it (no overshoot, no hard stop). Turning back follows the
+/// fingers at once. A vertical gesture is
 /// swallowed whole. A horizontal one follows the fingers (`offset`, + = content moved right,
 /// whatever the natural-scrolling setting), rubber-banded (x0.3) toward a side with no neighbor.
 /// Lift-off (ScrollEnd, or the first ScrollMomentum) emits `released` once: commit when the
@@ -48,8 +49,8 @@ public:
     static constexpr double flickVelocity = 0.5; // px/ms
     static constexpr double flickMinOffset = 24;
     static constexpr double rubberBand = 0.3;
-    static constexpr double easeFrom = 0.4;
-    static constexpr double easeTo = 0.5;
+    static constexpr double easeFrom = 0.9;
+    static constexpr double easeTo = 1.0;
     static constexpr double velocityWindowMs = 80;
     static constexpr double notch = 120;
 

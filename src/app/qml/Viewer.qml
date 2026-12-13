@@ -206,7 +206,8 @@ FocusScope {
 
     SwipeTracker {
         id: swipe
-        width: Math.max(1, stage.width - root.reserved)
+        // The distance to the neighbor's landing spot (a post width plus the gap).
+        width: root.swipeSpan
         // Trackpad travel is a fraction of the screen: the post moves 2x the fingers.
         gain: 2
         canPrevious: (root.posts, root.revealed, root.current !== null && root.stepTarget(-1) >= 0)
