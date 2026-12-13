@@ -227,6 +227,12 @@ FocusScope {
         }
         onReleased: (step, velocity) => root.swipeReleased(step)
     }
+    // macOS: the swipe follows real finger travel (scroll deltas are accelerated). Only while the
+    // viewer is open; elsewhere it never reports and the scroll deltas drive the swipe.
+    TrackpadFingers {
+        window: root.Window.window
+        onMoved: (dxMm, timeMs) => swipe.fingerTravel(dxMm, timeMs)
+    }
     NumberAnimation {
         id: swipeSlide
         target: root
