@@ -65,6 +65,51 @@ GelbooruFetcher::GelbooruFetcher(QObject *parent) : SafeFetcher(), m_nam(this)
     m_nam.setCookieJar(nullptr);
 }
 
+QNetworkAccessManager *GelbooruFetcher::newManager()
+{
+    auto *nam = new QNetworkAccessManager(this);
+    nam->setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy);
+    nam->setCookieJar(nullptr);
+    return nam;
+}
+
+QNetworkAccessManager *GelbooruFetcher::mediaManager()
+{
+    if (!m_media) {
+        m_media = newManager();
+        m_mediaReplies.insert(m_media, 0);
+        m_mediaBytes = 0;
+    }
+    return m_media;
+}
+
+void GelbooruFetcher::mediaReceived(QNetworkAccessManager *nam, qint64 bytes)
+{
+    if (nam != m_media)
+        return;
+    m_mediaBytes += bytes;
+    if (m_mediaBytes < m_mediaBudget)
+        return;
+    // Retire it: replies in flight finish on it, the next request opens a fresh connection.
+    m_media = nullptr;
+    ++m_mediaGeneration;
+    if (m_mediaReplies.value(nam) == 0) {
+        m_mediaReplies.remove(nam);
+        nam->deleteLater();
+    }
+}
+
+void GelbooruFetcher::mediaReplyDone(QNetworkAccessManager *nam)
+{
+    auto it = m_mediaReplies.find(nam);
+    if (it == m_mediaReplies.end())
+        return;
+    if (--*it == 0 && nam != m_media) {
+        m_mediaReplies.erase(it);
+        nam->deleteLater();
+    }
+}
+
 void GelbooruFetcher::setBackoff(qint64 baseMs, qint64 capMs)
 {
     m_backoffBaseMs = baseMs;
@@ -264,18 +309,24 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
         request.setRawHeader("Referer", "https://gelbooru.com/");
     // Deliberately no Origin, Cookie or Authorization header.
 
-    QNetworkReply *reply = m_nam.get(request);
+    const bool media = job->kind == FetchKind::Media;
+    QNetworkAccessManager *nam = media ? mediaManager() : &m_nam;
+    QNetworkReply *reply = nam->get(request);
+    if (media)
+        ++m_mediaReplies[nam];
     auto body = std::make_shared<QByteArray>();
     auto received = std::make_shared<qint64>(0);
     auto aborted = std::make_shared<QString>(); // error code when we aborted on purpose
 
-    auto drain = [=] {
+    auto drain = [=, this] {
         if (!reply->isOpen())
             return;
         const QByteArray chunk = reply->readAll();
         if (chunk.isEmpty())
             return;
         *received += chunk.size();
+        if (media)
+            mediaReceived(nam, chunk.size());
         if (*received > job->maxBytes) {
             if (aborted->isEmpty()) {
                 *aborted = QStringLiteral("TOO_LARGE");
@@ -310,6 +361,8 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
     connect(reply, &QNetworkReply::finished, this, [=, this] {
         drain();
         reply->deleteLater();
+        if (media)
+            mediaReplyDone(nam);
         const bool opened = file->isOpen();
         if (opened)
             file->close();

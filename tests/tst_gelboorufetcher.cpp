@@ -322,6 +322,41 @@ private slots:
         QCOMPARE(lastReceived, qint64(payload.size()));
     }
 
+    // Gelbooru's image hosts slow a connection to a crawl once it has carried a few tens of MB:
+    // media moves to fresh connections (a new manager) after a byte budget, and a retired
+    // manager goes away once its replies are done.
+    void mediaMovesToFreshConnectionsAfterBudget()
+    {
+        const QByteArray payload(70000, 'x');
+        FakeHttpServer server([&](const FakeRequest &) {
+            FakeResponse r;
+            r.body = payload;
+            return r;
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("img3.gelbooru.com", QUrl(server.baseUrl()));
+        f.setTestMediaConnectionBudget(100000);
+        QTemporaryDir dir;
+        auto download = [&](const QString &name) {
+            QEventLoop loop;
+            FetchResult res;
+            f.download(kMedia, FetchKind::Media, dir.filePath(name), &loop, {},
+                       [&](const FetchResult &r) {
+                           res = r;
+                           loop.quit();
+                       });
+            QTimer::singleShot(10000, &loop, &QEventLoop::quit);
+            loop.exec();
+            return res;
+        };
+        QVERIFY(download("a").ok());
+        QCOMPARE(f.testMediaGeneration(), 0);
+        QVERIFY(download("b").ok()); // 140 KB through the first manager: it retires
+        QVERIFY(download("c").ok());
+        QCOMPARE(f.testMediaGeneration(), 1);
+        QTRY_COMPARE(f.testMediaManagers(), 1);
+    }
+
     // The destination is opened on the first data; a successful empty body still leaves a file.
     void emptyDownloadCreatesEmptyFile()
     {

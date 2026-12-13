@@ -55,6 +55,16 @@ public:
     void setTestHostOverride(const QString &host, const QUrl &target);
     /// Replaces DNS resolution (synchronous, for deterministic policy tests).
     void setTestResolver(std::function<QList<QHostAddress>(const QString &)> resolver);
+    void setTestMediaConnectionBudget(qint64 bytes) { m_mediaBudget = bytes; }
+    /// How many times media moved to a fresh manager.
+    int testMediaGeneration() const { return m_mediaGeneration; }
+    /// Media managers alive: the current one plus retired ones with replies still running.
+    int testMediaManagers() const { return int(m_mediaReplies.size()); }
+
+    /// Bytes a media connection carries before new requests move to a fresh one. Gelbooru's
+    /// image hosts serve a connection at several MB/s for its first 20 to 40 MB and at about
+    /// 0.6 MB/s after that, so a long download on one connection crawls.
+    static constexpr qint64 kMediaConnectionBudget = 16 * 1024 * 1024;
 
 Q_SIGNALS:
     void rateLimitChanged(panbooru::backend::FetchKind kind);
@@ -91,7 +101,19 @@ private:
     void recordFailure(FetchKind kind, qint64 retryAfterMs, qint64 sentAtMs);
     void recordSuccess(FetchKind kind, qint64 sentAtMs);
 
+    /// The manager for the next media request: a fresh one once the current one has carried
+    /// `m_mediaBudget` bytes (a manager's connections are its own).
+    QNetworkAccessManager *mediaManager();
+    QNetworkAccessManager *newManager();
+    void mediaReceived(QNetworkAccessManager *nam, qint64 bytes);
+    void mediaReplyDone(QNetworkAccessManager *nam);
+
     QNetworkAccessManager m_nam;
+    QNetworkAccessManager *m_media = nullptr;
+    QHash<QNetworkAccessManager *, int> m_mediaReplies; ///< Running replies per media manager.
+    qint64 m_mediaBytes = 0;                           ///< Received through `m_media`.
+    qint64 m_mediaBudget = kMediaConnectionBudget;
+    int m_mediaGeneration = 0;
     DestinationOptions m_options;
     State m_state[2];
     qint64 m_backoffBaseMs = 2000;
