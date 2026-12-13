@@ -856,6 +856,23 @@ FocusScope {
     }
     NeighborWarm { post: root.postAt(root.neighborIndices.previous) }
     NeighborWarm { post: root.postAt(root.neighborIndices.next) }
+    // The neighbors' backdrop thumbs, decoded ahead the same way (same URL and sourceSize as
+    // ViewerBackdrop's layers), so a step finds them in the cache and the backdrop swaps on the
+    // same frame as the artwork instead of a few frames later.
+    component BackdropWarm: Image {
+        property var post: null
+        width: 1
+        height: 1
+        opacity: 0.01
+        source: post && MediaLogic.mediaBaseFor(post, root.library)
+                ? Api.image(MediaLogic.thumbPath(post, root.library)) : ""
+        asynchronous: true
+        fillMode: Image.PreserveAspectCrop
+        cache: true
+        sourceSize: Qt.size(160, 160)
+    }
+    BackdropWarm { post: root.postAt(root.neighborIndices.previous) }
+    BackdropWarm { post: root.postAt(root.neighborIndices.next) }
 
     // Black veil: fades in with the open flight so the gallery shows through, out on close.
     Rectangle {
