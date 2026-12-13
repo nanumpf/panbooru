@@ -258,11 +258,14 @@ Item {
                 // Draws the row with its pick-up point at `pointerY` (list content coordinates) and
                 // moves it to the slot its middle is over.
                 // Rows start at originY, not 0: it drifts once rows are added, removed or moved
-                // while the list is scrolled (also during this drag).
+                // while the list is scrolled (also during this drag). The row stays inside the
+                // visible part: a slot outside it would make the ListView destroy this delegate.
                 function follow(pointerY) {
                     settle.stop();
                     const first = viewList.originY;
-                    dragTop = Math.max(first, Math.min(first + viewList.contentHeight - height, pointerY - pressY));
+                    const lowest = Math.max(first, viewList.contentY);
+                    const highest = Math.min(first + viewList.contentHeight, viewList.contentY + viewList.height) - height;
+                    dragTop = Math.max(lowest, Math.min(highest, pointerY - pressY));
                     lift.y = dragTop - viewRow.y;
                     const to = Math.max(0, Math.min(viewList.count - 1, Math.floor((dragTop - first + height / 2) / height)));
                     if (to !== viewRow.index)
