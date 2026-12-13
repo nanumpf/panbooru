@@ -186,6 +186,9 @@ FocusScope {
     /// Backdrop parallax: inside its column (which moves with the post) the blurred picture lags
     /// behind by this share of the slide, so it reads as a farther layer.
     readonly property real backdropParallax: 0.4
+    /// Rubber-banding past the first or last post: no neighbor slides in, and the background stays
+    /// put (only the post moves), so no void opens beside it.
+    readonly property bool swipeAtEnd: slideX !== 0 && swipeNeighbor === null && swipeHeld === null
     /// The neighbor in the direction of the drag (or of the running slide), for the preview.
     readonly property int swipeDir: swipeStep !== 0 ? swipeStep : (slideX < 0 ? 1 : -1)
     readonly property var swipeNeighbor: swipe.dragging || swipeAnimating
@@ -840,8 +843,8 @@ FocusScope {
         // Slides with the post during a trackpad swipe; clipped so its blur overscan does not
         // spill (undimmed) over the neighbor's backdrop.
         clip: true
-        transform: Translate { x: root.slideX }
-        shift: -root.slideX * root.backdropParallax
+        transform: Translate { x: root.swipeAtEnd ? 0 : root.slideX }
+        shift: root.swipeAtEnd ? 0 : -root.slideX * root.backdropParallax
         overscan: root.swipeSpan * root.backdropParallax
     }
     // The neighbor's backdrop, sliding in beside it (and standing in after a landed swipe, like
