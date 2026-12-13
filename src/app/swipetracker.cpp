@@ -144,6 +144,7 @@ bool SwipeTracker::feed(int phase, double dx, double dy, bool inverted, double t
         m_samples.clear();
         m_rawX = m_rawY = 0;
         m_fingerGesture = false;
+        m_fingerSpeed = 0;
         setOffset(0);
         setState(m_busy ? State::Ignored : State::Undecided);
         if (m_state == State::Undecided)
@@ -202,9 +203,17 @@ void SwipeTracker::fingerTravel(double dxMm, double timeMs)
     // fingers rather than counting it twice.
     if (!m_fingerGesture && m_state == State::Undecided)
         m_rawX = 0;
+    // A little speed-adaptive boost: none up to boostFromMmPerS, rising linearly to boostMax at
+    // boostToMmPerS and capped there. Speed is smoothed over the last few finger events.
+    if (m_fingerGesture && timeMs > m_lastFingerMs) {
+        const double speed = std::abs(dxMm) / (timeMs - m_lastFingerMs) * 1000.0;
+        m_fingerSpeed += speedSmoothing * (speed - m_fingerSpeed);
+    }
+    const double ramp = std::clamp((m_fingerSpeed - boostFromMmPerS) / (boostToMmPerS - boostFromMmPerS), 0.0, 1.0);
+    const double boost = 1.0 + (boostMax - 1.0) * ramp;
     m_fingerGesture = true;
     m_lastFingerMs = timeMs;
-    applyX(dxMm * m_fingerScale, timeMs);
+    applyX(dxMm * m_fingerScale * boost, timeMs);
 }
 
 void SwipeTracker::setFingerScale(double scale)

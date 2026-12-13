@@ -31,7 +31,8 @@
 /// Finger travel (macOS, `TrackpadFingers`): `fingerTravel(dxMm, timeMs)` during a gesture. From
 /// the first call in a gesture, the horizontal travel comes only from the fingers, at
 /// `fingerScale` px per mm before `gain` (7: what macOS reports for a slow swipe), so the post
-/// moves by real finger travel instead of the accelerated scroll deltas. Scroll events still
+/// moves by real finger travel instead of the accelerated scroll deltas, plus a small boost on
+/// fast swipes (none up to 150 mm/s, rising to at most 1.5x at 600 mm/s). Scroll events still
 /// begin and end the gesture and feed the vertical axis lock; if finger data stops for 100 ms
 /// mid-gesture, the scroll deltas move the post again.
 ///
@@ -62,6 +63,11 @@ public:
     static constexpr double velocityWindowMs = 80;
     static constexpr double notch = 120;
     static constexpr double fingerQuietMs = 100; // no finger data that long: scroll deltas again
+    // Speed-adaptive finger boost (owner: "a little", capped at 1.5x).
+    static constexpr double boostFromMmPerS = 150;
+    static constexpr double boostToMmPerS = 600;
+    static constexpr double boostMax = 1.5;
+    static constexpr double speedSmoothing = 0.3;
 
     double width() const { return m_width; }
     void setWidth(double width);
@@ -123,6 +129,7 @@ private:
     double m_fingerScale = 7;
     bool m_fingerGesture = false;
     double m_lastFingerMs = 0;
+    double m_fingerSpeed = 0; // mm/s, smoothed
     State m_state = State::Idle;
     double m_rawX = 0;
     double m_rawY = 0;

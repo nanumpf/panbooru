@@ -349,6 +349,35 @@ private slots:
         f.touches(2, 0.20, 0, 48); // unknown device width: nothing reported
         QCOMPARE(moved.count(), 2);
     }
+    void fingerSpeedBoostCapped()
+    {
+        auto run = [](double mmPerEvent, double msPerEvent) {
+            SwipeTracker t;
+            t.setWidth(100000); // stay in the linear stretch
+            t.setCanPrevious(true);
+            t.setCanNext(true);
+            t.feed(Begin, 0, 0, true, 0);
+            double now = 0;
+            for (int i = 0; i < 40; ++i) {
+                now += msPerEvent;
+                t.fingerTravel(-mmPerEvent, now);
+            }
+            // px per mm over the last event, relative to the plain 7 px/mm
+            const double before = t.offset();
+            now += msPerEvent;
+            t.fingerTravel(-mmPerEvent, now);
+            return (before - t.offset()) / mmPerEvent / 7.0;
+        };
+        // Slow (50 mm/s): no boost.
+        QVERIFY(qAbs(run(1, 20) - 1.0) < 1e-6);
+        // At the ramp's start (150 mm/s): still none.
+        QVERIFY(qAbs(run(1.5, 10) - 1.0) < 1e-6);
+        // Halfway up the ramp (375 mm/s): 1.25.
+        QVERIFY(qAbs(run(3, 8) - 1.25) < 1e-3);
+        // Fast (1000 mm/s and 2000 mm/s): capped at 1.5.
+        QVERIFY(qAbs(run(8, 8) - 1.5) < 1e-6);
+        QVERIFY(qAbs(run(16, 8) - 1.5) < 1e-6);
+    }
     void wheelStepsPerNotch()
     {
         SwipeTracker t;
