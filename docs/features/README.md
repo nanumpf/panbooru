@@ -27,7 +27,7 @@ follow. They use abstract placeholder art, never library content.
 | [Color sort and filter](color-sort.md) | Hue and Brightness in the sort popover (Explore: loaded posts only; collections: the whole library), plus 11 color swatches to filter by. | 3 |
 | [Drag and hover actions](drag-and-hover-actions.md) | Keys act on the hovered tile, or on the whole selection when it is under the pointer. Drag tiles out as files; drop or paste Gelbooru links to open them. | 4 |
 | [Export, import and sharing](interop-and-sharing.md) | One Export sheet (Files with sidecars, CBZ, Web gallery, Panbooru) and one Import sheet (Panbooru, Hydrus, Eagle, gallery-dl folder). Album sharing as a small link file (default) or a full package. | 7 |
-| [Search downloads](search-downloads.md) | Download a whole search or saved search into Downloads or a chosen folder, never into the library. A durable task that pages by id (past Gelbooru's 20,000-post cap), a manifest in the folder, and Update for saved searches that only adds new posts. | 0 |
+| [Search downloads](search-downloads.md) | Download a whole search or saved search to a plain folder (default) or one ZIP, in Downloads or a chosen folder, never into the library. A durable task that walks by id (past Gelbooru's 20,000-post cap); folder and ZIP both resume. A Panbooru manifest makes the download importable into another Panbooru. | 0 |
 | [Local folders, auto-tagging, other boorus](local-sources-and-autotagging.md) | Folders are copied in (an APFS clone). The tagger suggests tags at once, and a SauceNAO match (opt-in per folder) replaces them with the real Gelbooru post. A review screen handles uncertain matches. | 7 |
 
 Research notes behind these: [boorus](research/boorus.md) (25 sites by engine, API facts, adapter
