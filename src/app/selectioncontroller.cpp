@@ -1,5 +1,6 @@
 #include "selectioncontroller.h"
 
+#include "core/hovertarget.h"
 #include "core/posteddate.h"
 
 #include <QJsonDocument>
@@ -181,6 +182,24 @@ QStringList SelectionController::carryDrag(const QString &key, const QString &id
                                            const QStringList &ordered) const
 {
     return m_store.carryDrag(key, id, ordered);
+}
+
+QVariantMap SelectionController::keyTarget(const QString &key, const QString &hoveredId,
+                                           bool pointerMoved, const QString &focusedId) const
+{
+    const SelectionSnapshot s = m_store.snapshot(key);
+    const KeyTarget target = resolveKeyTarget(
+        {hoveredId, pointerMoved, focusedId, s.active && (s.allQuery || s.count > 0)},
+        [&](const QString &id) { return m_store.isSelected(key, id); });
+    switch (target.kind) {
+    case KeyTargetKind::Post:
+        return {{"kind", "post"}, {"id", target.id}};
+    case KeyTargetKind::Selection:
+        return {{"kind", "selection"}, {"id", QString()}};
+    case KeyTargetKind::None:
+        break;
+    }
+    return {{"kind", "none"}, {"id", QString()}};
 }
 
 QVariant SelectionController::selectionQuery(const QString &key) const

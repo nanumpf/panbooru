@@ -425,6 +425,8 @@ FocusScope {
             toggleAlbum(false);
         } else if (k === Qt.Key_S && (mods & Qt.ShiftModifier) && !(mods & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))) {
             toggleAlbum(true);
+        } else if (matches(event, "download")) {
+            download();
         } else if (matches(event, "fullscreen", Qt.Key_F)) {
             toggleFullscreen();
         } else if (matches(event, "details", Qt.Key_I)) {

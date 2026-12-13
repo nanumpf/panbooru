@@ -541,6 +541,8 @@ Item {
         onContentYChanged: {
             const dy = list.contentY - root._lastContentY;
             root._lastContentY = list.contentY;
+            if (dy !== 0)
+                root._pointerMoved = false;
             root.scrolled(list.contentY - list.originY, dy);
             root._checkPreload();
         }
@@ -611,6 +613,8 @@ Item {
                     Drag.proposedAction: Qt.CopyAction
                     Drag.onDragFinished: Drag.active = false
 
+                    onHoveredChanged: root._tileHovered(tile, hovered)
+                    onActiveFocusChanged: root._tileFocused(tile, activeFocus)
                     onClicked: mods => root._tileClicked(post, mods)
                     onLongPressed: root._tileLongPressed(post)
                     onRevealClicked: root.revealRequested(post.id)
@@ -689,9 +693,96 @@ Item {
         }
     }
 
+    // ---- action keys on the hovered tile (docs/features/drag-and-hover-actions.md) ----
+    // Favorite, album (Shift+S: always the picker) and download act on the tile under the
+    // pointer, else the focused tile, else the selection (Selection.keyTarget). A tile that slid
+    // under a still pointer while scrolling is not a target until the pointer moves. AppShell
+    // calls actionKey() for the gallery under the pointer, wherever keyboard focus is.
+
+    property Item _hoverTile: null
+    property Item _focusTile: null
+    property bool _pointerMoved: false
+    property point _pointerAt: Qt.point(-1, -1)
+
+    function _tileHovered(tile, hovered) {
+        if (hovered)
+            _hoverTile = tile;
+        else if (_hoverTile === tile)
+            _hoverTile = null;
+    }
+    function _tileFocused(tile, focused) {
+        if (focused)
+            _focusTile = tile;
+        else if (_focusTile === tile)
+            _focusTile = null;
+    }
+    on_HoverTileChanged: {
+        if (_hoverTile)
+            Shell.keyGallery = root;
+        else if (Shell.keyGallery === root)
+            Shell.keyGallery = null;
+    }
+    Component.onDestruction: if (Shell.keyGallery === root) Shell.keyGallery = null
+
+    HoverHandler {
+        // Scrolling re-delivers hover at the same scene position; only a real move counts.
+        onPointChanged: {
+            const p = point.scenePosition;
+            if (p.x !== root._pointerAt.x || p.y !== root._pointerAt.y) {
+                root._pointerAt = p;
+                root._pointerMoved = true;
+            }
+        }
+    }
+
+    /// Handles a favorite / album / download key for this gallery; false when it is not one or
+    /// there is nothing to act on.
+    function actionKey(event) {
+        // Not under the viewer or a menu; this gallery's own picker may be open (S closes it).
+        if (Shell.compact || !visible || Layers.depth > (Layers.has(picker) ? 1 : 0))
+            return false;
+        const plainShiftS = event.key === Qt.Key_S && (event.modifiers & Qt.ShiftModifier)
+            && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))
+            && !Shortcuts.isTextFocused();
+        let action;
+        if (Shortcuts.matches(event, "favorite")) action = "favorite";
+        else if (Shortcuts.matches(event, "album")) action = "album";
+        else if (Shortcuts.matches(event, "download")) action = "download";
+        else if (plainShiftS) action = "picker";
+        else return false;
+
+        const live = t => t && t.visible && t.postIndex >= 0 ? t : null;
+        const hovered = live(_hoverTile);
+        const focused = live(_focusTile);
+        const target = Selection.keyTarget(selectionKey, hovered ? hovered.post.id : "", _pointerMoved,
+                                           focused ? focused.post.id : "");
+        if (target.kind === "none")
+            return false;
+        if (event.isAutoRepeat)
+            return true;
+        const tile = hovered && hovered.post.id === target.id ? hovered
+                   : focused && focused.post.id === target.id ? focused
+                   : hovered && _pointerMoved ? hovered : focused;
+        if (target.kind === "selection") {
+            if (action === "favorite") bulkFavorite();
+            else if (action === "download") bulkDownload();
+            else if (tile) bulkAlbum(tile.albumAnchor);
+            else return false;
+            return true;
+        }
+        const post = tile.fullPost();
+        if (action === "favorite") toggleFavorite(post);
+        else if (action === "album") tileAlbum(post, tile.albumAnchor);
+        else if (action === "picker") openAlbumPicker(post, tile.albumAnchor);
+        else downloadPost(post);
+        return true;
+    }
+
     // Takes keyboard focus when the page asks for it so single-key shortcuts reach the page.
     Keys.onPressed: event => {
-        if (Shortcuts.matches(event, "select-all")) {
+        if (actionKey(event)) {
+            event.accepted = true;
+        } else if (Shortcuts.matches(event, "select-all")) {
             root.toggleSelectAll();
             event.accepted = true;
         } else if (Shortcuts.matches(event, "deselect")) {

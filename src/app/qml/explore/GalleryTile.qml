@@ -42,6 +42,8 @@ Item {
     signal longPressed()               // phone layout: press and hold without moving
 
     readonly property bool hovered: hover.hovered
+    /// Where the album picker opens for this tile (its book-image button).
+    readonly property Item albumAnchor: albumButton
     /// The decoded thumb (source + decode size), so the viewer's open morph reuses the cached pixmap.
     readonly property url thumbSource: image.source
     readonly property size thumbSize: image.sourceSize

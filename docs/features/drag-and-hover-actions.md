@@ -31,18 +31,21 @@ tiles drag out as files, and Gelbooru links dropped or pasted onto the window op
 Rule 3's "moved since the last scroll" matters: after scrolling with the wheel or keys, the tile
 that slid under a still pointer was not chosen, so it is not a target until the pointer moves.
 
-**Keys** (all existing ids, now also live in galleries; all customizable):
+**Keys** (also live in galleries; all customizable):
 
 | Key | Gallery action | Note |
 |---|---|---|
 | W | Toggle favorite | Bulk: the selection bar's rule (favorite all unless all are favorites). |
 | S | Toggle in the target album if one is armed, else open the album picker on the tile's book-image button | Same as the viewer and the tile button. |
 | Shift+S | Open the album picker | Always the picker. |
+| Mod+S | Download the original | New id `download`, also in the viewer. Bulk: the selection bar's download. |
 | Mod+Backspace | Remove, collections only | **Not** hover-driven: removal stays on the selection or the viewer, so a stray key never removes the post under the pointer. |
 | Mod+Z | Undo the last quick add / removal | Unchanged. |
 
 No new letters are taken: W and S already mean favorite and album in the viewer, and A/D/F/I/J/L
-keep their viewer meanings (they do nothing in the gallery).
+keep their viewer meanings (they do nothing in the gallery). Download takes Mod+S, the usual
+"save" chord, rather than a bare letter. S on a selection with no tile under the pointer or focused
+does nothing: the picker needs a tile to open on (the selection bar's album button covers it).
 
 **Feedback stays on the tile.** The spec says successful favorite and album changes show only the
 new state, no toast; the eyes are on the tile anyway:
@@ -105,10 +108,14 @@ new state, no toast; the eyes are on the tile anyway:
 
 ## Architecture fit
 
-- **Shortcuts:** no new ids. The gallery's `Keys.onPressed` in `explore/Gallery.qml` matches
-  `favorite` and `album`, resolves the target with a
-  small pure function (`core/hovertarget`: inputs are hovered, focused, selection, scroll state;
-  unit-tested), and calls the existing `toggleFavorite`/`tileAlbum`/`QuickAlbum.toggle` paths.
+- **Shortcuts:** one new id, `download` (Mod+S). `Gallery.actionKey(event)` in
+  `explore/Gallery.qml` matches `favorite`, `album`, `download` and Shift+S, resolves the target
+  with a small pure function (`core/hovertarget`, through `Selection.keyTarget`: inputs are
+  hovered, focused, selection, scroll state; unit-tested), and calls the existing
+  `toggleFavorite`/`tileAlbum`/`downloadPost` and bulk paths. Keyboard focus is often on the page
+  or elsewhere, not the gallery, so the gallery under the pointer registers as `Shell.keyGallery`
+  and `AppShell.qml` hands it keys nothing else took; the gallery's own `Keys.onPressed` covers a
+  focused tile.
   `GalleryTile.qml` gains a `flash(kind, text)` for the pulse and pill; its Space handler (open the
   focused tile) stays.
 - **Drag-out files:** a backend call `media.exportForDrag(postRefs) -> [localFileUrl]` runs on
@@ -156,7 +163,8 @@ new state, no toast; the eyes are on the tile anyway:
 
 ## Phases and effort
 
-1. **Hover shortcuts** (S): target resolver, W/S/Shift+S in galleries, tile pulse and pill.
+1. **Hover shortcuts** (S): target resolver, W/S/Shift+S/Mod+S in galleries (done), tile pulse
+   and pill (not yet: the tile shows the new heart and album state).
 2. **Drag-out with local files** (M): export call, uri-list, ghost stack, remove `text/plain`.
 3. **Drop and paste links** (S): parser, overlay, child view.
 4. **macOS file promises for originals** (M).

@@ -67,6 +67,10 @@ public:
                                      const QStringList &orderedIds, bool longPress);
     Q_INVOKABLE QStringList carryDrag(const QString &key, const QString &id,
                                       const QStringList &ordered) const;
+    /// What a gallery action key acts on (core/hovertarget): {kind: "post" | "selection" |
+    /// "none", id}. `hoveredId` counts only when `pointerMoved` (since the last scroll).
+    Q_INVOKABLE QVariantMap keyTarget(const QString &key, const QString &hoveredId,
+                                      bool pointerMoved, const QString &focusedId) const;
     Q_INVOKABLE QVariant selectionQuery(const QString &key) const;
     Q_INVOKABLE QStringList excludedIds(const QString &key) const;
     Q_INVOKABLE QVariant importRequest(const QString &key, const QVariantMap &action) const;

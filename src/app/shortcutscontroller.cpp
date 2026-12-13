@@ -28,8 +28,10 @@ const QList<Definition> &definitionList()
         {"next", "Next image", "Next image, including while zoomed"},
         {"fullscreen", "Fullscreen", "Toggle viewer fullscreen"},
         {"details", "Details", "Toggle the right details sidebar"},
-        {"favorite", "Favorite", "Toggle favorite membership"},
-        {"album", "Album picker", "Toggle the album picker"},
+        {"favorite", "Favorite", "Toggle favorite on the open image or the hovered tile"},
+        {"album", "Album picker",
+         "Toggle the album picker, or the armed album, for the open image or the hovered tile"},
+        {"download", "Download", "Download the original of the open image or the hovered tile"},
         {"play", "Play or pause", "Video playback"},
         {"seek-back", "Seek back", "Video backward 10 seconds"},
         {"seek-forward", "Seek forward", "Video forward 10 seconds"},
@@ -61,6 +63,7 @@ const ShortcutMap &appDefaults()
         m.insert("next", {c("ArrowRight"), c("d")});
         m.insert("fullscreen", {c("f")});
         m.insert("details", {c("i")});
+        m.insert("download", {c("s", true)});
         m.insert("play", {c(" ")});
         m.insert("seek-back", {c("j")});
         m.insert("seek-forward", {c("l")});
