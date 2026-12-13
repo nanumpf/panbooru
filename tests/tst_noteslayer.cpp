@@ -202,6 +202,73 @@ private slots:
         QCOMPARE(border->property("color").value<QColor>(), QColor("#bcc9e4")); // Theme.accent
     }
 
+    void overlappingBoxesKeepTheBubble()
+    {
+        // Box A (180, 90, 80 x 80) holds box B (200, 110, 20 x 20).
+        QQuickWindow window;
+        window.resize(1000, 800);
+        QQuickItem *layer = make(R"(import Panbooru
+NotesLayer {
+    width: 1000; height: 800
+    postWidth: 1000; postHeight: 800
+    imageLeft: 0; imageTop: 0; imageWidth: 1000; imageHeight: 800
+    notes: [
+        { id: "a", x: 180, y: 90, width: 80, height: 80, body: "outer" },
+        { id: "b", x: 200, y: 110, width: 20, height: 20, body: "inner" }
+    ]
+})");
+        layer->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QQuickItem *bubble = bubbleOf(layer);
+        QQuickItem *label = bubble->property("label").value<QQuickItem *>();
+        const auto move = [&](QPoint at) {
+            QTest::mouseMove(&window, at);
+            QTest::qWait(20);
+        };
+        move(QPoint(500, 500));
+        move(QPoint(185, 95)); // In A only.
+        QCOMPARE(label->property("text").toString(), QString("outer"));
+        move(QPoint(210, 120)); // In B (and A).
+        QCOMPARE(label->property("text").toString(), QString("inner"));
+        move(QPoint(185, 95)); // Out of B, still in A: back to A's text.
+        QVERIFY(bubble->isVisible());
+        QCOMPARE(label->property("text").toString(), QString("outer"));
+        move(QPoint(500, 500)); // Out of both.
+        QVERIFY(!bubble->isVisible());
+    }
+
+    void smallBoxOverABigOneIsReachable()
+    {
+        // The small box comes first, so it would be stacked under the big one.
+        QQuickWindow window;
+        window.resize(1000, 800);
+        QQuickItem *layer = make(R"(import Panbooru
+NotesLayer {
+    width: 1000; height: 800
+    postWidth: 1000; postHeight: 800
+    imageLeft: 0; imageTop: 0; imageWidth: 1000; imageHeight: 800
+    notes: [
+        { id: "b", x: 200, y: 110, width: 20, height: 20, body: "inner" },
+        { id: "a", x: 180, y: 90, width: 80, height: 80, body: "outer" }
+    ]
+})");
+        layer->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QQuickItem *label = bubbleOf(layer)->property("label").value<QQuickItem *>();
+        QTest::mouseMove(&window, QPoint(500, 500));
+        QTest::qWait(20);
+        QTest::mouseMove(&window, QPoint(210, 120));
+        QTest::qWait(20);
+        QCOMPARE(label->property("text").toString(), QString("inner"));
+        // Touch taps pick the small box too.
+        QVariant index;
+        QVERIFY(QMetaObject::invokeMethod(layer, "indexAt", Q_RETURN_ARG(QVariant, index),
+                                          Q_ARG(QVariant, QVariant(QPointF(210, 120)))));
+        QCOMPARE(index.toInt(), 0);
+    }
+
     void boxesShowAtOnce()
     {
         QQuickItem *layer = make(kLayer);

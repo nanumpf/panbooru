@@ -295,6 +295,10 @@ FocusScope {
             const near = Math.abs(at - here) <= 2;
             ViewerSupport.warm(entry.requests, stage.stillPath(post), post.width || 0,
                                post.height || 0, near, dpr);
+            // Their notes too, so stepping there shows the boxes at once (the backend keeps them;
+            // a post known to have none costs nothing).
+            if (near && post.id !== current.id && post.kind !== "video" && post.hasNotes !== false)
+                ViewerSupport.notes(post, function () {});
         }
     }
     function refreshTags() {
@@ -828,10 +832,6 @@ FocusScope {
         post: root.current
         library: root.library
         blurred: root.blurred
-        notes: root.notes
-        notesShown: root.notesShown && root.morphPhase === "" && !root.closing
-        notesAvoid: chrome.controlRects.map(r => ({ x: r.x + chrome.x - stage.x, y: r.y + chrome.y - stage.y,
-                                                     width: r.width, height: r.height }))
         reservedRight: root.reserved
         cursorHidden: !root.controlsShown && !chrome.pointerOverControls
         slideX: root.slideX
@@ -892,6 +892,31 @@ FocusScope {
             opacity: ready ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 240; easing.type: Easing.OutQuad } }
         }
+    }
+
+    // Gelbooru notes over the artwork. Above the flying copy, so the boxes are there from the
+    // first frame of the open: during it they ride the flying image's box, then the stage's
+    // zoomed and panned one. They show over the gallery thumb while the full image loads, and go
+    // at once when the viewer closes.
+    NotesLayer {
+        id: notesLayer
+        anchors.fill: stage
+        readonly property bool flying: root.morphPhase === "enter" && morphLayer.visible
+        visible: root.notesShown && notes.length > 0 && !root.closing && !root.blurred
+                 && stage.post !== null && !stage.isVideo && !stage.failed
+                 && (flying || (!stage.mediaHidden && (stage.ready || stage.previewReady)))
+        transform: Translate { x: notesLayer.flying ? 0 : stage.slideX }
+        notes: root.notes
+        postWidth: stage.pw
+        postHeight: stage.ph
+        imageLeft: flying ? morphLayer.x - stage.x : stage.zoom.imageLeft
+        imageTop: flying ? morphLayer.y - stage.y : stage.zoom.imageTop
+        imageWidth: flying ? morphLayer.width : stage.zoom.displayWidth
+        imageHeight: flying ? morphLayer.height : stage.zoom.displayHeight
+        avoid: chrome.controlRects.map(r => ({ x: r.x + chrome.x - stage.x, y: r.y + chrome.y - stage.y,
+                                                width: r.width, height: r.height }))
+        rightInset: root.reserved
+        backdrop: stage.artwork
     }
 
     // Outgoing image after a removal: downward drift, slight tilt and shrink, fade (480 ms).

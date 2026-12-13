@@ -24,15 +24,10 @@ Item {
     /// (the media keeps loading underneath so Show is instant). Video does not autoplay, and zoom
     /// and pan are off.
     property bool blurred: false
-    /// Gelbooru notes of the post (NotesLayer) and whether to draw them now.
-    property var notes: []
-    property bool notesShown: false
     /// Horizontal offset of a trackpad swipe in progress (the viewer drives it).
     property real slideX: 0
     /// A plain wheel event at the initial zoom (or on a video / blurred post): swipe or step.
     signal navigateWheel(var event)
-    /// The viewer controls on screen, in this item's coordinates (note bubbles keep clear).
-    property var notesAvoid: []
     /// Box of the displayed artwork in this item's coordinates (the morph lands on it).
     function displayRect() {
         return { left: zoomCtl.imageLeft, top: zoomCtl.imageTop,
@@ -40,6 +35,8 @@ Item {
     }
 
     readonly property alias zoom: zoomCtl
+    /// The drawn artwork (the viewer's note bubbles blur it behind them).
+    readonly property alias artwork: content
     readonly property alias player: videoSurface.player
     readonly property alias videoSurface: videoSurface
     readonly property bool isVideo: post !== null && post.kind === "video"
@@ -403,22 +400,5 @@ Item {
     HoverHandler {
         enabled: root.isVideo
         cursorShape: root.cursorHidden ? Qt.BlankCursor : Qt.ArrowCursor
-    }
-
-    NotesLayer {
-        anchors.fill: parent
-        transform: Translate { x: root.slideX }
-        visible: root.notesShown && notes.length > 0 && root.ready && !root.mediaHidden
-                 && !root.blurred && !root.isVideo
-        avoid: root.notesAvoid
-        backdrop: content
-        rightInset: root.reservedRight
-        notes: root.notes
-        postWidth: root.pw
-        postHeight: root.ph
-        imageLeft: zoomCtl.imageLeft
-        imageTop: zoomCtl.imageTop
-        imageWidth: zoomCtl.displayWidth
-        imageHeight: zoomCtl.displayHeight
     }
 }

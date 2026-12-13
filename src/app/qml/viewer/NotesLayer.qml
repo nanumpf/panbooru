@@ -42,14 +42,21 @@ Item {
         return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
     }
 
-    /// Index of the topmost note box at `point` (this item's coordinates), or -1.
+    /// Index of the note box at `point` (this item's coordinates), or -1. Where boxes overlap the
+    /// smallest wins, as it is drawn on top.
     function indexAt(point) {
-        for (let i = notes.length - 1; i >= 0; --i) {
+        let best = -1;
+        let bestArea = Infinity;
+        for (let i = 0; i < notes.length; ++i) {
             const b = boxOf(notes[i]);
-            if (point.x >= b.x && point.x <= b.x + b.width && point.y >= b.y && point.y <= b.y + b.height)
-                return i;
+            const area = notes[i].width * notes[i].height;
+            if (point.x >= b.x && point.x <= b.x + b.width && point.y >= b.y && point.y <= b.y + b.height
+                    && area < bestArea) {
+                best = i;
+                bestArea = area;
+            }
         }
-        return -1;
+        return best;
     }
 
     // Touch: a tap on a box pins its bubble (again on the same box closes it); a tap outside
@@ -72,6 +79,8 @@ Item {
             required property int index
             readonly property var rect: root.boxOf(modelData)
             readonly property bool active: root.activeIndex === index
+            // Smaller boxes stack on top, so a note inside a bigger one stays reachable.
+            z: -modelData.width * modelData.height
             x: rect.x
             y: rect.y
             width: rect.width
