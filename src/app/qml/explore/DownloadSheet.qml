@@ -33,7 +33,7 @@ PbDialog {
     dialogWidth: 560
     confirmText: qsTr("Download")
     manualConfirm: true
-    confirmEnabled: !starting && names.ok && folder !== "" && (newest.currentIndex === 0 || limitField.value > 0)
+    confirmEnabled: !starting && names.ok && folder !== "" && (!newestOnly.checked || limitField.value > 0)
     initialFocus: templateField
 
     function openWith(body, title, posts) {
@@ -51,7 +51,7 @@ PbDialog {
         textBox.checked = kinds.indexOf("txt") >= 0;
         const videos = Prefs.get("searchDownload/videos", true);
         videosBox.currentIndex = videos === false || videos === "false" ? 1 : 0;
-        newest.currentIndex = 0;
+        newestOnly.checked = false;
         folder = controller.folderFor(parentFolder, name);
         refreshNames();
         refreshCount();
@@ -95,7 +95,7 @@ PbDialog {
         b.name = name;
         b.template = templateField.text.trim() || defaultTemplate;
         b.sidecars = sidecars();
-        b.limit = newest.currentIndex === 1 ? limitField.value : 0;
+        b.limit = newestOnly.checked ? limitField.value : 0;
         Prefs.set("searchDownload/template", b.template);
         Prefs.set("searchDownload/sidecars", b.sidecars.join(","));
         Prefs.set("searchDownload/videos", b.videos);
@@ -210,24 +210,34 @@ PbDialog {
                 Layout.fillWidth: true
                 spacing: 4
                 RowLayout {
-                    spacing: 10
-                    PbComboBox {
-                        id: newest
-                        model: [qsTr("All"), qsTr("Newest")]
-                        Accessible.name: qsTr("Which posts")
+                    spacing: 8
+                    PbCheckBox {
+                        id: newestOnly
+                        text: qsTr("Only the newest")
                     }
                     PbTextField {
                         id: limitField
                         readonly property int value: parseInt(text, 10) > 0 ? parseInt(text, 10) : 0
-                        visible: newest.currentIndex === 1
-                        Layout.preferredWidth: 90
+                        enabled: newestOnly.checked
+                        Layout.preferredWidth: 80
                         text: "500"
                         inputMethodHints: Qt.ImhDigitsOnly
                         validator: IntValidator { bottom: 1 }
                         Accessible.name: qsTr("Number of posts")
                     }
+                    Text {
+                        text: qsTr("posts")
+                        opacity: newestOnly.checked ? 1 : 0.5
+                        color: Theme.text
+                        font.pixelSize: Theme.fontSize
+                        font.family: Theme.fontFamily
+                    }
                 }
-                Faint { text: qsTr("Posts are downloaded newest first, whatever the view's sort is.") }
+                Faint {
+                    text: newestOnly.checked && limitField.value > 0
+                          ? qsTr("Downloads the %1 newest posts, then stops.").arg(limitField.value)
+                          : qsTr("Downloads every post, newest first, whatever the view's sort is.")
+                }
             }
 
             Label { text: qsTr("Videos") }

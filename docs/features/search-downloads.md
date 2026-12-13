@@ -76,8 +76,9 @@ A `PbDialog` (560 px wide).
 - **Tag files**: `JSON` (gallery-dl-shaped, on by default), `XMP` (digiKam, darktable, Lightroom)
   and `Text` (one tag per line with namespaces, for Hydrus). Sidecars are named
   `<file>.json|.xmp|.txt`.
-- **Which posts**: `All` (default), or `Newest` with a number field (`500`). The faint line under
-  it says the walk goes newest first whatever the view's sort is (see Paging below).
+- **Which posts**: every post by default; a checkbox `Only the newest [500] posts` limits it. The
+  faint line under it says what will happen: `Downloads every post, newest first, whatever the
+  view's sort is` or `Downloads the 500 newest posts, then stops` (see Paging below).
 - **Videos**: `Include` (default) or `Leave out` (adds `-video` to the query).
 - **Folder**: the destination path (middle-elided) and `Change…`. The default is
   `<Downloads>/<name>`, where `<Downloads>` is the folder from Settings › Downloads and the name is
@@ -232,7 +233,7 @@ The design above shipped with these changes and findings:
 - **Pause all and Resume all** in the task popover also pause and resume search downloads.
 - **Finished cards** stay until dismissed; a download that was already done when the app started
   gets no toast.
-- **The sheet**: `All`/`Newest` and `Include`/`Leave out` are drop-downs, and the count with `Size
+- **The sheet**: `Include`/`Leave out` is a drop-down, and the count with `Size
   is known once it runs` sits under the rows (the dialog's footer holds only its buttons). The
   name preview guesses the extension from the post's media type, because Explore posts carry no
   file URL; the download itself uses the file's real extension. `Download all…` in the sidebar has
