@@ -845,17 +845,33 @@ FocusScope {
         overscan: root.swipeSpan * root.backdropParallax
     }
     // The neighbor's backdrop, sliding in beside it (and standing in after a landed swipe, like
-    // the preview). It switches at once: no crossfade between neighbors.
-    ViewerBackdrop {
-        width: parent.width
-        height: parent.height
+    // the preview). It switches at once: no crossfade between neighbors. The backdrop itself sits
+    // where the preview does, sized like the current one, so nothing changes when the swipe lands;
+    // only its clip reaches across the gap between the posts to meet the current backdrop at a
+    // hairline (the blur's overscan fills that strip).
+    Item {
         visible: swipePreview.visible && root.backdropIn
-        x: swipePreview.x
-        source: swipePreview.thumbUrl
-        quickLoadMs: 1000000
+        x: root.swipeHeld ? 0 : root.swipeDir > 0 ? root.slideX + parent.width : root.slideX - root.swipeSpan
+        width: root.swipeHeld ? parent.width : root.swipeSpan
+        height: parent.height
         clip: true
-        shift: -x * root.backdropParallax
-        overscan: root.swipeSpan * root.backdropParallax
+
+        ViewerBackdrop {
+            x: swipePreview.x - parent.x
+            width: root.width
+            height: parent.height
+            source: swipePreview.thumbUrl
+            quickLoadMs: 1000000
+            shift: -swipePreview.x * root.backdropParallax
+            overscan: root.swipeSpan * root.backdropParallax
+        }
+        Rectangle {
+            visible: !root.swipeHeld
+            x: root.swipeDir > 0 ? 0 : parent.width - width
+            width: 1
+            height: parent.height
+            color: Qt.rgba(1, 1, 1, 0.15)
+        }
     }
 
     ViewerStage {
