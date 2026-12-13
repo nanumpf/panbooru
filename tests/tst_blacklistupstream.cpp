@@ -329,6 +329,24 @@ private slots:
             fx.search.blacklistIndicator(fx.workspace.activeViewMap()).value("hidden").toInt(), -1);
     }
 
+    void repeatedSearchDropsTheOldNumberAtOnce()
+    {
+        Fixture fx;
+        QVERIFY(fx.openWorkspace());
+        fx.setBlacklist(list({"gore"}));
+        fx.run("cat");
+        QVERIFY(fx.waitIdle());
+        QTRY_COMPARE(
+            fx.search.blacklistIndicator(fx.workspace.activeViewMap()).value("hidden").toInt(), 5);
+        // The same search again: no number until its own count answers.
+        fx.run("cat");
+        QCOMPARE(
+            fx.search.blacklistIndicator(fx.workspace.activeViewMap()).value("hidden").toInt(), -1);
+        QVERIFY(fx.waitIdle());
+        QTRY_COMPARE(
+            fx.search.blacklistIndicator(fx.workspace.activeViewMap()).value("hidden").toInt(), 5);
+    }
+
     void noCountWithoutBlacklistTerms()
     {
         Fixture fx;

@@ -56,6 +56,7 @@ void ExploreSearch::setSource(SourceController *source)
     m_source = source;
     m_bounds.clear();
     m_windows.clear();
+    m_counts.clear(); // tokens of the old source
     if (m_source) {
         connect(m_source, &SourceController::searchFinished, this,
                 [this](int token, bool ok, const QVariantList &posts, double total, const QString &) {
@@ -252,6 +253,7 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
             m_workspace->setApplied(viewId, appliedMap(query, f, blacklist.list));
         }
     }
+    forgetHidden(viewId);
     const int id = ++m_requestId;
     m_paging = false;
     m_loading = true;
@@ -495,6 +497,33 @@ void ExploreSearch::countHidden(const QString &viewId, const QString &tags, cons
         return; // nothing was left out
     const int token = m_source->countPosts(tags, ratings.isEmpty() ? QVariant() : QVariant(ratings));
     m_counts.insert(token, {key, pageTotal});
+}
+
+void ExploreSearch::forgetHidden(const QString &viewId)
+{
+    const QString prefix = hiddenKey(viewId, QString());
+    bool changedAny = false;
+    for (auto it = m_hidden.begin(); it != m_hidden.end();) {
+        if (it.key().startsWith(prefix)) {
+            it = m_hidden.erase(it);
+            changedAny = true;
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = m_counts.begin(); it != m_counts.end();) {
+        if (it->key.startsWith(prefix)) {
+            if (m_source)
+                m_source->cancel(it.key());
+            it = m_counts.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (changedAny) {
+        ++m_blacklistRevision;
+        emit blacklistChanged();
+    }
 }
 
 void ExploreSearch::onCountFinished(int token, bool ok, double totalWithout)

@@ -54,7 +54,8 @@
 /// (`restart`, or `load` of a view with no applied search for its query) copies the current
 /// effective list into the view's applied map; its later pages, a reload and the checkpoint keep
 /// that list, and each page request sends it (an empty list for a view searched without it).
-/// - `blacklistRevision`: changes when the current list or safe mode changes (bind to it)
+/// - `blacklistRevision`: changes when the current list or safe mode changes, and when a hidden
+///   count arrives (bind to it)
 /// - `blacklistIndicator(view)`: `{state: "" | "on" | "off", leftOut: [term], skipped: [term],
 ///   hidden}` for the search row's "Blacklist on" / "Blacklist off". `hidden` is how many posts
 ///   the blacklist removed from the whole search, -1 while unknown: after the first page of an
@@ -155,6 +156,9 @@ private:
     void countHidden(const QString &viewId, const QString &tags, const Filters &filters,
                      const panbooru::core::BlacklistList &sent, double pageTotal);
     void onCountFinished(int token, bool ok, double totalWithout);
+    /// A search starts in `viewId`: its old number goes and its pending count is cancelled, so
+    /// neither can label the new search.
+    void forgetHidden(const QString &viewId);
     static QString hiddenKey(const QString &viewId, const QString &tags)
     {
         return viewId + QLatin1Char('\n') + tags;
