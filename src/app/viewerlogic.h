@@ -15,6 +15,12 @@
 ///   wantsMore(index, count)         -> bool: ask the host to load more posts
 ///   afterRemoval(posts, removedId)  -> {nextId, direction}
 ///   downloadName(post), externalUrl(post)
+///   noteText(body)                  -> Gelbooru note body as Qt StyledText: keeps b i u s br,
+///                                   shows <tn> (translator's note) as small italic on its own
+///                                   line, drops every other tag (keeping its text), escapes the
+///                                   rest
+///   noteBubble(box, w, h, areaW, areaH) -> {x, y}: a note's text bubble right of its box (left
+///                                   when it does not fit), clamped into the area
 class ViewerLogic : public QObject
 {
     Q_OBJECT
@@ -27,6 +33,10 @@ public:
     Q_INVOKABLE int step(const QVariantList &posts, const QString &currentId, int delta) const;
     Q_INVOKABLE int stepUnblurred(const QVariantList &posts, const QString &currentId, int delta,
                                   const QVariantMap &revealed) const;
+    Q_INVOKABLE QString noteText(const QString &body) const;
+    Q_INVOKABLE QVariantMap noteBubble(const QVariantMap &box, double bubbleWidth,
+                                       double bubbleHeight, double areaWidth,
+                                       double areaHeight) const;
     Q_INVOKABLE bool isBlurred(const QVariantMap &post, const QVariantMap &revealed) const;
     Q_INVOKABLE bool wantsMore(int index, int count) const;
     Q_INVOKABLE QVariantMap afterRemoval(const QVariantList &posts, const QString &removedId) const;

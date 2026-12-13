@@ -1,5 +1,8 @@
 #include "viewerlogic.h"
 
+#include <QRegularExpression>
+#include <algorithm>
+
 #include "core/viewernav.h"
 
 using namespace panbooru::core;
@@ -63,4 +66,70 @@ QString ViewerLogic::externalUrl(const QVariantMap &post) const
 {
     return viewerExternalUrl(post.value(QStringLiteral("remoteId")).toString(),
                              post.value(QStringLiteral("id")).toString());
+}
+
+namespace
+{
+QString escapedText(QStringView text)
+{
+    QString out = text.toString().toHtmlEscaped();
+    out.replace(QLatin1String("&quot;"), QLatin1String("\""));
+    out.replace(QLatin1Char('\n'), QLatin1String("<br>"));
+    return out;
+}
+} // namespace
+
+QString ViewerLogic::noteText(const QString &body) const
+{
+    // A tag starts right after `<` with a letter ("a < b" and "<3" stay text).
+    static const QRegularExpression tag(QStringLiteral("<(/?)([A-Za-z]+)\\b[^<>]*>"));
+    static const QStringList inlineTags{QStringLiteral("b"), QStringLiteral("i"),
+                                        QStringLiteral("u"), QStringLiteral("s")};
+    QString out;
+    qsizetype at = 0;
+    auto it = tag.globalMatch(body);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        out += escapedText(QStringView(body).mid(at, m.capturedStart() - at));
+        at = m.capturedEnd();
+        const bool closing = !m.capturedView(1).isEmpty();
+        const QString name = m.captured(2).toLower();
+        if (inlineTags.contains(name))
+            out += (closing ? QLatin1String("</") : QLatin1String("<")) + name + QLatin1Char('>');
+        else if (name == QLatin1String("br"))
+            out += QLatin1String("<br>");
+        else if (name == QLatin1String("tn"))
+            out += closing ? QLatin1String("</i></small>") : QLatin1String("<br><small><i>");
+    }
+    out += escapedText(QStringView(body).mid(at));
+
+    const QLatin1String br("<br>");
+    for (bool changed = true; changed;) {
+        const QString before = out;
+        out = out.trimmed();
+        if (out.startsWith(br))
+            out.remove(0, br.size());
+        if (out.endsWith(br))
+            out.chop(br.size());
+        changed = out != before;
+    }
+    return out;
+}
+
+QVariantMap ViewerLogic::noteBubble(const QVariantMap &box, double bubbleWidth, double bubbleHeight,
+                                    double areaWidth, double areaHeight) const
+{
+    constexpr double gap = 8;
+    constexpr double margin = 8;
+    const double bx = box.value(QStringLiteral("x")).toDouble();
+    const double by = box.value(QStringLiteral("y")).toDouble();
+    const double bw = box.value(QStringLiteral("width")).toDouble();
+    const double right = bx + bw + gap;
+    const double left = bx - gap - bubbleWidth;
+    double x = right;
+    if (right + bubbleWidth > areaWidth - margin && left >= margin)
+        x = left;
+    x = std::max(margin, std::min(x, areaWidth - margin - bubbleWidth));
+    const double y = std::max(margin, std::min(by, areaHeight - margin - bubbleHeight));
+    return {{QStringLiteral("x"), x}, {QStringLiteral("y"), y}};
 }
