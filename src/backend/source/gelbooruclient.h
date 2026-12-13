@@ -71,6 +71,13 @@ public:
     /// is XML, with the body in `raw`; JSON or anything else is Reason::Invalid.
     void requestXml(const Params &params, QObject *context, std::function<void(UpstreamResult)> done);
 
+    /// Same as `request`, for background work (the safe-mode tag warm-up): it doesn't count as a
+    /// user request in `lastForegroundRequestMs`.
+    void requestInBackground(const Params &params, QObject *context,
+                             std::function<void(UpstreamResult)> done);
+    /// When a request other than a background one was last sent (ms since epoch, 0 = never).
+    qint64 lastForegroundRequestMs() const { return m_lastForegroundMs; }
+
     /// The ONE place credentials are appended to a request.
     static void appendCredentials(Params &params, const Credentials &credentials);
     /// URL with its query encoded strictly (`+` and spaces survive as %2B / %20).
@@ -84,6 +91,7 @@ private:
               std::function<void(UpstreamResult)> done, const Credentials *override);
 
     Backend &m_backend;
+    qint64 m_lastForegroundMs = 0;
 };
 
 } // namespace panbooru::backend

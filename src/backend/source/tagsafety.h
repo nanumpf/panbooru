@@ -40,16 +40,14 @@ public:
 
     /// Background walk over Gelbooru's most-used tags (up to 200 pages of 100, by count), checking
     /// each tag without a fresh stored check, one request per tick. A tick is skipped without
-    /// complete credentials, while the fetcher reports API rate limiting, or within 2 s of a check
-    /// sent by `filter`. Progress is stored in `tag_safety_warmup` after each page; once the walk
+    /// complete credentials, while the fetcher reports API rate limiting, or within 2 s of any
+    /// user request to Gelbooru (GelbooruClient::lastForegroundRequestMs). Progress is stored in `tag_safety_warmup` after each page; once the walk
     /// has finished it never runs again. SourceService turns it on while the workspace is safe.
     void setWarmupEnabled(bool on);
     bool warmupDone() const { return m_done; }
     /// Defaults: 10000 ms before the first tick, 1000 ms between ticks, 200 pages.
     void setWarmupTimingForTesting(int initialDelayMs, int intervalMs, int maxPages);
 
-    /// When `filter` last sent a check (ms since epoch, 0 = never).
-    qint64 lastUserCheckMs() const { return m_lastUserCheckMs; }
     void setCheckTimeoutForTesting(int ms) { m_timeoutMs = ms; }
 
 private:
@@ -60,8 +58,12 @@ private:
     };
     /// Stored rows for `names`, read on the DB thread, delivered on this object's thread.
     void readStored(const QStringList &names, std::function<void(QHash<QString, Stored>)> done);
-    /// Asks Gelbooru (one request per name however many callers wait) and stores a success.
-    void fetch(const QString &name, qint64 total, std::function<void(qint64)> done);
+    /// Asks Gelbooru (one request per name however many callers wait) and stores a success. At
+    /// most 4 checks are out at once; the rest wait, newest first, so the latest keystroke goes
+    /// ahead of stale ones. `background` checks (the warm-up) don't count as user requests.
+    void fetch(const QString &name, qint64 total, std::function<void(qint64)> done,
+               bool background = false);
+    void sendCheck(const QString &name, qint64 total, bool background);
 
     void tick();
     void fetchPage();
@@ -70,7 +72,13 @@ private:
     Backend &m_backend;
     GelbooruClient &m_client;
     QHash<QString, QList<std::function<void(qint64)>>> m_waiting;
-    qint64 m_lastUserCheckMs = 0;
+    struct QueuedCheck {
+        QString name;
+        qint64 total = 0;
+        bool background = false;
+    };
+    QList<QueuedCheck> m_checkQueue; ///< newest first
+    int m_inFlight = 0;
     int m_timeoutMs = 1500;
 
     // Warm-up

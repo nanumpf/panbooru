@@ -378,6 +378,41 @@ private slots:
         QTest::qWait(300); // the fetcher's backoff starts at 2 s
         QCOMPARE(list.server.requests().size(), 1);
     }
+
+    void checksCappedInFlight()
+    {
+        TestBackend tb;
+        FakeGelbooru g;
+        QJsonArray tags;
+        for (int i = 0; i < 10; ++i) {
+            const QString name = QStringLiteral("hat_%1").arg(i);
+            tags.append(QJsonObject{{"id", i}, {"name", name}, {"count", 1000}, {"type", 0}});
+            g.hang.insert(name);
+        }
+        g.autocomplete = QJsonDocument(QJsonObject{{"@attributes", QJsonObject{{"count", 10}}}, {"tag", tags}})
+                             .toJson(QJsonDocument::Compact);
+        setUp(tb, g);
+        tb.svc<SourceService>()->tagSafety().setCheckTimeoutForTesting(200);
+        QCOMPARE(names(suggest(tb)), QStringList());
+        QTest::qWait(300);
+        QCOMPARE(g.checks(), 4);
+    }
+
+    void warmupYieldsToUserRequests()
+    {
+        TestBackend tb;
+        FakeTagList list;
+        auto *f = qobject_cast<GelbooruFetcher *>(tb.backend->fetcher());
+        f->setTestHostOverride("gelbooru.com", QUrl(list.server.baseUrl()));
+        svc::saveSettings(svc::be(tb), QJsonObject{{"userId", "u1"}, {"apiKey", "k1"}});
+        TagSafety &ts = tb.svc<SourceService>()->tagSafety();
+        ts.setWarmupTimingForTesting(0, 10, 2);
+        QVERIFY(tb.run(&SourceService::count, QString("cat"), QStringList()).ok); // a user request
+        tb.backend->setSafeMode(true);
+        QTest::qWait(1000);
+        QCOMPARE(list.pageRequests(0), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(list.pageRequests(0) > 0, 5000);
+    }
 };
 
 QTEST_GUILESS_MAIN(TstTagSafety)

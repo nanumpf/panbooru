@@ -3,6 +3,7 @@
 #include "backend/backend.h"
 #include "backend/log.h"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -51,12 +52,20 @@ void GelbooruClient::request(const Params &params, QObject *context,
                              std::function<void(UpstreamResult)> done,
                              const Credentials *override)
 {
+    m_lastForegroundMs = QDateTime::currentMSecsSinceEpoch();
     send(params, Format::Json, context, std::move(done), override);
+}
+
+void GelbooruClient::requestInBackground(const Params &params, QObject *context,
+                                         std::function<void(UpstreamResult)> done)
+{
+    send(params, Format::Json, context, std::move(done), nullptr);
 }
 
 void GelbooruClient::requestXml(const Params &params, QObject *context,
                                 std::function<void(UpstreamResult)> done)
 {
+    m_lastForegroundMs = QDateTime::currentMSecsSinceEpoch();
     send(params, Format::Xml, context, std::move(done), nullptr);
 }
 

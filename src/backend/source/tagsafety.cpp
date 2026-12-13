@@ -25,6 +25,7 @@ namespace
 {
 constexpr int kPageSize = 100;
 constexpr qint64 kYieldMs = 2000;
+constexpr int kMaxChecksInFlight = 4;
 } // namespace
 
 void TagSafety::setWarmupTimingForTesting(int initialDelayMs, int intervalMs, int maxPages)
@@ -80,7 +81,7 @@ void TagSafety::tick()
         return;
     if (auto *f = qobject_cast<GelbooruFetcher *>(m_backend.fetcher()); f && f->rateLimit(FetchKind::Api).limited)
         return;
-    if (QDateTime::currentMSecsSinceEpoch() - m_lastUserCheckMs < kYieldMs)
+    if (QDateTime::currentMSecsSinceEpoch() - m_client.lastForegroundRequestMs() < kYieldMs)
         return;
     if (m_queue.isEmpty()) {
         fetchPage();
@@ -88,11 +89,14 @@ void TagSafety::tick()
     }
     const gelbooru::Tag t = m_queue.takeFirst();
     m_busy = true;
-    fetch(t.name, t.count, [this](qint64) {
-        m_busy = false;
-        if (m_queue.isEmpty())
-            saveProgress();
-    });
+    fetch(
+        t.name, t.count,
+        [this](qint64) {
+            m_busy = false;
+            if (m_queue.isEmpty())
+                saveProgress();
+        },
+        true);
 }
 
 void TagSafety::fetchPage()
@@ -103,7 +107,7 @@ void TagSafety::fetchPage()
         return;
     }
     m_busy = true;
-    m_client.request(
+    m_client.requestInBackground(
         {{"s", "tag"}, {"q", "index"}, {"orderby", "count"}, {"limit", QString::number(kPageSize)},
          {"pid", QString::number(m_nextPage)}},
         this, [this](UpstreamResult u) {
@@ -183,34 +187,55 @@ void TagSafety::readStored(const QStringList &names,
         this, [rows, done = std::move(done)] { done(*rows); });
 }
 
-void TagSafety::fetch(const QString &name, qint64 total, std::function<void(qint64)> done)
+void TagSafety::fetch(const QString &name, qint64 total, std::function<void(qint64)> done,
+                      bool background)
 {
     QList<std::function<void(qint64)>> &waiting = m_waiting[name];
     waiting.append(std::move(done));
     if (waiting.size() > 1)
-        return; // a request for this name is already out
-    m_client.request(
-        {{"s", "post"}, {"q", "index"}, {"tags", name + QStringLiteral(" rating:general")},
-         {"limit", "1"}, {"pid", "0"}},
-        this, [this, name, total](UpstreamResult u) {
-            const qint64 general = u.ok ? gelbooru::totalCount(u.json).value_or(0) : -1;
-            if (general >= 0)
-                m_backend.db().run([name, general, total](QSqlDatabase &db) {
-                    QSqlQuery q(db);
-                    q.prepare(QStringLiteral(
-                        "insert into tag_safety (source, name, general_count, total, checked_at) "
-                        "values ('gelbooru', ?, ?, ?, ?) on conflict (source, name) do update set "
-                        "general_count = excluded.general_count, total = excluded.total, "
-                        "checked_at = excluded.checked_at"));
-                    q.addBindValue(name);
-                    q.addBindValue(general);
-                    q.addBindValue(total);
-                    q.addBindValue(QDateTime::currentMSecsSinceEpoch());
-                    q.exec();
-                });
-            for (const auto &waiter : m_waiting.take(name))
-                waiter(general);
-        });
+        return; // a check of this name is already out or queued
+    if (m_inFlight < kMaxChecksInFlight)
+        sendCheck(name, total, background);
+    else
+        m_checkQueue.prepend({name, total, background});
+}
+
+void TagSafety::sendCheck(const QString &name, qint64 total, bool background)
+{
+    ++m_inFlight;
+    const Params params{{"s", "post"},
+                        {"q", "index"},
+                        {"tags", name + QStringLiteral(" rating:general")},
+                        {"limit", "1"},
+                        {"pid", "0"}};
+    auto onReply = [this, name, total](UpstreamResult u) {
+        --m_inFlight;
+        const qint64 general = u.ok ? gelbooru::totalCount(u.json).value_or(0) : -1;
+        if (general >= 0)
+            m_backend.db().run([name, general, total](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                q.prepare(QStringLiteral(
+                    "insert into tag_safety (source, name, general_count, total, checked_at) "
+                    "values ('gelbooru', ?, ?, ?, ?) on conflict (source, name) do update set "
+                    "general_count = excluded.general_count, total = excluded.total, "
+                    "checked_at = excluded.checked_at"));
+                q.addBindValue(name);
+                q.addBindValue(general);
+                q.addBindValue(total);
+                q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+                q.exec();
+            });
+        for (const auto &waiter : m_waiting.take(name))
+            waiter(general);
+        while (m_inFlight < kMaxChecksInFlight && !m_checkQueue.isEmpty()) {
+            const QueuedCheck next = m_checkQueue.takeFirst();
+            sendCheck(next.name, next.total, next.background);
+        }
+    };
+    if (background)
+        m_client.requestInBackground(params, this, onReply);
+    else
+        m_client.request(params, this, onReply);
 }
 
 void TagSafety::check(const QString &name, qint64 total, QObject *context,
@@ -293,7 +318,6 @@ void TagSafety::filter(const QList<gelbooru::Tag> &tags, QObject *context,
             finish();
             return;
         }
-        m_lastUserCheckMs = now;
         round->pending = int(missing.size());
         QTimer::singleShot(m_timeoutMs, this, finish);
         for (const gelbooru::Tag &t : missing)
