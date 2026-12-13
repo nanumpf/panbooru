@@ -53,6 +53,9 @@ qt_add_qml_module(panbooru_app
     RESOURCES ${PANBOORU_ASSETS}
 )
 
+# Browser userscripts, copied from Settings (ShortcutsController::copyUserscript).
+qt_add_resources(panbooru_app "panbooru_userscripts" PREFIX "/" FILES userscripts/gelbooru-edit.user.js)
+
 target_include_directories(panbooru_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(panbooru_app PUBLIC
     panbooru_core

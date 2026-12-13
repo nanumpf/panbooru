@@ -51,6 +51,10 @@ public:
     Q_INVOKABLE QVariantList chords(const QString &id) const;
     Q_INVOKABLE QVariantList definitions() const;
     Q_INVOKABLE bool isCustom(const QString &id) const;
+    /// The browser userscript `id` needs (definitions() marks it `userscript: true`), or "".
+    Q_INVOKABLE QString userscript(const QString &id) const;
+    /// Puts userscript(id) on the clipboard; false when there is none.
+    Q_INVOKABLE bool copyUserscript(const QString &id) const;
     Q_INVOKABLE QVariantMap capture(QObject *event) const;
     Q_INVOKABLE QString conflictFor(const QString &id, const QVariantMap &chord) const;
     Q_INVOKABLE QVariantMap set(const QString &id, const QVariantMap &chord);

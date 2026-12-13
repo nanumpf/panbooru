@@ -418,7 +418,7 @@ FocusScope {
                 root.notify(r.message || qsTr("Download failed."));
         });
     }
-    // `edit`: the fragment asks the Panbooru userscript (tools/userscripts) to open the post's
+    // `edit`: the fragment asks the Panbooru userscript (src/app/userscripts) to open the post's
     // tag editor. The browser keeps the fragment; Gelbooru never receives it.
     function openExternal(edit) {
         if (current)

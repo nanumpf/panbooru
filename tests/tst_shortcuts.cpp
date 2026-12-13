@@ -99,6 +99,19 @@ private slots:
         QCOMPARE(chords.first().toMap().value("key").toString(), QString("e"));
         QCOMPARE(chords.first().toMap().value("mod").toBool(), false);
     }
+
+    void openSourceEditShipsItsUserscript()
+    {
+        ShortcutsController shortcuts;
+        for (const QVariant &d : shortcuts.definitions()) {
+            const QVariantMap def = d.toMap();
+            QCOMPARE(def.value("userscript").toBool(), def.value("id") == "open-source-edit");
+        }
+        const QString script = shortcuts.userscript("open-source-edit");
+        QVERIFY(script.startsWith("// ==UserScript=="));
+        QVERIFY(script.contains("#panbooru-edit"));
+        QVERIFY(shortcuts.userscript("open-source").isEmpty());
+    }
 };
 
 QTEST_GUILESS_MAIN(TstShortcuts)

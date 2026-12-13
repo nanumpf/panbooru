@@ -10,7 +10,8 @@
 
 // Panbooru's E shortcut opens the post page with #panbooru-edit. Gelbooru has no separate edit
 // URL: its "Edit" link shows the form in place, so this clicks it. Install with Tampermonkey or
-// Violentmonkey (open this file in the browser, or paste it into a new script).
+// Violentmonkey: Settings > Keyboard shortcuts > Edit on booru > Copy userscript, then paste it
+// into a new script. See docs/booru-edit-userscript.md.
 (function () {
 	'use strict';
 	if (location.hash !== '#panbooru-edit')

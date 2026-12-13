@@ -620,6 +620,7 @@ Item {
                         shortcutId: modelData.id
                         label: modelData.label
                         detail: modelData.detail
+                        userscript: modelData.userscript
                     }
                 }
             }
@@ -935,7 +936,9 @@ Item {
         property string shortcutId
         property string label
         property string detail
-        readonly property string searchText: label + " " + detail + " shortcut"
+        property bool userscript: false   // works only with a browser userscript (Copy userscript)
+        property bool copied: false
+        readonly property string searchText: label + " " + detail + " shortcut" + (userscript ? " userscript" : "")
         readonly property bool sectionHit: parent && parent.parent ? parent.parent.titleHit === true : false
         visible: sectionHit || page.matches(searchText)
         property bool capturing: false
@@ -955,6 +958,14 @@ Item {
             spacing: 2
             Text { width: parent.width; text: sc.label; color: Theme.text; font.pixelSize: Theme.fontSize }
             Text { width: parent.width; text: sc.detail; color: Theme.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap }
+            Text {
+                visible: sc.userscript
+                width: parent.width
+                text: qsTr("Needs the Panbooru userscript in your browser. Copy it, then paste it into a new script in Tampermonkey or Violentmonkey. Without it, this opens the post page like Open booru page.")
+                color: Theme.textMuted
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+            }
             Text {
                 visible: sc.conflictId !== ""
                 width: parent.width
@@ -1017,6 +1028,17 @@ Item {
                 }
                 HoverHandler { id: capHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: sc.capturing ? sc.stopCapture() : sc.startCapture() }
+            }
+            TaskButton {
+                visible: sc.userscript
+                text: sc.copied ? qsTr("Copied") : qsTr("Copy userscript")
+                quiet: true
+                height: 30
+                onClicked: {
+                    sc.copied = Shortcuts.copyUserscript(sc.shortcutId);
+                    if (sc.copied) copiedReset.restart();
+                }
+                Timer { id: copiedReset; interval: 2000; onTriggered: sc.copied = false }
             }
             TaskButton {
                 text: qsTr("Clear")

@@ -26,6 +26,7 @@ nav = [
   { "Guides" = [
     { "Installing on Arch Linux" = "docs/INSTALL-ARCH.md" },
     { "Library reply shapes" = "docs/library-shapes.md" },
+    { "Edit on booru (userscript)" = "docs/booru-edit-userscript.md" },
   ] },
   { "Feature designs" = [
     { "Overview" = "docs/features/README.md" },

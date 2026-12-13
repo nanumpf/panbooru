@@ -1,5 +1,7 @@
 #include "shortcutscontroller.h"
 
+#include <QClipboard>
+#include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -36,7 +38,7 @@ const QList<Definition> &definitionList()
         {"open-source", "Open booru page",
          "Open the Gelbooru page of the open image or the hovered tile in the browser"},
         {"open-source-edit", "Edit on booru",
-         "Open the Gelbooru page with its tag editor open (needs the Panbooru userscript)"},
+         "Open the Gelbooru page with its tag editor open"},
         {"play", "Play or pause", "Video playback"},
         {"seek-back", "Seek back", "Video backward 10 seconds"},
         {"seek-forward", "Seek forward", "Video forward 10 seconds"},
@@ -48,6 +50,14 @@ const QList<Definition> &definitionList()
         {"dismiss", "Dismiss", "Dismiss the topmost layer"},
     };
     return list;
+}
+
+// Shortcuts that only work with a userscript installed in the browser (Settings offers a copy).
+QString userscriptPath(const QString &id)
+{
+    if (id == QLatin1String("open-source-edit"))
+        return QStringLiteral(":/userscripts/gelbooru-edit.user.js");
+    return {};
 }
 
 Chord c(const char *key, bool mod = false, bool shift = false)
@@ -301,8 +311,31 @@ QVariantList ShortcutsController::definitions() const
 {
     QVariantList out;
     for (const Definition &d : definitionList())
-        out << QVariantMap{{"id", d.id}, {"label", d.label}, {"detail", d.detail}};
+        out << QVariantMap{{"id", d.id},
+                           {"label", d.label},
+                           {"detail", d.detail},
+                           {"userscript", !userscriptPath(QString::fromLatin1(d.id)).isEmpty()}};
     return out;
+}
+
+QString ShortcutsController::userscript(const QString &id) const
+{
+    const QString path = userscriptPath(id);
+    if (path.isEmpty())
+        return {};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QString::fromUtf8(file.readAll());
+}
+
+bool ShortcutsController::copyUserscript(const QString &id) const
+{
+    const QString text = userscript(id);
+    if (text.isEmpty() || !qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
+        return false;
+    QGuiApplication::clipboard()->setText(text);
+    return true;
 }
 
 bool ShortcutsController::isCustom(const QString &id) const

@@ -14,11 +14,11 @@ native services, but it is never modified, never built or run from here, and nev
 - `src/backend/` — in-process services (`Backend` facade, source, library, media, jobs,
   workspaces, secret store, redacting logger). No QtQuick.
 - `src/app/` — `panbooru_app` (controllers, models, the `Panbooru` QML module; tests link it) and the
-  executable (`main.cpp` only).
+  executable (`main.cpp` only). `src/app/userscripts/` holds browser userscripts the app ships and
+  copies from Settings (the E shortcut's Gelbooru tag editor).
 - `tests/` — Qt Test. `tests/vectors/*.json` are generated from the TypeScript originals; do not edit by hand.
 - `tools/import-legacy/` — one-time, read-only importer for a legacy Node-server data directory.
 - `tools/export-vectors/` — regenerates vectors from a server checkout (`PANBOORU_DIR`).
-- `tools/userscripts/` — browser userscripts for the Gelbooru site (the E shortcut's tag editor).
 - `docs/spec/` — snapshot of product docs; `docs/spec/SOURCE.md` records the source commit.
 - `docs/NATIVE-PLAN.md` is the current plan. `docs/PORT-PLAN.md` and `docs/WORK-PACKAGES.md` are historical.
 
