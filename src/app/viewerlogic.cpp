@@ -99,7 +99,8 @@ QString ViewerLogic::noteText(const QString &body) const
         else if (name == QLatin1String("br"))
             out += QLatin1String("<br>");
         else if (name == QLatin1String("tn"))
-            out += closing ? QLatin1String("</i></small>") : QLatin1String("<br><small><i>");
+            out += closing ? QLatin1String("</i></font>")
+                           : QLatin1String("<br><font size=\"2\" color=\"#a3abb8\"><i>");
     }
     out += escapedText(QStringView(body).mid(at));
 
@@ -117,7 +118,8 @@ QString ViewerLogic::noteText(const QString &body) const
 }
 
 QVariantMap ViewerLogic::noteBubble(const QVariantMap &box, double bubbleWidth, double bubbleHeight,
-                                    double areaWidth, double areaHeight) const
+                                    double areaWidth, double areaHeight, double topInset,
+                                    double rightInset) const
 {
     constexpr double gap = 8;
     constexpr double margin = 8;
@@ -126,10 +128,12 @@ QVariantMap ViewerLogic::noteBubble(const QVariantMap &box, double bubbleWidth, 
     const double bw = box.value(QStringLiteral("width")).toDouble();
     const double right = bx + bw + gap;
     const double left = bx - gap - bubbleWidth;
+    const double rightEdge = areaWidth - std::max(0.0, rightInset) - margin;
+    const double top = std::max(margin, topInset);
     double x = right;
-    if (right + bubbleWidth > areaWidth - margin && left >= margin)
+    if (right + bubbleWidth > rightEdge && left >= margin)
         x = left;
-    x = std::max(margin, std::min(x, areaWidth - margin - bubbleWidth));
-    const double y = std::max(margin, std::min(by, areaHeight - margin - bubbleHeight));
+    x = std::max(margin, std::min(x, rightEdge - bubbleWidth));
+    const double y = std::max(top, std::min(by, areaHeight - margin - bubbleHeight));
     return {{QStringLiteral("x"), x}, {QStringLiteral("y"), y}};
 }

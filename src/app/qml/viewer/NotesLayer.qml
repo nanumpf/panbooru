@@ -1,7 +1,7 @@
 import QtQuick
 import Panbooru
 
-// Gelbooru notes (translations) over the artwork: a faint box per note, placed in the image box
+// Gelbooru notes (translations) over the artwork: an outlined box per note, placed in the image box
 // the zoom controller gives (so boxes follow zoom and pan), and the note's text in a bubble while
 // the pointer is over its box. On touch a tap pins a bubble until the next tap.
 // Boxes take no presses: drag, pinch and double-click still reach the stage underneath.
@@ -18,6 +18,10 @@ Item {
     property real imageTop: 0
     property real imageWidth: 1
     property real imageHeight: 1
+    /// Room the bubble keeps clear of: the band the viewer controls take at the top (0 while they
+    /// are hidden) and the open details panel on the right.
+    property real topInset: 0
+    property real rightInset: 0
 
     property int hoveredIndex: -1
     property int pinnedIndex: -1
@@ -71,22 +75,31 @@ Item {
             height: rect.height
             visible: width > 0 && height > 0
 
-            // Two-tone outline (dark outside, white inside) so the box reads on bright and dark
-            // artwork alike.
+            // Fades in when the notes arrive instead of popping in.
+            opacity: 0
+            NumberAnimation on opacity {
+                from: 0; to: 1; duration: Theme.fastMs; easing.type: Easing.OutCubic
+            }
+
+            // Two-tone outline (dark outside, light inside) so the box reads on bright and dark
+            // artwork alike; the hovered box's inner line takes the accent, tying it to its bubble.
             Rectangle {
                 anchors.fill: parent
                 radius: 4
                 color: "transparent"
                 border.width: 1
                 border.color: box.active ? "#b3000000" : "#80000000"
+                Behavior on border.color { ColorAnimation { duration: Theme.hoverMs } }
             }
             Rectangle {
                 anchors.fill: parent
                 anchors.margins: 1
                 radius: 3
-                color: box.active ? "#2effffff" : "#14ffffff"
+                color: box.active ? "#1fbcc9e4" : "#12ffffff"
                 border.width: box.active ? 2 : 1
-                border.color: box.active ? "#ffffffff" : "#d9ffffff"
+                border.color: box.active ? Theme.accent : "#d9ffffff"
+                Behavior on color { ColorAnimation { duration: Theme.hoverMs } }
+                Behavior on border.color { ColorAnimation { duration: Theme.hoverMs } }
             }
             HoverHandler {
                 onHoveredChanged: {
@@ -99,34 +112,84 @@ Item {
         }
     }
 
+    // The note's text: a lightly darkened see-through card beside its box. It fades and slides
+    // out from the box's side; moving to another note dips it briefly and swaps the text.
+    onActiveIndexChanged: {
+        const next = activeIndex >= 0 && activeIndex < notes.length ? notes[activeIndex] : null;
+        if (!next) {
+            bubble.shown = false;
+            return;
+        }
+        if (bubble.shown && bubble.note !== null && bubble.note !== next) {
+            bubble.pending = next;
+            swap.restart();
+        } else {
+            swap.stop();
+            bubble.note = next;
+        }
+        bubble.shown = true;
+    }
+    Timer {
+        id: swap
+        interval: Theme.hoverMs
+        onTriggered: {
+            bubble.note = bubble.pending;
+            bubble.pending = null;
+        }
+    }
+
     Rectangle {
         id: bubble
-        readonly property var note: root.activeIndex >= 0 && root.activeIndex < root.notes.length
-            ? root.notes[root.activeIndex] : null
+        property var note: null
+        property var pending: null
+        property bool shown: false
+        readonly property bool swapping: swap.running
+        readonly property alias label: label
+        readonly property var noteBox: note ? root.boxOf(note) : ({ x: 0, y: 0, width: 0, height: 0 })
         readonly property var place: note
-            ? ViewerLogic.noteBubble(root.boxOf(note), width, height, root.width, root.height)
+            ? ViewerLogic.noteBubble(noteBox, width, height, root.width, root.height,
+                                     root.topInset, root.rightInset)
             : ({ x: 0, y: 0 })
-        visible: note !== null
+        /// The bubble sits right of its box (slides in from the left) or left of it.
+        readonly property bool onRight: place.x >= noteBox.x
+
+        opacity: shown && !swapping ? 1 : 0
+        visible: shown || opacity > 0
+        Behavior on opacity {
+            NumberAnimation {
+                duration: bubble.shown && !bubble.swapping ? Theme.fastMs : Theme.hoverMs
+                easing.type: Easing.OutCubic
+            }
+        }
+        transform: Translate {
+            x: bubble.shown && !bubble.swapping ? 0 : (bubble.onRight ? -4 : 4)
+            Behavior on x { NumberAnimation { duration: Theme.fastMs; easing.type: Easing.OutCubic } }
+        }
+
         x: place.x
         y: place.y
-        width: label.width + 20
-        height: label.height + 14
+        width: label.width + 24
+        height: label.height + 18
         radius: 10
-        color: Theme.viewerGlass
+        color: "#8c0b0d11"
         border.width: 1
-        border.color: Theme.glassBorder
+        border.color: "#26ffffff"
 
         Text {
             id: label
-            x: 10
-            y: 7
-            width: Math.min(implicitWidth, 320)
+            x: 12
+            y: 9
+            width: Math.min(implicitWidth, 300)
             text: bubble.note ? ViewerLogic.noteText(bubble.note.body) : ""
             textFormat: Text.StyledText
             wrapMode: Text.Wrap
-            color: "white"
-            font.pixelSize: Theme.fontSize + 1
-            lineHeight: 1.15
+            color: Theme.text
+            // A soft dark edge under the glyphs keeps them legible on bright art behind the tint.
+            style: Text.Raised
+            styleColor: "#99000000"
+            font.family: Theme.fontFamily
+            font.pixelSize: 14
+            lineHeight: 1.3
         }
     }
 }

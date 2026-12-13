@@ -50,7 +50,9 @@ private slots:
     void translatorNote()
     {
         ViewerLogic logic;
-        QCOMPARE(logic.noteText("Hi<tn>a pun</tn>"), QString("Hi<br><small><i>a pun</i></small>"));
+        // Smaller and dimmer (StyledText ignores <small>).
+        QCOMPARE(logic.noteText("Hi<tn>a pun</tn>"),
+                 QString("Hi<br><font size=\"2\" color=\"#a3abb8\"><i>a pun</i></font>"));
     }
 
     void bubbleRight()
@@ -74,6 +76,25 @@ private slots:
         QCOMPARE(at(logic.noteBubble(box(900, 780, 50, 30), 200, 80, 1000, 800)), QPointF(692, 712));
         // Neither side fits: clamped into the area from the left margin.
         QCOMPARE(at(logic.noteBubble(box(10, 10, 980, 30), 300, 80, 1000, 800)), QPointF(692, 10));
+    }
+
+    void bubbleStaysBelowTheControls()
+    {
+        ViewerLogic logic;
+        // A note near the top: the bubble starts below the 72 px the viewer controls take.
+        QCOMPARE(at(logic.noteBubble(box(600, 20, 50, 30), 200, 80, 1000, 800, 72, 0)),
+                 QPointF(658, 72));
+        // Without controls the top margin is the usual 8 px.
+        QCOMPARE(at(logic.noteBubble(box(600, 20, 50, 30), 200, 80, 1000, 800, 0, 0)),
+                 QPointF(658, 20));
+    }
+
+    void bubbleAvoidsThePanel()
+    {
+        ViewerLogic logic;
+        // A 310 px panel on the right: 658 + 200 > 1000 - 310 - 8, so the bubble goes left.
+        QCOMPARE(at(logic.noteBubble(box(600, 200, 50, 30), 200, 80, 1000, 800, 0, 310)),
+                 QPointF(392, 200));
     }
 };
 

@@ -718,6 +718,8 @@ FocusScope {
         blurred: root.blurred
         notes: root.notes
         notesShown: root.notesShown && root.morphPhase === "" && !root.closing
+        // The back button and icon bar (top 20 + 44 px) plus a gap, below the system bar.
+        notesTopInset: root.controlsShown ? root.SafeArea.margins.top + 72 : root.SafeArea.margins.top
         reservedRight: root.reserved
         cursorHidden: !root.controlsShown && !chrome.pointerOverControls
         onFullscreenToggle: root.toggleFullscreen()

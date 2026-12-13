@@ -27,6 +27,8 @@ Item {
     /// Gelbooru notes of the post (NotesLayer) and whether to draw them now.
     property var notes: []
     property bool notesShown: false
+    /// Band at the top the viewer controls take right now (note bubbles stay below it).
+    property real notesTopInset: 0
     /// Box of the displayed artwork in this item's coordinates (the morph lands on it).
     function displayRect() {
         return { left: zoomCtl.imageLeft, top: zoomCtl.imageTop,
@@ -381,8 +383,13 @@ Item {
 
     NotesLayer {
         anchors.fill: parent
-        visible: root.notesShown && notes.length > 0 && root.ready && !root.mediaHidden
-                 && !root.blurred && !root.isVideo
+        readonly property bool shown: root.notesShown && notes.length > 0 && root.ready
+                                      && !root.mediaHidden && !root.blurred && !root.isVideo
+        opacity: shown ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: Theme.fastMs; easing.type: Easing.OutCubic } }
+        topInset: root.notesTopInset
+        rightInset: root.reservedRight
         notes: root.notes
         postWidth: root.pw
         postHeight: root.ph

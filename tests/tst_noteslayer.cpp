@@ -10,6 +10,8 @@
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QFont>
+#include <QColor>
 #include <QTemporaryDir>
 
 #include <functional>
@@ -54,6 +56,14 @@ NotesLayer {
         { id: "2", x: 1950, y: 0, width: 200, height: 50, body: "edge" }
     ]
 })";
+
+    static QQuickItem *bubbleOf(QQuickItem *layer)
+    {
+        for (QQuickItem *child : layer->childItems())
+            if (child->property("note").isValid() && child->property("place").isValid())
+                return child;
+        qFatal("no bubble");
+    }
 
     static QList<QQuickItem *> noteBoxes(QQuickItem *layer)
     {
@@ -113,22 +123,48 @@ private slots:
     void bubbleShowsSanitizedText()
     {
         QQuickItem *layer = make(kLayer);
-        QQuickItem *bubble = nullptr;
-        for (QQuickItem *child : layer->childItems())
-            if (child->property("note").isValid() && child->property("place").isValid())
-                bubble = child;
-        QVERIFY(bubble);
+        QQuickItem *bubble = bubbleOf(layer);
         QVERIFY(!bubble->isVisible());
         layer->setProperty("hoveredIndex", 0);
         QVERIFY(bubble->isVisible());
-        QQuickItem *label = bubble->childItems().first();
+        QQuickItem *label = bubble->property("label").value<QQuickItem *>();
+        QVERIFY(label);
         QCOMPARE(label->property("text").toString(), QString("<i>Hi</i> &amp; x"));
         // Right of the box (180 + 40 + 8).
         QCOMPARE(bubble->x(), 228.0);
         QCOMPARE(bubble->y(), 90.0);
-        // New notes (the next post) drop the bubble.
+        // New notes (the next post) drop the bubble (after its fade).
         layer->setProperty("notes", QVariantList{});
-        QVERIFY(!bubble->isVisible());
+        QTRY_VERIFY(!bubble->isVisible());
+    }
+
+    void bubbleKeepsClearOfTheControls()
+    {
+        QQuickItem *layer = make(kLayer);
+        QQuickItem *bubble = bubbleOf(layer);
+        layer->setProperty("topInset", 120);
+        layer->setProperty("hoveredIndex", 0); // Box at y 90.
+        QCOMPARE(bubble->y(), 120.0);
+        layer->setProperty("topInset", 0);
+        QCOMPARE(bubble->y(), 90.0);
+        layer->setProperty("rightInset", 760); // Too little room on the right: left of the box.
+        QVERIFY(bubble->x() + bubble->width() <= 180);
+    }
+
+    void bubbleLooksLikeTheApp()
+    {
+        QQuickItem *layer = make(kLayer);
+        QQuickItem *bubble = bubbleOf(layer);
+        layer->setProperty("hoveredIndex", 0);
+        // A light dark tint over the art, no blur.
+        const QColor tint = bubble->property("color").value<QColor>();
+        QVERIFY2(tint.alphaF() > 0.45 && tint.alphaF() < 0.75, qPrintable(tint.name(QColor::HexArgb)));
+        QQuickItem *label = bubble->property("label").value<QQuickItem *>();
+        QVERIFY(label);
+        QCOMPARE(label->property("font").value<QFont>().pixelSize(), 14);
+        // Fades in rather than popping.
+        QVERIFY(bubble->opacity() < 1.0);
+        QTRY_COMPARE(bubble->opacity(), 1.0);
     }
 
 
