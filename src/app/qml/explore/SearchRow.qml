@@ -65,6 +65,12 @@ Item {
     // blacklist): a quiet eye + "Blacklist on" / "Blacklist off" before the filter buttons that
     // emits blacklistToggleRequested. blacklistTooltip is its tooltip, StyledText (Explore lists
     // the tags left out and the ones skipped).
+    /// Posts the applied search matches (Explore), -1 while unknown: a quiet "1,234 posts"
+    /// before the blacklist pill.
+    property real resultTotal: -1
+    readonly property string resultTotalLabel: resultTotal < 0 ? ""
+        : resultTotal === 1 ? qsTr("1 post")
+        : qsTr("%1 posts").arg(Number(resultTotal).toLocaleString(Qt.locale("en_US"), "f", 0))
     property string blacklistState: ""
     property string blacklistTooltip: ""
     /// Posts the blacklist removed from the whole search, -1 while unknown.
@@ -531,6 +537,18 @@ Item {
                             }
                         }
                     }
+                }
+
+                // How many posts the search matches (Explore).
+                Text {
+                    objectName: "resultTotal"
+                    visible: root.resultTotalLabel !== "" && !Shell.compact   // filters sheet on phones
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.rightMargin: 8
+                    text: root.resultTotalLabel
+                    color: Theme.textMuted
+                    font.pixelSize: 12
+                    font.family: Theme.fontFamily
                 }
 
                 // Tag blacklist: "Blacklist on" / "Blacklist off" (Explore).

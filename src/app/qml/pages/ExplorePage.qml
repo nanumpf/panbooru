@@ -682,6 +682,7 @@ Item {
         onDownloadRequested: gallery.bulkDownload()
         onMoreRequested: anchor => gallery.selectionMenu(anchor)
         onDatesStaged: (from, to) => results.stageDates(from, to)
+        resultTotal: results.total
         blacklistState: page.blacklistIndicator.state
         blacklistTooltip: page.blacklistTooltip
         blacklistHidden: page.blacklistIndicator.hidden === undefined ? -1 : page.blacklistIndicator.hidden

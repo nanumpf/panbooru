@@ -36,6 +36,8 @@
 /// - `error`: the first page failed (posts empty); `batchError`: a later page failed
 /// - `resolvingDates`, `resolvingFrom`, `resolvingTo`: posted days are being resolved to ids
 /// - `settledKey`: `"<viewId>:<query>"` of the last search whose first page arrived
+/// - `total`: how many posts the active view's search matches upstream (after the blacklist),
+///   -1 while unknown (loading, or Gelbooru gave no count). Restored by `adopt`.
 ///
 /// Methods:
 /// - `restart(viewId, query, filters)`: a new search in the active view: clears the results and
@@ -85,6 +87,7 @@ class ExploreSearch : public QObject
     Q_PROPERTY(QString resolvingFrom READ resolvingFrom NOTIFY stateChanged)
     Q_PROPERTY(QString resolvingTo READ resolvingTo NOTIFY stateChanged)
     Q_PROPERTY(QString settledKey READ settledKey NOTIFY stateChanged)
+    Q_PROPERTY(double total READ total NOTIFY stateChanged)
     Q_PROPERTY(int blacklistRevision READ blacklistRevision NOTIFY blacklistChanged)
 
 public:
@@ -108,6 +111,7 @@ public:
     QString resolvingFrom() const { return m_resolvingFrom; }
     QString resolvingTo() const { return m_resolvingTo; }
     QString settledKey() const { return m_settledKey; }
+    double total() const { return m_total; }
     int blacklistRevision() const { return m_blacklistRevision; }
 
     Q_INVOKABLE void restart(const QString &viewId, const QString &query, const QVariantMap &filters);
@@ -182,6 +186,7 @@ private:
     QString m_resolvingFrom;
     QString m_resolvingTo;
     QString m_settledKey;
+    double m_total = -1;
     int m_blacklistRevision = 0;
     QMetaObject::Connection m_backendConnection;
 

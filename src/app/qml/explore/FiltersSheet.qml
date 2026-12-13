@@ -15,6 +15,16 @@ BottomSheet {
         width: parent.width
         spacing: 0
 
+        Text {
+            visible: root.row.resultTotalLabel !== ""
+            Layout.fillWidth: true
+            Layout.bottomMargin: 8
+            text: root.row.resultTotalLabel
+            color: Theme.textMuted
+            font.pixelSize: 12
+            font.family: Theme.fontFamily
+        }
+
         FilterRow {
             visible: root.row.showRating
             icon: "rating"

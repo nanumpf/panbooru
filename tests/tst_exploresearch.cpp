@@ -297,9 +297,11 @@ private slots:
         const QString view = fx.workspace.activeId();
         fx.search.restart(view, "", filters());
         QVERIFY(fx.search.loading());
+        QCOMPARE(fx.search.total(), -1.0);
         QVERIFY(fx.waitIdle());
         QCOMPARE(fx.search.error(), QString());
         QCOMPARE(fx.search.posts().size(), 20);
+        QCOMPARE(fx.search.total(), double(total));
         QVERIFY(!fx.search.exhausted());
         QCOMPARE(fx.search.settledKey(), view + ":");
         QCOMPARE(fx.workspace.postCount(view), 20);
@@ -424,10 +426,12 @@ private slots:
         QVERIFY(second != first);
         QVERIFY(!fx.search.adopt(second));
         QVERIFY(fx.search.posts().isEmpty());
+        QCOMPARE(fx.search.total(), -1.0);
 
         fx.workspace.chooseView(first);
         QVERIFY(fx.search.adopt(first));
         QCOMPARE(fx.search.posts().size(), 5);
+        QCOMPARE(fx.search.total(), 5.0);
         QVERIFY(fx.search.exhausted());
         QVERIFY(fx.search.contains(QString::number(1'000'005)));
     }

@@ -257,6 +257,7 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
     const int id = ++m_requestId;
     m_paging = false;
     m_loading = true;
+    m_total = -1;
     m_error.clear();
     m_batchError.clear();
     m_exhausted = false;
@@ -304,6 +305,8 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
                       }
                       if (m_workspace)
                           m_workspace->rememberTotal(viewId, total);
+                      // No count and no posts: the search matched nothing.
+                      m_total = total > 0 ? total : list.isEmpty() ? 0 : -1;
                       countHidden(viewId, tags, full, blacklist.sent(), total);
                       // The first page is shown as delivered; later pages skip ids already here.
                       m_ids.clear();
@@ -338,6 +341,8 @@ bool ExploreSearch::adopt(const QString &viewId)
         m_ids.insert(post.toMap().value("id").toString());
     setPosts(stored);
     m_exhausted = !stored.isEmpty() && m_workspace && m_workspace->resultsFilled(viewId);
+    const double known = m_workspace ? m_workspace->viewById(viewId).value("total").toDouble() : 0;
+    m_total = stored.isEmpty() ? -1 : known > 0 ? known : -1;
     changed();
     return !stored.isEmpty();
 }
@@ -377,6 +382,8 @@ void ExploreSearch::loadMore()
         }
         if (m_workspace)
             m_workspace->rememberTotal(viewId, total);
+        if (total > 0)
+            m_total = total;
         const PageMerge merge = mergePage(list, m_ids);
         m_exhausted = merge.filled;
         if (m_workspace) {
