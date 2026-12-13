@@ -2,6 +2,7 @@
 
 #include <QJsonValue>
 #include <QUuid>
+#include <algorithm>
 #include <cmath>
 
 namespace panbooru::core
@@ -128,10 +129,10 @@ NavigationState newView(const NavigationState &state, const QString &query, bool
         next.views.insert(index < 0 ? 0 : index + 1, std::move(created));
         return next;
     }
+    const QString id = created.id;
     NavigationState next = remember(state);
-    next.activeId = created.id;
     next.views.prepend(std::move(created));
-    return next;
+    return chooseView(next, id);
 }
 
 NavigationState closeView(const NavigationState &state, const QString &id)
@@ -141,14 +142,39 @@ NavigationState closeView(const NavigationState &state, const QString &id)
     for (const ExplorationView &view : state.views)
         if (view.id != id)
             next.views.append(view);
+    next.recent.removeAll(id);
     if (next.views.isEmpty()) {
         ExplorationView empty = makeView();
         next.activeId = empty.id;
         next.views.append(std::move(empty));
+        next.recent.clear();
         return next;
     }
-    if (state.activeId == id)
-        next.activeId = next.views.first().id;
+    if (state.activeId != id)
+        return next;
+    // Zen: the most recently used remaining view, else Firefox's next view, else the previous one.
+    while (!next.recent.isEmpty()) {
+        const QString candidate = next.recent.takeFirst();
+        if (indexOfView(next, candidate) >= 0) {
+            next.activeId = candidate;
+            return next;
+        }
+    }
+    const int closed = indexOfView(state, id);
+    next.activeId = next.views.at(std::clamp(closed, 0, int(next.views.size()) - 1)).id;
+    return next;
+}
+
+NavigationState chooseView(const NavigationState &state, const QString &id)
+{
+    if (indexOfView(state, id) < 0 || state.activeId == id)
+        return state;
+    NavigationState next = state;
+    next.recent.removeAll(id);
+    next.recent.removeAll(state.activeId);
+    if (indexOfView(state, state.activeId) >= 0)
+        next.recent.prepend(state.activeId);
+    next.activeId = id;
     return next;
 }
 

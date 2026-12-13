@@ -107,6 +107,51 @@ private slots:
         QCOMPARE(viewFromJson(viewToJson(view)), view);
     }
 
+    // Native: closing the active view selects the most recently used one (Zen), not the first.
+    void closeActiveSelectsMostRecentlyUsed()
+    {
+        resetIds();
+        NavigationState state = createNavigation();  // id-1
+        state = newView(state, "a");                 // id-2, list: 2 1
+        state = newView(state, "b");                 // id-3, list: 3 2 1
+        state = newView(state, "c", true);           // id-4 after id-3: 3 4 2 1
+        state = chooseView(state, "id-1");
+        state = chooseView(state, "id-3");
+        QCOMPARE(state.recent, (QStringList{"id-1", "id-2"}));
+        state = closeView(state, "id-3");
+        QCOMPARE(state.activeId, QStringLiteral("id-1"));
+        state = closeView(state, "id-1");
+        QCOMPARE(state.activeId, QStringLiteral("id-2"));
+        QVERIFY(state.recent.isEmpty());
+    }
+
+    void closeActiveFallsBackToNextThenPrevious()
+    {
+        resetIds();
+        QList<ExplorationView> views;
+        for (const char *id : {"x", "y", "z"}) {
+            ExplorationView view;
+            view.id = id;
+            views.append(view);
+        }
+        NavigationState state = restoreNavigation(views, "y");
+        QCOMPARE(closeView(state, "y").activeId, QStringLiteral("z"));
+        state = restoreNavigation(views, "z");
+        QCOMPARE(closeView(state, "z").activeId, QStringLiteral("y"));
+    }
+
+    void closeInactiveForgetsIt()
+    {
+        resetIds();
+        NavigationState state = newView(newView(createNavigation(), "a"), "b");
+        QCOMPARE(state.recent, (QStringList{"id-2", "id-1"}));
+        state = closeView(state, "id-2");
+        QCOMPARE(state.activeId, QStringLiteral("id-3"));
+        QCOMPARE(state.recent, QStringList{"id-1"});
+        QCOMPARE(chooseView(state, "id-3"), state);
+        QCOMPARE(chooseView(state, "nope"), state);
+    }
+
     void generatedIdsAreUuids()
     {
         setViewIdGenerator({});

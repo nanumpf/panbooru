@@ -768,8 +768,7 @@ void WorkspaceController::chooseView(const QString &id)
 {
     if (indexOfView(m_nav, id) < 0)
         return;
-    m_nav.activeId = id;
-    persist();
+    apply(panbooru::core::chooseView(m_nav, id));
 }
 
 void WorkspaceController::moveView(const QString &id, int to)

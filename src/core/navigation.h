@@ -89,6 +89,11 @@ struct NavigationState {
     QList<HistoryEntry> past;
     QList<HistoryEntry> future;
     int side = 246;
+    /// Native (not in navigation.ts): ids of views that were active before the current one, most
+    /// recent first, never the active id. Closing the active view selects the first that is still
+    /// open (as in Zen's `zen.tabs.select-recently-used-on-close`). Not saved; empty after a
+    /// restore.
+    QStringList recent;
 
     bool operator==(const NavigationState &) const = default;
 };
@@ -102,7 +107,11 @@ AppliedView cloneApplied(const AppliedView &applied);
 NavigationState createNavigation();
 NavigationState newView(const NavigationState &state, const QString &query,
                         bool background = false);
+/// Closing the active view selects the most recently active remaining view; when none is known,
+/// the view after it, else the one before (native; navigation.ts selected the first view).
 NavigationState closeView(const NavigationState &state, const QString &id);
+/// Native: make `id` active and remember the previous active view as the most recent one.
+NavigationState chooseView(const NavigationState &state, const QString &id);
 NavigationState replaceTag(const NavigationState &state, const QString &tag);
 NavigationState appendTag(const NavigationState &state, const QString &tag);
 NavigationState back(const NavigationState &state);
