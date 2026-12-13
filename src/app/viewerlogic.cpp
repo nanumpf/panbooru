@@ -100,7 +100,7 @@ QString ViewerLogic::noteText(const QString &body) const
             out += QLatin1String("<br>");
         else if (name == QLatin1String("tn"))
             out += closing ? QLatin1String("</i></font>")
-                           : QLatin1String("<br><font size=\"2\" color=\"#a3abb8\"><i>");
+                           : QLatin1String("<br><font size=\"2\" color=\"#b4bccb\"><i>");
     }
     out += escapedText(QStringView(body).mid(at));
 

@@ -106,7 +106,7 @@ Item {
         }
     }
 
-    // The note's text: a lightly darkened see-through card beside its box. It shows and changes
+    // The note's text: a dark see-through card beside its box. It shows and changes
     // at once (no animation).
     Rectangle {
         id: bubble
@@ -124,7 +124,9 @@ Item {
         width: label.width + 24
         height: label.height + 18
         radius: 10
-        color: "#8c0b0d11"
+        // Dark enough that the text keeps at least 7:1 contrast even over a white page, while the
+        // art behind still shows faintly.
+        color: "#d10b0d11"
         border.width: 1
         border.color: "#26ffffff"
 
@@ -137,9 +139,6 @@ Item {
             textFormat: Text.StyledText
             wrapMode: Text.Wrap
             color: Theme.text
-            // A soft dark edge under the glyphs keeps them legible on bright art behind the tint.
-            style: Text.Raised
-            styleColor: "#99000000"
             font.family: Theme.fontFamily
             font.pixelSize: 14
             lineHeight: 1.3

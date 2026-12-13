@@ -52,7 +52,7 @@ private slots:
         ViewerLogic logic;
         // Smaller and dimmer (StyledText ignores <small>).
         QCOMPARE(logic.noteText("Hi<tn>a pun</tn>"),
-                 QString("Hi<br><font size=\"2\" color=\"#a3abb8\"><i>a pun</i></font>"));
+                 QString("Hi<br><font size=\"2\" color=\"#b4bccb\"><i>a pun</i></font>"));
     }
 
     void bubbleRight()

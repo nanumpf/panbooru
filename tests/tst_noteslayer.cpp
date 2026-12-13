@@ -12,6 +12,7 @@
 #include <QQuickWindow>
 #include <QFont>
 #include <QColor>
+#include <cmath>
 #include <QTemporaryDir>
 
 #include <functional>
@@ -175,12 +176,35 @@ private slots:
         QQuickItem *layer = make(kLayer);
         QQuickItem *bubble = bubbleOf(layer);
         layer->setProperty("hoveredIndex", 0);
-        // A light dark tint over the art, no blur.
+        // A dark see-through tint, no blur: dark enough that the text stays readable over white
+        // (main text at least 7:1, translator's notes at least 4.5:1, composited over #ffffff).
         const QColor tint = bubble->property("color").value<QColor>();
-        QVERIFY2(tint.alphaF() > 0.45 && tint.alphaF() < 0.75, qPrintable(tint.name(QColor::HexArgb)));
+        QVERIFY2(tint.alphaF() < 0.9, qPrintable(tint.name(QColor::HexArgb)));
+        const auto over = [](const QColor &c, double base) {
+            return QColor::fromRgbF(c.redF() * c.alphaF() + base * (1 - c.alphaF()),
+                                    c.greenF() * c.alphaF() + base * (1 - c.alphaF()),
+                                    c.blueF() * c.alphaF() + base * (1 - c.alphaF()));
+        };
+        const auto luminance = [](const QColor &c) {
+            const auto ch = [](double v) {
+                return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * ch(c.redF()) + 0.7152 * ch(c.greenF()) + 0.0722 * ch(c.blueF());
+        };
+        const auto contrast = [&](const QColor &a, const QColor &b) {
+            const double la = luminance(a), lb = luminance(b);
+            return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+        };
+        const QColor onWhite = over(tint, 1.0);
         QQuickItem *label = bubble->property("label").value<QQuickItem *>();
         QVERIFY(label);
         QCOMPARE(label->property("font").value<QFont>().pixelSize(), 14);
+        const QColor text = label->property("color").value<QColor>();
+        QVERIFY2(contrast(text, onWhite) >= 7.0, qPrintable(QString::number(contrast(text, onWhite))));
+        const QColor aside("#b4bccb"); // ViewerLogic::noteText's translator's note colour
+        QVERIFY2(contrast(aside, onWhite) >= 4.5, qPrintable(QString::number(contrast(aside, onWhite))));
+        // No glyph shadow (it smeared the text).
+        QCOMPARE(label->property("style").toInt(), 0);
         // Shows at once: no fade.
         QCOMPARE(bubble->opacity(), 1.0);
         QVERIFY(bubble->isVisible());
