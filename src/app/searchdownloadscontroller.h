@@ -52,6 +52,14 @@ public:
     /// The path with the home folder shown as `~`.
     Q_INVOKABLE QString displayFolder(const QString &path) const;
 
+    /// Import of a Panbooru download folder (Albums page): `callback({ok, error, name, posts,
+    /// existing, missingFiles})`.
+    Q_INVOKABLE void previewImport(const QUrl &folder, const QJSValue &callback);
+    /// `destination` is `favorites` or `album` (`albumName`, found or created by name).
+    /// `callback({ok, imported, existing, originals, skipped, message})`.
+    Q_INVOKABLE void importFolder(const QUrl &folder, const QString &destination,
+                                  const QString &albumName, const QJSValue &callback);
+
     /// `action` is one of pause, resume, cancel, retry, retry-skipped, dismiss, show (= reveal).
     Q_INVOKABLE void act(const QString &id, const QString &action);
     /// Opens the download's folder in the file manager.

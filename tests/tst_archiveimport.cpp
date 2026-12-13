@@ -1,4 +1,5 @@
 #include "backend/jobs/archiveimport.h"
+#include "core/downloadmanifest.h"
 #include "jobsfakes.h"
 #include "svccall.h"
 #include "zipbuilder.h"
@@ -61,6 +62,36 @@ QString writeFile(const QString &path, const QByteArray &bytes)
     f.write(bytes);
     return path;
 }
+
+/// A Panbooru download folder: `<id>.bin` per post (bytes `body(id)`) and `.panbooru.json`.
+QString downloadFolder(const QString &path, const QList<int> &ids, const QString &name = "blue_sky",
+                       const QHash<int, QString> &ratings = {}, const QHash<int, QString> &files = {})
+{
+    QDir().mkpath(path);
+    panbooru::core::DownloadManifest m;
+    m.name = name;
+    m.search = QJsonObject{{"source", "gelbooru"}, {"query", name}};
+    for (int id : ids) {
+        const QByteArray bytes = body(id);
+        panbooru::core::DownloadedPost p;
+        p.source = "gelbooru";
+        p.id = QString::number(id);
+        p.md5 = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Md5).toHex());
+        p.sha256 = sha(bytes);
+        p.mime = "image/jpeg";
+        p.rating = ratings.value(id, "general");
+        p.width = 640;
+        p.height = 480;
+        p.size = bytes.size();
+        p.tags = {{"artist", {"kantoku"}}, {"general", {"blue_sky", "cloud"}}};
+        p.file = files.value(id, QString::number(id) + ".bin");
+        if (!files.contains(id))
+            writeFile(path + "/" + p.file, bytes);
+        m.posts.append(p);
+    }
+    writeFile(path + "/" + panbooru::core::kDownloadManifestFile, panbooru::core::downloadManifestJson(m));
+    return path;
+}
 } // namespace
 
 class TstArchiveImport : public QObject
@@ -81,7 +112,191 @@ class TstArchiveImport : public QObject
         return out;
     }
 
+    static ArchiveImportResult importFolder(Backend &b, const QString &folder, const QString &destination,
+                                            const QString &album = "blue_sky")
+    {
+        auto *service = b.service<ArchiveImportService>();
+        ArchiveImportResult out;
+        bool finished = false;
+        service->importDownloadFolder(folder, destination, album, service, [&](const ArchiveImportResult &r) {
+            out = r;
+            finished = true;
+        });
+        if (!QTest::qWaitFor([&] { return finished; }, 15000))
+            qFatal("download folder import did not finish");
+        return out;
+    }
+    static DownloadFolderPreview previewFolder(Backend &b, const QString &folder)
+    {
+        auto *service = b.service<ArchiveImportService>();
+        DownloadFolderPreview out;
+        bool finished = false;
+        service->previewDownloadFolder(folder, service, [&](const DownloadFolderPreview &r) {
+            out = r;
+            finished = true;
+        });
+        if (!QTest::qWaitFor([&] { return finished; }, 15000))
+            qFatal("download folder preview did not finish");
+        return out;
+    }
+
 private slots:
+    void downloadFolderIntoAlbum()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        const QString folder = downloadFolder(data.dir.path() + "/dl", {1, 2, 3});
+        const ArchiveImportResult r = importFolder(b, folder, "album");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.imported, 3);
+        QCOMPARE(r.skipped, 0);
+        QCOMPARE(r.originals, 3);
+        QCOMPARE(scalar(b, "select count(*) from albums where name = 'blue_sky'").toInt(), 1);
+        QCOMPARE(scalar(b, "select count(*) from album_items").toInt(), 3);
+        QCOMPARE(scalar(b, "select count(*) from favorites").toInt(), 0);
+        for (int id : {1, 2, 3}) {
+            const QString hash = scalar(b, QStringLiteral("select mo.content_hash from saved_items si join media_objects mo "
+                                                          "on mo.id = si.media_id where si.remote_id = '%1' and "
+                                                          "mo.state = 'ready'").arg(id)).toString();
+            QCOMPARE(hash, sha(body(id)));
+        }
+        const QString tags = scalar(b, "select ps.snapshot from saved_items si join post_snapshots ps on ps.id = "
+                                       "si.snapshot_id where si.remote_id = '1'").toString();
+        QVERIFY2(tags.contains("kantoku") && tags.contains("cloud"), qPrintable(tags));
+    }
+
+    void downloadFolderIntoFavorites()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        const ArchiveImportResult r = importFolder(b, downloadFolder(data.dir.path() + "/fav", {1, 2}), "favorites");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.imported, 2);
+        QCOMPARE(scalar(b, "select count(*) from favorites").toInt(), 2);
+        QCOMPARE(scalar(b, "select count(*) from albums").toInt(), 0);
+    }
+
+    void downloadFolderMissingAndCorrupt()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        const QString folder = downloadFolder(data.dir.path() + "/broken", {1, 2, 3});
+        QVERIFY(QFile::remove(folder + "/2.bin"));
+        writeFile(folder + "/3.bin", body(99));
+        const ArchiveImportResult r = importFolder(b, folder, "album");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.imported, 1);
+        QCOMPARE(r.skipped, 2);
+        QCOMPARE(scalar(b, "select count(*) from saved_items").toInt(), 1);
+    }
+
+    void downloadFolderTwiceMerges()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        const QString folder = downloadFolder(data.dir.path() + "/twice", {1, 2, 3});
+        QCOMPARE(importFolder(b, folder, "album").imported, 3);
+        const ArchiveImportResult again = importFolder(b, folder, "album");
+        QVERIFY(again.ok);
+        QCOMPARE(again.imported, 0);
+        QCOMPARE(again.existing, 3);
+        QCOMPARE(scalar(b, "select count(*) from saved_items").toInt(), 3);
+        QCOMPARE(scalar(b, "select count(*) from album_items").toInt(), 3);
+    }
+
+    void downloadFolderMergesIntoSavedPost()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        // Saved from Gelbooru (a real file URL, so other metadata than an import would have).
+        QVERIFY(svc::addFavorite(svc::be(b), QJsonObject{{"remoteId", "2"},
+                                                         {"tags", QJsonArray{"x"}},
+                                                         {"width", 1},
+                                                         {"height", 1},
+                                                         {"fileUrl", "https://img3.gelbooru.com/images/aa/bb/2.jpg"}})
+                    .ok);
+        const ArchiveImportResult r = importFolder(b, downloadFolder(data.dir.path() + "/merge", {1, 2}), "album");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.imported, 1);
+        QCOMPARE(r.existing, 1);
+        QCOMPARE(r.skipped, 0);
+        QCOMPARE(scalar(b, "select count(*) from saved_items where remote_id = '2'").toInt(), 1);
+        QCOMPARE(scalar(b, "select count(*) from album_items ai join saved_items si on si.id = ai.item_id "
+                           "where si.remote_id = '2'").toInt(), 1);
+    }
+
+    void downloadFolderSafeWorkspaceSkipsNonGeneral()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        b.setSafeMode(true);
+        const QString folder = downloadFolder(data.dir.path() + "/safe", {1, 2}, "blue_sky", {{2, "explicit"}});
+        const ArchiveImportResult r = importFolder(b, folder, "favorites");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.imported, 1);
+        QCOMPARE(r.skipped, 1);
+        QCOMPARE(scalar(b, "select count(*) from saved_items where remote_id = '2'").toInt(), 0);
+    }
+
+    void downloadFolderFileNamesStayInside()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        // A file next to the folder, with the bytes the manifest asks for: the manifest is refused.
+        writeFile(data.dir.path() + "/2.bin", body(2));
+        const QString folder =
+            downloadFolder(data.dir.path() + "/inside", {1, 2}, "blue_sky", {}, {{2, "../2.bin"}});
+        const ArchiveImportResult r = importFolder(b, folder, "favorites");
+        QVERIFY(!r.ok);
+        QCOMPARE(r.error, QStringLiteral("This folder is not a Panbooru download"));
+        QCOMPARE(scalar(b, "select count(*) from saved_items").toInt(), 0);
+    }
+
+    void downloadFolderPreview()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        QVERIFY(svc::addFavorite(svc::be(b), QJsonObject{{"remoteId", "1"},
+                                                         {"tags", QJsonArray{"x"}},
+                                                         {"width", 1},
+                                                         {"height", 1},
+                                                         {"fileUrl", "https://img3.gelbooru.com/images/aa/bb/1.jpg"}})
+                    .ok);
+        const QString folder = downloadFolder(data.dir.path() + "/preview", {1, 2, 3});
+        QVERIFY(QFile::remove(folder + "/3.bin"));
+        const DownloadFolderPreview p = previewFolder(b, folder);
+        QVERIFY2(p.ok, qPrintable(p.error));
+        QCOMPARE(p.name, QStringLiteral("blue_sky"));
+        QCOMPARE(p.posts, 3);
+        QCOMPARE(p.existing, 1);
+        QCOMPARE(p.missingFiles, 1);
+    }
+
+    void downloadFolderRejectsBadManifest()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        const QString folder = data.dir.path() + "/plain";
+        QDir().mkpath(folder);
+        writeFile(folder + "/1.jpg", body(1));
+        const DownloadFolderPreview p = previewFolder(b, folder);
+        QVERIFY(!p.ok);
+        QCOMPARE(p.error, QStringLiteral("This folder is not a Panbooru download"));
+        const ArchiveImportResult r = importFolder(b, folder, "album");
+        QVERIFY(!r.ok);
+        QCOMPARE(r.error, QStringLiteral("This folder is not a Panbooru download"));
+        QCOMPARE(scalar(b, "select count(*) from saved_items").toInt(), 0);
+    }
+
     void zipReaderStoredAndDeflated()
     {
         QTemporaryDir dir;

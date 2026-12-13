@@ -1,5 +1,6 @@
 #include "archiveimport.h"
 #include "originalstore.h"
+#include "core/downloadmanifest.h"
 
 #include "backend/library/albumservice.h"
 #include "backend/library/sqlutil.h"
@@ -226,12 +227,13 @@ ArchiveReport previewArchive(QSqlDatabase &db, const ArchiveManifest &manifest, 
     return report;
 }
 
-ArchiveApplied applyArchiveItem(QSqlDatabase &db, const ArchiveItem &item, bool attachOriginal)
+ArchiveApplied applyArchiveItem(QSqlDatabase &db, const ArchiveItem &item, bool attachOriginal,
+                                const library::PostMetadata *existing)
 {
     ArchiveApplied out;
-    if (conflicts(db, item))
+    if (!existing && conflicts(db, item))
         return out;
-    const library::PostMetadata metadata = archiveMetadata(item);
+    const library::PostMetadata metadata = existing ? *existing : archiveMetadata(item);
     const qint64 savedAt = qint64(item.savedAt);
     library::Transaction tx(db);
     out.existed = exists(db, QStringLiteral("select 1 from saved_items where metadata_hash = ?"),
@@ -318,22 +320,218 @@ void ArchiveImportService::importArchive(const QString &zipPath, bool dryRun, QO
 {
     m_cancel = false;
     m_pool.start([this, zipPath, dryRun, context = QPointer<QObject>(context), done = std::move(done)] {
-        auto result = std::make_shared<ArchiveImportResult>(run(zipPath, dryRun));
-        QObject *target = context ? context.data() : static_cast<QObject *>(this);
-        QMetaObject::invokeMethod(
-            target,
-            [this, result, done] {
-                if (result->imported + result->existing > 0) {
-                    for (const char *kind : {"favorites", "albums", "items", "jobs"})
-                        emit backend().changed(QLatin1String(kind));
-                }
-                if (auto *albums = backend().service<AlbumService>())
-                    for (const QString &id : result->touchedAlbums)
-                        albums->refreshAutomaticCover(id);
-                done(*result);
-            },
-            Qt::QueuedConnection);
+        finish(std::make_shared<ArchiveImportResult>(run(zipPath, dryRun)), context, done);
     });
+}
+
+void ArchiveImportService::finish(std::shared_ptr<ArchiveImportResult> result, QObject *context,
+                                  std::function<void(const ArchiveImportResult &)> done)
+{
+    QPointer<QObject> guard(context);
+    QObject *target = guard ? guard.data() : static_cast<QObject *>(this);
+    QMetaObject::invokeMethod(
+        target,
+        [this, result, done] {
+            if (result->imported + result->existing > 0) {
+                for (const char *kind : {"favorites", "albums", "items", "jobs"})
+                    emit backend().changed(QLatin1String(kind));
+            }
+            if (auto *albums = backend().service<AlbumService>())
+                for (const QString &id : result->touchedAlbums)
+                    albums->refreshAutomaticCover(id);
+            done(*result);
+        },
+        Qt::QueuedConnection);
+}
+
+namespace
+{
+const QString kNotADownload = QStringLiteral("This folder is not a Panbooru download");
+
+std::optional<core::DownloadManifest> readDownloadManifest(const QString &folder)
+{
+    QFile f(QDir(folder).filePath(QLatin1String(core::kDownloadManifestFile)));
+    if (folder.isEmpty() || !f.open(QIODevice::ReadOnly))
+        return std::nullopt;
+    return core::parseDownloadManifest(f.readAll());
+}
+
+/// The manifest's file name as a path in `folder`; empty when the name could leave the folder.
+QString postFile(const QString &folder, const QString &name)
+{
+    if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String("..") ||
+        name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\')))
+        return {};
+    return QDir(folder).filePath(name);
+}
+
+QString sha256Of(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!hash.addData(&f))
+        return {};
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+QString existingItem(QSqlDatabase &db, const QString &source, const QString &remoteId)
+{
+    return scalar(db, QStringLiteral("select id from saved_items where source = ? and remote_id = ? limit 1"),
+                  {source, remoteId})
+        .toString();
+}
+} // namespace
+
+void ArchiveImportService::previewDownloadFolder(const QString &folder, QObject *context,
+                                                 std::function<void(const DownloadFolderPreview &)> done)
+{
+    m_pool.start([this, folder, context = QPointer<QObject>(context), done = std::move(done)] {
+        auto preview = std::make_shared<DownloadFolderPreview>();
+        if (const auto manifest = readDownloadManifest(folder)) {
+            preview->ok = true;
+            preview->name = manifest->name;
+            preview->posts = int(manifest->posts.size());
+            for (const core::DownloadedPost &p : manifest->posts) {
+                const QString path = postFile(folder, p.file);
+                if (path.isEmpty() || !QFileInfo::exists(path))
+                    ++preview->missingFiles;
+            }
+            backend().db().runBlocking([&](QSqlDatabase &db) {
+                for (const core::DownloadedPost &p : manifest->posts)
+                    if (!existingItem(db, p.source, p.id).isEmpty())
+                        ++preview->existing;
+            });
+        } else {
+            preview->error = kNotADownload;
+        }
+        QObject *target = context ? context.data() : static_cast<QObject *>(this);
+        QMetaObject::invokeMethod(target, [preview, done] { done(*preview); }, Qt::QueuedConnection);
+    });
+}
+
+void ArchiveImportService::importDownloadFolder(const QString &folder, const QString &destination,
+                                                const QString &albumName, QObject *context,
+                                                std::function<void(const ArchiveImportResult &)> done)
+{
+    m_cancel = false;
+    const bool safe = backend().safeMode();
+    m_pool.start([this, folder, destination, albumName, safe, context = QPointer<QObject>(context),
+                  done = std::move(done)] {
+        finish(std::make_shared<ArchiveImportResult>(runFolder(folder, destination, albumName, safe)), context,
+               done);
+    });
+}
+
+ArchiveImportResult ArchiveImportService::runFolder(const QString &folder, const QString &destination,
+                                                    const QString &albumName, bool safe)
+{
+    ArchiveImportResult result;
+    const auto manifest = readDownloadManifest(folder);
+    if (!manifest) {
+        result.code = QStringLiteral("BAD_REQUEST");
+        result.error = kNotADownload;
+        return result;
+    }
+    const bool favorite = destination == QLatin1String("favorites");
+    if (!favorite && destination != QLatin1String("album")) {
+        result.code = QStringLiteral("BAD_REQUEST");
+        result.error = QStringLiteral("Choose where to import");
+        return result;
+    }
+    QString album = albumName.trimmed();
+    if (!favorite && album.isEmpty())
+        album = manifest->name.trimmed().isEmpty() ? QStringLiteral("Download") : manifest->name.trimmed();
+    result.ok = true;
+    QDir(backend().paths().originals()).mkpath(QStringLiteral("."));
+    QDir(backend().paths().tmp()).mkpath(QStringLiteral("."));
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+
+    for (const core::DownloadedPost &post : manifest->posts) {
+        if (m_cancel)
+            break;
+        if (safe && post.rating != QLatin1String("general")) {
+            ++result.skipped;
+            continue;
+        }
+        // The file must be the one the manifest describes.
+        const QString path = postFile(folder, post.file);
+        if (path.isEmpty() || post.sha256.isEmpty() || sha256Of(path) != post.sha256.toLower()) {
+            ++result.skipped;
+            continue;
+        }
+        ArchiveItem item;
+        item.source = post.source;
+        item.remoteId = post.id;
+        for (const auto &category : post.tags)
+            item.tags += category.second;
+        item.rating = post.rating;
+        item.width = post.width;
+        item.height = post.height;
+        item.byteSize = double(QFileInfo(path).size());
+        item.savedAt = double(now);
+        item.favorite = favorite;
+        if (!favorite)
+            item.albums = {album};
+        item.originalSha256 = post.sha256.toLower();
+
+        // Bytes first, as for archives: an original already stored is reused.
+        bool stored = false;
+        backend().db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("select relative_path, mime from media_objects where content_hash = ? "
+                                     "and state = 'ready'"));
+            q.addBindValue(item.originalSha256);
+            if (q.exec() && q.next()) {
+                const QString rel = q.value(0).toString();
+                if (QFileInfo(backend().paths().root + QLatin1Char('/') + rel).size() == qint64(item.byteSize)) {
+                    item.relativePath = rel;
+                    item.mime = q.value(1).toString();
+                    stored = true;
+                }
+            }
+        });
+        if (!stored) {
+            const QString temp = backend().paths().tmp() + QStringLiteral("/download-") + newId();
+            if (QFile::copy(path, temp) && sha256Of(temp) == item.originalSha256) {
+                item.mime = OriginalStore::sniffMediaMime(temp);
+                if (item.mime.isEmpty())
+                    item.mime = post.mime.isEmpty() ? QStringLiteral("application/octet-stream") : post.mime;
+                const QString ext = OriginalStore::extensionFor(post.file, item.mime);
+                if (auto *store = backend().service<OriginalStore>())
+                    item.relativePath = store->promoteFile(temp, item.originalSha256, ext);
+                stored = !item.relativePath.isEmpty();
+            }
+            if (!stored) {
+                QFile::remove(temp);
+                ++result.skipped;
+                continue;
+            }
+            ++result.originals;
+        }
+
+        ArchiveApplied applied;
+        backend().db().runBlocking([&](QSqlDatabase &db) {
+            // A post already in the library joins the collection under its own metadata.
+            const QString itemId = existingItem(db, item.source, item.remoteId);
+            library::PostMetadata metadata;
+            const bool known = !itemId.isEmpty() && library::metadataFromItem(db, itemId, &metadata);
+            applied = applyArchiveItem(db, item, true, known ? &metadata : nullptr);
+        });
+        if (!applied.ok) {
+            ++result.skipped;
+            continue;
+        }
+        for (const QString &id : applied.albumIds)
+            if (!result.touchedAlbums.contains(id))
+                result.touchedAlbums.append(id);
+        if (applied.existed)
+            ++result.existing;
+        else
+            ++result.imported;
+    }
+    return result;
 }
 
 ArchiveImportResult ArchiveImportService::run(const QString &zipPath, bool dryRun)

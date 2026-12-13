@@ -297,6 +297,7 @@ Item {
                         function (id) { page.sortMode = id; })
                 }
                 Item { Layout.fillWidth: true }
+                PbButton { text: qsTr("Import download…"); variant: "quiet"; onClicked: importDownload.choose() }
                 PbButton { text: qsTr("Create album"); iconName: "plus"; onClicked: createDialog.ask(qsTr("Create album"), "") }
             }
 
@@ -420,4 +421,6 @@ Item {
             });
         }
     }
+
+    ImportDownloadSheet { id: importDownload }
 }

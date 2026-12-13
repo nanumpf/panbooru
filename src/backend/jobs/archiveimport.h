@@ -84,7 +84,10 @@ struct ArchiveApplied {
     bool attached = false;     ///< An original was attached.
     QStringList albumIds;      ///< Albums that gained the item.
 };
-ArchiveApplied applyArchiveItem(QSqlDatabase &db, const ArchiveItem &item, bool attachOriginal);
+/// With `metadata`, the item is saved under that metadata (an item already in the library, from
+/// `library::metadataFromItem`) instead of the synthetic import metadata, and never conflicts.
+ArchiveApplied applyArchiveItem(QSqlDatabase &db, const ArchiveItem &item, bool attachOriginal,
+                                const library::PostMetadata *metadata = nullptr);
 
 struct ArchiveImportResult {
     bool ok = false;
@@ -96,7 +99,19 @@ struct ArchiveImportResult {
     int imported = 0;  ///< Items newly saved.
     int existing = 0;  ///< Items already saved; memberships merged.
     int originals = 0; ///< Original files stored.
+    int skipped = 0;   ///< Download folders: posts left out (file missing or changed, safe workspace).
     QStringList touchedAlbums; ///< Albums that gained items (for cover refresh).
+};
+
+/// What importing a Panbooru download folder (`.panbooru.json`, docs/features/search-downloads.md)
+/// would do.
+struct DownloadFolderPreview {
+    bool ok = false;
+    QString error;
+    QString name;
+    int posts = 0;        ///< Posts the manifest lists.
+    int existing = 0;     ///< Of those, already in the library (same source and id).
+    int missingFiles = 0; ///< Of those, without their file in the folder.
 };
 
 /// Archive import as a backend service (the app calls it from a menu action).
@@ -114,8 +129,23 @@ public:
     void importArchive(const QString &zipPath, bool dryRun, QObject *context,
                        std::function<void(const ArchiveImportResult &)> done);
 
+    /// Reads a download folder's manifest and counts what an import would find.
+    void previewDownloadFolder(const QString &folder, QObject *context,
+                               std::function<void(const DownloadFolderPreview &)> done);
+    /// Imports a download folder's posts with their files as originals into `destination`
+    /// (`favorites` | `album`; the album `albumName` is found or created by name). A post whose
+    /// file is missing or does not match its sha256 is skipped and counted; nothing is fetched.
+    /// A post already in the library (same source and id) joins the collection as it is. In a
+    /// safe workspace posts not rated General are skipped.
+    void importDownloadFolder(const QString &folder, const QString &destination, const QString &albumName,
+                              QObject *context, std::function<void(const ArchiveImportResult &)> done);
+
 private:
     ArchiveImportResult run(const QString &zipPath, bool dryRun);
+    ArchiveImportResult runFolder(const QString &folder, const QString &destination, const QString &albumName,
+                                  bool safe);
+    void finish(std::shared_ptr<ArchiveImportResult> result, QObject *context,
+                std::function<void(const ArchiveImportResult &)> done);
 
     QThreadPool m_pool;
     std::atomic<bool> m_cancel{false};

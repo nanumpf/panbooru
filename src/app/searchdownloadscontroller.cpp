@@ -2,6 +2,7 @@
 
 #include "appcontext.h"
 #include "backend/downloads/searchdownloadservice.h"
+#include "backend/jobs/archiveimport.h"
 #include "backend/source/sourceservice.h"
 #include "core/downloadquery.h"
 #include "core/exploresearch.h"
@@ -187,6 +188,56 @@ QString SearchDownloadsController::displayFolder(const QString &path) const
     if (path.startsWith(home + QLatin1Char('/')))
         return QLatin1Char('~') + path.mid(home.size());
     return path;
+}
+
+namespace
+{
+QString localFolder(const QUrl &folder)
+{
+    return folder.isLocalFile() ? folder.toLocalFile() : folder.toString();
+}
+} // namespace
+
+void SearchDownloadsController::previewImport(const QUrl &folder, const QJSValue &callback)
+{
+    auto *archives = service<backend::jobs::ArchiveImportService>();
+    if (!archives)
+        return;
+    QPointer<SearchDownloadsController> guard(this);
+    archives->previewDownloadFolder(
+        localFolder(folder), this,
+        [guard, callback](const backend::jobs::DownloadFolderPreview &p) {
+            if (!guard)
+                return;
+            app::library::callJs(guard, callback,
+                                 {QVariantMap{{"ok", p.ok},
+                                              {"error", p.error},
+                                              {"name", p.name},
+                                              {"posts", p.posts},
+                                              {"existing", p.existing},
+                                              {"missingFiles", p.missingFiles}}});
+        });
+}
+
+void SearchDownloadsController::importFolder(const QUrl &folder, const QString &destination,
+                                             const QString &albumName, const QJSValue &callback)
+{
+    auto *archives = service<backend::jobs::ArchiveImportService>();
+    if (!archives)
+        return;
+    QPointer<SearchDownloadsController> guard(this);
+    archives->importDownloadFolder(localFolder(folder), destination, albumName, this,
+                                   [guard, callback](const backend::jobs::ArchiveImportResult &r) {
+                                       if (!guard)
+                                           return;
+                                       app::library::callJs(guard, callback,
+                                                            {QVariantMap{{"ok", r.ok},
+                                                                         {"imported", r.imported},
+                                                                         {"existing", r.existing},
+                                                                         {"originals", r.originals},
+                                                                         {"skipped", r.skipped},
+                                                                         {"message", r.error}}});
+                                   });
 }
 
 void SearchDownloadsController::act(const QString &id, const QString &action)
