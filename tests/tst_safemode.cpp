@@ -151,6 +151,76 @@ private slots:
         QVERIFY(r.isSafePost("2"));
         QVERIFY(r.isSafeRef("r:new"));
     }
+
+    // ---- tag suggestions (docs/superpowers/specs/2026-12-13-safe-mode-tag-suggestions-design.md)
+
+    void isLiteralSearchTag_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<bool>("literal");
+        QTest::newRow("hat") << "hat" << true;
+        QTest::newRow("kumi_(vtuber)") << "kumi_(vtuber)" << true;
+        QTest::newRow("re:zero") << "re:zero" << true;
+        QTest::newRow("-_-") << "-_-" << false;
+        QTest::newRow("~") << "~" << false;
+        QTest::newRow("*_(cosplay)") << "*_(cosplay)" << false;
+        QTest::newRow("{") << "{" << false;
+        QTest::newRow("}") << "}" << false;
+        QTest::newRow("space") << "a b" << false;
+        QTest::newRow("empty") << "" << false;
+    }
+    void isLiteralSearchTag()
+    {
+        QFETCH(QString, name);
+        QFETCH(bool, literal);
+        QCOMPARE(core::isLiteralSearchTag(name), literal);
+    }
+
+    void isTagShownInSafeMode_data()
+    {
+        QTest::addColumn<qint64>("general");
+        QTest::addColumn<qint64>("total");
+        QTest::addColumn<bool>("shown");
+        QTest::newRow("zero") << qint64(0) << qint64(100) << false;
+        QTest::newRow("fivePercent") << qint64(5) << qint64(100) << false;
+        QTest::newRow("tenPercent") << qint64(10) << qint64(100) << true;
+        QTest::newRow("half") << qint64(50) << qint64(100) << true;
+        QTest::newRow("generalAboveTotal") << qint64(120) << qint64(100) << true;
+        QTest::newRow("zeroTotal") << qint64(3) << qint64(0) << true;
+    }
+    void isTagShownInSafeMode()
+    {
+        QFETCH(qint64, general);
+        QFETCH(qint64, total);
+        QFETCH(bool, shown);
+        QCOMPARE(core::isTagShownInSafeMode(general, total), shown);
+    }
+
+    void isTagCheckFresh_data()
+    {
+        QTest::addColumn<qint64>("stored");
+        QTest::addColumn<qint64>("current");
+        QTest::addColumn<qint64>("ageMs");
+        QTest::addColumn<bool>("fresh");
+        const qint64 max = core::kTagCheckMaxAgeMs;
+        QTest::newRow("same") << qint64(1000) << qint64(1000) << qint64(0) << true;
+        QTest::newRow("plus20") << qint64(1000) << qint64(1200) << qint64(0) << true;
+        QTest::newRow("plus21") << qint64(1000) << qint64(1210) << qint64(0) << false;
+        QTest::newRow("minus21") << qint64(1000) << qint64(790) << qint64(0) << false;
+        QTest::newRow("storedZero") << qint64(0) << qint64(5) << qint64(0) << false;
+        QTest::newRow("bothZero") << qint64(0) << qint64(0) << qint64(0) << true;
+        QTest::newRow("old") << qint64(1000) << qint64(1000) << max + 1 << false;
+        QTest::newRow("edgeAge") << qint64(1000) << qint64(1000) << max << true;
+    }
+    void isTagCheckFresh()
+    {
+        QFETCH(qint64, stored);
+        QFETCH(qint64, current);
+        QFETCH(qint64, ageMs);
+        QFETCH(bool, fresh);
+        const qint64 now = qint64(2000000000000);
+        QCOMPARE(core::isTagCheckFresh(stored, current, now - ageMs, now), fresh);
+    }
 };
 
 QTEST_GUILESS_MAIN(TstSafeMode)

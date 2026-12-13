@@ -47,4 +47,28 @@ QString stripRatingTerms(const QString &query)
     return tidyQueryGroups(list.join(QLatin1Char(' ')));
 }
 
+bool isLiteralSearchTag(QStringView name)
+{
+    if (name.isEmpty() || name.front() == u'-' || name.front() == u'~')
+        return false;
+    for (const QChar c : name)
+        if (c == u'*' || c == u'{' || c == u'}' || c.isSpace())
+            return false;
+    return true;
+}
+
+bool isTagShownInSafeMode(qint64 generalCount, qint64 total)
+{
+    if (generalCount <= 0)
+        return false;
+    return total <= 0 || generalCount * 10 >= total;
+}
+
+bool isTagCheckFresh(qint64 storedTotal, qint64 currentTotal, qint64 checkedAtMs, qint64 nowMs)
+{
+    if (nowMs - checkedAtMs > kTagCheckMaxAgeMs)
+        return false;
+    return qAbs(currentTotal - storedTotal) * 5 <= storedTotal;
+}
+
 } // namespace panbooru::core
