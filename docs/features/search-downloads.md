@@ -6,7 +6,8 @@ no items, no favorites, no album, no stored originals. The work runs as a durabl
 bar, can be paused, and continues after a crash or restart. A manifest in the folder carries
 Panbooru metadata, so another Panbooru can import the folder.
 
-Status: being implemented ([plan](../superpowers/plans/2026-12-13-search-downloads.md)).
+Status: implemented (13 December 2026, [plan](../superpowers/plans/2026-12-13-search-downloads.md)).
+What changed while building it is under [Built](#built) at the end.
 
 ## What the owner asked for
 
@@ -216,3 +217,29 @@ workspace names.
    the destination needs a security-scoped bookmark to resume after a restart.
 3. Should **favorites lists** (`fav:<user>`), pools and other source kinds be downloadable the same
    way? They fit the descriptor, but `fav:` sees only about 25k posts.
+
+## Built
+
+The design above shipped with these changes and findings:
+
+- **Posts already in the library on import.** Importing a download folder adds a post that is
+  already saved (same source and id, for example saved from Gelbooru) to the chosen favorites or
+  album as the item it is, and counts it as `already in your library`. Only new posts get the
+  import's own metadata.
+- **A manifest with a file name that leaves the folder** (`../x`, a slash) is refused as a whole:
+  `This folder is not a Panbooru download`.
+- **Retry skipped**: a post that is gone from Gelbooru stays skipped with `Deleted on Gelbooru`.
+- **Pause all and Resume all** in the task popover also pause and resume search downloads.
+- **Finished cards** stay until dismissed; a download that was already done when the app started
+  gets no toast.
+- **The sheet**: `All`/`Newest` and `Include`/`Leave out` are drop-downs, and the count with `Size
+  is known once it runs` sits under the rows (the dialog's footer holds only its buttons). The
+  name preview guesses the extension from the post's media type, because Explore posts carry no
+  file URL; the download itself uses the file's real extension. `Download all…` in the sidebar has
+  no loaded posts to preview, so it shows no example names.
+- **Name collisions**: a post whose transfer fails gives its name back, so the next attempt uses
+  the same name rather than ` (2)`.
+- **(verify) items.** The id walk's terms next to `{a ~ b}` groups and a query's own `id:` terms
+  are covered by unit tests of the query text (`batchTagsKeepsGroupsAndUserIdTerms`); how
+  Gelbooru answers them was not checked against the live site. Downloads stay one file at a time;
+  two in parallel was not tried.

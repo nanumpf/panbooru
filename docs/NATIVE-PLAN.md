@@ -154,6 +154,7 @@ Two durable queues in SQLite, resumed on startup:
 
 1. **Original downloads** (`jobs`): states queued, leased, done, failed, dismissed. Lease 30 s, retry delay 1 s with backoff, per-job progress, expected-hash check, temp file then atomic promote into `originals/`. Pause-all and resume-all remain. A crash is recovered by lease expiry.
 2. **Collection imports** (`collection_imports`): add or remove a search result or a Gelbooru favorites list into favorites or an album; page size 20; cursor and excluded ids persisted; lease 60 s.
+3. **Search downloads** (`search_downloads`, native only): every post of a search into a folder outside the library, walked by id in batches of 100, one file at a time, resumable; see [features/search-downloads.md](features/search-downloads.md).
 
 Native changes:
 
