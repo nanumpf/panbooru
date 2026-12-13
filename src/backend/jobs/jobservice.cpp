@@ -255,6 +255,7 @@ void JobService::pump()
                 m_wake.start(int(std::min<qint64>(claim->nextWakeMs + 10, 60'000)));
             if (m_active.isEmpty()) { // the batch is over
                 m_finishedBytes = 0;
+                m_finishedFiles = 0;
                 m_received = 0;
                 m_samples.clear();
             }
@@ -444,8 +445,10 @@ void JobService::release(const QString &id, bool completed)
 {
     QString itemId;
     if (Active *job = m_active.take(id)) {
-        if (completed)
+        if (completed) {
             m_finishedBytes += job->loaded;
+            ++m_finishedFiles;
+        }
         itemId = job->itemId;
         delete job;
     }
@@ -488,6 +491,7 @@ TransferInfo JobService::transfer(bool queueActive) const
     t.active = true;
     t.loaded = loaded;
     t.total = total;
+    t.filesDone = m_finishedFiles;
     if (m_samples.size() >= 2) {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         const auto &first = m_samples.front();
@@ -563,7 +567,8 @@ void JobService::replyJobs(Reply reply, bool withTransfer)
         }
         data.insert("transfer", t.active ? QJsonValue(QJsonObject{{"loaded", t.loaded},
                                                                   {"total", t.total},
-                                                                  {"bytesPerSecond", t.bytesPerSecond}})
+                                                                  {"bytesPerSecond", t.bytesPerSecond},
+                                                                  {"filesDone", t.filesDone}})
                                          : QJsonValue(QJsonValue::Null));
         data.insert("paused", m_paused);
         // Imports, then search downloads, each from its owner (empty when none is installed).

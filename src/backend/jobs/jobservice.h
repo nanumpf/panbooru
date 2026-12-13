@@ -31,6 +31,7 @@ struct TransferInfo {
     double loaded = 0;
     double total = 0;
     double bytesPerSecond = 0;
+    int filesDone = 0; ///< files finished in this batch (the task bar counts files, not bytes)
 };
 
 /// Durable queue of original downloads (docs/NATIVE-PLAN.md section 7).
@@ -156,6 +157,7 @@ private:
     // Transfer batch (the task bar's "x of y, z/s"). Finished files stay in the batch until the
     // queue drains, so the bar does not fall back when a file leaves.
     qint64 m_finishedBytes = 0;
+    int m_finishedFiles = 0;
     qint64 m_received = 0;
     std::deque<std::pair<qint64, qint64>> m_samples; ///< (ms since epoch, received) over ~4 s
 };

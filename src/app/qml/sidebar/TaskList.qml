@@ -130,7 +130,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: root.downloading
         icon: "download"
-        // Files left in the title, sizes and rate in the detail's two slots: no separators.
+        // Files left in the title, files done and rate in the detail's two slots: no separators.
         title: (root.dl.count || 0) === 1 ? qsTr("Downloading 1 original")
                                            : qsTr("Downloading %1 originals").arg(root.dl.count || 0)
         stateText: root.dl.percent >= 0 ? root.dl.percent + "%" : ""

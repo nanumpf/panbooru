@@ -152,6 +152,29 @@ private slots:
         }
     }
 
+    // The task bar counts files: a finished file stays in the batch's filesDone while others run.
+    void transferCountsFinishedFiles()
+    {
+        Env env(newDir());
+        env.svc<JobService>()->setGraceMs(0);
+        const QString fast = "https://img.example/images/aa/bb/f.png";
+        const QString slow = "https://img.example/images/aa/bb/s.png";
+        env.fetcher->files[fast] = png();
+        env.fetcher->files[slow] = encode(gradient(20, 20), "png");
+        env.fetcher->stall.insert(slow);
+        const QString fastItem = env.seedItem(fast);
+        const QString slowItem = env.seedItem(slow);
+        env.enqueue(slowItem, slow);
+        env.enqueue(fastItem, fast);
+        env.svc<JobService>()->kick();
+        QVERIFY(waitFor([&] { return env.jobState(fastItem) == "done"; }));
+        QVERIFY(waitFor([&] { return env.svc<JobService>()->activeCount() == 1; }));
+        const QJsonObject transfer =
+            svc::jobs(*env.backend).data.toObject().value("transfer").toObject();
+        QCOMPARE(transfer.value("filesDone").toInt(), 1);
+        env.fetcher->stall.clear();
+    }
+
     void cancelPauseAndResume()
     {
         Env env(newDir());

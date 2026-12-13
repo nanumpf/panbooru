@@ -131,6 +131,32 @@ private slots:
         QVERIFY(r.value("failed").toBool());
         QCOMPARE(r.value("caption").toString(), QStringLiteral("Download “blue_sky” failed"));
     }
+
+    // Original downloads count files, not bytes: one big file left does not hold the bar back.
+    void originalsCountFiles()
+    {
+        const QVariantList jobs{
+            QVariantMap{{"id", "j1"}, {"state", "leased"}, {"progress", 0.5}},
+            QVariantMap{{"id", "j2"}, {"state", "queued"}, {"progress", 0}},
+        };
+        // 3 files done (2 MB), the leased one half of 98 MB: bytes say 51%, files say 70%.
+        const QVariantMap data{
+            {"jobs", jobs},
+            {"transfer", QVariantMap{{"loaded", 51e6},
+                                     {"total", 100e6},
+                                     {"bytesPerSecond", 1e6},
+                                     {"filesDone", 3}}},
+            {"paused", false},
+            {"imports", QVariantList()},
+            {"searchDownloads", QVariantList()}};
+        TaskLogic logic;
+        const QVariantMap r = logic.update(data);
+        const QVariantMap dl = r.value("downloads").toMap();
+        QCOMPARE(dl.value("percent").toInt(), 70);
+        QCOMPARE(dl.value("sizes").toString(), QStringLiteral("3 of 5"));
+        QCOMPARE(dl.value("rate").toString(), QStringLiteral("1.00 MB/s"));
+        QCOMPARE(r.value("percent").toInt(), 70);
+    }
 };
 
 QTEST_MAIN(TstTaskLogic)

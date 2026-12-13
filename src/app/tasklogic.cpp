@@ -46,6 +46,20 @@ int downloadPercent(const QVariantMap &d)
     return std::clamp(int(std::round(counted / total * 100)), 0, 99); // 100 only once done
 }
 
+/// Original downloads by count: files done in this batch plus each active file's own progress,
+/// over all files in the batch. Every file weighs the same, whatever its size. -1 before
+/// anything has moved.
+int originalsPercent(const QList<DownloadJob> &active, double filesDone)
+{
+    const double files = filesDone + double(active.size());
+    double counted = filesDone;
+    for (const DownloadJob &j : active)
+        counted += std::clamp(j.progress, 0.0, 1.0);
+    if (files <= 0 || counted <= 0)
+        return -1;
+    return std::clamp(int(std::round(counted / files * 100)), 0, active.isEmpty() ? 100 : 99);
+}
+
 QVariantMap downloadView(const QVariantMap &d)
 {
     const QString state = d.value("state").toString();
@@ -204,9 +218,11 @@ QVariantMap TaskLogic::update(const QVariant &data)
 
     // Mean percent over measurable parts.
     QList<int> parts;
-    if (!snap.jobs.isEmpty())
-        if (auto p = transferPercent(snap.transfer))
-            parts.append(*p);
+    const double filesDone =
+        data.toMap().value("transfer").toMap().value("filesDone").toDouble();
+    const int originals = activeJobs.isEmpty() ? -1 : originalsPercent(activeJobs, filesDone);
+    if (originals >= 0)
+        parts.append(originals);
     for (const auto &i : running)
         if (auto p = importProgress(i))
             parts.append(*p);
@@ -295,27 +311,14 @@ QVariantMap TaskLogic::update(const QVariant &data)
     // Downloads card.
     QVariantMap downloads;
     if (!activeJobs.isEmpty()) {
-        int dp = -1;
-        if (auto p = transferPercent(snap.transfer)) {
-            dp = *p;
-        } else {
-            double ratio = 0;
-            for (const auto &j : activeJobs)
-                ratio += j.progress;
-            ratio /= activeJobs.size();
-            if (ratio > 0)
-                dp = int(std::round(ratio * 100));
-        }
         downloads = {
             {"count", int(activeJobs.size())},
-            {"percent", dp},
+            {"percent", originals},
             {"detail", snap.transfer ? transferDetail(*snap.transfer) : QString()},
             // Split parts of `detail` so the card can lay them out in fixed slots.
-            {"sizes",
-             snap.transfer && snap.transfer->total > 0
-                 ? QStringLiteral("%1 of %2")
-                       .arg(formatBytes(snap.transfer->loaded), formatBytes(snap.transfer->total))
-                 : QString()},
+            {"sizes", QStringLiteral("%1 of %2")
+                          .arg(formatCount(filesDone),
+                               formatCount(filesDone + double(activeJobs.size())))},
             {"rate", snap.transfer && snap.transfer->bytesPerSecond > 0
                          ? formatBytes(snap.transfer->bytesPerSecond) + QStringLiteral("/s")
                          : QString()},
