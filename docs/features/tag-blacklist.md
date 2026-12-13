@@ -111,9 +111,9 @@ Both lists use the same field:
 - **"Blacklist on"**: when the search was sent with blacklisted tags, the search field shows the
   `eye` icon with a faint "Blacklist on" before the filter buttons. Its tooltip lists the
   tags that were left out, and the ones skipped because the query asks for them. Clicking it
-  runs the same search **without the blacklist**, as a new view (with its own progress); that
-  view shows "Blacklist off" in the same place, and clicking it runs the search with the
-  blacklist again. Nothing shows when the list is empty.
+  runs the same search again **without the blacklist**, in the same view (results and progress
+  start over); it then shows "Blacklist off" in the same place, and clicking that runs the
+  search with the blacklist again. Nothing shows when the list is empty.
 - **"Blacklist on, 312 hidden"**: how many posts the blacklist removed from the whole search.
   When the first page of a search that sent blacklist terms arrives, the app asks Gelbooru once
   more for the same search without the blacklist (one post, total only) and subtracts the page's

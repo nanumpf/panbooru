@@ -66,7 +66,9 @@
 ///   upstream tags, in memory only; later pages don't count again.
 /// - `toggledApplied(view)`: the applied map for "Search without the blacklist" (from an "on"
 ///   view) or "Search with the blacklist" (from an "off" view): same query and filters, the
-///   other blacklist state. Store it on a new view before that view loads.
+///   other blacklist state.
+/// - `toggleBlacklist(viewId)`: runs that view's search again in place with `toggledApplied`
+///   (a new search: results, progress and the hidden count start over).
 class ExploreSearch : public QObject
 {
     Q_OBJECT
@@ -135,6 +137,8 @@ public:
     Q_INVOKABLE QVariantMap tagActionFilters(const QVariantMap &view, bool keep) const;
     Q_INVOKABLE QVariantMap blacklistIndicator(const QVariantMap &view) const;
     Q_INVOKABLE QVariantMap toggledApplied(const QVariantMap &view) const;
+    /// Runs the view's search again in place with the other blacklist state (toggledApplied).
+    Q_INVOKABLE void toggleBlacklist(const QString &viewId);
 
 signals:
     void sourceChanged();
@@ -153,6 +157,8 @@ private:
     void fetchPage(const QString &tags, int page, const Filters &filters,
                    const panbooru::core::BlacklistList &blacklist, PageHandler handler);
     panbooru::core::BlacklistList currentBlacklist() const;
+    void restartWith(const QString &viewId, const QString &query, const QVariantMap &filters,
+                     const QVariantMap &applied);
     bool safeMode() const;
     void resolveWindow(const Filters &filters, WindowHandler handler);
     void onSearchFinished(int token, bool ok, const QVariantList &posts, double total);

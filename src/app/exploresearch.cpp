@@ -218,6 +218,24 @@ void ExploreSearch::stageDates(const QString &from, const QString &to)
 
 void ExploreSearch::restart(const QString &viewId, const QString &query, const QVariantMap &filters)
 {
+    // A new search: it takes the current blacklist and keeps it (docs/features/tag-blacklist.md).
+    restartWith(viewId, query, filters,
+                appliedMap(query, filtersFromMap(filters), currentBlacklist()));
+}
+
+void ExploreSearch::toggleBlacklist(const QString &viewId)
+{
+    if (!m_workspace)
+        return;
+    const QVariantMap view = m_workspace->viewById(viewId);
+    if (view.isEmpty())
+        return;
+    restartWith(viewId, view.value("query").toString(), filtersOf(view), toggledApplied(view));
+}
+
+void ExploreSearch::restartWith(const QString &viewId, const QString &query,
+                                const QVariantMap &filters, const QVariantMap &applied)
+{
     ++m_requestId;
     cancelSearches();
     m_ids.clear();
@@ -230,10 +248,8 @@ void ExploreSearch::restart(const QString &viewId, const QString &query, const Q
     m_batchError.clear();
     m_exhausted = false;
     changed();
-    // A new search: it takes the current blacklist and keeps it (docs/features/tag-blacklist.md).
     if (m_workspace)
-        m_workspace->setApplied(viewId,
-                                appliedMap(query, filtersFromMap(filters), currentBlacklist()));
+        m_workspace->setApplied(viewId, applied);
     load(viewId, query, filters);
 }
 

@@ -317,11 +317,7 @@ private slots:
         QCOMPARE(fx.countRequests().size(), 1);
 
         // "Blacklist off": no count.
-        const QVariantMap off = fx.search.toggledApplied(fx.workspace.activeViewMap());
-        const QString offId = fx.workspace.newView("cat", true);
-        fx.workspace.setApplied(offId, off);
-        fx.workspace.chooseView(offId);
-        fx.search.load(offId, "cat", fx.search.filtersOf(fx.workspace.activeViewMap()));
+        fx.search.toggleBlacklist(fx.workspace.activeViewMap().value("id").toString());
         QVERIFY(fx.waitIdle());
         QTest::qWait(100);
         QCOMPARE(fx.countRequests().size(), 1);
@@ -397,13 +393,13 @@ private slots:
         QVERIFY(fx.waitIdle());
         QCOMPARE(fx.lastTags(), QString("cat -gore -rating:explicit"));
 
-        // "Blacklist on" clicked: the same search without the blacklist, as a new view.
-        const QVariantMap off = fx.search.toggledApplied(fx.workspace.activeViewMap());
-        const QString offId = fx.workspace.newView("cat", true);
-        fx.workspace.setApplied(offId, off);
-        fx.workspace.chooseView(offId);
-        fx.search.load(offId, "cat", fx.search.filtersOf(fx.workspace.activeViewMap()));
+        // "Blacklist on" clicked: the same search without the blacklist, in the same view.
+        const QString viewId = fx.workspace.activeViewMap().value("id").toString();
+        const int views = fx.workspace.viewCount();
+        fx.search.toggleBlacklist(viewId);
         QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.workspace.viewCount(), views);
+        QCOMPARE(fx.workspace.activeViewMap().value("id").toString(), viewId);
         QCOMPARE(fx.lastTags(), QString("cat"));
         QCOMPARE(
             fx.search.blacklistIndicator(fx.workspace.activeViewMap()).value("state").toString(),
@@ -415,12 +411,13 @@ private slots:
 
         // "Blacklist off" clicked: with the current list again.
         fx.setBlacklist(list({"spider"}));
-        const QVariantMap on = fx.search.toggledApplied(fx.workspace.activeViewMap());
-        const QString onId = fx.workspace.newView("cat", true);
-        fx.workspace.setApplied(onId, on);
-        fx.search.load(onId, "cat", filters());
+        fx.search.toggleBlacklist(viewId);
         QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.workspace.viewCount(), views);
         QCOMPARE(fx.lastTags(), QString("cat -spider"));
+        QCOMPARE(
+            fx.search.blacklistIndicator(fx.workspace.activeViewMap()).value("state").toString(),
+            QString("on"));
     }
 
     void listSurvivesTheCheckpoint()

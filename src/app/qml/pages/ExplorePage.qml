@@ -136,19 +136,19 @@ Item {
         return lines.join("<br>");
     }
 
-    /// "Blacklist on" runs the same search without the blacklist as a new view (its own
-    /// progress) next to this one; "Blacklist off" runs it with the current list again, also as
-    /// a new view.
+    /// "Blacklist on" runs the same search again in this view without the blacklist;
+    /// "Blacklist off" runs it with the current list again.
     function toggleBlacklist() {
         const v = Workspace.activeView;
         if (!v.id || blacklistIndicator.state === "")
             return;
-        const applied = results.toggledApplied(v);
-        const id = Workspace.newView(v.query || "", true);
-        if (!id)
-            return;
-        Workspace.setApplied(id, applied);
-        Workspace.chooseView(id);
+        Selection.exit(v.id);
+        suggestions = [];
+        results.toggleBlacklist(v.id);
+        gallery.scrollToTop();
+        searchHidden = false;
+        floating = false;
+        syncRow();
     }
 
     Connections {
