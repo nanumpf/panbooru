@@ -249,6 +249,61 @@ private slots:
         drag(t, c, repeat(30, 60), 8, true, false);
         QVERIFY(t.offset() > 999 && t.offset() < 1000);
     }
+    void fingersDriveOffset()
+    {
+        SwipeTracker t;
+        setup(t);
+        t.setGain(2);
+        QCOMPARE(t.fingerScale(), 7.0);
+        t.feed(Begin, 0, 0, true, 0);
+        t.feed(Update, -40, 0, true, 8); // locks horizontal from the scroll delta
+        QCOMPARE(t.offset(), -80.0);
+        t.fingerTravel(-10, 16); // 10 mm x 7 px/mm x gain 2
+        QCOMPARE(t.offset(), -220.0);
+        // Once fingers report, scroll deltas no longer move the post.
+        t.feed(Update, -40, 0, true, 24);
+        QCOMPARE(t.offset(), -220.0);
+        t.fingerTravel(5, 32);
+        QCOMPARE(t.offset(), -150.0);
+    }
+    void fingersIgnoredWhenIdle()
+    {
+        SwipeTracker t;
+        setup(t);
+        t.fingerTravel(-10, 0);
+        QCOMPARE(t.offset(), 0.0);
+        QVERIFY(!t.dragging());
+        // Nor after a gesture was released (its inertia, panning, resting fingers).
+        Clock c;
+        drag(t, c, repeat(-10, 40), 40);
+        t.fingerTravel(-10, c.now + 10);
+        QCOMPARE(t.offset(), 0.0);
+    }
+    void fingersBeforeLockKeepVertical()
+    {
+        SwipeTracker t;
+        setup(t);
+        t.feed(Begin, 0, 0, true, 0);
+        t.fingerTravel(-0.5, 4);
+        t.feed(Update, 0, 20, true, 8);
+        QVERIFY(!t.dragging());
+        QCOMPARE(t.offset(), 0.0);
+    }
+    void fingersFlickCommits()
+    {
+        SwipeTracker t;
+        setup(t);
+        t.setGain(2);
+        QSignalSpy released(&t, &SwipeTracker::released);
+        t.feed(Begin, 0, 0, true, 0);
+        t.feed(Update, -10, 0, true, 8);
+        t.fingerTravel(-3, 16);
+        t.fingerTravel(-3, 24);
+        t.fingerTravel(-3, 32);
+        t.feed(End, 0, 0, true, 40);
+        QCOMPARE(released.count(), 1);
+        QCOMPARE(released.at(0).at(0).toInt(), 1);
+    }
     void wheelStepsPerNotch()
     {
         SwipeTracker t;

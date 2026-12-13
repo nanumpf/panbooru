@@ -143,6 +143,7 @@ bool SwipeTracker::feed(int phase, double dx, double dy, bool inverted, double t
     case Qt::ScrollBegin:
         m_samples.clear();
         m_rawX = m_rawY = 0;
+        m_fingerGesture = false;
         setOffset(0);
         setState(m_busy ? State::Ignored : State::Undecided);
         if (m_state == State::Undecided)
@@ -152,24 +153,8 @@ bool SwipeTracker::feed(int phase, double dx, double dy, bool inverted, double t
         if (m_state == State::Idle || m_state == State::Ignored)
             return m_state == State::Ignored;
         m_rawY += dy;
-        if (m_state == State::Horizontal && dx != 0 && (dx > 0) != (m_offset > 0)
-            && std::abs(m_offset) > easeFrom * m_width && (m_offset > 0 ? m_canPrevious : m_canNext)) {
-            // Turning back from the eased stretch: move the post at the gain right away (not
-            // after unwinding the finger travel the easing swallowed).
-            const double o = m_offset + dx * m_gain;
-            m_rawX = unease(o) / m_gain;
-        } else {
-            m_rawX += dx;
-        }
-        if (m_state == State::Undecided) {
-            if (std::max(std::abs(m_rawX), std::abs(m_rawY)) < axisLockPx)
-                return true;
-            setState(std::abs(m_rawX) > std::abs(m_rawY) ? State::Horizontal : State::Ignored);
-            if (m_state == State::Ignored)
-                return true;
-        }
-        setOffset(shown(m_rawX));
-        m_samples.append({timeMs, m_offset});
+        // Once the fingers report (macOS), they alone move the post horizontally.
+        applyX(m_fingerGesture ? 0 : dx, timeMs);
         return true;
     case Qt::ScrollEnd:
     case Qt::ScrollMomentum:
@@ -184,6 +169,45 @@ bool SwipeTracker::feed(int phase, double dx, double dy, bool inverted, double t
     default:
         return false;
     }
+}
+
+void SwipeTracker::applyX(double dx, double timeMs)
+{
+    if (m_state == State::Horizontal && dx != 0 && (dx > 0) != (m_offset > 0)
+        && std::abs(m_offset) > easeFrom * m_width && (m_offset > 0 ? m_canPrevious : m_canNext)) {
+        // Turning back from the eased stretch: move the post at the gain right away (not
+        // after unwinding the finger travel the easing swallowed).
+        const double o = m_offset + dx * m_gain;
+        m_rawX = unease(o) / m_gain;
+    } else {
+        m_rawX += dx;
+    }
+    if (m_state == State::Undecided) {
+        if (std::max(std::abs(m_rawX), std::abs(m_rawY)) < axisLockPx)
+            return;
+        setState(std::abs(m_rawX) > std::abs(m_rawY) ? State::Horizontal : State::Ignored);
+        if (m_state == State::Ignored)
+            return;
+    }
+    setOffset(shown(m_rawX));
+    m_samples.append({timeMs, m_offset});
+}
+
+void SwipeTracker::fingerTravel(double dxMm, double timeMs)
+{
+    if (m_state != State::Undecided && m_state != State::Horizontal)
+        return;
+    m_fingerGesture = true;
+    applyX(dxMm * m_fingerScale, timeMs);
+}
+
+void SwipeTracker::setFingerScale(double scale)
+{
+    scale = std::max(scale, 0.1);
+    if (scale == m_fingerScale)
+        return;
+    m_fingerScale = scale;
+    emit fingerScaleChanged();
 }
 
 int SwipeTracker::wheelSteps(double angleX, double angleY, bool inverted)

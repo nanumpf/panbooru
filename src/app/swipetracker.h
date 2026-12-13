@@ -28,6 +28,12 @@
 /// direction, offset >= 24 px); never toward a side with no neighbor. Momentum after that, a
 /// gesture begun while `busy`, and the rest of a `cancel`led gesture are ignored.
 ///
+/// Finger travel (macOS, `TrackpadFingers`): `fingerTravel(dxMm, timeMs)` during a gesture. From
+/// the first call in a gesture, the horizontal travel comes only from the fingers, at
+/// `fingerScale` px per mm before `gain` (7: what macOS reports for a slow swipe), so the post
+/// moves by real finger travel instead of the accelerated scroll deltas. Scroll events still
+/// begin and end the gesture and feed the vertical axis lock.
+///
 /// Unphased events (mouse wheel): `wheelSteps` returns whole steps (+ = next: wheel down or
 /// right), one per 120 units of angle delta on the dominant axis, keeping the remainder.
 class SwipeTracker : public QObject
@@ -39,6 +45,7 @@ class SwipeTracker : public QObject
     Q_PROPERTY(bool canNext READ canNext WRITE setCanNext NOTIFY canNextChanged FINAL)
     Q_PROPERTY(bool busy READ busy WRITE setBusy NOTIFY busyChanged FINAL)
     Q_PROPERTY(double gain READ gain WRITE setGain NOTIFY gainChanged FINAL)
+    Q_PROPERTY(double fingerScale READ fingerScale WRITE setFingerScale NOTIFY fingerScaleChanged FINAL)
     Q_PROPERTY(double offset READ offset NOTIFY offsetChanged FINAL)
     Q_PROPERTY(bool dragging READ dragging NOTIFY draggingChanged FINAL)
 public:
@@ -64,6 +71,8 @@ public:
     void setBusy(bool busy);
     double gain() const { return m_gain; }
     void setGain(double gain);
+    double fingerScale() const { return m_fingerScale; }
+    void setFingerScale(double scale);
     double offset() const { return m_offset; }
     bool dragging() const { return m_state == State::Horizontal; }
 
@@ -72,6 +81,8 @@ public:
     Q_INVOKABLE bool feed(int phase, double dx, double dy, bool inverted, double timeMs);
     /// One unphased wheel event: whole steps to take (+ = next).
     Q_INVOKABLE int wheelSteps(double angleX, double angleY, bool inverted);
+    /// Finger travel on the trackpad (mm, + = right) during a gesture; see the class comment.
+    Q_INVOKABLE void fingerTravel(double dxMm, double timeMs);
     /// Drops the live gesture without `released`; its remaining events are ignored.
     Q_INVOKABLE void cancel();
 
@@ -81,6 +92,7 @@ signals:
     void canNextChanged();
     void busyChanged();
     void gainChanged();
+    void fingerScaleChanged();
     void offsetChanged();
     void draggingChanged();
     void released(int step, double velocity);
@@ -97,6 +109,7 @@ private:
     double ease(double x) const;
     double unease(double o) const;
     double shown(double raw) const;
+    void applyX(double dx, double timeMs);
     double velocity() const;
     void release();
 
@@ -105,6 +118,8 @@ private:
     bool m_canNext = false;
     bool m_busy = false;
     double m_gain = 1;
+    double m_fingerScale = 7;
+    bool m_fingerGesture = false;
     State m_state = State::Idle;
     double m_rawX = 0;
     double m_rawY = 0;
