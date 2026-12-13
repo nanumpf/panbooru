@@ -15,73 +15,84 @@ preference, not a safety boundary: safe mode stays the hard guarantee, the black
 
 There are two lists: a **global** one shared by all workspaces, and one **per workspace**. The
 tags that apply in a workspace are the global list (if that workspace uses it) plus the
-workspace's own list.
+workspace's own list. Both are edited right in the section, so what applies is visible without
+opening anything.
 
-![Settings > Blacklist](img/tag-blacklist-settings.png)
+```
+Blacklist
+Gelbooru searches leave out posts with these tags. Space or a new line separates
+tags; # starts a comment line.
 
-- **Use global blacklist** is a per-workspace switch, on by default and on for new workspaces.
-  Off = this workspace ignores the global list. To drop a single global tag in one workspace,
-  turn the switch off and put the tags you want into the workspace's list.
-- **Edit global blacklist…** opens the editor on the global list. It stays enabled while the
-  switch is off (the list still applies to other workspaces); only the switch decides whether it
-  applies here. The dialog title says "Global blacklist" with "Applies to all workspaces".
-- **Edit blacklist for <workspace>…** opens the same editor on the current workspace's list.
-- Both buttons show the number of tags in their list as faint right-aligned text ("12 tags"),
-  so what applies is visible without opening anything.
-- **Clear** empties the workspace's list at once, without a confirmation dialog, and shows a
-  toast "Cleared blacklist for Main" with an Undo action button. Disabled when the list is empty.
-  There is no Clear for the global list (it can be emptied in the editor).
+Global                                                   Use in Main  [on]
+All workspaces that use it.
+┌────────────────────────────────────────────────────────────────────────┐
+│ # body horror                                                          │
+│ gore blood guts                                                        │
+│ -comic monochrome                               Ignored: no exceptions │
+└────────────────────────────────────────────────────────────────────────┘
+Main
+Only in Main.
+┌────────────────────────────────────────────────────────────────────────┐
+│ comic                                                                  │
+└────────────────────────────────────────────────────────────────────────┘
 
-  ![After Clear: toast with Undo](img/tag-blacklist-settings-cleared.png)
+In albums and favorites                                         [Blur ▾]
+```
+
+(The screenshots `img/tag-blacklist-settings*.png`, `img/tag-blacklist-editor*.png` show the
+earlier design with an editor dialog, until they are retaken.)
+
+- **Global** comes first, then the current workspace's list. Same order on phone.
+- **Use in <workspace>** in the Global heading is a per-workspace switch, on by default and on
+  for new workspaces. Off = this workspace ignores the global list; the global field is drawn
+  faded but stays editable (the list still applies to other workspaces). To drop a single global
+  tag in one workspace, turn the switch off and put the tags you want into the workspace's list.
+- There are no tag counts and no Clear: the tags themselves are on screen, and select all and
+  delete empties a list (Cmd+Z undoes it).
 - **In albums and favorites**: Blur (default), Hide, Show. There is no setting for searches:
   Gelbooru searches always leave blacklisted posts out (see Explore).
 - A safe workspace's lists cannot loosen safe mode, because safe mode filters first.
 
-### Editor
+### The list fields
 
-A dialog with one field, shared by the global and the workspace list:
+Both lists use the same field:
 
-![The editor on the global list](img/tag-blacklist-editor.png)
-
-- **Plain text, one tag per line**, in a field styled like the search field (not list rows or
-  pills: "text over pills"). Tags are colored by category as you type. Autocomplete is the
-  search field's (same popover, same keys: Up/Down, Tab/Enter inserts and starts a new line).
-- **A line is one tag** (`gore`) or one rating (`rating:explicit`, also `rating:e`). Each line
-  hides every post that has it. Nothing else is supported, because nothing else can be sent to
-  Gelbooru exactly (see Decisions). The editor keeps lines to one term instead of flagging them:
-  - **Space starts a new line** while typing, as a space ends a tag in the search field (tags
-    never contain spaces). Accepting a suggestion also moves to a new line. On a `#` comment line
-    Space types a space.
-  - **Pasted text is split** on whitespace, one term per line. If a pasted line had more than one
-    term, a note under the field says so ("Split 3 lines into 7 tags") with **Undo**, because in
-    a list copied from Gelbooru's own blacklist `blood guro` means "posts with both", and split
-    lines hide every `blood` post and every `guro` post. Undo restores the paste as it was; those
-    lines then get a wavy red underline and "Ignored: one tag per line" until edited. A paste of
-    single tags splits silently. Cmd+Z undoes either way.
-
-    ![After pasting a Gelbooru blacklist](img/tag-blacklist-editor-pasted.png)
-
-  - A line with a leading `-` (`-comic`, an exception) gets a wavy red underline and "Ignored: no
-    exceptions" at the right end of the line.
-  - Wildcards (`*`) get the same treatment: "Ignored: no wildcards".
-  - Blank lines and lines starting with `#` are ignored (comments).
+- **Plain text**, in a field styled like the search field (not list rows or pills: "text over
+  pills"). Tags are colored by category as you type. Autocomplete is the search field's (same
+  popover, same keys: Up/Down, Tab/Enter inserts the tag and a space).
+- **Spaces and new lines both separate terms.** A term is a tag (`gore`) or a rating
+  (`rating:explicit`, also `rating:e`), and each term hides every post that has it. Several tags
+  on one line are not combined: `blood guro` hides every `blood` post and every `guro` post,
+  unlike a line in Gelbooru's own blacklist, where it means "posts with both". Lines are only for
+  grouping. Nothing else is supported, because nothing else can be sent to Gelbooru exactly (see
+  Decisions).
+  - A term with a leading `-` (`-comic`, an exception) gets a wavy red underline, and its line
+    "Ignored: no exceptions" at the right end.
+  - Wildcards (`*`) get the same treatment: "Ignored: no wildcards". A line with two different
+    reasons shows both.
+  - A line whose first non-space character is `#` is a comment. A `#` later in a line is part of
+    a term.
+  - Pasted text is inserted as it is: no splitting and no note.
   - Case-insensitive. Multi-word tags use underscores (`long_hair`), as in searches.
+- **The field grows with its text**, with no inner scrolling: the Settings page is the only
+  scroller, and it keeps the line being typed (and its suggestions) in view, above the on-screen
+  keyboard on phone.
 - **Tag check (not in the first version).** `SourceService::tags(names)` returns no alias
-  data and Gelbooru's tag API has none, so the first version ships without the check: no line
+  data and Gelbooru's tag API has none, so the first version ships without the check: no term
   is marked as an alias or unknown. It needs an alias lookup first; the plan below stays as
-  the target. When the editor opens and after each edit, the backend looks up all lines at
-  once with `SourceService::tags(names)` (one request for the whole list, cached per name), not
-  through autocomplete.
+  the target. After each edit, the backend looks up all tags at once with
+  `SourceService::tags(names)` (one request for the whole list, cached per name), not through
+  autocomplete.
   - **Aliases** get a faint underline and "alias of kneeling", with a one-click **Use kneeling**
-    that replaces the line. An alias works in Gelbooru searches (Gelbooru resolves it), but saved
+    that replaces the term. An alias works in Gelbooru searches (Gelbooru resolves it), but saved
     posts carry canonical tags, so it would never blur anything in albums and favorites.
   - **Unknown tags** (neither a tag nor an alias on Gelbooru, and on no saved post) get a faint
-    underline and "unknown tag": usually a typo. The line still saves.
+    underline and "unknown tag": usually a typo. The term still saves.
   - While offline or before the lookup answers, nothing is marked.
-- **Saved as you type** (debounced 600 ms), "Saved" flashes in the header like other settings.
-  Done closes the dialog.
-- No per-tag hit counts: an unused line costs nothing, and the usual causes of a dead line (a typo
-  or an alias) are caught by the tag check as it is typed.
+- **Saved as you type** (debounced 600 ms) and at once when the field loses focus; "Saved"
+  flashes in the page header like other settings.
+- No per-tag hit counts: an unused term costs nothing, and the usual causes of a dead term (a
+  typo or an alias) are caught by the tag check as it is typed.
 
 ### Explore: left out upstream
 
@@ -164,8 +175,8 @@ appear as usual.
 
 ## Architecture fit
 
-- **core/** `blacklist.{h,cpp}` (QtCore, unit-tested): `parseList(text) -> {tags, ratings,
-  lineErrors}`, `effectiveList(global, useGlobal, workspace)`, `upstreamTerms(list, query,
+- **core/** `blacklist.{h,cpp}` (QtCore, unit-tested): `parseList(text) -> {list: {tags, ratings},
+  terms}` (every term with its line and position, errors included), `effectiveList(global, useGlobal, workspace)`, `upstreamTerms(list, query,
   ratings, safe) -> QStringList` (the `-term`s to send, minus the ones the query asks for), and
   `matches(list, tags, rating)` (a hash lookup per tag).
 - **Storage**: lists are library data shared by workspaces, so they live in SQLite, not `Prefs`:
@@ -184,10 +195,9 @@ appear as usual.
   - `library/search.cpp`: `SearchSpec.blacklist` with mode; one more check in the loop next to
     `safeOnly`.
   - Media is not gated: blurred thumbnails load normally and are blurred in QML.
-- **App/QML**: `SettingsPage.qml` (Blacklist section: switch, the two edit buttons with tag
-  counts, Clear with an undo toast, the collections mode), new `BlacklistEditorDialog.qml`
-  (editor with tag coloring, line errors, the alias and unknown-tag check and the search
-  autocomplete, used for both lists), `SearchRow.qml` ("Blacklist on/off" with its tooltip
+- **App/QML**: `SettingsPage.qml` (Blacklist section: the switch, both lists edited in place,
+  the collections mode), `BlacklistField.qml` (a list field with tag coloring, ignored-term
+  marks and the search autocomplete, used for both lists), `SearchRow.qml` ("Blacklist on/off" with its tooltip
   and action), `GalleryTile.qml` blur layer (the thumbnail decoded small and scaled up, cached),
   `ViewerStage.qml` blurred state. `exploresearch` copies the current list into the
   `AppliedView` when a new search is applied.
@@ -200,7 +210,8 @@ appear as usual.
   every position include the hidden posts, so "N left" counts posts that will never be shown, a
   search whose last posts are hidden never finishes, and pages shrink so the gallery has to fetch
   extra pages. Sending `-tag` keeps all of it exact. Safe mode already rewrites queries.
-- **One tag per line.** Hiding posts that have *both* `a` and `b` would need "`-a` OR `-b`", and
+- **One tag per term.** (Earlier "one tag per line"; a line may now hold several terms, each on
+  its own.) Hiding posts that have *both* `a` and `b` would need "`-a` OR `-b`", and
   an exception (`blood -comic`) would need "`-blood` OR `comic`". Gelbooru's OR groups don't
   work, so neither can be sent; matching them locally would bring back the broken counts for
   those lines. Combinations and negations were therefore dropped.
@@ -214,9 +225,12 @@ appear as usual.
 
 ## Alternatives considered
 
-- **Flag multi-term lines in red instead of splitting them.** Lets the owner type a line the
-  editor will then ignore; Space-as-new-line makes that line impossible to type, and the paste
-  note covers the one case where splitting changes the meaning.
+- **One term per line, enforced by the editor** (Space started a new line, pastes were split
+  with a note and Undo). Shipped first; replaced because it made the lists long once both were
+  edited in place, and the split note only warned about a Gelbooru paste instead of changing
+  anything. Several tags on a line now simply mean several terms.
+- **Editor dialogs behind "Edit…" buttons with tag counts.** What applied in a workspace was not
+  visible without opening a dialog.
 
 - **Local filtering with reveal and an "N hidden" count.** See Decisions: breaks totals,
   progress and paging.
