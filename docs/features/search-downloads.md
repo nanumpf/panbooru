@@ -237,5 +237,11 @@ The design above shipped with these changes and findings:
   the same name rather than ` (2)`.
 - **(verify) items.** The id walk's terms next to `{a ~ b}` groups and a query's own `id:` terms
   are covered by unit tests of the query text (`batchTagsKeepsGroupsAndUserIdTerms`); how
-  Gelbooru answers them was not checked against the live site. Downloads stay one file at a time;
-  two in parallel was not tried.
+  Gelbooru answers them was not checked against the live site.
+- **Three files at a time**, like original downloads: small files spend most of their time on
+  the round trip. A rate-limited file waits and tries again; the others carry on. Pause lets the
+  files in flight finish.
+- **Fresh connections every 16 MB.** Gelbooru's image hosts serve a connection at several MB/s
+  for its first 20 to 40 MB and at about 0.6 MB/s after that, so a long download on one kept-alive
+  connection crawled. The fetcher moves media to a new connection after 16 MB (all media, not
+  just downloads).

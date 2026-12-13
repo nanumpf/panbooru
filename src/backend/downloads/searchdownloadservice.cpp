@@ -35,6 +35,9 @@ qint64 nowMs()
 }
 
 constexpr int kMaxAttempts = 3;
+/// Posts in flight at once. One connection runs at what a single CDN stream gives; older posts
+/// are larger, so one at a time slows a long download down as it goes.
+constexpr int kParallel = 3;
 constexpr int kTagLookupChunk = 500;
 const QString kPartSuffix = QStringLiteral(".panbooru-part");
 
@@ -93,16 +96,22 @@ struct SearchDownloadService::Run {
     int counted = 0;     ///< Posts written or skipped so far (for the limit).
     QList<DownloadPost> posts;
     QHash<QString, QString> categories;
-    int index = 0;
-    int attempts = 0;
+    int next = 0; ///< Index in `posts` of the next post to start.
+    QList<std::shared_ptr<Slot>> inFlight; ///< Posts in flight.
     int apiAttempts = 0;
     std::optional<qint64> lowest;
     std::optional<qint64> total;
     bool last = false;
     bool finished = false; ///< The row ended (done, failed or removed).
-    QString part;          ///< The current `.panbooru-part` file.
-    QString name;          ///< The name chosen for the current post (released if it fails).
+    bool stopping = false; ///< Failing, pausing or cancelling: nothing new starts.
     std::shared_ptr<std::atomic_bool> abort = std::make_shared<std::atomic_bool>(false);
+};
+
+/// One post in flight.
+struct SearchDownloadService::Slot {
+    int index = 0;
+    int attempts = 0;
+    QString name; ///< The name chosen for the post (released if it fails).
 };
 
 /// What writing one post on the pool came to.
@@ -797,8 +806,7 @@ void SearchDownloadService::takeBatch(std::shared_ptr<Run> run, QList<DownloadPo
                     run->last = true;
                 }
             }
-            run->index = 0;
-            run->attempts = 0;
+            run->next = 0;
             run->categories.clear();
             QStringList names;
             QSet<QString> seen;
@@ -816,7 +824,7 @@ void SearchDownloadService::lookupCategories(std::shared_ptr<Run> run, QStringLi
 {
     auto *source = backend().service<SourceService>();
     if (names.isEmpty() || !source) {
-        processNext(run);
+        fill(run);
         return;
     }
     const QStringList chunk = names.mid(0, kTagLookupChunk);
@@ -830,19 +838,48 @@ void SearchDownloadService::lookupCategories(std::shared_ptr<Run> run, QStringLi
     });
 }
 
-void SearchDownloadService::processNext(std::shared_ptr<Run> run)
+bool SearchDownloadService::live(const std::shared_ptr<Run> &run) const
 {
-    if (!current(run))
+    return current(run) && !run->stopping;
+}
+
+void SearchDownloadService::fill(std::shared_ptr<Run> run)
+{
+    if (!live(run))
         return;
     if (m_pending != Pending::None) {
-        stopRun(run);
+        // Pause lets the posts in flight finish; cancel has aborted them.
+        if (run->inFlight.isEmpty()) {
+            run->stopping = true;
+            stopRun(run);
+        }
         return;
     }
-    if (run->index >= run->posts.size()) {
+    while (run->inFlight.size() < kParallel && run->next < run->posts.size()) {
+        auto slot = std::make_shared<Slot>();
+        slot->index = run->next++;
+        run->inFlight.append(slot);
+        startPost(run, slot);
+    }
+    if (run->inFlight.isEmpty())
         finishBatch(run);
+}
+
+void SearchDownloadService::release(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot)
+{
+    run->inFlight.removeOne(slot);
+    fill(run);
+}
+
+void SearchDownloadService::startPost(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot)
+{
+    if (!live(run))
+        return;
+    if (m_pending != Pending::None) {
+        release(run, slot);
         return;
     }
-    const DownloadPost post = run->posts.at(run->index);
+    const DownloadPost post = run->posts.at(slot->index);
     core::TemplatePost tp;
     tp.id = QString::number(post.id);
     tp.md5 = post.md5;
@@ -873,61 +910,75 @@ void SearchDownloadService::processNext(std::shared_ptr<Run> run)
                 *library = info.absolutePath;
         },
         this,
-        [this, run, post, base, library] {
-            if (!current(run))
+        [this, run, slot, post, base, library] {
+            if (!live(run))
                 return;
-            // Pick the name on the pool: the folder is read there.
-            const QSet<QString> taken = run->names;
-            const QString folder = run->row.folder;
-            auto chosen = std::make_shared<QString>();
-            auto adopted = std::make_shared<bool>(false);
-            auto missing = std::make_shared<bool>(false);
-            m_pool.start([this, run, post, base, library, taken, folder, chosen, adopted, missing] {
-                const QDir dir(folder);
-                if (!dir.exists()) {
-                    *missing = true;
-                } else {
-                    for (int n = 1;; ++n) {
-                        const QString candidate = n == 1 ? base : core::numberedName(base, n);
-                        if (taken.contains(candidate.toCaseFolded()))
-                            continue;
-                        const QString path = dir.filePath(candidate);
-                        if (QFileInfo::exists(path)) {
-                            if (hashFile(path, QCryptographicHash::Md5) == post.md5) {
-                                *chosen = candidate;
-                                *adopted = true;
-                                break;
-                            }
-                            continue;
-                        }
-                        *chosen = candidate;
-                        break;
-                    }
-                }
-                QMetaObject::invokeMethod(this, [this, run, chosen, adopted, missing, library] {
-                    if (!current(run))
-                        return;
-                    if (*missing) {
-                        failRow(run, QStringLiteral("Folder is not available"));
-                        return;
-                    }
-                    run->names.insert(chosen->toCaseFolded());
-                    run->name = *chosen;
-                    transfer(run, *chosen, *adopted, *library);
-                });
-            });
+            pickName(run, slot, base, *library);
         });
 }
 
-void SearchDownloadService::transfer(std::shared_ptr<Run> run, const QString &name, bool adopted,
+void SearchDownloadService::pickName(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot,
+                                     const QString &base, const QString &libraryPath)
+{
+    // Pick the name on the pool: the folder is read there.
+    const DownloadPost post = run->posts.at(slot->index);
+    const QSet<QString> taken = run->names;
+    const QString folder = run->row.folder;
+    auto chosen = std::make_shared<QString>();
+    auto adopted = std::make_shared<bool>(false);
+    auto missing = std::make_shared<bool>(false);
+    m_pool.start([this, run, slot, post, base, libraryPath, taken, folder, chosen, adopted,
+                  missing] {
+        const QDir dir(folder);
+        if (!dir.exists()) {
+            *missing = true;
+        } else {
+            for (int n = 1;; ++n) {
+                const QString candidate = n == 1 ? base : core::numberedName(base, n);
+                if (taken.contains(candidate.toCaseFolded()))
+                    continue;
+                const QString path = dir.filePath(candidate);
+                if (QFileInfo::exists(path)) {
+                    if (hashFile(path, QCryptographicHash::Md5) == post.md5) {
+                        *chosen = candidate;
+                        *adopted = true;
+                        break;
+                    }
+                    continue;
+                }
+                *chosen = candidate;
+                break;
+            }
+        }
+        QMetaObject::invokeMethod(
+            this, [this, run, slot, base, libraryPath, chosen, adopted, missing] {
+                if (!live(run))
+                    return;
+                if (*missing) {
+                    failRow(run, QStringLiteral("Folder is not available"));
+                    return;
+                }
+                // Another post in flight took this name meanwhile: pick again.
+                if (run->names.contains(chosen->toCaseFolded())) {
+                    pickName(run, slot, base, libraryPath);
+                    return;
+                }
+                run->names.insert(chosen->toCaseFolded());
+                slot->name = *chosen;
+                transfer(run, slot, *chosen, *adopted, libraryPath);
+            });
+    });
+}
+
+void SearchDownloadService::transfer(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot,
+                                     const QString &name, bool adopted,
                                      const QString &libraryPath)
 {
-    const DownloadPost post = run->posts.at(run->index);
+    const DownloadPost post = run->posts.at(slot->index);
     const QString folder = run->row.folder;
     const QString target = QDir(folder).filePath(name);
     const QString part = target + kPartSuffix;
     const QStringList kinds = run->row.sidecarKinds();
-    run->part = part;
 
     core::DownloadedPost record;
     record.id = QString::number(post.id);
@@ -950,7 +1001,7 @@ void SearchDownloadService::transfer(std::shared_ptr<Run> run, const QString &na
     }
 
     // Runs on the pool once the bytes are at `part` (or, adopted, already at `target`).
-    auto finalize = [this, run, record, target, part, folder, kinds, adopted]() mutable {
+    auto finalize = [this, run, slot, record, target, part, folder, kinds, adopted]() mutable {
         auto outcome = std::make_shared<Outcome>();
         auto classify = [&](QFileDevice::FileError error, const QString &fallback) {
             if (!QDir(folder).exists()) {
@@ -1003,7 +1054,8 @@ void SearchDownloadService::transfer(std::shared_ptr<Run> run, const QString &na
             if (ok)
                 outcome->post = record;
         }
-        QMetaObject::invokeMethod(this, [this, run, outcome] { settlePost(run, *outcome); });
+        QMetaObject::invokeMethod(this,
+                                  [this, run, slot, outcome] { settlePost(run, slot, *outcome); });
     };
 
     if (adopted) {
@@ -1011,7 +1063,7 @@ void SearchDownloadService::transfer(std::shared_ptr<Run> run, const QString &na
         return;
     }
     if (!libraryPath.isEmpty()) {
-        m_pool.start([this, run, libraryPath, part, folder, finalize]() mutable {
+        m_pool.start([this, run, slot, libraryPath, part, folder, finalize]() mutable {
             QFile::remove(part);
             QFile in(libraryPath);
             if (in.copy(part)) {
@@ -1030,19 +1082,20 @@ void SearchDownloadService::transfer(std::shared_ptr<Run> run, const QString &na
                 outcome->fail = Outcome::Fail::Unwritable;
                 outcome->message = QStringLiteral("Folder can't be written to");
             }
-            QMetaObject::invokeMethod(this, [this, run, outcome] { settlePost(run, *outcome); });
+            QMetaObject::invokeMethod(this,
+                                  [this, run, slot, outcome] { settlePost(run, slot, *outcome); });
         });
         return;
     }
     SafeFetcher *fetcher = backend().fetcher();
     if (!fetcher) {
-        postFailed(run, QStringLiteral("Gelbooru is not reachable"), m_retryMs, true);
+        postFailed(run, slot, QStringLiteral("Gelbooru is not reachable"), m_retryMs, true);
         return;
     }
     auto abort = run->abort;
     fetcher->download(
         post.fileUrl, FetchKind::Media, part, this, {},
-        [this, run, part, folder, finalize](const FetchResult &r) mutable {
+        [this, run, slot, part, folder, finalize](const FetchResult &r) mutable {
             if (!current(run))
                 return;
             if (r.ok()) {
@@ -1050,7 +1103,7 @@ void SearchDownloadService::transfer(std::shared_ptr<Run> run, const QString &na
                 return;
             }
             if (r.errorCode == QLatin1String("RATE_LIMITED")) {
-                postFailed(run, r.error, qMax<qint64>(r.retryAfterMs, m_retryMs), false);
+                postFailed(run, slot, r.error, qMax<qint64>(r.retryAfterMs, m_retryMs), false);
                 return;
             }
             // A transfer that failed because of the folder (gone, full, read-only) stops the
@@ -1059,7 +1112,7 @@ void SearchDownloadService::transfer(std::shared_ptr<Run> run, const QString &na
             const bool io = r.errorCode == QLatin1String("IO");
             const QString error =
                 r.error.isEmpty() ? QStringLiteral("HTTP %1").arg(r.status) : r.error;
-            m_pool.start([this, run, part, folder, folderError, io, error] {
+            m_pool.start([this, run, slot, part, folder, folderError, io, error] {
                 QFile::remove(part);
                 if (!QDir(folder).exists())
                     *folderError = QStringLiteral("Folder is not available");
@@ -1067,44 +1120,42 @@ void SearchDownloadService::transfer(std::shared_ptr<Run> run, const QString &na
                     *folderError = QStringLiteral("Disk full");
                 else if (io && !QFileInfo(folder).isWritable())
                     *folderError = QStringLiteral("Folder can't be written to");
-                QMetaObject::invokeMethod(this, [this, run, folderError, error] {
+                QMetaObject::invokeMethod(this, [this, run, slot, folderError, error] {
                     if (!current(run))
                         return;
                     if (!folderError->isEmpty())
                         failRow(run, *folderError);
                     else
-                        postFailed(run, error, -1, true);
+                        postFailed(run, slot, error, -1, true);
                 });
             });
         },
         [abort] { return abort->load(); });
 }
 
-void SearchDownloadService::settlePost(std::shared_ptr<Run> run, const Outcome &outcome)
+void SearchDownloadService::settlePost(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot,
+                                       const Outcome &outcome)
 {
     if (!current(run))
         return;
-    run->part.clear();
     switch (outcome.fail) {
     case Outcome::Fail::None: {
-        run->name.clear();
+        slot->name.clear();
         const QString id = run->row.id;
         const core::DownloadedPost post = outcome.post;
         backend().db().run([id, post](QSqlDatabase &db) { recordWritten(db, id, post, nowMs()); },
                            this,
-                           [this, run] {
+                           [this, run, slot] {
                                if (!current(run))
                                    return;
                                ++run->counted;
-                               ++run->index;
-                               run->attempts = 0;
                                changed();
-                               processNext(run);
+                               release(run, slot);
                            });
         return;
     }
     case Outcome::Fail::Post:
-        postFailed(run, outcome.message, -1, true);
+        postFailed(run, slot, outcome.message, -1, true);
         return;
     default:
         failRow(run, outcome.message);
@@ -1112,27 +1163,28 @@ void SearchDownloadService::settlePost(std::shared_ptr<Run> run, const Outcome &
     }
 }
 
-void SearchDownloadService::postFailed(std::shared_ptr<Run> run, const QString &error,
-                                       qint64 waitMs, bool chargeAttempt)
+void SearchDownloadService::postFailed(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot,
+                                       const QString &error, qint64 waitMs, bool chargeAttempt)
 {
-    if (!current(run))
+    if (!live(run))
         return;
-    if (!run->name.isEmpty()) {
-        run->names.remove(run->name.toCaseFolded());
-        run->name.clear();
+    if (!slot->name.isEmpty()) {
+        run->names.remove(slot->name.toCaseFolded());
+        slot->name.clear();
     }
     if (m_pending != Pending::None) {
-        processNext(run);
+        release(run, slot);
         return;
     }
     if (chargeAttempt)
-        ++run->attempts;
-    if (!chargeAttempt || run->attempts < kMaxAttempts) {
-        const qint64 wait = waitMs >= 0 ? waitMs : qint64(m_retryMs) * (run->attempts <= 1 ? 1 : 2);
-        QTimer::singleShot(wait, this, [this, run] { processNext(run); });
+        ++slot->attempts;
+    if (!chargeAttempt || slot->attempts < kMaxAttempts) {
+        const qint64 wait =
+            waitMs >= 0 ? waitMs : qint64(m_retryMs) * (slot->attempts <= 1 ? 1 : 2);
+        QTimer::singleShot(wait, this, [this, run, slot] { startPost(run, slot); });
         return;
     }
-    const DownloadPost post = run->posts.at(run->index);
+    const DownloadPost post = run->posts.at(slot->index);
     const QString id = run->row.id;
     const QJsonObject info{{"rating", post.rating}, {"md5", post.md5}};
     backend().db().run(
@@ -1140,14 +1192,12 @@ void SearchDownloadService::postFailed(std::shared_ptr<Run> run, const QString &
             recordSkipped(db, id, post.id, info, error, nowMs());
         },
         this,
-        [this, run] {
+        [this, run, slot] {
             if (!current(run))
                 return;
             ++run->counted;
-            ++run->index;
-            run->attempts = 0;
             changed();
-            processNext(run);
+            release(run, slot);
         });
 }
 
@@ -1228,8 +1278,11 @@ void SearchDownloadService::writeManifest(const DownloadRow &row, std::function<
 
 void SearchDownloadService::failRow(std::shared_ptr<Run> run, const QString &message)
 {
-    if (!current(run))
+    if (!live(run))
         return;
+    // The other posts in flight stop; their parts are removed when the row runs again.
+    run->stopping = true;
+    run->abort->store(true);
     writeManifest(run->row, [this, run, message] {
         if (!current(run))
             return;
@@ -1252,36 +1305,24 @@ void SearchDownloadService::failRow(std::shared_ptr<Run> run, const QString &mes
 void SearchDownloadService::stopRun(std::shared_ptr<Run> run)
 {
     const bool cancel = m_pending == Pending::Cancel;
-    const QString part = run->part;
-    run->part.clear();
-    // Paused or cancelled: the manifest lists what is finished; a cancelled row goes away.
-    auto removePart = [this, part](std::function<void()> then) {
-        if (part.isEmpty()) {
-            then();
+    run->stopping = true;
+    // Paused or cancelled with no post in flight: the manifest lists what is finished; a
+    // cancelled row goes away.
+    writeManifest(run->row, [this, run, cancel] {
+        if (!current(run))
+            return;
+        if (!cancel) {
+            endRun(run);
             return;
         }
-        m_pool.start([this, part, then] {
-            QFile::remove(part);
-            QMetaObject::invokeMethod(this, then);
-        });
-    };
-    removePart([this, run, cancel] {
-        writeManifest(run->row, [this, run, cancel] {
-            if (!current(run))
-                return;
-            if (!cancel) {
-                endRun(run);
-                return;
-            }
-            const QString id = run->row.id;
-            backend().db().run([id](QSqlDatabase &db) { deleteDownload(db, id); }, this,
-                               [this, run] {
-                                   if (!current(run))
-                                       return;
-                                   run->finished = true;
-                                   endRun(run);
-                               });
-        });
+        const QString id = run->row.id;
+        backend().db().run([id](QSqlDatabase &db) { deleteDownload(db, id); }, this,
+                           [this, run] {
+                               if (!current(run))
+                                   return;
+                               run->finished = true;
+                               endRun(run);
+                           });
     });
 }
 

@@ -77,6 +77,7 @@ private:
         QJsonObject search;
     };
     struct Run;
+    struct Slot;
     struct Outcome;
     enum class Pending { None, Pause, Cancel };
 
@@ -91,12 +92,19 @@ private:
     void finishSkipped(std::shared_ptr<Run> run);
     void takeBatch(std::shared_ptr<Run> run, QList<downloads::DownloadPost> posts);
     void lookupCategories(std::shared_ptr<Run> run, QStringList names);
-    void processNext(std::shared_ptr<Run> run);
-    void transfer(std::shared_ptr<Run> run, const QString &name, bool adopted,
+    /// Starts posts until `kParallel` are in flight; finishes the batch when none are left.
+    void fill(std::shared_ptr<Run> run);
+    /// A post settled (written, skipped or dropped by a pause): its slot frees up.
+    void release(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot);
+    void startPost(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot);
+    void pickName(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot, const QString &base,
                   const QString &libraryPath);
-    void settlePost(std::shared_ptr<Run> run, const Outcome &outcome);
-    void postFailed(std::shared_ptr<Run> run, const QString &error, qint64 waitMs,
-                    bool chargeAttempt);
+    void transfer(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot, const QString &name,
+                  bool adopted, const QString &libraryPath);
+    void settlePost(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot,
+                    const Outcome &outcome);
+    void postFailed(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot, const QString &error,
+                    qint64 waitMs, bool chargeAttempt);
     void finishBatch(std::shared_ptr<Run> run);
     void failRow(std::shared_ptr<Run> run, const QString &message);
     void stopRun(std::shared_ptr<Run> run);
@@ -108,6 +116,8 @@ private:
     bool deferWhileClaiming(std::function<void()> action);
     void writeManifest(const downloads::DownloadRow &row, std::function<void()> then);
     bool current(const std::shared_ptr<Run> &run) const;
+    /// Current and not stopping.
+    bool live(const std::shared_ptr<Run> &run) const;
     void act(const QString &id, const QString &from, const QString &to, Reply reply,
              bool kickAfter);
     void replyView(const QString &id, Reply reply);

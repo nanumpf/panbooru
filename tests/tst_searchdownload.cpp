@@ -315,6 +315,22 @@ private slots:
         QCOMPARE(fake->downloadsOf("1003.jpg"), 0);
     }
 
+    // Several files at a time: one slow file does not hold the others back.
+    void downloadsThreeAtOnce()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 10;
+        FakeFetcher *fake = install(*b, up);
+        fake->holdMedia = true;
+        const QString id = create(*b, request(m_out.path() + "/parallel"));
+        QTRY_COMPARE_WITH_TIMEOUT(fake->downloads.size(), 3, 10000);
+        QTest::qWait(100);
+        QCOMPARE(fake->downloads.size(), 3);
+        QCOMPARE(viewOf(*b, id).value("written").toInt(), 0);
+    }
+
     void resumesAfterRestart()
     {
         jobstest::DataDir data;
@@ -332,7 +348,8 @@ private slots:
                 return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
             };
             id = create(*b, request(folder));
-            QTRY_COMPARE_WITH_TIMEOUT(fake->downloads.size(), 41, 10000);
+            // Three posts are in flight at once: the 40th answer holds the next three.
+            QTRY_COMPARE_WITH_TIMEOUT(fake->downloads.size(), 43, 10000);
             QCOMPARE(stateOf(*b, id), QStringLiteral("running"));
         }
         auto b = data.open();
@@ -364,7 +381,7 @@ private slots:
                 return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
             };
             id = create(*b, request(folder, {{"template", "{rating}.{ext}"}}));
-            QTRY_COMPARE_WITH_TIMEOUT(fake->downloads.size(), 11, 10000);
+            QTRY_COMPARE_WITH_TIMEOUT(fake->downloads.size(), 13, 10000); // three in flight
             QTRY_COMPARE_WITH_TIMEOUT(recordedFiles(*b).size(), 10, 5000);
             before = recordedFiles(*b);
         }
@@ -743,7 +760,7 @@ private slots:
             return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
         };
         const QString id = create(*b, request(m_out.path() + "/total"));
-        QTRY_COMPARE_WITH_TIMEOUT(fake->downloads.size(), 231, 30000);
+        QTRY_COMPARE_WITH_TIMEOUT(fake->downloads.size(), 233, 30000); // three in flight
         QCOMPARE(viewOf(*b, id).value("total").toInt(), 250);
     }
 
@@ -775,7 +792,10 @@ private slots:
         const QJsonObject view = viewOf(*b, id);
         QCOMPARE(view.value("error").toString(), QStringLiteral("Folder can't be written to"));
         QCOMPARE(view.value("skipped").toInt(), 0);
-        QCOMPARE(view.value("written").toInt(), 5);
+        // Up to three of the first five were still being moved into place when it turned
+        // read-only.
+        const int written = view.value("written").toInt();
+        QVERIFY2(written >= 2 && written <= 5, qPrintable(QString::number(written)));
     }
 
     void walkThatDoesNotPageFails()
