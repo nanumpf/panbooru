@@ -28,6 +28,18 @@ Item {
 
     onPostChanged: flick.contentY = 0
 
+    // Wheel over the panel's strip never reaches the stage, which would swipe or step posts: the
+    // list's WheelScroller leaves horizontal swipes, overscroll at the ends and the margins around
+    // the list unaccepted. Spans the full height and width the panel takes from the stage.
+    MouseArea {
+        x: 0
+        y: -root.y
+        width: root.parent ? root.parent.width - root.x : root.width
+        height: root.parent ? root.parent.height : root.height
+        acceptedButtons: Qt.NoButton
+        onWheel: wheel => wheel.accepted = true
+    }
+
     Flickable {
         id: flick
         WheelScroller { flickable: flick }
