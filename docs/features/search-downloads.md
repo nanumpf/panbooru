@@ -76,7 +76,7 @@ A `PbDialog` (560 px wide).
   `<file>.json|.xmp|.txt`.
 - **Limit**: every post by default; a checkbox `Only the newest [500] posts` limits it
   (newest by id, whatever the view's sort is; see Paging below).
-- **Videos**: a checkbox `Leave out videos`, off by default (on adds `-video` to the query).
+- **Videos**: a checkbox `Include videos`, on by default (off adds `-video` to the query).
 - **Folder**: the destination path (middle-elided) and `Change…`. The default is
   `<Downloads>/<name>`, where `<Downloads>` is the folder from Settings › Downloads and the name is
   the saved search's name, or the query made file-safe. When the folder already holds a Panbooru

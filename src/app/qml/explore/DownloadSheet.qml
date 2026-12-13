@@ -48,7 +48,7 @@ PbDialog {
         xmpBox.checked = kinds.indexOf("xmp") >= 0;
         textBox.checked = kinds.indexOf("txt") >= 0;
         const videos = Prefs.get("searchDownload/videos", true);
-        noVideos.checked = videos === false || videos === "false";
+        videosBox.checked = !(videos === false || videos === "false");
         newestOnly.checked = false;
         folder = controller.folderFor(parentFolder, name);
         refreshNames();
@@ -58,7 +58,7 @@ PbDialog {
 
     function requestBody() {
         const b = Object.assign({}, request);
-        b.videos = !noVideos.checked;
+        b.videos = videosBox.checked;
         b.folder = folder;
         return b;
     }
@@ -230,8 +230,9 @@ PbDialog {
 
             Label { text: qsTr("Videos") }
             PbCheckBox {
-                id: noVideos
-                text: qsTr("Leave out videos")
+                id: videosBox
+                text: qsTr("Include videos")
+                checked: true
             }
 
             Label { text: qsTr("Folder") }
