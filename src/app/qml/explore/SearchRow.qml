@@ -65,6 +65,11 @@ Item {
     // the tags left out and the ones skipped).
     property string blacklistState: ""
     property string blacklistTooltip: ""
+    /// Posts the blacklist removed from the whole search, -1 while unknown.
+    property int blacklistHidden: -1
+    readonly property string blacklistLabel: blacklistState === "off" ? qsTr("Blacklist off")
+        : blacklistHidden > 0 ? qsTr("Blacklist on, %1 hidden").arg(Number(blacklistHidden).toLocaleString(Qt.locale("en_US"), "f", 0))
+        : qsTr("Blacklist on")
     readonly property bool menuOpen: ratingPop.visible || sortPop.visible || mediaPop.visible
                                      || datePop.visible || optionsPop.visible
     readonly property bool fieldFocused: input.activeFocus
@@ -545,7 +550,7 @@ Item {
                         }
                         Text {
                             id: blacklistText
-                            text: root.blacklistState === "off" ? qsTr("Blacklist off") : qsTr("Blacklist on")
+                            text: root.blacklistLabel
                             color: blacklistArea.containsMouse ? Theme.text : Theme.textMuted
                             font.pixelSize: 12
                             font.family: Theme.fontFamily

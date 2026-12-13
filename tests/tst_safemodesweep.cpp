@@ -60,6 +60,8 @@ const QHash<QString, QString> kNotSwept{
                               "search filtering is covered by tst_safemodebackend"},
     {"SourceService::searchWith", "SourceService::search with a fixed tag blacklist; same "
                                   "safe-mode path (tst_blacklistupstream covers the safe terms)"},
+    {"SourceService::count", "returns a total only, no posts; applies the same safe-mode "
+                             "rating rewrite as search (tst_blacklistupstream)"},
     {"SourceService::dateBounds", "returns post ids only"},
     {"SourceService::tags", "tag metadata only, no posts"},
     {"SourceService::autocomplete", "tag names only, no posts"},

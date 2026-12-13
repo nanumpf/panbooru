@@ -114,8 +114,15 @@ Both lists use the same field:
   runs the same search **without the blacklist**, as a new view (with its own progress); that
   view shows "Blacklist off" in the same place, and clicking it runs the search with the
   blacklist again. Nothing shows when the list is empty.
-- There is no "N hidden" count and no reveal: hidden posts are never fetched, so they can't be
-  counted or shown in place. "Search without the blacklist" replaces reveal.
+- **"Blacklist on, 312 hidden"**: how many posts the blacklist removed from the whole search.
+  When the first page of a search that sent blacklist terms arrives, the app asks Gelbooru once
+  more for the same search without the blacklist (one post, total only) and subtracts the page's
+  total. The tooltip's first line says "312 posts left out of this search". Nothing is added
+  while the count is pending, after it failed (no retry), or when it is 0. Later pages don't
+  count again; a new search does. The number is kept in memory with the view, not in the
+  checkpoint.
+- There is no reveal: hidden posts are never fetched, so they can't be shown in place. "Search
+  without the blacklist" replaces reveal.
 
 ### Albums and Favorites: blur
 
@@ -218,6 +225,12 @@ appear as usual.
   Lists saved by the earlier editor read the same, with one exception: a line like `blood guro`
   that it kept as "Ignored: one tag per line" (after Undo on a split paste) now hides every
   `blood` post and every `guro` post. Such lines are visible in Settings and can be edited there.
+- **Hidden count from Gelbooru's totals, not from local filtering.** Checked on 12 saved searches
+  (2026-12-13) by fetching every post without the blacklist and matching locally: total without
+  minus total with the blacklist was exact on all of them, and Gelbooru's totals equalled the
+  posts actually fetched. Counting locally only sees loaded pages (10 of 151 after one page), and
+  scaling page 1 up was far off (283 for 151), because blacklisted posts cluster. Searches of tens
+  of thousands of posts were not checked.
 - **Tags fixed per search.** Applying edits to open searches would shift every position under a
   partly reviewed search.
 - **The query wins.** Searching for a blacklisted tag (or selecting a blacklisted rating in the

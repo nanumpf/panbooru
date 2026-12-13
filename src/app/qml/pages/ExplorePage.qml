@@ -84,7 +84,8 @@ Item {
 
     // ---- tag blacklist (docs/features/tag-blacklist.md, "Explore: left out upstream") ----
 
-    /// {state, leftOut, skipped} of the active view's search: the list it was applied with.
+    /// {state, leftOut, skipped, hidden} of the active view's search: the list it was applied
+    /// with, and how many posts it hid (-1 while unknown).
     readonly property var blacklistIndicator: (results.blacklistRevision, results.settledKey,
                                                results.blacklistIndicator(Workspace.activeView))
     /// Tag categories of the listed terms, for the tooltip colors ("" while unknown).
@@ -121,6 +122,9 @@ Item {
             lines.push(qsTr("Searched without the blacklist"));
             lines.push(hint(qsTr("Click to search with the blacklist")));
         } else if (b.state === "on") {
+            if (b.hidden > 0)
+                lines.push(b.hidden === 1 ? qsTr("1 post left out of this search")
+                           : qsTr("%1 posts left out of this search").arg(Number(b.hidden).toLocaleString(Qt.locale("en_US"), "f", 0)));
             if (b.leftOut.length > 0)
                 lines.push(qsTr("Left out: %1").arg(b.leftOut.map(styledTerm).join(", ")));
             if (b.skipped.length > 0)
@@ -676,6 +680,7 @@ Item {
         onDatesStaged: (from, to) => results.stageDates(from, to)
         blacklistState: page.blacklistIndicator.state
         blacklistTooltip: page.blacklistTooltip
+        blacklistHidden: page.blacklistIndicator.hidden === undefined ? -1 : page.blacklistIndicator.hidden
         onBlacklistToggleRequested: page.toggleBlacklist()
     }
 

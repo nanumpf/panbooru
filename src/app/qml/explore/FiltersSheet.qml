@@ -53,7 +53,7 @@ BottomSheet {
         FilterRow {
             visible: root.row.blacklistState !== ""
             icon: "eye"
-            label: root.row.blacklistState === "off" ? qsTr("Blacklist off") : qsTr("Blacklist on")
+            label: root.row.blacklistLabel
             value: qsTr("Tap to turn %1").arg(root.row.blacklistState === "off" ? qsTr("on") : qsTr("off"))
             onActivated: root.row.blacklistToggleRequested()
         }
