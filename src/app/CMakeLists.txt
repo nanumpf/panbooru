@@ -35,6 +35,13 @@ endforeach()
 set_source_files_properties(${PANBOORU_QML_SINGLETONS} PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_library(panbooru_app STATIC ${PANBOORU_APP_SOURCES})
+# TrackpadFingers reads trackpad touches through AppKit on macOS (trackpadfingers_mac.mm).
+if(APPLE AND NOT IOS)
+    enable_language(OBJCXX)
+    target_sources(panbooru_app PRIVATE trackpadfingers_mac.mm)
+    set_source_files_properties(trackpadfingers_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_link_libraries(panbooru_app PRIVATE "-framework AppKit")
+endif()
 
 qt_add_qml_module(panbooru_app
     URI Panbooru
