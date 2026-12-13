@@ -831,6 +831,24 @@ FocusScope {
         source: stage.backdropUrl
         opacity: root.backdropIn ? 1 : 0
         Behavior on opacity { enabled: root.motion; MorphNumber {} }
+        // After a landed swipe the neighbor's backdrop already shows the new post's: swap under
+        // it at once, so no crossfade is still running when it goes.
+        quickLoadMs: root.swipeHeld ? 1000000 : 120
+        // Slides with the post during a trackpad swipe; clipped so its blur overscan does not
+        // spill (undimmed) over the neighbor's backdrop.
+        clip: true
+        transform: Translate { x: root.slideX }
+    }
+    // The neighbor's backdrop, sliding in beside it (and standing in after a landed swipe, like
+    // the preview). It switches at once: no crossfade between neighbors.
+    ViewerBackdrop {
+        width: parent.width
+        height: parent.height
+        visible: swipePreview.visible && root.backdropIn
+        x: swipePreview.x
+        source: swipePreview.thumbUrl
+        quickLoadMs: 1000000
+        clip: true
     }
 
     ViewerStage {
@@ -851,6 +869,7 @@ FocusScope {
 
     // The neighbor sliding in with a trackpad swipe, then standing in until the stage shows it.
     SwipePreview {
+        id: swipePreview
         width: parent.width
         height: parent.height
         post: root.swipeHeld || root.swipeNeighbor
