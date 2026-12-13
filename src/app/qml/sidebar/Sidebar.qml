@@ -195,7 +195,37 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
             // Rows make way for a dragged row (and close up after a closed one) with a short slide.
+            // `move` too: when two neighbours swap, the model may report the other row as the
+            // one that moved (the dragged row stays under the pointer either way).
             displaced: Transition { NumberAnimation { property: "y"; duration: 140; easing.type: Easing.OutQuad } }
+            move: Transition { NumberAnimation { property: "y"; duration: 140; easing.type: Easing.OutQuad } }
+
+            // The row being dragged and the pointer in list coordinates. Near or past an edge the
+            // list keeps scrolling, every frame, faster the further out the pointer is.
+            property Item dragRow: null
+            property real dragPointerY: 0
+            readonly property real edgeZone: 28
+            readonly property real edgeDepth: !dragRow ? 0
+                : dragPointerY < edgeZone ? dragPointerY - edgeZone
+                : dragPointerY > height - edgeZone ? dragPointerY - (height - edgeZone) : 0
+            function followDrag() {
+                if (dragRow)
+                    dragRow.follow(mapToItem(contentItem, 0, dragPointerY).y);
+            }
+            FrameAnimation {
+                running: viewList.dragRow !== null && viewList.edgeDepth !== 0
+                onTriggered: {
+                    // Up to 900 px/s, reached 40 px past the edge zone's inner border.
+                    const speed = Math.max(-1, Math.min(1, viewList.edgeDepth / (viewList.edgeZone + 40))) * 900;
+                    const top = viewList.originY;
+                    const bottom = top + Math.max(0, viewList.contentHeight - viewList.height);
+                    const next = Math.max(top, Math.min(bottom, viewList.contentY + speed * frameTime));
+                    if (next !== viewList.contentY) {
+                        viewList.contentY = next;
+                        viewList.followDrag();
+                    }
+                }
+            }
             delegate: NavRow {
                 id: viewRow
                 required property int index
@@ -225,22 +255,27 @@ Item {
                 transform: Translate { id: lift }
                 onYChanged: if (dragging) lift.y = dragTop - y
                 NumberAnimation { id: settle; target: lift; property: "y"; to: 0; duration: 140; easing.type: Easing.OutQuad }
-                onDragMoved: (x, y) => {
+                // Draws the row with its pick-up point at `pointerY` (list content coordinates) and
+                // moves it to the slot its middle is over.
+                function follow(pointerY) {
                     settle.stop();
-                    const p = mapToItem(viewList.contentItem, x, y);
-                    dragTop = Math.max(0, Math.min(viewList.contentHeight - height, p.y - pressY));
+                    dragTop = Math.max(0, Math.min(viewList.contentHeight - height, pointerY - pressY));
                     lift.y = dragTop - viewRow.y;
                     const to = Math.max(0, Math.min(viewList.count - 1, Math.floor((dragTop + height / 2) / height)));
                     if (to !== viewRow.index)
                         Workspace.moveView(viewRow.id, to);
-                    // Scroll when dragging past the visible edge.
-                    const local = mapToItem(viewList, x, y).y;
-                    if (local < 0) viewList.contentY = Math.max(0, viewList.contentY - 8);
-                    else if (local > viewList.height)
-                        viewList.contentY = Math.min(Math.max(0, viewList.contentHeight - viewList.height),
-                                                     viewList.contentY + 8);
                 }
-                onDragEnded: settle.start()
+                onDragMoved: (x, y) => {
+                    viewList.dragRow = viewRow;
+                    viewList.dragPointerY = mapToItem(viewList, x, y).y;
+                    viewList.followDrag();
+                }
+                onDragEnded: {
+                    if (viewList.dragRow === viewRow)
+                        viewList.dragRow = null;
+                    settle.start();
+                }
+                Component.onDestruction: if (viewList.dragRow === viewRow) viewList.dragRow = null
                 onActivated: Shell.activateView(viewRow.id)
                 onCloseRequested: Shell.closeView(viewRow.id)
                 onMiddleClicked: Shell.closeView(viewRow.id)
