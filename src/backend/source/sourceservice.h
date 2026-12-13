@@ -82,6 +82,8 @@ public:
     void lookupTags(const QStringList &names, QObject *context, std::function<void(TagsResult)> done);
 
     GelbooruClient &client() { return m_client; }
+    /// The error result for an upstream failure (also used by NotesService).
+    static Result failureFor(const UpstreamResult &upstream);
     GelbooruFetcher *gelbooruFetcher() const;
 
 private:
@@ -94,7 +96,6 @@ private:
     /// Adds media refs, remembers every post's rating in `Backend::ratings()` and, in a safe
     /// workspace, drops posts that are not General (docs/SAFE-MODE-PLAN.md).
     void annotate(const QList<gelbooru::Post> &posts, std::function<void(QJsonArray)> done);
-    static Result failureFor(const UpstreamResult &upstream);
     QJsonObject settingsJson() const;
 
     GelbooruClient m_client;

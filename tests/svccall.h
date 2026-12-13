@@ -5,6 +5,7 @@
 
 #include "backend/library/albumservice.h"
 #include "backend/library/itemservice.h"
+#include "backend/notes/notesservice.h"
 #include "backend/source/sourceservice.h"
 #include "backend/jobs/collectionimportservice.h"
 #include "backend/jobs/jobservice.h"
@@ -18,6 +19,7 @@
 namespace svc
 {
 using panbooru::backend::Backend;
+using panbooru::backend::NotesService;
 using panbooru::backend::Result;
 
 inline Backend &be(Backend &b) { return b; }
@@ -78,6 +80,10 @@ inline Result clearSettings(Backend &b) { return runOn(b, &SourceService::clearS
 // ---- library items: favorites and removals --------------------------------------------------
 using panbooru::backend::library::ItemService;
 
+inline Result notes(Backend &b, const QJsonValue &post)
+{
+    return runOn(b, &NotesService::notes, post.toObject());
+}
 inline Result addFavorite(Backend &b, const QJsonValue &post)
 {
     return runOn(b, &ItemService::addFavorite, post.toObject());

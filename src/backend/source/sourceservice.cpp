@@ -3,6 +3,7 @@
 #include "backend/log.h"
 #include "backend/media/mediaref.h"
 #include "backend/net/gelboorufetcher.h"
+#include "backend/notes/notesservice.h"
 #include "backend/source/datewalk.h"
 #include "core/exploresearch.h"
 #include "core/posteddate.h"
@@ -95,12 +96,15 @@ void SourceService::annotate(const QList<gelbooru::Post> &posts,
     const bool safe = backend().safeMode();
     RatingRegistry *ratings = &backend().ratings();
     RemoteMedia *remote = &backend().remoteMedia();
-    auto finish = [posts, saved, safe, ratings, remote, done = std::move(done)] {
+    NotesService *notes = backend().service<NotesService>(); // Thread-safe; lives with Backend.
+    auto finish = [posts, saved, safe, ratings, remote, notes, done = std::move(done)] {
         QJsonArray out;
         for (const gelbooru::Post &p : posts) {
             QJsonObject o = p.json;
             const QString rating = o.value(QStringLiteral("rating")).toString();
             ratings->rememberPost(p.id, rating);
+            if (notes && o.value(QStringLiteral("hasNotes")).isBool())
+                notes->rememberHasNotes(p.id, o.value(QStringLiteral("hasNotes")).toBool());
             for (const QUrl &url : {p.fileUrl, p.previewUrl, p.sampleUrl})
                 if (!url.isEmpty())
                     ratings->rememberRef(remote->remember(url), rating);

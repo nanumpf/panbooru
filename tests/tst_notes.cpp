@@ -3,8 +3,10 @@
 #include "backend/source/gelboorunormalize.h"
 #include "backend/source/gelboorunotes.h"
 #include "backend/library/notesstore.h"
+#include "backend/notes/notesservice.h"
 #include "backend/library/itemstore.h"
 #include "librarytestutil.h"
+#include "libraryutil.h"
 #include "fakehttpserver.h"
 #include "svccall.h"
 
@@ -206,6 +208,179 @@ private slots:
             QVERIFY(q.exec("select count(*) from saved_items") && q.next());
             QCOMPARE(q.value(0).toInt(), 0);
         });
+    }
+
+private:
+    /// Gelbooru stand-in: posts-notes.json for searches, notes.xml for post 15465356, an empty
+    /// notes answer otherwise; `noteStatus` makes the notes endpoint fail.
+    struct Upstream {
+        int noteStatus = 200;
+        int noteRequests = 0;
+        std::unique_ptr<FakeHttpServer> server;
+        Upstream()
+        {
+            server = std::make_unique<FakeHttpServer>([this](const FakeRequest &r) {
+                const QUrlQuery q = queryOf(r);
+                if (q.queryItemValue("s") == "note") {
+                    ++noteRequests;
+                    if (noteStatus != 200)
+                        return xml(noteStatus, "<error/>");
+                    return xml(200, q.queryItemValue("post_id") == "15465356"
+                                        ? fixture("notes.xml")
+                                        : fixture("notes-empty.xml"));
+                }
+                return FakeResponse::json(200, fixture("posts-notes.json"));
+            });
+        }
+    };
+    static void connect(TestBackend &tb, Upstream &up)
+    {
+        attach(tb, *up.server);
+        saveCreds(tb);
+    }
+    /// The two posts of posts-notes.json as Explore hands them out (has notes, has none).
+    static QJsonArray searched(TestBackend &tb)
+    {
+        const auto r = svc::search(svc::be(tb), QJsonObject{{"query", "translated"}});
+        if (!r.ok)
+            qFatal("search failed: %s", qPrintable(r.message));
+        return r.data.toObject().value("posts").toArray();
+    }
+    static QString favorite(TestBackend &tb, const QJsonObject &post)
+    {
+        // As the app sends it (FavoritesController).
+        const auto r = svc::addFavorite(svc::be(tb), panbooru::app::library::favoriteBody(post.toVariantMap()));
+        if (!r.ok)
+            qFatal("favorite failed: %s", qPrintable(r.message));
+        return r.data.toObject().value("itemId").toString();
+    }
+    static std::optional<QJsonArray> stored(TestBackend &tb, const QString &item)
+    {
+        std::optional<QJsonArray> out;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) { out = library::storedNotes(db, item); });
+        return out;
+    }
+    static QJsonArray notesOf(const Result &r) { return r.data.toObject().value("notes").toArray(); }
+
+private slots:
+    void remoteWithoutNotesSkipsRequest()
+    {
+        TestBackend tb;
+        Upstream up;
+        connect(tb, up);
+        const auto r = svc::notes(svc::be(tb), QJsonObject{{"id", "1"}, {"hasNotes", false}});
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QVERIFY(notesOf(r).isEmpty());
+        QCOMPARE(up.noteRequests, 0);
+    }
+
+    void remoteFetchesOnceThenCaches()
+    {
+        TestBackend tb;
+        Upstream up;
+        connect(tb, up);
+        const QJsonObject post{{"id", "15465356"}, {"hasNotes", true}};
+        const auto first = svc::notes(svc::be(tb), post);
+        QVERIFY2(first.ok, qPrintable(first.message));
+        QCOMPARE(notesOf(first).size(), 2);
+        QCOMPARE(notesOf(first).at(0).toObject().value("body").toString(), QString("<i>Naoto-kun!</i>"));
+        QCOMPARE(notesOf(svc::notes(svc::be(tb), post)).size(), 2);
+        QCOMPARE(up.noteRequests, 1);
+    }
+
+    void concurrentRequestsShareOneFetch()
+    {
+        TestBackend tb;
+        Upstream up;
+        connect(tb, up);
+        auto *notes = tb.svc<NotesService>();
+        const QJsonObject post{{"id", "15465356"}, {"hasNotes", true}};
+        Waiter a, b;
+        notes->notes(post, a.cb());
+        notes->notes(post, b.cb());
+        QTRY_VERIFY(a.done() && b.done());
+        QCOMPARE(notesOf(a.get()).size(), 2);
+        QCOMPARE(notesOf(b.get()).size(), 2);
+        QCOMPARE(up.noteRequests, 1);
+    }
+
+    void savedItemStoresAndWorksOffline()
+    {
+        TestBackend tb;
+        Upstream up;
+        connect(tb, up);
+        const QString item = makeItem(tb, "15465356", "a.png");
+        const QJsonObject post{{"id", item}, {"remoteId", "15465356"},
+                               {"mediaRef", "i:" + item}, {"hasNotes", true}};
+        QCOMPARE(notesOf(svc::notes(svc::be(tb), post)).size(), 2);
+        QCOMPARE(stored(tb, item)->size(), 2);
+        up.noteStatus = 500;
+        const auto again = svc::notes(svc::be(tb), post);
+        QVERIFY2(again.ok, qPrintable(again.message));
+        QCOMPARE(notesOf(again).size(), 2);
+        QCOMPARE(up.noteRequests, 1);
+    }
+
+    void savedUnknownFetchesOnce()
+    {
+        TestBackend tb;
+        Upstream up;
+        connect(tb, up);
+        const QString item = makeItem(tb, "777", "b.png");
+        // A library post: no hasNotes (the snapshot never had it).
+        const QJsonObject post{{"id", item}, {"remoteId", "777"}, {"mediaRef", "i:" + item}};
+        QVERIFY(notesOf(svc::notes(svc::be(tb), post)).isEmpty());
+        QVERIFY(notesOf(svc::notes(svc::be(tb), post)).isEmpty());
+        QCOMPARE(up.noteRequests, 1);
+        QCOMPARE(stored(tb, item), std::optional<QJsonArray>(QJsonArray{}));
+    }
+
+    void fetchFailureStoresNothing()
+    {
+        TestBackend tb;
+        Upstream up;
+        connect(tb, up);
+        const QString item = makeItem(tb, "15465356", "c.png");
+        const QJsonObject post{{"id", item}, {"remoteId", "15465356"}, {"mediaRef", "i:" + item}};
+        up.noteStatus = 400; // Not a 5xx: that starts the fetcher's backoff.
+        const auto failed = svc::notes(svc::be(tb), post);
+        QVERIFY(!failed.ok);
+        QVERIFY(!stored(tb, item).has_value());
+        up.noteStatus = 200;
+        QCOMPARE(notesOf(svc::notes(svc::be(tb), post)).size(), 2);
+        QCOMPARE(stored(tb, item)->size(), 2);
+    }
+
+    void captureOnFavorite()
+    {
+        TestBackend tb;
+        Upstream up;
+        connect(tb, up);
+        const QJsonArray posts = searched(tb);
+        QCOMPARE(posts.size(), 2);
+        QCOMPARE(posts.at(0).toObject().value("hasNotes"), QJsonValue(true));
+        const QString withNotes = favorite(tb, posts.at(0).toObject());
+        QTRY_VERIFY(stored(tb, withNotes).has_value());
+        QCOMPARE(stored(tb, withNotes)->size(), 2);
+        QCOMPARE(up.noteRequests, 1);
+
+        const QString without = favorite(tb, posts.at(1).toObject());
+        QTRY_VERIFY(stored(tb, without).has_value());
+        QVERIFY(stored(tb, without)->isEmpty());
+        QCOMPARE(up.noteRequests, 1);
+    }
+
+    void captureFailureStoresNothing()
+    {
+        TestBackend tb;
+        Upstream up;
+        connect(tb, up);
+        const QJsonArray posts = searched(tb);
+        up.noteStatus = 400;
+        const QString item = favorite(tb, posts.at(0).toObject());
+        QTRY_COMPARE(up.noteRequests, 1);
+        QTest::qWait(50);
+        QVERIFY(!stored(tb, item).has_value());
     }
 };
 

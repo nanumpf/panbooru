@@ -1,0 +1,31 @@
+{
+	"@attributes": { "limit": 20, "offset": 0, "count": 2 },
+	"post": [
+		{
+			"id": 15465356,
+			"created_at": "Sun Dec 13 11:17:06 -0600 2026",
+			"score": 3,
+			"width": 1423,
+			"height": 2048,
+			"rating": "general",
+			"tags": "translated comic",
+			"file_url": "https://img4.gelbooru.com/images/88/e5/88e576261b2c35352dd76a8444eae823.jpg",
+			"preview_url": "https://img4.gelbooru.com/thumbnails/88/e5/thumbnail_88e576261b2c35352dd76a8444eae823.jpg",
+			"sample_url": "",
+			"has_notes": "true"
+		},
+		{
+			"id": 15465357,
+			"created_at": "Sun Dec 13 11:18:06 -0600 2026",
+			"score": 1,
+			"width": 800,
+			"height": 600,
+			"rating": "general",
+			"tags": "solo",
+			"file_url": "https://img4.gelbooru.com/images/aa/bb/aabbccddeeff00112233445566778899.jpg",
+			"preview_url": "https://img4.gelbooru.com/thumbnails/aa/bb/thumbnail_aabbccddeeff00112233445566778899.jpg",
+			"sample_url": "",
+			"has_notes": "false"
+		}
+	]
+}

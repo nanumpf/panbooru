@@ -1,0 +1,205 @@
+#include "notesservice.h"
+
+#include "backend/library/notesstore.h"
+#include "backend/log.h"
+#include "backend/media/mediaref.h"
+#include "backend/source/gelboorunotes.h"
+#include "backend/source/sourceservice.h"
+
+#include <QDateTime>
+#include <memory>
+
+namespace panbooru::backend
+{
+
+namespace
+{
+Result notesResult(const QJsonArray &notes)
+{
+    return Result::success(QJsonObject{{QStringLiteral("notes"), notes}});
+}
+} // namespace
+
+NotesService::NotesService(Backend &backend) : Service(backend), m_client(backend, this)
+{
+    connect(&backend, &Backend::delta, this, [this](const LibraryDelta &d) {
+        if (d.kind == LibraryDelta::Kind::FavoriteAdded || d.kind == LibraryDelta::Kind::AlbumItemAdded)
+            capture(d.itemId);
+    });
+}
+
+void NotesService::rememberHasNotes(const QString &remoteId, bool hasNotes)
+{
+    if (remoteId.isEmpty())
+        return;
+    QMutexLocker lock(&m_mutex);
+    if (!m_hasNotes.contains(remoteId)) {
+        m_order.push_back(remoteId);
+        while (m_order.size() > size_t(kCapacity)) {
+            m_hasNotes.remove(m_order.front());
+            m_order.pop_front();
+        }
+    }
+    m_hasNotes.insert(remoteId, hasNotes);
+}
+
+std::optional<bool> NotesService::knownHasNotes(const QString &remoteId) const
+{
+    QMutexLocker lock(&m_mutex);
+    const auto it = m_hasNotes.constFind(remoteId);
+    if (it == m_hasNotes.constEnd())
+        return std::nullopt;
+    return *it;
+}
+
+void NotesService::notes(const QJsonObject &post, Reply reply)
+{
+    std::optional<bool> hasNotes;
+    if (post.value(QStringLiteral("hasNotes")).isBool())
+        hasNotes = post.value(QStringLiteral("hasNotes")).toBool();
+
+    const MediaRef ref = MediaRef::parse(post.value(QStringLiteral("mediaRef")).toString());
+    if (ref.kind == MediaRef::Kind::Item) {
+        savedNotes(ref.itemId, hasNotes, std::move(reply));
+        return;
+    }
+
+    const QJsonValue idValue = post.value(QStringLiteral("id"));
+    const QString remoteId =
+        idValue.isDouble() ? QString::number(qint64(idValue.toDouble())) : idValue.toString();
+    if (remoteId.isEmpty()) {
+        reply(Result::badRequest(QStringLiteral("The post has no id")));
+        return;
+    }
+    if (!hasNotes)
+        hasNotes = knownHasNotes(remoteId);
+    if (hasNotes == false) {
+        reply(notesResult({}));
+        return;
+    }
+    if (const auto it = m_cache.constFind(remoteId); it != m_cache.constEnd()) {
+        reply(notesResult(*it));
+        return;
+    }
+    fetch(remoteId, [this, remoteId, reply](const Fetched &f) {
+        if (!f.ok) {
+            reply(SourceService::failureFor(f.upstream));
+            return;
+        }
+        m_cache.insert(remoteId, f.notes);
+        reply(notesResult(f.notes));
+    });
+}
+
+void NotesService::savedNotes(const QString &itemId, std::optional<bool> hasNotes, Reply reply)
+{
+    struct Row {
+        std::optional<QJsonArray> stored;
+        QString remoteId;
+    };
+    auto row = std::make_shared<Row>();
+    backend().db().run(
+        [itemId, row](QSqlDatabase &db) {
+            row->stored = library::storedNotes(db, itemId);
+            row->remoteId = library::remoteIdOfItem(db, itemId);
+        },
+        this,
+        [this, itemId, hasNotes, row, reply] {
+            if (row->stored) {
+                reply(notesResult(*row->stored));
+                return;
+            }
+            if (row->remoteId.isEmpty()) {
+                reply(Result::notFound());
+                return;
+            }
+            const std::optional<bool> known = hasNotes ? hasNotes : knownHasNotes(row->remoteId);
+            if (known == false) {
+                store(itemId, {});
+                reply(notesResult({}));
+                return;
+            }
+            fetch(row->remoteId, [this, itemId, reply](const Fetched &f) {
+                if (!f.ok) {
+                    reply(SourceService::failureFor(f.upstream));
+                    return;
+                }
+                store(itemId, f.notes);
+                reply(notesResult(f.notes));
+            });
+        });
+}
+
+void NotesService::capture(const QString &itemId)
+{
+    struct Row {
+        bool stored = false;
+        QString remoteId;
+    };
+    auto row = std::make_shared<Row>();
+    backend().db().run(
+        [itemId, row](QSqlDatabase &db) {
+            row->stored = library::storedNotes(db, itemId).has_value();
+            row->remoteId = library::remoteIdOfItem(db, itemId);
+        },
+        this,
+        [this, itemId, row] {
+            if (row->stored || row->remoteId.isEmpty())
+                return;
+            const std::optional<bool> known = knownHasNotes(row->remoteId);
+            if (!known) // Unknown (an import, an old save): the first view asks.
+                return;
+            if (!*known) {
+                store(itemId, {});
+                return;
+            }
+            fetch(row->remoteId, [this, itemId](const Fetched &f) {
+                if (f.ok)
+                    store(itemId, f.notes);
+                else
+                    qCDebug(lcApi) << "notes capture failed for item" << itemId;
+            });
+        });
+}
+
+void NotesService::fetch(const QString &remoteId, FetchDone done)
+{
+    auto it = m_pending.find(remoteId);
+    if (it != m_pending.end()) {
+        it->append(std::move(done));
+        return;
+    }
+    m_pending.insert(remoteId, {std::move(done)});
+    m_client.requestXml(
+        {{QStringLiteral("s"), QStringLiteral("note")},
+         {QStringLiteral("q"), QStringLiteral("index")},
+         {QStringLiteral("post_id"), remoteId}},
+        this, [this, remoteId](UpstreamResult upstream) {
+            Fetched f;
+            f.upstream = upstream;
+            if (upstream.ok) {
+                if (const auto parsed = gelbooru::parseNotesXml(upstream.raw)) {
+                    f.ok = true;
+                    f.notes = gelbooru::notesToJson(*parsed);
+                } else {
+                    f.upstream.ok = false;
+                    f.upstream.reason = UpstreamResult::Reason::Invalid;
+                }
+            }
+            const QList<FetchDone> waiting = m_pending.take(remoteId);
+            for (const FetchDone &d : waiting)
+                d(f);
+        });
+}
+
+void NotesService::store(const QString &itemId, const QJsonArray &notes)
+{
+    if (backend().inMaintenance())
+        return; // A backup or restore runs; the next view asks again.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    backend().db().run([itemId, notes, now](QSqlDatabase &db) {
+        library::storeNotes(db, itemId, notes, now);
+    });
+}
+
+} // namespace panbooru::backend
