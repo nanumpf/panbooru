@@ -14,12 +14,12 @@ Sources for this plan: the client in this repo, `docs/spec/`, and a read of the 
 
 | # | Decision | Choice | Why |
 |---|---|---|---|
-| N1 | Backend placement | In-process C++ library, called directly by the UI layer. No loopback HTTP. | Removes serialization, cookies, polling latency and the stream proxy. |
+| N1 | Backend placement | In-process C++ library, called directly by the UI layer. No loopback HTTP (one exception: video streaming, N6). | Removes serialization, cookies, polling latency and the stream proxy. |
 | N2 | Storage | SQLite (Qt Sql or sqlite3) in the app data dir, WAL mode. Schema derived from the current one (section 4), minus auth. | Same shape means the importer is a table copy and the domain model is already proven. |
 | N3 | Authentication | None. The OS user account is the boundary. | Single local user. Deletes login, setup, sessions, rate limiting, argon2, `Origin` rules. |
 | N4 | Gelbooru credentials | OS keychain (Keychain on macOS, libsecret on Linux), via QtKeychain or a thin wrapper. Fallback: `0600` file. | Replaces the AES-GCM key file. Never logged. |
 | N5 | Media identity | Posts are addressed by `(source, remoteId)` / item id. No sealed "media ref" tokens. | The refs existed so the browser never saw upstream URLs. In-process, QML never receives them. |
-| N6 | Originals and video | Originals are plain files on disk; video plays from `file://` through `QMediaPlayer`. | Deletes `RangeDevice`, `StreamProxy` and Range handling entirely. |
+| N6 | Originals and video | Originals are plain files on disk; video plays from `file://` through `QMediaPlayer`. A remote video that is still downloading plays from `MediaStreamServer` (13 Dec 2026): 127.0.0.1 only, one random 128-bit token per file, GET/HEAD with Range, serving only the cache file that `SafeFetcher` is writing. | The old `RangeDevice`/`StreamProxy` stay deleted. The loopback server came back because playback waited for the whole download, and Qt's macOS backend cannot stream from a growing `QIODevice`: it reads the device on the main thread and spins on short reads, so video stalls. |
 | N7 | Image derivatives | Qt image I/O (`QImageReader` scaling, WebP via `qtimageformats`), cached on disk. Fall back to libvips only if quality or format gaps show up (section 5). | Acceptance test is "looks as good as now". |
 | N8 | UI/backend boundary | Typed controllers and list models. A temporary `Api.call(path)` shim keeps pages working during migration. | Lets QML pages move one at a time. |
 | N9 | Threading | One DB worker thread, one network thread pool, one image-decode pool. GUI thread never touches SQLite or blocks on I/O. | Performance is the reason for this migration. |
@@ -126,7 +126,7 @@ Rules carried over:
 
 **Image provider:** `QQuickAsyncImageProvider` reading `derivatives/` first, generating on a decode pool on a miss, with a memory LRU in front. Priority: visible tiles, then adjacent viewer posts, then lookahead; cancel stale requests when rows scroll away.
 
-**Video:** `QMediaPlayer` plays the original from disk. Posters come from the upstream thumbnail when available, otherwise a first-frame grab with `QVideoSink`. Verify H.264, VP9, AV1 on both platforms with the bundled FFmpeg.
+**Video:** `QMediaPlayer` plays the original from disk; a remote video not cached yet plays over `MediaStreamServer` while it downloads (N6), first frame after a few hundred KB. Posters come from the upstream thumbnail when available, otherwise a first-frame grab with `QVideoSink`. Verify H.264, VP9, AV1 on both platforms with the bundled FFmpeg.
 
 **Quality gate:** before Phase 4 closes, render the same 200 library images through the current server and through the native pipeline and compare visually side by side (and by SSIM as a sanity number). Gaps (AVIF, animated WebP quality, WebP encode speed) trigger the libvips decision, not before.
 

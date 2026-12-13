@@ -48,6 +48,12 @@ public:
     ///   Api.resolveFile("/api/library/originals/" + id, function (url) { player.source = url; })
     Q_INVOKABLE void resolveFile(const QString &path, const QJSValue &callback);
     void resolveFile(const QString &path, std::function<void(const QString &)> callback);
+    /// Like `resolveFile`, for playback: a remote file that is not cached yet answers as soon as
+    /// its first bytes arrive, with a loopback URL that plays it while it downloads
+    /// (`MediaStreamServer`); otherwise the local file URL. `callback(url)` runs once, "" on
+    /// failure.
+    Q_INVOKABLE void resolveStream(const QString &path, const QJSValue &callback);
+    void resolveStream(const QString &path, std::function<void(const QString &)> callback);
 
     /// Streams `GET path` (e.g. `/api/media/<ref>?download=1`,
     /// `/api/library/originals/<id>?download=1`) into the Downloads folder. Returns the download id

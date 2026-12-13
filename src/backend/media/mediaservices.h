@@ -5,7 +5,7 @@
 namespace panbooru::backend
 {
 
-/// Installs the media services: OriginalStore, DerivativeService, JobService (original download
+/// Installs the media services: OriginalStore, MediaStreamServer, DerivativeService, JobService (original download
 /// queue) and ExportService, in dependency order. Called from `installServices`.
 void installMediaServices(Backend &backend);
 

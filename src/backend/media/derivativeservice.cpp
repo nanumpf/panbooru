@@ -214,6 +214,8 @@ void DerivativeService::stop()
     m_stopping = true;
     for (auto &flag : m_abort)
         flag->store(true);
+    for (const Stream &stream : std::as_const(m_streams))
+        stream.source->fail();
     m_pool.waitForDone(3000);
 }
 
@@ -328,7 +330,7 @@ void DerivativeService::deliver(const Waiter &waiter, const Result &result)
 quint64 DerivativeService::request(const Request &req, QObject *context, Done done)
 {
     const quint64 id = ++m_next;
-    m_waiters.insert(id, {QPointer<QObject>(context), std::move(done), req.recipe});
+    m_waiters.insert(id, {QPointer<QObject>(context), std::move(done), req.recipe, req.stream});
     const QString hitKey = req.ref + QLatin1Char('|') + recipeName(req.recipe);
     if (const Result *hit = m_hits.object(hitKey)) {
         if (QFileInfo::exists(hit->path)) {
@@ -435,6 +437,7 @@ void DerivativeService::begin(quint64 id, const Request &req)
             const QString live = m_live.value(identity);
             if (!live.isEmpty() && m_flights.contains(live)) {
                 m_flights[live].append(id);
+                offerStream(live, {id});
                 return;
             }
             const QString key = identity + QLatin1Char('#') + QString::number(++m_flightSeq);
@@ -451,6 +454,12 @@ void DerivativeService::finishFlight(const QString &key, const Result &result)
     const QList<quint64> ids = m_flights.take(key);
     m_abort.remove(key);
     m_progress.remove(key);
+    if (const Stream stream = m_streams.take(key); stream.source) {
+        if (result.ok)
+            stream.source->finish(result.path);
+        else
+            stream.source->fail();
+    }
     const QString identity = key.section(QLatin1Char('#'), 0, -2);
     if (m_live.value(identity) == key)
         m_live.remove(identity);
@@ -459,6 +468,45 @@ void DerivativeService::finishFlight(const QString &key, const Result &result)
             continue;
         const Waiter w = m_waiters.take(id);
         deliver(w, result);
+    }
+}
+
+void DerivativeService::openStream(const QString &key, const QString &part, qint64 total,
+                                   const QString &ext)
+{
+    static const QHash<QString, QString> mimes = {
+        {QStringLiteral("mp4"), QStringLiteral("video/mp4")},
+        {QStringLiteral("m4v"), QStringLiteral("video/mp4")},
+        {QStringLiteral("webm"), QStringLiteral("video/webm")},
+        {QStringLiteral("mov"), QStringLiteral("video/quicktime")},
+        {QStringLiteral("gif"), QStringLiteral("image/gif")},
+    };
+    Stream stream;
+    stream.source = std::make_shared<StreamSource>(
+        part, total, mimes.value(ext.toLower(), QStringLiteral("application/octet-stream")));
+    stream.ext = ext;
+    m_streams.insert(key, stream);
+    offerStream(key, m_flights.value(key));
+}
+
+void DerivativeService::offerStream(const QString &key, const QList<quint64> &ids)
+{
+    auto it = m_streams.find(key);
+    if (it == m_streams.end())
+        return;
+    for (quint64 id : ids) {
+        auto w = m_waiters.find(id);
+        if (w == m_waiters.end() || !w->stream || !w->context)
+            continue;
+        if (!it->url.isValid()) {
+            auto *server = backend().service<MediaStreamServer>();
+            it->url = server ? server->publish(it->source, it->ext) : QUrl();
+            if (!it->url.isValid())
+                return;
+        }
+        const auto cb = std::exchange(w->stream, {});
+        QMetaObject::invokeMethod(w->context.data(), [cb, url = it->url] { cb(url); },
+                                  Qt::QueuedConnection);
     }
 }
 
@@ -516,11 +564,14 @@ void DerivativeService::execute(const std::shared_ptr<Plan> &plan, const QString
                              QStringLiteral(".part");
         auto abort = m_abort.value(key);
         auto progress = m_progress.value(key);
+        const QString ext = QFileInfo(file).suffix();
         fetcher->download(
             plan->remoteUrl, FetchKind::Media, part, this,
-            [progress](qint64 got, qint64 total) {
+            [this, progress, key, part, ext](qint64 got, qint64 total) {
                 if (progress)
                     progress(got, total);
+                if (got > 0 && total > 0 && !m_streams.contains(key) && m_flights.contains(key))
+                    openStream(key, part, total, ext);
             },
             [this, key, file, part](const FetchResult &f) {
                 if (!f.ok()) {

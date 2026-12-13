@@ -2,7 +2,7 @@ import QtQuick
 import QtMultimedia
 import Panbooru
 
-// Plays one video post from a local file (the stored original, or the remote file cached first). Autoplays on first open (paused at the
+// Plays one video post: the stored original, or the remote file streamed while it downloads into the cache. Autoplays on first open (paused at the
 // remembered position on a revisit), loops, and remembers volume/mute in MediaLogic.
 Item {
     id: root
@@ -22,8 +22,10 @@ Item {
     readonly property bool ready: player.mediaStatus === MediaPlayer.LoadedMedia
         || player.mediaStatus === MediaPlayer.BufferedMedia
         || player.mediaStatus === MediaPlayer.EndOfMedia
-    /// The source file has been resolved to a local file (fetched or read from the library).
-    readonly property bool resolved: player.source.toString() !== ""
+    /// The whole file is on disk (read from the library, or its download finished); playback may
+    /// start earlier, from a stream of the download.
+    readonly property bool resolved: _onDisk
+    property bool _onDisk: false
     readonly property bool failed: player.error !== MediaPlayer.NoError || _resolveFailed
     readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
     property real volume: 1
@@ -68,15 +70,21 @@ Item {
         _started = false;
         _held = false;
         _resolveFailed = false;
+        _onDisk = false;
         if (!base)
             return;
-        Api.resolveFile(base, function (url) {
+        Api.resolveStream(base, function (url) {
             if (root.mediaBase !== base)
                 return;
             if (url)
                 player.source = url;
             else
                 root._resolveFailed = true;
+        });
+        // Joins the same download; answers once the file is complete on disk.
+        Api.resolveFile(base, function (url) {
+            if (root.mediaBase === base && url)
+                root._onDisk = true;
         });
     }
     onMediaBaseChanged: _load()

@@ -3,6 +3,7 @@
 #include "backend/backend.h"
 #include "backend/media/derivativerender.h"
 #include "backend/media/mediaref.h"
+#include "backend/media/streamserver.h"
 
 #include <QCache>
 #include <QHash>
@@ -34,6 +35,10 @@ public:
         Recipe recipe = Recipe::None;
         int priority = 0;            ///< higher runs first
         std::function<void(qint64, qint64)> progress; ///< raw remote downloads only
+        /// Raw remote downloads only: runs at most once, before `done`, with a loopback URL
+        /// (`MediaStreamServer`) that serves the file while it is still downloading, as soon as
+        /// the first bytes are on disk. Not called when the file is already local.
+        std::function<void(const QUrl &)> stream;
     };
     struct Result {
         bool ok = false;
@@ -75,7 +80,17 @@ private:
         QPointer<QObject> context;
         Done done;
         Recipe recipe = Recipe::None; ///< for the failure log
+        std::function<void(const QUrl &)> stream;
     };
+    /// A raw remote download that can already be played while it runs.
+    struct Stream {
+        std::shared_ptr<StreamSource> source;
+        QString ext;
+        QUrl url; ///< published on first demand
+    };
+    void openStream(const QString &key, const QString &part, qint64 total, const QString &ext);
+    /// Hands the flight's stream URL to each of `ids` that asked for one (once per waiter).
+    void offerStream(const QString &key, const QList<quint64> &ids);
     void begin(quint64 id, const Request &req);
     void execute(const std::shared_ptr<Plan> &plan, const QString &key);
     void renderLocal(const std::shared_ptr<Plan> &plan, const QString &key);
@@ -95,6 +110,7 @@ private:
     quint64 m_flightSeq = 0;
     QHash<QString, std::shared_ptr<std::atomic_bool>> m_abort;
     QHash<QString, std::function<void(qint64, qint64)>> m_progress;
+    QHash<QString, Stream> m_streams;         ///< flight key -> stream of its raw download
     QCache<QString, Result> m_hits;           ///< ref|recipe -> last good result
     QThreadPool m_pool;
     quint64 m_next = 0;

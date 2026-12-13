@@ -101,6 +101,44 @@ void ApiBridge::resolveFile(const QString &path, std::function<void(const QStrin
     });
 }
 
+void ApiBridge::resolveStream(const QString &path, const QJSValue &callback)
+{
+    QJSValue cb = callback;
+    resolveStream(path, [cb](const QString &url) mutable {
+        if (cb.isCallable())
+            cb.call({url});
+    });
+}
+
+void ApiBridge::resolveStream(const QString &path, std::function<void(const QString &)> reply)
+{
+    const QString ref = mediaRefForPath(path);
+    auto *svc = m_backend->service<panbooru::backend::DerivativeService>();
+    if (ref.isEmpty() || !svc) {
+        reply(QString());
+        return;
+    }
+    if (m_resolved.contains(ref) && QFile::exists(m_resolved.value(ref).toLocalFile())) {
+        reply(m_resolved.value(ref).toString());
+        return;
+    }
+    auto answered = std::make_shared<bool>(false);
+    panbooru::backend::DerivativeService::Request req;
+    req.ref = ref;
+    req.stream = [reply, answered](const QUrl &url) {
+        if (std::exchange(*answered, true))
+            return;
+        reply(url.toString());
+    };
+    svc->request(req, this, [this, ref, reply, answered](const panbooru::backend::DerivativeService::Result &r) {
+        if (r.ok)
+            m_resolved.insert(ref, QUrl::fromLocalFile(r.path));
+        if (std::exchange(*answered, true))
+            return;
+        reply(r.ok ? QUrl::fromLocalFile(r.path).toString() : QString());
+    });
+}
+
 double ApiBridge::finishWith(panbooru::backend::Download *download, const QJSValue &callback)
 {
     if (!download)
