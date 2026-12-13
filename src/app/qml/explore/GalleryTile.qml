@@ -280,9 +280,27 @@ Item {
         }
     }
 
-    // Media type badge (bottom-left): a bare white glyph, like the web client's `.kind`.
+    // Video: a play button on dark glass in the middle, readable on white thumbnails too. Not on
+    // a blurred tile, whose reveal eye sits there.
+    Rectangle {
+        visible: root.kind === "film" && !root.blurred && !root.broken
+        anchors.centerIn: parent
+        width: Math.round(Math.min(40, root.width * 0.3)); height: width; radius: width / 2
+        color: "#b310131c"
+        Accessible.role: Accessible.StaticText
+        Accessible.name: qsTr("Video")
+        Icon {
+            anchors.centerIn: parent
+            anchors.horizontalCenterOffset: 1   // a triangle looks centered a little right of center
+            name: "play"
+            size: Math.round(parent.width * 0.4)
+            color: "white"
+        }
+    }
+
+    // Animated image badge (bottom-left): a bare white glyph, like the web client's `.kind`.
     Icon {
-        visible: root.kind !== ""
+        visible: root.kind === "animate"
         x: 7; y: parent.height - height - 7
         name: root.kind
         size: 16
