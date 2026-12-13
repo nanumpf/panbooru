@@ -14,7 +14,8 @@ namespace panbooru::backend::gelbooru
 /// needs the saved-item lookup) plus the upstream URLs. The URLs stay in the backend.
 struct Post {
     QString id;
-    QJsonObject json; ///< id, tags, width, height, rating, score?, fileSize?, postedAt?, kind, mediaType
+    QJsonObject json; ///< id, tags, width, height, rating, score?, fileSize?, postedAt?, kind, mediaType,
+                      ///< hasNotes? (from `has_notes`)
     QUrl fileUrl;
     QUrl previewUrl;
     QUrl sampleUrl; ///< Empty when the post has no distinct sample.

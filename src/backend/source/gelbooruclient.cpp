@@ -51,6 +51,18 @@ void GelbooruClient::request(const Params &params, QObject *context,
                              std::function<void(UpstreamResult)> done,
                              const Credentials *override)
 {
+    send(params, Format::Json, context, std::move(done), override);
+}
+
+void GelbooruClient::requestXml(const Params &params, QObject *context,
+                                std::function<void(UpstreamResult)> done)
+{
+    send(params, Format::Xml, context, std::move(done), nullptr);
+}
+
+void GelbooruClient::send(const Params &params, Format format, QObject *context,
+                          std::function<void(UpstreamResult)> done, const Credentials *override)
+{
     SafeFetcher *fetcher = m_backend.fetcher();
     if (!fetcher) {
         UpstreamResult r;
@@ -84,7 +96,8 @@ void GelbooruClient::request(const Params &params, QObject *context,
     const QUrl url = buildUrl(all);
     qCDebug(lcApi) << "gelbooru request" << redactedUrl(url);
 
-    fetcher->fetch(url, FetchKind::Api, context, [done = std::move(done)](const FetchResult &fr) {
+    fetcher->fetch(url, FetchKind::Api, context,
+                   [format, done = std::move(done)](const FetchResult &fr) {
         UpstreamResult r;
         using Reason = UpstreamResult::Reason;
         if (!fr.ok())
@@ -98,6 +111,14 @@ void GelbooruClient::request(const Params &params, QObject *context,
             r.reason = Reason::Unavailable;
         } else if (!fr.ok()) {
             r.reason = Reason::Invalid;
+        } else if (format == Format::Xml) {
+            const QByteArray trimmed = fr.body.trimmed();
+            if (trimmed.startsWith('<')) {
+                r.ok = true;
+                r.raw = trimmed;
+            } else {
+                r.reason = Reason::Invalid;
+            }
         } else {
             const QByteArray trimmed = fr.body.trimmed();
             QJsonParseError err;

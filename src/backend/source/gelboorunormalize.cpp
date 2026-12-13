@@ -191,6 +191,11 @@ QList<Post> normalizePosts(const QJsonValue &json)
         o.insert(QStringLiteral("kind"),
                  isVideoUrl(post.fileUrl) ? QStringLiteral("video") : QStringLiteral("image"));
         o.insert(QStringLiteral("mediaType"), panbooru::core::mediaTypeForPath(post.fileUrl.path()));
+        const QJsonValue hasNotes = p.value(QStringLiteral("has_notes"));
+        if (hasNotes.isBool())
+            o.insert(QStringLiteral("hasNotes"), hasNotes.toBool());
+        else if (hasNotes.isString())
+            o.insert(QStringLiteral("hasNotes"), hasNotes.toString() == QLatin1String("true"));
         post.json = o;
         out.append(post);
     }

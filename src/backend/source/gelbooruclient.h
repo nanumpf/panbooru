@@ -41,6 +41,7 @@ struct UpstreamResult {
     };
     bool ok = false;
     QJsonValue json;
+    QByteArray raw; ///< The body of a successful `requestXml`.
     Reason reason = Reason::None;
     qint64 retryAfterMs = 0;
 };
@@ -66,6 +67,10 @@ public:
     void request(const Params &params, QObject *context, std::function<void(UpstreamResult)> done,
                  const Credentials *override = nullptr);
 
+    /// Same as `request` for the endpoints that only answer XML (notes): success when the body
+    /// is XML, with the body in `raw`; JSON or anything else is Reason::Invalid.
+    void requestXml(const Params &params, QObject *context, std::function<void(UpstreamResult)> done);
+
     /// The ONE place credentials are appended to a request.
     static void appendCredentials(Params &params, const Credentials &credentials);
     /// URL with its query encoded strictly (`+` and spaces survive as %2B / %20).
@@ -74,6 +79,10 @@ public:
     static QString redactedUrl(const QUrl &url);
 
 private:
+    enum class Format { Json, Xml };
+    void send(const Params &params, Format format, QObject *context,
+              std::function<void(UpstreamResult)> done, const Credentials *override);
+
     Backend &m_backend;
 };
 
