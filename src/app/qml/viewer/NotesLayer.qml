@@ -86,7 +86,6 @@ Item {
                 color: "transparent"
                 border.width: 1
                 border.color: box.active ? "#b3000000" : "#80000000"
-                Behavior on border.color { ColorAnimation { duration: Theme.hoverMs } }
             }
             Rectangle {
                 anchors.fill: parent
@@ -95,8 +94,6 @@ Item {
                 color: box.active ? "#1fbcc9e4" : "#12ffffff"
                 border.width: box.active ? 2 : 1
                 border.color: box.active ? Theme.accent : "#d9ffffff"
-                Behavior on color { ColorAnimation { duration: Theme.hoverMs } }
-                Behavior on border.color { ColorAnimation { duration: Theme.hoverMs } }
             }
             HoverHandler {
                 onHoveredChanged: {

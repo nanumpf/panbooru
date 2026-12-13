@@ -192,6 +192,16 @@ private slots:
         QCOMPARE(bubble->opacity(), 1.0);
     }
 
+    void hoverHighlightIsInstant()
+    {
+        QQuickItem *layer = make(kLayer);
+        QQuickItem *inner = noteBoxes(layer).first()->childItems().at(1);
+        QObject *border = inner->property("border").value<QObject *>();
+        QVERIFY(border);
+        layer->setProperty("hoveredIndex", 0);
+        QCOMPARE(border->property("color").value<QColor>(), QColor("#bcc9e4")); // Theme.accent
+    }
+
     void boxesShowAtOnce()
     {
         QQuickItem *layer = make(kLayer);
