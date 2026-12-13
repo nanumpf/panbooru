@@ -33,10 +33,12 @@ Rectangle {
     readonly property int minLines: 3
 
     property bool loading: false
+    property string loadedWorkspace: "" // the workspace whose text the field shows
     property string lastText: ""       // ignores textChanged from loading, not typing
     property var suggestions: []
     property int suggestIndex: 0
     property int suggestToken: -1
+    property int suggestStart: -1      // where the term the suggestions are for starts
     property bool dismissed: true
     readonly property bool suggestOpen: area.activeFocus && !dismissed && suggestions.length > 0
 
@@ -55,12 +57,20 @@ Rectangle {
     }
 
     // Takes the stored text, unless the owner is typing here.
+    // A different workspace's list always replaces the text, even mid-typing: an edit typed on
+    // the old text would otherwise be saved into the new workspace.
     function load() {
-        if (!controller || !controller.loaded || area.activeFocus)
+        if (!controller || !controller.loaded)
             return;
+        const switched = controller.workspaceId !== loadedWorkspace;
+        if (area.activeFocus && !switched)
+            return;
+        loadedWorkspace = controller.workspaceId;
         const text = storedText();
         if (text === area.text)
             return;
+        dismissed = true;
+        suggestions = [];
         loading = true;
         area.text = text;
         highlighter.reset();
@@ -124,7 +134,17 @@ Rectangle {
             suggestToken = -1;
             return;
         }
+        suggestStart = termStart(area.cursorPosition);
         suggestToken = SourceController.suggest(term);
+    }
+
+    // Start of the whitespace-free run touching `pos`.
+    function termStart(pos) {
+        const t = area.text;
+        let i = pos;
+        while (i > 0 && !/\s/.test(t[i - 1]))
+            --i;
+        return i;
     }
 
     // Scrolls the page so the caret line (and the suggestions under it) stay in view.
@@ -160,16 +180,28 @@ Rectangle {
         }
         return order.map(l => ({ start: byLine[l].start, message: byLine[l].messages.join(", ") }));
     }
+    readonly property real reasonWidth: {
+        let w = 0;
+        for (const r of lineReasons)
+            w = Math.max(w, reasonMetrics.advanceWidth(r.message));
+        return Math.ceil(w);
+    }
+    FontMetrics {
+        id: reasonMetrics
+        font.pixelSize: 11
+        font.family: Theme.fontFamily
+    }
 
     TextArea {
         id: area
         anchors.fill: parent
         anchors.margins: 1
         leftPadding: 13
-        rightPadding: 13
+        // Room for the widest reason, so wrapped tags never run under it.
+        rightPadding: 13 + (root.reasonWidth > 0 ? root.reasonWidth + 12 : 0)
         topPadding: 9    // the highlighter's gap sits above every line but the first
         bottomPadding: 9
-        wrapMode: TextEdit.NoWrap
+        wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
         textFormat: TextEdit.PlainText
         color: Theme.text
         selectionColor: Theme.popupActive
@@ -200,7 +232,9 @@ Rectangle {
             root.suggest();
         }
         onCursorPositionChanged: {
-            if (root.suggestions.length > 0 && root.controller.termAt(text, cursorPosition) === "")
+            if (root.suggestions.length > 0
+                && (root.controller.termAt(text, cursorPosition) === ""
+                    || root.termStart(cursorPosition) !== root.suggestStart))
                 root.dismissed = true;
         }
         onCursorRectangleChanged: Qt.callLater(root.keepCaretVisible)
@@ -216,8 +250,13 @@ Rectangle {
 
         Keys.onPressed: event => {
             if (!root.suggestOpen) {
-                if (event.key === Qt.Key_Tab)
-                    event.accepted = false; // leave the field
+                if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+                    // Leave the field (a TextEdit would type a tab).
+                    const next = area.nextItemInFocusChain(event.key === Qt.Key_Tab);
+                    if (next)
+                        next.forceActiveFocus(Qt.TabFocusReason);
+                    event.accepted = true;
+                }
                 return;
             }
             if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
@@ -269,7 +308,7 @@ Rectangle {
                 required property var modelData
                 readonly property rect r: { area.contentHeight; area.text; return area.positionToRectangle(modelData.start); }
                 anchors.right: parent.right
-                anchors.rightMargin: area.rightPadding
+                anchors.rightMargin: 13
                 y: r.y + (r.height - height) / 2
                 text: modelData.message
                 color: Theme.red
