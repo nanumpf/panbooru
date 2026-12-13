@@ -39,6 +39,7 @@ nav = [
     { "Metadata refresh" = "docs/features/metadata-refresh.md" },
     { "Phone layout" = "docs/features/phone-layout.md" },
     { "Related posts and reading" = "docs/features/related-posts-and-reading.md" },
+    { "Search downloads" = "docs/features/search-downloads.md" },
     { "Search field" = "docs/features/search-field.md" },
     { "Slideshow" = "docs/features/slideshow.md" },
     { "Smart prefetch" = "docs/features/smart-prefetch.md" },
