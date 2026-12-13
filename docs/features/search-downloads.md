@@ -85,8 +85,7 @@ A `PbDialog` (560 px wide).
   the saved search's name, or the query made file-safe. When the folder already holds a Panbooru
   download, the faint line says `This folder already holds 812 downloaded posts; they are
   skipped`.
-- **Footer**: the count at the left (`1,204 posts`, then a faint `Size is known once it runs`) and
-  `Cancel` and `Download` at the right.
+- **Footer**: `Cancel` and `Download` at the right.
 
 The sheet remembers the template, tag files, videos choice and the last parent folder (Prefs).
 Nothing is stored on the saved search.
@@ -233,8 +232,8 @@ The design above shipped with these changes and findings:
 - **Pause all and Resume all** in the task popover also pause and resume search downloads.
 - **Finished cards** stay until dismissed; a download that was already done when the app started
   gets no toast.
-- **The sheet**: `Include`/`Leave out` is a drop-down, and the count with `Size
-  is known once it runs` sits under the rows (the dialog's footer holds only its buttons). The
+- **The sheet**: `Include`/`Leave out` is a drop-down, and the post count appears once, under the
+  title; there is no size estimate. The
   name preview guesses the extension from the post's media type, because Explore posts carry no
   file URL; the download itself uses the file's real extension. `Download all…` in the sidebar has
   no loaded posts to preview, so it shows no example names.

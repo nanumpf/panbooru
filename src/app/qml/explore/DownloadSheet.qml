@@ -276,7 +276,6 @@ PbDialog {
             }
         }
 
-        Faint { text: qsTr("Size is known once it runs") }
         Text {
             Layout.fillWidth: true
             visible: root.startError !== ""
