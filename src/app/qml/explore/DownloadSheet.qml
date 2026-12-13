@@ -17,7 +17,6 @@ PbDialog {
     property var samplePosts: []
 
     property string folder: ""
-    property real total: -1
     property int existing: 0
     property var names: ({ ok: true, names: [], unique: true, error: "" })
     property string startError: ""
@@ -42,7 +41,6 @@ PbDialog {
         samplePosts = (posts || []).slice(0, 3);
         startError = "";
         starting = false;
-        total = -1;
         existing = 0;
         templateField.text = String(Prefs.get("searchDownload/template", defaultTemplate) || defaultTemplate);
         const kinds = String(Prefs.get("searchDownload/sidecars", "json")).split(",");
@@ -54,7 +52,7 @@ PbDialog {
         newestOnly.checked = false;
         folder = controller.folderFor(parentFolder, name);
         refreshNames();
-        refreshCount();
+        refreshExisting();
         open();
     }
 
@@ -64,12 +62,12 @@ PbDialog {
         b.folder = folder;
         return b;
     }
-    function refreshCount() {
-        const asked = folder + "|" + noVideos.checked;
+    // How many posts the chosen folder's manifest already lists.
+    function refreshExisting() {
+        const asked = folder;
         controller.preview(requestBody(), function (r) {
-            if (asked !== root.folder + "|" + noVideos.checked)
+            if (asked !== root.folder)
                 return;
-            root.total = r.ok ? r.total : -1;
             root.existing = r.ok ? r.existing : 0;
         });
     }
@@ -125,7 +123,7 @@ PbDialog {
             const local = decodeURIComponent(parent.replace(/^file:\/\//, ""));
             Prefs.set("searchDownload/parent", local);
             root.folder = controller.folderFor(selectedFolder, root.name);
-            root.refreshCount();
+            root.refreshExisting();
         }
     }
 
@@ -148,11 +146,6 @@ PbDialog {
     ColumnLayout {
         width: parent ? parent.width : 500
         spacing: 14
-
-        Faint {
-            text: root.total < 0 ? qsTr("Counting posts…")
-                  : root.total === 1 ? qsTr("1 post") : qsTr("%1 posts").arg(Number(root.total).toLocaleString(Qt.locale(), "f", 0))
-        }
 
         GridLayout {
             Layout.fillWidth: true
@@ -239,7 +232,6 @@ PbDialog {
             PbCheckBox {
                 id: noVideos
                 text: qsTr("Leave out videos")
-                onToggled: root.refreshCount()
             }
 
             Label { text: qsTr("Folder") }

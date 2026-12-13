@@ -61,9 +61,7 @@ exploration view or a saved search.
 
 A `PbDialog` (560 px wide).
 
-- **Title**: `Download “blue_sky rating:general”` (the view's query, or the saved search's name),
-  followed by a faint count: `1,204 posts`. The count comes from Gelbooru's `count` for the frozen
-  query (blacklist and safe-mode rewrite applied), so it matches the view.
+- **Title**: `Download “blue_sky rating:general”` (the view's query, or the saved search's name).
 - **File names**: a template field and a live preview of the first three posts the view has
   loaded. The default template is `{id}.{ext}`, so names are stable and a continued download never
   produces duplicates. Tokens: `{id} {md5} {ext} {rating} {score} {width} {height}` and the tag
@@ -231,8 +229,7 @@ The design above shipped with these changes and findings:
 - **Pause all and Resume all** in the task popover also pause and resume search downloads.
 - **Finished cards** stay until dismissed; a download that was already done when the app started
   gets no toast.
-- **The sheet**: the post count appears once, under the
-  title; there is no size estimate. The
+- **The sheet**: shows no post count or size estimate. The
   name preview guesses the extension from the post's media type, because Explore posts carry no
   file URL; the download itself uses the file's real extension. `Download all…` in the sidebar has
   no loaded posts to preview, so it shows no example names.
