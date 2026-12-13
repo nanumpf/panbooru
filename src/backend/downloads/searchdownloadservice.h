@@ -104,6 +104,8 @@ private:
     void withRow(const QString &id,
                  std::function<void(std::optional<downloads::DownloadRow>)> then);
     bool running(const QString &id) const;
+    /// True (and `action` kept for later) while a row is being claimed.
+    bool deferWhileClaiming(std::function<void()> action);
     void writeManifest(const downloads::DownloadRow &row, std::function<void()> then);
     bool current(const std::shared_ptr<Run> &run) const;
     void act(const QString &id, const QString &from, const QString &to, Reply reply,
@@ -114,6 +116,7 @@ private:
     QThreadPool m_pool;
     std::shared_ptr<Run> m_run;
     Pending m_pending = Pending::None;
+    QList<std::function<void()>> m_afterClaim; ///< Controls that arrived while a row was claimed.
     QList<Reply> m_cancelReplies; ///< Cancels of the running row, answered when it stopped.
     bool m_busy = false;
     bool m_stopped = false;

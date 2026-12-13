@@ -24,12 +24,15 @@ struct Upstream {
     int total = 250;
     int base = 1000;
     QSet<int> gone;
+    bool ignoreBelow =
+        false; ///< Answer as if `id:<N` were not there (a search Gelbooru does not page).
 
     QByteArray answer(const QUrlQuery &q) const
     {
         if (q.queryItemValue("s") == QLatin1String("tag"))
             return QByteArray("{\"tag\":[]}");
         QJsonArray posts;
+        int matching = total;
         if (q.hasQueryItem("id")) {
             const int id = q.queryItemValue("id").toInt();
             if (id >= base && id < base + total && !gone.contains(id))
@@ -40,7 +43,7 @@ struct Upstream {
             static const QRegularExpression from(QStringLiteral("(?:^| )id:>=(\\d+)"));
             int upper = base + total;
             int lower = base;
-            if (const auto m = below.match(tags); m.hasMatch())
+            if (const auto m = below.match(tags); m.hasMatch() && !ignoreBelow)
                 upper = qMin(upper, m.captured(1).toInt());
             if (const auto m = from.match(tags); m.hasMatch())
                 lower = qMax(lower, m.captured(1).toInt());
@@ -48,9 +51,14 @@ struct Upstream {
             for (int id = upper - 1; id >= lower && posts.size() < limit; --id)
                 if (!gone.contains(id))
                     posts.append(jobstest::gelbooruPost(id));
+            // Gelbooru counts the posts matching the whole tag string, id bounds included.
+            matching = 0;
+            for (int id = lower; id < upper; ++id)
+                if (!gone.contains(id))
+                    ++matching;
         }
         QJsonObject o{
-            {"@attributes", QJsonObject{{"limit", 100}, {"offset", 0}, {"count", total}}}};
+            {"@attributes", QJsonObject{{"limit", 100}, {"offset", 0}, {"count", matching}}}};
         if (!posts.isEmpty())
             o.insert("post", posts);
         return QJsonDocument(o).toJson(QJsonDocument::Compact);
@@ -719,6 +727,100 @@ private slots:
         QCOMPARE(r.data.toObject().value("removed").toBool(), true);
         QCOMPARE(rowCount(*b), 0);
         QCOMPARE(mediaFiles(folder).size(), 3);
+    }
+
+    void totalStaysTheSearchCount()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        FakeFetcher *fake = install(*b, up);
+        int served = 0;
+        // Stop in the third batch, after two batches committed, to look at the total mid-way.
+        fake->mediaHandler = [fake, &served](const QUrl &url) {
+            if (++served == 230)
+                fake->holdMedia = true;
+            return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
+        };
+        const QString id = create(*b, request(m_out.path() + "/total"));
+        QTRY_COMPARE_WITH_TIMEOUT(fake->downloads.size(), 231, 30000);
+        QCOMPARE(viewOf(*b, id).value("total").toInt(), 250);
+    }
+
+    void unwritableFolderFails()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 30;
+        FakeFetcher *fake = install(*b, up);
+        const QString folder = m_out.path() + "/readonly";
+        int served = 0;
+        // The folder turns read-only after 5 files: the transfer cannot write its part file.
+        fake->mediaResult = [folder, &served](const QUrl &) -> std::optional<backend::FetchResult> {
+            if (++served == 6)
+                QFile::setPermissions(folder, QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+            if (served < 6)
+                return std::nullopt;
+            backend::FetchResult r;
+            r.errorCode = QStringLiteral("IO");
+            r.error = QStringLiteral("could not write the file");
+            return r;
+        };
+        service(*b)->setRetryDelayMs(10);
+        const QString id = create(*b, request(folder));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("failed"), 10000);
+        QFile::setPermissions(folder, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                          QFileDevice::ExeOwner);
+        const QJsonObject view = viewOf(*b, id);
+        QCOMPARE(view.value("error").toString(), QStringLiteral("Folder can't be written to"));
+        QCOMPARE(view.value("skipped").toInt(), 0);
+        QCOMPARE(view.value("written").toInt(), 5);
+    }
+
+    void walkThatDoesNotPageFails()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 150;
+        up.ignoreBelow = true;
+        FakeFetcher *fake = install(*b, up);
+        const QString id = create(*b, request(m_out.path() + "/nopaging"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("failed"), 20000);
+        QCOMPARE(viewOf(*b, id).value("error").toString(),
+                 QStringLiteral("Gelbooru did not page this search"));
+        QVERIFY(postTags(*fake).size() <= 3);
+        QCOMPARE(mediaFiles(m_out.path() + "/nopaging").size(), 100);
+    }
+
+    void pauseOrCancelRightAfterCreateStops()
+    {
+        // A pause or cancel may land while the row is being claimed; the run must still stop.
+        for (int round = 0; round < 8; ++round) {
+            jobstest::DataDir data;
+            auto b = data.open();
+            Upstream up;
+            up.total = 150;
+            FakeFetcher *fake = install(*b, up);
+            const bool cancel = round % 2 == 1;
+            const QString id =
+                create(*b, request(m_out.path() + QStringLiteral("/claim%1").arg(round)));
+            const Result r = cancel ? runOn(*b, &SearchDownloadService::cancel, id)
+                                    : runOn(*b, &SearchDownloadService::pause, id);
+            QVERIFY2(r.ok, qPrintable(r.message));
+            QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+            const qsizetype requests = fake->requests.size();
+            QTest::qWait(150);
+            QCOMPARE(fake->requests.size(), requests);
+            if (cancel) {
+                QCOMPARE(rowCount(*b), 0);
+                QCOMPARE(jobstest::scalar(*b, "select count(*) from search_download_files").toInt(),
+                         0);
+            } else {
+                QCOMPARE(stateOf(*b, id), QStringLiteral("paused"));
+            }
+        }
     }
 
     void jobsListCarriesDownloads()

@@ -388,6 +388,15 @@ void SearchDownloadService::withRow(const QString &id,
         this, [row, then] { then(*row); });
 }
 
+bool SearchDownloadService::deferWhileClaiming(std::function<void()> action)
+{
+    // Between claiming a row and starting its run, nothing tells which row is being claimed.
+    if (!m_busy || m_run)
+        return false;
+    m_afterClaim.append(std::move(action));
+    return true;
+}
+
 bool SearchDownloadService::running(const QString &id) const
 {
     return m_run && !m_run->finished && m_run->row.id == id;
@@ -398,6 +407,8 @@ void SearchDownloadService::pause(const QString &id, Reply reply)
     if (refuseWrite(reply))
         return;
     withRow(id, [this, id, reply](std::optional<DownloadRow> row) {
+        if (deferWhileClaiming([this, id, reply] { pause(id, reply); }))
+            return;
         if (!row) {
             reply(Result::notFound());
             return;
@@ -426,6 +437,8 @@ void SearchDownloadService::cancel(const QString &id, Reply reply)
     if (refuseWrite(reply))
         return;
     withRow(id, [this, id, reply](std::optional<DownloadRow> row) {
+        if (deferWhileClaiming([this, id, reply] { cancel(id, reply); }))
+            return;
         if (!row) {
             reply(Result::notFound());
             return;
@@ -556,8 +569,11 @@ void SearchDownloadService::pump()
                 m_busy = false;
                 return;
             }
+            const QList<std::function<void()>> deferred = std::exchange(m_afterClaim, {});
             if (!*row) {
                 m_busy = false;
+                for (const auto &action : deferred)
+                    action();
                 emit idle();
                 return;
             }
@@ -569,6 +585,9 @@ void SearchDownloadService::pump()
             m_run = run;
             m_pending = Pending::None;
             changed();
+            // Pauses and cancels that arrived during the claim now know whether they hit this run.
+            for (const auto &action : deferred)
+                action();
             begin(run);
         });
 }
@@ -1034,18 +1053,25 @@ void SearchDownloadService::transfer(std::shared_ptr<Run> run, const QString &na
                 postFailed(run, r.error, qMax<qint64>(r.retryAfterMs, m_retryMs), false);
                 return;
             }
-            // A transfer that failed because the folder went away stops the download.
-            auto missing = std::make_shared<bool>(false);
+            // A transfer that failed because of the folder (gone, full, read-only) stops the
+            // download; anything else is the post's failure.
+            auto folderError = std::make_shared<QString>();
+            const bool io = r.errorCode == QLatin1String("IO");
             const QString error =
                 r.error.isEmpty() ? QStringLiteral("HTTP %1").arg(r.status) : r.error;
-            m_pool.start([this, run, part, folder, missing, error] {
+            m_pool.start([this, run, part, folder, folderError, io, error] {
                 QFile::remove(part);
-                *missing = !QDir(folder).exists();
-                QMetaObject::invokeMethod(this, [this, run, missing, error] {
+                if (!QDir(folder).exists())
+                    *folderError = QStringLiteral("Folder is not available");
+                else if (io && QStorageInfo(folder).bytesAvailable() < 64 * 1024)
+                    *folderError = QStringLiteral("Disk full");
+                else if (io && !QFileInfo(folder).isWritable())
+                    *folderError = QStringLiteral("Folder can't be written to");
+                QMetaObject::invokeMethod(this, [this, run, folderError, error] {
                     if (!current(run))
                         return;
-                    if (*missing)
-                        failRow(run, QStringLiteral("Folder is not available"));
+                    if (!folderError->isEmpty())
+                        failRow(run, *folderError);
                     else
                         postFailed(run, error, -1, true);
                 });
@@ -1131,13 +1157,21 @@ void SearchDownloadService::finishBatch(std::shared_ptr<Run> run)
         writeManifest(run->row, [this, run] { fetchBatch(run); });
         return;
     }
+    // Each batch asks for posts below the last one; a search Gelbooru does not page that way
+    // would return the same batch forever.
+    if (!run->last && run->row.cursor && (!run->lowest || *run->lowest >= *run->row.cursor)) {
+        failRow(run, QStringLiteral("Gelbooru did not page this search"));
+        return;
+    }
     // The manifest goes first: once the row reads done, its folder is complete.
     writeManifest(run->row, [this, run] {
         if (!current(run))
             return;
         const QString id = run->row.id;
         const qint64 cursor = run->lowest.value_or(run->row.cursor.value_or(0));
-        const std::optional<qint64> total = run->total;
+        // Gelbooru counts what matches the whole query, id bound included: only the first batch
+        // (no bound yet) counts the search.
+        const std::optional<qint64> total = run->row.cursor ? std::nullopt : run->total;
         const bool last = run->last;
         auto committed = std::make_shared<bool>(false);
         backend().db().run(
@@ -1148,11 +1182,14 @@ void SearchDownloadService::finishBatch(std::shared_ptr<Run> run)
             [this, run, cursor, last, committed] {
                 if (!current(run))
                     return;
-                if (*committed) {
-                    run->row.cursor = cursor;
-                    if (last)
-                        run->finished = true;
+                if (!*committed) {
+                    // The row left `running` (paused or removed meanwhile): this run is over.
+                    endRun(run);
+                    return;
                 }
+                run->row.cursor = cursor;
+                if (last)
+                    run->finished = true;
                 if (run->finished)
                     endRun(run);
                 else
