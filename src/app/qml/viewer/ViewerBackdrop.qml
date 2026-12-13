@@ -67,6 +67,7 @@ Item {
         Layer { id: a }
         Layer { id: b }
     }
-    // brightness(0.23): multiply by 0.23 == black at 77 % over the field.
-    Rectangle { anchors.fill: parent; color: "black"; opacity: 0.77 }
+    // brightness(0.23): multiply by 0.23 == black at 77 % over the field. All of the field, not
+    // just this item: an unclipped backdrop's overscan shows too (the swipe neighbor's in the gap).
+    Rectangle { anchors.fill: field; color: "black"; opacity: 0.77 }
 }
