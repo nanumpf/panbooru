@@ -1,4 +1,4 @@
-// GUI-thread cost of a trackpad swipe in the real Viewer. Not part of the default ctest run
+// GUI-thread cost of a trackpad swipe, and of an arrow-key step, in the real Viewer. Not part of the default ctest run
 // (label "bench"):
 //
 //   ctest --preset bench -R viewerswipe     (or ./build/dev/tests/bench_viewerswipe)
@@ -6,7 +6,8 @@
 // Loads Viewer.qml offscreen over N synthetic library posts (40 tags each; no media, no network) and drives
 // swipes through its wheel entry point: the drag start (ScrollBegin and the updates that lock the
 // axis), the lift-off (ScrollEnd: the slide starts) and the landing (the slide's end: the viewer
-// moves to the neighbor). Prints the mean time of each phase per post count. Every phase runs
+// moves to the neighbor); and Right-arrow key presses (the key event itself, then the work it
+// leaves queued for the event loop). Prints the mean time of each phase per post count. Every phase runs
 // inside one frame, so anything near the frame budget (8.3 ms at 120 Hz) drops a frame.
 
 #include "apibridge.h"
@@ -96,6 +97,26 @@ class BenchViewerSwipe : public QObject
     std::unique_ptr<panbooru::app::AppContext> m_context;
     std::unique_ptr<QQmlEngine> m_engine;
 
+    /// The scene over `count` posts, shown in `window`, the viewer open and settled.
+    QQuickItem *load(QQuickWindow &window, int count, std::unique_ptr<QObject> &object)
+    {
+        window.resize(1600, 1000);
+        QQmlComponent component(m_engine.get());
+        component.setData(kScene, QUrl::fromLocalFile(m_dir.filePath("bench.qml")));
+        object.reset(component.beginCreate(m_engine->rootContext()));
+        if (!object) {
+            qWarning("%s", qPrintable(component.errorString()));
+            return nullptr;
+        }
+        object->setProperty("count", count);
+        component.completeCreate();
+        auto *host = qobject_cast<QQuickItem *>(object.get());
+        host->setParentItem(window.contentItem());
+        window.show();
+        QTest::qWait(100); // the viewer decides its open (callLater) and settles
+        return host;
+    }
+
     static double call(QObject *object, const char *method)
     {
         QElapsedTimer timer;
@@ -138,21 +159,44 @@ private slots:
             QTest::addRow("%d posts", n) << n;
     }
 
+    void arrows_data() { swipe_data(); }
+
+    void arrows()
+    {
+        QFETCH(int, count);
+        QQuickWindow window;
+        std::unique_ptr<QObject> object;
+        QQuickItem *host = load(window, count, object);
+        QVERIFY(host);
+        window.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        const int from = host->property("at").toInt();
+        double key = 0, queued = 0;
+        for (int i = 0; i < kSwipes; ++i) {
+            QElapsedTimer timer;
+            timer.start();
+            QTest::keyPress(&window, Qt::Key_Right);
+            key += timer.nsecsElapsed() / 1e6;
+            timer.restart();
+            QCoreApplication::processEvents();
+            queued += timer.nsecsElapsed() / 1e6;
+            QTest::keyRelease(&window, Qt::Key_Right);
+            QCoreApplication::processEvents();
+        }
+        QCOMPARE(host->property("at").toInt(), from + kSwipes); // every key press stepped
+        std::printf("viewerarrows %5d posts: key press %6.2f ms   queued after it %6.2f ms\n", count,
+                    key / kSwipes, queued / kSwipes);
+        std::fflush(stdout);
+        host->setParentItem(nullptr);
+    }
+
     void swipe()
     {
         QFETCH(int, count);
         QQuickWindow window;
-        window.resize(1600, 1000);
-        QQmlComponent component(m_engine.get());
-        component.setData(kScene, QUrl::fromLocalFile(m_dir.filePath("bench.qml")));
-        std::unique_ptr<QObject> object(component.beginCreate(m_engine->rootContext()));
-        QVERIFY2(object, qPrintable(component.errorString()));
-        object->setProperty("count", count);
-        component.completeCreate();
-        auto *host = qobject_cast<QQuickItem *>(object.get());
-        host->setParentItem(window.contentItem());
-        window.show();
-        QTest::qWait(100); // the viewer decides its open (callLater) and settles
+        std::unique_ptr<QObject> object;
+        QQuickItem *host = load(window, count, object);
+        QVERIFY(host);
 
         const int from = host->property("at").toInt();
         double start = 0, release = 0, land = 0;
