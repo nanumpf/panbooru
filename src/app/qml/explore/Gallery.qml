@@ -680,6 +680,11 @@ Item {
                         const post = fullPost();
                         const json = JSON.stringify(root.dragPayload(post));
                         let image = "", files = null;
+                        // The drag image is the tile scaled down; it stays under the cursor where
+                        // the press grabbed it.
+                        const imageWidth = Math.min(width, 220);
+                        const scale = width > 0 ? imageWidth / width : 1;
+                        const grab = tile.dragPressPosition;
                         const start = function () {
                             if (image === "" || files === null)
                                 return;
@@ -689,11 +694,12 @@ Item {
                             tile._missingFiles = files.missing;
                             tile.Drag.mimeData = data;
                             tile.Drag.imageSource = image;
+                            tile.Drag.hotSpot = Qt.point(grab.x * scale, grab.y * scale);
                             tile.Drag.active = true;
                         };
                         Api.shareFiles(root.shareItems(post), function (r) { files = r; start(); });
                         tile.grabToImage(function (result) { image = result.url; start(); },
-                                         Qt.size(Math.min(width, 220), Math.min(width, 220) * height / width));
+                                         Qt.size(imageWidth, imageWidth * height / width));
                     }
                 }
             }

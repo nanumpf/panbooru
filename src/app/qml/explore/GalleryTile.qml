@@ -37,6 +37,8 @@ Item {
     signal heartClicked()
     signal menuRequested(real x, real y)
     signal dragStarted()
+    /// Where the press that became the current drag went down, in this tile's coordinates.
+    readonly property point dragPressPosition: dragHandler.centroid.pressPosition
     signal hoverStarted()
     signal revealClicked()
     signal longPressed()               // phone layout: press and hold without moving
