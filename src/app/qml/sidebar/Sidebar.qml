@@ -295,7 +295,13 @@ Item {
                     else if (action === "close") Shell.closeView(viewRow.id);
                 })
             }
-            onCountChanged: if (Workspace.activeId) positionViewAtIndex(0, ListView.Contain)
+            // Bring a new view into sight; a closed one leaves the list where it is.
+            Connections {
+                target: Workspace.views
+                function onRowsInserted(parent, first, last) {
+                    viewList.positionViewAtIndex(first, ListView.Contain);
+                }
+            }
         }
 
         // Divider between views and albums (drag or arrow keys)

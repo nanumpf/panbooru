@@ -160,6 +160,20 @@ static std::optional<std::pair<int, int>> singleMove(const QStringList &from, co
     return std::nullopt;
 }
 
+/// The row where `longer` has the one id that `shorter` lacks, when they otherwise agree in
+/// order: an insertion (or, swapped, a removal) of a single row.
+static std::optional<int> singleExtra(const QStringList &shorter, const QStringList &longer)
+{
+    if (longer.size() != shorter.size() + 1)
+        return std::nullopt;
+    int row = 0;
+    while (row < shorter.size() && shorter.at(row) == longer.at(row))
+        ++row;
+    if (shorter.mid(row) != longer.mid(row + 1))
+        return std::nullopt;
+    return row;
+}
+
 void WorkspaceViewsModel::sync(const NavigationState &state)
 {
     const QStringList oldIds = viewIds(m_state);
@@ -170,6 +184,16 @@ void WorkspaceViewsModel::sync(const NavigationState &state)
         const int to = move->second > move->first ? move->second - 1 : move->second;
         m_state.views.move(move->first, to);
         endMoveRows();
+    } else if (const auto inserted = singleExtra(oldIds, newIds)) {
+        // Single rows come and go in place: a reset would rebuild every row and scroll the
+        // sidebar list back to the top.
+        beginInsertRows({}, *inserted, *inserted);
+        m_state.views.insert(*inserted, state.views.at(*inserted));
+        endInsertRows();
+    } else if (const auto removed = singleExtra(newIds, oldIds)) {
+        beginRemoveRows({}, *removed, *removed);
+        m_state.views.removeAt(*removed);
+        endRemoveRows();
     } else if (newIds != oldIds) {
         beginResetModel();
         m_state = state;

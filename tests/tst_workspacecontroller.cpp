@@ -155,6 +155,38 @@ private slots:
             QCOMPARE(model->index(row, 0).data(WorkspaceViewsModel::QueryRole).toString(),
                      queries().at(row));
     }
+
+    /// A reset would rebuild every sidebar row and scroll the list back to the top.
+    void openedAndClosedViewsInsertAndRemoveOneRow()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        workspace.newView("a");
+        workspace.newView("b");
+        const QString b = workspace.activeId();
+        workspace.newView("c");
+
+        QAbstractItemModel *model = workspace.views();
+        QSignalSpy resets(model, &QAbstractItemModel::modelReset);
+        QSignalSpy inserts(model, &QAbstractItemModel::rowsInserted);
+        QSignalSpy removes(model, &QAbstractItemModel::rowsRemoved);
+
+        workspace.newView("d");
+        QCOMPARE(inserts.size(), 1);
+        QCOMPARE(inserts.first().at(1).toInt(), 0);
+        workspace.removeView(b); // not the active one
+        workspace.removeView(workspace.activeId());
+        QCOMPARE(removes.size(), 2);
+        QCOMPARE(removes.at(0).at(1).toInt(), 2);
+        QCOMPARE(removes.at(1).at(1).toInt(), 0);
+
+        QCOMPARE(resets.size(), 0);
+        QCOMPARE(model->rowCount(), int(workspace.navigation().views.size()));
+        for (int row = 0; row < model->rowCount(); ++row)
+            QCOMPARE(model->index(row, 0).data(WorkspaceViewsModel::QueryRole).toString(),
+                     workspace.navigation().views.at(row).query);
+    }
 };
 
 QTEST_MAIN(TstWorkspaceController)
