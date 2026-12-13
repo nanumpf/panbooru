@@ -9,6 +9,7 @@
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QTemporaryDir>
 
 #include <functional>
@@ -130,6 +131,29 @@ private slots:
         QVERIFY(!bubble->isVisible());
     }
 
+
+    void touchTapPinsAndUnpins()
+    {
+        QQuickWindow window;
+        window.resize(1000, 800);
+        QQuickItem *layer = make(kLayer);
+        layer->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QPointingDevice *touch = QTest::createTouchDevice();
+        const auto tap = [&](QPoint at) {
+            QTest::touchEvent(&window, touch).press(0, at, &window);
+            QTest::touchEvent(&window, touch).release(0, at, &window);
+            QTest::qWait(400); // Past the double-tap interval.
+        };
+        tap(QPoint(200, 100)); // Inside the first box (180, 90, 40 x 20).
+        QCOMPARE(layer->property("pinnedIndex").toInt(), 0);
+        tap(QPoint(500, 500)); // Outside every box.
+        QCOMPARE(layer->property("pinnedIndex").toInt(), -1);
+        tap(QPoint(200, 100));
+        tap(QPoint(200, 100)); // The same box again closes it.
+        QCOMPARE(layer->property("pinnedIndex").toInt(), -1);
+    }
 };
 
 QTEST_MAIN(TstNotesLayer)

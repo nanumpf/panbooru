@@ -35,12 +35,26 @@ Item {
         return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
     }
 
-    // A tap outside every box drops a pinned bubble.
+    /// Index of the topmost note box at `point` (this item's coordinates), or -1.
+    function indexAt(point) {
+        for (let i = notes.length - 1; i >= 0; --i) {
+            const b = boxOf(notes[i]);
+            if (point.x >= b.x && point.x <= b.x + b.width && point.y >= b.y && point.y <= b.y + b.height)
+                return i;
+        }
+        return -1;
+    }
+
+    // Touch: a tap on a box pins its bubble (again on the same box closes it); a tap outside
+    // every box drops it. One handler, so a box tap is never undone by the "outside" case.
     TapHandler {
         acceptedDevices: PointerDevice.TouchScreen
         grabPermissions: PointerHandler.TakeOverForbidden
         gesturePolicy: TapHandler.DragThreshold
-        onTapped: root.pinnedIndex = -1
+        onTapped: eventPoint => {
+            const i = root.indexAt(eventPoint.position);
+            root.pinnedIndex = i === root.pinnedIndex ? -1 : i;
+        }
     }
 
     Repeater {
@@ -71,10 +85,6 @@ Item {
                     else if (root.hoveredIndex === box.index)
                         root.hoveredIndex = -1;
                 }
-            }
-            TapHandler {
-                acceptedDevices: PointerDevice.TouchScreen
-                onTapped: root.pinnedIndex = root.pinnedIndex === box.index ? -1 : box.index
             }
         }
     }

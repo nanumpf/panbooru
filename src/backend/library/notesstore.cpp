@@ -30,7 +30,11 @@ bool storeNotes(QSqlDatabase &db, const QString &itemId, const QJsonArray &notes
 
 QString remoteIdOfItem(QSqlDatabase &db, const QString &itemId)
 {
-    return scalar(db, QStringLiteral("select remote_id from saved_items where id = ?"), {itemId})
+    // Notes come from Gelbooru: an item of another source has no Gelbooru post id.
+    return scalar(db,
+                  QStringLiteral("select remote_id from saved_items where id = ? and source = "
+                                 "'gelbooru'"),
+                  {itemId})
         .toString();
 }
 

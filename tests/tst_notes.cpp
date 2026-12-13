@@ -382,6 +382,23 @@ private slots:
         QTest::qWait(50);
         QVERIFY(!stored(tb, item).has_value());
     }
+
+    void otherSourceItemsHaveNoNotes()
+    {
+        TestBackend tb;
+        Upstream up;
+        connect(tb, up);
+        const QString item = makeItem(tb, "15465356", "o.png");
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("update saved_items set source = 'danbooru' where id = '" + item + "'"));
+            QCOMPARE(library::remoteIdOfItem(db, item), QString());
+        });
+        const QJsonObject post{{"id", item}, {"remoteId", "15465356"}, {"mediaRef", "i:" + item}};
+        QVERIFY(notesOf(svc::notes(svc::be(tb), post)).isEmpty());
+        QCOMPARE(up.noteRequests, 0);
+        QVERIFY(!stored(tb, item).has_value());
+    }
 };
 
 QTEST_MAIN(TstNotes)

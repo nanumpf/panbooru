@@ -19,7 +19,8 @@ std::optional<QJsonArray> storedNotes(QSqlDatabase &db, const QString &itemId);
 /// False only on an SQL error.
 bool storeNotes(QSqlDatabase &db, const QString &itemId, const QJsonArray &notes, qint64 now);
 
-/// The source post id of saved item `itemId`, empty when the item is unknown.
+/// The Gelbooru post id of saved item `itemId`, empty when the item is unknown or of another
+/// source.
 QString remoteIdOfItem(QSqlDatabase &db, const QString &itemId);
 
 } // namespace panbooru::backend::library

@@ -23,6 +23,7 @@ object Migrations {
         Migration(5, V5),
         Migration(6, V6),
         Migration(7, V7),
+        Migration(8, V8),
     )
     val latest: Int = all.last().version
 }
@@ -236,4 +237,12 @@ CREATE TRIGGER workspaces_delete_blacklist AFTER DELETE ON workspaces BEGIN DELE
 
 private const val V7 = """
 ALTER TABLE collection_imports ADD COLUMN blacklist text;
+"""
+
+private const val V8 = """
+CREATE TABLE post_notes (
+	item_id text primary key references saved_items(id),
+	notes text not null,
+	fetched_at integer not null
+);
 """
