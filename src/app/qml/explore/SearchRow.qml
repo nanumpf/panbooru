@@ -65,19 +65,23 @@ Item {
     // blacklist): a quiet eye + "Blacklist on" / "Blacklist off" before the filter buttons that
     // emits blacklistToggleRequested. blacklistTooltip is its tooltip, StyledText (Explore lists
     // the tags left out and the ones skipped).
-    /// Posts the applied search matches (Explore), -1 while unknown: a quiet "1,234 posts"
-    /// before the blacklist pill.
+    /// Posts the applied search matches, -1 while unknown: a quiet "1,234 posts" before the
+    /// blacklist pill, "1,200/1,234 posts" when the blacklist hid some (Explore).
     property real resultTotal: -1
-    readonly property string resultTotalLabel: resultTotal < 0 ? ""
-        : resultTotal === 1 ? qsTr("1 post")
-        : qsTr("%1 posts").arg(Number(resultTotal).toLocaleString(Qt.locale("en_US"), "f", 0))
+    readonly property string resultTotalLabel: {
+        if (resultTotal < 0)
+            return "";
+        const n = v => Number(v).toLocaleString(Qt.locale("en_US"), "f", 0);
+        if (blacklistState === "on" && blacklistHidden > 0)
+            return qsTr("%1/%2 posts").arg(n(resultTotal)).arg(n(resultTotal + blacklistHidden));
+        return resultTotal === 1 ? qsTr("1 post") : qsTr("%1 posts").arg(n(resultTotal));
+    }
     property string blacklistState: ""
     property string blacklistTooltip: ""
-    /// Posts the blacklist removed from the whole search, -1 while unknown.
+    /// Posts the blacklist removed from the whole search, -1 while unknown (in resultTotalLabel).
     property int blacklistHidden: -1
     readonly property string blacklistLabel: blacklistState === "off" ? qsTr("Blacklist off")
-        : blacklistHidden > 0 ? qsTr("Blacklist on, %1 hidden").arg(Number(blacklistHidden).toLocaleString(Qt.locale("en_US"), "f", 0))
-        : qsTr("Blacklist on")
+                                                                      : qsTr("Blacklist on")
     readonly property bool menuOpen: ratingPop.visible || sortPop.visible || mediaPop.visible
                                      || datePop.visible || optionsPop.visible
     readonly property bool fieldFocused: input.activeFocus

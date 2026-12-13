@@ -114,13 +114,14 @@ Both lists use the same field:
   runs the same search again **without the blacklist**, in the same view (results and progress
   start over); it then shows "Blacklist off" in the same place, and clicking that runs the
   search with the blacklist again. Nothing shows when the list is empty.
-- **"Blacklist on, 312 hidden"**: how many posts the blacklist removed from the whole search.
-  When the first page of a search that sent blacklist terms arrives, the app asks Gelbooru once
-  more for the same search without the blacklist (one post, total only) and subtracts the page's
-  total. The tooltip's first line says "312 posts left out of this search". Nothing is added
-  while the count is pending, after it failed (no retry), or when it is 0. Later pages don't
-  count again; a new search does. The number is kept in memory with the view, not in the
-  checkpoint.
+- **"1,200/1,512 posts"**: the post count in the search row (before "Blacklist on") gives the
+  posts the search shows over the posts it would show without the blacklist. When the first page
+  of a search that sent blacklist terms arrives, the app asks Gelbooru once more for the same
+  search without the blacklist (one post, total only) and subtracts the page's total. The
+  tooltip's first line says "312 posts left out of this search". The count stays "1,200 posts"
+  while the second count is pending, after it failed (no retry), or when nothing was left out.
+  Later pages don't count again; a new search does. The number is kept in memory with the view,
+  not in the checkpoint.
 - There is no reveal: hidden posts are never fetched, so they can't be shown in place. "Search
   without the blacklist" replaces reveal.
 
