@@ -120,6 +120,9 @@ QSet<QString> excludedSet(const ImportRow &row);
 /// Rating terms are sent too: an import is not limited to General in a safe workspace.
 QString upstreamTags(const ImportRow &row, const collection::AppliedSearch &applied);
 
+/// Gelbooru media terms for the view's media filter (`Images`, `Animated images`, `Videos`).
+QString mediaTag(const QStringList &selected);
+
 /// What applying a page did, for events and file cleanup after the commit.
 struct PageEffects {
     int added = 0; ///< Memberships added or removed (per operation) by this page.

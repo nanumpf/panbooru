@@ -1,0 +1,91 @@
+#pragma once
+
+#include "core/downloadmanifest.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QList>
+#include <QSet>
+#include <QSqlDatabase>
+#include <QString>
+#include <QStringList>
+#include <optional>
+
+/// Persistence half of search downloads (docs/features/search-downloads.md): the
+/// `search_downloads` rows and their `search_download_files`. Everything here runs on the DbThread
+/// connection; `SearchDownloadService` drives it.
+namespace panbooru::backend::downloads
+{
+
+struct DownloadRow {
+    QString id;
+    QString name;
+    QString folder; ///< Absolute; backend and app only, never QML.
+    QString tags;   ///< The frozen upstream query (safe-mode rewrite, blacklist, media).
+    QString state;  ///< queued | running | paused | failed | done
+    QString phase;  ///< walk | skipped
+    QString error;
+    QJsonObject search;  ///< {source, query, rating, media, postedFrom, postedTo}
+    QJsonObject options; ///< {template, sidecars, limit, videos}
+    QSet<QString> excluded;
+    std::optional<qint64> fromId;
+    std::optional<qint64> toId;
+    std::optional<qint64> cursor; ///< Lowest id of the last finished batch.
+    std::optional<qint64> total;
+    bool safe = false;
+
+    int limit() const;           ///< 0 = all
+    bool videos() const;
+    QString templateText() const;
+    QStringList sidecarKinds() const;
+};
+
+struct NewDownload {
+    QString name;
+    QString folder;
+    QString tags;
+    QJsonObject search;
+    QJsonObject options;
+    QStringList excludedIds;
+    std::optional<qint64> fromId;
+    std::optional<qint64> toId;
+    bool safe = false;
+};
+
+QString insertDownload(QSqlDatabase &db, const NewDownload &d, qint64 now);
+std::optional<DownloadRow> readDownload(QSqlDatabase &db, const QString &id);
+/// Startup recovery: rows a crash left `running` go back to `queued`. Returns how many.
+int recoverRunning(QSqlDatabase &db);
+/// The oldest `queued` row, now `running`.
+std::optional<DownloadRow> claimNextDownload(QSqlDatabase &db, qint64 now);
+
+/// A `written` or `skipped` file row exists for the post.
+bool isRecorded(QSqlDatabase &db, const QString &downloadId, qint64 postId);
+/// Case-folded names of the files this download wrote.
+QSet<QString> recordedNames(QSqlDatabase &db, const QString &downloadId);
+void recordWritten(QSqlDatabase &db, const QString &downloadId, const core::DownloadedPost &post, qint64 now);
+void recordSkipped(QSqlDatabase &db, const QString &downloadId, qint64 postId, const QJsonObject &post,
+                   const QString &error, qint64 now);
+
+/// Records a finished batch while the row is `running`; `done` makes it `done`. False otherwise.
+bool commitBatch(QSqlDatabase &db, const QString &downloadId, qint64 cursor, std::optional<qint64> total,
+                 bool done, qint64 now);
+/// Moves the row from one of the `|`-separated states in `from` to `to`, storing `error` (empty
+/// clears it). False when the row was in none of them.
+bool setState(QSqlDatabase &db, const QString &id, const QString &from, const QString &to,
+              const QString &error, qint64 now);
+/// `skipped` files become `retry`, the row `queued` in phase `skipped`. Returns how many.
+int queueSkipped(QSqlDatabase &db, const QString &id, qint64 now);
+QList<qint64> retryPostIds(QSqlDatabase &db, const QString &id, int limit);
+/// Ends the `skipped` phase: the row goes back to phase `walk`.
+void endSkippedPhase(QSqlDatabase &db, const QString &id, qint64 now);
+void deleteDownload(QSqlDatabase &db, const QString &id);
+
+/// `{id, name, folderName, state, phase, error, written, skipped, total, bytes}`. Never the path.
+QJsonObject downloadView(QSqlDatabase &db, const DownloadRow &row);
+/// Every row's view, newest first; with `safe` only rows queued in a safe workspace.
+QJsonArray listDownloads(QSqlDatabase &db, bool safe);
+/// The manifest of the files this download wrote.
+core::DownloadManifest manifestFor(QSqlDatabase &db, const DownloadRow &row);
+
+} // namespace panbooru::backend::downloads

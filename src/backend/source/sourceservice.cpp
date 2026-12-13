@@ -178,22 +178,31 @@ std::optional<QString> searchTags(const QString &query, const QStringList &ratin
 }
 } // namespace
 
+std::optional<QString> SourceService::frozenSearchTags(const QString &query, const QStringList &ratings,
+                                                      const core::BlacklistList &blacklist, bool safe)
+{
+    const std::optional<QString> base = searchTags(query, ratings, safe);
+    if (!base)
+        return std::nullopt;
+    // The blacklist goes upstream after the safe-mode rewrite (the rewrite is repeated inside
+    // searchBlacklistTerms so the "Blacklist on" tooltip computes the same terms).
+    const core::UpstreamTerms excluded = core::searchBlacklistTerms(query, ratings, blacklist, safe);
+    if (excluded.terms.isEmpty())
+        return *base;
+    return (*base + QLatin1Char(' ') + excluded.terms.join(QLatin1Char(' '))).trimmed();
+}
+
 void SourceService::searchWith(const QString &query, const QStringList &ratings, qint64 pageArg,
                                const std::optional<core::BlacklistList> &blacklist, Reply reply)
 {
     const qint64 page = qMax<qint64>(0, pageArg);
-    const std::optional<QString> base = searchTags(query, ratings, backend().safeMode());
-    if (!base) {
+    const std::optional<QString> frozen = frozenSearchTags(
+        query, ratings, blacklist ? *blacklist : backend().blacklist(), backend().safeMode());
+    if (!frozen) {
         reply(Result::success(QJsonObject{{"posts", QJsonArray()}, {"total", 0}}));
         return;
     }
-    QString tags = *base;
-    // The view's fixed blacklist, sent upstream after the safe-mode rewrite (the rewrite is
-    // repeated inside searchBlacklistTerms so the "Blacklist on" tooltip computes the same terms).
-    const core::UpstreamTerms excluded = core::searchBlacklistTerms(
-        query, ratings, blacklist ? *blacklist : backend().blacklist(), backend().safeMode());
-    if (!excluded.terms.isEmpty())
-        tags = (tags + QLatin1Char(' ') + excluded.terms.join(QLatin1Char(' '))).trimmed();
+    const QString tags = *frozen;
 
     m_client.request({{"s", "post"}, {"q", "index"}, {"tags", tags}, {"limit", "20"},
                       {"pid", QString::number(page)}},

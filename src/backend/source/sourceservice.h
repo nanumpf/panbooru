@@ -41,6 +41,10 @@ public:
     void search(const QString &query, const QStringList &ratings, qint64 page, Reply reply);
     void searchWith(const QString &query, const QStringList &ratings, qint64 page,
                     const std::optional<core::BlacklistList> &blacklist, Reply reply);
+    /// The `tags` a search sends: the safe-mode rewrite and rating filter, then the `-term`s of
+    /// `blacklist`. Empty optional when a safe workspace's rating filter leaves nothing to search.
+    static std::optional<QString> frozenSearchTags(const QString &query, const QStringList &ratings,
+                                                   const core::BlacklistList &blacklist, bool safe);
     /// `{total}` of the search without any blacklist terms (same safe-mode rewrite and rating
     /// filter), from one request for a single post; 0 when Gelbooru gives no total. Explore
     /// subtracts its page's total to show how many posts the blacklist hid.

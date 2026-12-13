@@ -136,26 +136,6 @@ QString readId(const QJsonValue &v)
     return id.isEmpty() || id.size() > 200 ? QString() : id;
 }
 
-QString mediaTag(const QStringList &selected)
-{
-    const bool images = selected.contains(QStringLiteral("Images"));
-    const bool animated = selected.contains(QStringLiteral("Animated images"));
-    const bool videos = selected.contains(QStringLiteral("Videos"));
-    if ((images && animated && videos) || (!images && !animated && !videos))
-        return {};
-    if (videos && !images && !animated)
-        return QStringLiteral("video");
-    if (animated && !images && !videos)
-        return QStringLiteral("animated");
-    if (!images)
-        return {};
-    QStringList parts;
-    if (!videos)
-        parts << QStringLiteral("-video");
-    if (!animated)
-        parts << QStringLiteral("-animated");
-    return parts.join(u' ');
-}
 
 QString sortTag(const QString &sort, qint64 seed)
 {
@@ -206,6 +186,27 @@ int update(QSqlDatabase &db, const QString &sql, const QVariantList &args)
     return changes(q);
 }
 } // namespace
+
+QString mediaTag(const QStringList &selected)
+{
+    const bool images = selected.contains(QStringLiteral("Images"));
+    const bool animated = selected.contains(QStringLiteral("Animated images"));
+    const bool videos = selected.contains(QStringLiteral("Videos"));
+    if ((images && animated && videos) || (!images && !animated && !videos))
+        return {};
+    if (videos && !images && !animated)
+        return QStringLiteral("video");
+    if (animated && !images && !videos)
+        return QStringLiteral("animated");
+    if (!images)
+        return {};
+    QStringList parts;
+    if (!videos)
+        parts << QStringLiteral("-video");
+    if (!animated)
+        parts << QStringLiteral("-animated");
+    return parts.join(u' ');
+}
 
 std::optional<ImportRow> readImport(QSqlDatabase &db, const QString &id)
 {
