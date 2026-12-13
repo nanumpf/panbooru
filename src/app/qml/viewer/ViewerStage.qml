@@ -411,6 +411,7 @@ Item {
         visible: root.notesShown && notes.length > 0 && root.ready && !root.mediaHidden
                  && !root.blurred && !root.isVideo
         avoid: root.notesAvoid
+        backdrop: content
         rightInset: root.reservedRight
         notes: root.notes
         postWidth: root.pw

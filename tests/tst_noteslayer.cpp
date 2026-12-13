@@ -58,7 +58,31 @@ NotesLayer {
     ]
 })";
 
+    static constexpr const char *kLayerWithBackdrop = R"(import Panbooru
+Item {
+    width: 1000; height: 800
+    property alias hoveredIndex: notes.hoveredIndex
+    Rectangle { id: art; anchors.fill: parent; color: "white" }
+    NotesLayer {
+        id: notes
+        anchors.fill: parent
+        backdrop: art
+        postWidth: 2000; postHeight: 1000
+        imageLeft: 100; imageTop: 50; imageWidth: 800; imageHeight: 400
+        notes: [{ id: "1", x: 200, y: 100, width: 100, height: 50, body: "Hi" }]
+    }
+})";
+
     static QQuickItem *bubbleOf(QQuickItem *layer)
+    {
+        // `layer` may be a wrapper holding the NotesLayer.
+        for (QQuickItem *child : layer->childItems())
+            if (child->property("notes").isValid() && child->property("backdrop").isValid())
+                return bubbleIn(child);
+        return bubbleIn(layer);
+    }
+
+    static QQuickItem *bubbleIn(QQuickItem *layer)
     {
         for (QQuickItem *child : layer->childItems())
             if (child->property("note").isValid() && child->property("place").isValid())
@@ -139,6 +163,24 @@ private slots:
         QVERIFY(!bubble->isVisible());
     }
 
+    void bubbleIsFrostedGlass()
+    {
+        QQuickItem *layer = make(kLayerWithBackdrop);
+        QQuickItem *bubble = bubbleOf(layer);
+        layer->setProperty("hoveredIndex", 0);
+        // The art behind the bubble, blurred: a blur effect over a capture of the backdrop.
+        QQuickItem *frost = bubble->property("frost").value<QQuickItem *>();
+        QVERIFY(frost);
+        QVERIFY(frost->isVisible());
+        QCOMPARE(frost->property("blurEnabled").toBool(), true);
+        QVERIFY(frost->property("blur").toDouble() > 0.5);
+        // Without a backdrop there is nothing to blur: plain tint.
+        QQuickItem *plain = make(kLayer);
+        QQuickItem *plainBubble = bubbleOf(plain);
+        plain->setProperty("hoveredIndex", 0);
+        QVERIFY(!plainBubble->property("frost").value<QQuickItem *>()->isVisible());
+    }
+
     void switchingNotesSwapsAtOnce()
     {
         QQuickItem *layer = make(kLayer);
@@ -178,7 +220,8 @@ private slots:
         layer->setProperty("hoveredIndex", 0);
         // A dark see-through tint, no blur: dark enough that the text stays readable over white
         // (main text at least 7:1, translator's notes at least 4.5:1, composited over #ffffff).
-        const QColor tint = bubble->property("color").value<QColor>();
+        const QColor tint =
+            bubble->property("tint").value<QQuickItem *>()->property("color").value<QColor>();
         QVERIFY2(tint.alphaF() < 0.9, qPrintable(tint.name(QColor::HexArgb)));
         const auto over = [](const QColor &c, double base) {
             return QColor::fromRgbF(c.redF() * c.alphaF() + base * (1 - c.alphaF()),

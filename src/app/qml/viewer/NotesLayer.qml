@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Panbooru
 
 // Gelbooru notes (translations) over the artwork: an outlined box per note, placed in the image box
@@ -22,6 +23,8 @@ Item {
     /// this item's coordinates, [] while they are hidden) and the open details panel on the right.
     property var avoid: []
     property real rightInset: 0
+    /// The artwork under this layer (same coordinates), blurred behind the bubble. Null: no blur.
+    property Item backdrop: null
 
     property int hoveredIndex: -1
     property int pinnedIndex: -1
@@ -118,17 +121,71 @@ Item {
                                      root.avoid, root.rightInset)
             : ({ x: 0, y: 0 })
         visible: note !== null
+        readonly property alias frost: frost
+        readonly property alias tint: tint
 
         x: place.x
         y: place.y
         width: label.width + 24
         height: label.height + 18
         radius: 10
-        // Dark enough that the text keeps at least 7:1 contrast even over a white page, while the
-        // art behind still shows faintly.
-        color: "#d10b0d11"
-        border.width: 1
-        border.color: "#26ffffff"
+        color: "transparent"
+
+        // Frosted glass: the art right behind the bubble, captured with a margin (so the blur has
+        // something to spread at the edges), blurred and cut to the bubble's rounded shape.
+        readonly property real frostPad: 24
+        ShaderEffectSource {
+            id: frostSource
+            visible: false
+            sourceItem: root.backdrop
+            live: true
+            hideSource: false
+            sourceRect: Qt.rect(bubble.x - bubble.frostPad, bubble.y - bubble.frostPad,
+                                bubble.width + 2 * bubble.frostPad, bubble.height + 2 * bubble.frostPad)
+            width: sourceRect.width
+            height: sourceRect.height
+        }
+        Item {
+            id: frostMask
+            visible: false
+            layer.enabled: true
+            width: frostSource.width
+            height: frostSource.height
+            Rectangle {
+                x: bubble.frostPad
+                y: bubble.frostPad
+                width: bubble.width
+                height: bubble.height
+                radius: bubble.radius
+            }
+        }
+        MultiEffect {
+            id: frost
+            visible: root.backdrop !== null && bubble.visible
+            x: -bubble.frostPad
+            y: -bubble.frostPad
+            width: frostSource.width
+            height: frostSource.height
+            source: frostSource
+            autoPaddingEnabled: false
+            blurEnabled: true
+            blur: 1.0
+            blurMax: 32
+            maskEnabled: true
+            maskSource: frostMask
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
+        }
+        // The tint over it: dark enough that the text keeps at least 7:1 contrast even over a
+        // white page (blur cannot help there: white stays white).
+        Rectangle {
+            id: tint
+            anchors.fill: parent
+            radius: bubble.radius
+            color: "#d10b0d11"
+            border.width: 1
+            border.color: "#26ffffff"
+        }
 
         Text {
             id: label
