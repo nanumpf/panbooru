@@ -20,6 +20,8 @@
 ///   wantsMore(index, count)         -> bool: ask the host to load more posts
 ///   afterRemoval(posts, removedId)  -> {nextId, direction}
 ///   downloadName(post), externalUrl(post)
+///   copyLink(post)                  -> puts externalUrl(post) on the clipboard; false when there
+///                                   is no clipboard (no GUI application)
 ///   noteText(body)                  -> Gelbooru note body as Qt StyledText: keeps b i u s br,
 ///                                   shows <tn> (translator's note) as small italic on its own
 ///                                   line, drops every other tag (keeping its text), escapes the
@@ -54,6 +56,7 @@ public:
     Q_INVOKABLE QVariantMap afterRemoval(const QVariantList &posts, const QString &removedId) const;
     Q_INVOKABLE QString downloadName(const QVariantMap &post) const;
     Q_INVOKABLE QString externalUrl(const QVariantMap &post) const;
+    Q_INVOKABLE bool copyLink(const QVariantMap &post) const;
 
     static QStringList idsOf(const QVariantList &posts);
 };

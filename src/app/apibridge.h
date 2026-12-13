@@ -13,6 +13,11 @@
 /// empty when the path is neither.
 QString mediaRefForPath(const QString &path);
 
+/// Puts `source` in `dir` as `<name>.<source suffix>` (a hard link, else a copy), replacing a file
+/// of that name, so a drop target such as a chat app sees a readable file name. `name` is reduced
+/// to letters, digits, '.', '-' and '_'. Returns the new path, "" on failure. Blocking I/O.
+QString linkSharedFile(const QString &source, const QString &dir, const QString &name);
+
 /// QML face of the in-process backend media and downloads, available as the `Api` singleton in the Panbooru module.
 ///
 ///
@@ -55,6 +60,16 @@ public:
     Q_INVOKABLE void resolveStream(const QString &path, const QJSValue &callback);
     void resolveStream(const QString &path, std::function<void(const QString &)> callback);
 
+    /// Original files of posts for a drag out of the app (e.g. into a chat): `items` are
+    /// `{path, name}` with `path` as for `resolveFile` and `name` the file name without
+    /// extension. Never waits for the network: `callback({urls, missing})` gets `file://` URLs of
+    /// the originals already on disk, each under its readable name, and how many are not on disk
+    /// yet; those start downloading into the cache so a later drag has them. More than
+    /// `kMaxSharedFiles` items get no files at all.
+    ///   Api.shareFiles([{ path: "/api/media/" + ref, name: "12345" }], r => ...)
+    Q_INVOKABLE void shareFiles(const QVariantList &items, const QJSValue &callback);
+    static constexpr int kMaxSharedFiles = 10;
+
     /// Streams `GET path` (e.g. `/api/media/<ref>?download=1`,
     /// `/api/library/originals/<id>?download=1`) into the Downloads folder. Returns the download id
     /// (0 when the path is not allowed). `callback({ok, path, name, message, code, omitted, cancelled})` runs once
@@ -72,7 +87,11 @@ public:
 
 private:
     double finishWith(panbooru::backend::Download *download, const QJSValue &callback);
+    void finishShare(quint64 id, const QStringList &urls, int missing);
     panbooru::backend::Backend *m_backend;
     panbooru::backend::Downloader *m_downloader = nullptr;
     QHash<QString, QUrl> m_resolved;
+    QHash<quint64, QJSValue> m_shareCallbacks;
+    quint64 m_shareSeq = 0;
+    bool m_sharedCleared = false; ///< the share folder of an earlier run was emptied
 };

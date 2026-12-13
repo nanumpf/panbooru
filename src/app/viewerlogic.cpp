@@ -1,5 +1,7 @@
 #include "viewerlogic.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QRegularExpression>
 #include <algorithm>
 
@@ -88,6 +90,14 @@ QString ViewerLogic::externalUrl(const QVariantMap &post) const
 {
     return viewerExternalUrl(post.value(QStringLiteral("remoteId")).toString(),
                              post.value(QStringLiteral("id")).toString());
+}
+
+bool ViewerLogic::copyLink(const QVariantMap &post) const
+{
+    if (!qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
+        return false;
+    QGuiApplication::clipboard()->setText(externalUrl(post));
+    return true;
 }
 
 namespace

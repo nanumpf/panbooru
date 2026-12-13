@@ -70,6 +70,10 @@ public:
     /// or a remote file in the media cache), else -1. Never touches the network. `done` runs on
     /// `context`'s thread, exactly once.
     void localSize(const QString &ref, QObject *context, std::function<void(qint64)> done);
+    /// Absolute path of the original behind `ref` when it is already on disk (as `localSize`),
+    /// else "". Never touches the network. For C++ callers only; `done` runs on `context`'s
+    /// thread, exactly once.
+    void localFile(const QString &ref, QObject *context, std::function<void(const QString &)> done);
 
     /// Remote raw files are cached under `<cache>/media/`; pruned at startup to this size.
     void setMaxCacheBytes(qint64 bytes) { m_maxCacheBytes = bytes; }

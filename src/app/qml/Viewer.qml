@@ -425,6 +425,11 @@ FocusScope {
             Qt.openUrlExternally(ViewerLogic.externalUrl(current) + (edit ? "#panbooru-edit" : ""));
     }
 
+    function copyLink() {
+        if (current && ViewerLogic.copyLink(current))
+            notify(qsTr("Link copied"));
+    }
+
     // --- removal (album / favorites), section 26 ----------------------------------------------
     function removeCurrent() {
         if (!library || !current || removing)
@@ -608,6 +613,8 @@ FocusScope {
             openExternal(false);
         } else if (matches(event, "open-source-edit")) {
             openExternal(true);
+        } else if (matches(event, "copy-link")) {
+            copyLink();
         } else if (matches(event, "fullscreen", Qt.Key_F)) {
             toggleFullscreen();
         } else if (matches(event, "details", Qt.Key_I)) {
@@ -1183,6 +1190,7 @@ FocusScope {
         onFavoriteClicked: root.toggleFavorite()
         onDownloadClicked: root.download()
         onExternalClicked: root.openExternal(false)
+        onCopyLinkClicked: root.copyLink()
         onFullscreenClicked: root.toggleFullscreen()
         onPanelClicked: root.toggleDetails()
         hasNotes: root.notes.length > 0

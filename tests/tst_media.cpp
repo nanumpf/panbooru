@@ -1,4 +1,5 @@
 #include "mediatestutil.h"
+#include "apibridge.h"
 
 #include "backend/jobs/exportservice.h"
 #include "backend/jobs/zipwriter.h"
@@ -37,6 +38,17 @@ class TstMedia : public QObject
         qint64 out = -2;
         env.svc<Svc>()->localSize(ref, env.backend.get(), [&](qint64 bytes) { out = bytes; });
         waitFor([&] { return out != -2; });
+        return out;
+    }
+    static QString localFile(Env &env, const QString &ref)
+    {
+        bool done = false;
+        QString out;
+        env.svc<Svc>()->localFile(ref, env.backend.get(), [&](const QString &path) {
+            out = path;
+            done = true;
+        });
+        waitFor([&] { return done; });
         return out;
     }
 
@@ -262,6 +274,55 @@ private slots:
         QCOMPARE(localSize(env, "i:missing"), qint64(-1));
         QCOMPARE(localSize(env, "garbage"), qint64(-1));
         QCOMPARE(env.fetcher->downloads, 1);
+    }
+
+    // The file of an original for a drag out of the app: only what is already on disk.
+    void localFileOnlyFromDisk()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/clip.png";
+        const QString remote = env.backend->remoteMedia().remember(QUrl(url));
+        env.fetcher->files[url] = QByteArray(500, 'y');
+        QCOMPARE(localFile(env, remote), QString());
+        QCOMPARE(env.fetcher->downloads + env.fetcher->fetches, 0);
+        QVERIFY(derive(env, remote, Recipe::None).ok);
+        const QString cached = localFile(env, remote);
+        QVERIFY(QFileInfo(cached).isFile());
+        QCOMPARE(QFileInfo(cached).suffix(), QString("png"));
+
+        const QString item = env.seedItem(url, QString());
+        QCOMPARE(localFile(env, MediaRef::item(item)), cached);
+        env.storeOriginal(item, encode(gradient(40, 20), "png"), "png");
+        const QString stored = localFile(env, MediaRef::item(item));
+        QVERIFY(QFileInfo(stored).isFile());
+        QVERIFY(stored != cached);
+        QCOMPARE(localFile(env, "i:missing"), QString());
+        QCOMPARE(env.fetcher->downloads, 1);
+    }
+
+    // Shared files get a readable name next to each other; the original stays untouched.
+    void linkSharedFileNamesTheCopy()
+    {
+        const QString dir = newDir();
+        QVERIFY(QDir().mkpath(dir));
+        const QString source = dir + "/0123abcd.jpg";
+        QFile f(source);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("jpeg");
+        f.close();
+        const QString share = dir + "/share";
+        const QString linked = linkSharedFile(source, share, "12345");
+        QCOMPARE(linked, share + "/12345.jpg");
+        QFile l(linked);
+        QVERIFY(l.open(QIODevice::ReadOnly));
+        QCOMPARE(l.readAll(), QByteArray("jpeg"));
+        l.close();
+        // Same name again replaces the earlier file.
+        QCOMPARE(linkSharedFile(source, share, "12345"), linked);
+        QCOMPARE(linkSharedFile(source, share, "../a b/..c"), share + "/_a_b_..c.jpg");
+        QCOMPARE(linkSharedFile(source, share, ""), share + "/panbooru.jpg");
+        QCOMPARE(linkSharedFile(dir + "/missing.jpg", share, "x"), QString());
+        QVERIFY(QFileInfo(source).isFile());
     }
 
     // Closing a workspace cancels every tile; reopening asks for the same media while the

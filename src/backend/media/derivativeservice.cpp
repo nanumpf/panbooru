@@ -232,36 +232,44 @@ QString DerivativeService::cacheFileFor(const QUrl &url) const
     return cacheDir() + QLatin1Char('/') + hash + (ext.isEmpty() ? QString() : QLatin1Char('.') + ext);
 }
 
-void DerivativeService::localSize(const QString &refString, QObject *context,
+void DerivativeService::localSize(const QString &ref, QObject *context,
                                   std::function<void(qint64)> done)
 {
+    localFile(ref, context, [done](const QString &path) {
+        const QFileInfo info(path);
+        done(!path.isEmpty() && info.isFile() ? info.size() : -1);
+    });
+}
+
+void DerivativeService::localFile(const QString &refString, QObject *context,
+                                  std::function<void(const QString &)> done)
+{
     QPointer<QObject> ctx(context);
-    auto reply = [ctx, done](qint64 bytes) {
+    auto reply = [ctx, done](const QString &path) {
         if (!ctx)
             return;
-        QMetaObject::invokeMethod(ctx.data(), [done, bytes] { done(bytes); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(ctx.data(), [done, path] { done(path); }, Qt::QueuedConnection);
     };
-    auto sizeOf = [](const QString &path) -> qint64 {
-        const QFileInfo info(path);
-        return !path.isEmpty() && info.isFile() ? info.size() : -1;
+    auto existing = [](const QString &path) {
+        return !path.isEmpty() && QFileInfo(path).isFile() ? path : QString();
     };
     const MediaRef ref = MediaRef::parse(refString);
     const bool safe = backend().safeMode();
     if (ref.kind == MediaRef::Kind::Remote) {
         const QUrl url = backend().remoteMedia().url(refString);
         if (!url.isValid() || (safe && !backend().ratings().isSafeRef(refString))) {
-            reply(-1);
+            reply(QString());
             return;
         }
-        reply(sizeOf(cacheFileFor(url)));
+        reply(existing(cacheFileFor(url)));
         return;
     }
     if (ref.kind != MediaRef::Kind::Item) {
-        reply(-1);
+        reply(QString());
         return;
     }
     const QString root = backend().paths().root;
-    auto bytes = std::make_shared<qint64>(-1);
+    auto path = std::make_shared<QString>();
     auto fileUrl = std::make_shared<QString>();
     backend().db().read(
         [=](QSqlDatabase &conn) {
@@ -271,15 +279,15 @@ void DerivativeService::localSize(const QString &refString, QObject *context,
             if (!info.found)
                 return;
             if (info.ready)
-                *bytes = info.byteSize > 0 ? info.byteSize : sizeOf(info.absolutePath);
+                *path = info.absolutePath;
             else
                 *fileUrl = info.fileUrl;
         },
-        this, [this, bytes, fileUrl, reply, sizeOf] {
+        this, [this, path, fileUrl, reply, existing] {
             // An item whose original is not saved yet may still have been viewed from upstream.
-            if (*bytes < 0 && !fileUrl->isEmpty() && QUrl(*fileUrl).isValid())
-                *bytes = sizeOf(cacheFileFor(QUrl(*fileUrl)));
-            reply(*bytes);
+            if (path->isEmpty() && !fileUrl->isEmpty() && QUrl(*fileUrl).isValid())
+                *path = cacheFileFor(QUrl(*fileUrl));
+            reply(existing(*path));
         });
 }
 

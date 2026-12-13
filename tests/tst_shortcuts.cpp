@@ -91,6 +91,16 @@ private slots:
         QVERIFY(listed);
     }
 
+    void copyLinkIsShiftB()
+    {
+        ShortcutsController shortcuts;
+        const QVariantList chords = shortcuts.chords("copy-link");
+        QCOMPARE(chords.size(), 1);
+        QCOMPARE(chords.first().toMap().value("key").toString(), QString("b"));
+        QCOMPARE(chords.first().toMap().value("mod").toBool(), false);
+        QCOMPARE(chords.first().toMap().value("shift").toBool(), true);
+    }
+
     void openSourceEditIsE()
     {
         ShortcutsController shortcuts;

@@ -7,9 +7,18 @@
 #include "backend/media/derivativeservice.h"
 #include "backend/media/mediaref.h"
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
+#include <QPointer>
+#include <QRegularExpression>
+#include <QThreadPool>
 #include <QUrl>
+
+#include <filesystem>
+#include <memory>
+#include <system_error>
 
 ApiBridge::ApiBridge(panbooru::backend::Backend *backend, QObject *parent)
     : QObject(parent), m_backend(backend)
@@ -99,6 +108,100 @@ void ApiBridge::resolveFile(const QString &path, std::function<void(const QStrin
         m_resolved.insert(ref, url);
         reply(url.toString());
     });
+}
+
+QString linkSharedFile(const QString &source, const QString &dir, const QString &name)
+{
+    static const QRegularExpression unsafe(QStringLiteral("[^A-Za-z0-9._-]+"));
+    QString base = QString(name).replace(unsafe, QStringLiteral("_"));
+    while (base.startsWith(QLatin1Char('.')))
+        base.remove(0, 1);
+    if (base.isEmpty())
+        base = QStringLiteral("panbooru");
+    const QString suffix = QFileInfo(source).suffix();
+    const QString target = dir + QLatin1Char('/') + base + (suffix.isEmpty() ? QString() : QLatin1Char('.') + suffix);
+    if (!QFileInfo(source).isFile() || !QDir().mkpath(dir))
+        return {};
+    QFile::remove(target);
+    std::error_code ec;
+    std::filesystem::create_hard_link(source.toStdU16String(), target.toStdU16String(), ec);
+    if (ec && !QFile::copy(source, target))
+        return {};
+    return target;
+}
+
+void ApiBridge::finishShare(quint64 id, const QStringList &urls, int missing)
+{
+    QJSValue cb = m_shareCallbacks.take(id);
+    QJSEngine *engine = qjsEngine(this);
+    if (!cb.isCallable() || !engine)
+        return;
+    QJSValue out = engine->newObject();
+    QJSValue list = engine->newArray(uint(urls.size()));
+    for (int i = 0; i < urls.size(); ++i)
+        list.setProperty(quint32(i), urls.at(i));
+    out.setProperty(QStringLiteral("urls"), list);
+    out.setProperty(QStringLiteral("missing"), missing);
+    cb.call({out});
+}
+
+void ApiBridge::shareFiles(const QVariantList &items, const QJSValue &callback)
+{
+    struct Pending {
+        QStringList sources; ///< per item, "" when not on disk
+        QStringList names;
+        int left = 0;
+    };
+    auto *svc = m_backend->service<panbooru::backend::DerivativeService>();
+    // The callback stays on this thread; the worker below only sees plain data.
+    const quint64 id = ++m_shareSeq;
+    m_shareCallbacks.insert(id, callback);
+    if (!svc || items.isEmpty() || items.size() > kMaxSharedFiles) {
+        finishShare(id, {}, 0);
+        return;
+    }
+    auto pending = std::make_shared<Pending>();
+    pending->left = int(items.size());
+    for (const QVariant &v : items) {
+        pending->sources << QString();
+        pending->names << v.toMap().value(QStringLiteral("name")).toString();
+    }
+    const QString dir = m_backend->paths().cache + QStringLiteral("/share");
+    const bool clear = !std::exchange(m_sharedCleared, true);
+    for (int i = 0; i < items.size(); ++i) {
+        const QString path = items.at(i).toMap().value(QStringLiteral("path")).toString();
+        const QString ref = mediaRefForPath(path);
+        auto done = [this, id, pending, i, path, dir, clear](const QString &file) {
+            pending->sources[i] = file;
+            if (file.isEmpty() && !mediaRefForPath(path).isEmpty())
+                resolveFile(path, [](const QString &) {}); // into the cache for the next drag
+            if (--pending->left > 0)
+                return;
+            QPointer<ApiBridge> self(this);
+            QThreadPool::globalInstance()->start([self, id, pending, dir, clear]() {
+                if (clear)
+                    QDir(dir).removeRecursively();
+                QStringList urls;
+                int missing = 0;
+                for (int k = 0; k < pending->sources.size(); ++k) {
+                    const QString linked = pending->sources.at(k).isEmpty()
+                        ? QString() : linkSharedFile(pending->sources.at(k), dir, pending->names.at(k));
+                    if (linked.isEmpty())
+                        ++missing;
+                    else
+                        urls << QUrl::fromLocalFile(linked).toString();
+                }
+                QMetaObject::invokeMethod(self.data(), [self, id, urls, missing] {
+                    if (self)
+                        self->finishShare(id, urls, missing);
+                }, Qt::QueuedConnection);
+            });
+        };
+        if (ref.isEmpty())
+            done(QString());
+        else
+            svc->localFile(ref, this, done);
+    }
 }
 
 void ApiBridge::resolveStream(const QString &path, const QJSValue &callback)

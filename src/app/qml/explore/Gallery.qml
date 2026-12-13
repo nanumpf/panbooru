@@ -297,6 +297,19 @@ Item {
         return out;
     }
 
+    /// `Api.shareFiles` items for the posts a drag from `post` carries (as `dragPayload`): each
+    /// post's original and its name without the extension (the file on disk has the real one).
+    function shareItems(post) {
+        const out = [];
+        for (const id of Selection.carryDrag(selectionKey, post.id, orderedIds())) {
+            const p = _postById(id);
+            if (p)
+                out.push({ path: _downloadPath(p).replace("?download=1", ""),
+                           name: String(p.remoteId || p.id) });
+        }
+        return out;
+    }
+
     function _tileClicked(post, mods) {
         if (touchScroller.stoppedFling) // the tap stopped a fling
             return;
@@ -429,9 +442,12 @@ Item {
         if (source === "gelbooru" && progressTracking)
             items.push({ id: "progress", label: qsTr("Mark reviewed up to here"), icon: "check" });
         items.push({ id: "download", label: qsTr("Download"), icon: "download" });
-        if (hasSource(post))
+        if (hasSource(post)) {
             items.push({ id: "source", label: qsTr("Open booru page"), icon: "external",
                          shortcut: Shortcuts.label("open-source") });
+            items.push({ id: "copy-link", label: qsTr("Copy booru link"), icon: "link",
+                         shortcut: Shortcuts.label("copy-link") });
+        }
         if (removable)
             items.push({ id: "remove", label: source === "favorites" ? qsTr("Remove from Favorites")
                                                                       : qsTr("Remove from album"),
@@ -444,7 +460,7 @@ Item {
     function selectionMenu(anchor) {
         const posts = selectedPosts();
         const one = !Selection.selectionQuery(selectionKey) && posts.length === 1 ? posts[0] : null;
-        const items = one ? _menuItems(one).filter(it => it.id === "progress" || it.id === "source") : [];
+        const items = one ? _menuItems(one).filter(it => it.id === "progress" || it.id === "source" || it.id === "copy-link") : [];
         items.push({ id: "deselect", label: qsTr("Deselect all"), icon: "x", separator: items.length > 0 });
         _menuPost = one;
         _menuAnchor = anchor;
@@ -458,9 +474,12 @@ Item {
     // `edit`: see Viewer.openExternal.
     function openSource(post, edit) {
         if (hasSource(post))
-            Qt.openUrlExternally("https://gelbooru.com/index.php?page=post&s=view&id="
-                                 + Api.encode(String(post.remoteId || post.id))
-                                 + (edit ? "#panbooru-edit" : ""));
+            Qt.openUrlExternally(ViewerLogic.externalUrl(post) + (edit ? "#panbooru-edit" : ""));
+    }
+
+    function copyLink(post) {
+        if (hasSource(post) && ViewerLogic.copyLink(post))
+            root.notify(qsTr("Link copied"));
     }
 
     property var _menuPost: null
@@ -487,6 +506,7 @@ Item {
             case "progress": root.progressRequested(post); break;
             case "download": root.downloadPost(post); break;
             case "source": root.openSource(post, false); break;
+            case "copy-link": root.copyLink(post); break;
             case "remove": root.removeRequested([post.id]); break;
             }
         }
@@ -630,7 +650,14 @@ Item {
                     Drag.dragType: Drag.Automatic
                     Drag.supportedActions: Qt.CopyAction
                     Drag.proposedAction: Qt.CopyAction
-                    Drag.onDragFinished: Drag.active = false
+                    Drag.onDragFinished: dropAction => {
+                        Drag.active = false;
+                        // Dropped outside the app (or nowhere) while an original was still not
+                        // on disk: shareFiles has started fetching it.
+                        if (dropAction === Qt.IgnoreAction && tile._missingFiles > 0)
+                            root.notify(qsTr("Getting the original. Drag again in a moment to drop it as a file."));
+                    }
+                    property int _missingFiles: 0
 
                     onHoveredChanged: root._tileHovered(tile, hovered)
                     onActiveFocusChanged: root._tileFocused(tile, activeFocus)
@@ -646,13 +673,27 @@ Item {
                         root._menuPoint = Qt.point(mx, my);
                         menu.show(tile, mx, my, root._menuItems(full));
                     }
+                    // The posts for albums in this app, plus their original files for other apps
+                    // (a chat, the file manager). Starts once both the drag image and the files
+                    // are ready; the files never wait for the network.
                     onDragStarted: {
-                        const json = JSON.stringify(root.dragPayload(fullPost()));
-                        tile.Drag.mimeData = { "application/x-panbooru-posts": json, "text/plain": json };
-                        tile.grabToImage(function (result) {
-                            tile.Drag.imageSource = result.url;
+                        const post = fullPost();
+                        const json = JSON.stringify(root.dragPayload(post));
+                        let image = "", files = null;
+                        const start = function () {
+                            if (image === "" || files === null)
+                                return;
+                            const data = { "application/x-panbooru-posts": json };
+                            if (files.urls.length > 0)
+                                data["text/uri-list"] = files.urls;
+                            tile._missingFiles = files.missing;
+                            tile.Drag.mimeData = data;
+                            tile.Drag.imageSource = image;
                             tile.Drag.active = true;
-                        }, Qt.size(Math.min(width, 220), Math.min(width, 220) * height / width));
+                        };
+                        Api.shareFiles(root.shareItems(post), function (r) { files = r; start(); });
+                        tile.grabToImage(function (result) { image = result.url; start(); },
+                                         Qt.size(Math.min(width, 220), Math.min(width, 220) * height / width));
                     }
                 }
             }
@@ -769,6 +810,7 @@ Item {
         else if (Shortcuts.matches(event, "download")) action = "download";
         else if (Shortcuts.matches(event, "open-source")) action = "source";
         else if (Shortcuts.matches(event, "open-source-edit")) action = "source-edit";
+        else if (Shortcuts.matches(event, "copy-link")) action = "copy-link";
         else if (plainShiftS) action = "picker";
         else return false;
 
@@ -785,10 +827,13 @@ Item {
                    : focused && focused.post.id === target.id ? focused
                    : hovered && _pointerMoved ? hovered : focused;
         // One page, never one per selected post: the tile under the pointer or with focus.
-        if (action === "source" || action === "source-edit") {
+        if (action === "source" || action === "source-edit" || action === "copy-link") {
             if (!tile || !hasSource(tile.post))
                 return false;
-            openSource(tile.fullPost(), action === "source-edit");
+            if (action === "copy-link")
+                copyLink(tile.fullPost());
+            else
+                openSource(tile.fullPost(), action === "source-edit");
             return true;
         }
         if (target.kind === "selection") {
