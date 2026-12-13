@@ -233,11 +233,6 @@ PbDialog {
                         font.family: Theme.fontFamily
                     }
                 }
-                Faint {
-                    text: newestOnly.checked && limitField.value > 0
-                          ? qsTr("Downloads the %1 newest posts, then stops.").arg(limitField.value)
-                          : qsTr("Downloads every post, newest first, whatever the view's sort is.")
-                }
             }
 
             Label { text: qsTr("Videos") }

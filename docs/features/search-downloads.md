@@ -76,9 +76,8 @@ A `PbDialog` (560 px wide).
 - **Tag files**: `JSON` (gallery-dl-shaped, on by default), `XMP` (digiKam, darktable, Lightroom)
   and `Text` (one tag per line with namespaces, for Hydrus). Sidecars are named
   `<file>.json|.xmp|.txt`.
-- **Which posts**: every post by default; a checkbox `Only the newest [500] posts` limits it. The
-  faint line under it says what will happen: `Downloads every post, newest first, whatever the
-  view's sort is` or `Downloads the 500 newest posts, then stops` (see Paging below).
+- **Which posts**: every post by default; a checkbox `Only the newest [500] posts` limits it
+  (newest by id, whatever the view's sort is; see Paging below).
 - **Videos**: a checkbox `Leave out videos`, off by default (on adds `-video` to the query).
 - **Folder**: the destination path (middle-elided) and `Change…`. The default is
   `<Downloads>/<name>`, where `<Downloads>` is the folder from Settings › Downloads and the name is
