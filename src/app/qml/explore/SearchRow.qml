@@ -21,7 +21,9 @@ import Panbooru
 // words in one group (`cat dog` -> `{cat ~ dog}`). Empty slots are tidied away on Search.
 //
 // Autocomplete rules: Up/Down select, Tab or Enter on a selection inserts it plus a space, Tab
-// with none selected inserts the first, Enter otherwise submits, Escape closes. The page feeds
+// with none selected inserts the first, Enter otherwise submits, Escape closes. Submitting, and
+// Escape with nothing open, leave the field: it emits `focusReleased()` so the page takes focus
+// back (single-key shortcuts work again on the results). The page feeds
 // `suggestions` after `queryEdited(value, term)`; `term` is the tag at the caret up to the caret,
 // without its `-`, `{` or `~` (OR groups), which a picked suggestion keeps.
 //
@@ -82,6 +84,8 @@ Item {
 
     signal queryEdited(string value, string term)
     signal search(string query, var filters)
+    /// The field gave up keyboard focus (search sent, or Escape with nothing open).
+    signal focusReleased()
     signal bookmarkRequested()
     signal exitSelection()
     signal selectAllRequested()
@@ -178,6 +182,13 @@ Item {
                 next[n] = (found && found[n]) || "unknown";
             root.tagCategories = next;
         });
+    }
+
+    function releaseFocus() {
+        if (!input.activeFocus)
+            return;
+        input.focus = false;
+        focusReleased();
     }
 
     /** Focus the input with the caret at the end after one trailing space (tag actions). */
@@ -308,6 +319,7 @@ Item {
             filters.postedFrom = draftFrom;
             filters.postedTo = draftTo;
         }
+        releaseFocus();
         search(value, filters);
     }
 
@@ -512,6 +524,9 @@ Item {
                                 root.closePopovers();
                                 root.dismissed = true;
                                 root.suggestIndex = -1;
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Escape) {
+                                root.releaseFocus();
                                 event.accepted = true;
                             }
                         }

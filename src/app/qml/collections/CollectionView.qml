@@ -481,6 +481,7 @@ FocusScope {
                 })
                 onQueryEdited: (value, term) => view.suggest(value, term)
                 onSearch: (text, filters) => view.search(text, filters.sort, filters.rating, filters.media)
+                onFocusReleased: if (gallery.item) gallery.item.forceActiveFocus()
                 onExitSelection: Selection.exit(view.selectionKey)
                 onSelectAllRequested: if (gallery.item) gallery.item.toggleSelectAll()
                 onDeselectRequested: Selection.deselectAll(view.selectionKey)

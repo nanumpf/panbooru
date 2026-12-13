@@ -669,6 +669,7 @@ Item {
         })
         onQueryEdited: (value, term) => { suggestTimer.value = term; suggestTimer.restart(); }
         onSearch: (query, filters) => page.runSearch(query, filters)
+        onFocusReleased: page.forceActiveFocus()
         onBookmarkRequested: page.requestSaveSearch()
         onExitSelection: gallery.exitSelection()
         onSelectAllRequested: gallery.toggleSelectAll()
