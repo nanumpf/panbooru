@@ -127,8 +127,10 @@ void SwipeTracker::release()
     // Flicked back toward where it started: the move is called off, however far it got.
     const bool flickBack = fast && (v < 0) != (m_offset < 0);
     const int step = m_offset != 0 && neighbor && !flickBack && (far || flick) ? direction : 0;
-    setState(State::Ignored); // momentum of this gesture
+    // `released` goes out while `dragging` is still true, so a handler can start what follows
+    // (the slide) before bindings on `dragging` see the drag end: no gap between the two.
     emit released(step, v);
+    setState(State::Ignored); // momentum of this gesture
     m_samples.clear();
     m_rawX = m_rawY = 0;
     setOffset(0);

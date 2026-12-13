@@ -75,8 +75,17 @@ FocusScope {
     property string shownId: ""
     readonly property bool blurred: current !== null && shownId !== current.id
                                     && ViewerLogic.isBlurred(current, revealed)
+    /// Where a step back and forward lands ({previous, next}, -1 for none), worked out once per
+    /// change of the post, the list or the reveals. Bindings and swipes read this instead of asking
+    /// ViewerLogic each time: a call with the whole `posts` list costs milliseconds on a long one.
+    readonly property var neighborIndices: current
+        ? ViewerLogic.neighbors(posts, current.id, revealed) : ({ previous: -1, next: -1 })
     function stepTarget(delta) {
-        return current ? ViewerLogic.stepUnblurred(posts, current.id, delta, revealed) : -1;
+        if (!current)
+            return -1;
+        if (delta === 1 || delta === -1)
+            return delta > 0 ? neighborIndices.next : neighborIndices.previous;
+        return ViewerLogic.stepUnblurred(posts, current.id, delta, revealed);
     }
 
     Behavior on reserved { enabled: !root.resizing; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
@@ -192,7 +201,7 @@ FocusScope {
     /// The neighbor in the direction of the drag (or of the running slide), for the preview.
     readonly property int swipeDir: swipeStep !== 0 ? swipeStep : (slideX < 0 ? 1 : -1)
     readonly property var swipeNeighbor: swipe.dragging || swipeAnimating
-        ? (posts, revealed, postAt(stepTarget(swipeDir))) : null
+        ? postAt(stepTarget(swipeDir)) : null
     /// The post a landed swipe moved to: its preview stays on top until the stage shows it
     /// (checked after the stage's bindings have caught up), at most `swipeHeldTimer` long.
     property var swipeHeld: null
@@ -216,8 +225,8 @@ FocusScope {
         width: root.swipeSpan
         // Trackpad travel is a fraction of the screen: the post moves 2x the fingers.
         gain: 2
-        canPrevious: (root.posts, root.revealed, root.current !== null && root.stepTarget(-1) >= 0)
-        canNext: (root.posts, root.revealed, root.current !== null && root.stepTarget(1) >= 0)
+        canPrevious: root.neighborIndices.previous >= 0
+        canNext: root.neighborIndices.next >= 0
         busy: root.removing || root.morphPhase !== "" || root.closing
         onOffsetChanged: if (dragging) root.slideX = offset
         // A new drag lands a slide still running (or drops a spring-back) and takes over, also
@@ -296,9 +305,13 @@ FocusScope {
     function prefetch() {
         if (!current)
             return;
-        const plan = MediaLogic.neighborWarmPlan(posts, current.id, direction, library);
-        const dpr = root.Window.window ? root.Window.window.devicePixelRatio : Screen.devicePixelRatio;
         const here = posts.findIndex(p => p && p.id === current.id);
+        // The plan only reaches `preloadCount` posts either way: hand it that window, not the
+        // whole list (copying every post and its tags into C++ costs milliseconds on a long one).
+        const reach = MediaLogic.preloadCount() + 1;
+        const nearby = here < 0 ? posts : posts.slice(Math.max(0, here - reach), here + reach + 1);
+        const plan = MediaLogic.neighborWarmPlan(nearby, current.id, direction, library);
+        const dpr = root.Window.window ? root.Window.window.devicePixelRatio : Screen.devicePixelRatio;
         for (const entry of plan) {
             ViewerSupport.ensureTags(entry.tags);
             const at = posts.findIndex(p => p && p.id === entry.postId);
@@ -824,6 +837,26 @@ FocusScope {
         onWheel: wheel => wheel.accepted = true
     }
 
+    // The neighbors' stills, each drawn as one barely visible pixel under the veil, so their
+    // textures are already on the GPU when a swipe brings them in (uploading a large original on
+    // the swipe's first frame drops that frame). Same URL and size as SwipePreview's still, so
+    // they share the decoded image and its texture.
+    component NeighborWarm: Image {
+        property var post: null
+        readonly property string path: post ? stage.stillPath(post) : ""
+        width: 1
+        height: 1
+        opacity: 0.01
+        source: path ? Api.image(path) : ""
+        asynchronous: true
+        cache: true
+        sourceSize: post ? Qt.size(Math.min(Math.max(post.width, 1), 4096),
+                                   Math.min(Math.max(post.height, 1), 4096))
+                         : Qt.size(0, 0)
+    }
+    NeighborWarm { post: root.postAt(root.neighborIndices.previous) }
+    NeighborWarm { post: root.postAt(root.neighborIndices.next) }
+
     // Black veil: fades in with the open flight so the gallery shows through, out on close.
     Rectangle {
         anchors.fill: parent
@@ -1060,7 +1093,7 @@ FocusScope {
                 PbButton {
                     text: qsTr("Next")
                     variant: "quiet"
-                    enabled: (root.posts, root.revealed, root.stepTarget(1) >= 0)
+                    enabled: root.neighborIndices.next >= 0
                     onClicked: { root.move(1); root.forceActiveFocus(); }
                 }
             }
@@ -1111,8 +1144,8 @@ FocusScope {
         anchors.rightMargin: root.SafeArea.margins.right
         controlsShown: root.controlsShown
         panelOpen: root.panelOpen
-        canPrev: (root.posts, root.revealed, root.stepTarget(-1) >= 0)
-        canNext: (root.posts, root.revealed, root.stepTarget(1) >= 0)
+        canPrev: root.neighborIndices.previous >= 0
+        canNext: root.neighborIndices.next >= 0
         favorite: root.isFavorite()
         albumOpen: root.albumOpen
         fullscreen: root.fullscreen

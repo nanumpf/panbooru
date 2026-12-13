@@ -1,6 +1,7 @@
 #include "core/viewernav.h"
 #include "viewerlogic.h"
 
+#include <QJSEngine>
 #include <QtTest>
 
 using namespace panbooru::core;
@@ -54,6 +55,45 @@ private slots:
         QVERIFY(logic.isBlurred(posts[1].toMap(), revealed));
         QVERIFY(!logic.isBlurred(posts[2].toMap(), revealed));
         QVERIFY(!logic.isBlurred(posts[0].toMap(), {}));
+    }
+    void neighborsMatchStepUnblurred()
+    {
+        const auto post = [](const QString &id, bool blacklisted) {
+            return QVariantMap{
+                {"id", id}, {"blacklisted", blacklisted}, {"tags", QStringList{"x"}}};
+        };
+        const QVariantList posts{post("a", false), post("b", true), post("c", true),
+                                 post("d", false), post("e", true)};
+        QJSEngine engine;
+        ViewerLogic logic;
+        // A converted list, and a plain JS array as QML hands it over.
+        const QJSValue converted = engine.toScriptValue(posts);
+        const QJSValue array = engine.evaluate(QStringLiteral(
+            R"([{id: "a", blacklisted: false}, {id: "b", blacklisted: true},
+                {id: "c", blacklisted: true}, {id: "d", blacklisted: false},
+                {id: "e", blacklisted: true}])"));
+        QVERIFY(array.isArray());
+        for (const QJSValue &jsPosts : {converted, array}) {
+            for (const QVariantMap &revealed : {QVariantMap{}, QVariantMap{{"c", true}}}) {
+                const QJSValue jsRevealed = engine.toScriptValue(revealed);
+                for (const QString id : {"a", "b", "c", "d", "e", "zz"}) {
+                    const QVariantMap n = logic.neighbors(jsPosts, id, jsRevealed);
+                    QCOMPARE(n.value("previous").toInt(),
+                             logic.stepUnblurred(posts, id, -1, revealed));
+                    QCOMPARE(n.value("next").toInt(), logic.stepUnblurred(posts, id, 1, revealed));
+                }
+            }
+        }
+        // Not an array (no posts yet), or holes in it: no neighbors, no crash.
+        const QVariantMap none = logic.neighbors(QJSValue(), "a", QJSValue());
+        QCOMPARE(none.value("previous").toInt(), -1);
+        QCOMPARE(none.value("next").toInt(), -1);
+        const QJSValue holes = engine.evaluate(R"([{id: "a"}, null, {id: "c"}])");
+        const QVariantList withHole{QVariantMap{{"id", "a"}}, QVariant(), QVariantMap{{"id", "c"}}};
+        QCOMPARE(logic.neighbors(holes, "a", QJSValue()).value("next").toInt(),
+                 logic.stepUnblurred(withHole, "a", 1, {}));
+        QCOMPARE(logic.neighbors(holes, "c", QJSValue()).value("previous").toInt(),
+                 logic.stepUnblurred(withHole, "c", -1, {}));
     }
     void loadsMoreNearTheEnd()
     {

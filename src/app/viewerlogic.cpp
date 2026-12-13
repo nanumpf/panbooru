@@ -44,6 +44,28 @@ int ViewerLogic::stepUnblurred(const QVariantList &posts, const QString &current
     return viewerStepSkipping(idsOf(posts), skipped, currentId, delta);
 }
 
+QVariantMap ViewerLogic::neighbors(const QJSValue &posts, const QString &currentId,
+                                   const QJSValue &revealed) const
+{
+    const QString idKey = QStringLiteral("id");
+    const QString blacklistedKey = QStringLiteral("blacklisted");
+    const qint64 count = posts.isObject() ? posts.property(QStringLiteral("length")).toInt() : 0;
+    QStringList ids;
+    ids.reserve(count);
+    QSet<QString> skipped;
+    for (qint64 i = 0; i < count; ++i) {
+        const QJSValue post = posts.property(quint32(i));
+        const QString id = post.isObject() ? post.property(idKey).toString() : QString();
+        ids.append(id);
+        // isBlurred, on the JS values.
+        const bool shown = revealed.isObject() && revealed.property(id).toBool();
+        if (post.isObject() && post.property(blacklistedKey).toBool() && !shown)
+            skipped.insert(id);
+    }
+    return {{QStringLiteral("previous"), viewerStepSkipping(ids, skipped, currentId, -1)},
+            {QStringLiteral("next"), viewerStepSkipping(ids, skipped, currentId, 1)}};
+}
+
 bool ViewerLogic::wantsMore(int index, int count) const
 {
     return viewerWantsMore(index, count);

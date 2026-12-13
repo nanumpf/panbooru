@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QJSValue>
 #include <QQmlEngine>
 #include <QVariantList>
 #include <QVariantMap>
@@ -11,6 +12,10 @@
 ///   stepUnblurred(posts, currentId, delta, revealed) -> index like `step`, stepping over posts
 ///                                   that are blurred (`blacklisted` and not in `revealed`, a map
 ///                                   id -> true of posts shown with Show on the page)
+///   neighbors(posts, currentId, revealed) -> {previous, next}: `stepUnblurred` by -1 and +1 in
+///                                   one pass. Reads only each post's `id` and `blacklisted` from
+///                                   the JS array (no copy of the whole list with its tags), so the
+///                                   viewer can afford it on every move
 ///   isBlurred(post, revealed)       -> bool
 ///   wantsMore(index, count)         -> bool: ask the host to load more posts
 ///   afterRemoval(posts, removedId)  -> {nextId, direction}
@@ -37,6 +42,8 @@ public:
     Q_INVOKABLE int step(const QVariantList &posts, const QString &currentId, int delta) const;
     Q_INVOKABLE int stepUnblurred(const QVariantList &posts, const QString &currentId, int delta,
                                   const QVariantMap &revealed) const;
+    Q_INVOKABLE QVariantMap neighbors(const QJSValue &posts, const QString &currentId,
+                                      const QJSValue &revealed) const;
     Q_INVOKABLE QString noteText(const QString &body) const;
     Q_INVOKABLE QVariantMap noteBubble(const QVariantMap &box, double bubbleWidth,
                                        double bubbleHeight, double areaWidth, double areaHeight,

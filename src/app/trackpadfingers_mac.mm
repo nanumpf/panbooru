@@ -2,12 +2,14 @@
 #include "trackpadfingers.h"
 
 #include <QDateTime>
+#include <QGuiApplication>
 
 #import <AppKit/AppKit.h>
 
 void TrackpadFingers::attach()
 {
-    if (!m_window)
+    // Only a Cocoa window's id is an NSView (offscreen and minimal platforms hand out others).
+    if (!m_window || QGuiApplication::platformName() != QLatin1String("cocoa"))
         return;
     NSView *view = (__bridge NSView *)reinterpret_cast<void *>(m_window->winId());
     if (!view)

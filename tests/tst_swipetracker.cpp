@@ -97,6 +97,27 @@ private slots:
         QCOMPARE(t.offset(), 0.0);
         QVERIFY(!t.dragging());
     }
+    void releasedBeforeTheDragEnds()
+    {
+        // The viewer starts its slide from `released`; `dragging` must not drop first, or the
+        // swipe neighbor vanishes and comes back within the same event.
+        SwipeTracker t;
+        setup(t);
+        QList<bool> draggingAtRelease;
+        QList<double> offsetAtRelease;
+        connect(&t, &SwipeTracker::released, &t, [&] {
+            draggingAtRelease.append(t.dragging());
+            offsetAtRelease.append(t.offset());
+        });
+        QSignalSpy draggingChanged(&t, &SwipeTracker::draggingChanged);
+        Clock c;
+        drag(t, c, repeat(-10, 40), 40);
+        QCOMPARE(draggingAtRelease, QList<bool>{true});
+        QVERIFY(offsetAtRelease.at(0) < 0);
+        QCOMPARE(draggingChanged.count(), 2); // on at the lock, off after `released`
+        QVERIFY(!t.dragging());
+        QCOMPARE(t.offset(), 0.0);
+    }
     void flickCommit()
     {
         SwipeTracker t;

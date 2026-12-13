@@ -23,7 +23,8 @@
 /// fingers at once. A vertical gesture is
 /// swallowed whole. A horizontal one follows the fingers (`offset`, + = content moved right,
 /// whatever the natural-scrolling setting), rubber-banded (x0.3) toward a side with no neighbor.
-/// Lift-off (ScrollEnd, or the first ScrollMomentum) emits `released` once: commit when the
+/// Lift-off (ScrollEnd, or the first ScrollMomentum) emits `released` once (`dragging` turns
+/// false right after it, and `offset` returns to 0 after that): commit when the
 /// offset reaches width / 3, or on a flick (>= 0.5 px/ms over the last 80 ms, in the drag
 /// direction, offset >= 24 px); never toward a side with no neighbor, and never after a flick
 /// back toward the start (that springs back, however far the drag got). Momentum after that, a
