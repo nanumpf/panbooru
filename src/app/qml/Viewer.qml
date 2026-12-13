@@ -187,11 +187,22 @@ FocusScope {
     readonly property int swipeDir: swipeStep !== 0 ? swipeStep : (slideX < 0 ? 1 : -1)
     readonly property var swipeNeighbor: swipe.dragging || swipeAnimating
         ? (posts, revealed, postAt(stepTarget(swipeDir))) : null
-    /// The post a landed swipe moved to: its preview stays on top until the stage shows it.
+    /// The post a landed swipe moved to: its preview stays on top until the stage shows it
+    /// (checked after the stage's bindings have caught up), at most `swipeHeldTimer` long.
     property var swipeHeld: null
-    readonly property bool _swipeLanded: swipeHeld !== null && current !== null
-                                         && current.id === swipeHeld.id && !stage.loading
-    on_SwipeLandedChanged: if (_swipeLanded) swipeHeld = null
+    readonly property bool _swipeLanded: swipeHeld !== null && stage.post !== null
+                                         && stage.post.id === swipeHeld.id && !stage.loading
+    on_SwipeLandedChanged: if (_swipeLanded) Qt.callLater(_releaseSwipeHeld)
+    function _releaseSwipeHeld() {
+        if (_swipeLanded)
+            swipeHeld = null;
+    }
+    onSwipeHeldChanged: if (swipeHeld) swipeHeldTimer.restart(); else swipeHeldTimer.stop()
+    Timer {
+        id: swipeHeldTimer
+        interval: 2000
+        onTriggered: root.swipeHeld = null
+    }
 
     SwipeTracker {
         id: swipe
@@ -200,6 +211,8 @@ FocusScope {
         canNext: (root.posts, root.revealed, root.current !== null && root.stepTarget(1) >= 0)
         busy: root.swipeAnimating || root.removing || root.morphPhase !== "" || root.closing
         onOffsetChanged: if (dragging) root.slideX = offset
+        // A new drag takes over from a landed swipe still waiting for its post.
+        onDraggingChanged: if (dragging) root.swipeHeld = null
         onReleased: (step, velocity) => root.swipeReleased(step)
     }
     NumberAnimation {

@@ -31,7 +31,6 @@ Item {
     property real slideX: 0
     /// A plain wheel event at the initial zoom (or on a video / blurred post): swipe or step.
     signal navigateWheel(var event)
-    transform: Translate { x: root.slideX }
     /// Band at the top the viewer controls take right now (note bubbles stay below it).
     property real notesTopInset: 0
     /// Box of the displayed artwork in this item's coordinates (the morph lands on it).
@@ -164,6 +163,7 @@ Item {
     }
     Image {
         id: heldImage
+        transform: Translate { x: root.slideX }
         property string postId: ""
         visible: source.toString() !== "" && status === Image.Ready && !root.mediaHidden
                  && root.post !== null && root.post.id !== postId
@@ -178,6 +178,7 @@ Item {
     // --- content ---------------------------------------------------------------------------
     Item {
         id: content
+        transform: Translate { x: root.slideX }
         anchors.fill: parent
         opacity: root.mediaHidden || root.blurred ? 0 : 1
 
@@ -281,6 +282,7 @@ Item {
 
     Item {
         id: blurBox
+        transform: Translate { x: root.slideX }
         visible: root.blurred && !root.mediaHidden && root.post !== null
         x: zoomCtl.imageLeft
         y: zoomCtl.imageTop
@@ -312,6 +314,7 @@ Item {
 
     Text {
         anchors.centerIn: parent
+        transform: Translate { x: root.slideX }
         visible: root.unsupported && !root.blurred
         text: qsTr("This file can't be played in the viewer.")
         color: Theme.textDim
@@ -319,6 +322,34 @@ Item {
     }
 
     onPostChanged: zoomCtl.reset()
+
+    // Plain wheel / two-finger scroll: pans when zoomed in (never navigates then); at the initial
+    // zoom, and on videos and blurred posts, it goes to the viewer, which swipes or steps posts.
+    // A MouseArea, not a WheelHandler: that one drops events without vertical delta (the zero-delta
+    // ScrollBegin, purely horizontal swipes, tilt wheels). Below `input`, whose Cmd/Ctrl handler
+    // zooms first; on the untranslated root, so it stays under the cursor while the art slides.
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.NoButton
+        enabled: !root.mediaHidden
+        onWheel: event => {
+            if (event.modifiers !== Qt.NoModifier) {
+                event.accepted = false;
+                return;
+            }
+            if (!root.isVideo && !root.blurred && !zoomCtl.atBaseline) {
+                if (!zoomCtl.canPan)
+                    return;
+                const px = event.pixelDelta;
+                if (px.x !== 0 || px.y !== 0)
+                    zoomCtl.panBy(px.x, px.y);
+                else
+                    zoomCtl.panBy(event.angleDelta.x / 2, event.angleDelta.y / 2);
+                return;
+            }
+            root.navigateWheel(event);
+        }
+    }
 
     // --- input (stills and animated media) -------------------------------------------------
     Item {
@@ -368,25 +399,6 @@ Item {
             onWheel: event => zoomCtl.wheel(point.position.x, point.position.y, -event.angleDelta.y)
         }
     }
-    // Plain wheel / two-finger scroll: pans when zoomed in (never navigates then); at the initial
-    // zoom, and on videos and blurred posts, it goes to the viewer, which swipes or steps posts.
-    WheelHandler {
-        acceptedModifiers: Qt.NoModifier
-        enabled: !root.mediaHidden
-        onWheel: event => {
-            if (!root.isVideo && !root.blurred && !zoomCtl.atBaseline) {
-                if (!zoomCtl.canPan)
-                    return;
-                const px = event.pixelDelta;
-                if (px.x !== 0 || px.y !== 0)
-                    zoomCtl.panBy(px.x, px.y);
-                else
-                    zoomCtl.panBy(event.angleDelta.x / 2, event.angleDelta.y / 2);
-                return;
-            }
-            root.navigateWheel(event);
-        }
-    }
     HoverHandler {
         enabled: root.isVideo
         cursorShape: root.cursorHidden ? Qt.BlankCursor : Qt.ArrowCursor
@@ -394,6 +406,7 @@ Item {
 
     NotesLayer {
         anchors.fill: parent
+        transform: Translate { x: root.slideX }
         readonly property bool shown: root.notesShown && notes.length > 0 && root.ready
                                       && !root.mediaHidden && !root.blurred && !root.isVideo
         opacity: shown ? 1 : 0
