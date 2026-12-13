@@ -189,6 +189,16 @@ Item {
         });
     }
 
+    // Every post of the saved search into a folder (the download sheet).
+    function downloadSearch(id) {
+        const s = searchById(id);
+        if (!s) return;
+        const body = { source: "saved-search", query: s.query, rating: s.rating, media: s.media,
+                       postedFrom: s.postedFrom, postedTo: s.postedTo,
+                       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" };
+        downloadSheet.openWith(body, s.name || s.query, page.previews[id] || []);
+    }
+
     function editCover(id) {
         const s = searchById(id);
         if (!s) return;
@@ -203,6 +213,7 @@ Item {
             { id: "cover", label: qsTr("Edit cover"), icon: "image" },
             { id: "type", label: qsTr("Change type"), icon: "sliders" },
             { id: "album", label: qsTr("Create album"), icon: "book-image" },
+            { id: "download", label: qsTr("Download…"), icon: "download" },
             { id: "delete", label: qsTr("Delete"), icon: "trash", danger: true, separator: true }
         ], function (action) {
             if (action === "open") page.openSearch(s.id);
@@ -210,6 +221,7 @@ Item {
             else if (action === "cover") page.editCover(s.id);
             else if (action === "type") { page.typeId = s.id; typeBox.currentIndex = ["search", "artist", "character"].indexOf(s.type); typeDialog.open(); }
             else if (action === "album") { page.albumSourceId = s.id; albumDialog.ask(qsTr("Create album"), ""); }
+            else if (action === "download") page.downloadSearch(s.id);
             else if (action === "delete") { page.pendingDeleteId = s.id; confirmDelete.open(); }
         });
     }
@@ -225,6 +237,7 @@ Item {
     }
 
     ContextMenu { id: menu }
+    DownloadSheet { id: downloadSheet }
     ContextMenu { id: filterMenu }
 
     Shortcut {

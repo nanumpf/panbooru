@@ -87,6 +87,8 @@ Item {
     signal scrolled(real top, real dy)
     property real _lastContentY: 0
     signal notify(string message)
+    /// A whole-query selection of a Gelbooru view asked to download (the download sheet).
+    signal downloadSheetRequested(var body, string name, var posts)
 
     readonly property real layoutWidth: Math.max(320, width - 2 * sidePadding)
     property bool _laidOut: false
@@ -393,6 +395,14 @@ Item {
     }
 
     function bulkDownload() {
+        // The whole query of a Gelbooru view goes to a folder (the download sheet), not a ZIP.
+        const whole = Selection.selectionQuery(selectionKey);
+        if (whole && source === "gelbooru") {
+            const body = Selection.exportRequest(selectionKey, []);
+            if (body)
+                downloadSheetRequested(body, whole.query || "", (posts || []).slice(0, 3));
+            return;
+        }
         const ids = Selection.selectedIds(selectionKey, orderedIds());
         if (!Selection.selectionQuery(selectionKey) && ids.length === 1) {
             const post = _postById(ids[0]);

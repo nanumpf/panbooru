@@ -621,8 +621,11 @@ Item {
             if (index >= 0) Workspace.setProgress(page.viewId, index + 1);
         }
         onNotify: message => Toasts.show(message, { tone: "info" })
+        onDownloadSheetRequested: (body, name, posts) => downloadSheet.openWith(body, name, posts)
         enabled: !page.viewing
     }
+
+    DownloadSheet { id: downloadSheet }
 
     // Resolving posted days can take a few seconds the first time.
     Column {

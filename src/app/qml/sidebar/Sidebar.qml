@@ -117,6 +117,13 @@ Item {
         });
     }
 
+    // Every post of the view into a folder (the download sheet); no sample posts here.
+    function downloadAll(viewId) {
+        const view = Workspace.viewById(viewId);
+        if (!view || !String(view.query || "").trim()) return;
+        downloadSheet.openWith(searchDownloads.viewRequest(view), String(view.query).trim(), []);
+    }
+
     function moveAlbum(id, delta) {
         const pinned = Library.albumSidebar.pinned || [];
         const at = pinned.indexOf(id);
@@ -126,6 +133,8 @@ Item {
     }
 
     ContextMenu { id: menu }
+    SearchDownloadsController { id: searchDownloads }
+    DownloadSheet { id: downloadSheet }
 
     // ---------- layout ----------
     ColumnLayout {
@@ -287,10 +296,12 @@ Item {
                 onMiddleClicked: Shell.closeView(viewRow.id)
                 onContextRequested: (x, y) => menu.show(viewRow, x, y, [
                     { id: "save", label: qsTr("Save search"), icon: "saved", disabled: !viewRow.query.trim() },
+                    { id: "download", label: qsTr("Download all…"), icon: "download", disabled: !viewRow.query.trim() },
                     { id: "branch", label: qsTr("Duplicate in new view"), icon: "plus" },
                     { id: "close", label: qsTr("Close view"), icon: "x", shortcut: Shortcuts.label("close"), separator: true }
                 ], function (action) {
                     if (action === "save") root.saveSearch(viewRow.query);
+                    else if (action === "download") root.downloadAll(viewRow.id);
                     else if (action === "branch") Workspace.newView(viewRow.query, true);
                     else if (action === "close") Shell.closeView(viewRow.id);
                 })
