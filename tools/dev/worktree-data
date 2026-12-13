@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Make a library for a dev app running from a git worktree: a copy of the main library that the
+# worktree's app can open while the main dev app holds the original (one process per library).
+#
+#   tools/dev/worktree-data <dest> [<source>]
+#
+# <source> defaults to $PANBOORU_SEED_FROM, else the app's default library. The database is
+# copied with SQLite's online backup (safe while the source app runs). Originals, derivatives and
+# cover previews are cloned copy-on-write (APFS `cp -c`, Linux reflinks): instant and free until
+# either side changes. Where the file system cannot clone, they are left out rather than copied in
+# full; the copy then shows saved posts without their files. secrets.json (the keychain fallback)
+# comes along; the Gelbooru login itself lives in the OS keychain, which every library shares.
+# A missing source gives an empty library. Does nothing when <dest> exists.
+set -euo pipefail
+
+dest="${1:?usage: tools/dev/worktree-data <dest> [<source>]}"
+if [[ "$(uname)" == Darwin ]]; then
+	default_source="$HOME/Library/Application Support/Panbooru/Panbooru"
+else
+	default_source="${XDG_DATA_HOME:-$HOME/.local/share}/Panbooru/Panbooru"
+fi
+source_dir="${2:-${PANBOORU_SEED_FROM:-$default_source}}"
+
+[[ -e "$dest" ]] && exit 0
+
+if [[ ! -f "$source_dir/library.sqlite" ]]; then
+	mkdir -p "$dest"
+	echo "worktree-data: no library at $source_dir; $dest starts empty"
+	exit 0
+fi
+
+# Seed into a temporary folder so an interrupted copy never looks like a finished one.
+tmp="$dest.partial.$$"
+rm -rf "$tmp"
+mkdir -p "$tmp"
+trap 'rm -rf "$tmp"' EXIT
+
+sqlite3 "file:$source_dir/library.sqlite?mode=ro" ".backup '$tmp/library.sqlite'"
+
+clone() {
+	if [[ "$(uname)" == Darwin ]]; then
+		cp -cR "$1" "$2" 2>/dev/null
+	else
+		cp -R --reflink=always "$1" "$2" 2>/dev/null
+	fi
+}
+skipped=()
+for dir in originals derivatives cover-previews; do
+	[[ -d "$source_dir/$dir" ]] || continue
+	if ! clone "$source_dir/$dir" "$tmp/$dir"; then
+		rm -rf "${tmp:?}/$dir"
+		skipped+=("$dir")
+	fi
+done
+[[ -f "$source_dir/secrets.json" ]] && cp -p "$source_dir/secrets.json" "$tmp/secrets.json"
+
+mkdir -p "$(dirname "$dest")"
+mv "$tmp" "$dest"
+trap - EXIT
+echo "worktree-data: copied the library from $source_dir to $dest"
+if ((${#skipped[@]})); then
+	echo "worktree-data: this file system cannot clone; left out: ${skipped[*]}" >&2
+fi

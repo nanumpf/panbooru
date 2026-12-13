@@ -12,6 +12,14 @@
 # Arguments after `--` go to the app and replace the recorded ones.
 # Exit status is non-zero when the build or the QML load fails; QML errors are printed.
 # App output goes to build/dev/dev-reload/app.log.
+#
+# Only the app is built (not the tests or tools), so another agent's half-written test in the same
+# checkout does not block a reload; `ctest` still builds everything.
+#
+# In a git worktree (agents working side by side), the app gets its own library unless
+# PANBOORU_DATA_DIR is set: build/dev/dev-data, cloned from the main library on first launch by
+# tools/dev/worktree-data (one process per library, so it can run next to the main dev app).
+# Delete that folder to start from a fresh copy.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -144,8 +152,15 @@ if [[ "$mode" == quit ]]; then
 	exit 0
 fi
 
+# A linked worktree (its git dir is not the shared one) runs on its own copy of the library.
+if [[ -z "${PANBOORU_DATA_DIR:-}" ]] &&
+	[[ "$(git -C "$root" rev-parse --git-dir 2>/dev/null)" != "$(git -C "$root" rev-parse --git-common-dir 2>/dev/null)" ]]; then
+	export PANBOORU_DATA_DIR="$build/dev-data"
+	"$root/tools/dev/worktree-data" "$PANBOORU_DATA_DIR"
+fi
+
 [[ -f "$build/build.ninja" ]] || cmake --preset dev >/dev/null
-if ! build_log="$(cmake --build --preset dev 2>&1)"; then
+if ! build_log="$(cmake --build --preset dev --target panbooru 2>&1)"; then
 	echo "$build_log" | grep -v '^\[' | tail -n 60 >&2
 	echo "reload: build failed; the running app was left alone" >&2
 	exit 1
