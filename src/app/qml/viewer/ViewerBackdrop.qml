@@ -14,6 +14,10 @@ Item {
     property int quickLoadMs: 120
     property double attachedAt: 0
     property bool crossfade: true
+    /// Moves the blurred picture sideways inside the item (parallax during a swipe); `overscan`
+    /// widens it on both sides so a shift up to that far never shows its edge. Clip the item.
+    property real shift: 0
+    property real overscan: 0
 
     function show(layer) {
         crossfade = Date.now() - attachedAt >= quickLoadMs;
@@ -35,7 +39,8 @@ Item {
     Item {
         id: field
         anchors.centerIn: parent
-        width: (parent.width + 110) * 1.08
+        anchors.horizontalCenterOffset: root.shift
+        width: (parent.width + 2 * root.overscan + 110) * 1.08
         height: (parent.height + 110) * 1.08
         layer.enabled: true
         layer.effect: MultiEffect {

@@ -183,6 +183,9 @@ FocusScope {
     property int swipeStep: 0
     readonly property bool swipeAnimating: swipeSlide.running
     readonly property real swipeSpan: Math.max(1, stage.width - reserved) + 24
+    /// Backdrop parallax: inside its column (which moves with the post) the blurred picture lags
+    /// behind by this share of the slide, so it reads as a farther layer.
+    readonly property real backdropParallax: 0.4
     /// The neighbor in the direction of the drag (or of the running slide), for the preview.
     readonly property int swipeDir: swipeStep !== 0 ? swipeStep : (slideX < 0 ? 1 : -1)
     readonly property var swipeNeighbor: swipe.dragging || swipeAnimating
@@ -838,6 +841,8 @@ FocusScope {
         // spill (undimmed) over the neighbor's backdrop.
         clip: true
         transform: Translate { x: root.slideX }
+        shift: -root.slideX * root.backdropParallax
+        overscan: root.swipeSpan * root.backdropParallax
     }
     // The neighbor's backdrop, sliding in beside it (and standing in after a landed swipe, like
     // the preview). It switches at once: no crossfade between neighbors.
@@ -849,6 +854,8 @@ FocusScope {
         source: swipePreview.thumbUrl
         quickLoadMs: 1000000
         clip: true
+        shift: -x * root.backdropParallax
+        overscan: root.swipeSpan * root.backdropParallax
     }
 
     ViewerStage {
