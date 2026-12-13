@@ -1,13 +1,12 @@
 # Search downloads
 
-Download every post of a Gelbooru search or a saved search to disk, as a plain folder (the
-default) or as one ZIP file, in the Downloads folder or anywhere you choose. The files go only
-there. Nothing is added to the library: no items, no favorites, no album, no stored originals. The
-work runs as a durable task in the task bar, can be paused, and continues after a crash or restart,
-for both the folder and the ZIP. A manifest inside the download carries Panbooru metadata, so
-another Panbooru can import it.
+Download every post of a Gelbooru search or a saved search into a plain folder on disk, in the
+Downloads folder or anywhere you choose. The files go only there. Nothing is added to the library:
+no items, no favorites, no album, no stored originals. The work runs as a durable task in the task
+bar, can be paused, and continues after a crash or restart. A manifest in the folder carries
+Panbooru metadata, so another Panbooru can import the folder.
 
-Status: draft (13 December 2026). Nothing here is implemented. No mockups yet.
+Status: being implemented ([plan](../superpowers/plans/2026-12-13-search-downloads.md)).
 
 ## What the owner asked for
 
@@ -18,9 +17,9 @@ Status: draft (13 December 2026). Nothing here is implemented. No mockups yet.
 Settled with the owner (13 December 2026):
 
 - One-off downloads only. No "update" that later fetches what is new.
-- Plain folder for everyday use, ZIP for huge downloads. Both can resume.
+- **Folder output only.** No ZIP, and so no CBZ either (a CBZ is a ZIP).
 - The walk goes by id in batches; the view's sort does not matter for a download.
-- The download carries Panbooru metadata so other Panbooru clients can import it.
+- The folder carries Panbooru metadata so other Panbooru clients can import it.
 
 ## Where this stands today
 
@@ -34,9 +33,9 @@ Settled with the owner (13 December 2026):
   exports at 500 files and 2 GiB, and it only reads originals already stored in the library.
 - Collection imports can walk a whole Gelbooru search page by page and resume after a crash, but
   they add the posts to Favorites or an album.
-- The Export sheet ([interop-and-sharing.md](interop-and-sharing.md)) designs file name templates,
-  tag sidecars, a destination row, ZIP64, and the `.panbooru` package that other Panbooru clients
-  import. It works on an album or a selection.
+- The Export sheet ([interop-and-sharing.md](interop-and-sharing.md)) designs file name templates
+  and tag sidecars. It is not built yet; this feature builds the template and sidecar logic, and
+  Export reuses it later.
 
 So the workaround (import into an album, then export it) fills the library with posts that were
 never wanted there. This feature closes that gap.
@@ -47,217 +46,173 @@ never wanted there. This feature closes that gap.
 
 | Where | Control | Opens |
 | --- | --- | --- |
-| Explore, selection bar with the whole query selected | `Download originals` (the existing button) | Download sheet, scope = search |
-| Explore, sidebar view row context menu | `Download all…` after `Save search` | Download sheet, scope = search |
-| Saved page, saved search card context menu | `Download…` after `Create album` | Download sheet, scope = saved search |
-| Command palette | `Download all results…` (exploration view, saved search) | Download sheet |
+| Explore, selection bar with the whole query selected | `Download originals` (the existing button) | Download sheet |
+| Explore, sidebar view row context menu | `Download all…` after `Save search` | Download sheet |
+| Saved page, saved search card context menu | `Download…` after `Create album` | Download sheet |
+| Albums page tool row | `Import download…` before `Create album` | Folder picker, then the import sheet |
 
 With a hand-picked selection, `Download originals` keeps its current behavior: one ZIP to
-Downloads. Only a whole-query selection opens the sheet, because only then can the count be large
-and the posts be unknown to the library.
+Downloads, from `ExportService`. Only a whole-query selection of a Gelbooru view opens the sheet.
+The command palette is not built yet; when it is, it gets `Download all results…` for an
+exploration view or a saved search.
 
 ### Download sheet
 
-It is the Export sheet with a **search scope**: the same `PbDialog`, the same rows, fewer formats.
+A `PbDialog` (560 px wide).
 
 - **Title**: `Download “blue_sky rating:general”` (the view's query, or the saved search's name),
-  followed by a faint count: `1,204 posts`. The count comes from Gelbooru's `count` with the
-  workspace's blacklist and safe-mode rewrite applied, so it matches the view.
-- **Format picker**: `Files` (default) and `CBZ`. `Web gallery` and `Panbooru` are album formats
-  and stay hidden for a search.
-- **Files**: the same file name template, live preview and tag-file checkboxes as Export. The
-  default template for a search is `{id}.{ext}`, so names are stable and a continued download never
-  produces duplicates. `{index}` is not offered: a search has no fixed order.
-- **Which posts** (new row): `All` (default), or `Newest` with a number field (`500`). The faint
-  line under it says the walk goes newest first whatever the view's sort is (see Paging below).
-- **Videos**: `Include` (default when the media filter allows videos) or `Leave out`.
-- **Save as**: `Folder` (default) or `ZIP file`, the destination path (middle-elided) and
-  `Change…`. The default is `<Downloads>/<name>` or `<Downloads>/<name>.zip`, where the name is
-  the saved search's name, or the query made file-safe. When the chosen folder already holds an
-  unfinished download of the same search (its manifest matches), the faint line says `Continues the
-  download in this folder; 812 posts already there are skipped`.
-- **Footer**: the estimate at the left (`1,204 posts`, then a faint `size known after the first
-  page`) and `Cancel` and `Download` at the right.
+  followed by a faint count: `1,204 posts`. The count comes from Gelbooru's `count` for the frozen
+  query (blacklist and safe-mode rewrite applied), so it matches the view.
+- **File names**: a template field and a live preview of the first three posts the view has
+  loaded. The default template is `{id}.{ext}`, so names are stable and a continued download never
+  produces duplicates. Tokens: `{id} {md5} {ext} {rating} {score} {width} {height}` and the tag
+  tokens `{artist} {character} {copyright} {meta} {general}` with the options `:n=2` (first N
+  tags), `:sep=+` and `:max=40`. A faint line under the field lists the tokens. Under the preview
+  one quiet line: `Names are unique` with a green check, or, in `Theme.yellow`, `Without {id} or
+  {md5} names can repeat; “ (2)” is added`. An empty token drops the separator that follows it
+  (`kantoku - 10377120.mp4`, not `kantoku -  - 10377120.mp4`). Coloring tokens by tag category
+  and the token popover belong to the Export sheet and come with it.
+- **Tag files**: `JSON` (gallery-dl-shaped, on by default), `XMP` (digiKam, darktable, Lightroom)
+  and `Text` (one tag per line with namespaces, for Hydrus). Sidecars are named
+  `<file>.json|.xmp|.txt`.
+- **Which posts**: `All` (default), or `Newest` with a number field (`500`). The faint line under
+  it says the walk goes newest first whatever the view's sort is (see Paging below).
+- **Videos**: `Include` (default) or `Leave out` (adds `-video` to the query).
+- **Folder**: the destination path (middle-elided) and `Change…`. The default is
+  `<Downloads>/<name>`, where `<Downloads>` is the folder from Settings › Downloads and the name is
+  the saved search's name, or the query made file-safe. When the folder already holds a Panbooru
+  download, the faint line says `This folder already holds 812 downloaded posts; they are
+  skipped`.
+- **Footer**: the count at the left (`1,204 posts`, then a faint `Size is known once it runs`) and
+  `Cancel` and `Download` at the right.
 
-The sheet remembers format and options per workspace, like Export. Nothing is stored on the saved
-search.
+The sheet remembers the template, tag files, videos choice and the last parent folder (Prefs).
+Nothing is stored on the saved search.
 
 ### Running
 
-`Download` closes the sheet and adds a task: `Downloading “blue_sky”, 140 of 1,204`, determinate by
-posts, with Pause and Cancel. A finished task shows a toast, `Downloaded 1,204 posts to
-Downloads/blue_sky`, with a `Show` action that reveals the folder or the ZIP.
+`Download` closes the sheet and adds a task card: title `Download “blue_sky”`, detail `140 of
+1,204` and the bytes written, determinate by posts, with Pause and Cancel. When it finishes, a
+toast says `Downloaded 1,204 posts to blue_sky`, with `Show in Finder` (`Show in folder` elsewhere)
+that reveals the folder. The finished card stays in the task popover with `Show` and `Dismiss`.
 
-- **Posts already in the library** are copied from the original store (an APFS clone where the
-  file system allows it, for folders) instead of being fetched again. Nothing about the library
-  changes.
-- **Other posts** are fetched through the backend's media path (`SafeFetcher`, destination policy,
-  per-host rate limit, backoff on 429 and 5xx). QML never sees the upstream URL.
-- md5 is checked against the post's md5 as the bytes stream; sha256 is computed on the way for the
-  manifest. A mismatch counts as a failed attempt.
+- **Posts already in the library** are copied from the original store (`QFile::copy`, which
+  clones on APFS) instead of being fetched again. Nothing about the library changes.
+- **Other posts** are fetched through the backend's media path (`SafeFetcher` with
+  `FetchKind::Media`, destination policy, rate-limit backoff). QML never sees the upstream URL.
+  One file at a time.
+- The bytes are checked against the post's md5 from Gelbooru; sha256 is computed for the manifest.
+  A mismatch counts as a failed attempt.
 - **Pause** stops after the current file. Pause, a crash, sleep or quit all resume the same way
   (see Resuming).
-- **Cancel** on a folder keeps the finished files (they are the user's files now) and writes the
-  manifest for them. Cancel on a ZIP deletes it: half a ZIP is not usable. The cancelled card says
-  how many posts were written or dropped.
-- **Errors**: one post that fails three times is skipped and listed (`3 posts could not be
-  downloaded`, with `Retry skipped`). `Disk full` and `Folder can't be written to` pause the task
-  with a failed card; `Resume` continues once the cause is gone. A missing destination (an
-  unplugged drive) is the same: paused, `Folder is not available`.
+- **Cancel** keeps the finished files (they are the user's files now) and writes the manifest for
+  them. The task leaves the list.
+- **Errors**: a post that fails three times is skipped and recorded; the finished card says `3
+  posts could not be downloaded` and offers `Retry skipped`. `Disk full`, `Folder can't be written
+  to` and `Folder is not available` (an unplugged drive) stop the task as a failed card; `Retry`
+  continues from where it stopped. A rate limit is waited out, not counted as an attempt.
 
 ### Paging
 
 Gelbooru caps deep paging: requests fail when `limit * pid > 20000`
 ([research](research/gelbooru-and-models.md)). Collection imports page with `pid` and so stop at
 20,000 posts today. A download walks by id instead, in batches of 100: newest first with
-`sort:id:desc`, each next batch asking for `id:<lastSeenId`. That has no depth limit, and the
-cursor (the last id) is all the state a resume needs. The view's sort is ignored: order does not
-matter in a folder, and Highest score and Random could not be walked past the cap anyway.
-**(verify)** that `id:<N` combines with every query shape the app sends, including `{a ~ b}`
-groups and the safe-mode and blacklist terms.
+`sort:id:desc`, each next batch asking for posts below the last id it saw. The id bound is merged
+with the posted-date window's upper bound into one `id:<N` term (the app already sends `id:>=`
+and `id:<` together). Any `sort:` term of the user's query is dropped. That has no depth limit,
+and the cursor (the last id) is all the state a resume needs. **(verify)** that the id terms
+combine with `{a ~ b}` groups and with a query that has its own `id:` terms.
 
 ### Resuming
 
-Every written file is recorded in the database, in the same transaction that advances the batch
-cursor. That record is what makes both outputs resumable:
+Every file is recorded in the database right after it is renamed into place, and each batch's
+cursor is committed when the batch is done.
 
-- **Folder**: each file is written as `<name>.part`, renamed when complete, and then recorded. On
-  resume, leftover `.part` files are deleted and the walk continues from the cursor. A recorded
-  file that is missing on disk is fetched again.
-- **ZIP**: the archive is written as `<name>.zip.part`, entry by entry. Each entry's record holds
-  what the ZIP's central directory needs: name, offset, CRC-32, sizes. The central directory sits
-  at the end of a ZIP and is written only when the walk finishes, so an unfinished ZIP is not a
-  valid archive, but the records are enough to finish it. On resume, the file is truncated to the
-  end of the last recorded entry (anything written after it was not committed), and writing goes on
-  from there. When the walk finishes, the manifest is added as the last entry, then the central
-  directory and the ZIP64 end records, and the file is renamed to `<name>.zip`.
-
-ZIP entries are **stored, not compressed** (the manifest and sidecars are deflated). Originals are
-already compressed: on a sample of 186 library originals (418 MB; 140 JPEG, 40 PNG, 6 MP4), deflate
-saved 1.5 %, and LZMA2 and zstd at their strongest settings under 2 %. Stored entries cost no
-CPU, write at disk speed, and keep the offsets that resuming relies on simple. Search ZIPs always
-use ZIP64, so they have no 4 GiB or 65,535-file limit.
+- Each file is written as `<name>.panbooru-part` and renamed when complete. On resume, leftover
+  `.panbooru-part` files in the folder are deleted and the walk continues from the cursor; posts
+  already recorded are skipped.
+- A crash between the rename and the record leaves a finished file without a record. When a
+  target name already exists and its md5 is the post's md5, the file is adopted (recorded, not
+  written again). The same rule adopts the files of an earlier download into the same folder.
+- A target name that exists with other content gets ` (2)`, ` (3)`, ….
 
 ### The manifest: importable Panbooru metadata
 
-Every download carries one manifest: `.panbooru.json` at the top of the folder (hidden), or as
-the last entry of the ZIP. Its format is `panbooru-download-1`, built on the per-post fields of the
-`.panbooru` package from [interop-and-sharing.md](interop-and-sharing.md), so the same reader
-handles both:
+Every download folder holds one hidden manifest, `.panbooru.json`, format `panbooru-download-1`:
 
 - The search descriptor (query, rating, media, posted dates). The blacklist is not written, since
-  its tags can be personal, only how many posts it hid.
-- Per post: source and id, md5, sha256, size, mime, dimensions, rating, score, tags by category,
-  source URL, and `file`: the path of the original in this download (instead of the package's
-  `files/<sha256>`), plus the names of its sidecars.
+  its tags can be personal.
+- Per post: source and id, md5, sha256, size, mime, width, height, rating, score, tags by category,
+  the Gelbooru post page URL built from the id, and `file`: the original's name in the folder,
+  plus the names of its sidecars.
 
-For a folder, the manifest is rewritten (to a temporary file, then renamed) on pause, cancel and
-finish. During the run the database records are the truth, so a crash loses nothing.
+The manifest is rewritten (to a temporary file, then renamed) after every batch and on pause,
+cancel and finish, from the database records. Posts already in an earlier manifest of the folder
+are kept in it.
 
-**Importing into another Panbooru**: the interop Import sheet's Panbooru source accepts a download
-folder or ZIP as well as a `.panbooru` file. It reads the manifest, dedupes as the interop design
-does ((source, id), then md5, then sha256), takes tags from the manifest without asking Gelbooru,
-and takes the originals from the folder or ZIP, checking sha256. Files listed in the manifest but
-missing (deleted by hand) are fetched from Gelbooru, or skipped and counted when offline. The
-receiver chooses Favorites, a new album or an existing album, as for a package.
-
-The manifest also lets the sheet recognize an unfinished download in a folder the user picks
-again.
+**Importing into another Panbooru**: `Import download…` on the Albums page picks a folder, reads
+its manifest and shows a sheet with the counts (`1,204 posts`, `41 already in your library`) and
+the destination: `Favorites`, or an album by name (an existing album, or a new one; the default
+name is the download's). The import runs on the archive import path: posts are deduplicated as an
+archive import does, tags come from the manifest, and originals come from the folder, checked
+against sha256. A file listed in the manifest but missing from the folder is skipped and counted;
+it is not fetched from Gelbooru.
 
 ### Safe mode and blacklist
 
-- The query is resolved in the current workspace's mode when the task is queued. A safe workspace
-  downloads General posts only, exactly as its view shows them.
-- The tag blacklist is fixed when the task is queued and sent with every batch, also after a
-  restart, as collection imports do.
+- The query is frozen when the task is queued: the safe-mode rewrite of the current workspace (a
+  safe workspace downloads General posts only, as its view shows them) and the blacklist terms of
+  the workspace's current list. A resumed task sends the same query.
+- A safe workspace's task list shows only downloads queued in a safe workspace.
 
 ### What may be written
 
-The same whitelist as Export (`ExportRecord`): ids, md5, sha256, tags by category, rating, score,
-dimensions, mime, source URL, and the Gelbooru post page URL built from the id. Never API keys, user
-ids, stored file or sample URLs, request URLs, local library paths, or workspace names.
+The same whitelist as Export (`ExportRecord` in the interop design): ids, md5, sha256, tags by
+category, rating, score, dimensions, mime, size, and the Gelbooru post page URL built from the
+id. Never API keys, user ids, stored file or sample URLs, request URLs, local library paths, or
+workspace names.
 
 ## Architecture fit
 
-- **Pure logic (`src/core/`)**: the file name template from interop
-  (`filenametemplate.{h,cpp}`), shared. New `downloadmanifest.{h,cpp}`: build, parse and
-  validate `panbooru-download-1`. Native (not ported), with `tests/tst_downloadmanifest.cpp`.
-- **Store (`src/store/`)**: a migration adding `search_downloads` (id, search descriptor, blacklist
-  snapshot, safe flag, destination display path and absolute path, output kind, format, options
-  JSON, limit, `last_id` cursor, written and skipped counts, total, state, error, timestamps) and
-  `search_download_files` (download id, post id, file name, sidecar names, size, md5, sha256, and
-  for ZIP output the entry's offset, CRC-32 and end offset).
-- **Backend (`src/backend/jobs/`)**: `SearchDownloadService` (a `Service`), modeled on
-  `CollectionImportService`: one batch at a time, oldest queued download first, the batch's file
-  records and cursor committed in one transaction after its files are written, startup recovery of
-  a claimed row (delete `.part` files, truncate the ZIP), pause, resume, cancel, retry, dismiss.
-  Batch reads go through `GelbooruClient`. Library hits are found on `DbThread` by (source, id)
-  and copied from `OriginalStore` on the thread pool; misses stream through `SafeFetcher` straight
-  to disk, never fully in memory. Output goes through one small interface with a folder writer and
-  a ZIP writer; `ZipWriter` gains ZIP64 (shared with interop) and an append mode that reopens a
-  truncated `.part` with a known entry list. Sidecars and CBZ reuse the interop `exportformats/`
-  writers over `ExportRecord`s. Progress goes to the task bar the way imports do, and
-  `Backend::changed("downloads")` fires on every change.
-- **Import**: `archiveimport.cpp` (or the interop receive path, whichever lands first) learns
-  `panbooru-download-1` from a folder or a ZIP.
-- **App (`src/app/`)**: `SearchDownloadController` (takes `BackendClient`), and the search scope
-  in `collections/ExportSheet.qml`. QML gets the destination as a display string; the folder or
-  file picker returns a path that the controller hands to the backend.
-- **Invariants**: SQL only on `DbThread`; files are written on the thread pool; all network goes
-  through `SafeFetcher`; nothing about the download is logged beyond the redacting logger's usual
-  fields (no query with credentials, no URLs).
-- **Compose (Android)**: out of scope here. The same service maps onto the Storage Access
-  Framework there (the user picks a tree URI once), with the manifest unchanged.
-
-Files touched (implementation): `src/core/downloadmanifest.*`, `src/store/migrations.cpp`,
-`src/backend/jobs/searchdownload*`, `src/backend/jobs/zipwriter.*`,
-`src/backend/jobs/exportformats/*` (shared with interop), `src/backend/jobs/archiveimport*`,
-`src/backend/backend.*` (service wiring), `src/app/searchdownloadcontroller.*`,
-`collections/ExportSheet.qml`, `pages/ExplorePage.qml`, `pages/SavedPage.qml`,
-`sidebar/Sidebar.qml`, the task bar and command palette entries, and `tests/`.
+- **Pure logic (`src/core/`)**: `filenametemplate` (parse, render, safe names, unique names),
+  `sidecars` (JSON, XMP, text), `downloadmanifest` (build and parse `panbooru-download-1`),
+  `downloadquery` (frozen query, batch tags). Native, with Qt Test tables.
+- **Store (`src/store/`)**: migration 9 adds `search_downloads` and `search_download_files`.
+- **Backend (`src/backend/downloads/`)**: `SearchDownloadStore` (SQL on `DbThread`) and
+  `SearchDownloadService`, modeled on `CollectionImportService`: one batch at a time, startup
+  recovery, pause, resume, cancel, retry, dismiss. Batch reads through `GelbooruClient`, tag
+  categories through `SourceService::lookupTags`, files on a thread pool, media through
+  `SafeFetcher`. `JobService::list` carries a `searchDownloads` array next to `imports`.
+- **Import**: `ArchiveImportService::importDownloadFolder` reuses `applyArchiveItem`.
+- **App (`src/app/`)**: `SearchDownloadsController` (QML element, takes `BackendClient`),
+  `TaskLogic` cards for downloads, `explore/DownloadSheet.qml`, `collections/ImportDownloadSheet.qml`.
+- **Invariants**: SQL only on `DbThread`; files are written off the GUI thread; all network goes
+  through `SafeFetcher`; no URL, path or credential in logs.
+- **Compose (Android)**: out of scope here. Migration 9 is copied into the Compose store, as every
+  migration is.
 
 ## Alternatives considered
 
-- **Import into an album, then export**: works today but fills the library with posts the user
-  never wanted there, and the originals are stored twice. Rejected; it is what this feature
-  replaces.
+- **Import into an album, then export**: fills the library with posts the user never wanted there.
+  Rejected; it is what this feature replaces.
 - **Lift `ExportService`'s limits and accept Gelbooru descriptors there**: an export is one
-  synchronous run with no durable state, so a 30,000-post download would restart from zero after a
-  crash or a sleep. Rejected; the export writers are reused, not the run model.
-- **7z, or ZIP with LZMA or zstd**: under 2 % smaller on real originals (measured above), much
-  slower to write, and a new dependency (libarchive or the 7-Zip SDK). 7z's solid blocks and its
-  header at the end make resuming harder, and macOS has no built-in 7z support **(verify)**.
-  Rejected; stored ZIP.
-- **A journal file next to the ZIP for resuming**: works, but it is a second file to keep in step
-  with the database. Rejected; the entry records live in `search_download_files`.
-- **Rebuilding a broken ZIP by scanning its local headers**: possible without any records, but
-  fragile with entries cut off mid-write. Rejected in favor of the records.
+  synchronous run with no durable state. Rejected.
+- **ZIP output** (and CBZ): considered with a resumable writer (entry records in the database,
+  truncate and continue). Dropped by the owner; a folder is what is used day to day, and a folder
+  can be compressed afterwards. Measured on 186 library originals (418 MB): deflate saved 1.5 %,
+  LZMA2 and zstd under 2 %, so compression would not have made a big download smaller anyway.
 - **Update (later downloads of only the new posts)**: dropped by the owner. A download is one-off.
 - **One `Downloader` download per post**: no durability, and thousands of task rows. Rejected.
 - **Calling gallery-dl**: an external dependency, credentials handed to another tool, and no
   blacklist, safe mode or library reuse. Rejected.
-- **Downloading in the view's sort order**: only Newest and Oldest can walk past 20,000 posts, and
-  order means nothing in a folder. Rejected for the walk; the CBZ uses newest first.
+- **Downloading in the view's sort order**: only id order can walk past 20,000 posts, and order
+  means nothing in a folder. Rejected.
 
 ## Risks and open questions
 
-1. **Size estimate.** Gelbooru's post data may not carry the file size **(verify)**. If not, the
-   estimate stays a post count until the first batch, then extrapolates from it. Is that enough,
-   or should a HEAD request per post feed the estimate (more requests)?
-2. **Rate limits.** A large download is many media requests in a row. One file at a time per host
-   is the safe start; does Gelbooru tolerate two in parallel for authenticated users **(verify)**?
-3. **A ZIP moved or edited while paused.** The size and modification time of the `.part` file are
-   recorded at pause; if they changed, resume refuses and offers to start over.
-4. **Folder choice on macOS.** The app is not sandboxed today, so a plain path works. If it ever is,
+1. **Rate limits.** One media request at a time is the safe start; does Gelbooru tolerate two in
+   parallel for authenticated users **(verify)**?
+2. **Folder choice on macOS.** The app is not sandboxed today, so a plain path works. If it ever is,
    the destination needs a security-scoped bookmark to resume after a restart.
-5. Should **favorites lists** (`fav:<user>`), pools and other source kinds be downloadable the same
+3. Should **favorites lists** (`fav:<user>`), pools and other source kinds be downloadable the same
    way? They fit the descriptor, but `fav:` sees only about 25k posts.
-
-## Phases
-
-| Phase | Scope | Size |
-| --- | --- | --- |
-| 1 | `search_downloads` and `search_download_files`, `SearchDownloadService` with id paging, folder output with the `{id}.{ext}` template, the manifest, resume, task bar entry, the sheet from Explore's whole-query selection, the sidebar menu and saved search cards | M |
-| 2 | ZIP output: ZIP64 and append mode in `ZipWriter`, truncate-and-continue resume | S to M |
-| 3 | Importing a download folder or ZIP into another Panbooru (with the interop receive path) | S |
-| 4 | Full template and all sidecar kinds, CBZ (with interop phase 1) | S, mostly shared with interop |
