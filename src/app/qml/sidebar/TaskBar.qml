@@ -36,7 +36,7 @@ Item {
             || caption.implicitWidth + (failedLabel.visible ? failedLabel.implicitWidth + 8 : 0)
                + endMetrics.advanceWidth + 8 <= width
         readonly property string endText: endFits ? fullEndText : ""
-        readonly property color textColor: hover.hovered || pop.visible ? "#d5dae4" : "#a5a9b4"
+        readonly property color textColor: hover.hovered || pop.visible ? Theme.taskText : Theme.taskTextSoft
 
         implicitHeight: 4 + 6 + caption.implicitHeight
         height: implicitHeight
@@ -101,11 +101,27 @@ Item {
         onOpened: Layers.push(pop, function () { pop.closeExplicit(); })
         onClosed: Layers.remove(pop)
 
-        TaskList {
-            width: Math.min(320, (Overlay.overlay ? Overlay.overlay.width : 340) - 20)
-            t: root.t
-            finished: root.finished
-            handler: root.handler
+        // Many tasks scroll inside the popover instead of running off the window.
+        Flickable {
+            id: scroller
+            width: list.width
+            height: Math.min(list.implicitHeight, Math.max(160, (Overlay.overlay ? Overlay.overlay.height : 600) - 120))
+            contentWidth: list.width
+            contentHeight: list.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+            WheelScroller { flickable: scroller }
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
+
+            TaskList {
+                id: list
+                width: Math.min(320, (Overlay.overlay ? Overlay.overlay.width : 340) - 20)
+                t: root.t
+                finished: root.finished
+                handler: root.handler
+                onNavigated: pop.closeExplicit()
+            }
         }
     }
 }

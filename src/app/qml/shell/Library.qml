@@ -134,7 +134,10 @@ QtObject {
     // `polling` (start()..stop()); there are no timers except the one-shot "done" hold below.
     readonly property bool polling: jobs.active
     property string taskTone: "running"      // running | failed | done
-    property bool taskVisible: false
+    // The bar stays while its popover is open, even when the last task ends meanwhile.
+    readonly property bool taskVisible: _taskShown || taskPopoverOpen
+    property bool taskPopoverOpen: false
+    property bool _taskShown: false
     property bool _sawActivity: false
 
     readonly property JobsModel jobs: JobsModel {
@@ -154,14 +157,14 @@ QtObject {
                     || (root.tasks.downloads && root.tasks.downloads.count)
                     || (root.tasks.searchDownloads || []).some(d => d.state !== "done"))
                 return;
-            root.taskVisible = false;
+            root._taskShown = false;
         }
     }
 
     function start() { jobs.active = true; refresh(); }
     function stop() {
         jobs.active = false;
-        taskVisible = false;
+        _taskShown = false;
         _doneTimer.stop();
         _sawActivity = false;
     }
@@ -186,17 +189,17 @@ QtObject {
         }
         if (t.failed || t.active) {
             root._doneTimer.stop();
-            root.taskVisible = true;
+            root._taskShown = true;
             root.taskTone = t.failed ? "failed" : "running";
             root._sawActivity = true;
             return;
         }
         if (root._sawActivity && t.completed) {
             root.taskTone = "done";
-            root.taskVisible = true;
+            root._taskShown = true;
             root._doneTimer.restart();
         } else if (root.taskTone !== "done") {
-            root.taskVisible = false;
+            root._taskShown = false;
         }
         root._sawActivity = false;
     }
@@ -207,6 +210,19 @@ QtObject {
         else if (action === "dismiss") jobs.dismiss(id);
     }
     function allFailedJobs(action) { jobs.actOnFailed(action); }
+    function failedGroupAction(ids, action) { jobs.actOn(ids, action); }
+    function clearRecent() { imports.clearFinished(); }
+    /** A failed original's post, in a new exploration view searching for its id. */
+    function openPost(postId) {
+        if (!postId) return;
+        Workspace.newView("id:" + postId, false);
+        Shell.go("explore");
+    }
+    /** Where a finished import put its posts: the album, or Favorites. */
+    function openImport(view) {
+        if (view.destinationKind === "favorite") Shell.go("favorites");
+        else if (view.albumId) Shell.openAlbumPage(view.albumId);
+    }
     function importAction(id, action) { imports.act(id, action); }
     function downloadAction(id, action) { searchDownloads.act(id, action); }
     // "Pause all" and "Resume all" cover imports and search downloads.

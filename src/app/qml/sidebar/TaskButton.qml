@@ -13,15 +13,15 @@ Button {
     font.pixelSize: 11
     background: Rectangle {
         radius: 6
-        color: root.hovered ? "#303848" : root.quiet ? "transparent" : "#262c37"
+        color: root.hovered ? Theme.popupHover : root.quiet ? "transparent" : Theme.taskButtonBg
         border.width: root.quiet ? 0 : 1
-        border.color: "#3a4252"
+        border.color: Theme.taskButtonBorder
         FocusRing { shown: root.visualFocus; baseRadius: 6 }
     }
     contentItem: Text {
         text: root.text
         font: root.font
-        color: root.quiet ? (root.hovered ? "#e6e9ef" : "#a5a9b4") : "#d5dae4"
+        color: root.quiet ? (root.hovered ? Theme.text : Theme.taskTextSoft) : Theme.taskText
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
     }

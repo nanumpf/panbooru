@@ -511,9 +511,12 @@ void JobService::snapshot(std::function<void(const QList<JobInfo> &, const Trans
         [rows, hidden, safe](QSqlDatabase &conn) {
             QSqlQuery q(conn);
             q.exec(QStringLiteral(
-                "select id, item_id, state, progress, error, next_attempt_at from jobs "
-                "where kind = 'original' and state not in ('done', 'succeeded', 'dismissed', 'cancelled') "
-                "order by rowid"));
+                "select jobs.id, jobs.item_id, jobs.state, jobs.progress, jobs.error, jobs.next_attempt_at, "
+                "case when saved_items.source = 'gelbooru' then saved_items.remote_id end "
+                "from jobs left join saved_items on saved_items.id = jobs.item_id "
+                "where jobs.kind = 'original' "
+                "and jobs.state not in ('done', 'succeeded', 'dismissed', 'cancelled') "
+                "order by jobs.rowid"));
             while (q.next()) {
                 JobInfo j;
                 j.id = q.value(0).toString();
@@ -521,6 +524,7 @@ void JobService::snapshot(std::function<void(const QList<JobInfo> &, const Trans
                 j.state = q.value(2).toString();
                 j.progress = q.value(3).toDouble() / 100.0;
                 j.error = q.value(4).toString();
+                j.postId = q.value(6).toString();
                 if (j.state == QLatin1String("queued") && !q.value(5).isNull())
                     j.state = QStringLiteral("retry");
                 rows->append(j);
@@ -559,7 +563,9 @@ void JobService::replyJobs(Reply reply, bool withTransfer)
                                      {"progress", j.progress},
                                      {"error", j.error.isEmpty() ? QJsonValue(QJsonValue::Null)
                                                                  : QJsonValue(j.error)},
-                                     {"itemId", j.itemId}});
+                                     {"itemId", j.itemId},
+                                     {"postId", j.postId.isEmpty() ? QJsonValue(QJsonValue::Null)
+                                                                   : QJsonValue(j.postId)}});
         QJsonObject data{{"jobs", array}};
         if (!withTransfer) {
             reply(Result::success(data));
