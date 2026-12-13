@@ -122,9 +122,11 @@ void SwipeTracker::release()
     const bool neighbor = direction > 0 ? m_canNext : m_canPrevious;
     const double distance = std::abs(m_offset);
     const bool far = distance >= m_width * commitFraction;
-    const bool flick = std::abs(v) >= flickVelocity && (v < 0) == (m_offset < 0)
-                       && distance >= flickMinOffset;
-    const int step = m_offset != 0 && neighbor && (far || flick) ? direction : 0;
+    const bool fast = std::abs(v) >= flickVelocity;
+    const bool flick = fast && (v < 0) == (m_offset < 0) && distance >= flickMinOffset;
+    // Flicked back toward where it started: the move is called off, however far it got.
+    const bool flickBack = fast && (v < 0) != (m_offset < 0);
+    const int step = m_offset != 0 && neighbor && !flickBack && (far || flick) ? direction : 0;
     setState(State::Ignored); // momentum of this gesture
     emit released(step, v);
     m_samples.clear();

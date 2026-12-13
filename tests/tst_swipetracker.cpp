@@ -378,6 +378,34 @@ private slots:
         QVERIFY(qAbs(run(8, 8) - 1.5) < 1e-6);
         QVERIFY(qAbs(run(16, 8) - 1.5) < 1e-6);
     }
+    void flickBackCancels()
+    {
+        SwipeTracker t;
+        setup(t);
+        QSignalSpy released(&t, &SwipeTracker::released);
+        Clock c;
+        // Far toward the next post, then a quick flick back: spring back, not commit.
+        drag(t, c, repeat(-10, 80), 40, true, false);
+        QCOMPARE(t.offset(), -800.0);
+        for (int i = 0; i < 5; ++i) {
+            c.now += 8;
+            t.feed(Update, 15, 0, true, c.now);
+        }
+        c.now += 8;
+        t.feed(End, 0, 0, true, c.now);
+        QCOMPARE(released.count(), 1);
+        QCOMPARE(released.at(0).at(0).toInt(), 0);
+        // A slow drift back that stays far still commits.
+        drag(t, c, repeat(-10, 80), 40, true, false);
+        for (int i = 0; i < 3; ++i) {
+            c.now += 40;
+            t.feed(Update, 2, 0, true, c.now);
+        }
+        c.now += 40;
+        t.feed(End, 0, 0, true, c.now);
+        QCOMPARE(released.count(), 2);
+        QCOMPARE(released.at(1).at(0).toInt(), 1);
+    }
     void wheelStepsPerNotch()
     {
         SwipeTracker t;
