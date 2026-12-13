@@ -87,13 +87,15 @@ FocusScope {
     // --- current post ------------------------------------------------------------------------
     function postAt(i) { return i >= 0 && i < posts.length ? posts[i] : null; }
     function indexOfId(id) { return ViewerLogic.indexOfId(posts, id); }
-    function showIndex(i) {
+    // `noHold`: a swipe landed, and its preview stands in for the held still.
+    function showIndex(i, noHold) {
         const p = postAt(i);
         if (!p || (current && current.id === p.id))
             return;
         if (stage.videoPlayable)
             stage.videoSurface.remember();
-        stage.hold();
+        if (!noHold)
+            stage.hold();
         shownId = "";
         current = p;
         // Hosts may hand over `posts` and `gallery` right after creation (Loader.onLoaded), so the
@@ -112,6 +114,8 @@ FocusScope {
             return;
         }
         const i = indexOfId(current.id);
+        if (i < 0)
+            cancelSwipe();
         if (i >= 0 && i !== index && !removing)
             indexMoved(i);
     }
@@ -148,7 +152,10 @@ FocusScope {
 
     // Stepping to another post hides the controls, whether by key or by an edge arrow (those
     // stay up on their own while hovered); the next pointer movement brings them back.
-    function move(delta) {
+    // `fromSwipe`: called when a swipe's slide lands; any other move first settles a swipe.
+    function move(delta, fromSwipe) {
+        if (!fromSwipe)
+            settleSwipe();
         if (!current || removing || morphPhase !== "" || closing)
             return;
         const target = stepTarget(delta);
@@ -156,15 +163,84 @@ FocusScope {
             return;
         direction = delta > 0 ? 1 : -1;
         stage.direction = direction;
-        goTo(target);
+        goTo(target, fromSwipe === true);
         hideControls();
     }
-    function goTo(i) {
-        showIndex(i);
+    function goTo(i, noHold) {
+        showIndex(i, noHold);
         indexMoved(i);
         // A host that does not update `index` must not leave the viewer stuck.
         if (root.index !== i)
             root.index = i;
+    }
+
+    // --- trackpad swipe / mouse wheel ---------------------------------------------------------
+    // At the initial zoom (and on videos and blurred posts) the stage hands plain wheel events
+    // here. A trackpad swipe drags the stage with the fingers; on lift-off it slides on to the
+    // neighbor or springs back. A mouse wheel steps one post per notch, like the arrow keys.
+    property real slideX: 0
+    /// -1 / +1 while the slide to that neighbor runs, 0 otherwise.
+    property int swipeStep: 0
+    readonly property bool swipeAnimating: swipeSlide.running
+    readonly property real swipeSpan: Math.max(1, stage.width - reserved) + 24
+
+    SwipeTracker {
+        id: swipe
+        width: Math.max(1, stage.width - root.reserved)
+        canPrevious: root.current !== null && root.stepTarget(-1) >= 0
+        canNext: root.current !== null && root.stepTarget(1) >= 0
+        busy: root.swipeAnimating || root.removing || root.morphPhase !== "" || root.closing
+        onOffsetChanged: if (dragging) root.slideX = offset
+        onReleased: (step, velocity) => root.swipeReleased(step)
+    }
+    NumberAnimation {
+        id: swipeSlide
+        target: root
+        property: "slideX"
+        easing.type: Easing.OutCubic
+        onFinished: if (root.swipeStep !== 0) root.finishSwipe()
+    }
+    function handleWheel(event) {
+        if (event.phase === Qt.NoScrollPhase) {
+            const n = swipe.wheelSteps(event.angleDelta.x, event.angleDelta.y, event.inverted);
+            if (swipe.dragging || swipeAnimating)
+                return;
+            for (let k = 0; k < Math.abs(n); ++k)
+                move(n > 0 ? 1 : -1);
+            return;
+        }
+        swipe.feed(event.phase, event.pixelDelta.x, event.pixelDelta.y, event.inverted, Date.now());
+    }
+    function swipeReleased(step) {
+        swipeSlide.stop();
+        // The posts may have changed during the drag: ask again.
+        const go = step !== 0 && stepTarget(step) >= 0;
+        swipeStep = go ? step : 0;
+        swipeSlide.from = slideX;
+        swipeSlide.to = go ? -step * swipeSpan : 0;
+        swipeSlide.duration = go ? 250 : 200;
+        swipeSlide.restart();
+    }
+    function finishSwipe() {
+        const s = swipeStep;
+        swipeStep = 0;
+        swipeSlide.stop();
+        slideX = 0;
+        if (s !== 0)
+            move(s, true);
+    }
+    function cancelSwipe() {
+        swipe.cancel();
+        swipeStep = 0;
+        swipeSlide.stop();
+        slideX = 0;
+    }
+    // Another navigation lands a sliding swipe first, and drops a drag or a spring-back.
+    function settleSwipe() {
+        if (swipeStep !== 0)
+            finishSwipe();
+        else if (swipe.dragging || swipeAnimating || slideX !== 0)
+            cancelSwipe();
     }
 
     // --- prefetch / tags ----------------------------------------------------------------------
@@ -285,6 +361,7 @@ FocusScope {
     function removeCurrent() {
         if (!library || !current || removing)
             return;
+        cancelSwipe();
         const id = current.id;
         const after = ViewerLogic.afterRemoval(posts, id);
         const nextId = after.nextId;
@@ -607,6 +684,7 @@ FocusScope {
         if (_pickerObj && _pickerObj.opened)
             _pickerObj.close();
         albumOpen = false;
+        cancelSwipe();
         closing = true;
         chromeIn = false;
         hideControls();
@@ -722,6 +800,8 @@ FocusScope {
         notesTopInset: root.controlsShown ? root.SafeArea.margins.top + 72 : root.SafeArea.margins.top
         reservedRight: root.reserved
         cursorHidden: !root.controlsShown && !chrome.pointerOverControls
+        slideX: root.slideX
+        onNavigateWheel: event => root.handleWheel(event)
         onFullscreenToggle: root.toggleFullscreen()
         onInteracted: root.revealControls()
     }
@@ -800,6 +880,7 @@ FocusScope {
     ViewerGlass {
         id: blacklistCard
         visible: root.blurred && root.morphPhase === "" && !root.closing
+        transform: Translate { x: root.slideX }
         x: (parent.width - root.reserved - width) / 2
         y: (parent.height - height) / 2
         width: 300

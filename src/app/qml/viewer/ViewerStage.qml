@@ -27,6 +27,11 @@ Item {
     /// Gelbooru notes of the post (NotesLayer) and whether to draw them now.
     property var notes: []
     property bool notesShown: false
+    /// Horizontal offset of a trackpad swipe in progress (the viewer drives it).
+    property real slideX: 0
+    /// A plain wheel event at the initial zoom (or on a video / blurred post): swipe or step.
+    signal navigateWheel(var event)
+    transform: Translate { x: root.slideX }
     /// Band at the top the viewer controls take right now (note bubbles stay below it).
     property real notesTopInset: 0
     /// Box of the displayed artwork in this item's coordinates (the morph lands on it).
@@ -362,10 +367,14 @@ Item {
             acceptedModifiers: Qt.ControlModifier
             onWheel: event => zoomCtl.wheel(point.position.x, point.position.y, -event.angleDelta.y)
         }
-        // Plain wheel / two-finger scroll pans when zoomed; never navigates.
-        WheelHandler {
-            acceptedModifiers: Qt.NoModifier
-            onWheel: event => {
+    }
+    // Plain wheel / two-finger scroll: pans when zoomed in (never navigates then); at the initial
+    // zoom, and on videos and blurred posts, it goes to the viewer, which swipes or steps posts.
+    WheelHandler {
+        acceptedModifiers: Qt.NoModifier
+        enabled: !root.mediaHidden
+        onWheel: event => {
+            if (!root.isVideo && !root.blurred && !zoomCtl.atBaseline) {
                 if (!zoomCtl.canPan)
                     return;
                 const px = event.pixelDelta;
@@ -373,7 +382,9 @@ Item {
                     zoomCtl.panBy(px.x, px.y);
                 else
                     zoomCtl.panBy(event.angleDelta.x / 2, event.angleDelta.y / 2);
+                return;
             }
+            root.navigateWheel(event);
         }
     }
     HoverHandler {
