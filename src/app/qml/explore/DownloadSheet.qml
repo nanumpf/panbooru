@@ -198,7 +198,7 @@ PbDialog {
                 PbCheckBox { id: textBox; text: qsTr("Text") }
             }
 
-            Label { text: qsTr("Which posts") }
+            Label { text: qsTr("Limit") }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 4
