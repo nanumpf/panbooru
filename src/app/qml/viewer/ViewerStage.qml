@@ -330,7 +330,6 @@ Item {
         acceptedButtons: Qt.NoButton
         enabled: !root.mediaHidden
         onWheel: event => {
-            console.log("WHEELPROBE", event.phase, event.pixelDelta.x, event.pixelDelta.y, event.angleDelta.x, event.angleDelta.y, event.inverted, Date.now(), "slideX", root.slideX);
             if (event.modifiers !== Qt.NoModifier) {
                 event.accepted = false;
                 return;
