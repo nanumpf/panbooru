@@ -18,6 +18,7 @@ native services, but it is never modified, never built or run from here, and nev
 - `tests/` — Qt Test. `tests/vectors/*.json` are generated from the TypeScript originals; do not edit by hand.
 - `tools/import-legacy/` — one-time, read-only importer for a legacy Node-server data directory.
 - `tools/export-vectors/` — regenerates vectors from a server checkout (`PANBOORU_DIR`).
+- `tools/userscripts/` — browser userscripts for the Gelbooru site (the E shortcut's tag editor).
 - `docs/spec/` — snapshot of product docs; `docs/spec/SOURCE.md` records the source commit.
 - `docs/NATIVE-PLAN.md` is the current plan. `docs/PORT-PLAN.md` and `docs/WORK-PACKAGES.md` are historical.
 

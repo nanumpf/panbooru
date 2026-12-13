@@ -35,6 +35,8 @@ const QList<Definition> &definitionList()
         {"download", "Download", "Download the original of the open image or the hovered tile"},
         {"open-source", "Open booru page",
          "Open the Gelbooru page of the open image or the hovered tile in the browser"},
+        {"open-source-edit", "Edit on booru",
+         "Open the Gelbooru page with its tag editor open (needs the Panbooru userscript)"},
         {"play", "Play or pause", "Video playback"},
         {"seek-back", "Seek back", "Video backward 10 seconds"},
         {"seek-forward", "Seek forward", "Video forward 10 seconds"},
@@ -69,6 +71,7 @@ const ShortcutMap &appDefaults()
         m.insert("notes", {c("n")});
         m.insert("download", {c("s", true)});
         m.insert("open-source", {c("b")});
+        m.insert("open-source-edit", {c("e")});
         m.insert("play", {c(" ")});
         m.insert("seek-back", {c("j")});
         m.insert("seek-forward", {c("l")});

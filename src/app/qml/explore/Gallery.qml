@@ -455,10 +455,12 @@ Item {
     function hasSource(post) {
         return !!post && (!!post.remoteId || source === "gelbooru");
     }
-    function openSource(post) {
+    // `edit`: see Viewer.openExternal.
+    function openSource(post, edit) {
         if (hasSource(post))
             Qt.openUrlExternally("https://gelbooru.com/index.php?page=post&s=view&id="
-                                 + Api.encode(String(post.remoteId || post.id)));
+                                 + Api.encode(String(post.remoteId || post.id))
+                                 + (edit ? "#panbooru-edit" : ""));
     }
 
     property var _menuPost: null
@@ -484,7 +486,7 @@ Item {
             case "favorite": root.toggleFavorite(post); break;
             case "progress": root.progressRequested(post); break;
             case "download": root.downloadPost(post); break;
-            case "source": root.openSource(post); break;
+            case "source": root.openSource(post, false); break;
             case "remove": root.removeRequested([post.id]); break;
             }
         }
@@ -766,6 +768,7 @@ Item {
         else if (Shortcuts.matches(event, "album")) action = "album";
         else if (Shortcuts.matches(event, "download")) action = "download";
         else if (Shortcuts.matches(event, "open-source")) action = "source";
+        else if (Shortcuts.matches(event, "open-source-edit")) action = "source-edit";
         else if (plainShiftS) action = "picker";
         else return false;
 
@@ -782,10 +785,10 @@ Item {
                    : focused && focused.post.id === target.id ? focused
                    : hovered && _pointerMoved ? hovered : focused;
         // One page, never one per selected post: the tile under the pointer or with focus.
-        if (action === "source") {
+        if (action === "source" || action === "source-edit") {
             if (!tile || !hasSource(tile.post))
                 return false;
-            openSource(tile.fullPost());
+            openSource(tile.fullPost(), action === "source-edit");
             return true;
         }
         if (target.kind === "selection") {

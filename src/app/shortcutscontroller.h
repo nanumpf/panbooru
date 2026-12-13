@@ -10,7 +10,8 @@
 /// `Shortcuts` QML singleton over `core/shortcuts.h` (port of shortcuts.ts) plus the viewer keys.
 ///
 /// Ids: new-search, reopen, close, previous, next, fullscreen, details, favorite, album,
-/// download, open-source, play, seek-back, seek-forward, select-all, deselect, remove, undo, dismiss.
+/// download, open-source,
+/// open-source-edit, play, seek-back, seek-forward, select-all, deselect, remove, undo, dismiss.
 /// Custom bindings persist in QSettings ("panbooru-shortcuts", JSON, same shape as the web).
 ///
 ///   Keys.onPressed: e => { if (Shortcuts.matches(e, "favorite")) {...; e.accepted = true} }

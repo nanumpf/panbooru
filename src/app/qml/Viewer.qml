@@ -418,9 +418,11 @@ FocusScope {
                 root.notify(r.message || qsTr("Download failed."));
         });
     }
-    function openExternal() {
+    // `edit`: the fragment asks the Panbooru userscript (tools/userscripts) to open the post's
+    // tag editor. The browser keeps the fragment; Gelbooru never receives it.
+    function openExternal(edit) {
         if (current)
-            Qt.openUrlExternally(ViewerLogic.externalUrl(current));
+            Qt.openUrlExternally(ViewerLogic.externalUrl(current) + (edit ? "#panbooru-edit" : ""));
     }
 
     // --- removal (album / favorites), section 26 ----------------------------------------------
@@ -603,7 +605,9 @@ FocusScope {
         } else if (matches(event, "download")) {
             download();
         } else if (matches(event, "open-source")) {
-            openExternal();
+            openExternal(false);
+        } else if (matches(event, "open-source-edit")) {
+            openExternal(true);
         } else if (matches(event, "fullscreen", Qt.Key_F)) {
             toggleFullscreen();
         } else if (matches(event, "details", Qt.Key_I)) {
@@ -1178,7 +1182,7 @@ FocusScope {
         onAlbumClicked: root.toggleAlbum(false)
         onFavoriteClicked: root.toggleFavorite()
         onDownloadClicked: root.download()
-        onExternalClicked: root.openExternal()
+        onExternalClicked: root.openExternal(false)
         onFullscreenClicked: root.toggleFullscreen()
         onPanelClicked: root.toggleDetails()
         hasNotes: root.notes.length > 0
@@ -1197,7 +1201,7 @@ FocusScope {
         opacity: root.morphPhase !== "" || root.closing ? 0 : 1
         Behavior on opacity { MorphNumber {} }
         onTagActivated: (tag, mode, anchor) => root.tagActivated(tag, mode, anchor)
-        onOpenOriginalPost: root.openExternal()
+        onOpenOriginalPost: root.openExternal(false)
         onWidthEdited: w => { root.resizing = true; root.setPanelWidth(w); resizeDone.restart(); }
     }
     Timer { id: resizeDone; interval: 200; onTriggered: root.resizing = false }

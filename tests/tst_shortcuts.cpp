@@ -90,6 +90,15 @@ private slots:
             listed |= d.toMap().value("id").toString() == "open-source";
         QVERIFY(listed);
     }
+
+    void openSourceEditIsE()
+    {
+        ShortcutsController shortcuts;
+        const QVariantList chords = shortcuts.chords("open-source-edit");
+        QCOMPARE(chords.size(), 1);
+        QCOMPARE(chords.first().toMap().value("key").toString(), QString("e"));
+        QCOMPARE(chords.first().toMap().value("mod").toBool(), false);
+    }
 };
 
 QTEST_GUILESS_MAIN(TstShortcuts)
