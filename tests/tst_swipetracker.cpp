@@ -222,32 +222,32 @@ private slots:
         drag(t, c, {-10}, 10, true, false);
         QCOMPARE(t.offset(), -7.5);
     }
-    void offsetEasesTowardWidth()
+    void offsetEasesPastWidth()
     {
         SwipeTracker t;
         setup(t);
         t.setGain(2);
         Clock c;
-        // Linear up to 60 % of the width.
-        drag(t, c, repeat(-30, 10), 8, true, false);
-        QCOMPARE(t.offset(), -600.0);
-        // Then it keeps moving, ever slower, and never passes the width (no hard stop).
+        // Linear all the way to the width, where the neighbor sits in its place.
+        drag(t, c, repeat(-50, 10), 8, true, false);
+        QCOMPARE(t.offset(), -1000.0);
+        // Past it, ever stiffer resistance, at most 10 % further (no hard stop).
         double last = t.offset();
         for (int i = 0; i < 20; ++i) {
             c.now += 8;
             t.feed(Update, -30, 0, true, c.now);
             QVERIFY(t.offset() < last);
-            QVERIFY(t.offset() > -1000);
+            QVERIFY(t.offset() > -1100);
             last = t.offset();
         }
-        QVERIFY(last < -990);
+        QVERIFY(last < -1090);
         // Turning back follows the fingers at once, at the gain.
         c.now += 8;
         t.feed(Update, 10, 0, true, c.now);
         QVERIFY(qAbs(t.offset() - (last + 20)) < 1e-9);
         // The other way the same.
-        drag(t, c, repeat(30, 30), 8, true, false);
-        QVERIFY(t.offset() > 990 && t.offset() < 1000);
+        drag(t, c, repeat(30, 40), 8, true, false);
+        QVERIFY(t.offset() > 1090 && t.offset() < 1100);
     }
     void wheelStepsPerNotch()
     {

@@ -69,9 +69,10 @@ void SwipeTracker::setOffset(double offset)
 
 double SwipeTracker::ease(double x) const
 {
-    // Linear up to easeFrom * width, then a tanh approach to the width (slope stays continuous).
-    const double knee = easeFrom * m_width;
-    const double rest = m_width - knee;
+    // Linear up to the width (the neighbor in its place), then a tanh approach to
+    // (1 + overshoot) * width; the slope stays continuous.
+    const double knee = m_width;
+    const double rest = overshoot * m_width;
     const double a = std::abs(x);
     if (a <= knee)
         return x;
@@ -80,9 +81,9 @@ double SwipeTracker::ease(double x) const
 
 double SwipeTracker::unease(double o) const
 {
-    const double knee = easeFrom * m_width;
-    const double rest = m_width - knee;
-    const double a = std::min(std::abs(o), m_width - 1e-6);
+    const double knee = m_width;
+    const double rest = overshoot * m_width;
+    const double a = std::min(std::abs(o), knee + rest * (1 - 1e-9));
     if (a <= knee)
         return o;
     return std::copysign(knee + rest * std::atanh((a - knee) / rest), o);
@@ -151,8 +152,8 @@ bool SwipeTracker::feed(int phase, double dx, double dy, bool inverted, double t
             return m_state == State::Ignored;
         m_rawY += dy;
         if (m_state == State::Horizontal && dx != 0 && (dx > 0) != (m_offset > 0)
-            && std::abs(m_offset) > easeFrom * m_width && (m_offset > 0 ? m_canPrevious : m_canNext)) {
-            // Turning back from the eased stretch: move the post at the gain right away (not
+            && std::abs(m_offset) > m_width && (m_offset > 0 ? m_canPrevious : m_canNext)) {
+            // Turning back from the overshoot: move the post at the gain right away (not
             // after unwinding the finger travel the easing swallowed).
             const double o = m_offset + dx * m_gain;
             m_rawX = unease(o) / m_gain;
