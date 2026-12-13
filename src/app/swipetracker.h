@@ -17,7 +17,8 @@
 ///       : swipe.feed(event.phase, event.pixelDelta.x, event.pixelDelta.y, event.inverted, Date.now()) }
 ///
 /// Phased events (trackpad): a gesture locks to an axis after 8 px of finger travel. The post
-/// moves `gain` times the finger travel (trackpad deltas are much smaller than the screen). A vertical gesture is
+/// moves `gain` times the finger travel (trackpad deltas are much smaller than the screen), at
+/// most one `width` either way. A vertical gesture is
 /// swallowed whole. A horizontal one follows the fingers (`offset`, + = content moved right,
 /// whatever the natural-scrolling setting), rubber-banded (x0.3) toward a side with no neighbor.
 /// Lift-off (ScrollEnd, or the first ScrollMomentum) emits `released` once: commit when the

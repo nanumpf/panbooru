@@ -207,8 +207,8 @@ FocusScope {
     SwipeTracker {
         id: swipe
         width: Math.max(1, stage.width - root.reserved)
-        // Trackpad travel is a fraction of the screen: the post moves 3x the fingers.
-        gain: 3
+        // Trackpad travel is a fraction of the screen: the post moves 2x the fingers.
+        gain: 2
         canPrevious: (root.posts, root.revealed, root.current !== null && root.stepTarget(-1) >= 0)
         canNext: (root.posts, root.revealed, root.current !== null && root.stepTarget(1) >= 0)
         busy: root.removing || root.morphPhase !== "" || root.closing

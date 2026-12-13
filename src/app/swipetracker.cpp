@@ -137,6 +137,9 @@ bool SwipeTracker::feed(int phase, double dx, double dy, bool inverted, double t
             if (m_state == State::Ignored)
                 return true;
         }
+        // The post moves at most one width: the neighbor stops where it lands. Clamping the
+        // finger travel (not the offset) makes a reversal follow the fingers at once.
+        m_rawX = std::clamp(m_rawX, -m_width / m_gain, m_width / m_gain);
         setOffset(shown(m_rawX));
         m_samples.append({timeMs, m_offset});
         return true;

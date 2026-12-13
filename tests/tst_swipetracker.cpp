@@ -222,6 +222,24 @@ private slots:
         drag(t, c, {-10}, 10, true, false);
         QCOMPARE(t.offset(), -7.5);
     }
+    void offsetStopsAtWidth()
+    {
+        SwipeTracker t;
+        setup(t);
+        t.setGain(2);
+        QSignalSpy released(&t, &SwipeTracker::released);
+        Clock c;
+        // Far and fast: the neighbor stops where it will land instead of sliding past it.
+        drag(t, c, repeat(-100, 10), 8, true, false);
+        QCOMPARE(t.offset(), -1000.0);
+        drag(t, c, {}, 8, true, false);
+        drag(t, c, repeat(100, 10), 8, true, false);
+        QCOMPARE(t.offset(), 1000.0);
+        // Coming back follows the fingers at once, not after unwinding the overshoot.
+        c.now += 8;
+        t.feed(Update, -10, 0, true, c.now);
+        QCOMPARE(t.offset(), 980.0);
+    }
     void wheelStepsPerNotch()
     {
         SwipeTracker t;
