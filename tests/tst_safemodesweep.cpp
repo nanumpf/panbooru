@@ -8,6 +8,7 @@
 // the service headers in src/backend, so a new method fails until it is reviewed.
 
 #include "backend/library/albumservice.h"
+#include "backend/notes/notesservice.h"
 #include "backend/media/mediaref.h"
 #include "svccall.h"
 #include "backend/net/gelboorufetcher.h"
@@ -30,6 +31,7 @@ namespace
 /// Every swept read method, as `Class::method`.
 const QStringList kRoutes{
     "SourceService::postById",
+    "NotesService::notes",
     "SourceService::status",
     "SourceService::settings",
     "AlbumService::listAlbums",
@@ -206,6 +208,14 @@ FakeResponse gelbooruServer(const FakeRequest &request)
     for (int i = 0; i < kRatings.size(); ++i)
         posts.append(gelbooruPost(kFirstPost + i, kRatings.at(i)));
     const QUrlQuery q = queryOf(request);
+    if (q.queryItemValue("s") == "note") {
+        // One note per post whose text names the post, so a leak is visible in the reply.
+        FakeResponse r;
+        r.headers = {{"Content-Type", "text/xml"}};
+        r.body = "<notes type=\"array\"><note id=\"1\" x=\"1\" y=\"1\" width=\"5\" height=\"5\" "
+                 "is_active=\"true\" body=\"note_of_" + q.queryItemValue("post_id").toUtf8() + "\"/></notes>";
+        return r;
+    }
     if (q.hasQueryItem("id")) {
         const qint64 index = q.queryItemValue("id").toLongLong() - kFirstPost;
         return FakeResponse::json(200, index >= 0 && index < posts.size()
@@ -381,6 +391,24 @@ private slots:
             addTyped("SourceService::postById", QString::number(kFirstPost + i), [&b, i](Reply r) {
                 b.service<SourceService>()->postById(QString::number(kFirstPost + i), std::move(r));
             });
+        auto *notesService = b.service<NotesService>();
+        for (int i = 0; i < kRatings.size(); ++i) {
+            const QJsonObject post{{"id", QString::number(kFirstPost + i)}, {"hasNotes", true}};
+            addTyped("NotesService::notes", "remote " + QString::number(kFirstPost + i),
+                     [notesService, post](Reply r) { notesService->notes(post, std::move(r)); });
+        }
+        for (const Item &it : L.all()) {
+            const QJsonObject post{{"id", it.id}, {"remoteId", it.remoteId},
+                                   {"mediaRef", "i:" + it.id}};
+            addTyped("NotesService::notes", "item " + it.id,
+                     [notesService, post](Reply r) { notesService->notes(post, std::move(r)); });
+        }
+        for (const Item &it : L.unsafeItems())
+            if (!it.remoteId.isEmpty())
+                needles.push_back({"note_of_" + it.remoteId, "note of an unsafe saved item"});
+        for (int i = 0; i < kRatings.size(); ++i)
+            if (kRatings.at(i) != "general")
+                needles.push_back({"note_of_" + QString::number(kFirstPost + i), "note of an unsafe remote post"});
         addTyped("SourceService::status", "", [&b](Reply r) { b.service<SourceService>()->status(std::move(r)); });
         addTyped("SourceService::settings", "", [&b](Reply r) { b.service<SourceService>()->settings(std::move(r)); });
         auto *albumService = b.service<AlbumService>();
@@ -485,6 +513,7 @@ private slots:
         for (const QString &ref : safeRefs)
             QVERIFY2(everything.contains(ref), qPrintable("safe ref missing: " + ref));
         QVERIFY(everything.contains(L.remoteSafeA));
+        QVERIFY2(everything.contains("note_of_" + L.g1.remoteId), "safe item's notes missing");
 
         QVERIFY2(leaks.isEmpty(), qPrintable("Hidden content in safe-mode replies:\n  " + leaks.join("\n  ")));
     }

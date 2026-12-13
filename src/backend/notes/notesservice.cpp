@@ -1,6 +1,7 @@
 #include "notesservice.h"
 
 #include "backend/library/notesstore.h"
+#include "backend/library/safesql.h"
 #include "backend/log.h"
 #include "backend/media/mediaref.h"
 #include "backend/source/gelboorunotes.h"
@@ -71,6 +72,11 @@ void NotesService::notes(const QJsonObject &post, Reply reply)
         reply(Result::badRequest(QStringLiteral("The post has no id")));
         return;
     }
+    // A safe workspace sees notes only of posts it was shown as General.
+    if (backend().safeMode() && !backend().ratings().isSafePost(remoteId)) {
+        reply(Result::notFound());
+        return;
+    }
     if (!hasNotes)
         hasNotes = knownHasNotes(remoteId);
     if (hasNotes == false) {
@@ -96,15 +102,25 @@ void NotesService::savedNotes(const QString &itemId, std::optional<bool> hasNote
     struct Row {
         std::optional<QJsonArray> stored;
         QString remoteId;
+        bool hidden = false;
     };
     auto row = std::make_shared<Row>();
+    const bool safe = backend().safeMode();
     backend().db().run(
-        [itemId, row](QSqlDatabase &db) {
+        [itemId, row, safe](QSqlDatabase &db) {
+            if (safe && !library::isSafeItem(db, itemId)) {
+                row->hidden = true;
+                return;
+            }
             row->stored = library::storedNotes(db, itemId);
             row->remoteId = library::remoteIdOfItem(db, itemId);
         },
         this,
         [this, itemId, hasNotes, row, reply] {
+            if (row->hidden) {
+                reply(Result::notFound());
+                return;
+            }
             if (row->stored) {
                 reply(notesResult(*row->stored));
                 return;

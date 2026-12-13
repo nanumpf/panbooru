@@ -29,7 +29,8 @@ public:
 
     /// `{notes: [{id, x, y, width, height, body}]}` for a QML post map: a saved item when its
     /// `mediaRef` is an item ref, else the remote post `id`; `hasNotes` (bool) when known.
-    /// Upstream failures come back as SourceService::failureFor does.
+    /// Upstream failures come back as SourceService::failureFor does. In a safe workspace a post
+    /// that is not General (or a remote post it was never shown) is NOT_FOUND.
     void notes(const QJsonObject &post, Reply reply);
 
     /// What a search said about the post's notes. Thread-safe; bounded (oldest forgotten first).
