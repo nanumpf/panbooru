@@ -17,8 +17,9 @@
 ///       : swipe.feed(event.phase, event.pixelDelta.x, event.pixelDelta.y, event.inverted, Date.now()) }
 ///
 /// Phased events (trackpad): a gesture locks to an axis after 8 px of finger travel. The post
-/// moves `gain` times the finger travel (trackpad deltas are much smaller than the screen), at
-/// most one `width` either way. A vertical gesture is
+/// moves `gain` times the finger travel (trackpad deltas are much smaller than the screen); past
+/// 60 % of the width it eases toward the width (where the neighbor lands) without a hard stop,
+/// and turning back follows the fingers at once. A vertical gesture is
 /// swallowed whole. A horizontal one follows the fingers (`offset`, + = content moved right,
 /// whatever the natural-scrolling setting), rubber-banded (x0.3) toward a side with no neighbor.
 /// Lift-off (ScrollEnd, or the first ScrollMomentum) emits `released` once: commit when the
@@ -47,6 +48,7 @@ public:
     static constexpr double flickVelocity = 0.5; // px/ms
     static constexpr double flickMinOffset = 24;
     static constexpr double rubberBand = 0.3;
+    static constexpr double easeFrom = 0.6;
     static constexpr double velocityWindowMs = 80;
     static constexpr double notch = 120;
 
@@ -90,6 +92,8 @@ private:
     };
     void setState(State state);
     void setOffset(double offset);
+    double ease(double x) const;
+    double unease(double o) const;
     double shown(double raw) const;
     double velocity() const;
     void release();

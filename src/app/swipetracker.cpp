@@ -67,11 +67,32 @@ void SwipeTracker::setOffset(double offset)
     emit offsetChanged();
 }
 
+double SwipeTracker::ease(double x) const
+{
+    // Linear up to easeFrom * width, then a tanh approach to the width (slope stays continuous).
+    const double knee = easeFrom * m_width;
+    const double rest = m_width - knee;
+    const double a = std::abs(x);
+    if (a <= knee)
+        return x;
+    return std::copysign(knee + rest * std::tanh((a - knee) / rest), x);
+}
+
+double SwipeTracker::unease(double o) const
+{
+    const double knee = easeFrom * m_width;
+    const double rest = m_width - knee;
+    const double a = std::min(std::abs(o), m_width - 1e-6);
+    if (a <= knee)
+        return o;
+    return std::copysign(knee + rest * std::atanh((a - knee) / rest), o);
+}
+
 double SwipeTracker::shown(double raw) const
 {
     // Content moving right (raw > 0) brings in the previous post. `raw` is finger travel.
     const bool open = raw > 0 ? m_canPrevious : m_canNext;
-    return raw * m_gain * (open ? 1 : rubberBand);
+    return open ? ease(raw * m_gain) : raw * m_gain * rubberBand;
 }
 
 double SwipeTracker::velocity() const
@@ -128,8 +149,16 @@ bool SwipeTracker::feed(int phase, double dx, double dy, bool inverted, double t
     case Qt::ScrollUpdate:
         if (m_state == State::Idle || m_state == State::Ignored)
             return m_state == State::Ignored;
-        m_rawX += dx;
         m_rawY += dy;
+        if (m_state == State::Horizontal && dx != 0 && (dx > 0) != (m_offset > 0)
+            && std::abs(m_offset) > easeFrom * m_width && (m_offset > 0 ? m_canPrevious : m_canNext)) {
+            // Turning back from the eased stretch: move the post at the gain right away (not
+            // after unwinding the finger travel the easing swallowed).
+            const double o = m_offset + dx * m_gain;
+            m_rawX = unease(o) / m_gain;
+        } else {
+            m_rawX += dx;
+        }
         if (m_state == State::Undecided) {
             if (std::max(std::abs(m_rawX), std::abs(m_rawY)) < axisLockPx)
                 return true;
@@ -137,9 +166,6 @@ bool SwipeTracker::feed(int phase, double dx, double dy, bool inverted, double t
             if (m_state == State::Ignored)
                 return true;
         }
-        // The post moves at most one width: the neighbor stops where it lands. Clamping the
-        // finger travel (not the offset) makes a reversal follow the fingers at once.
-        m_rawX = std::clamp(m_rawX, -m_width / m_gain, m_width / m_gain);
         setOffset(shown(m_rawX));
         m_samples.append({timeMs, m_offset});
         return true;
