@@ -44,8 +44,10 @@ public:
         QString label;        ///< "static-preview" for animated sources
         bool derived = false; ///< path is a derivative (else the file itself)
         QString error;
-        QString code;         ///< BAD_REQUEST, NOT_FOUND, UNSUPPORTED, TOO_LARGE, NETWORK, CANCELLED...
+        QString code;         ///< BAD_REQUEST, NOT_FOUND, UNSUPPORTED, TOO_LARGE, NETWORK, RATE_LIMITED, CANCELLED...
         bool retryable = false;
+        int status = 0;          ///< upstream HTTP status of a failed fetch, else 0
+        qint64 retryAfterMs = 0; ///< RATE_LIMITED: the fetcher's backoff still to wait
     };
     using Done = std::function<void(const Result &)>;
     struct Plan; ///< internal (resolution outcome); public only for the file-local helpers
@@ -72,6 +74,7 @@ private:
     struct Waiter {
         QPointer<QObject> context;
         Done done;
+        Recipe recipe = Recipe::None; ///< for the failure log
     };
     void begin(quint64 id, const Request &req);
     void execute(const std::shared_ptr<Plan> &plan, const QString &key);

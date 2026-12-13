@@ -11,6 +11,7 @@ namespace panbooru::backend
 {
 
 Q_LOGGING_CATEGORY(lcApi, "panbooru.api")
+Q_LOGGING_CATEGORY(lcMedia, "panbooru.media")
 
 namespace
 {

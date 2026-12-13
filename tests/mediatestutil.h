@@ -45,6 +45,10 @@ public:
     QSet<QString> stall;     ///< write half, then wait for cancellation
     QSet<QString> rejected;  ///< POLICY_REJECTED
     QHash<QString, int> status; ///< forced HTTP status
+    /// fetch() answers RATE_LIMITED (as the real fetcher does while backing off) this many more
+    /// times for a URL, telling the caller to wait `retryAfterMs`.
+    QHash<QString, int> rateLimited;
+    qint64 retryAfterMs = 0;
     int cancelPollMs = 10;   ///< how often a stalled download looks at its cancel flag
     int fetches = 0;
     int downloads = 0;
@@ -57,6 +61,12 @@ public:
         if (rejected.contains(key)) {
             r.error = QStringLiteral("rejected");
             r.errorCode = QStringLiteral("POLICY_REJECTED");
+        } else if (rateLimited.value(key) > 0) {
+            --rateLimited[key];
+            r.status = 429;
+            r.error = QStringLiteral("Rate limited, retry later");
+            r.errorCode = QStringLiteral("RATE_LIMITED");
+            r.retryAfterMs = retryAfterMs;
         } else if (!files.contains(key)) {
             r.status = 404;
             r.error = QStringLiteral("HTTP 404");

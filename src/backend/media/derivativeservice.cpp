@@ -3,6 +3,7 @@
 #include "backend/library/safesql.h"
 
 #include "backend/jobs/originalstore.h"
+#include "backend/log.h"
 #include "backend/net/safefetcher.h"
 
 #include <QBuffer>
@@ -64,13 +65,22 @@ QString identityOf(const QUrl &url)
 
 Result fromFetch(const FetchResult &f)
 {
+    Result r;
     if (f.errorCode == QLatin1String("POLICY_REJECTED"))
-        return failure(QStringLiteral("POLICY_REJECTED"), QStringLiteral("Blocked by download policy"));
-    if (f.status == 404 || f.status == 410)
-        return failure(QStringLiteral("NOT_FOUND"), QStringLiteral("Not available upstream"));
-    if (f.errorCode == QLatin1String("ABORTED"))
-        return failure(QStringLiteral("CANCELLED"), QStringLiteral("Cancelled"));
-    return failure(QStringLiteral("NETWORK"), QStringLiteral("Download failed"), true);
+        r = failure(QStringLiteral("POLICY_REJECTED"), QStringLiteral("Blocked by download policy"));
+    else if (f.status == 404 || f.status == 410)
+        r = failure(QStringLiteral("NOT_FOUND"), QStringLiteral("Not available upstream"));
+    else if (f.errorCode == QLatin1String("ABORTED"))
+        r = failure(QStringLiteral("CANCELLED"), QStringLiteral("Cancelled"));
+    else if (f.errorCode == QLatin1String("RATE_LIMITED")) {
+        // The fetcher is backing off after a 429/5xx and refuses every media request until the
+        // wait is over: tell the caller how long, so it can come back instead of giving up.
+        r = failure(QStringLiteral("RATE_LIMITED"), QStringLiteral("Upstream busy"), true);
+        r.retryAfterMs = f.retryAfterMs;
+    } else
+        r = failure(QStringLiteral("NETWORK"), QStringLiteral("Download failed"), true);
+    r.status = f.status;
+    return r;
 }
 
 void lookupDerivative(QSqlDatabase &conn, const QString &root, DerivativeService::Plan &plan);
@@ -296,6 +306,19 @@ void DerivativeService::pruneCache()
 
 void DerivativeService::deliver(const Waiter &waiter, const Result &result)
 {
+    if (!result.ok && result.code != QLatin1String("CANCELLED")) {
+        // Never the ref or URL (the redacting logger would hide a ref anyway).
+        QString line = QStringLiteral("media request failed: %1 %2")
+                           .arg(waiter.recipe == Recipe::None
+                                    ? QStringLiteral("original")
+                                    : recipeName(waiter.recipe).section(QLatin1Char('-'), 0, 0),
+                                result.code);
+        if (result.status > 0)
+            line += QStringLiteral(" HTTP %1").arg(result.status);
+        if (result.code == QLatin1String("RATE_LIMITED"))
+            line += QStringLiteral(", retry in %1 ms").arg(result.retryAfterMs);
+        qCWarning(lcMedia).noquote() << line;
+    }
     if (!waiter.context)
         return;
     QMetaObject::invokeMethod(waiter.context.data(), [done = waiter.done, result] { done(result); },
@@ -305,7 +328,7 @@ void DerivativeService::deliver(const Waiter &waiter, const Result &result)
 quint64 DerivativeService::request(const Request &req, QObject *context, Done done)
 {
     const quint64 id = ++m_next;
-    m_waiters.insert(id, {QPointer<QObject>(context), std::move(done)});
+    m_waiters.insert(id, {QPointer<QObject>(context), std::move(done), req.recipe});
     const QString hitKey = req.ref + QLatin1Char('|') + recipeName(req.recipe);
     if (const Result *hit = m_hits.object(hitKey)) {
         if (QFileInfo::exists(hit->path)) {

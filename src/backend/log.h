@@ -7,6 +7,8 @@ namespace panbooru::backend
 {
 
 Q_DECLARE_LOGGING_CATEGORY(lcApi)
+/// Media requests that fail (thumbnails, viewer images): code, HTTP status and recipe, never a URL.
+Q_DECLARE_LOGGING_CATEGORY(lcMedia)
 
 /// Removes secrets from text before it is logged: session cookies, tokens, passwords, API keys,
 /// Gelbooru user ids, and the opaque media references (they encode upstream URLs).

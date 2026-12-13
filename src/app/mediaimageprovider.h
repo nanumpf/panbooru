@@ -11,7 +11,8 @@ class Backend;
 /// display|backdrop` and `library/originals/<itemId>`. Files come from `DerivativeService`
 /// (derivative cache, stored originals, or a policy-checked fetch); decoding runs on a private
 /// pool, newest request first, honoring `sourceSize`. A memory LRU sits in front for recipe
-/// images, and a size-aware one for viewer images (`preload`). Requests QML no longer wants are cancelled; transient failures retry once after 1 s.
+/// images, and a size-aware one for viewer images (`preload`). Requests QML no longer wants are cancelled. A rate-limited request waits out the fetcher's
+/// backoff (up to 5 min) and tries again; other transient failures retry once after 1 s.
 class MediaImageProvider : public QQuickAsyncImageProvider
 {
 public:

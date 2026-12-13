@@ -9,6 +9,7 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QPointer>
+#include <QRandomGenerator>
 #include <QQuickTextureFactory>
 #include <QSet>
 #include <QThreadPool>
@@ -24,6 +25,8 @@ using panbooru::backend::Recipe;
 namespace
 {
 constexpr int kMaxDecodedSide = 8192;
+/// How long one request keeps waiting out the fetcher's rate-limit backoff (its cap is 5 min).
+constexpr qint64 kMaxRateLimitWaitMs = 5 * 60 * 1000;
 
 /// Decoded recipe images by (id, bound), so scrolling back does not decode again.
 class DecodedCache
@@ -311,7 +314,18 @@ private:
                 decode(r.path);
                 return;
             }
-            // Retry once after 1 s on transient failures (spec), then report the failure.
+            // Rate limited: the fetcher refuses every media request until its backoff is over,
+            // so a fixed one-second retry would land inside it and the tile would give up. Come
+            // back when the wait is over instead (spread a little, so a screen of tiles does not
+            // return in one burst). A tile that leaves the screen is cancelled meanwhile.
+            if (r.code == QLatin1String("RATE_LIMITED") && m_rateLimitWaitedMs < kMaxRateLimitWaitMs) {
+                const qint64 wait = std::clamp<qint64>(r.retryAfterMs, 250, 60 * 1000) +
+                                    QRandomGenerator::global()->bounded(250);
+                m_rateLimitWaitedMs += wait;
+                QTimer::singleShot(int(wait), this, [this, attempt] { start(attempt); });
+                return;
+            }
+            // Retry once after 1 s on other transient failures (spec), then report the failure.
             if (r.retryable && attempt == 0) {
                 QTimer::singleShot(1000, this, [this] { start(1); });
                 return;
@@ -386,6 +400,7 @@ private:
     QImage m_image;
     QString m_error;
     quint64 m_request = 0;
+    qint64 m_rateLimitWaitedMs = 0; ///< time spent waiting out rate limits so far
     std::shared_ptr<std::atomic_bool> m_flag = std::make_shared<std::atomic_bool>(false);
     bool m_finished = false;
     quint64 m_generation = 0; ///< DecodedCache generation when the request started

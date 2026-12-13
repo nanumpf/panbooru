@@ -312,6 +312,28 @@ private slots:
         QVERIFY(!r.retryable);
     }
 
+    // While the fetcher backs off after a 429/5xx, thumbnails fail with the wait still to go, so
+    // the image provider can wait it out instead of giving up; each failure is logged.
+    void rateLimitCarriesTheWait()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/thumbnails/aa/bb/thumbnail_x.jpg";
+        env.fetcher->files[url] = encode(gradient(40, 20), "jpg");
+        env.fetcher->rateLimited[url] = 1;
+        env.fetcher->retryAfterMs = 4000;
+        const QString ref = env.backend->remoteMedia().remember(QUrl(url));
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression("media request failed: thumb RATE_LIMITED HTTP 429, "
+                                                "retry in 4000 ms"));
+        const auto r = derive(env, ref, Recipe::Thumb);
+        QVERIFY(!r.ok);
+        QCOMPARE(r.code, QString("RATE_LIMITED"));
+        QVERIFY(r.retryable);
+        QCOMPARE(r.retryAfterMs, qint64(4000));
+        QCOMPARE(r.status, 429);
+        QVERIFY2(derive(env, ref, Recipe::Thumb).ok, "served once the wait is over");
+    }
+
     void zipIsValid()
     {
         Env env(newDir());
