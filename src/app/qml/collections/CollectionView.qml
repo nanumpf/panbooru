@@ -474,6 +474,8 @@ FocusScope {
                 allQuery: view.galleryItem ? view.galleryItem.selection.allQuery
                                              && view.galleryItem.selection.excluded === 0 : false
                 removable: true
+                // Everything is loaded: the count is what the gallery shows.
+                resultTotal: view.loading || view.errorText !== "" ? -1 : view.posts.length
 
                 localSyntax: true
                 categoryLookup: (names, done) => store.tagCategories(names, function (r) {
