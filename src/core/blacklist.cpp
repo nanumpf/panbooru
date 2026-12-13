@@ -95,67 +95,57 @@ QString normalizeRating(QStringView rating)
 ParsedBlacklist parseList(const QString &text)
 {
     ParsedBlacklist out;
-    for (QString raw : text.split(QLatin1Char('\n'))) {
-        if (raw.endsWith(QLatin1Char('\r')))
-            raw.chop(1);
-        const QString line = raw.trimmed();
-        BlacklistLine parsed;
-        if (line.isEmpty()) {
-            parsed.kind = BlacklistLine::Kind::Blank;
-        } else if (line.startsWith(QLatin1Char('#'))) {
-            parsed.kind = BlacklistLine::Kind::Comment;
-        } else if (line.contains(whitespace())) {
-            parsed.kind = BlacklistLine::Kind::Error;
-            parsed.message = QStringLiteral("Ignored: one tag per line");
-        } else if (line.startsWith(QLatin1Char('-'))) {
-            parsed.kind = BlacklistLine::Kind::Error;
-            parsed.message = QStringLiteral("Ignored: no exceptions");
-        } else if (line.contains(QLatin1Char('*'))) {
-            parsed.kind = BlacklistLine::Kind::Error;
-            parsed.message = QStringLiteral("Ignored: no wildcards");
-        } else {
-            const QString term = line.toLower();
-            if (term.startsWith(kRatingPrefix)) {
-                const QString rating = normalizeRating(QStringView(term).mid(kRatingPrefix.size()));
-                if (rating.isEmpty()) {
-                    parsed.kind = BlacklistLine::Kind::Error;
-                    parsed.message = QStringLiteral("Ignored: unknown rating");
-                } else {
-                    parsed.kind = BlacklistLine::Kind::Rating;
-                    parsed.term = rating;
-                    appendUnique(out.list.ratings, rating);
-                }
+    qsizetype lineStart = 0;
+    int lineIndex = 0;
+    while (lineStart <= text.size()) {
+        qsizetype lineEnd = text.indexOf(QLatin1Char('\n'), lineStart);
+        if (lineEnd < 0)
+            lineEnd = text.size();
+        qsizetype i = lineStart;
+        while (i < lineEnd && text.at(i).isSpace())
+            ++i;
+        const bool comment = i < lineEnd && text.at(i) == QLatin1Char('#');
+        while (!comment && i < lineEnd) {
+            const qsizetype start = i;
+            while (i < lineEnd && !text.at(i).isSpace())
+                ++i;
+            const QString word = text.mid(start, i - start);
+            BlacklistTerm parsed;
+            parsed.line = lineIndex;
+            parsed.start = int(start);
+            parsed.length = int(word.size());
+            if (word.startsWith(QLatin1Char('-'))) {
+                parsed.kind = BlacklistTerm::Kind::Error;
+                parsed.message = QStringLiteral("Ignored: no exceptions");
+            } else if (word.contains(QLatin1Char('*'))) {
+                parsed.kind = BlacklistTerm::Kind::Error;
+                parsed.message = QStringLiteral("Ignored: no wildcards");
             } else {
-                parsed.kind = BlacklistLine::Kind::Tag;
-                parsed.term = term;
-                appendUnique(out.list.tags, term);
+                const QString term = word.toLower();
+                if (term.startsWith(kRatingPrefix)) {
+                    const QString rating =
+                        normalizeRating(QStringView(term).mid(kRatingPrefix.size()));
+                    if (rating.isEmpty()) {
+                        parsed.kind = BlacklistTerm::Kind::Error;
+                        parsed.message = QStringLiteral("Ignored: unknown rating");
+                    } else {
+                        parsed.kind = BlacklistTerm::Kind::Rating;
+                        parsed.term = rating;
+                        appendUnique(out.list.ratings, rating);
+                    }
+                } else {
+                    parsed.kind = BlacklistTerm::Kind::Tag;
+                    parsed.term = term;
+                    appendUnique(out.list.tags, term);
+                }
             }
+            out.terms.append(parsed);
+            while (i < lineEnd && text.at(i).isSpace())
+                ++i;
         }
-        out.lines.append(parsed);
+        lineStart = lineEnd + 1;
+        ++lineIndex;
     }
-    return out;
-}
-
-SplitPaste splitPaste(const QString &text)
-{
-    SplitPaste out;
-    QStringList lines;
-    for (QString raw : text.split(QLatin1Char('\n'))) {
-        if (raw.endsWith(QLatin1Char('\r')))
-            raw.chop(1);
-        const QString line = raw.trimmed();
-        if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) {
-            lines.append(line);
-            continue;
-        }
-        const QStringList terms = line.split(whitespace(), Qt::SkipEmptyParts);
-        if (terms.size() > 1) {
-            ++out.splitLines;
-            out.splitTags += int(terms.size());
-        }
-        lines.append(terms);
-    }
-    out.text = lines.join(QLatin1Char('\n'));
     return out;
 }
 

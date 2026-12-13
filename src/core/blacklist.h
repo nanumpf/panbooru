@@ -12,9 +12,10 @@ namespace panbooru::core
 
 /// Tag blacklist (docs/features/tag-blacklist.md). Native behaviour, not ported TypeScript.
 ///
-/// A list is plain text, one term per line: a tag (`gore`) or a rating (`rating:explicit`, also
-/// `rating:e`). Comments (`#`) and blank lines are ignored; exceptions (`-tag`), wildcards and
-/// several terms on one line are reported and ignored. Tags are compared lowercase. Ratings are
+/// A list is plain text of terms separated by whitespace (spaces or line breaks): a tag (`gore`)
+/// or a rating (`rating:explicit`, also `rating:e`). Each term hides every post that has it; terms
+/// on one line are not combined. A line whose first non-space character is `#` is a comment;
+/// exceptions (`-tag`) and wildcards are reported and ignored. Tags are compared lowercase. Ratings are
 /// kept in one form: the lowercase full Gelbooru name (`general`, `sensitive`, `questionable`,
 /// `explicit`).
 
@@ -25,56 +26,43 @@ struct BlacklistList {
     QStringList ratings;
 
     bool isEmpty() const { return tags.isEmpty() && ratings.isEmpty(); }
-    /// Number of terms (tags plus ratings), as shown next to the edit buttons ("12 tags").
+    /// Number of terms (tags plus ratings).
     int size() const { return int(tags.size() + ratings.size()); }
     bool operator==(const BlacklistList &) const = default;
 };
 
-/// What one line of the editor's text is.
-struct BlacklistLine {
+/// One whitespace-separated term of the editor's text.
+struct BlacklistTerm {
     enum class Kind {
-        Blank,   ///< empty or whitespace only
-        Comment, ///< starts with `#` (after leading whitespace)
-        Tag,     ///< `term` is the lowercase tag
-        Rating,  ///< `term` is the normalized rating (`explicit`)
-        Error,   ///< ignored; `message` says why
+        Tag,    ///< `term` is the lowercase tag
+        Rating, ///< `term` is the normalized rating (`explicit`)
+        Error,  ///< ignored; `message` says why
     };
-    Kind kind = Kind::Blank;
+    Kind kind = Kind::Tag;
     QString term;
-    /// For errors: "Ignored: no exceptions", "Ignored: no wildcards",
-    /// "Ignored: one tag per line" or "Ignored: unknown rating".
+    /// For errors: "Ignored: no exceptions", "Ignored: no wildcards" or "Ignored: unknown rating".
     QString message;
+    /// 0-based line of the text (split on "\n").
+    int line = 0;
+    /// Offset of the term's first character in the whole text, and its length as typed.
+    int start = 0;
+    int length = 0;
 
-    bool operator==(const BlacklistLine &) const = default;
+    bool operator==(const BlacklistTerm &) const = default;
 };
 
 struct ParsedBlacklist {
     BlacklistList list;
-    /// One entry per line of the text (split on "\n"; a trailing "\r" is ignored).
-    QList<BlacklistLine> lines;
+    /// Every term in text order. Blank and comment lines have none.
+    QList<BlacklistTerm> terms;
 };
 
-/// Parses the editor's text. Never fails: bad lines become `Kind::Error` entries.
+/// Parses the editor's text. Never fails: bad terms become `Kind::Error` entries.
 ParsedBlacklist parseList(const QString &text);
 
 /// `e`, `explicit`, `Explicit`, ... -> `explicit`; the same for general, sensitive and
 /// questionable (`g`, `s`, `q`). Empty for anything else.
 QString normalizeRating(QStringView rating);
-
-struct SplitPaste {
-    /// The pasted text with one term per line. Comment lines (`#`) and blank lines are kept
-    /// whole; other lines are split on whitespace. Line order is kept.
-    QString text;
-    /// Lines that held more than one term (the 3 in "Split 3 lines into 7 tags").
-    int splitLines = 0;
-    /// Terms those lines became (the 7). Single-term lines are not counted.
-    int splitTags = 0;
-
-    bool operator==(const SplitPaste &) const = default;
-};
-
-/// Splits pasted text into one term per line, for the editor's paste.
-SplitPaste splitPaste(const QString &text);
 
 /// The list that applies in a workspace: the global list when `useGlobal`, plus the workspace's
 /// own list. Union without duplicates, global terms first.

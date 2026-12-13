@@ -1,4 +1,4 @@
-// Tag blacklist core (docs/features/tag-blacklist.md): parsing, paste splitting, the effective
+// Tag blacklist core (docs/features/tag-blacklist.md): parsing, the effective
 // list, the terms sent upstream and local matching.
 
 #include "core/blacklist.h"
@@ -6,48 +6,72 @@
 #include <QtTest>
 
 using namespace panbooru::core;
-using Kind = BlacklistLine::Kind;
+using Kind = BlacklistTerm::Kind;
 
 class TstBlacklist : public QObject
 {
     Q_OBJECT
 private slots:
-    void parseLines()
+    void parseTerms()
     {
         const ParsedBlacklist p = parseList(QStringLiteral("# taste\n"
-                                                           "Gore\n"
+                                                           "Gore  blood\n"
                                                            "\n"
-                                                           "  long_hair  \r\n"
-                                                           "rating:e\n"
-                                                           "rating:Explicit\n"
-                                                           "-comic\n"
-                                                           "blood*\n"
-                                                           "blood guro\n"
-                                                           "rating:nope\n"
-                                                           "gore"));
-        QCOMPARE(p.lines.size(), 11);
-        QCOMPARE(p.lines[0].kind, Kind::Comment);
-        QCOMPARE(p.lines[1], (BlacklistLine{Kind::Tag, "gore", {}}));
-        QCOMPARE(p.lines[2].kind, Kind::Blank);
-        QCOMPARE(p.lines[3], (BlacklistLine{Kind::Tag, "long_hair", {}}));
-        QCOMPARE(p.lines[4], (BlacklistLine{Kind::Rating, "explicit", {}}));
-        QCOMPARE(p.lines[5], (BlacklistLine{Kind::Rating, "explicit", {}}));
-        QCOMPARE(p.lines[6], (BlacklistLine{Kind::Error, {}, "Ignored: no exceptions"}));
-        QCOMPARE(p.lines[7], (BlacklistLine{Kind::Error, {}, "Ignored: no wildcards"}));
-        QCOMPARE(p.lines[8], (BlacklistLine{Kind::Error, {}, "Ignored: one tag per line"}));
-        QCOMPARE(p.lines[9], (BlacklistLine{Kind::Error, {}, "Ignored: unknown rating"}));
-        QCOMPARE(p.lines[10], (BlacklistLine{Kind::Tag, "gore", {}}));
+                                                           "  long_hair\trating:e \r\n"
+                                                           "-comic blo*d rating:nope\n"
+                                                           "gore #note"));
+        QCOMPARE(p.terms.size(), 9);
+        const auto check = [&](int i, Kind kind, const QString &term, const QString &message,
+                               int line) {
+            QCOMPARE(p.terms[i].kind, kind);
+            QCOMPARE(p.terms[i].term, term);
+            QCOMPARE(p.terms[i].message, message);
+            QCOMPARE(p.terms[i].line, line);
+        };
+        check(0, Kind::Tag, "gore", {}, 1);
+        check(1, Kind::Tag, "blood", {}, 1);
+        check(2, Kind::Tag, "long_hair", {}, 3);
+        check(3, Kind::Rating, "explicit", {}, 3);
+        check(4, Kind::Error, {}, "Ignored: no exceptions", 4);
+        check(5, Kind::Error, {}, "Ignored: no wildcards", 4);
+        check(6, Kind::Error, {}, "Ignored: unknown rating", 4);
+        check(7, Kind::Tag, "gore", {}, 5);
+        check(8, Kind::Tag, "#note", {}, 5);
+        QCOMPARE(p.list.tags, (QStringList{"gore", "blood", "long_hair", "#note"}));
+        QCOMPARE(p.list.ratings, QStringList{"explicit"});
+        QCOMPARE(p.list.size(), 5);
+    }
+
+    void termPositions()
+    {
+        const ParsedBlacklist p = parseList(QStringLiteral("a\n  bb\tccc"));
+        QCOMPARE(p.terms.size(), 3);
+        QCOMPARE((QList<int>{p.terms[0].line, p.terms[0].start, p.terms[0].length}),
+                 (QList<int>{0, 0, 1}));
+        QCOMPARE((QList<int>{p.terms[1].line, p.terms[1].start, p.terms[1].length}),
+                 (QList<int>{1, 4, 2}));
+        QCOMPARE((QList<int>{p.terms[2].line, p.terms[2].start, p.terms[2].length}),
+                 (QList<int>{1, 7, 3}));
+
+        const ParsedBlacklist crlf = parseList(QStringLiteral("x\r\ny"));
+        QCOMPARE(crlf.terms.size(), 2);
+        QCOMPARE((QList<int>{crlf.terms[1].line, crlf.terms[1].start, crlf.terms[1].length}),
+                 (QList<int>{1, 3, 1}));
+    }
+
+    void parseOldFormatUnchanged()
+    {
+        const ParsedBlacklist p =
+            parseList(QStringLiteral("# c\ngore\n\nrating:explicit\r\nlong_hair"));
         QCOMPARE(p.list.tags, (QStringList{"gore", "long_hair"}));
         QCOMPARE(p.list.ratings, QStringList{"explicit"});
-        QCOMPARE(p.list.size(), 3);
     }
 
     void parseEmpty()
     {
         const ParsedBlacklist p = parseList(QString());
         QVERIFY(p.list.isEmpty());
-        QCOMPARE(p.lines.size(), 1);
-        QCOMPARE(p.lines[0].kind, Kind::Blank);
+        QVERIFY(p.terms.isEmpty());
     }
 
     void ratings()
@@ -58,23 +82,6 @@ private slots:
         QCOMPARE(normalizeRating(u"Explicit"), QString("explicit"));
         QCOMPARE(normalizeRating(u"safe"), QString());
         QCOMPARE(normalizeRating(u""), QString());
-    }
-
-    void pasteSplitting()
-    {
-        const SplitPaste split =
-            splitPaste(QStringLiteral("blood guro\n# keep this comment\n\ngore\t  rating:e x\n"
-                                      "single\n  spaced  "));
-        QCOMPARE(split.text,
-                 QStringLiteral("blood\nguro\n# keep this comment\n\ngore\nrating:e\nx\n"
-                                "single\nspaced"));
-        QCOMPARE(split.splitLines, 2);
-        QCOMPARE(split.splitTags, 5);
-
-        const SplitPaste single = splitPaste(QStringLiteral("a\nb\r\nc"));
-        QCOMPARE(single.text, QStringLiteral("a\nb\nc"));
-        QCOMPARE(single.splitLines, 0);
-        QCOMPARE(single.splitTags, 0);
     }
 
     void effective()
