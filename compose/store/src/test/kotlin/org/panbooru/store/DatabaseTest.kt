@@ -55,19 +55,19 @@ class DatabaseTest {
     fun reopenIsNoOp() = runBlocking {
         openOk().close()
         val db = openOk()
-        assertEquals(8, versions(db).size)
+        assertEquals(9, versions(db).size)
         db.close()
     }
 
     @Test
     fun newerSchemaIsRefusedUntouched() = runBlocking {
         val first = openOk()
-        first.write { it.exec("insert into schema_migrations values (9, 0, 'x')") }
+        first.write { it.exec("insert into schema_migrations values (10, 0, 'x')") }
         first.close()
         val before = file.readBytes()
         val result = Database.open(file)
         assertEquals(
-            OpenResult.Failed("Library was written by a newer Panbooru (schema 9, this build knows 8)."),
+            OpenResult.Failed("Library was written by a newer Panbooru (schema 10, this build knows 9)."),
             result,
         )
         assertArrayEquals(before, file.readBytes())

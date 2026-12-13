@@ -17,8 +17,8 @@ class MigrationsTest {
     @Test
     fun matchesQtSource() {
         assertEquals(qtMigrations(), Migrations.all.map { it.sql })
-        assertEquals((1..8).toList(), Migrations.all.map { it.version })
-        assertEquals(8, Migrations.latest)
+        assertEquals((1..9).toList(), Migrations.all.map { it.version })
+        assertEquals(9, Migrations.latest)
     }
 
     @Test

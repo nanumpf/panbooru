@@ -24,6 +24,7 @@ object Migrations {
         Migration(6, V6),
         Migration(7, V7),
         Migration(8, V8),
+        Migration(9, V9),
     )
     val latest: Int = all.last().version
 }
@@ -245,4 +246,41 @@ CREATE TABLE post_notes (
 	notes text not null,
 	fetched_at integer not null
 );
+"""
+
+private const val V9 = """
+CREATE TABLE search_downloads (
+	id text primary key,
+	name text not null,
+	folder text not null,
+	search text not null,
+	tags text not null,
+	from_id integer,
+	to_id integer,
+	excluded_ids text not null default '[]',
+	options text not null,
+	safe integer not null default 0,
+	state text not null check (state in ('queued', 'running', 'paused', 'failed', 'done')),
+	phase text not null default 'walk' check (phase in ('walk', 'skipped')),
+	cursor integer,
+	total integer,
+	error text,
+	created_at integer not null,
+	updated_at integer not null
+);
+CREATE TABLE search_download_files (
+	download_id text not null,
+	post_id integer not null,
+	state text not null check (state in ('written', 'skipped', 'retry')),
+	file text,
+	sidecars text not null default '[]',
+	size integer not null default 0,
+	md5 text,
+	sha256 text,
+	mime text,
+	post text not null,
+	error text,
+	primary key (download_id, post_id)
+);
+CREATE INDEX search_download_files_name ON search_download_files (download_id, file);
 """

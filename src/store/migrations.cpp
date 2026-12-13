@@ -250,6 +250,47 @@ CREATE TABLE post_notes (
 );
 )SQL";
 
+// v9: search downloads (docs/features/search-downloads.md). A download walks a frozen Gelbooru
+// query by id into a folder outside the library; one row per written or skipped post. `search` is
+// the descriptor JSON, `options` {template, sidecars, limit, videos}, `post` the post's manifest
+// fields.
+const char *const kV9 = R"SQL(
+CREATE TABLE search_downloads (
+	id text primary key,
+	name text not null,
+	folder text not null,
+	search text not null,
+	tags text not null,
+	from_id integer,
+	to_id integer,
+	excluded_ids text not null default '[]',
+	options text not null,
+	safe integer not null default 0,
+	state text not null check (state in ('queued', 'running', 'paused', 'failed', 'done')),
+	phase text not null default 'walk' check (phase in ('walk', 'skipped')),
+	cursor integer,
+	total integer,
+	error text,
+	created_at integer not null,
+	updated_at integer not null
+);
+CREATE TABLE search_download_files (
+	download_id text not null,
+	post_id integer not null,
+	state text not null check (state in ('written', 'skipped', 'retry')),
+	file text,
+	sidecars text not null default '[]',
+	size integer not null default 0,
+	md5 text,
+	sha256 text,
+	mime text,
+	post text not null,
+	error text,
+	primary key (download_id, post_id)
+);
+CREATE INDEX search_download_files_name ON search_download_files (download_id, file);
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -261,6 +302,7 @@ const QList<Migration> &all()
         {6, QString::fromUtf8(kV6)},
         {7, QString::fromUtf8(kV7)},
         {8, QString::fromUtf8(kV8)},
+        {9, QString::fromUtf8(kV9)},
     };
     return list;
 }

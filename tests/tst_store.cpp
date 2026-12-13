@@ -12,9 +12,17 @@ using namespace panbooru;
 
 namespace
 {
-/// Turns a migrated database back into a version-6 one.
+void undoVersion9(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    QVERIFY(q.exec("drop table search_download_files"));
+    QVERIFY(q.exec("drop table search_downloads"));
+    QVERIFY(q.exec("delete from schema_migrations where version = 9"));
+}
+
 void undoVersion8(QSqlDatabase &db)
 {
+    undoVersion9(db);
     QSqlQuery q(db);
     QVERIFY(q.exec("drop table post_notes"));
     QVERIFY(q.exec("delete from schema_migrations where version = 8"));
@@ -178,6 +186,25 @@ private slots:
         QVERIFY(duringWrite);
         QVERIFY(writeRefused);
         db.close();
+    }
+
+    // Schema 9: search downloads (docs/features/search-downloads.md).
+    void searchDownloadTables()
+    {
+        TestBackend tb;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select count(*) from search_downloads"));
+            QVERIFY(q.exec("select count(*) from search_download_files"));
+            QVERIFY(q.exec("insert into search_downloads (id, name, folder, search, tags, options, state, "
+                           "created_at, updated_at) values ('a', 'n', '/f', '{}', 't', '{}', 'queued', 1, 1)"));
+            QVERIFY(!q.exec("insert into search_downloads (id, name, folder, search, tags, options, state, "
+                            "created_at, updated_at) values ('b', 'n', '/f', '{}', 't', '{}', 'bogus', 1, 1)"));
+            QVERIFY(q.exec("insert into search_download_files (download_id, post_id, state, post) "
+                           "values ('a', 1, 'written', '{}')"));
+            QVERIFY(!q.exec("insert into search_download_files (download_id, post_id, state, post) "
+                            "values ('a', 2, 'bogus', '{}')"));
+        });
     }
 };
 
