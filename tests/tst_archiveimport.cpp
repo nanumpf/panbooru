@@ -204,6 +204,44 @@ private slots:
         QCOMPARE(stored.readAll(), original);
     }
 
+    void downloadFolderWithEmbeddedMp4()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        const QString folder = data.dir.path() + "/embedded-mp4";
+        QDir().mkpath(folder);
+        // ftyp, moov, mdat.
+        const QByteArray original = QByteArray("\x00\x00\x00\x10" "ftypisom\x00\x00\x02\x00"
+                                               "\x00\x00\x00\x08moov"
+                                               "\x00\x00\x00\x0cmdat\x11\x22\x33\x44", 36);
+        panbooru::core::DownloadedPost p;
+        p.id = "8";
+        p.md5 = QString::fromLatin1(QCryptographicHash::hash(original, QCryptographicHash::Md5).toHex());
+        p.sha256 = sha(original);
+        p.mime = "video/mp4";
+        p.rating = "general";
+        p.size = original.size();
+        p.tags = {{"general", {"blue_sky"}}};
+        p.file = "8.mp4";
+        p.embedded = true;
+        const auto embedded = panbooru::core::embedXmp(original, panbooru::core::xmpPacket(p));
+        QVERIFY(embedded);
+        writeFile(folder + "/8.mp4", *embedded);
+        panbooru::core::DownloadManifest m;
+        m.name = "embedded";
+        m.posts = {p};
+        writeFile(folder + "/" + panbooru::core::kDownloadManifestFile, panbooru::core::downloadManifestJson(m));
+        const ArchiveImportResult r = importFolder(b, folder, "favorites");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.imported, 1);
+        const QString rel = scalar(b, "select mo.relative_path from saved_items si join media_objects mo on mo.id = "
+                                      "si.media_id where si.remote_id = '8'").toString();
+        QFile stored(data.paths().root + "/" + rel);
+        QVERIFY(stored.open(QIODevice::ReadOnly));
+        QCOMPARE(stored.readAll(), original);
+    }
+
     void downloadFolderIntoFavorites()
     {
         DataDir data;

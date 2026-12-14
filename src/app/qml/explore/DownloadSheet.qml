@@ -206,7 +206,7 @@ PbDialog {
                 // Photos and similar apps read keywords only from inside the file.
                 PbCheckBox {
                     id: embedBox
-                    text: qsTr("Embed tags in JPEG and PNG files")
+                    text: qsTr("Embed tags in JPEG, PNG, GIF and MP4 files")
                     checked: true
                 }
             }

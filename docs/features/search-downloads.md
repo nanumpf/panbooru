@@ -73,7 +73,7 @@ A `PbDialog` (560 px wide).
   and the token popover belong to the Export sheet and come with it.
 - **Tag files**: `JSON` (gallery-dl-shaped, on by default), `XMP` (digiKam, darktable, Lightroom)
   and `Text` (one tag per line with namespaces, for Hydrus). Sidecars are named
-  `<file>.json|.xmp|.txt`. Below them, `Embed tags in JPEG and PNG files`, on by default (see
+  `<file>.json|.xmp|.txt`. Below them, `Embed tags in JPEG, PNG, GIF and MP4 files`, on by default (see
   [Embedded tags](#embedded-tags)).
 - **Limit**: every post by default; a checkbox `Only the newest [500] posts` limits it
   (newest by id, whatever the view's sort is; see Paging below).
@@ -140,17 +140,29 @@ cursor is committed when the batch is done.
 ### Embedded tags
 
 Apps like macOS Photos read keywords only from inside a file and ignore sidecars, so by default the
-download also writes the XMP of the `.xmp` sidecar into each JPEG and PNG: one APP1 segment after
-the leading APP0/APP1 segments of a JPEG, one `iTXt` chunk (`XML:com.adobe.xmp`) after the IHDR of
-a PNG. The XMP carries `dc:subject`, `digiKam:TagsList`, `lr:hierarchicalSubject` and
-`xmp:Identifier` (`md5:<hex>`, `gelbooru:<id>`; the sidecar carries them too).
+download also writes the XMP of the `.xmp` sidecar into each file it can, as one block:
+
+| Format | Where the XMP goes |
+| --- | --- |
+| JPEG | an APP1 segment after the leading APP0/APP1 segments |
+| PNG | an `iTXt` chunk (`XML:com.adobe.xmp`) after the IHDR |
+| GIF (89a) | an `XMP DataXMP` application extension with the XMP spec's 258-byte trailer, after the global color table |
+| MP4 | a top-level XMP `uuid` box appended at the end, so no offset inside the file moves and the video is never read whole |
+
+The XMP carries `dc:subject`, `digiKam:TagsList`, `lr:hierarchicalSubject` and `xmp:Identifier`
+(`md5:<hex>`, `gelbooru:<id>`; the sidecar carries them too). The format is recognized from the
+file's first bytes.
 
 - **Reversible.** Nothing else in the file changes, and a file that already carries XMP is
   written as it is. Removing the block gives back the original bytes, so the original md5 still
   identifies the file: resuming adopts an embedded file when its bytes without the block match the
   post's md5, and the folder import strips the block before checking sha256 and stores the true
   original.
-- **Other formats** (GIF, WebP, videos) are written unchanged; their sidecars still work.
+- **Who reads it.** macOS ImageIO, and so Photos, reads the JPEG and PNG keywords (checked 14
+  December 2026). It ignores XMP in GIF, and AVFoundation ignores the MP4 `uuid` box; those
+  serve tools that read standard XMP (exiftool, digiKam, Adobe Bridge and Premiere).
+- **Other formats** (WebM, WebP, GIF87a) are written unchanged; their sidecars still work. WebM
+  has no XMP (Matroska tags would need its index rewritten), and Photos does not import it.
 - The manifest marks such a post `"embedded": true`; its md5, sha256 and size describe the
   original. An older Panbooru that does not know the flag skips those files on import.
 - The changed bytes no longer match the post's md5 upstream, which matters to tools that look a
@@ -195,7 +207,7 @@ workspace names.
 ## Architecture fit
 
 - **Pure logic (`src/core/`)**: `filenametemplate` (parse, render, safe names, unique names),
-  `sidecars` (JSON, XMP, text), `embedxmp` (embed and strip XMP in JPEG and PNG), `downloadmanifest` (build and parse `panbooru-download-1`),
+  `sidecars` (JSON, XMP, text), `embedxmp` (embed and strip XMP in JPEG, PNG, GIF and MP4), `downloadmanifest` (build and parse `panbooru-download-1`),
   `downloadquery` (frozen query, batch tags). Native, with Qt Test tables.
 - **Store (`src/store/`)**: migration 9 adds `search_downloads` and `search_download_files`.
 - **Backend (`src/backend/downloads/`)**: `SearchDownloadStore` (SQL on `DbThread`) and

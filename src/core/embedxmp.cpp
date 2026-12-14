@@ -1,5 +1,6 @@
 #include "embedxmp.h"
 
+#include <QBuffer>
 #include <array>
 
 namespace panbooru::core
@@ -147,7 +148,211 @@ std::optional<PngLayout> pngLayout(const QByteArray &b)
     }
 }
 
+// ---- GIF ------------------------------------------------------------------
+
+const QByteArray &gifXmpIntro()
+{
+    static const QByteArray intro("\x21\xff\x0bXMP DataXMP", 14);
+    return intro;
+}
+
+/// The XMP spec's magic trailer: read as sub-blocks, the packet and this end in a terminator.
+const QByteArray &gifXmpTrailer()
+{
+    static const QByteArray trailer = [] {
+        QByteArray t(1, '\x01');
+        for (int v = 0xff; v >= 0; --v)
+            t += char(v);
+        t += '\0';
+        return t;
+    }();
+    return trailer;
+}
+
+struct GifLayout {
+    qsizetype insertAt = -1; ///< After the logical screen descriptor and global color table.
+    qsizetype xmpAt = -1;
+    qsizetype xmpSize = 0;
+    bool gif89 = false;
+};
+
+/// The end of the sub-blocks starting at `pos` (after their terminator); -1 when cut short.
+qsizetype skipSubBlocks(const QByteArray &b, qsizetype pos)
+{
+    while (true) {
+        if (pos >= b.size())
+            return -1;
+        const quint8 n = byteAt(b, pos);
+        ++pos;
+        if (n == 0)
+            return pos;
+        pos += n;
+    }
+}
+
+qsizetype colorTableSize(quint8 packed)
+{
+    return (packed & 0x80) ? 3 * (qsizetype(1) << ((packed & 0x07) + 1)) : 0;
+}
+
+std::optional<GifLayout> gifLayout(const QByteArray &b)
+{
+    const bool gif89 = b.startsWith("GIF89a");
+    if (!gif89 && !b.startsWith("GIF87a"))
+        return std::nullopt;
+    if (b.size() < 13)
+        return std::nullopt;
+    GifLayout out;
+    out.gif89 = gif89;
+    qsizetype pos = 13 + colorTableSize(byteAt(b, 10));
+    out.insertAt = pos;
+    while (true) {
+        if (pos >= b.size())
+            return std::nullopt;
+        const quint8 introducer = byteAt(b, pos);
+        if (introducer == 0x3b) // trailer
+            return out;
+        qsizetype end = -1;
+        if (introducer == 0x21) {
+            end = skipSubBlocks(b, pos + 2);
+            if (end > 0 && out.xmpAt < 0 && b.mid(pos, gifXmpIntro().size()) == gifXmpIntro()) {
+                out.xmpAt = pos;
+                out.xmpSize = end - pos;
+            }
+        } else if (introducer == 0x2c) {
+            if (pos + 10 > b.size())
+                return std::nullopt;
+            // Descriptor, local color table, LZW minimum code size, then the data sub-blocks.
+            end = skipSubBlocks(b, pos + 10 + colorTableSize(byteAt(b, pos + 9)) + 1);
+        }
+        if (end < 0)
+            return std::nullopt;
+        pos = end;
+    }
+}
+
+// ---- MP4 ------------------------------------------------------------------
+
+const QByteArray &mp4XmpUuid()
+{
+    static const QByteArray uuid("\xbe\x7a\xcf\xcb\x97\xa9\x42\xe8\x9c\x71\x99\x94\x91\xe3\xaf\xac", 16);
+    return uuid;
+}
+
+struct Mp4Box {
+    qint64 at = 0;
+    qint64 size = 0;
+    qint64 header = 8;
+    QByteArray type;
+    bool toEnd = false; ///< Size 0: the box runs to the end of its parent.
+};
+
+/// The boxes in [from, to); nullopt when one does not fit.
+std::optional<QList<Mp4Box>> mp4Boxes(QIODevice &d, qint64 from, qint64 to)
+{
+    QList<Mp4Box> out;
+    qint64 pos = from;
+    while (pos < to) {
+        if (to - pos < 8 || !d.seek(pos))
+            return std::nullopt;
+        const QByteArray head = d.read(16);
+        if (head.size() < 8)
+            return std::nullopt;
+        Mp4Box box;
+        box.at = pos;
+        box.type = head.mid(4, 4);
+        const quint32 size32 = be32At(head, 0);
+        if (size32 == 1) {
+            if (head.size() < 16)
+                return std::nullopt;
+            box.size = qint64((quint64(be32At(head, 8)) << 32) | be32At(head, 12));
+            box.header = 16;
+        } else if (size32 == 0) {
+            box.size = to - pos;
+            box.toEnd = true;
+        } else {
+            box.size = size32;
+        }
+        if (box.size < box.header || box.size > to - pos)
+            return std::nullopt;
+        out.append(box);
+        pos += box.size;
+    }
+    return out;
+}
+
+bool isXmpUuid(QIODevice &d, const Mp4Box &box)
+{
+    return box.type == "uuid" && box.size >= box.header + 16 && d.seek(box.at + box.header) &&
+           d.read(16) == mp4XmpUuid();
+}
+
+/// Top-level boxes of a well-formed MP4 (`ftyp` first); nullopt otherwise.
+std::optional<QList<Mp4Box>> mp4TopLevel(QIODevice &d)
+{
+    if (!d.seek(0) || !looksLikeMp4(d.peek(8)))
+        return std::nullopt;
+    return mp4Boxes(d, 0, d.size());
+}
+
+/// Any XMP in the file: a top-level XMP `uuid` box or `moov/udta/XMP_`.
+std::optional<bool> mp4HasXmp(QIODevice &d, const QList<Mp4Box> &top)
+{
+    for (const Mp4Box &box : top) {
+        if (isXmpUuid(d, box))
+            return true;
+        if (box.type != "moov")
+            continue;
+        const auto children = mp4Boxes(d, box.at + box.header, box.at + box.size);
+        if (!children)
+            return std::nullopt;
+        for (const Mp4Box &child : *children) {
+            if (child.type != "udta")
+                continue;
+            const auto data = mp4Boxes(d, child.at + child.header, child.at + child.size);
+            if (!data)
+                return std::nullopt;
+            for (const Mp4Box &entry : *data)
+                if (entry.type == "XMP_")
+                    return true;
+        }
+    }
+    return false;
+}
+
+std::optional<GifLayout> asGif(const QByteArray &b)
+{
+    return b.startsWith("GIF8") ? gifLayout(b) : std::nullopt;
+}
+
 } // namespace
+
+bool looksLikeMp4(const QByteArray &head)
+{
+    return head.size() >= 8 && head.mid(4, 4) == "ftyp";
+}
+
+std::optional<QByteArray> mp4XmpBox(QIODevice &file, const QByteArray &packet)
+{
+    const auto top = mp4TopLevel(file);
+    if (!top || top->isEmpty() || top->first().type != "ftyp" || top->last().toEnd)
+        return std::nullopt;
+    const auto has = mp4HasXmp(file, *top);
+    if (!has || *has)
+        return std::nullopt;
+    const qint64 size = 8 + mp4XmpUuid().size() + packet.size();
+    if (size > 0xffffffffLL)
+        return std::nullopt;
+    return be32(quint32(size)) + QByteArray("uuid") + mp4XmpUuid() + packet;
+}
+
+std::optional<qint64> mp4WithoutXmp(QIODevice &file)
+{
+    const auto top = mp4TopLevel(file);
+    if (!top || top->size() < 2 || !isXmpUuid(file, top->last()))
+        return std::nullopt;
+    return top->last().at;
+}
 
 quint32 crc32(const QByteArray &bytes)
 {
@@ -206,6 +411,22 @@ std::optional<QByteArray> embedXmp(const QByteArray &file, const QByteArray &pac
         out.insert(png->afterIhdr, c);
         return out;
     }
+    if (const auto gif = asGif(file)) {
+        if (!gif->gif89 || gif->xmpAt >= 0)
+            return std::nullopt;
+        QByteArray out = file;
+        out.insert(gif->insertAt, gifXmpIntro() + packet + gifXmpTrailer());
+        return out;
+    }
+    if (looksLikeMp4(file)) {
+        QBuffer buffer(const_cast<QByteArray *>(&file));
+        if (!buffer.open(QIODevice::ReadOnly))
+            return std::nullopt;
+        const auto box = mp4XmpBox(buffer, packet);
+        if (!box)
+            return std::nullopt;
+        return file + *box;
+    }
     return std::nullopt;
 }
 
@@ -224,6 +445,20 @@ std::optional<QByteArray> stripXmp(const QByteArray &file)
         QByteArray out = file;
         out.remove(png->xmpAt, png->xmpSize);
         return out;
+    }
+    if (const auto gif = asGif(file)) {
+        if (gif->xmpAt < 0)
+            return std::nullopt;
+        QByteArray out = file;
+        out.remove(gif->xmpAt, gif->xmpSize);
+        return out;
+    }
+    if (looksLikeMp4(file)) {
+        QBuffer buffer(const_cast<QByteArray *>(&file));
+        if (!buffer.open(QIODevice::ReadOnly))
+            return std::nullopt;
+        if (const auto length = mp4WithoutXmp(buffer))
+            return file.left(*length);
     }
     return std::nullopt;
 }

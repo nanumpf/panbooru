@@ -43,6 +43,34 @@ QByteArray png(const QByteArray &extra = {})
            chunk("IDAT", QByteArray("pixels")) + chunk("IEND", {});
 }
 
+/// GIF89a with a global color table, a NETSCAPE loop extension, one image, the trailer.
+QByteArray gif(const QByteArray &version = "GIF89a", const QByteArray &extra = {})
+{
+    QByteArray out = version;
+    out += QByteArray("\x02\x00\x02\x00\x80\x00\x00", 7); // 2x2, GCT of 2 colors
+    out += QByteArray(6, '\x7f');
+    out += extra;
+    out += QByteArray("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", 19);
+    out += QByteArray("\x2c\x00\x00\x00\x00\x02\x00\x02\x00\x00", 10);
+    out += QByteArray("\x02\x02\x44\x01\x00", 5); // LZW size, one sub-block, terminator
+    out += ';';
+    return out;
+}
+
+QByteArray box(const QByteArray &type, const QByteArray &payload)
+{
+    return be32(quint32(8 + payload.size())) + type + payload;
+}
+
+const QByteArray kXmpUuid("\xbe\x7a\xcf\xcb\x97\xa9\x42\xe8\x9c\x71\x99\x94\x91\xe3\xaf\xac", 16);
+
+QByteArray mp4(const QByteArray &moovExtra = {}, const QByteArray &tail = {})
+{
+    return box("ftyp", QByteArray("isom\0\0\x02\0isom", 12)) +
+           box("moov", box("mvhd", QByteArray(100, '\0')) + moovExtra) + box("mdat", QByteArray(40, '\x11')) +
+           tail;
+}
+
 DownloadedPost post()
 {
     DownloadedPost p;
@@ -55,7 +83,7 @@ DownloadedPost post()
 }
 } // namespace
 
-// Tags embedded into downloaded JPEG and PNG files (docs/features/search-downloads.md).
+// Tags embedded into downloaded JPEG, PNG, GIF and MP4 files (docs/features/search-downloads.md).
 class TstEmbedXmp : public QObject
 {
     Q_OBJECT
@@ -149,10 +177,66 @@ private slots:
         QVERIFY(!embedXmp(withXmp, xmpPacket(post())));
     }
 
+    void gifGetsAnXmpExtensionAfterTheColorTable()
+    {
+        const QByteArray original = gif();
+        const QByteArray packet = xmpPacket(post());
+        const auto embedded = embedXmp(original, packet);
+        QVERIFY(embedded);
+        const qsizetype at = 13 + 6;
+        QCOMPARE(embedded->left(at), original.left(at));
+        QByteArray trailer(1, '\x01');
+        for (int v = 0xff; v >= 0; --v)
+            trailer += char(v);
+        trailer += '\0';
+        QCOMPARE(trailer.size(), 258);
+        const QByteArray block = QByteArray("\x21\xff\x0bXMP DataXMP", 14) + packet + trailer;
+        QCOMPARE(embedded->mid(at, block.size()), block);
+        QCOMPARE(embedded->mid(at + block.size()), original.mid(at));
+        QCOMPARE(stripXmp(*embedded), std::optional<QByteArray>(original));
+        QVERIFY(!stripXmp(original));
+    }
+
+    void gifWithXmpOr87aIsLeftAlone()
+    {
+        QVERIFY(!embedXmp(gif("GIF87a"), xmpPacket(post())));
+        const auto once = embedXmp(gif(), xmpPacket(post()));
+        QVERIFY(once);
+        QVERIFY(!embedXmp(*once, xmpPacket(post())));
+        QVERIFY(!embedXmp(gif().chopped(3), xmpPacket(post()))); // no trailer
+    }
+
+    void mp4GetsAnXmpUuidBoxAtTheEnd()
+    {
+        const QByteArray original = mp4();
+        const QByteArray packet = xmpPacket(post());
+        const auto embedded = embedXmp(original, packet);
+        QVERIFY(embedded);
+        QCOMPARE(*embedded, original + box("uuid", kXmpUuid + packet));
+        QCOMPARE(stripXmp(*embedded), std::optional<QByteArray>(original));
+        QVERIFY(!stripXmp(original));
+        QBuffer buffer(const_cast<QByteArray *>(&*embedded));
+        QVERIFY(buffer.open(QIODevice::ReadOnly));
+        QCOMPARE(mp4WithoutXmp(buffer), std::optional<qint64>(original.size()));
+    }
+
+    void mp4WithXmpOrOpenEndedIsLeftAlone()
+    {
+        const QByteArray packet = xmpPacket(post());
+        QVERIFY(!embedXmp(mp4({}, box("uuid", kXmpUuid + "<x/>")), packet));
+        QVERIFY(!embedXmp(mp4(box("udta", box("XMP_", "<x/>"))), packet));
+        QVERIFY(embedXmp(mp4(box("udta", box("free", "x"))), packet));
+        // A last box of size 0 runs to the end of the file: nothing can follow it.
+        QVERIFY(!embedXmp(mp4({}, be32(0) + QByteArray("mdat") + QByteArray(8, '\x22')), packet));
+        QVERIFY(!embedXmp(mp4().chopped(1), packet));
+        QVERIFY(!embedXmp(box("moov", {}) + box("ftyp", "isom"), packet)); // ftyp must come first
+    }
+
     void otherAndBrokenFilesAreRefused()
     {
         const QByteArray packet = xmpPacket(post());
         QVERIFY(!embedXmp(QByteArray("GIF89a......"), packet));
+        QVERIFY(!embedXmp(QByteArray("\x1a\x45\xdf\xa3webm", 8), packet));
         QVERIFY(!embedXmp(QByteArray("bytes-1001"), packet));
         QVERIFY(!embedXmp(QByteArray(), packet));
         QVERIFY(!embedXmp(jpeg().left(25), packet));         // cut inside a segment

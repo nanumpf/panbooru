@@ -196,6 +196,28 @@ QByteArray tinyPng()
     return out;
 }
 
+QByteArray tinyGif()
+{
+    return QByteArray("GIF89a\x01\x00\x01\x00\x00\x00\x00"
+                      "\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00;",
+                      30);
+}
+
+QByteArray tinyMp4()
+{
+    auto box = [](const QByteArray &type, const QByteArray &payload) {
+        const quint32 n = quint32(8 + payload.size());
+        QByteArray size(4, '\0');
+        size[0] = char(n >> 24);
+        size[1] = char(n >> 16);
+        size[2] = char(n >> 8);
+        size[3] = char(n);
+        return size + type + payload;
+    };
+    return box("ftyp", QByteArray("isom\0\0\x02\0isomiso2mp41", 20)) +
+           box("moov", box("mvhd", QByteArray(100, '\0'))) + box("mdat", QByteArray(64, '\x11'));
+}
+
 QByteArray md5(const QByteArray &bytes)
 {
     return QCryptographicHash::hash(bytes, QCryptographicHash::Md5).toHex();
@@ -427,13 +449,13 @@ private slots:
         QCOMPARE(QSet<QString>(after.cbegin(), after.cend()).size(), 30);
     }
 
-    void embedsTagsIntoJpegAndPng()
+    void embedsTagsIntoJpegPngGifAndMp4()
     {
-        jobstest::mediaOverrides() = {{1000, tinyJpeg()}, {1001, tinyPng()}};
+        jobstest::mediaOverrides() = {{1000, tinyJpeg()}, {1001, tinyPng()}, {1003, tinyGif()}, {1004, tinyMp4()}};
         jobstest::DataDir data;
         auto b = data.open();
         Upstream up;
-        up.total = 3; // 1002 stays `bytes-1002`: not an image, written as it is
+        up.total = 5; // 1002 stays `bytes-1002`: not an image, written as it is
         install(*b, up);
         const QString folder = m_out.path() + "/embed";
         const QString id = create(*b, request(folder, {{"sidecars", QJsonArray{"xmp"}}}));
@@ -446,6 +468,13 @@ private slots:
         QCOMPARE(core::stripXmp(jpeg), std::optional<QByteArray>(tinyJpeg()));
         QCOMPARE(core::stripXmp(png), std::optional<QByteArray>(tinyPng()));
         QCOMPARE(readAll(folder + "/1002.jpg"), jobstest::mediaBytes(1002));
+        const QByteArray gif = readAll(folder + "/1003.jpg");
+        const QByteArray mp4 = readAll(folder + "/1004.jpg");
+        QVERIFY(gif.contains("XMP DataXMP"));
+        QVERIFY(mp4.startsWith(tinyMp4()));
+        QVERIFY(mp4.contains("tag1004"));
+        QCOMPARE(core::stripXmp(gif), std::optional<QByteArray>(tinyGif()));
+        QCOMPARE(core::stripXmp(mp4), std::optional<QByteArray>(tinyMp4()));
         const auto manifest = manifestIn(folder);
         QVERIFY(manifest);
         QHash<QString, core::DownloadedPost> posts;
@@ -454,6 +483,9 @@ private slots:
         QVERIFY(posts.value("1000").embedded);
         QVERIFY(posts.value("1001").embedded);
         QVERIFY(!posts.value("1002").embedded);
+        QVERIFY(posts.value("1003").embedded);
+        QVERIFY(posts.value("1004").embedded);
+        QCOMPARE(posts.value("1004").size, tinyMp4().size());
         // The manifest describes the original, so another Panbooru can check it.
         QCOMPARE(posts.value("1000").size, tinyJpeg().size());
         QCOMPARE(posts.value("1000").sha256,
@@ -506,6 +538,35 @@ private slots:
                 QVERIFY(p.embedded);
                 QCOMPARE(p.size, tinyJpeg().size());
             }
+        jobstest::mediaOverrides().clear();
+    }
+
+    void embeddedMp4IsAdopted()
+    {
+        jobstest::mediaOverrides() = {{1000, tinyMp4()}};
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 1;
+        FakeFetcher *fake = install(*b, up);
+        const QString folder = m_out.path() + "/adopt-mp4";
+        QVERIFY(QDir().mkpath(folder));
+        core::DownloadedPost tagged;
+        tagged.id = "1000";
+        const auto embedded = core::embedXmp(tinyMp4(), core::xmpPacket(tagged));
+        QVERIFY(embedded);
+        QFile pre(folder + "/1000.jpg");
+        QVERIFY(pre.open(QIODevice::WriteOnly));
+        pre.write(*embedded);
+        pre.close();
+        const QString id = create(*b, request(folder));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(fake->downloadsOf("1000.jpg"), 0);
+        QCOMPARE(readAll(folder + "/1000.jpg"), *embedded);
+        const auto p = manifestIn(folder)->posts.first();
+        QVERIFY(p.embedded);
+        QCOMPARE(p.size, tinyMp4().size());
+        QCOMPARE(p.sha256, QString::fromLatin1(QCryptographicHash::hash(tinyMp4(), QCryptographicHash::Sha256).toHex()));
         jobstest::mediaOverrides().clear();
     }
 

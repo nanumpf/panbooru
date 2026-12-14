@@ -1,6 +1,7 @@
 #include "searchdownloadservice.h"
 
 #include "backend/jobs/collectionimportstore.h"
+#include "backend/jobs/embeddedfile.h"
 #include "backend/jobs/jobservice.h"
 #include "backend/jobs/originalstore.h"
 #include "backend/library/sqlutil.h"
@@ -62,18 +63,11 @@ QString hashFile(const QString &path, QCryptographicHash::Algorithm algorithm)
     return QString::fromLatin1(hash.result().toHex());
 }
 
-/// The original bytes of a JPEG or PNG that Panbooru embedded tags into, when they hash to `md5`.
-std::optional<QByteArray> embeddedOriginal(const QString &path, const QString &md5)
+/// The original inside a file Panbooru embedded tags into, when it hashes to `md5`.
+std::optional<EmbeddedOriginal> originalMatching(const QString &path, const QString &md5)
 {
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly))
-        return std::nullopt;
-    const QByteArray head = f.peek(4);
-    if (!head.startsWith("\xff\xd8") && !head.startsWith("\x89PNG"))
-        return std::nullopt;
-    const auto original = core::stripXmp(f.readAll());
-    if (!original ||
-        QCryptographicHash::hash(*original, QCryptographicHash::Md5).toHex() != md5.toLatin1())
+    auto original = embeddedOriginal(path);
+    if (!original || original->md5 != md5)
         return std::nullopt;
     return original;
 }
@@ -958,7 +952,7 @@ void SearchDownloadService::pickName(std::shared_ptr<Run> run, std::shared_ptr<S
                 const QString path = dir.filePath(candidate);
                 if (QFileInfo::exists(path)) {
                     if (hashFile(path, QCryptographicHash::Md5) == post.md5 ||
-                        embeddedOriginal(path, post.md5)) {
+                        originalMatching(path, post.md5)) {
                         *chosen = candidate;
                         *adopted = true;
                         break;
@@ -1051,36 +1045,25 @@ void SearchDownloadService::transfer(std::shared_ptr<Run> run, std::shared_ptr<S
         } else {
             // An adopted file may carry tags an earlier run embedded: hash the original.
             const auto original = adopted && md5 != record.md5
-                                      ? embeddedOriginal(source, record.md5)
+                                      ? originalMatching(source, record.md5)
                                       : std::nullopt;
             if (original) {
                 record.embedded = true;
-                record.sha256 = QString::fromLatin1(
-                    QCryptographicHash::hash(*original, QCryptographicHash::Sha256).toHex());
-                record.size = original->size();
+                record.sha256 = original->sha256;
+                record.size = original->size;
             } else {
                 record.sha256 = hashFile(source, QCryptographicHash::Sha256);
                 record.size = QFileInfo(source).size();
             }
             record.mime = mimeOf(source);
             bool ok = true;
-            if (!adopted && embed &&
-                (record.mime == QLatin1String("image/jpeg") ||
-                 record.mime == QLatin1String("image/png"))) {
-                QFile in(part);
-                const auto embedded = in.open(QIODevice::ReadOnly)
-                                          ? core::embedXmp(in.readAll(), core::xmpPacket(record))
-                                          : std::nullopt;
-                in.close();
-                if (embedded) {
-                    QSaveFile out(part);
-                    if (!out.open(QIODevice::WriteOnly) || out.write(*embedded) < 0 ||
-                        !out.commit()) {
-                        ok = false;
-                        classify(out.error(), QStringLiteral("Folder can't be written to"));
-                    } else {
-                        record.embedded = true;
-                    }
+            if (!adopted && embed) { // JPEG, PNG, GIF and MP4; other files stay as they are
+                QFileDevice::FileError error = QFileDevice::NoError;
+                if (embedXmpInFile(part, core::xmpPacket(record), &error)) {
+                    record.embedded = true;
+                } else if (error != QFileDevice::NoError) {
+                    ok = false;
+                    classify(error, QStringLiteral("Folder can't be written to"));
                 }
             }
             if (ok && !adopted) {
