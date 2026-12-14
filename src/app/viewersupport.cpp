@@ -3,6 +3,7 @@
 
 #include "apibridge.h"
 #include "mediaimageprovider.h"
+#include "reducedmotion.h"
 #include "backend/media/derivativeservice.h"
 #include "backend/notes/notesservice.h"
 #include "backend/source/sourceservice.h"
@@ -83,6 +84,11 @@ void ViewerSupport::ensureTags(const QStringList &names)
                 });
             });
     }
+}
+
+bool ViewerSupport::reducedMotion() const
+{
+    return panbooru::app::systemReducedMotion();
 }
 
 bool ViewerSupport::panelOpen(const QString &viewKey) const
