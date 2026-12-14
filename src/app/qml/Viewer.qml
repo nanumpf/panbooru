@@ -186,7 +186,9 @@ FocusScope {
     // --- trackpad swipe / mouse wheel ---------------------------------------------------------
     // At the initial zoom (and on videos and blurred posts) the stage hands plain wheel events
     // here. A trackpad swipe drags the stage with the fingers; on lift-off it slides on to the
-    // neighbor or springs back. A mouse wheel steps one post per notch, like the arrow keys.
+    // neighbor or springs back, on a spring that starts at the fingers' speed (SpringValue,
+    // docs/superpowers/specs/2026-12-14-gesture-physics-design.md). A mouse wheel steps one post
+    // per notch, like the arrow keys.
     property real slideX: 0
     /// -1 / +1 while the slide to that neighbor runs, 0 otherwise.
     property int swipeStep: 0
@@ -228,19 +230,26 @@ FocusScope {
         canPrevious: root.neighborIndices.previous >= 0
         canNext: root.neighborIndices.next >= 0
         busy: root.removing || root.morphPhase !== "" || root.closing
-        onOffsetChanged: if (dragging) root.slideX = offset
-        // A new drag lands a slide still running (or drops a spring-back) and takes over, also
-        // from a landed swipe still waiting for its post: quick successive swipes all count.
+        onOffsetChanged: if (dragging) root.slideX = offset + swipeCarry.value
+        // A new drag lands a slide still running and takes over, also from a landed swipe still
+        // waiting for its post: quick successive swipes all count. A spring-back it catches is
+        // not dropped: what is left of it (`swipeCarry`) keeps springing to rest under the drag,
+        // so the post goes on from where it is.
         onDraggingChanged: {
             if (!dragging)
                 return;
-            if (root.swipeStep !== 0)
+            if (root.swipeStep !== 0) {
                 root.finishSwipe();
-            else
+            } else if (swipeSlide.running) {
+                const v = swipeSlide.velocity;
                 swipeSlide.stop();
+                swipeCarry.jump(root.slideX);
+                swipeCarry.target = 0;
+                swipeCarry.start(v);
+            }
             root.swipeHeld = null;
         }
-        onReleased: (step, velocity) => root.swipeReleased(step)
+        onReleased: (step, velocity) => root.swipeReleased(step, velocity)
     }
     // macOS: the swipe follows real finger travel (scroll deltas are accelerated). Only while the
     // viewer is open; elsewhere it never reports and the scroll deltas drive the swipe.
@@ -248,12 +257,22 @@ FocusScope {
         window: root.Window.window
         onMoved: (dxMm, timeMs) => swipe.fingerTravel(dxMm, timeMs)
     }
-    NumberAnimation {
+    SpringValue {
         id: swipeSlide
-        target: root
-        property: "slideX"
-        easing.type: Easing.OutCubic
-        onFinished: if (root.swipeStep !== 0) root.finishSwipe()
+        enabled: !root.reducedMotion
+        onValueChanged: if (running) root.slideX = value
+        onSettled: {
+            root.slideX = value;
+            if (root.swipeStep !== 0)
+                root.finishSwipe();
+        }
+    }
+    /// The rest of a spring-back that a new drag caught: added to the drag's offset.
+    SpringValue {
+        id: swipeCarry
+        tuning: SpringValue.Soft
+        enabled: !root.reducedMotion
+        onValueChanged: if (running && swipe.dragging) root.slideX = swipe.offset + value
     }
     function handleWheel(event) {
         if (event.phase === Qt.NoScrollPhase) {
@@ -266,21 +285,42 @@ FocusScope {
         }
         swipe.feed(event.phase, event.pixelDelta.x, event.pixelDelta.y, event.inverted, Date.now());
     }
-    function swipeReleased(step) {
+    /// `velocity`: the post's speed at lift-off in px per ms (+ = moving right).
+    function swipeReleased(step, velocity) {
         swipeSlide.stop();
+        swipeCarry.jump(0);
         // The posts may have changed during the drag: ask again.
         const go = step !== 0 && stepTarget(step) >= 0;
         swipeStep = go ? step : 0;
-        swipeSlide.from = slideX;
-        swipeSlide.to = go ? -step * swipeSpan : 0;
-        swipeSlide.duration = go ? 250 : 200;
-        swipeSlide.restart();
+        if (!swipeSlide.enabled) {
+            // Reduced motion: no slide.
+            if (go)
+                finishSwipe();
+            else
+                slideX = 0;
+            return;
+        }
+        const to = go ? -step * swipeSpan : 0;
+        let v = (velocity || 0) * 1000;
+        if (go) {
+            // Onto the neighbor: as fast as the fingers were, but never past its landing spot,
+            // and a release moving the other way starts from rest.
+            const toward = Math.sign(to - slideX) * v;
+            v = Math.sign(to - slideX) * Math.max(0, Math.min(toward, swipeSlide.noOvershootSpeed(to - slideX)));
+        } else {
+            v = Math.max(-4000, Math.min(4000, v));
+        }
+        swipeSlide.jump(slideX);
+        swipeSlide.tuning = go ? SpringValue.Snappy : SpringValue.Soft;
+        swipeSlide.target = to;
+        swipeSlide.start(v);
     }
     function finishSwipe() {
         const s = swipeStep;
         swipeHeld = s !== 0 ? postAt(stepTarget(s)) : null;
         swipeStep = 0;
         swipeSlide.stop();
+        swipeCarry.jump(0);
         slideX = 0;
         if (s !== 0)
             move(s, true);
@@ -289,6 +329,7 @@ FocusScope {
         swipe.cancel();
         swipeStep = 0;
         swipeSlide.stop();
+        swipeCarry.jump(0);
         slideX = 0;
         swipeHeld = null;
     }
