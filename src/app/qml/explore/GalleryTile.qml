@@ -300,13 +300,15 @@ Item {
         }
     }
 
-    // Animated image badge (bottom-left): a bare white glyph, like the web client's `.kind`.
-    Icon {
-        visible: root.kind === "animate"
+    // Animated image badge (bottom-left): on the same dark glass square as the last-viewed eye.
+    Rectangle {
+        visible: root.kind === "animate" && !root.broken
         x: 7; y: parent.height - height - 7
-        name: root.kind
-        size: 16
-        color: "white"
+        width: 24; height: 24; radius: 8
+        color: "#b310131c"
+        Accessible.role: Accessible.StaticText
+        Accessible.name: qsTr("Animated")
+        Icon { anchors.centerIn: parent; name: "animate"; size: 14; color: "white" }
     }
 
     // State badges on the image (bottom-right): reviewed frontier, last viewed.
