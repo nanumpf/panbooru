@@ -1,0 +1,243 @@
+// The viewer's open/close flight between a gallery tile and the image
+// (docs/superpowers/specs/2026-12-14-gesture-physics-design.md): it lands, it turns around when
+// the viewer is closed mid-open, and a close can be turned back into an open. Real Viewer.qml,
+// offscreen, over synthetic posts (no media, no network).
+
+#include "apibridge.h"
+#include "appcontext.h"
+#include "backend/backend.h"
+#include "backend/net/gelboorufetcher.h"
+#include "fakehttpserver.h"
+
+#include <QtTest>
+
+#include <QDir>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QTemporaryDir>
+
+#include <memory>
+
+Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
+
+namespace
+{
+constexpr const char *kScene = R"(import QtQuick
+import Panbooru
+Item {
+    id: host
+    width: 1200; height: 800
+    property var posts: []
+    Component.onCompleted: {
+        const out = [];
+        for (let i = 0; i < 5; ++i)
+            out.push({ id: "g" + i, remoteId: "" + i, width: 2000, height: 3000, tags: ["a"],
+                       mediaRef: "i:item" + i, hasNotes: false, rating: "general", score: 10, kind: "image",
+                       mediaType: "image/jpeg", postedAt: 1700000000 });
+        posts = out;
+    }
+    // A gallery with one tile, the flight's origin and destination.
+    Item {
+        id: gallery
+        anchors.fill: parent
+        function tileItem(id) { return tile; }
+        Item {
+            id: tile
+            x: 100; y: 500; width: 160; height: 200
+            property size thumbSize: Qt.size(160, 200)
+            property string thumbSource: ""
+        }
+    }
+    readonly property string phase: viewer.morphPhase
+    readonly property bool closing: viewer.closing
+    readonly property real t: viewer.morphT
+    readonly property real tileOpacity: tile.opacity
+    property int closed: 0
+    /// The largest morphT seen since `watch()`.
+    property real peak: 0
+    property bool watching: false
+    onTChanged: if (watching) peak = Math.max(peak, t)
+    function watch() { peak = t; watching = true; }
+    function requestClose() { viewer.requestClose(); }
+    function reopen() { viewer.reopen(); }
+    function closeTop() { return Layers.closeTop(); }
+    readonly property real scale: viewer.stage.zoom.scale
+    readonly property real areaWidth: viewer.stage.zoom.areaWidth
+    readonly property bool zoomMoving: viewer.stage.zoom.moving
+    readonly property real reserved: viewer.reserved
+    function toggleDetails() { viewer.toggleDetails(); }
+    function doubleClick(x, y) { viewer.stage.zoom.doubleClick(x, y); }
+    Viewer {
+        id: viewer
+        anchors.fill: parent
+        gallery: gallery
+        posts: host.posts
+        index: 2
+        source: "favorites"
+        viewKey: "flight"
+        onCloseRequested: host.closed += 1
+    }
+}
+)";
+} // namespace
+
+class TstViewerFlight : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    FakeHttpServer m_server{[](const FakeRequest &) { return FakeResponse::json(200, "[]"); }};
+    std::unique_ptr<panbooru::backend::Backend> m_backend;
+    std::unique_ptr<ApiBridge> m_bridge;
+    std::unique_ptr<panbooru::app::AppContext> m_context;
+    std::unique_ptr<QQmlEngine> m_engine;
+    std::unique_ptr<QQuickWindow> m_window;
+    std::unique_ptr<QObject> m_object;
+    QQuickItem *m_host = nullptr;
+
+    QString phase() const { return m_host->property("phase").toString(); }
+    bool closing() const { return m_host->property("closing").toBool(); }
+    double t() const { return m_host->property("t").toDouble(); }
+    int closed() const { return m_host->property("closed").toInt(); }
+    bool escape()
+    {
+        QVariant closedOne;
+        QMetaObject::invokeMethod(m_host, "closeTop", Q_RETURN_ARG(QVariant, closedOne));
+        return closedOne.toBool();
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QVERIFY(m_dir.isValid());
+        panbooru::backend::DataPaths paths;
+        paths.root = m_dir.filePath("data");
+        paths.cache = m_dir.filePath("cache");
+        QDir().mkpath(paths.root);
+        m_backend = std::make_unique<panbooru::backend::Backend>(paths);
+        QString error;
+        QVERIFY2(m_backend->open(&error), qPrintable(error));
+        qobject_cast<panbooru::backend::GelbooruFetcher *>(m_backend->fetcher())
+            ->setTestHostOverride("gelbooru.com", QUrl(m_server.baseUrl()));
+        m_bridge = std::make_unique<ApiBridge>(m_backend.get());
+        m_context = std::make_unique<panbooru::app::AppContext>(m_backend.get(), m_bridge.get());
+        m_engine = std::make_unique<QQmlEngine>();
+        panbooru::app::AppContext::attach(m_engine.get(), m_context.get());
+    }
+
+    void cleanupTestCase()
+    {
+        m_object.reset();
+        m_window.reset();
+        m_engine.reset();
+        m_context.reset();
+        m_bridge.reset();
+        m_backend.reset();
+    }
+
+    // A fresh viewer, opening.
+    void init()
+    {
+        m_window = std::make_unique<QQuickWindow>();
+        m_window->resize(1200, 800);
+        QQmlComponent component(m_engine.get());
+        component.setData(kScene, QUrl::fromLocalFile(m_dir.filePath("flight.qml")));
+        m_object.reset(component.create());
+        QVERIFY2(m_object, qPrintable(component.errorString()));
+        m_host = qobject_cast<QQuickItem *>(m_object.get());
+        QVERIFY(m_host);
+        m_host->setParentItem(m_window->contentItem());
+        m_window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(m_window.get()));
+    }
+
+    void cleanup()
+    {
+        m_object.reset();
+        m_window.reset();
+    }
+
+    void opensFromTheTileAndCloses()
+    {
+        QTRY_COMPARE_WITH_TIMEOUT(phase(), QStringLiteral("enter"), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(t() > 0 && t() < 1, 2000); // it flies, it does not jump
+        QTRY_COMPARE_WITH_TIMEOUT(phase(), QString(), 3000);
+        QCOMPARE(t(), 1.0);
+        QVERIFY(escape());
+        QVERIFY(closing());
+        QCOMPARE(phase(), QStringLiteral("leave"));
+        QTRY_COMPARE_WITH_TIMEOUT(closed(), 1, 3000);
+        QCOMPARE(t(), 0.0);
+        QCOMPARE(m_host->property("tileOpacity").toDouble(), 1.0);
+    }
+
+    // The flight lands (and the viewer acts on it) no later than the 420 ms animation it replaced.
+    void flightIsNotSlowerThanBefore()
+    {
+        QTRY_VERIFY_WITH_TIMEOUT(phase() == QLatin1String("enter") && t() > 0, 2000);
+        QElapsedTimer timer;
+        timer.start();
+        QTRY_COMPARE_WITH_TIMEOUT(t(), 1.0, 3000);
+        QVERIFY2(timer.elapsed() <= 470, qPrintable(QString::number(timer.elapsed())));
+    }
+
+    void closeDuringOpenTurnsAround()
+    {
+        QTRY_VERIFY_WITH_TIMEOUT(phase() == QLatin1String("enter") && t() > 0.2, 2000);
+        const double at = t();
+        QVERIFY(at < 0.95);
+        QMetaObject::invokeMethod(m_host, "watch");
+        QMetaObject::invokeMethod(m_host, "requestClose");
+        QCOMPARE(phase(), QStringLiteral("leave"));
+        QCOMPARE(t(), at); // from where it is: no jump to the full image
+        QTRY_COMPARE_WITH_TIMEOUT(closed(), 1, 3000);
+        // It may carry on a little before turning, but never to the image.
+        QVERIFY(m_host->property("peak").toDouble() < at + 0.2);
+        QCOMPARE(phase(), QString());
+        QCOMPARE(m_host->property("tileOpacity").toDouble(), 1.0);
+    }
+
+    void reopenDuringCloseThenEscapeStillCloses()
+    {
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        QVERIFY(escape());
+        QTRY_VERIFY_WITH_TIMEOUT(t() < 0.8, 2000);
+        QVERIFY(t() > 0);
+        QMetaObject::invokeMethod(m_host, "reopen");
+        QVERIFY(!closing());
+        QCOMPARE(phase(), QStringLiteral("enter"));
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        QCOMPARE(closed(), 0);
+        // The reopened viewer is a layer again: Escape reaches it.
+        QVERIFY(escape());
+        QVERIFY(closing());
+        QTRY_COMPARE_WITH_TIMEOUT(closed(), 1, 3000);
+    }
+
+    // With the details panel open the image fits beside it; zooming in widens the image's area
+    // to the whole viewer. The zoom spring must get to its goal through that.
+    void doubleClickZoomsWithDetailsOpen()
+    {
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        QMetaObject::invokeMethod(m_host, "toggleDetails");
+        QTRY_VERIFY_WITH_TIMEOUT(m_host->property("reserved").toDouble() > 100, 2000);
+        const double reserved = m_host->property("reserved").toDouble();
+        QTRY_COMPARE_WITH_TIMEOUT(m_host->property("areaWidth").toDouble(), 1200 - reserved, 2000);
+        const double fit = m_host->property("scale").toDouble();
+        QVERIFY(fit < 1);
+        QMetaObject::invokeMethod(m_host, "doubleClick", Q_ARG(QVariant, 300), Q_ARG(QVariant, 400));
+        QTRY_VERIFY_WITH_TIMEOUT(!m_host->property("zoomMoving").toBool(), 3000);
+        QCOMPARE(m_host->property("scale").toDouble(), 1.0);
+        QCOMPARE(m_host->property("areaWidth").toDouble(), 1200.0);
+        // And back: at once, to the fit beside the panel.
+        QMetaObject::invokeMethod(m_host, "doubleClick", Q_ARG(QVariant, 300), Q_ARG(QVariant, 400));
+        QTRY_VERIFY_WITH_TIMEOUT(!m_host->property("zoomMoving").toBool(), 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(m_host->property("scale").toDouble(), fit, 2000);
+    }
+};
+
+QTEST_MAIN(TstViewerFlight)
+#include "tst_viewerflight.moc"

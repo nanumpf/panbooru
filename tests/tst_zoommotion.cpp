@@ -395,6 +395,72 @@ private slots:
         QVERIFY(!zoom.moving());
     }
 
+    // The viewer narrows the area for the details panel while the image is at its fit, and
+    // widens it (and shifts the pan) once the user has zoomed in. It waits for the image to be
+    // at rest (ViewerStage.syncArea); even if the area changed in the middle of a zoom spring's
+    // first step, that must not end the spring.
+    void zoomSurvivesAreaSwitch()
+    {
+        const double full = 1000;
+        const double reserved = 300;
+        auto make = [&](ZoomController &zoom, bool motion) {
+            zoom.setMotionEnabled(motion);
+            zoom.setImageWidth(2000);
+            zoom.setImageHeight(3000);
+            zoom.setAreaWidth(full - reserved);
+            zoom.setAreaHeight(800);
+            connect(&zoom, &ZoomController::zoomChanged, &zoom, [&zoom, full, reserved] {
+                const double target = zoom.manual() ? full : full - reserved;
+                if (target == zoom.areaWidth())
+                    return;
+                const bool wasManual = target == full && zoom.areaWidth() != full;
+                zoom.setAreaWidth(target);
+                if (wasManual)
+                    zoom.panBy(-reserved / 2, 0);
+            });
+        };
+        ZoomController sprung;
+        ZoomController instant;
+        make(sprung, true);
+        make(instant, false);
+        sprung.doubleClick(350, 400);
+        instant.doubleClick(350, 400);
+        QCOMPARE(instant.scale(), 1.0);
+        QCOMPARE(instant.areaWidth(), full);
+        steps(sprung, 80);
+        QVERIFY(!sprung.moving());
+        QCOMPARE(sprung.scale(), 1.0);
+        QCOMPARE(sprung.areaWidth(), full);
+        QVERIFY(std::abs(sprung.panX()) <= (2000 - full) / 2 + 1e-9);
+    }
+
+    // A wheel zoom, a resize or a two-finger pan in the middle of a drag does not drop the
+    // drag: the image still follows the pointer afterwards.
+    void dragSurvivesOtherInput()
+    {
+        ZoomController zoom;
+        setUp(zoom);
+        zoom.dragBegin();
+        zoom.dragBy(30, 0, 1000);
+        zoom.wheel(500, 400, -120);
+        steps(zoom, 80);
+        QVERIFY(!zoom.moving());
+        double x = zoom.panX();
+        zoom.dragBy(10, 0, 3000);
+        QCOMPARE(zoom.panX(), x + 10);
+        zoom.setAreaWidth(900);
+        x = zoom.panX();
+        zoom.dragBy(10, 0, 3010);
+        QCOMPARE(zoom.panX(), x + 10);
+        zoom.panBy(0, 25);
+        x = zoom.panX();
+        zoom.dragBy(-10, 0, 3020);
+        QCOMPARE(zoom.panX(), x - 10);
+        QCOMPARE(zoom.panY(), 25.0);
+        zoom.dragEnd(4000);
+        QVERIFY(!zoom.moving());
+    }
+
     void oneSignalPerStep()
     {
         ZoomController zoom;

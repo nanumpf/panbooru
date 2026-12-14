@@ -64,9 +64,14 @@
 ///     pointer would, so it ends exactly where the instant zoom did. Another `wheel` while it
 ///     runs moves the goal on and keeps the speed.
 ///   * A new drag stops any motion where it is. `pinchBy`, `zoomTo`, `panBy`, `reset` and every
-///     change of the image or the area stop it and bring the pan back inside its limits; they
-///     themselves are direct, as before (`panBy` is the trackpad's two-finger pan, for which the
-///     system supplies the momentum).
+///     change of the image or the area stop a glide or an edge spring and bring the pan back
+///     inside its limits; they themselves are direct, as before (`panBy` is the trackpad's
+///     two-finger pan, for which the system supplies the momentum).
+///   * A zoom spring survives `panBy` and a change of the area: it goes on from the re-placed
+///     image to the same goal scale. (The viewer widens the area and shifts the pan the moment
+///     a zoom leaves the fit, which is during the spring's first step.)
+///   * None of them ends a drag in progress: the image keeps following the pointer from where
+///     they left it.
 class ZoomController : public QObject
 {
     Q_OBJECT
@@ -166,6 +171,8 @@ private:
     double limitX() const;
     double limitY() const;
     void stopMotion(bool clampPan);
+    void syncDrag();
+    template <typename Act> void keepingZoom(Act act);
     void updateMoving();
     void startZoom(double goalScale, double x, double y);
     bool stepAxis(Axis &axis, double &pan, double limit, double seconds);

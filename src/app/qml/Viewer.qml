@@ -236,8 +236,15 @@ FocusScope {
         // not dropped: what is left of it (`swipeCarry`) keeps springing to rest under the drag,
         // so the post goes on from where it is.
         onDraggingChanged: {
-            if (!dragging)
+            if (!dragging) {
+                // A drag that ended without a release (dropped by the tracker) leaves nothing
+                // behind; after a release the slide is running or has already landed.
+                if (root.swipeStep === 0 && !swipeSlide.running) {
+                    swipeCarry.jump(0);
+                    root.slideX = 0;
+                }
                 return;
+            }
             if (root.swipeStep !== 0) {
                 root.finishSwipe();
             } else if (swipeSlide.running) {
@@ -311,6 +318,10 @@ FocusScope {
             v = Math.max(-4000, Math.min(4000, v));
         }
         swipeSlide.jump(slideX);
+        // Onto the neighbor the slide is over once it is within a few pixels (the landing
+        // hands over to the neighbor's preview standing at rest), so a landed swipe acts no
+        // later than the 250 ms animation it replaced.
+        swipeSlide.epsilon = go ? 4 : 0.5;
         swipeSlide.tuning = go ? SpringValue.Snappy : SpringValue.Soft;
         swipeSlide.target = to;
         swipeSlide.start(v);
@@ -681,7 +692,7 @@ FocusScope {
     // --- open / close morph ------------------------------------------------------------------------
     // Shared-element flight between the gallery tile and the fitted artwork (web viewer-morph.ts):
     // a squircle-clipped, cover-cropped copy of the image flies from the tile box to the displayed
-    // image box on a spring (SpringValue, the Flight tuning: about 420 ms from rest) while the black
+    // image box on a spring (SpringValue, the Flight tuning: it lands about 400 ms from rest) while the black
     // veil, the blurred backdrop and the top chrome fade in and the sidebar slides out. On landing
     // the stage shows beneath the layer, which fades out over 200 ms. Close plays it backwards onto
     // the (live) tile. The flight can turn around from where it is: closing during the open flies
@@ -860,6 +871,12 @@ FocusScope {
         if (!closing || morphPhase !== "leave" || !morphAnim.running)
             return;
         closing = false;
+        // Escape and Back reach the viewer again (closing took it off the layer stack).
+        pushLayers();
+        // The close may have left fullscreen: land where the image is now.
+        const to = displayRect();
+        if (to)
+            _morphTo = to;
         chromeIn = true;
         veil = 1;
         backdropIn = true;

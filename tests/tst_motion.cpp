@@ -69,6 +69,15 @@ private slots:
         QVERIFY(timeToWithin({0, 0}, 1, springTuning(Tuning::Flight), 0.01) <= 0.42);
     }
 
+    // What waits for a motion to finish (the swipe's landing, the flight's handoff) is not kept
+    // waiting longer than before either: the slide onto a neighbor from the commit threshold
+    // (a third of the way, at rest) is within 4 px by 250 ms, the flight within 0.2 % by 420 ms.
+    void completionCeilings()
+    {
+        QVERIFY(timeToWithin({1000.0 / 3, 0}, 1000, springTuning(Tuning::Snappy), 4) <= 0.25);
+        QVERIFY(timeToWithin({0, 0}, 1, springTuning(Tuning::Flight), 0.002) <= 0.42);
+    }
+
     void criticalNeverOvershoots()
     {
         QVERIFY(peak({0, 0}, 100, springTuning(Tuning::Snappy)) <= 100 + 1e-9);

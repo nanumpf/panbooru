@@ -25,13 +25,13 @@ SpringTuning springTuning(Tuning tuning)
 {
     switch (tuning) {
     case Tuning::Snappy:
-        return {0.23, 1.0};
+        return {0.21, 1.0};
     case Tuning::Soft:
         return {0.19, 0.85};
     case Tuning::Scroll:
         return {0.13, 1.0};
     case Tuning::Flight:
-        return {0.39, 1.0};
+        return {0.30, 1.0};
     }
     return {};
 }

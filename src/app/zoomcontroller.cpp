@@ -69,13 +69,37 @@ double ZoomController::limitY() const
 // that was beyond its limit back inside (callers that re-place the image anyway pass false).
 void ZoomController::stopMotion(bool clampPan)
 {
-    m_dragging = false;
-    m_samples.clear();
     m_axisX.mode = Mode::Idle;
     m_axisY.mode = Mode::Idle;
     m_zooming = false;
     if (clampPan)
         apply(::panbooru::core::panBy(m_zoom, m_image, m_area, 0, 0));
+    syncDrag();
+    updateMoving();
+}
+
+// A drag in progress goes on from the pan something else just set.
+void ZoomController::syncDrag()
+{
+    if (!m_dragging)
+        return;
+    m_axisX.raw = unbanded(m_zoom.x, limitX(), m_area.width);
+    m_axisY.raw = unbanded(m_zoom.y, limitY(), m_area.height);
+    m_samples.clear();
+}
+
+// Runs `act` (which stops all motion and re-places the image) and lets a zoom spring that was
+// running go on from the new placement, at its speed, to the same goal.
+template <typename Act> void ZoomController::keepingZoom(Act act)
+{
+    const bool zooming = m_zooming && m_motionEnabled;
+    const double velocity = m_logScale.velocity;
+    act();
+    if (!zooming)
+        return;
+    m_logScale = {std::log(m_zoom.scale), velocity};
+    m_zoomFrom = m_zoom;
+    m_zooming = true;
     updateMoving();
 }
 
@@ -118,10 +142,12 @@ void ZoomController::setAreaWidth(double width)
     width = std::max(width, 1.0);
     if (width == m_area.width)
         return;
-    stopMotion(true);
-    m_area.width = width;
-    emit areaChanged();
-    refit();
+    keepingZoom([&] {
+        stopMotion(true);
+        m_area.width = width;
+        emit areaChanged();
+        refit();
+    });
 }
 
 void ZoomController::setAreaHeight(double height)
@@ -129,10 +155,12 @@ void ZoomController::setAreaHeight(double height)
     height = std::max(height, 1.0);
     if (height == m_area.height)
         return;
-    stopMotion(true);
-    m_area.height = height;
-    emit areaChanged();
-    refit();
+    keepingZoom([&] {
+        stopMotion(true);
+        m_area.height = height;
+        emit areaChanged();
+        refit();
+    });
 }
 
 int ZoomController::percent() const
@@ -182,6 +210,7 @@ void ZoomController::refit()
     // Area changes (panels opening, window resize): re-fit unless the user zoomed in.
     m_zoom = m_manual ? retainZoom(m_zoom, m_image, m_area) : initialZoom(m_image, m_area);
     m_manual = m_manual && m_zoom.scale > initialScale(m_image, m_area) + 1e-6;
+    syncDrag();
     emit zoomChanged();
 }
 
@@ -190,6 +219,7 @@ void ZoomController::reset()
     stopMotion(false);
     m_manual = false;
     m_zoom = initialZoom(m_image, m_area);
+    syncDrag();
     emit zoomChanged();
 }
 
@@ -239,18 +269,23 @@ void ZoomController::pinchBy(double x, double y, double factor)
         return;
     stopMotion(true);
     apply(zoomAt(m_zoom, m_image, m_area, {x, y}, m_zoom.scale * factor));
+    syncDrag();
 }
 
 void ZoomController::zoomTo(double scale, double x, double y)
 {
     stopMotion(true);
     apply(zoomAt(m_zoom, m_image, m_area, {x, y}, scale));
+    syncDrag();
 }
 
 void ZoomController::panBy(double dx, double dy)
 {
-    stopMotion(false);
-    apply(::panbooru::core::panBy(m_zoom, m_image, m_area, dx, dy));
+    keepingZoom([&] {
+        stopMotion(false);
+        apply(::panbooru::core::panBy(m_zoom, m_image, m_area, dx, dy));
+        syncDrag();
+    });
 }
 
 void ZoomController::dragBegin()
@@ -258,8 +293,7 @@ void ZoomController::dragBegin()
     stopMotion(false);
     m_dragging = true;
     // Caught beyond a limit (mid spring-back): the band continues from what is shown.
-    m_axisX.raw = unbanded(m_zoom.x, limitX(), m_area.width);
-    m_axisY.raw = unbanded(m_zoom.y, limitY(), m_area.height);
+    syncDrag();
 }
 
 void ZoomController::dragBy(double dx, double dy, double timeMs)
@@ -282,6 +316,8 @@ void ZoomController::dragBy(double dx, double dy, double timeMs)
         next.y = banded(m_axisY.raw, ly, m_area.height);
     }
     apply(next);
+    if (m_zooming)
+        m_zoomFrom = m_zoom; // a zoom running under the drag goes on from the dragged image
     m_samples.append({timeMs, m_zoom.x, m_zoom.y});
     while (m_samples.size() > 2 && timeMs - m_samples.at(1).time > velocityWindowMs)
         m_samples.removeFirst();
@@ -377,6 +413,7 @@ void ZoomController::advance(double seconds)
             m_zooming = false;
         }
         apply(zoomAt(m_zoomFrom, m_image, m_area, m_zoomPointer, scale));
+        syncDrag();
     } else {
         Zoom next = m_zoom;
         if (m_axisX.mode != Mode::Idle)
