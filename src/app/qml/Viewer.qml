@@ -681,9 +681,11 @@ FocusScope {
     // --- open / close morph ------------------------------------------------------------------------
     // Shared-element flight between the gallery tile and the fitted artwork (web viewer-morph.ts):
     // a squircle-clipped, cover-cropped copy of the image flies from the tile box to the displayed
-    // image box (420 ms, cubic-bezier(0.16, 1, 0.3, 1)) while the black veil, the blurred backdrop
-    // and the top chrome fade in and the sidebar slides out. On landing the stage shows beneath the
-    // layer, which fades out over 200 ms. Close plays it backwards onto the (live) tile.
+    // image box on a spring (SpringValue, the Flight tuning: about 420 ms from rest) while the black
+    // veil, the blurred backdrop and the top chrome fade in and the sidebar slides out. On landing
+    // the stage shows beneath the layer, which fades out over 200 ms. Close plays it backwards onto
+    // the (live) tile. The flight can turn around from where it is: closing during the open flies
+    // back to the tile, and a click on the flying image during the close opens the post again.
     property bool _alive: true
     property string morphPhase: ""          // "" | "enter" | "leave"
     property bool closing: false
@@ -773,9 +775,8 @@ FocusScope {
             root.chromeIn = true;
             root.veil = 1;
             root.backdropIn = true;
-            morphAnim.from = 0;
-            morphAnim.to = 1;
-            morphAnim.restart();
+            morphAnim.jump(0);
+            morphAnim.target = 1;
         }
     }
     function finishEnter(snap) {
@@ -797,8 +798,11 @@ FocusScope {
             return;
         if (fullscreen && _weEnteredFullscreen)
             setFullscreen(false);
+        // Still flying in (or about to): the flight turns around instead of starting over.
+        const turning = morphPhase === "enter" && (morphAnim.running || enterStart.running);
         enterStart.stop();
-        morphAnim.stop();
+        if (!turning)
+            morphAnim.stop();
         handoff.stop();
         morphLayer.opacity = 1;
         if (_pickerObj && _pickerObj.opened)
@@ -811,6 +815,20 @@ FocusScope {
         if (reducedMotion) {
             setTileHidden(null);
             closeRequested();
+            return;
+        }
+        if (turning) {
+            // The layer already flies between the tile (0) and the image (1): send it back to
+            // the tile from where it is, at the speed it has.
+            veil = 0;
+            backdropIn = false;
+            morphPhase = "leave";
+            if (morphAnim.running) {
+                morphAnim.target = 0;
+            } else {
+                morphAnim.jump(0);
+                morphAnim.start(0);
+            }
             return;
         }
         const tile = tileFor(current);
@@ -833,9 +851,20 @@ FocusScope {
         _morphFrom = to;      // t = 0 is the tile, t = 1 the displayed image
         _morphTo = from;
         morphPhase = "leave";
-        morphAnim.from = 1;
-        morphAnim.to = 0;
-        morphAnim.restart();
+        morphAnim.jump(1);
+        morphAnim.target = 0;
+    }
+    /// A click on the image flying back to its tile: the close turns around and the post opens
+    /// again, from where the image is.
+    function reopen() {
+        if (!closing || morphPhase !== "leave" || !morphAnim.running)
+            return;
+        closing = false;
+        chromeIn = true;
+        veil = 1;
+        backdropIn = true;
+        morphPhase = "enter";
+        morphAnim.target = 1;
     }
     Timer {
         id: closeFade
@@ -843,14 +872,14 @@ FocusScope {
         onTriggered: root.closeRequested()
     }
 
-    NumberAnimation {
+    SpringValue {
         id: morphAnim
-        target: root
-        property: "morphT"
-        duration: Theme.viewerMorphMs
-        easing.type: Easing.BezierSpline
-        easing.bezierCurve: Theme.viewerMorphCurve
-        onFinished: {
+        tuning: SpringValue.Flight
+        epsilon: 0.002
+        enabled: !root.reducedMotion
+        onValueChanged: if (running) root.morphT = value
+        onSettled: {
+            root.morphT = value;
             if (!root._alive)
                 return;
             if (root.morphPhase === "enter") {
@@ -1024,6 +1053,10 @@ FocusScope {
         width: Math.max(1, a.width + (b.width - a.width) * t)
         height: Math.max(1, a.height + (b.height - a.height) * t)
         readonly property real cornerRadius: Theme.tileRadius * (1 - t)
+        TapHandler {
+            enabled: root.closing && root.morphPhase === "leave"
+            onTapped: root.reopen()
+        }
         // A blacklisted post flies blurred, as its tile and the stage draw it.
         layer.enabled: root.blurred
         layer.effect: MultiEffect {
