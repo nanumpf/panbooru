@@ -1,4 +1,5 @@
 import QtQuick
+import Panbooru
 
 // Wheel scrolling for a Flickable / ListView / GridView. Declare it inside the view:
 //
