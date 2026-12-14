@@ -369,9 +369,20 @@ Item {
             enabled: zoomCtl.canPan
             property real lastX: 0
             property real lastY: 0
-            onActiveChanged: { lastX = 0; lastY = 0; }
+            // The controller follows the pointer, gives way past an edge, and on release lets
+            // the image glide on or spring back (ZoomController, "Motion").
+            onActiveChanged: {
+                lastX = 0;
+                lastY = 0;
+                if (active)
+                    zoomCtl.dragBegin();
+                else
+                    zoomCtl.dragEnd(Date.now());
+            }
             onTranslationChanged: {
-                zoomCtl.panBy(translation.x - lastX, translation.y - lastY);
+                if (!active)
+                    return;
+                zoomCtl.dragBy(translation.x - lastX, translation.y - lastY, Date.now());
                 lastX = translation.x;
                 lastY = translation.y;
             }
