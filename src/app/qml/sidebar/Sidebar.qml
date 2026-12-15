@@ -147,7 +147,7 @@ Item {
     // 0 folded .. 1 unfolded. Folding and unfolding the album section slide its height (the one
     // animation in the sidebar, asked for explicitly); everything else about its size is instant.
     property real albumFold: Prefs.albumsFolded ? 0 : 1
-    Behavior on albumFold { NumberAnimation { duration: 160; easing.type: Easing.OutQuint } }
+    Behavior on albumFold { NumberAnimation { duration: 260; easing.type: Easing.OutQuint } }
     onAlbumFoldChanged: {
         if (albumFold === 1 && revealIndex >= 0) {
             albumList.positionViewAtIndex(revealIndex, ListView.Contain);
