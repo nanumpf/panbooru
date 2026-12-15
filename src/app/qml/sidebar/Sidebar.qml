@@ -442,8 +442,11 @@ Item {
             id: albumList
             WheelScroller { flickable: albumList }
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round(fullHeight * root.albumFold)
-            Layout.bottomMargin: 2
+            // Not rounded, and the margin folds with the list: the header then glides all the way
+            // into place instead of stepping by a pixel at the end (the list leaving the layout
+            // takes its margin with it). At rest the fold is 0 or 1, so positions are whole pixels.
+            Layout.preferredHeight: fullHeight * root.albumFold
+            Layout.bottomMargin: 2 * root.albumFold
             readonly property real fullHeight: count === 0 ? 0
                                                : Math.min(count * root.albumRowPitch - 2, root.albumCap)
             visible: root.albumFold > 0
