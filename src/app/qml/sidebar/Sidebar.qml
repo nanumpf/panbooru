@@ -572,8 +572,9 @@ Item {
     Item {
         id: sideHandle
         visible: !Shell.compact
-        x: parent.width - 3
-        width: 6
+        // 10 px centred on the edge: half over the sidebar, half over the content.
+        x: parent.width - width / 2
+        width: 10
         height: parent.height
         z: 10
         activeFocusOnTab: true
@@ -581,19 +582,19 @@ Item {
         Accessible.name: qsTr("Resize sidebar")
         Keys.onLeftPressed: Prefs.sidebarWidth = Prefs.sidebarWidth - 16
         Keys.onRightPressed: Prefs.sidebarWidth = Prefs.sidebarWidth + 16
-        Rectangle {
-            anchors.fill: parent
-            color: sideArea.containsMouse || sideArea.pressed ? "#2b8e9eb5" : "transparent"
-        }
+        // No hover band: the resize cursor is the only cue.
         FocusRing { shown: sideHandle.activeFocus; baseRadius: 3 }
         MouseArea {
             id: sideArea
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.SizeHorCursor
+            // The edge keeps its distance to the pointer from the press, so it does not jump to it.
+            property real grabOffset: 0
+            onPressed: mouse => grabOffset = root.width - mapToItem(root, mouse.x, 0).x
             onPositionChanged: mouse => {
                 if (!pressed) return;
-                Prefs.sidebarWidth = Math.round(mapToItem(root, mouse.x, 0).x + 3);
+                Prefs.sidebarWidth = Math.round(mapToItem(root, mouse.x, 0).x + grabOffset);
             }
         }
     }
