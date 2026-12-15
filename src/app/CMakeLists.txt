@@ -147,4 +147,14 @@ if(NOT ANDROID)
         $<$<CONFIG:Debug>:PANBOORU_DEV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}">
         $<$<CONFIG:Debug>:PANBOORU_DEV_RELOAD_DIR="${CMAKE_BINARY_DIR}/dev-reload">
     )
+    # Dev only: a build from a linked git worktree (its .git is a file, not a folder) is labelled
+    # with the worktree's folder name, so apps from several worktrees running side by side can be
+    # told apart: window title, Dock icon (main.cpp) and the macOS app name (menu bar, Dock).
+    if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT IS_DIRECTORY "${PROJECT_SOURCE_DIR}/.git"
+       AND EXISTS "${PROJECT_SOURCE_DIR}/.git")
+        get_filename_component(PANBOORU_DEV_LABEL "${PROJECT_SOURCE_DIR}" NAME)
+        target_compile_definitions(panbooru PRIVATE PANBOORU_DEV_LABEL="${PANBOORU_DEV_LABEL}")
+        set_target_properties(panbooru PROPERTIES
+            MACOSX_BUNDLE_BUNDLE_NAME "Panbooru ${PANBOORU_DEV_LABEL}")
+    endif()
 endif()

@@ -10,7 +10,8 @@ ApplicationWindow {
     minimumWidth: 360
     minimumHeight: 420
     visible: true
-    title: "Panbooru"
+    title: typeof panbooruDevLabel === "string" && panbooruDevLabel.length > 0
+           ? "Panbooru (" + panbooruDevLabel + ")" : "Panbooru"
     color: Theme.background
     font.pixelSize: Theme.fontSize
 

@@ -83,7 +83,8 @@ change, work in a git worktree on its own branch off `native`, and merge it back
 worktree has its own `build/`, and `tools/dev/reload` there runs its own dev app on its own library
 (`build/dev/dev-data`, cloned copy-on-write from the main library on first launch by
 `tools/dev/worktree-data`), next to the main dev app: one process may open a library at a time.
-Delete `build/dev/dev-data` for a fresh copy. The Gelbooru login (OS keychain) and the cache
+Delete `build/dev/dev-data` for a fresh copy. A worktree's debug build carries the worktree's folder name in
+the window title, the macOS app name and a coloured Dock icon, so side-by-side apps can be told apart. The Gelbooru login (OS keychain) and the cache
 folder are shared by all of them.
 
 Don't use computer use (screenshots, clicking or typing in the desktop app) to verify a fix. Verify

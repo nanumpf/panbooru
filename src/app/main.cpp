@@ -9,14 +9,22 @@
 #include "backendaccess.h"
 #include "backend/log.h"
 
+#include <QColor>
 #include <QDir>
+#include <QFont>
+#include <QFontMetricsF>
 #include <QGuiApplication>
+#include <QHash>
+#include <QIcon>
 #include <QLockFile>
+#include <QPainter>
+#include <QPixmap>
 #include <QQmlApplicationEngine>
 #include <QQmlExtensionPlugin>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStyleHints>
@@ -56,6 +64,55 @@ void raiseOpenFileLimit()
     setrlimit(RLIMIT_NOFILE, &limit);
 #endif
 }
+
+/// Dev only: the name of the git worktree this debug build comes from (see src/app/CMakeLists.txt),
+/// empty for the main checkout and for release builds.
+QString devLabel()
+{
+#ifdef PANBOORU_DEV_LABEL
+    return QStringLiteral(PANBOORU_DEV_LABEL);
+#else
+    return {};
+#endif
+}
+
+/// Dev only: an app icon (the Dock tile on macOS) in a colour of its own with the worktree's name
+/// on it, one word per line. A trailing hash suffix ("-7394a0") is left off the icon.
+QIcon devLabelIcon(const QString &label)
+{
+    constexpr int size = 512;
+    QPixmap pixmap(size, size);
+    pixmap.fill(Qt::transparent);
+    QPainter p(&pixmap);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QColor color = QColor::fromHsv(int(qHash(label) % 360), 170, 190);
+    const QRectF tile(size * 0.1, size * 0.1, size * 0.8, size * 0.8);
+    p.setPen(Qt::NoPen);
+    p.setBrush(color);
+    p.drawRoundedRect(tile, size * 0.18, size * 0.18);
+
+    QString text = label;
+    text.remove(QRegularExpression(QStringLiteral("-[0-9a-f]{6}$")));
+    const QStringList lines = text.split(QRegularExpression(QStringLiteral("[-_ ]+")),
+                                         Qt::SkipEmptyParts);
+    if (lines.isEmpty())
+        return QIcon(pixmap);
+    QFont font;
+    font.setBold(true);
+    font.setPixelSize(100);
+    const QFontMetricsF metrics(font);
+    qreal widest = 0;
+    for (const QString &line : lines)
+        widest = std::max(widest, metrics.horizontalAdvance(line));
+    const QRectF area = tile.adjusted(size * 0.07, size * 0.07, -size * 0.07, -size * 0.07);
+    const qreal scale =
+        std::min({1.4, area.width() / widest, area.height() / (metrics.height() * lines.size())});
+    font.setPixelSize(std::max(1, int(100 * scale)));
+    p.setFont(font);
+    p.setPen(Qt::white);
+    p.drawText(area, Qt::AlignCenter, lines.join(QLatin1Char('\n')));
+    return QIcon(pixmap);
+}
 } // namespace
 
 int main(int argc, char *argv[])
@@ -67,6 +124,8 @@ int main(int argc, char *argv[])
     QGuiApplication::setApplicationName("Panbooru");
     QGuiApplication::setOrganizationName("Panbooru");
     QGuiApplication::setOrganizationDomain("panbooru.local");
+    if (const QString label = devLabel(); !label.isEmpty())
+        QGuiApplication::setWindowIcon(devLabelIcon(label));
 
     // The UI is fully custom-themed on top of the Basic style (see docs/PORT-PLAN.md, D5).
     QQuickStyle::setStyle("Basic");
@@ -178,6 +237,8 @@ int main(int argc, char *argv[])
                                         ? qEnvironmentVariable("PANBOORU_START_PAGE")
                                         : restoring ? QStringLiteral("settings#backup") : QString());
         context->setContextProperty("panbooruKit", qEnvironmentVariable("PANBOORU_KIT"));
+        // Dev only: the worktree a debug build comes from, shown in the window title.
+        context->setContextProperty("panbooruDevLabel", devLabel());
         // Dev only: PANBOORU_VIEWER_TEST=<search query> opens the viewer standalone on those posts
         // (optional PANBOORU_VIEWER_INDEX, PANBOORU_VIEWER_ACTIONS).
         context->setContextProperty(
