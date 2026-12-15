@@ -142,14 +142,30 @@ Item {
     // reveal waits for it until the next navigation. Folding the section while the album is open
     // keeps it folded.
     property string revealAlbumId: ""
+    property int revealIndex: -1
+
+    // 0 folded .. 1 unfolded. Folding and unfolding the album section slide its height (the one
+    // animation in the sidebar, asked for explicitly); everything else about its size is instant.
+    property real albumFold: Prefs.albumsFolded ? 0 : 1
+    Behavior on albumFold { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+    onAlbumFoldChanged: {
+        if (albumFold === 1 && revealIndex >= 0) {
+            albumList.positionViewAtIndex(revealIndex, ListView.Contain);
+            revealIndex = -1;
+        }
+    }
     function revealAlbum() {
         if (!revealAlbumId) return;
         const albums = Library.sidebarAlbums || [];
         const at = albums.findIndex(a => a.id === revealAlbumId);
         if (at < 0) return;
         revealAlbumId = "";
-        Prefs.albumsFolded = false;
-        Qt.callLater(() => albumList.positionViewAtIndex(at, ListView.Contain));
+        if (albumFold < 1) {
+            revealIndex = at;                // after the section has unfolded
+            Prefs.albumsFolded = false;
+        } else {
+            Qt.callLater(() => albumList.positionViewAtIndex(at, ListView.Contain));
+        }
     }
     Connections {
         target: Router
@@ -366,7 +382,7 @@ Item {
             Layout.fillWidth: true
             Layout.preferredHeight: 22
             Layout.topMargin: 14
-            Layout.bottomMargin: Prefs.albumsFolded ? 0 : 5
+            Layout.bottomMargin: 5 * root.albumFold
             readonly property bool folded: Prefs.albumsFolded
             readonly property bool lit: headerHover.hovered || visualFocus
             activeFocusOnTab: true
@@ -407,7 +423,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     name: "chevron-right"
                     size: 12
-                    rotation: albumHeader.folded ? 0 : 90
+                    rotation: 90 * root.albumFold
                     color: albumHeader.lit ? "#a5a9b4" : "#6e7482"
                 }
             }
@@ -426,10 +442,11 @@ Item {
             id: albumList
             WheelScroller { flickable: albumList }
             Layout.fillWidth: true
-            Layout.preferredHeight: Prefs.albumsFolded || count === 0 ? 0
-                                    : Math.min(count * root.albumRowPitch - 2, root.albumCap)
+            Layout.preferredHeight: Math.round(fullHeight * root.albumFold)
             Layout.bottomMargin: 2
-            visible: !Prefs.albumsFolded
+            readonly property real fullHeight: count === 0 ? 0
+                                               : Math.min(count * root.albumRowPitch - 2, root.albumCap)
+            visible: root.albumFold > 0
             clip: true
             model: Library.sidebarAlbums
             boundsBehavior: Flickable.StopAtBounds
