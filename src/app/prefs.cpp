@@ -7,7 +7,7 @@ namespace
 {
 constexpr auto rowKey = "panbooru-row-height";
 constexpr auto sideKey = "panbooru-sidebar-width";
-constexpr auto albumKey = "panbooru-album-height";
+constexpr auto albumsFoldedKey = "panbooru-albums-folded";
 constexpr auto advanceKey = "quick/advance";
 constexpr auto safeDefaultKey = "panbooru-safe-mode-default";
 constexpr auto squareTilesKey = "panbooru-square-tiles";
@@ -43,9 +43,9 @@ int Prefs::sidebarWidth() const
 {
     return clamped(sideKey, 246, 180, 420);
 }
-int Prefs::albumHeight() const
+bool Prefs::albumsFolded() const
 {
-    return clamped(albumKey, 160, 70, 600);
+    return flag(albumsFoldedKey, false);
 }
 bool Prefs::nextAfterAdd() const
 {
@@ -75,10 +75,12 @@ void Prefs::setSidebarWidth(int v)
     set(QLatin1String(sideKey), std::clamp(v, 180, 420));
     emit sidebarWidthChanged();
 }
-void Prefs::setAlbumHeight(int v)
+void Prefs::setAlbumsFolded(bool v)
 {
-    set(QLatin1String(albumKey), std::clamp(v, 70, 600));
-    emit albumHeightChanged();
+    if (v == albumsFolded())
+        return;
+    set(QLatin1String(albumsFoldedKey), v ? "1" : "0");
+    emit albumsFoldedChanged();
 }
 void Prefs::setNextAfterAdd(bool v)
 {

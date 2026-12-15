@@ -34,6 +34,20 @@ private slots:
         prefs.set("blacklist/collectionsMode", "nonsense");
         QCOMPARE(prefs.blacklistCollectionsMode(), QString("blur"));
     }
+
+    // The sidebar's album section starts unfolded; folding is remembered and signalled once.
+    void albumsFolded()
+    {
+        Prefs prefs;
+        QVERIFY(!prefs.albumsFolded());
+        QSignalSpy spy(&prefs, &Prefs::albumsFoldedChanged);
+        prefs.setAlbumsFolded(true);
+        prefs.setAlbumsFolded(true);
+        QVERIFY(Prefs().albumsFolded());
+        QCOMPARE(spy.count(), 1);
+        prefs.setAlbumsFolded(false);
+        QVERIFY(!prefs.albumsFolded());
+    }
 };
 
 QTEST_GUILESS_MAIN(TstPrefs)

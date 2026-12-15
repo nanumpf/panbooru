@@ -10,7 +10,8 @@
 ///
 ///   rowHeight (110..300, default 190, "panbooru-row-height")   thumbnail size
 ///   sidebarWidth (180..420, default 246, "panbooru-sidebar-width")
-///   albumHeight (70..600, default 160, "panbooru-album-height")
+///   albumsFolded (bool, default false, "panbooru-albums-folded")   sidebar album section folded
+///     to its header
 ///   nextAfterAdd (bool, default true, "quick/advance")
 ///   safeModeDefault (bool, default true, "panbooru-safe-mode-default")   pre-selects "Safe mode"
 ///     when creating a workspace (docs/SAFE-MODE-PLAN.md); only a default
@@ -27,7 +28,7 @@ class Prefs : public QObject
     QML_SINGLETON
     Q_PROPERTY(int rowHeight READ rowHeight WRITE setRowHeight NOTIFY rowHeightChanged)
     Q_PROPERTY(int sidebarWidth READ sidebarWidth WRITE setSidebarWidth NOTIFY sidebarWidthChanged)
-    Q_PROPERTY(int albumHeight READ albumHeight WRITE setAlbumHeight NOTIFY albumHeightChanged)
+    Q_PROPERTY(bool albumsFolded READ albumsFolded WRITE setAlbumsFolded NOTIFY albumsFoldedChanged)
     Q_PROPERTY(bool nextAfterAdd READ nextAfterAdd WRITE setNextAfterAdd NOTIFY nextAfterAddChanged)
     Q_PROPERTY(bool safeModeDefault READ safeModeDefault WRITE setSafeModeDefault NOTIFY
                    safeModeDefaultChanged)
@@ -41,14 +42,14 @@ public:
 
     int rowHeight() const;
     int sidebarWidth() const;
-    int albumHeight() const;
+    bool albumsFolded() const;
     bool nextAfterAdd() const;
     bool safeModeDefault() const;
     bool squareTiles() const;
     QString blacklistCollectionsMode() const;
     void setRowHeight(int v);
     void setSidebarWidth(int v);
-    void setAlbumHeight(int v);
+    void setAlbumsFolded(bool v);
     void setNextAfterAdd(bool v);
     void setSafeModeDefault(bool v);
     void setSquareTiles(bool v);
@@ -62,7 +63,7 @@ signals:
     void changed(const QString &key);
     void rowHeightChanged();
     void sidebarWidthChanged();
-    void albumHeightChanged();
+    void albumsFoldedChanged();
     void nextAfterAddChanged();
     void safeModeDefaultChanged();
     void squareTilesChanged();

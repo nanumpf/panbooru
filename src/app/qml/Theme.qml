@@ -40,7 +40,6 @@ QtObject {
     /// Minimum height of anything tappable in the compact (phone) layout; 0 otherwise, so
     /// `Math.max(height, Theme.touchTarget)` leaves desktop sizes alone.
     readonly property int touchTarget: Shell.compact ? 48 : 0
-    readonly property int albumHeight: 160
     readonly property int thumbnailGap: 4
     readonly property int iconSize: 18
 

@@ -18,7 +18,12 @@ Item {
     property string dropTarget: ""
     property var categories: ({})
     readonly property int fixedBelow: dock.height + dock.Layout.topMargin + (Library.taskVisible ? 50 : 0)
-    readonly property real albumCeiling: Math.max(70, height - 78 - 56 - 85 - 2 - 28 - 40 - fixedBelow)
+    // The album section is as tall as its albums, up to 8 rows or 40% of the sidebar, and never
+    // so tall that the views get less than their minimum; past that it scrolls.
+    readonly property int albumRowPitch: 35          // AlbumRow height plus the list's spacing
+    readonly property real albumCap: Math.max(albumRowPitch - 2,
+                                              Math.min(8 * albumRowPitch - 2, Math.floor(height * 0.4),
+                                                       height - 250 - fixedBelow))
 
     width: Prefs.sidebarWidth
     focus: false
@@ -328,51 +333,65 @@ Item {
             }
         }
 
-        // Gap between views and albums; dragging it (or arrow keys) resizes the album section.
-        // No line: it shows only on hover, as a resize handle.
+        // The ALBUMS header folds the album section (remembered in Prefs). While folded it shows
+        // how many albums are hidden; the chevron shows on hover and while folded.
         Item {
-            id: divider
+            id: albumHeader
             Layout.fillWidth: true
-            Layout.preferredHeight: 12
-            Layout.topMargin: 8
-            Layout.bottomMargin: 11
+            Layout.preferredHeight: 22
+            Layout.topMargin: 14
+            Layout.bottomMargin: Prefs.albumsFolded ? 0 : 5
+            readonly property bool folded: Prefs.albumsFolded
+            readonly property bool lit: headerHover.hovered || visualFocus
             activeFocusOnTab: true
-            Accessible.role: Accessible.Slider
-            Accessible.name: qsTr("Resize album section")
-            Keys.onUpPressed: Prefs.albumHeight = Math.min(root.albumCeiling, Prefs.albumHeight + 16)
-            Keys.onDownPressed: Prefs.albumHeight = Math.max(70, Prefs.albumHeight - 16)
-            Rectangle {
-                anchors.fill: parent
-                color: dividerArea.containsMouse || dividerArea.pressed ? "#2b8e9eb5" : "transparent"
-            }
-            FocusRing { shown: divider.activeFocus; baseRadius: 3 }
-            MouseArea {
-                id: dividerArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.SizeVerCursor
-                property real startY: 0
-                property real startHeight: 0
-                onPressed: mouse => {
-                    startY = mapToItem(root, mouse.x, mouse.y).y;
-                    startHeight = Prefs.albumHeight;
-                }
-                onPositionChanged: mouse => {
-                    if (!pressed) return;
-                    const y = mapToItem(root, mouse.x, mouse.y).y;
-                    Prefs.albumHeight = Math.round(Math.max(70, Math.min(root.albumCeiling, startHeight + startY - y)));
-                }
-            }
-        }
+            Accessible.role: Accessible.Button
+            Accessible.name: folded ? qsTr("Show albums") : qsTr("Hide albums")
+            Accessible.onPressAction: toggle()
+            Keys.onReturnPressed: toggle()
+            Keys.onEnterPressed: toggle()
+            Keys.onSpacePressed: toggle()
+            function toggle() { Prefs.albumsFolded = !Prefs.albumsFolded; }
+            readonly property bool visualFocus: activeFocus && focusReason !== Qt.MouseFocusReason
+            property int focusReason: Qt.OtherFocusReason
+            onActiveFocusChanged: if (!activeFocus) focusReason = Qt.OtherFocusReason
 
-        Text {
-            Layout.leftMargin: Theme.navIconX
-            Layout.bottomMargin: 11
-            text: qsTr("ALBUMS")
-            color: "#6e7482"
-            font.pixelSize: 9
-            font.weight: Font.DemiBold
-            font.letterSpacing: 1.6
+            Row {
+                x: Theme.navIconX
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 5
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("ALBUMS")
+                    color: albumHeader.lit ? "#a5a9b4" : "#6e7482"
+                    font.pixelSize: 9
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 1.6
+                }
+                Text {
+                    visible: albumHeader.folded && albumList.count > 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: albumList.count
+                    color: "#5b6170"
+                    font.pixelSize: 9
+                    font.weight: Font.DemiBold
+                }
+                Icon {
+                    visible: albumHeader.folded || albumHeader.lit
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "chevron-right"
+                    size: 11
+                    rotation: albumHeader.folded ? 0 : 90
+                    color: albumHeader.lit ? "#a5a9b4" : "#6e7482"
+                }
+            }
+            FocusRing { shown: albumHeader.visualFocus; baseRadius: 4 }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onPressed: albumHeader.focusReason = Qt.MouseFocusReason
+                onClicked: albumHeader.toggle()
+            }
+            HoverHandler { id: headerHover }
         }
 
         // Temporary and pinned albums
@@ -380,8 +399,10 @@ Item {
             id: albumList
             WheelScroller { flickable: albumList }
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(Prefs.albumHeight, root.albumCeiling)
+            Layout.preferredHeight: Prefs.albumsFolded || count === 0 ? 0
+                                    : Math.min(count * root.albumRowPitch - 2, root.albumCap)
             Layout.bottomMargin: 2
+            visible: !Prefs.albumsFolded
             clip: true
             model: Library.sidebarAlbums
             boundsBehavior: Flickable.StopAtBounds
