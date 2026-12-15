@@ -233,10 +233,11 @@ FocusScope {
         width: root.swipeSpan
         // Trackpad travel is a fraction of the screen: the post moves 2x the fingers.
         gain: 2
-        canPrevious: root.neighborIndices.previous >= 0
-        canNext: root.neighborIndices.next >= 0
+        // From a caught post both ways are open here: `dragShown` gives way where no post is.
+        canPrevious: root.neighborIndices.previous >= 0 || root.swipeBase !== 0
+        canNext: root.neighborIndices.next >= 0 || root.swipeBase !== 0
         busy: root.removing || root.morphPhase !== "" || root.closing
-        onOffsetChanged: if (dragging) root.slideX = root.swipeBase + offset
+        onOffsetChanged: if (dragging) root.slideX = root.dragShown(offset)
         // A new drag (not fingers merely landing: only a swipe that has begun) catches a slide
         // still running and holds the post where it stands; quick successive swipes all count.
         // A slide to a neighbor switches to that post right there, and the fingers move it on.
@@ -251,9 +252,11 @@ FocusScope {
                 return;
             }
             swipeSlide.stop();
+            // Where it stands, measured from the post it is heading for: set before the switch,
+            // whose change of neighbors already moves the post by the drag.
+            root.swipeBase = root.slideX + root.swipeStep * root.swipeSpan;
             if (root.swipeStep !== 0)
                 root.landSwipe();
-            root.swipeBase = root.slideX;
         }
         onReleased: (step, velocity) => root.swipeReleased(step, velocity)
     }
@@ -279,6 +282,15 @@ FocusScope {
             if (root.swipeStep !== 0)
                 root.finishSwipe();
         }
+    }
+    /// Where the post stands during a drag `offset` from where it was caught. Past its own place
+    /// toward a side with no post it gives way, and it never goes beyond the post it left.
+    function dragShown(offset) {
+        const x = swipeBase + offset;
+        if (swipeBase === 0)
+            return x;
+        const open = x > 0 ? neighborIndices.previous >= 0 : neighborIndices.next >= 0;
+        return Math.max(-swipeSpan, Math.min(swipeSpan, open ? x : x * 0.3));
     }
     function handleWheel(event) {
         if (event.phase === Qt.NoScrollPhase) {

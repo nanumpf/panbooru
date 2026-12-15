@@ -71,6 +71,8 @@ Item {
         wheel(Qt.ScrollEnd, 0);
     }
     function land() { viewer.landSwipe(); }
+    // The slide's last pixels play out (not measured): the next swipe starts from rest.
+    function rest() { viewer.cancelSwipe(); }
     readonly property int at: viewer.index
     Viewer {
         id: viewer
@@ -204,6 +206,7 @@ private slots:
             start += call(host, "dragStart");
             release += call(host, "release");
             land += call(host, "land");
+            QMetaObject::invokeMethod(host, "rest");
             QCoreApplication::processEvents();
         }
         QCOMPARE(host->property("at").toInt(), from + kSwipes); // every swipe landed

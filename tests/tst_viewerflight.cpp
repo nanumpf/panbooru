@@ -77,6 +77,7 @@ Item {
     property real swipeMost: 0
     readonly property real slideX: viewer.slideX
     readonly property bool sliding: viewer.swipeAnimating
+    readonly property real span: viewer.swipeSpan
     onSlideXChanged: swipeMost = Math.max(swipeMost, slideX)
     function letGo(x, step, velocity) {
         viewer.slideX = x;
@@ -84,9 +85,10 @@ Item {
         viewer.swipeReleased(step, velocity);
     }
     /// Where post `i` is drawn (its offset from its resting place) while it is the current post
-    /// or the one after it.
+    /// or a neighbor of it.
     function where(i) {
-        return viewer.slideX + (viewer.current.id === "g" + i ? 0 : viewer.swipeSpan);
+        const at = viewer.index;
+        return viewer.slideX + (i === at ? 0 : i > at ? viewer.swipeSpan : -viewer.swipeSpan);
     }
     function wheel(phase, dx) {
         viewer.handleWheel({ phase: phase, pixelDelta: Qt.point(dx, 0), angleDelta: Qt.point(0, 0),
@@ -133,12 +135,14 @@ class TstViewerFlight : public QObject
     double where(int post)
     {
         QVariant x;
-        QMetaObject::invokeMethod(m_host, "where", Q_RETURN_ARG(QVariant, x), Q_ARG(QVariant, post));
+        QMetaObject::invokeMethod(m_host, "where", Q_RETURN_ARG(QVariant, x),
+                                  Q_ARG(QVariant, post));
         return x.toDouble();
     }
     void wheel(Qt::ScrollPhase phase, double dx)
     {
-        QMetaObject::invokeMethod(m_host, "wheel", Q_ARG(QVariant, int(phase)), Q_ARG(QVariant, dx));
+        QMetaObject::invokeMethod(m_host, "wheel", Q_ARG(QVariant, int(phase)),
+                                  Q_ARG(QVariant, dx));
     }
     /// The post shown by a swipe's preview ("" while it is hidden).
     QString previewed(const char *name) const
@@ -188,7 +192,8 @@ private slots:
     void init()
     {
         // A broken binding leaves the motion intact and only the picture wrong.
-        QTest::failOnWarning(QRegularExpression(QStringLiteral("TypeError|ReferenceError|Binding loop")));
+        QTest::failOnWarning(
+            QRegularExpression(QStringLiteral("TypeError|ReferenceError|Binding loop")));
         m_window = std::make_unique<QQuickWindow>();
         m_window->resize(1200, 800);
         QQmlComponent component(m_engine.get());
@@ -429,6 +434,44 @@ private slots:
         QTest::newRow("near the new post") << false << 3;
         // Caught before it is halfway: the swipe switched to post 3 and goes back to post 2.
         QTest::newRow("near the old post") << true << 2;
+    }
+
+    // A catch on the way to the last (or first) post: switching there takes the neighbor on that
+    // side away, which must not move the post. Pushing it on to its place follows the fingers
+    // (no rubber band, although there is no post beyond it), and it comes to rest there.
+    void catchOnTheWayToTheEnd()
+    {
+        QFETCH(int, dir);
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        const int first = 2 + dir;
+        const int end = 2 + 2 * dir;
+        letGo(-dir * 450, dir, -dir * 6.0);
+        QTRY_COMPARE_WITH_TIMEOUT(m_host->property("moved").toInt(), first, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!m_host->property("sliding").toBool(), 3000);
+        letGo(-dir * 450, dir, -dir * 0.2);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(where(end)) < 600, 1000);
+        wheel(Qt::ScrollBegin, 0);
+        const double at = where(end);
+        wheel(Qt::ScrollUpdate, -dir * 10); // the post moves 2x the fingers
+        QCOMPARE(m_host->property("moved").toInt(), end);
+        QCOMPARE(where(end), at - dir * 20);
+        wheel(Qt::ScrollUpdate, -dir * 10);
+        QCOMPARE(where(end), at - dir * 40);
+        // Pushed past its place: it gives way there, never beyond the post it left.
+        for (int i = 0; i < 60; ++i)
+            wheel(Qt::ScrollUpdate, -dir * 40);
+        QVERIFY(dir * where(end) < 0);
+        QVERIFY(qAbs(where(end)) < 0.5 * m_host->property("span").toDouble());
+        wheel(Qt::ScrollEnd, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(m_host->property("slideX").toDouble() == 0
+                                     && !m_host->property("sliding").toBool(), 3000);
+        QCOMPARE(m_host->property("moved").toInt(), end);
+    }
+    void catchOnTheWayToTheEnd_data()
+    {
+        QTest::addColumn<int>("dir");
+        QTest::newRow("last post") << 1;
+        QTest::newRow("first post") << -1;
     }
 
     // Two quick swipes: the second starts while the first still slides, and both count.

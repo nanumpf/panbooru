@@ -92,8 +92,8 @@ double springNoOvershootSpeed(double distance, SpringTuning tuning)
 double landingResponse(double speed)
 {
     const double fast = springTuning(Tuning::Snappy).response;
-    const double at = std::clamp((finite(speed) - landingSlowSpeed) / (landingFastSpeed - landingSlowSpeed),
-                                 0.0, 1.0);
+    const double span = landingFastSpeed - landingSlowSpeed;
+    const double at = std::clamp((finite(speed) - landingSlowSpeed) / span, 0.0, 1.0);
     return landingSlow + (fast - landingSlow) * at;
 }
 

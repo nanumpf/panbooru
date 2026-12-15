@@ -33,7 +33,8 @@
 /// motion then lands on its target in the same call, and still emits `settled`.
 /// `epsilon` is how close counts as arrived (default 0.5, a half pixel; use a small one for a
 /// 0..1 progress value). `noOvershootSpeed(distance)` is the fastest start toward a target that
-/// far away which does not pass it (Snappy, Scroll and Flight; Soft and Rebound always overshoot a little).
+/// far away which does not pass it (Snappy, Scroll and Flight; Soft and Rebound always
+/// overshoot a little).
 /// `response` (seconds, smaller = stiffer) replaces the tuning's own; 0 goes back to it.
 /// `landingResponse(speed)` is the one for a swiped post released at `speed` toward its spot.
 /// `advance(seconds)` is one step by hand, what the frame tick calls (tests use it).
