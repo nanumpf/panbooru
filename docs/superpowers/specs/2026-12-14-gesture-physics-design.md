@@ -80,8 +80,9 @@ The owner approved approach 1.
    The viewer switches to the neighbor while the slide still has a few pixels to go, or when a
    new drag catches it, and the rest of the motion carries on measured from the new post. Both
    neighbors have previews during a swipe, because a quick second one still shows the first.
-   A catch holds the post: it stops where it is when the fingers land (a gesture begins) and
-   then moves with the fingers only. Lifted without a swipe, it goes on to the nearer post.)
+   A catch holds the post: once a new swipe has begun (fingers merely landing or resting do
+   not count, owner's call) it stops where it is and moves with the fingers only. Let go without
+   a swipe of its own, it goes on to the nearer post.)
 2. **Zoomed image.** A thrown pan glides on with the drag's release velocity. Past the edge the
    image resists while dragged (rubber band) and springs back on release; a glide that reaches
    the edge turns into that spring. Double-click and Cmd/Ctrl+wheel zoom spring to their target

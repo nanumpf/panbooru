@@ -377,9 +377,34 @@ private slots:
         QCOMPARE(m_host->property("moved").toInt(), 3);
     }
 
-    // Fingers landing stop the slide where it is; lifted without a swipe, the post goes on to
-    // whichever post is nearer.
-    void touchDownHoldsTheSlide()
+    // Fingers landing or resting (a gesture begins, then ends with no swipe) leave the slide
+    // alone, also right after the release, as a flick's lift-off can; only a swipe catches it.
+    void touchingDoesNotCatch()
+    {
+        QFETCH(bool, early);
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        letGo(-450, 1, -6.0);
+        if (!early)
+            QTRY_VERIFY_WITH_TIMEOUT(where(3) < 500, 1000);
+        const double at = where(3);
+        wheel(Qt::ScrollBegin, 0);
+        wheel(Qt::ScrollUpdate, -2); // under the axis lock
+        QVERIFY(m_host->property("sliding").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(where(3) < at - 20, 1000);
+        wheel(Qt::ScrollEnd, 0);
+        QTRY_COMPARE_WITH_TIMEOUT(m_host->property("moved").toInt(), 3, 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(!m_host->property("sliding").toBool(), 1000);
+        QCOMPARE(where(3), 0.0);
+    }
+    void touchingDoesNotCatch_data()
+    {
+        QTest::addColumn<bool>("early");
+        QTest::newRow("right after the release") << true;
+        QTest::newRow("halfway") << false;
+    }
+
+    // A caught post let go without a swipe of its own goes on to the nearer post.
+    void caughtAndLetGoGoesToTheNearerPost()
     {
         QFETCH(bool, early);
         QFETCH(int, lands);
@@ -388,23 +413,22 @@ private slots:
         if (!early)
             QTRY_VERIFY_WITH_TIMEOUT(where(3) < 500, 1000);
         wheel(Qt::ScrollBegin, 0);
+        wheel(Qt::ScrollUpdate, -10); // past the axis lock
         const double at = where(3);
-        QVERIFY(at > 20 && at < 1200);
         QTest::qWait(100);
         QCOMPARE(where(3), at);
-        QVERIFY(!m_host->property("sliding").toBool());
-        QCOMPARE(previewed("swipeNext"), QStringLiteral("g3"));
         wheel(Qt::ScrollEnd, 0);
         QTRY_VERIFY_WITH_TIMEOUT(m_host->property("slideX").toDouble() == 0
                                      && !m_host->property("sliding").toBool(), 3000);
-        QTRY_COMPARE_WITH_TIMEOUT(m_host->property("moved").toInt(), lands, 1000);
+        QCOMPARE(m_host->property("moved").toInt(), lands);
     }
-    void touchDownHoldsTheSlide_data()
+    void caughtAndLetGoGoesToTheNearerPost_data()
     {
         QTest::addColumn<bool>("early");
         QTest::addColumn<int>("lands");
         QTest::newRow("near the new post") << false << 3;
-        QTest::newRow("near the old post") << true << -1;
+        // Caught before it is halfway: the swipe switched to post 3 and goes back to post 2.
+        QTest::newRow("near the old post") << true << 2;
     }
 
     // Two quick swipes: the second starts while the first still slides, and both count.

@@ -29,8 +29,6 @@
 /// direction, offset >= 24 px); never toward a side with no neighbor, and never after a flick
 /// back toward the start (that springs back, however far the drag got). Momentum after that, a
 /// gesture begun while `busy`, and the rest of a `cancel`led gesture are ignored.
-/// `touched` goes out when a gesture begins (on macOS fingers resting on the trackpad begin
-/// one), `letGo` when it ends without a `released` (no swipe, or a vertical one).
 ///
 /// Finger travel (macOS, `TrackpadFingers`): `fingerTravel(dxMm, timeMs)` during a gesture. From
 /// the first call in a gesture, the horizontal travel comes only from the fingers, at
@@ -108,8 +106,6 @@ signals:
     void offsetChanged();
     void draggingChanged();
     void released(int step, double velocity);
-    void touched();
-    void letGo();
 
 private:
     enum class State { Idle, Undecided, Horizontal, Ignored };
@@ -142,5 +138,4 @@ private:
     double m_offset = 0;
     QList<Sample> m_samples;
     double m_wheelRemainder = 0;
-    bool m_touching = false; // between `touched` and `released` / `letGo`
 };

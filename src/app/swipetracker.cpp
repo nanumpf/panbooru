@@ -129,7 +129,6 @@ void SwipeTracker::release()
     const int step = m_offset != 0 && neighbor && !flickBack && (far || flick) ? direction : 0;
     // `released` goes out while `dragging` is still true, so a handler can start what follows
     // (the slide) before bindings on `dragging` see the drag end: no gap between the two.
-    m_touching = false;
     emit released(step, v);
     setState(State::Ignored); // momentum of this gesture
     m_samples.clear();
@@ -152,11 +151,8 @@ bool SwipeTracker::feed(int phase, double dx, double dy, bool inverted, double t
         m_fingerSpeed = 0;
         setOffset(0);
         setState(m_busy ? State::Ignored : State::Undecided);
-        m_touching = m_state == State::Undecided;
-        if (m_touching) {
+        if (m_state == State::Undecided)
             m_samples.append({timeMs, 0});
-            emit touched();
-        }
         return true;
     case Qt::ScrollUpdate:
         if (m_state == State::Idle || m_state == State::Ignored)
@@ -175,10 +171,6 @@ bool SwipeTracker::feed(int phase, double dx, double dy, bool inverted, double t
         }
         if (m_state == State::Undecided)
             setState(phase == Qt::ScrollEnd ? State::Idle : State::Ignored);
-        if (m_touching) {
-            m_touching = false;
-            emit letGo();
-        }
         return m_state != State::Idle || phase == Qt::ScrollEnd;
     default:
         return false;
@@ -253,7 +245,6 @@ void SwipeTracker::cancel()
 {
     if (m_state == State::Idle)
         return;
-    m_touching = false;
     m_samples.clear();
     m_rawX = m_rawY = 0;
     setState(State::Ignored);
