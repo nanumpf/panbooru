@@ -359,7 +359,7 @@ Item {
             }
         }
 
-        // The ALBUMS header folds the album section (remembered in Prefs). While folded it shows
+        // The Albums header folds the album section (remembered in Prefs). While folded it shows
         // how many albums are hidden; the chevron shows on hover and while folded.
         Item {
             id: albumHeader
@@ -387,18 +387,19 @@ Item {
                 spacing: 5
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("ALBUMS")
+                    text: qsTr("Albums")
                     color: albumHeader.lit ? "#a5a9b4" : "#6e7482"
-                    font.pixelSize: 11
+                    font.pixelSize: 12
+                    font.family: Theme.fontFamily
                     font.weight: Font.DemiBold
-                    font.letterSpacing: 1.0
                 }
                 Text {
                     visible: albumHeader.folded && albumList.count > 0
                     anchors.verticalCenter: parent.verticalCenter
                     text: albumList.count
                     color: "#5b6170"
-                    font.pixelSize: 11
+                    font.pixelSize: 12
+                    font.family: Theme.fontFamily
                     font.weight: Font.DemiBold
                 }
                 Icon {
