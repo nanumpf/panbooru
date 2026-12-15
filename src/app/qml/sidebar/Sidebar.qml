@@ -389,23 +389,23 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("ALBUMS")
                     color: albumHeader.lit ? "#a5a9b4" : "#6e7482"
-                    font.pixelSize: 9
+                    font.pixelSize: 11
                     font.weight: Font.DemiBold
-                    font.letterSpacing: 1.6
+                    font.letterSpacing: 1.0
                 }
                 Text {
                     visible: albumHeader.folded && albumList.count > 0
                     anchors.verticalCenter: parent.verticalCenter
                     text: albumList.count
                     color: "#5b6170"
-                    font.pixelSize: 9
+                    font.pixelSize: 11
                     font.weight: Font.DemiBold
                 }
                 Icon {
                     visible: albumHeader.folded || albumHeader.lit
                     anchors.verticalCenter: parent.verticalCenter
                     name: "chevron-right"
-                    size: 11
+                    size: 12
                     rotation: albumHeader.folded ? 0 : 90
                     color: albumHeader.lit ? "#a5a9b4" : "#6e7482"
                 }
