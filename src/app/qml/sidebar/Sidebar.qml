@@ -382,7 +382,6 @@ Item {
             Layout.fillWidth: true
             Layout.preferredHeight: 22
             Layout.topMargin: 14
-            Layout.bottomMargin: 5 * root.albumFold
             readonly property bool folded: Prefs.albumsFolded
             readonly property bool lit: headerHover.hovered || visualFocus
             activeFocusOnTab: true
@@ -437,79 +436,86 @@ Item {
             HoverHandler { id: headerHover }
         }
 
-        // Temporary and pinned albums
-        ListView {
-            id: albumList
-            WheelScroller { flickable: albumList }
+        // Temporary and pinned albums, in a drawer that folds under the header. The drawer's
+        // height is the one animated value, kept to whole pixels here: layouts snap sizes to the
+        // pixel grid, and a fractional height left a last pixel that snapped away on the final
+        // frame. The list inside keeps its full height and is only clipped.
+        Item {
+            id: albumDrawer
             Layout.fillWidth: true
-            // Not rounded, and the margin folds with the list: the header then glides all the way
-            // into place instead of stepping by a pixel at the end (the list leaving the layout
-            // takes its margin with it). At rest the fold is 0 or 1, so positions are whole pixels.
-            Layout.preferredHeight: fullHeight * root.albumFold
-            Layout.bottomMargin: 2 * root.albumFold
-            readonly property real fullHeight: count === 0 ? 0
-                                               : Math.min(count * root.albumRowPitch - 2, root.albumCap)
-            visible: root.albumFold > 0
+            readonly property int fullHeight: albumList.count === 0 ? 0 : 5 + Math.ceil(albumList.fullHeight) + 2
+            Layout.preferredHeight: Math.floor(fullHeight * root.albumFold)
             clip: true
-            model: Library.sidebarAlbums
-            boundsBehavior: Flickable.StopAtBounds
-            spacing: 2
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
-            delegate: AlbumRow {
-                id: albumRow
-                required property var modelData
-                readonly property bool pinned: modelData.kind === "pinned"
-                width: ListView.view.width - 4
-                label: modelData.name
-                readonly property var face: CollectionData.albumFace(modelData)
-                coverSource: CollectionData.faceSource(face)
-                coverBlurred: CollectionData.faceBlurred(face)
-                kind: modelData.kind
-                active: Router.page === "album" && Router.params.id === modelData.id
-                dropTarget: root.dropTarget === modelData.id
-                closable: !pinned
-                closeLabel: qsTr("Close album")
-                onActivated: Shell.activateAlbum(modelData.id)
-                onCloseRequested: Shell.closeTemporary(modelData.id)
-                onMiddleClicked: {
-                    if (!pinned) Shell.closeTemporary(modelData.id);
-                    else if (active) Shell.returnToPrevious();
-                }
-                onContextRequested: (x, y) => {
-                    const pins = Library.albumSidebar.pinned || [];
-                    const at = pins.indexOf(modelData.id);
-                    const items = [
-                        { id: "open", label: qsTr("Open"), icon: "external" },
-                        { id: pinned ? "unpin" : "pin", label: pinned ? qsTr("Unpin") : qsTr("Pin"), icon: "pin" }
-                    ];
-                    if (pinned) {
-                        items.push({ id: "up", label: qsTr("Move up"), icon: "up", disabled: at <= 0 });
-                        items.push({ id: "down", label: qsTr("Move down"), icon: "up", disabled: at >= pins.length - 1 });
-                    } else {
-                        items.push({ id: "close", label: qsTr("Close"), icon: "x", separator: true });
+            ListView {
+                id: albumList
+                WheelScroller { flickable: albumList }
+                width: parent.width
+                y: 5
+                height: fullHeight
+                visible: root.albumFold > 0   // folded rows take no keyboard focus
+                readonly property real fullHeight: count === 0 ? 0
+                                                   : Math.min(count * root.albumRowPitch - 2, root.albumCap)
+                clip: true
+                model: Library.sidebarAlbums
+                boundsBehavior: Flickable.StopAtBounds
+                spacing: 2
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
+                delegate: AlbumRow {
+                    id: albumRow
+                    required property var modelData
+                    readonly property bool pinned: modelData.kind === "pinned"
+                    width: ListView.view.width - 4
+                    label: modelData.name
+                    readonly property var face: CollectionData.albumFace(modelData)
+                    coverSource: CollectionData.faceSource(face)
+                    coverBlurred: CollectionData.faceBlurred(face)
+                    kind: modelData.kind
+                    active: Router.page === "album" && Router.params.id === modelData.id
+                    dropTarget: root.dropTarget === modelData.id
+                    closable: !pinned
+                    closeLabel: qsTr("Close album")
+                    onActivated: Shell.activateAlbum(modelData.id)
+                    onCloseRequested: Shell.closeTemporary(modelData.id)
+                    onMiddleClicked: {
+                        if (!pinned) Shell.closeTemporary(modelData.id);
+                        else if (active) Shell.returnToPrevious();
                     }
-                    // Not offered inside a safe workspace (docs/SAFE-MODE-PLAN.md §6).
-                    if (!Workspace.safeMode)
-                        items.push({ id: "safe", label: qsTr("Show in safe mode"), icon: "rating",
-                                     checked: modelData.showInSafeMode === true, separator: true });
-                    menu.show(albumRow, x, y, items, function (action) {
-                        const id = modelData.id;
-                        if (action === "open") Shell.activateAlbum(id);
-                        else if (action === "pin") Library.pinAlbum(id, true, 0);
-                        else if (action === "unpin") Library.pinAlbum(id, false);
-                        else if (action === "up") root.moveAlbum(id, -1);
-                        else if (action === "down") root.moveAlbum(id, 1);
-                        else if (action === "close") Shell.closeTemporary(id);
-                        else if (action === "safe" && !Workspace.safeMode)
-                            AlbumsController.setShowInSafeMode(id, modelData.showInSafeMode !== true);
-                    });
-                }
-                DropArea {
-                    anchors.fill: parent
-                    keys: [root.dropMime]
-                    onEntered: drag => { root.dropTarget = albumRow.modelData.id; drag.accepted = true; }
-                    onExited: if (root.dropTarget === albumRow.modelData.id) root.dropTarget = ""
-                    onDropped: drop => { root.dropTarget = ""; root.dropped(drop, albumRow.modelData.id); }
+                    onContextRequested: (x, y) => {
+                        const pins = Library.albumSidebar.pinned || [];
+                        const at = pins.indexOf(modelData.id);
+                        const items = [
+                            { id: "open", label: qsTr("Open"), icon: "external" },
+                            { id: pinned ? "unpin" : "pin", label: pinned ? qsTr("Unpin") : qsTr("Pin"), icon: "pin" }
+                        ];
+                        if (pinned) {
+                            items.push({ id: "up", label: qsTr("Move up"), icon: "up", disabled: at <= 0 });
+                            items.push({ id: "down", label: qsTr("Move down"), icon: "up", disabled: at >= pins.length - 1 });
+                        } else {
+                            items.push({ id: "close", label: qsTr("Close"), icon: "x", separator: true });
+                        }
+                        // Not offered inside a safe workspace (docs/SAFE-MODE-PLAN.md §6).
+                        if (!Workspace.safeMode)
+                            items.push({ id: "safe", label: qsTr("Show in safe mode"), icon: "rating",
+                                         checked: modelData.showInSafeMode === true, separator: true });
+                        menu.show(albumRow, x, y, items, function (action) {
+                            const id = modelData.id;
+                            if (action === "open") Shell.activateAlbum(id);
+                            else if (action === "pin") Library.pinAlbum(id, true, 0);
+                            else if (action === "unpin") Library.pinAlbum(id, false);
+                            else if (action === "up") root.moveAlbum(id, -1);
+                            else if (action === "down") root.moveAlbum(id, 1);
+                            else if (action === "close") Shell.closeTemporary(id);
+                            else if (action === "safe" && !Workspace.safeMode)
+                                AlbumsController.setShowInSafeMode(id, modelData.showInSafeMode !== true);
+                        });
+                    }
+                    DropArea {
+                        anchors.fill: parent
+                        keys: [root.dropMime]
+                        onEntered: drag => { root.dropTarget = albumRow.modelData.id; drag.accepted = true; }
+                        onExited: if (root.dropTarget === albumRow.modelData.id) root.dropTarget = ""
+                        onDropped: drop => { root.dropTarget = ""; root.dropped(drop, albumRow.modelData.id); }
+                    }
                 }
             }
         }
