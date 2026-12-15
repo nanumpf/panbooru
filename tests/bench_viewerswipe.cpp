@@ -70,7 +70,7 @@ Item {
         wheel(Qt.ScrollUpdate, -300);
         wheel(Qt.ScrollEnd, 0);
     }
-    function land() { viewer.finishSwipe(); }
+    function land() { viewer.landSwipe(); }
     readonly property int at: viewer.index
     Viewer {
         id: viewer

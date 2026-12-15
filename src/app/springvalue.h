@@ -25,6 +25,8 @@
 /// `jump(x)` puts value and target at `x` without motion; neither emits `settled`.
 /// `settled` is emitted once when a motion reaches its target by itself; the value is then
 /// exactly the target. `valueChanged` for that last step comes while `running` is still true.
+/// `shift(d)` moves value and target by `d` and keeps the motion going: the same motion measured
+/// from another origin.
 /// A motion asked for at the target with no velocity settles at once.
 ///
 /// `enabled` is false when the system asks for reduced motion (set it to override): every
@@ -70,6 +72,7 @@ public:
     Q_INVOKABLE void start(double velocity);
     Q_INVOKABLE void stop();
     Q_INVOKABLE void jump(double value);
+    Q_INVOKABLE void shift(double delta);
     Q_INVOKABLE double noOvershootSpeed(double distance) const;
     Q_INVOKABLE double landingResponse(double speed) const;
     Q_INVOKABLE void advance(double seconds);

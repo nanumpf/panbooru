@@ -212,6 +212,28 @@ private slots:
         QCOMPARE(spring.response(), 0.0);
     }
 
+    // The same motion measured from another origin: what is left to go and the speed stay.
+    void shiftKeepsTheMotion()
+    {
+        SpringValue spring;
+        spring.setEnabled(true);
+        QSignalSpy settled(&spring, &SpringValue::settled);
+        QSignalSpy running(&spring, &SpringValue::runningChanged);
+        spring.setTarget(-100);
+        spring.advance(0.05);
+        const double left = spring.target() - spring.value();
+        const double v = spring.velocity();
+        spring.shift(100);
+        QCOMPARE(spring.target(), 0.0);
+        QCOMPARE(spring.target() - spring.value(), left);
+        QCOMPARE(spring.velocity(), v);
+        QVERIFY(spring.running());
+        QCOMPARE(running.count(), 1);
+        steps(spring, 40);
+        QCOMPARE(spring.value(), 0.0);
+        QCOMPARE(settled.count(), 1);
+    }
+
     void tickerDrives()
     {
         SpringValue spring;

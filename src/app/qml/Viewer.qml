@@ -199,14 +199,18 @@ FocusScope {
     readonly property real backdropParallax: 0.4
     /// Rubber-banding past the first or last post: no neighbor slides in, and the background stays
     /// put (only the post moves), so no void opens beside it.
-    readonly property bool swipeAtEnd: slideX !== 0 && swipeNeighbor === null && swipeHeld === null
-    /// The neighbor in the direction of the drag (or of the running slide), for the preview.
-    readonly property int swipeDir: swipeStep !== 0 ? swipeStep : (slideX < 0 ? 1 : -1)
-    readonly property var swipeNeighbor: swipe.dragging || swipeAnimating
-        ? postAt(stepTarget(swipeDir)) : null
-    /// The post a landed swipe moved to: its preview stays on top until the stage shows it
-    /// (checked after the stage's bindings have caught up), at most `swipeHeldTimer` long.
+    readonly property bool swipeAtEnd: slideX !== 0
+        && (slideX > 0 ? neighborIndices.previous : neighborIndices.next) < 0
+    /// The neighbors have their previews in place. Both: a quick second swipe starts while the
+    /// post the first one left is still on screen on the other side.
+    readonly property bool swipeMoving: swipe.dragging || swipeAnimating
+    /// The post a landed swipe moved to: its preview stays on top (and moves with the stage)
+    /// until the stage shows it (checked after the stage's bindings have caught up), at most
+    /// `swipeHeldTimer` long.
     property var swipeHeld: null
+    /// The post a landing swipe is leaving, while the viewer switches: keeps its decoded still
+    /// alive until the preview beside the new post has it.
+    property var swipeLeft: null
     readonly property bool _swipeLanded: swipeHeld !== null && stage.post !== null
                                          && stage.post.id === swipeHeld.id && !stage.loading
     on_SwipeLandedChanged: if (_swipeLanded) Qt.callLater(_releaseSwipeHeld)
@@ -231,10 +235,10 @@ FocusScope {
         canNext: root.neighborIndices.next >= 0
         busy: root.removing || root.morphPhase !== "" || root.closing
         onOffsetChanged: if (dragging) root.slideX = offset + swipeCarry.value
-        // A new drag lands a slide still running and takes over, also from a landed swipe still
-        // waiting for its post: quick successive swipes all count. A spring-back it catches is
-        // not dropped: what is left of it (`swipeCarry`) keeps springing to rest under the drag,
-        // so the post goes on from where it is.
+        // A new drag takes over a slide still running: quick successive swipes all count. A slide
+        // to a neighbor switches to that post right there. What is left of the slide
+        // (`swipeCarry`) keeps springing to rest under the drag, so the post goes on from where
+        // it is.
         onDraggingChanged: {
             if (!dragging) {
                 // A drag that ended without a release (dropped by the tracker) leaves nothing
@@ -245,16 +249,17 @@ FocusScope {
                 }
                 return;
             }
-            if (root.swipeStep !== 0) {
-                root.finishSwipe();
-            } else if (swipeSlide.running) {
+            if (root.swipeStep !== 0)
+                root.landSwipe();
+            if (swipeSlide.running) {
                 const v = swipeSlide.velocity;
+                swipeCarry.tuning = swipeSlide.tuning;
+                swipeCarry.response = swipeSlide.response;
                 swipeSlide.stop();
                 swipeCarry.jump(root.slideX);
                 swipeCarry.target = 0;
                 swipeCarry.start(v);
             }
-            root.swipeHeld = null;
         }
         onReleased: (step, velocity) => root.swipeReleased(step, velocity)
     }
@@ -267,17 +272,23 @@ FocusScope {
     SpringValue {
         id: swipeSlide
         enabled: !root.reducedMotion
-        onValueChanged: if (running) root.slideX = value
+        onValueChanged: {
+            if (!running)
+                return;
+            root.slideX = value;
+            // All but there: switch to the post now and let the last few pixels play out.
+            if (root.swipeStep !== 0 && value !== target && Math.abs(target - value) < 4)
+                root.landSwipe();
+        }
         onSettled: {
             root.slideX = value;
             if (root.swipeStep !== 0)
                 root.finishSwipe();
         }
     }
-    /// The rest of a spring-back that a new drag caught: added to the drag's offset.
+    /// The rest of a slide or spring-back that a new drag caught: added to the drag's offset.
     SpringValue {
         id: swipeCarry
-        tuning: SpringValue.Rebound
         enabled: !root.reducedMotion
         onValueChanged: if (running && swipe.dragging) root.slideX = swipe.offset + value
     }
@@ -294,6 +305,8 @@ FocusScope {
     }
     /// `velocity`: the post's speed at lift-off in px per ms (+ = moving right).
     function swipeReleased(step, velocity) {
+        // The post moves as fast as the fingers and what is left of a caught slide together.
+        const speed = (velocity || 0) * 1000 + swipeCarry.velocity;
         swipeSlide.stop();
         swipeCarry.jump(0);
         // The posts may have changed during the drag: ask again.
@@ -310,7 +323,7 @@ FocusScope {
         const to = go ? -step * swipeSpan : 0;
         const way = Math.sign(to - slideX);
         // px per second toward where it is going (negative: the fingers were moving away).
-        let toward = way * (velocity || 0) * 1000;
+        let toward = way * speed;
         swipeSlide.tuning = go ? SpringValue.Snappy : SpringValue.Rebound;
         // The fingers set the pace: a flick lands in about 250 ms, a slow push glides in.
         swipeSlide.response = go ? swipeSlide.landingResponse(toward) : 0;
@@ -323,12 +336,26 @@ FocusScope {
             toward = Math.max(-4000, Math.min(toward, 4000, limit / 2));
         }
         swipeSlide.jump(slideX);
-        // Onto the neighbor the slide is over once it is within a few pixels (the landing
-        // hands over to the neighbor's preview standing at rest).
-        swipeSlide.epsilon = go ? 4 : 0.5;
         swipeSlide.target = to;
         swipeSlide.start(way * toward);
     }
+    /// Switches to the neighbor the running slide is heading for without touching the motion: the
+    /// slide goes on, now measured from that post, to its resting place.
+    function landSwipe() {
+        const s = swipeStep;
+        const post = postAt(stepTarget(s));
+        if (!swipeSlide.running || !post) {
+            finishSwipe();
+            return;
+        }
+        swipeHeld = post;
+        swipeLeft = current;
+        swipeStep = 0;
+        swipeSlide.shift(-swipeSlide.target);
+        move(s, true);
+        swipeLeft = null;
+    }
+    /// Ends the slide at once, on its neighbor if it was heading for one.
     function finishSwipe() {
         const s = swipeStep;
         swipeHeld = s !== 0 ? postAt(stepTarget(s)) : null;
@@ -959,6 +986,7 @@ FocusScope {
     }
     NeighborWarm { post: root.postAt(root.neighborIndices.previous) }
     NeighborWarm { post: root.postAt(root.neighborIndices.next) }
+    NeighborWarm { post: root.swipeLeft }
     // The neighbors' backdrop thumbs, decoded ahead the same way (same URL and sourceSize as
     // ViewerBackdrop's layers), so a step finds them in the cache and the backdrop swaps on the
     // same frame as the artwork instead of a few frames later.
@@ -1000,35 +1028,43 @@ FocusScope {
         shift: root.swipeAtEnd ? 0 : -root.slideX * root.backdropParallax
         overscan: root.swipeSpan * root.backdropParallax
     }
-    // The neighbor's backdrop, sliding in beside it (and standing in after a landed swipe, like
-    // the preview). It switches at once: no crossfade between neighbors. The backdrop itself sits
-    // where the preview does, sized like the current one, so nothing changes when the swipe lands;
-    // only its clip reaches across the gap between the posts to meet the current backdrop at a
-    // hairline (the blur's overscan fills that strip).
-    Item {
-        visible: swipePreview.visible && root.backdropIn
-        x: root.swipeHeld ? 0 : root.swipeDir > 0 ? root.slideX + parent.width : root.slideX - root.swipeSpan
-        width: root.swipeHeld ? parent.width : root.swipeSpan
-        height: parent.height
+    // A swipe preview's backdrop: a neighbor's, sliding in beside the current one, or (`side` 0)
+    // the landed post's, standing in over the stage's. It switches at once: no crossfade between
+    // neighbors. The backdrop itself sits where the preview does, sized like the current one, so
+    // nothing changes when the swipe lands; only a neighbor's clip reaches across the gap between
+    // the posts to meet the current backdrop at a hairline (the blur's overscan fills that strip).
+    component SwipeBackdrop: Item {
+        id: swipeBackdrop
+        property SwipePreview preview: null
+        property int side: 0
+        visible: preview.visible && root.backdropIn
+        x: side > 0 ? root.slideX + root.width : side < 0 ? root.slideX - root.swipeSpan
+           : root.swipeAtEnd ? 0 : root.slideX
+        width: side !== 0 ? root.swipeSpan : root.width
+        height: root.height
         clip: true
 
         ViewerBackdrop {
-            x: swipePreview.x - parent.x
+            readonly property real at: swipeBackdrop.side !== 0 ? swipeBackdrop.preview.x : swipeBackdrop.x
+            x: at - swipeBackdrop.x
             width: root.width
             height: parent.height
-            source: swipePreview.thumbUrl
+            source: swipeBackdrop.preview.thumbUrl
             quickLoadMs: 1000000
-            shift: -swipePreview.x * root.backdropParallax
+            shift: -at * root.backdropParallax
             overscan: root.swipeSpan * root.backdropParallax
         }
         Rectangle {
-            visible: !root.swipeHeld
-            x: root.swipeDir > 0 ? 0 : parent.width - width
+            visible: swipeBackdrop.side !== 0
+            x: swipeBackdrop.side > 0 ? 0 : parent.width - width
             width: 1
             height: parent.height
             color: Qt.rgba(1, 1, 1, 0.15)
         }
     }
+    SwipeBackdrop { preview: previousPreview; side: -1 }
+    SwipeBackdrop { preview: nextPreview; side: 1 }
+    SwipeBackdrop { preview: heldPreview }
 
     ViewerStage {
         id: stage
@@ -1046,19 +1082,36 @@ FocusScope {
         onInteracted: root.revealControls()
     }
 
-    // The neighbor sliding in with a trackpad swipe, then standing in until the stage shows it.
-    SwipePreview {
-        id: swipePreview
-        width: parent.width
-        height: parent.height
-        post: root.swipeHeld || root.swipeNeighbor
-        visible: post !== null
-        x: root.swipeHeld ? 0 : root.slideX + root.swipeDir * root.swipeSpan
+    // The neighbors on both sides during a trackpad swipe, and the post it landed on, standing in
+    // until the stage shows it.
+    component StagePreview: SwipePreview {
+        width: root.width
+        height: root.height
         library: root.library
-        stage: stage
-        areaWidth: stage.width - root.reserved
-        areaHeight: stage.height
-        videoBarSpace: stage.videoBarSpace
+        stage: root.stage // the id alone would be this property
+        areaWidth: root.stage.width - root.reserved
+        areaHeight: root.stage.height
+        videoBarSpace: root.stage.videoBarSpace
+    }
+    StagePreview {
+        id: previousPreview
+        objectName: "swipePrevious"
+        post: root.swipeMoving ? root.postAt(root.neighborIndices.previous) : null
+        visible: post !== null && root.slideX > 0
+        x: root.slideX - root.swipeSpan
+    }
+    StagePreview {
+        id: nextPreview
+        objectName: "swipeNext"
+        post: root.swipeMoving ? root.postAt(root.neighborIndices.next) : null
+        visible: post !== null && root.slideX < 0
+        x: root.slideX + root.swipeSpan
+    }
+    StagePreview {
+        id: heldPreview
+        post: root.swipeHeld
+        visible: post !== null
+        x: root.slideX
     }
 
     // The flying copy of the artwork for the open/close morph.

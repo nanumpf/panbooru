@@ -18,6 +18,7 @@
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 
 #include <memory>
@@ -82,6 +83,15 @@ Item {
         swipeMost = x;
         viewer.swipeReleased(step, velocity);
     }
+    /// Where post `i` is drawn (its offset from its resting place) while it is the current post
+    /// or the one after it.
+    function where(i) {
+        return viewer.slideX + (viewer.current.id === "g" + i ? 0 : viewer.swipeSpan);
+    }
+    function wheel(phase, dx) {
+        viewer.handleWheel({ phase: phase, pixelDelta: Qt.point(dx, 0), angleDelta: Qt.point(0, 0),
+                             inverted: true, modifiers: Qt.NoModifier });
+    }
     Viewer {
         id: viewer
         anchors.fill: parent
@@ -119,6 +129,24 @@ class TstViewerFlight : public QObject
     {
         QMetaObject::invokeMethod(m_host, "letGo", Q_ARG(QVariant, x), Q_ARG(QVariant, step),
                                   Q_ARG(QVariant, velocity));
+    }
+    double where(int post)
+    {
+        QVariant x;
+        QMetaObject::invokeMethod(m_host, "where", Q_RETURN_ARG(QVariant, x), Q_ARG(QVariant, post));
+        return x.toDouble();
+    }
+    void wheel(Qt::ScrollPhase phase, double dx)
+    {
+        QMetaObject::invokeMethod(m_host, "wheel", Q_ARG(QVariant, int(phase)), Q_ARG(QVariant, dx));
+    }
+    /// The post shown by a swipe's preview ("" while it is hidden).
+    QString previewed(const char *name) const
+    {
+        const auto *item = m_host->findChild<QQuickItem *>(QLatin1String(name));
+        if (!item || !item->isVisible())
+            return {};
+        return item->property("post").toMap().value("id").toString();
     }
     bool escape()
     {
@@ -159,6 +187,8 @@ private slots:
     // A fresh viewer, opening.
     void init()
     {
+        // A broken binding leaves the motion intact and only the picture wrong.
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("TypeError|ReferenceError|Binding loop")));
         m_window = std::make_unique<QQuickWindow>();
         m_window->resize(1200, 800);
         QQmlComponent component(m_engine.get());
@@ -297,6 +327,72 @@ private slots:
         QTest::addColumn<double>("velocity");
         QTest::newRow("at rest") << 0.0;
         QTest::newRow("flicked back") << 8.0;
+    }
+
+    // The slide creeps all the way in: no jump over the last few pixels.
+    void swipeLandsWithoutAJump()
+    {
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        letGo(-450, 1, -0.2);
+        double last = where(3);
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < 3000) {
+            QTest::qWait(1);
+            const double x = where(3);
+            if (x == 0)
+                break;
+            QVERIFY2(x <= last, qPrintable(QString::number(x - last)));
+            last = x;
+        }
+        QCOMPARE(where(3), 0.0);
+        QVERIFY2(last < 2, qPrintable(QString::number(last)));
+        QTRY_VERIFY_WITH_TIMEOUT(!m_host->property("sliding").toBool(), 1000);
+        QCOMPARE(m_host->property("moved").toInt(), 3);
+    }
+
+    // A new drag catches the slide where it is: the swipe counts, the post goes on from there
+    // with the one it replaces still beside it, and it comes to rest.
+    void newDragCatchesTheSlide()
+    {
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        letGo(-450, 1, -0.2);
+        QTRY_VERIFY_WITH_TIMEOUT(where(3) < 600, 1000);
+        const double at = where(3);
+        QVERIFY(at > 100);
+        QCOMPARE(previewed("swipeNext"), QStringLiteral("g3"));
+        wheel(Qt::ScrollBegin, 0);
+        wheel(Qt::ScrollUpdate, -10); // the post moves 2x the fingers
+        QCOMPARE(m_host->property("moved").toInt(), 3);
+        QCOMPARE(where(3), at - 20);
+        QCOMPARE(previewed("swipePrevious"), QStringLiteral("g2"));
+        // The drag ends without a swipe of its own.
+        wheel(Qt::ScrollEnd, 0);
+        QVERIFY(where(3) > 50);
+        QTRY_VERIFY_WITH_TIMEOUT(!m_host->property("sliding").toBool(), 3000);
+        QCOMPARE(where(3), 0.0);
+        QCOMPARE(m_host->property("moved").toInt(), 3);
+    }
+
+    // Two quick swipes: the second starts while the first still slides, and both count.
+    void quickSwipesAllCount()
+    {
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        letGo(-450, 1, -0.2);
+        QTRY_VERIFY_WITH_TIMEOUT(where(3) < 600, 1000);
+        wheel(Qt::ScrollBegin, 0);
+        QTest::qWait(10);
+        wheel(Qt::ScrollUpdate, -40);
+        QTest::qWait(10);
+        wheel(Qt::ScrollUpdate, -40);
+        const double at = where(3);
+        QVERIFY(at > 0); // the first post is still on screen, left of the second
+        wheel(Qt::ScrollEnd, 0);
+        QCOMPARE(where(3), at);
+        QCOMPARE(previewed("swipePrevious"), QStringLiteral("g2"));
+        QTRY_COMPARE_WITH_TIMEOUT(m_host->property("moved").toInt(), 4, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!m_host->property("sliding").toBool(), 1000);
+        QCOMPARE(m_host->property("slideX").toDouble(), 0.0);
     }
 };
 

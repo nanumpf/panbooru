@@ -114,6 +114,16 @@ void SpringValue::jump(double value)
         emit valueChanged();
 }
 
+void SpringValue::shift(double delta)
+{
+    if (!std::isfinite(delta) || delta == 0)
+        return;
+    m_state.value += delta;
+    m_target += delta;
+    emit targetChanged();
+    emit valueChanged();
+}
+
 double SpringValue::noOvershootSpeed(double distance) const
 {
     return springNoOvershootSpeed(distance, spring());

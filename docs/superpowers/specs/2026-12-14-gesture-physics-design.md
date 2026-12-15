@@ -76,7 +76,10 @@ The owner approved approach 1.
    slightly; the slide onto the neighbor does not overshoot visibly.
    (2026-12-15, after the owner's trackpad test: with one stiff spring every release looked like
    the old 250 ms animation. The release speed now sets the spring's stiffness too, about 250 ms
-   after a flick and 430 ms after a slow push, and the spring-back swings about 3 % past rest.)
+   after a flick and 430 ms after a slow push, and the spring-back swings about 3 % past rest.
+   The viewer switches to the neighbor while the slide still has a few pixels to go, or when a
+   new drag catches it, and the rest of the motion carries on measured from the new post. Both
+   neighbors have previews during a swipe, because a quick second one still shows the first.)
 2. **Zoomed image.** A thrown pan glides on with the drag's release velocity. Past the edge the
    image resists while dragged (rubber band) and springs back on release; a glide that reaches
    the edge turns into that spring. Double-click and Cmd/Ctrl+wheel zoom spring to their target
