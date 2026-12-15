@@ -3,17 +3,17 @@ import QtQuick.Controls.Basic
 import Panbooru
 
 // One sidebar row: icon, one-line label, optional hover close button, optional
-// drop-target look. `iconColor` tints only the icon; the label stays neutral.
+// drop-target look. `kind`: "" | "temporary" (dashed border) | "pinned" (solid border).
 FocusScope {
     id: root
 
     property string label
     property string iconName
-    property color iconColor: labelColor
-    readonly property color labelColor: active ? "#f1f1f7" : "#a5a9b4"
+    property color iconColor: active ? "#f1f1f7" : "#a5a9b4"
     property bool active: false
     property bool dropTarget: false
     property bool closable: false
+    property string kind: ""
     property real progress: -1            // 0..100, -1 hides the bar
     property string closeLabel: qsTr("Close view")
     property string toolTipText: label
@@ -49,8 +49,31 @@ FocusScope {
         anchors.bottomMargin: 1
         radius: 8
         color: root.dropTarget ? "#34465a" : root.dragging ? "#2c3240" : root.active ? "#252a35" : hover.hovered ? "#1b1e25" : "transparent"
-        border.width: root.dropTarget ? 1 : 0
-        border.color: "#90a9c5"
+        border.width: root.dropTarget || root.kind !== "" ? 1 : 0
+        border.color: root.dropTarget ? "#90a9c5" : "#303641"
+
+        // Dashed border for open-but-unpinned albums.
+        Canvas {
+            anchors.fill: parent
+            visible: root.kind === "temporary" && !root.dropTarget
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onPaint: {
+                const ctx = getContext("2d");
+                ctx.reset();
+                ctx.strokeStyle = "#424957";
+                ctx.lineWidth = 1;
+                ctx.setLineDash([3, 3]);
+                const r = 8, w = width - 1, h = height - 1;
+                ctx.beginPath();
+                ctx.moveTo(r + 0.5, 0.5);
+                ctx.arcTo(w, 0.5, w, h, r);
+                ctx.arcTo(w, h, 0.5, h, r);
+                ctx.arcTo(0.5, h, 0.5, 0.5, r);
+                ctx.arcTo(0.5, 0.5, w, 0.5, r);
+                ctx.stroke();
+            }
+        }
 
         Rectangle {
             visible: root.progress >= 0
@@ -89,7 +112,7 @@ FocusScope {
         width: Math.max(0, closeBtn.x - x)
         anchors.verticalCenter: parent.verticalCenter
         text: root.label
-        color: root.labelColor
+        color: root.iconColor
         font.pixelSize: Theme.fontSize
         font.family: Theme.fontFamily
         elide: Text.ElideRight
