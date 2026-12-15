@@ -187,7 +187,7 @@ private slots:
         QCOMPARE(d->height(), 30.0);
         QCOMPARE(d->property("fillColor").value<QColor>(), QColor("#34465a"));
         d->setProperty("dropTarget", false);
-        QCOMPARE(d->property("fillColor").value<QColor>(), QColor("#252a35"));
+        QCOMPARE(d->property("fillColor").value<QColor>(), QColor("#2a2f3b"));
         d->setProperty("active", false);
         QCOMPARE(d->property("fillColor").value<QColor>().alpha(), 0);
     }

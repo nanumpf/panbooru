@@ -459,7 +459,7 @@ Item {
             Layout.preferredHeight: height
             height: dockRow.implicitHeight + 12
             radius: 10
-            color: "#171920"
+            color: "#1b1d24"   // New search's surface
             RowLayout {
                 id: dockRow
                 anchors.fill: parent

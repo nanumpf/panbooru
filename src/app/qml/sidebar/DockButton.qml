@@ -12,7 +12,7 @@ FocusScope {
     property bool active: false
     property bool dropTarget: false
     readonly property bool hovered: hover.hovered
-    readonly property color fillColor: dropTarget ? "#34465a" : active ? "#252a35" : hovered ? "#20232b" : "transparent"
+    readonly property color fillColor: dropTarget ? "#34465a" : active ? "#2a2f3b" : hovered ? "#22252d" : "transparent"
 
     signal activated()
     signal middleClicked()
