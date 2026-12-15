@@ -427,6 +427,43 @@ private slots:
         QCOMPARE(released.count(), 2);
         QCOMPARE(released.at(1).at(0).toInt(), 1);
     }
+    // Fingers landing (a gesture begins) and lifting without a swipe of their own.
+    void touchedAndLetGo()
+    {
+        SwipeTracker t;
+        setup(t);
+        QSignalSpy touched(&t, &SwipeTracker::touched);
+        QSignalSpy letGo(&t, &SwipeTracker::letGo);
+        Clock c;
+        t.feed(Begin, 0, 0, true, c.now);
+        QCOMPARE(touched.count(), 1);
+        QCOMPARE(letGo.count(), 0);
+        t.feed(End, 0, 0, true, c.now + 10);
+        QCOMPARE(letGo.count(), 1);
+        // A vertical gesture lets go when it ends.
+        drag(t, c, {0, 0}, 10, true, false);
+        t.feed(Update, 0, 30, true, c.now + 5);
+        QCOMPARE(touched.count(), 2);
+        t.feed(End, 0, 0, true, c.now + 10);
+        QCOMPARE(letGo.count(), 2);
+        // A swipe is released instead; its inertia afterwards is nothing.
+        drag(t, c, repeat(-10, 40), 40);
+        QCOMPARE(touched.count(), 3);
+        t.feed(Momentum, -5, 0, true, c.now + 10);
+        t.feed(End, 0, 0, true, c.now + 20);
+        QCOMPARE(letGo.count(), 2);
+        // Not while busy, and not after a cancel.
+        t.setBusy(true);
+        t.feed(Begin, 0, 0, true, c.now + 30);
+        t.feed(End, 0, 0, true, c.now + 40);
+        t.setBusy(false);
+        t.feed(Begin, 0, 0, true, c.now + 50);
+        t.cancel();
+        t.feed(End, 0, 0, true, c.now + 60);
+        QCOMPARE(touched.count(), 4);
+        QCOMPARE(letGo.count(), 2);
+    }
+
     void wheelStepsPerNotch()
     {
         SwipeTracker t;

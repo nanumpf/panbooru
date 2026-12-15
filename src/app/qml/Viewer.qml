@@ -203,7 +203,11 @@ FocusScope {
         && (slideX > 0 ? neighborIndices.previous : neighborIndices.next) < 0
     /// The neighbors have their previews in place. Both: a quick second swipe starts while the
     /// post the first one left is still on screen on the other side.
-    readonly property bool swipeMoving: swipe.dragging || swipeAnimating
+    readonly property bool swipeMoving: swipe.dragging || swipeAnimating || swipeCaught
+    /// Fingers landed on the trackpad while the post slid: it stands where they caught it.
+    property bool swipeCaught: false
+    /// Where the post stood when the drag began (a caught slide): the drag moves it from there.
+    property real swipeBase: 0
     /// The post a landed swipe moved to: its preview stays on top (and moves with the stage)
     /// until the stage shows it (checked after the stage's bindings have caught up), at most
     /// `swipeHeldTimer` long.
@@ -234,32 +238,30 @@ FocusScope {
         canPrevious: root.neighborIndices.previous >= 0
         canNext: root.neighborIndices.next >= 0
         busy: root.removing || root.morphPhase !== "" || root.closing
-        onOffsetChanged: if (dragging) root.slideX = offset + swipeCarry.value
-        // A new drag takes over a slide still running: quick successive swipes all count. A slide
-        // to a neighbor switches to that post right there. What is left of the slide
-        // (`swipeCarry`) keeps springing to rest under the drag, so the post goes on from where
-        // it is.
+        onOffsetChanged: if (dragging) root.slideX = root.swipeBase + offset
+        // Fingers landing catch a slide still running: the post stops where it is.
+        onTouched: root.catchSwipe()
+        // Lifted again without a swipe: on to whichever post is nearer.
+        onLetGo: {
+            if (root.swipeCaught && !dragging)
+                root.swipeReleased(0, 0);
+        }
+        // A new drag takes the post from where it stands (quick successive swipes all count): a
+        // slide to a neighbor switches to that post right there, and the fingers move it on.
         onDraggingChanged: {
             if (!dragging) {
                 // A drag that ended without a release (dropped by the tracker) leaves nothing
                 // behind; after a release the slide is running or has already landed.
                 if (root.swipeStep === 0 && !swipeSlide.running) {
-                    swipeCarry.jump(0);
+                    root.swipeBase = 0;
                     root.slideX = 0;
                 }
                 return;
             }
+            root.catchSwipe();
             if (root.swipeStep !== 0)
                 root.landSwipe();
-            if (swipeSlide.running) {
-                const v = swipeSlide.velocity;
-                swipeCarry.tuning = swipeSlide.tuning;
-                swipeCarry.response = swipeSlide.response;
-                swipeSlide.stop();
-                swipeCarry.jump(root.slideX);
-                swipeCarry.target = 0;
-                swipeCarry.start(v);
-            }
+            root.swipeBase = root.slideX;
         }
         onReleased: (step, velocity) => root.swipeReleased(step, velocity)
     }
@@ -286,11 +288,11 @@ FocusScope {
                 root.finishSwipe();
         }
     }
-    /// The rest of a slide or spring-back that a new drag caught: added to the drag's offset.
-    SpringValue {
-        id: swipeCarry
-        enabled: !root.reducedMotion
-        onValueChanged: if (running && swipe.dragging) root.slideX = swipe.offset + value
+    function catchSwipe() {
+        if (!swipeSlide.running)
+            return;
+        swipeSlide.stop();
+        swipeCaught = true;
     }
     function handleWheel(event) {
         if (event.phase === Qt.NoScrollPhase) {
@@ -305,10 +307,14 @@ FocusScope {
     }
     /// `velocity`: the post's speed at lift-off in px per ms (+ = moving right).
     function swipeReleased(step, velocity) {
-        // The post moves as fast as the fingers and what is left of a caught slide together.
-        const speed = (velocity || 0) * 1000 + swipeCarry.velocity;
+        const speed = (velocity || 0) * 1000;
+        const caught = swipeCaught || swipeBase !== 0;
         swipeSlide.stop();
-        swipeCarry.jump(0);
+        swipeCaught = false;
+        swipeBase = 0;
+        // Let go of a caught post without a swipe: on to whichever post is nearer.
+        if (step === 0 && caught && Math.abs(slideX) > swipeSpan / 2)
+            step = slideX < 0 ? 1 : -1;
         // The posts may have changed during the drag: ask again.
         const go = step !== 0 && stepTarget(step) >= 0;
         swipeStep = go ? step : 0;
@@ -339,19 +345,22 @@ FocusScope {
         swipeSlide.target = to;
         swipeSlide.start(way * toward);
     }
-    /// Switches to the neighbor the running slide is heading for without touching the motion: the
-    /// slide goes on, now measured from that post, to its resting place.
+    /// Switches to the neighbor the slide is heading for without touching the motion: the slide
+    /// (or the caught post) goes on, now measured from that post.
     function landSwipe() {
         const s = swipeStep;
         const post = postAt(stepTarget(s));
-        if (!swipeSlide.running || !post) {
+        if (!post) {
             finishSwipe();
             return;
         }
         swipeHeld = post;
         swipeLeft = current;
         swipeStep = 0;
-        swipeSlide.shift(-swipeSlide.target);
+        if (swipeSlide.running)
+            swipeSlide.shift(-swipeSlide.target);
+        else
+            slideX += s * swipeSpan;
         move(s, true);
         swipeLeft = null;
     }
@@ -361,7 +370,8 @@ FocusScope {
         swipeHeld = s !== 0 ? postAt(stepTarget(s)) : null;
         swipeStep = 0;
         swipeSlide.stop();
-        swipeCarry.jump(0);
+        swipeCaught = false;
+        swipeBase = 0;
         slideX = 0;
         if (s !== 0)
             move(s, true);
@@ -370,7 +380,8 @@ FocusScope {
         swipe.cancel();
         swipeStep = 0;
         swipeSlide.stop();
-        swipeCarry.jump(0);
+        swipeCaught = false;
+        swipeBase = 0;
         slideX = 0;
         swipeHeld = null;
     }
@@ -378,7 +389,7 @@ FocusScope {
     function settleSwipe() {
         if (swipeStep !== 0)
             finishSwipe();
-        else if (swipe.dragging || swipeAnimating || slideX !== 0)
+        else if (swipe.dragging || swipeAnimating || swipeCaught || slideX !== 0)
             cancelSwipe();
         swipeHeld = null;
     }

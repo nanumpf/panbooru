@@ -366,12 +366,45 @@ private slots:
         QCOMPARE(m_host->property("moved").toInt(), 3);
         QCOMPARE(where(3), at - 20);
         QCOMPARE(previewed("swipePrevious"), QStringLiteral("g2"));
+        // Caught: it moves with the fingers only, not on by itself.
+        QTest::qWait(100);
+        QCOMPARE(where(3), at - 20);
         // The drag ends without a swipe of its own.
         wheel(Qt::ScrollEnd, 0);
         QVERIFY(where(3) > 50);
         QTRY_VERIFY_WITH_TIMEOUT(!m_host->property("sliding").toBool(), 3000);
         QCOMPARE(where(3), 0.0);
         QCOMPARE(m_host->property("moved").toInt(), 3);
+    }
+
+    // Fingers landing stop the slide where it is; lifted without a swipe, the post goes on to
+    // whichever post is nearer.
+    void touchDownHoldsTheSlide()
+    {
+        QFETCH(bool, early);
+        QFETCH(int, lands);
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        letGo(-450, 1, -0.2);
+        if (!early)
+            QTRY_VERIFY_WITH_TIMEOUT(where(3) < 500, 1000);
+        wheel(Qt::ScrollBegin, 0);
+        const double at = where(3);
+        QVERIFY(at > 20 && at < 1200);
+        QTest::qWait(100);
+        QCOMPARE(where(3), at);
+        QVERIFY(!m_host->property("sliding").toBool());
+        QCOMPARE(previewed("swipeNext"), QStringLiteral("g3"));
+        wheel(Qt::ScrollEnd, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(m_host->property("slideX").toDouble() == 0
+                                     && !m_host->property("sliding").toBool(), 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(m_host->property("moved").toInt(), lands, 1000);
+    }
+    void touchDownHoldsTheSlide_data()
+    {
+        QTest::addColumn<bool>("early");
+        QTest::addColumn<int>("lands");
+        QTest::newRow("near the new post") << false << 3;
+        QTest::newRow("near the old post") << true << -1;
     }
 
     // Two quick swipes: the second starts while the first still slides, and both count.
