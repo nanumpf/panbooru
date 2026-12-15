@@ -179,6 +179,23 @@ private slots:
         QCOMPARE(before.height(), before.width());
     }
 
+    // A category colour tints the icon only; the label stays neutral.
+    void tintedIconKeepsLabelNeutral()
+    {
+        auto *r = make("import Panbooru\nNavRow { width: 221; label: \"A\"; iconName: \"artist\"; iconColor: \"#ff0000\" }");
+        QCOMPARE(itemProp(r, "labelItem")->property("color").value<QColor>(), QColor("#a5a9b4"));
+        QCOMPARE(itemProp(r, "iconItem")->property("color").value<QColor>(), QColor("#ff0000"));
+    }
+    // A temporary album shows a dot at rest where its close button appears on hover.
+    void temporaryAlbumShowsDot()
+    {
+        auto *t = make("import Panbooru\nAlbumRow { width: 221; label: \"A\"; kind: \"temporary\"; closable: true }");
+        auto *dot = t->findChild<QQuickItem *>("temporaryDot");
+        QVERIFY(dot && dot->isVisible());
+        auto *p = make("import Panbooru\nAlbumRow { width: 221; label: \"A\"; kind: \"pinned\" }");
+        auto *none = p->findChild<QQuickItem *>("temporaryDot");
+        QVERIFY(!none || !none->isVisible());
+    }
     // A pinned album has no close button, for screen readers either.
     void pinnedHasNoCloseButton()
     {

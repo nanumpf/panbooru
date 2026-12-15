@@ -4,13 +4,12 @@ import QtQuick.Layouts
 import Panbooru
 
 // The sidebar (UI Decisions sections 7, 8, 11, 12, 13): brand, New search, exploration views,
-// resizable album section, fixed destinations, task bar. Width and album height persist in Prefs.
+// resizable album section (its header opens the Albums page), fixed destinations, task bar. Width and album height persist in Prefs.
 Item {
     id: root
 
     readonly property string dropMime: "application/x-panbooru-posts"
     readonly property var destinations: [
-        { page: "albums", label: qsTr("Albums"), icon: "book-image" },
         { page: "favorites", label: qsTr("Favorites"), icon: "heart" },
         { page: "saved", label: qsTr("Saved searches"), icon: "saved" },
         { page: "settings", label: qsTr("Settings"), icon: "settings" }
@@ -18,7 +17,7 @@ Item {
     property string dropTarget: ""
     property var categories: ({})
     readonly property int fixedBelow: destinations.length * 35 + 14 + (Library.taskVisible ? 50 : 0)
-    readonly property real albumCeiling: Math.max(70, height - 78 - 56 - 85 - 12 - 28 - 40 - fixedBelow)
+    readonly property real albumCeiling: Math.max(70, height - 78 - 52 - 26 - 85 - 12 - 28 - 40 - fixedBelow)
 
     width: Prefs.sidebarWidth
     focus: false
@@ -156,10 +155,19 @@ Item {
                 anchors.leftMargin: Theme.navIconX + (Theme.navIconSlot - 24) / 2
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Theme.navTextX - anchors.leftMargin - 24
+                // The mark: a monogram tile in the accent colour.
                 Rectangle {
                     width: 24; height: 24; radius: 7
-                    color: "transparent"; border.width: 1; border.color: "#575c69"
+                    color: Theme.accent
                     anchors.verticalCenter: parent.verticalCenter
+                    Text {
+                        anchors.centerIn: parent
+                        text: "P"
+                        color: "#101115"
+                        font.pixelSize: 15
+                        font.family: Theme.fontFamily
+                        font.weight: Font.Bold
+                    }
                 }
                 Text {
                     text: "Panbooru"
@@ -188,8 +196,15 @@ Item {
         NewSearchButton {
             Layout.fillWidth: true
             Layout.preferredHeight: height
-            Layout.bottomMargin: 16
+            Layout.bottomMargin: 14
             onActivated: Shell.newSearch()
+        }
+
+        SidebarHeader {
+            Layout.fillWidth: true
+            Layout.bottomMargin: 6
+            text: qsTr("OPEN")
+            count: viewList.count
         }
 
         // Exploration views
@@ -306,6 +321,18 @@ Item {
                     else if (action === "close") Shell.closeView(viewRow.id);
                 })
             }
+            // More rows below: the last visible rows fade into the background.
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 28
+                visible: !viewList.atYEnd && viewList.dragRow === null
+                gradient: Gradient {
+                    GradientStop { position: 0; color: "#00101115" }
+                    GradientStop { position: 1; color: "#101115" }
+                }
+            }
             // Bring a new view into sight; a closed one leaves the list where it is.
             Connections {
                 target: Workspace.views
@@ -330,7 +357,7 @@ Item {
             Rectangle {
                 anchors.left: parent.left; anchors.right: parent.right; anchors.leftMargin: 5; anchors.rightMargin: 5
                 anchors.top: parent.top
-                height: 1; color: "#282b33"
+                height: 1; color: "#262932"
             }
             Rectangle {
                 anchors.fill: parent
@@ -356,14 +383,14 @@ Item {
             }
         }
 
-        Text {
-            Layout.leftMargin: Theme.navIconX
-            Layout.bottomMargin: 11
+        SidebarHeader {
+            Layout.fillWidth: true
+            Layout.bottomMargin: 8
             text: qsTr("ALBUMS")
-            color: "#6e7482"
-            font.pixelSize: 9
-            font.weight: Font.DemiBold
-            font.letterSpacing: 1.6
+            linked: true
+            linkLabel: qsTr("All albums")
+            active: Router.page === "albums"
+            onActivated: Shell.go("albums")
         }
 
         // Temporary and pinned albums
@@ -438,7 +465,7 @@ Item {
         }
 
         // Fixed destinations
-        Rectangle { Layout.fillWidth: true; height: 1; color: "#262932" }
+        Rectangle { Layout.fillWidth: true; Layout.leftMargin: 5; Layout.rightMargin: 5; height: 1; color: "#262932" }
         Item { Layout.preferredHeight: 10 }
         Repeater {
             model: root.destinations

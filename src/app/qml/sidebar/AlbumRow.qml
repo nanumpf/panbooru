@@ -4,7 +4,8 @@ import Panbooru
 
 // One album in the sidebar: a square cover in the icon column and the name on the text line
 // (Theme.nav*), on NavRow's row look (docs/superpowers/specs/2026-12-09-sidebar-album-banners-design.md).
-// Same signals as NavRow. `kind`: "" | "temporary" (dashed outline) | "pinned".
+// Same signals as NavRow. `kind`: "" | "temporary" (a dot where the close button shows on hover)
+// | "pinned".
 FocusScope {
     id: root
 
@@ -60,28 +61,6 @@ FocusScope {
         border.width: root.outlineColor.a > 0 ? 1 : 0
         border.color: root.outlineColor
 
-        // Dashed outline for open-but-unpinned albums.
-        Canvas {
-            anchors.fill: parent
-            visible: root.kind === "temporary" && !root.dropTarget
-            onWidthChanged: requestPaint()
-            onHeightChanged: requestPaint()
-            onPaint: {
-                const ctx = getContext("2d");
-                ctx.reset();
-                ctx.strokeStyle = "#424957";
-                ctx.lineWidth = 1;
-                ctx.setLineDash([3, 3]);
-                const r = root.radius, w = width - 1, h = height - 1;
-                ctx.beginPath();
-                ctx.moveTo(r + 0.5, 0.5);
-                ctx.arcTo(w, 0.5, w, h, r);
-                ctx.arcTo(w, h, 0.5, h, r);
-                ctx.arcTo(0.5, h, 0.5, 0.5, r);
-                ctx.arcTo(0.5, 0.5, w, 0.5, r);
-                ctx.stroke();
-            }
-        }
         FocusRing { shown: root.visualFocus; baseRadius: root.radius }
     }
 
@@ -116,6 +95,14 @@ FocusScope {
         height: parent.height
         visible: root.closable // keeps its place for the label either way; hidden from screen readers
         readonly property bool shown: root.closable && (hover.hovered || root.activeFocus || closeArea.containsMouse)
+        // A temporary album at rest: a quiet dot in the close button's place.
+        Rectangle {
+            objectName: "temporaryDot"
+            visible: root.kind === "temporary" && !closeBtn.shown
+            anchors.centerIn: parent
+            width: 5; height: 5; radius: 2.5
+            color: "#5b6170"
+        }
         Icon {
             visible: closeBtn.shown
             anchors.centerIn: parent
