@@ -179,6 +179,18 @@ private slots:
         QCOMPARE(before.height(), before.width());
     }
 
+    // A dock button is 30 px tall and shares a row's states; a drop target beats active.
+    void dockButtonStates()
+    {
+        auto *d = make("import Panbooru\nDockButton { width: 50; label: \"Favorites\"; iconName: \"heart\"; "
+                       "active: true; dropTarget: true }");
+        QCOMPARE(d->height(), 30.0);
+        QCOMPARE(d->property("fillColor").value<QColor>(), QColor("#34465a"));
+        d->setProperty("dropTarget", false);
+        QCOMPARE(d->property("fillColor").value<QColor>(), QColor("#252a35"));
+        d->setProperty("active", false);
+        QCOMPARE(d->property("fillColor").value<QColor>().alpha(), 0);
+    }
     // A pinned album has no close button, for screen readers either.
     void pinnedHasNoCloseButton()
     {

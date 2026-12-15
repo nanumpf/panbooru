@@ -4,21 +4,21 @@ import QtQuick.Layouts
 import Panbooru
 
 // The sidebar (UI Decisions sections 7, 8, 11, 12, 13): brand, New search, exploration views,
-// resizable album section, fixed destinations, task bar. Width and album height persist in Prefs.
+// resizable album section, task bar, and the fixed destinations as a dock of icons. Width and album height persist in Prefs.
 Item {
     id: root
 
     readonly property string dropMime: "application/x-panbooru-posts"
     readonly property var destinations: [
-        { page: "albums", label: qsTr("Albums"), icon: "book-image" },
-        { page: "favorites", label: qsTr("Favorites"), icon: "heart" },
-        { page: "saved", label: qsTr("Saved searches"), icon: "saved" },
-        { page: "settings", label: qsTr("Settings"), icon: "settings" }
+        { page: "albums", label: qsTr("Albums"), icon: "book-image", shortcut: "Mod+2" },
+        { page: "favorites", label: qsTr("Favorites"), icon: "heart", shortcut: "Mod+3" },
+        { page: "saved", label: qsTr("Saved searches"), icon: "saved", shortcut: "Mod+4" },
+        { page: "settings", label: qsTr("Settings"), icon: "settings", shortcut: "Mod+," }
     ]
     property string dropTarget: ""
     property var categories: ({})
-    readonly property int fixedBelow: destinations.length * 35 + 14 + (Library.taskVisible ? 50 : 0)
-    readonly property real albumCeiling: Math.max(70, height - 78 - 56 - 85 - 12 - 28 - 40 - fixedBelow)
+    readonly property int fixedBelow: dock.height + dock.Layout.topMargin + (Library.taskVisible ? 50 : 0)
+    readonly property real albumCeiling: Math.max(70, height - 78 - 56 - 85 - 2 - 28 - 40 - fixedBelow)
 
     width: Prefs.sidebarWidth
     focus: false
@@ -306,6 +306,19 @@ Item {
                     else if (action === "close") Shell.closeView(viewRow.id);
                 })
             }
+            // More rows below: the last visible rows fade into the sidebar, so the list does not
+            // end in a cut-off row right above the albums.
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 28
+                visible: !viewList.atYEnd && viewList.dragRow === null
+                gradient: Gradient {
+                    GradientStop { position: 0; color: "#00101115" }
+                    GradientStop { position: 1; color: "#101115" }
+                }
+            }
             // Bring a new view into sight; a closed one leaves the list where it is.
             Connections {
                 target: Workspace.views
@@ -315,7 +328,8 @@ Item {
             }
         }
 
-        // Divider between views and albums (drag or arrow keys)
+        // Gap between views and albums; dragging it (or arrow keys) resizes the album section.
+        // No line: it shows only on hover, as a resize handle.
         Item {
             id: divider
             Layout.fillWidth: true
@@ -327,11 +341,6 @@ Item {
             Accessible.name: qsTr("Resize album section")
             Keys.onUpPressed: Prefs.albumHeight = Math.min(root.albumCeiling, Prefs.albumHeight + 16)
             Keys.onDownPressed: Prefs.albumHeight = Math.max(70, Prefs.albumHeight - 16)
-            Rectangle {
-                anchors.left: parent.left; anchors.right: parent.right; anchors.leftMargin: 5; anchors.rightMargin: 5
-                anchors.top: parent.top
-                height: 1; color: "#282b33"
-            }
             Rectangle {
                 anchors.fill: parent
                 color: dividerArea.containsMouse || dividerArea.pressed ? "#2b8e9eb5" : "transparent"
@@ -372,7 +381,7 @@ Item {
             WheelScroller { flickable: albumList }
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(Prefs.albumHeight, root.albumCeiling)
-            Layout.bottomMargin: 12
+            Layout.bottomMargin: 2
             clip: true
             model: Library.sidebarAlbums
             boundsBehavior: Flickable.StopAtBounds
@@ -437,36 +446,51 @@ Item {
             }
         }
 
-        // Fixed destinations
-        Rectangle { Layout.fillWidth: true; height: 1; color: "#262932" }
-        Item { Layout.preferredHeight: 10 }
-        Repeater {
-            model: root.destinations
-            delegate: NavRow {
-                id: destRow
-                required property var modelData
-                Layout.fillWidth: true
-                width: parent ? parent.width : 200
-                label: modelData.label
-                iconName: modelData.icon
-                active: Router.page === modelData.page
-                dropTarget: modelData.page === "favorites" && root.dropTarget === "favorites"
-                onActivated: Shell.go(modelData.page)
-                onMiddleClicked: if (modelData.page === "favorites" && active) Shell.returnToPrevious()
-                DropArea {
-                    anchors.fill: parent
-                    enabled: destRow.modelData.page === "favorites"
-                    keys: [root.dropMime]
-                    onEntered: drag => { root.dropTarget = "favorites"; drag.accepted = true; }
-                    onExited: if (root.dropTarget === "favorites") root.dropTarget = ""
-                    onDropped: drop => { root.dropTarget = ""; root.dropped(drop, "favorites"); }
-                }
-            }
-        }
-
         TaskStrip {
             Layout.fillWidth: true
             visible: Library.taskVisible
+        }
+
+        // Fixed destinations: a dock of equal-width icon buttons on a raised surface.
+        Rectangle {
+            id: dock
+            Layout.fillWidth: true
+            Layout.topMargin: 10
+            Layout.preferredHeight: height
+            height: dockRow.implicitHeight + 12
+            radius: 10
+            color: "#171920"
+            RowLayout {
+                id: dockRow
+                anchors.fill: parent
+                anchors.margins: 6
+                spacing: 4
+                Repeater {
+                    model: root.destinations
+                    delegate: DockButton {
+                        id: destButton
+                        required property var modelData
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        Layout.preferredHeight: implicitHeight
+                        label: modelData.label
+                        iconName: modelData.icon
+                        shortcut: modelData.shortcut
+                        active: Router.page === modelData.page
+                        dropTarget: modelData.page === "favorites" && root.dropTarget === "favorites"
+                        onActivated: Shell.go(modelData.page)
+                        onMiddleClicked: if (modelData.page === "favorites" && active) Shell.returnToPrevious()
+                        DropArea {
+                            anchors.fill: parent
+                            enabled: destButton.modelData.page === "favorites"
+                            keys: [root.dropMime]
+                            onEntered: drag => { root.dropTarget = "favorites"; drag.accepted = true; }
+                            onExited: if (root.dropTarget === "favorites") root.dropTarget = ""
+                            onDropped: drop => { root.dropTarget = ""; root.dropped(drop, "favorites"); }
+                        }
+                    }
+                }
+            }
         }
     }
 
