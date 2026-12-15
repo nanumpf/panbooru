@@ -1,5 +1,6 @@
 #include "core/motion.h"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -32,6 +33,8 @@ SpringTuning springTuning(Tuning tuning)
         return {0.13, 1.0};
     case Tuning::Flight:
         return {0.30, 1.0};
+    case Tuning::Rebound:
+        return {0.35, 0.75};
     }
     return {};
 }
@@ -84,6 +87,14 @@ bool springSettled(MotionState state, double target, double valueEps, double vel
 double springNoOvershootSpeed(double distance, SpringTuning tuning)
 {
     return omega(tuning) * std::abs(finite(distance));
+}
+
+double landingResponse(double speed)
+{
+    const double fast = springTuning(Tuning::Snappy).response;
+    const double at = std::clamp((finite(speed) - landingSlowSpeed) / (landingFastSpeed - landingSlowSpeed),
+                                 0.0, 1.0);
+    return landingSlow + (fast - landingSlow) * at;
 }
 
 MotionState glideStep(MotionState state, double friction, double dt)

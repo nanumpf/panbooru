@@ -11,7 +11,8 @@ using namespace panbooru::core;
 namespace
 {
 
-const QList<Tuning> allTunings{Tuning::Snappy, Tuning::Soft, Tuning::Scroll, Tuning::Flight};
+const QList<Tuning> allTunings{Tuning::Snappy, Tuning::Soft, Tuning::Scroll, Tuning::Flight,
+                               Tuning::Rebound};
 
 MotionState run(MotionState state, double target, SpringTuning tuning, double seconds,
                 double dt = 0.001)
@@ -70,8 +71,8 @@ private slots:
     }
 
     // What waits for a motion to finish (the swipe's landing, the flight's handoff) is not kept
-    // waiting longer than before either: the slide onto a neighbor from the commit threshold
-    // (a third of the way, at rest) is within 4 px by 250 ms, the flight within 0.2 % by 420 ms.
+    // waiting longer than before either: the slide onto a neighbor after a flick (Snappy's
+    // response) is within 4 px by 250 ms, the flight within 0.2 % by 420 ms.
     void completionCeilings()
     {
         QVERIFY(timeToWithin({1000.0 / 3, 0}, 1000, springTuning(Tuning::Snappy), 4) <= 0.25);
@@ -88,6 +89,38 @@ private slots:
         const double max = peak({0, 0}, 100, springTuning(Tuning::Soft));
         QVERIFY(max > 100);
         QVERIFY(max <= 102);
+    }
+
+    // A swipe that springs back visibly gives a little: about 3 % past rest.
+    void reboundIsVisible()
+    {
+        const double max = peak({0, 0}, 100, springTuning(Tuning::Rebound));
+        QVERIFY(max > 102);
+        QVERIFY(max < 105);
+    }
+
+    // The slide onto a neighbor takes its time after a slow push and is as quick as the 250 ms
+    // animation after a flick, with no step in between.
+    void landingFollowsTheReleaseSpeed()
+    {
+        const auto landing = [](double speed) {
+            const SpringTuning k{landingResponse(speed), 1};
+            const double v = std::min(speed, springNoOvershootSpeed(840, k));
+            return timeToWithin({0, v}, 840, k, 4);
+        };
+        QVERIFY(landing(0) >= 0.40);
+        QVERIFY(landing(0) <= 0.45);
+        QVERIFY(landing(6000) <= 0.25);
+        double previous = landingResponse(0);
+        for (double speed = 100; speed <= 8000; speed += 100) {
+            const double response = landingResponse(speed);
+            QVERIFY(response <= previous);
+            QVERIFY(previous - response < 0.01);
+            previous = response;
+        }
+        QCOMPARE(landingResponse(1e9), landingResponse(8000));
+        QCOMPARE(landingResponse(-1000), landingResponse(0));
+        QCOMPARE(landingResponse(std::numeric_limits<double>::quiet_NaN()), landingResponse(0));
     }
 
     void stepSplitInvariant()

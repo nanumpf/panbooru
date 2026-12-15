@@ -191,6 +191,27 @@ private slots:
         QVERIFY(max <= 1000.0);
     }
 
+    // `response` replaces the tuning's own until it is set back to 0.
+    void responseOverridesTuning()
+    {
+        SpringValue spring;
+        spring.setEnabled(true);
+        const double own = spring.noOvershootSpeed(100);
+        spring.setResponse(0.42);
+        QCOMPARE(spring.noOvershootSpeed(100), own * 0.21 / 0.42);
+        spring.setTarget(100);
+        spring.advance(0.05);
+        const double slow = spring.value();
+        spring.setResponse(0);
+        QCOMPARE(spring.noOvershootSpeed(100), own);
+        spring.jump(0);
+        spring.setTarget(100);
+        spring.advance(0.05);
+        QVERIFY(spring.value() > slow);
+        spring.setResponse(-1);
+        QCOMPARE(spring.response(), 0.0);
+    }
+
     void tickerDrives()
     {
         SpringValue spring;

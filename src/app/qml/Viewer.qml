@@ -277,7 +277,7 @@ FocusScope {
     /// The rest of a spring-back that a new drag caught: added to the drag's offset.
     SpringValue {
         id: swipeCarry
-        tuning: SpringValue.Soft
+        tuning: SpringValue.Rebound
         enabled: !root.reducedMotion
         onValueChanged: if (running && swipe.dragging) root.slideX = swipe.offset + value
     }
@@ -308,23 +308,26 @@ FocusScope {
             return;
         }
         const to = go ? -step * swipeSpan : 0;
-        let v = (velocity || 0) * 1000;
+        const way = Math.sign(to - slideX);
+        // px per second toward where it is going (negative: the fingers were moving away).
+        let toward = way * (velocity || 0) * 1000;
+        swipeSlide.tuning = go ? SpringValue.Snappy : SpringValue.Rebound;
+        // The fingers set the pace: a flick lands in about 250 ms, a slow push glides in.
+        swipeSlide.response = go ? swipeSlide.landingResponse(toward) : 0;
+        const limit = swipeSlide.noOvershootSpeed(to - slideX);
         if (go) {
-            // Onto the neighbor: as fast as the fingers were, but never past its landing spot,
-            // and a release moving the other way starts from rest.
-            const toward = Math.sign(to - slideX) * v;
-            v = Math.sign(to - slideX) * Math.max(0, Math.min(toward, swipeSlide.noOvershootSpeed(to - slideX)));
+            // Never past its landing spot, and a release moving the other way starts from rest.
+            toward = Math.max(0, Math.min(toward, limit));
         } else {
-            v = Math.max(-4000, Math.min(4000, v));
+            // Flicked back, it may swing past rest, but not so far that the other neighbor shows.
+            toward = Math.max(-4000, Math.min(toward, 4000, limit / 2));
         }
         swipeSlide.jump(slideX);
         // Onto the neighbor the slide is over once it is within a few pixels (the landing
-        // hands over to the neighbor's preview standing at rest), so a landed swipe acts no
-        // later than the 250 ms animation it replaced.
+        // hands over to the neighbor's preview standing at rest).
         swipeSlide.epsilon = go ? 4 : 0.5;
-        swipeSlide.tuning = go ? SpringValue.Snappy : SpringValue.Soft;
         swipeSlide.target = to;
-        swipeSlide.start(v);
+        swipeSlide.start(way * toward);
     }
     function finishSwipe() {
         const s = swipeStep;

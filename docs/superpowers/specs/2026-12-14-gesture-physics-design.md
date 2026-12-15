@@ -66,7 +66,7 @@ The owner approved approach 1.
   motion. Frames come from the item's window (`QQuickWindow::frameSwapped` or a
   `QQuickItem`-less equivalent that follows the display refresh).
 - Tunings live in one place: `snappy` (navigation, zoom steps), `soft` (spring-back, edge
-  return), `scroll` (wheel). Numbers are the builder's to set and the owner's to adjust.
+  return), `scroll` (wheel), `rebound` (swipe spring-back). Numbers are the builder's to set and the owner's to adjust.
 
 ### Where it goes, in this order
 
@@ -74,6 +74,9 @@ The owner approved approach 1.
    the release velocity `SwipeTracker` already reports. A new drag catches a slide in flight
    (already the rule today; it now continues from the current position). Spring-back settles
    slightly; the slide onto the neighbor does not overshoot visibly.
+   (2026-12-15, after the owner's trackpad test: with one stiff spring every release looked like
+   the old 250 ms animation. The release speed now sets the spring's stiffness too, about 250 ms
+   after a flick and 430 ms after a slow push, and the spring-back swings about 3 % past rest.)
 2. **Zoomed image.** A thrown pan glides on with the drag's release velocity. Past the edge the
    image resists while dragged (rubber band) and springs back on release; a glide that reaches
    the edge turns into that spring. Double-click and Cmd/Ctrl+wheel zoom spring to their target

@@ -12,7 +12,7 @@ SpringValue::SpringValue(QObject *parent)
     connect(&m_ticker, &FrameTicker::tick, this, &SpringValue::advance);
 }
 
-SpringTuning SpringValue::spring() const
+SpringTuning SpringValue::named() const
 {
     switch (m_tuning) {
     case Snappy:
@@ -23,8 +23,18 @@ SpringTuning SpringValue::spring() const
         return springTuning(panbooru::core::Tuning::Scroll);
     case Flight:
         return springTuning(panbooru::core::Tuning::Flight);
+    case Rebound:
+        return springTuning(panbooru::core::Tuning::Rebound);
     }
     return {};
+}
+
+SpringTuning SpringValue::spring() const
+{
+    SpringTuning k = named();
+    if (m_response > 0)
+        k.response = m_response;
+    return k;
 }
 
 void SpringValue::setTarget(double target)
@@ -46,6 +56,14 @@ void SpringValue::setTuning(Tuning tuning)
         return;
     m_tuning = tuning;
     emit tuningChanged();
+}
+
+void SpringValue::setResponse(double response)
+{
+    if (!(response >= 0) || !std::isfinite(response) || response == m_response)
+        return;
+    m_response = response;
+    emit responseChanged();
 }
 
 void SpringValue::setEnabled(bool enabled)
@@ -99,6 +117,11 @@ void SpringValue::jump(double value)
 double SpringValue::noOvershootSpeed(double distance) const
 {
     return springNoOvershootSpeed(distance, spring());
+}
+
+double SpringValue::landingResponse(double speed) const
+{
+    return panbooru::core::landingResponse(speed);
 }
 
 void SpringValue::advance(double seconds)

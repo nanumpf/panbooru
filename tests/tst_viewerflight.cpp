@@ -1,6 +1,7 @@
 // The viewer's open/close flight between a gallery tile and the image
 // (docs/superpowers/specs/2026-12-14-gesture-physics-design.md): it lands, it turns around when
-// the viewer is closed mid-open, and a close can be turned back into an open. Real Viewer.qml,
+// the viewer is closed mid-open, and a close can be turned back into an open. Also the zoom with
+// the details panel open, and how a trackpad swipe ends. Real Viewer.qml,
 // offscreen, over synthetic posts (no media, no network).
 
 #include "apibridge.h"
@@ -70,6 +71,17 @@ Item {
     readonly property real reserved: viewer.reserved
     function toggleDetails() { viewer.toggleDetails(); }
     function doubleClick(x, y) { viewer.stage.zoom.doubleClick(x, y); }
+    // A swipe let go at `x` (px) with the post moving at `velocity` (px per ms).
+    property int moved: -1
+    property real swipeMost: 0
+    readonly property real slideX: viewer.slideX
+    readonly property bool sliding: viewer.swipeAnimating
+    onSlideXChanged: swipeMost = Math.max(swipeMost, slideX)
+    function letGo(x, step, velocity) {
+        viewer.slideX = x;
+        swipeMost = x;
+        viewer.swipeReleased(step, velocity);
+    }
     Viewer {
         id: viewer
         anchors.fill: parent
@@ -79,6 +91,7 @@ Item {
         source: "favorites"
         viewKey: "flight"
         onCloseRequested: host.closed += 1
+        onIndexMoved: i => host.moved = i
     }
 }
 )";
@@ -102,6 +115,11 @@ class TstViewerFlight : public QObject
     bool closing() const { return m_host->property("closing").toBool(); }
     double t() const { return m_host->property("t").toDouble(); }
     int closed() const { return m_host->property("closed").toInt(); }
+    void letGo(double x, int step, double velocity)
+    {
+        QMetaObject::invokeMethod(m_host, "letGo", Q_ARG(QVariant, x), Q_ARG(QVariant, step),
+                                  Q_ARG(QVariant, velocity));
+    }
     bool escape()
     {
         QVariant closedOne;
@@ -236,6 +254,49 @@ private slots:
         QMetaObject::invokeMethod(m_host, "doubleClick", Q_ARG(QVariant, 300), Q_ARG(QVariant, 400));
         QTRY_VERIFY_WITH_TIMEOUT(!m_host->property("zoomMoving").toBool(), 3000);
         QTRY_COMPARE_WITH_TIMEOUT(m_host->property("scale").toDouble(), fit, 2000);
+    }
+
+    void swipeLandingFollowsTheFingers()
+    {
+        QFETCH(double, velocity);
+        QFETCH(int, least);
+        QFETCH(int, most);
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        QElapsedTimer timer;
+        timer.start();
+        letGo(-450, 1, velocity);
+        QVERIFY(m_host->property("sliding").toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(m_host->property("moved").toInt(), 3, 3000);
+        const qint64 took = timer.elapsed();
+        QVERIFY2(took >= least && took <= most, qPrintable(QString::number(took)));
+    }
+    void swipeLandingFollowsTheFingers_data()
+    {
+        QTest::addColumn<double>("velocity");
+        QTest::addColumn<int>("least");
+        QTest::addColumn<int>("most");
+        QTest::newRow("slow push") << -0.2 << 340 << 500;
+        QTest::newRow("flick") << -6.0 << 150 << 310;
+    }
+
+    // Let go short of the threshold: it swings a little past rest, within the gap between the
+    // posts (24 px), and stays on the post. Flicking it back does not swing it further than that.
+    void swipeSpringsBackPastRest()
+    {
+        QFETCH(double, velocity);
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        letGo(-200, 0, velocity);
+        QTRY_VERIFY_WITH_TIMEOUT(!m_host->property("sliding").toBool(), 3000);
+        QCOMPARE(m_host->property("slideX").toDouble(), 0.0);
+        QCOMPARE(m_host->property("moved").toInt(), -1);
+        const double past = m_host->property("swipeMost").toDouble();
+        QVERIFY2(past > 3 && past < 24, qPrintable(QString::number(past)));
+    }
+    void swipeSpringsBackPastRest_data()
+    {
+        QTest::addColumn<double>("velocity");
+        QTest::newRow("at rest") << 0.0;
+        QTest::newRow("flicked back") << 8.0;
     }
 };
 
