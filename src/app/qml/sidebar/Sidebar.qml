@@ -137,6 +137,32 @@ Item {
         Library.pinAlbum(id, true, to);
     }
 
+    // Opening an album unfolds the album section and brings the album's row into sight. A newly
+    // opened temporary album may join Library.sidebarAlbums just after the navigation, so the
+    // reveal waits for it until the next navigation. Folding the section while the album is open
+    // keeps it folded.
+    property string revealAlbumId: ""
+    function revealAlbum() {
+        if (!revealAlbumId) return;
+        const albums = Library.sidebarAlbums || [];
+        const at = albums.findIndex(a => a.id === revealAlbumId);
+        if (at < 0) return;
+        revealAlbumId = "";
+        Prefs.albumsFolded = false;
+        Qt.callLater(() => albumList.positionViewAtIndex(at, ListView.Contain));
+    }
+    Connections {
+        target: Router
+        function onNavigated(page, params) {
+            root.revealAlbumId = page === "album" && params && params.id ? String(params.id) : "";
+            root.revealAlbum();
+        }
+    }
+    Connections {
+        target: Library
+        function onSidebarAlbumsChanged() { root.revealAlbum(); }
+    }
+
     ContextMenu { id: menu }
     SearchDownloadsController { id: searchDownloads }
     DownloadSheet { id: downloadSheet }
