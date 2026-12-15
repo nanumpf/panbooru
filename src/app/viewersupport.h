@@ -41,6 +41,8 @@ public:
 
     Q_INVOKABLE QVariantMap tagMeta(const QStringList &names) const;
     Q_INVOKABLE void ensureTags(const QStringList &names);
+    /// The system asks for reduced motion (reducedmotion.h): the open/close flight is skipped.
+    Q_INVOKABLE bool reducedMotion() const;
     Q_INVOKABLE bool panelOpen(const QString &viewKey) const;
     Q_INVOKABLE void setPanelOpen(const QString &viewKey, bool open);
     Q_INVOKABLE int panelWidth(const QString &viewKey) const;

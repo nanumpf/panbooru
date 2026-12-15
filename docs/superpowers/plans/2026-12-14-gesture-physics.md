@@ -66,7 +66,7 @@ double rubberBand(double distance, double dimension);
 inline constexpr double rubberBandFactor = 0.55;
 ```
 
-- Values: `Snappy {0.23, 1.0}`, `Soft {0.19, 0.85}`, `Scroll {0.13, 1.0}`, `Flight {0.39, 1.0}`. These meet the ceilings in Global Constraints; the owner may retune them later, in this one function.
+- Values: `Snappy {0.21, 1.0}`, `Soft {0.19, 0.85}`, `Scroll {0.13, 1.0}`, `Flight {0.30, 1.0}` (Snappy and Flight were stiffened after review, so that what waits for the motion to finish is not kept waiting longer than before: `completionCeilings`). These meet the ceilings in Global Constraints; the owner may retune them later, in this one function.
 
 - [ ] **Step 1: Write the failing tests** in `tests/tst_motion.cpp` (class `TestMotion`):
 

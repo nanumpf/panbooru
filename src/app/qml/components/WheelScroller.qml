@@ -1,4 +1,5 @@
 import QtQuick
+import Panbooru
 
 // Wheel scrolling for a Flickable / ListView / GridView. Declare it inside the view:
 //
@@ -8,7 +9,8 @@ import QtQuick
 // the view. This handles every wheel event itself, whatever device type the platform reports:
 //
 // - Wheel notches (angleDelta, no scroll phase): move a fixed distance per notch, using the
-//   desktop's "lines per notch" setting (KDE: Mouse > Scroll speed), with a short ease.
+//   desktop's "lines per notch" setting (KDE: Mouse > Scroll speed), on a spring (SpringValue),
+//   so quick notches add up into one smooth motion instead of each restarting an ease.
 //   High-resolution wheels that send fractions of a notch move proportionally.
 // - Phased pixel scrolling (touchpads, Magic Mouse): follow the fingers, then flick with the
 //   measured velocity when the gesture ends, unless the platform sends its own momentum.
@@ -91,18 +93,29 @@ WheelHandler {
             return;
         }
         const lines = Math.max(1, Qt.styleHints.wheelScrollLines || 3);
+        // A notch during the motion moves the goal on and keeps the speed.
+        if (!anim.running)
+            anim.jump(f.contentY);
         const from = anim.running ? _goal : f.contentY;
         _goal = _clamp(from - ay / 120 * lines * lineHeight);
-        anim.stop();
-        anim.to = _goal;
-        anim.start();
+        anim.target = _goal;
     }
 
-    property NumberAnimation _anim: NumberAnimation {
+    function _show(value) {
+        const f = flickable;
+        if (!f)
+            return;
+        // The content may have shrunk under a running motion: stop at its end.
+        const y = _clamp(value);
+        f.contentY = y;
+        if (y !== value)
+            anim.jump(y);
+    }
+
+    property SpringValue _anim: SpringValue {
         id: anim
-        target: root.flickable
-        property: "contentY"
-        duration: 140
-        easing.type: Easing.OutCubic
+        tuning: SpringValue.Scroll
+        onValueChanged: if (running) root._show(value)
+        onSettled: root._show(value)
     }
 }

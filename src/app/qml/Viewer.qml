@@ -186,7 +186,9 @@ FocusScope {
     // --- trackpad swipe / mouse wheel ---------------------------------------------------------
     // At the initial zoom (and on videos and blurred posts) the stage hands plain wheel events
     // here. A trackpad swipe drags the stage with the fingers; on lift-off it slides on to the
-    // neighbor or springs back. A mouse wheel steps one post per notch, like the arrow keys.
+    // neighbor or springs back, on a spring that starts at the fingers' speed (SpringValue,
+    // docs/superpowers/specs/2026-12-14-gesture-physics-design.md). A mouse wheel steps one post
+    // per notch, like the arrow keys.
     property real slideX: 0
     /// -1 / +1 while the slide to that neighbor runs, 0 otherwise.
     property int swipeStep: 0
@@ -197,14 +199,20 @@ FocusScope {
     readonly property real backdropParallax: 0.4
     /// Rubber-banding past the first or last post: no neighbor slides in, and the background stays
     /// put (only the post moves), so no void opens beside it.
-    readonly property bool swipeAtEnd: slideX !== 0 && swipeNeighbor === null && swipeHeld === null
-    /// The neighbor in the direction of the drag (or of the running slide), for the preview.
-    readonly property int swipeDir: swipeStep !== 0 ? swipeStep : (slideX < 0 ? 1 : -1)
-    readonly property var swipeNeighbor: swipe.dragging || swipeAnimating
-        ? postAt(stepTarget(swipeDir)) : null
-    /// The post a landed swipe moved to: its preview stays on top until the stage shows it
-    /// (checked after the stage's bindings have caught up), at most `swipeHeldTimer` long.
+    readonly property bool swipeAtEnd: slideX !== 0
+        && (slideX > 0 ? neighborIndices.previous : neighborIndices.next) < 0
+    /// The neighbors have their previews in place. Both: a quick second swipe starts while the
+    /// post the first one left is still on screen on the other side.
+    readonly property bool swipeMoving: swipe.dragging || swipeAnimating
+    /// Where the post stood when the drag began (a caught slide): the drag moves it from there.
+    property real swipeBase: 0
+    /// The post a landed swipe moved to: its preview stays on top (and moves with the stage)
+    /// until the stage shows it (checked after the stage's bindings have caught up), at most
+    /// `swipeHeldTimer` long.
     property var swipeHeld: null
+    /// The post a landing swipe is leaving, while the viewer switches: keeps its decoded still
+    /// alive until the preview beside the new post has it.
+    property var swipeLeft: null
     readonly property bool _swipeLanded: swipeHeld !== null && stage.post !== null
                                          && stage.post.id === swipeHeld.id && !stage.loading
     on_SwipeLandedChanged: if (_swipeLanded) Qt.callLater(_releaseSwipeHeld)
@@ -225,22 +233,32 @@ FocusScope {
         width: root.swipeSpan
         // Trackpad travel is a fraction of the screen: the post moves 2x the fingers.
         gain: 2
-        canPrevious: root.neighborIndices.previous >= 0
-        canNext: root.neighborIndices.next >= 0
+        // From a caught post both ways are open here: `dragShown` gives way where no post is.
+        canPrevious: root.neighborIndices.previous >= 0 || root.swipeBase !== 0
+        canNext: root.neighborIndices.next >= 0 || root.swipeBase !== 0
         busy: root.removing || root.morphPhase !== "" || root.closing
-        onOffsetChanged: if (dragging) root.slideX = offset
-        // A new drag lands a slide still running (or drops a spring-back) and takes over, also
-        // from a landed swipe still waiting for its post: quick successive swipes all count.
+        onOffsetChanged: if (dragging) root.slideX = root.dragShown(offset)
+        // A new drag (not fingers merely landing: only a swipe that has begun) catches a slide
+        // still running and holds the post where it stands; quick successive swipes all count.
+        // A slide to a neighbor switches to that post right there, and the fingers move it on.
         onDraggingChanged: {
-            if (!dragging)
+            if (!dragging) {
+                // A drag that ended without a release (dropped by the tracker) leaves nothing
+                // behind; after a release the slide is running or has already landed.
+                if (root.swipeStep === 0 && !swipeSlide.running) {
+                    root.swipeBase = 0;
+                    root.slideX = 0;
+                }
                 return;
+            }
+            swipeSlide.stop();
+            // Where it stands, measured from the post it is heading for: set before the switch,
+            // whose change of neighbors already moves the post by the drag.
+            root.swipeBase = root.slideX + root.swipeStep * root.swipeSpan;
             if (root.swipeStep !== 0)
-                root.finishSwipe();
-            else
-                swipeSlide.stop();
-            root.swipeHeld = null;
+                root.landSwipe();
         }
-        onReleased: (step, velocity) => root.swipeReleased(step)
+        onReleased: (step, velocity) => root.swipeReleased(step, velocity)
     }
     // macOS: the swipe follows real finger travel (scroll deltas are accelerated). Only while the
     // viewer is open; elsewhere it never reports and the scroll deltas drive the swipe.
@@ -248,12 +266,31 @@ FocusScope {
         window: root.Window.window
         onMoved: (dxMm, timeMs) => swipe.fingerTravel(dxMm, timeMs)
     }
-    NumberAnimation {
+    SpringValue {
         id: swipeSlide
-        target: root
-        property: "slideX"
-        easing.type: Easing.OutCubic
-        onFinished: if (root.swipeStep !== 0) root.finishSwipe()
+        enabled: !root.reducedMotion
+        onValueChanged: {
+            if (!running)
+                return;
+            root.slideX = value;
+            // All but there: switch to the post now and let the last few pixels play out.
+            if (root.swipeStep !== 0 && value !== target && Math.abs(target - value) < 4)
+                root.landSwipe();
+        }
+        onSettled: {
+            root.slideX = value;
+            if (root.swipeStep !== 0)
+                root.finishSwipe();
+        }
+    }
+    /// Where the post stands during a drag `offset` from where it was caught. Past its own place
+    /// toward a side with no post it gives way, and it never goes beyond the post it left.
+    function dragShown(offset) {
+        const x = swipeBase + offset;
+        if (swipeBase === 0)
+            return x;
+        const open = x > 0 ? neighborIndices.previous >= 0 : neighborIndices.next >= 0;
+        return Math.max(-swipeSpan, Math.min(swipeSpan, open ? x : x * 0.3));
     }
     function handleWheel(event) {
         if (event.phase === Qt.NoScrollPhase) {
@@ -266,21 +303,71 @@ FocusScope {
         }
         swipe.feed(event.phase, event.pixelDelta.x, event.pixelDelta.y, event.inverted, Date.now());
     }
-    function swipeReleased(step) {
+    /// `velocity`: the post's speed at lift-off in px per ms (+ = moving right).
+    function swipeReleased(step, velocity) {
+        const speed = (velocity || 0) * 1000;
+        const caught = swipeBase !== 0;
         swipeSlide.stop();
+        swipeBase = 0;
+        // A caught post let go without a swipe of its own: on to whichever post is nearer.
+        if (step === 0 && caught && Math.abs(slideX) > swipeSpan / 2)
+            step = slideX < 0 ? 1 : -1;
         // The posts may have changed during the drag: ask again.
         const go = step !== 0 && stepTarget(step) >= 0;
         swipeStep = go ? step : 0;
-        swipeSlide.from = slideX;
-        swipeSlide.to = go ? -step * swipeSpan : 0;
-        swipeSlide.duration = go ? 250 : 200;
-        swipeSlide.restart();
+        if (!swipeSlide.enabled) {
+            // Reduced motion: no slide.
+            if (go)
+                finishSwipe();
+            else
+                slideX = 0;
+            return;
+        }
+        const to = go ? -step * swipeSpan : 0;
+        const way = Math.sign(to - slideX);
+        // px per second toward where it is going (negative: the fingers were moving away).
+        let toward = way * speed;
+        swipeSlide.tuning = go ? SpringValue.Snappy : SpringValue.Rebound;
+        // The fingers set the pace: a flick lands in about 250 ms, a slow push glides in.
+        swipeSlide.response = go ? swipeSlide.landingResponse(toward) : 0;
+        const limit = swipeSlide.noOvershootSpeed(to - slideX);
+        if (go) {
+            // Never past its landing spot, and a release moving the other way starts from rest.
+            toward = Math.max(0, Math.min(toward, limit));
+        } else {
+            // Flicked back, it may swing past rest, but not so far that the other neighbor shows.
+            toward = Math.max(-4000, Math.min(toward, 4000, limit / 2));
+        }
+        swipeSlide.jump(slideX);
+        swipeSlide.target = to;
+        swipeSlide.start(way * toward);
     }
+    /// Switches to the neighbor the slide is heading for without touching the motion: the slide
+    /// (or the caught post) goes on, now measured from that post.
+    function landSwipe() {
+        const s = swipeStep;
+        const post = postAt(stepTarget(s));
+        if (!post) {
+            finishSwipe();
+            return;
+        }
+        swipeHeld = post;
+        swipeLeft = current;
+        swipeStep = 0;
+        if (swipeSlide.running)
+            swipeSlide.shift(-swipeSlide.target);
+        else
+            slideX += s * swipeSpan;
+        move(s, true);
+        swipeLeft = null;
+    }
+    /// Ends the slide at once, on its neighbor if it was heading for one.
     function finishSwipe() {
         const s = swipeStep;
         swipeHeld = s !== 0 ? postAt(stepTarget(s)) : null;
         swipeStep = 0;
         swipeSlide.stop();
+        swipeBase = 0;
         slideX = 0;
         if (s !== 0)
             move(s, true);
@@ -289,6 +376,7 @@ FocusScope {
         swipe.cancel();
         swipeStep = 0;
         swipeSlide.stop();
+        swipeBase = 0;
         slideX = 0;
         swipeHeld = null;
     }
@@ -640,9 +728,11 @@ FocusScope {
     // --- open / close morph ------------------------------------------------------------------------
     // Shared-element flight between the gallery tile and the fitted artwork (web viewer-morph.ts):
     // a squircle-clipped, cover-cropped copy of the image flies from the tile box to the displayed
-    // image box (420 ms, cubic-bezier(0.16, 1, 0.3, 1)) while the black veil, the blurred backdrop
-    // and the top chrome fade in and the sidebar slides out. On landing the stage shows beneath the
-    // layer, which fades out over 200 ms. Close plays it backwards onto the (live) tile.
+    // image box on a spring (SpringValue, the Flight tuning: it lands about 400 ms from rest) while the black
+    // veil, the blurred backdrop and the top chrome fade in and the sidebar slides out. On landing
+    // the stage shows beneath the layer, which fades out over 200 ms. Close plays it backwards onto
+    // the (live) tile. The flight can turn around from where it is: closing during the open flies
+    // back to the tile, and a click on the flying image during the close opens the post again.
     property bool _alive: true
     property string morphPhase: ""          // "" | "enter" | "leave"
     property bool closing: false
@@ -732,9 +822,8 @@ FocusScope {
             root.chromeIn = true;
             root.veil = 1;
             root.backdropIn = true;
-            morphAnim.from = 0;
-            morphAnim.to = 1;
-            morphAnim.restart();
+            morphAnim.jump(0);
+            morphAnim.target = 1;
         }
     }
     function finishEnter(snap) {
@@ -756,8 +845,11 @@ FocusScope {
             return;
         if (fullscreen && _weEnteredFullscreen)
             setFullscreen(false);
+        // Still flying in (or about to): the flight turns around instead of starting over.
+        const turning = morphPhase === "enter" && (morphAnim.running || enterStart.running);
         enterStart.stop();
-        morphAnim.stop();
+        if (!turning)
+            morphAnim.stop();
         handoff.stop();
         morphLayer.opacity = 1;
         if (_pickerObj && _pickerObj.opened)
@@ -770,6 +862,20 @@ FocusScope {
         if (reducedMotion) {
             setTileHidden(null);
             closeRequested();
+            return;
+        }
+        if (turning) {
+            // The layer already flies between the tile (0) and the image (1): send it back to
+            // the tile from where it is, at the speed it has.
+            veil = 0;
+            backdropIn = false;
+            morphPhase = "leave";
+            if (morphAnim.running) {
+                morphAnim.target = 0;
+            } else {
+                morphAnim.jump(0);
+                morphAnim.start(0);
+            }
             return;
         }
         const tile = tileFor(current);
@@ -792,9 +898,26 @@ FocusScope {
         _morphFrom = to;      // t = 0 is the tile, t = 1 the displayed image
         _morphTo = from;
         morphPhase = "leave";
-        morphAnim.from = 1;
-        morphAnim.to = 0;
-        morphAnim.restart();
+        morphAnim.jump(1);
+        morphAnim.target = 0;
+    }
+    /// A click on the image flying back to its tile: the close turns around and the post opens
+    /// again, from where the image is.
+    function reopen() {
+        if (!closing || morphPhase !== "leave" || !morphAnim.running)
+            return;
+        closing = false;
+        // Escape and Back reach the viewer again (closing took it off the layer stack).
+        pushLayers();
+        // The close may have left fullscreen: land where the image is now.
+        const to = displayRect();
+        if (to)
+            _morphTo = to;
+        chromeIn = true;
+        veil = 1;
+        backdropIn = true;
+        morphPhase = "enter";
+        morphAnim.target = 1;
     }
     Timer {
         id: closeFade
@@ -802,14 +925,14 @@ FocusScope {
         onTriggered: root.closeRequested()
     }
 
-    NumberAnimation {
+    SpringValue {
         id: morphAnim
-        target: root
-        property: "morphT"
-        duration: Theme.viewerMorphMs
-        easing.type: Easing.BezierSpline
-        easing.bezierCurve: Theme.viewerMorphCurve
-        onFinished: {
+        tuning: SpringValue.Flight
+        epsilon: 0.002
+        enabled: !root.reducedMotion
+        onValueChanged: if (running) root.morphT = value
+        onSettled: {
+            root.morphT = value;
             if (!root._alive)
                 return;
             if (root.morphPhase === "enter") {
@@ -869,6 +992,7 @@ FocusScope {
     }
     NeighborWarm { post: root.postAt(root.neighborIndices.previous) }
     NeighborWarm { post: root.postAt(root.neighborIndices.next) }
+    NeighborWarm { post: root.swipeLeft }
     // The neighbors' backdrop thumbs, decoded ahead the same way (same URL and sourceSize as
     // ViewerBackdrop's layers), so a step finds them in the cache and the backdrop swaps on the
     // same frame as the artwork instead of a few frames later.
@@ -910,35 +1034,43 @@ FocusScope {
         shift: root.swipeAtEnd ? 0 : -root.slideX * root.backdropParallax
         overscan: root.swipeSpan * root.backdropParallax
     }
-    // The neighbor's backdrop, sliding in beside it (and standing in after a landed swipe, like
-    // the preview). It switches at once: no crossfade between neighbors. The backdrop itself sits
-    // where the preview does, sized like the current one, so nothing changes when the swipe lands;
-    // only its clip reaches across the gap between the posts to meet the current backdrop at a
-    // hairline (the blur's overscan fills that strip).
-    Item {
-        visible: swipePreview.visible && root.backdropIn
-        x: root.swipeHeld ? 0 : root.swipeDir > 0 ? root.slideX + parent.width : root.slideX - root.swipeSpan
-        width: root.swipeHeld ? parent.width : root.swipeSpan
-        height: parent.height
+    // A swipe preview's backdrop: a neighbor's, sliding in beside the current one, or (`side` 0)
+    // the landed post's, standing in over the stage's. It switches at once: no crossfade between
+    // neighbors. The backdrop itself sits where the preview does, sized like the current one, so
+    // nothing changes when the swipe lands; only a neighbor's clip reaches across the gap between
+    // the posts to meet the current backdrop at a hairline (the blur's overscan fills that strip).
+    component SwipeBackdrop: Item {
+        id: swipeBackdrop
+        property SwipePreview preview: null
+        property int side: 0
+        visible: preview.visible && root.backdropIn
+        x: side > 0 ? root.slideX + root.width : side < 0 ? root.slideX - root.swipeSpan
+           : root.swipeAtEnd ? 0 : root.slideX
+        width: side !== 0 ? root.swipeSpan : root.width
+        height: root.height
         clip: true
 
         ViewerBackdrop {
-            x: swipePreview.x - parent.x
+            readonly property real at: swipeBackdrop.side !== 0 ? swipeBackdrop.preview.x : swipeBackdrop.x
+            x: at - swipeBackdrop.x
             width: root.width
             height: parent.height
-            source: swipePreview.thumbUrl
+            source: swipeBackdrop.preview.thumbUrl
             quickLoadMs: 1000000
-            shift: -swipePreview.x * root.backdropParallax
+            shift: -at * root.backdropParallax
             overscan: root.swipeSpan * root.backdropParallax
         }
         Rectangle {
-            visible: !root.swipeHeld
-            x: root.swipeDir > 0 ? 0 : parent.width - width
+            visible: swipeBackdrop.side !== 0
+            x: swipeBackdrop.side > 0 ? 0 : parent.width - width
             width: 1
             height: parent.height
             color: Qt.rgba(1, 1, 1, 0.15)
         }
     }
+    SwipeBackdrop { preview: previousPreview; side: -1 }
+    SwipeBackdrop { preview: nextPreview; side: 1 }
+    SwipeBackdrop { preview: heldPreview }
 
     ViewerStage {
         id: stage
@@ -956,19 +1088,36 @@ FocusScope {
         onInteracted: root.revealControls()
     }
 
-    // The neighbor sliding in with a trackpad swipe, then standing in until the stage shows it.
-    SwipePreview {
-        id: swipePreview
-        width: parent.width
-        height: parent.height
-        post: root.swipeHeld || root.swipeNeighbor
-        visible: post !== null
-        x: root.swipeHeld ? 0 : root.slideX + root.swipeDir * root.swipeSpan
+    // The neighbors on both sides during a trackpad swipe, and the post it landed on, standing in
+    // until the stage shows it.
+    component StagePreview: SwipePreview {
+        width: root.width
+        height: root.height
         library: root.library
-        stage: stage
-        areaWidth: stage.width - root.reserved
-        areaHeight: stage.height
-        videoBarSpace: stage.videoBarSpace
+        stage: root.stage // the id alone would be this property
+        areaWidth: root.stage.width - root.reserved
+        areaHeight: root.stage.height
+        videoBarSpace: root.stage.videoBarSpace
+    }
+    StagePreview {
+        id: previousPreview
+        objectName: "swipePrevious"
+        post: root.swipeMoving ? root.postAt(root.neighborIndices.previous) : null
+        visible: post !== null && root.slideX > 0
+        x: root.slideX - root.swipeSpan
+    }
+    StagePreview {
+        id: nextPreview
+        objectName: "swipeNext"
+        post: root.swipeMoving ? root.postAt(root.neighborIndices.next) : null
+        visible: post !== null && root.slideX < 0
+        x: root.slideX + root.swipeSpan
+    }
+    StagePreview {
+        id: heldPreview
+        post: root.swipeHeld
+        visible: post !== null
+        x: root.slideX
     }
 
     // The flying copy of the artwork for the open/close morph.
@@ -983,6 +1132,10 @@ FocusScope {
         width: Math.max(1, a.width + (b.width - a.width) * t)
         height: Math.max(1, a.height + (b.height - a.height) * t)
         readonly property real cornerRadius: Theme.tileRadius * (1 - t)
+        TapHandler {
+            enabled: root.closing && root.morphPhase === "leave"
+            onTapped: root.reopen()
+        }
         // A blacklisted post flies blurred, as its tile and the stage draw it.
         layer.enabled: root.blurred
         layer.effect: MultiEffect {

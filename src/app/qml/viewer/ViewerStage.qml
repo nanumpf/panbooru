@@ -117,7 +117,11 @@ Item {
         imageHeight: root.post ? Math.max(root.post.height, 1) : 1
         areaHeight: Math.max(1, root.height - (root.videoPlayable ? root.videoBarSpace : 0))
         property real lastManualWidth: root.width
+        // Not while a zoom spring or a thrown pan runs: the area changes once the image is at
+        // rest, where the switch (and the pan that makes up for it) does not show.
         function syncArea() {
+            if (moving)
+                return;
             const target = manual ? root.width : Math.max(1, root.width - root.reservedRight);
             if (target === areaWidth)
                 return;
@@ -128,6 +132,7 @@ Item {
                 panBy(-root.reservedRight / 2, 0);
         }
         onZoomChanged: syncArea()
+        onMovingChanged: syncArea()
     }
     Connections {
         target: root
@@ -361,7 +366,17 @@ Item {
                 : zoomCtl.canPan ? Qt.OpenHandCursor : Qt.ArrowCursor
         }
         TapHandler {
-            onDoubleTapped: point => { if (root.ready) zoomCtl.doubleClick(point.position.x, point.position.y); }
+            onDoubleTapped: point => {
+                if (!root.ready)
+                    return;
+                // Back to the fit while the details panel is open: at once. The fit then is the
+                // one beside the panel, which a spring to the full-width fit would only reach
+                // with a hop at the end.
+                if (!zoomCtl.atBaseline && root.reservedRight > 0)
+                    zoomCtl.reset();
+                else
+                    zoomCtl.doubleClick(point.position.x, point.position.y);
+            }
         }
         DragHandler {
             id: drag
@@ -369,9 +384,20 @@ Item {
             enabled: zoomCtl.canPan
             property real lastX: 0
             property real lastY: 0
-            onActiveChanged: { lastX = 0; lastY = 0; }
+            // The controller follows the pointer, gives way past an edge, and on release lets
+            // the image glide on or spring back (ZoomController, "Motion").
+            onActiveChanged: {
+                lastX = 0;
+                lastY = 0;
+                if (active)
+                    zoomCtl.dragBegin();
+                else
+                    zoomCtl.dragEnd(Date.now());
+            }
             onTranslationChanged: {
-                zoomCtl.panBy(translation.x - lastX, translation.y - lastY);
+                if (!active)
+                    return;
+                zoomCtl.dragBy(translation.x - lastX, translation.y - lastY, Date.now());
                 lastX = translation.x;
                 lastY = translation.y;
             }

@@ -149,6 +149,7 @@ bool SwipeTracker::feed(int phase, double dx, double dy, bool inverted, double t
         m_rawX = m_rawY = 0;
         m_fingerGesture = false;
         m_fingerSpeed = 0;
+        m_updated = false;
         setOffset(0);
         setState(m_busy ? State::Ignored : State::Undecided);
         if (m_state == State::Undecided)
@@ -158,6 +159,7 @@ bool SwipeTracker::feed(int phase, double dx, double dy, bool inverted, double t
         if (m_state == State::Idle || m_state == State::Ignored)
             return m_state == State::Ignored;
         m_rawY += dy;
+        m_updated = true;
         // While the fingers report (macOS), they alone move the post horizontally; if they go
         // quiet mid-gesture (touches cancelled), the scroll deltas take over again.
         applyX(m_fingerGesture && timeMs - m_lastFingerMs < fingerQuietMs ? 0 : dx, timeMs);
@@ -189,7 +191,10 @@ void SwipeTracker::applyX(double dx, double timeMs)
         m_rawX += dx;
     }
     if (m_state == State::Undecided) {
-        if (std::max(std::abs(m_rawX), std::abs(m_rawY)) < axisLockPx)
+        // Only a gesture that has scrolled (a ScrollUpdate) can lock. On macOS the momentum
+        // after a fast swipe begins as a gesture of its own (ScrollBegin, then ScrollMomentum
+        // only) while the lifting fingers still report travel: that is no swipe.
+        if (!m_updated || std::max(std::abs(m_rawX), std::abs(m_rawY)) < axisLockPx)
             return;
         setState(std::abs(m_rawX) > std::abs(m_rawY) ? State::Horizontal : State::Ignored);
         if (m_state == State::Ignored)

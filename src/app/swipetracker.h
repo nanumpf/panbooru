@@ -35,8 +35,9 @@
 /// `fingerScale` px per mm before `gain` (7: what macOS reports for a slow swipe), so the post
 /// moves by real finger travel instead of the accelerated scroll deltas, plus a small boost on
 /// fast swipes (none up to 150 mm/s, rising to at most 1.5x at 600 mm/s). Scroll events still
-/// begin and end the gesture and feed the vertical axis lock; if finger data stops for 100 ms
-/// mid-gesture, the scroll deltas move the post again.
+/// begin and end the gesture and feed the vertical axis lock (a gesture locks only once it has
+/// had a ScrollUpdate: on macOS the momentum after a fast swipe begins as a gesture of its
+/// own); if finger data stops for 100 ms mid-gesture, the scroll deltas move the post again.
 ///
 /// Unphased events (mouse wheel): `wheelSteps` returns whole steps (+ = next: wheel down or
 /// right), one per 120 units of angle delta on the dominant axis, keeping the remainder.
@@ -130,6 +131,7 @@ private:
     double m_gain = 1;
     double m_fingerScale = 7;
     bool m_fingerGesture = false;
+    bool m_updated = false; // the gesture has had a ScrollUpdate
     double m_lastFingerMs = 0;
     double m_fingerSpeed = 0; // mm/s, smoothed
     State m_state = State::Idle;

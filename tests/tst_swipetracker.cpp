@@ -349,6 +349,46 @@ private slots:
         QCOMPARE(t.offset(), -14.0); // not -19: the scroll's share is not counted twice
         QVERIFY(t.dragging());
     }
+    // macOS, after a fast swipe (logged on the owner's trackpad, 2026-12-15): ScrollEnd releases
+    // the swipe, then the momentum starts as a new gesture (ScrollBegin carrying a delta) while
+    // the lifting fingers still report travel, then ScrollMomentum. That is no second swipe.
+    void momentumBeginIsNoSwipe()
+    {
+        SwipeTracker t;
+        setup(t);
+        t.setGain(2);
+        QSignalSpy released(&t, &SwipeTracker::released);
+        t.feed(Begin, -1, 0, true, 0);
+        t.feed(Update, -10, 0, true, 8);
+        for (int i = 1; i <= 20; ++i)
+            t.fingerTravel(-3, 8 + 8 * i);
+        t.feed(End, 0, 0, true, 176);
+        t.feed(End, 0, 0, true, 176);
+        QCOMPARE(released.count(), 1);
+        t.feed(Begin, -54, 0, true, 184);
+        t.fingerTravel(-2, 190); // the fingers lifting
+        t.fingerTravel(-2, 193);
+        QVERIFY(!t.dragging());
+        QCOMPARE(t.offset(), 0.0);
+        for (int i = 0; i < 10; ++i)
+            t.feed(Momentum, -63 + i, 0, true, 198 + 8 * i);
+        t.feed(End, 0, 0, true, 300);
+        QCOMPARE(released.count(), 1);
+        QVERIFY(!t.dragging());
+    }
+    // A real swipe whose fingers report before its first scroll update locks with that update,
+    // counting the fingers' travel.
+    void fingersBeforeTheFirstUpdateWait()
+    {
+        SwipeTracker t;
+        setup(t);
+        t.feed(Begin, 0, 0, true, 0);
+        t.fingerTravel(-3, 4);
+        QVERIFY(!t.dragging());
+        t.feed(Update, -2, 0, true, 8);
+        QVERIFY(t.dragging());
+        QCOMPARE(t.offset(), -21.0);
+    }
     void trackpadCentroidTravel()
     {
         TrackpadFingers f;
@@ -378,6 +418,7 @@ private slots:
             t.setCanPrevious(true);
             t.setCanNext(true);
             t.feed(Begin, 0, 0, true, 0);
+            t.feed(Update, 0, 0, true, 0); // a real gesture scrolls as well
             double now = 0;
             for (int i = 0; i < 40; ++i) {
                 now += msPerEvent;

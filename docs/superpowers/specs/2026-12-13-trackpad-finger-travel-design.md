@@ -46,6 +46,15 @@ The owner wants the post to move by how far the fingers actually travel.
   Velocity, flick, ease and release work on the resulting offset as before.
 - `Viewer.qml`: `TrackpadFingers { window: root.Window.window; onMoved: (dxMm, timeMs) => swipe.fingerTravel(dxMm, timeMs) }`.
 
+## Momentum is not a swipe (2026-12-15)
+
+Logged on the owner's trackpad after a fast swipe: the gesture ends (ScrollEnd), and about 8 ms
+later the momentum begins as a new gesture (a ScrollBegin carrying a delta, then ScrollMomentum
+only), while the lifting fingers still report a little travel. That travel locked the momentum
+gesture as a swipe, and its first momentum event released it as a flick: one swipe moved two
+posts. A gesture now locks only once it has had a ScrollUpdate, which a momentum gesture never
+has; finger travel before that is kept and counts when the first update comes.
+
 ## Left to the builder
 
 Exact rebase rules for fingers landing / lifting mid-gesture, log line for the device size, the

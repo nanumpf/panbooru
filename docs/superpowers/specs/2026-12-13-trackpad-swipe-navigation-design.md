@@ -1,5 +1,9 @@
 # Viewer: trackpad swipe to the previous / next post
 
+> 2026-12-14: the slide after lift-off is no longer a fixed-length animation. It is a spring that
+> starts at the fingers' speed, and a new drag that catches a slide or a spring-back goes on from
+> where the post is. See `2026-12-14-gesture-physics-design.md`. The thresholds below are unchanged.
+
 ## Why
 
 The owner has always wanted to flip through posts in the viewer with a two-finger trackpad swipe.
