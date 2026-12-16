@@ -128,6 +128,7 @@ private:
     Pending m_pending = Pending::None;
     QList<std::function<void()>> m_afterClaim; ///< Controls that arrived while a row was claimed.
     QList<Reply> m_cancelReplies; ///< Cancels of the running row, answered when it stopped.
+    QSet<QString> m_removing; ///< Rows a cancel is removing, which no claim may take.
     bool m_busy = false;
     bool m_stopped = false;
     int m_retryMs = 1000;

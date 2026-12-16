@@ -472,9 +472,13 @@ void SearchDownloadService::cancel(const QString &id, Reply reply)
             m_cancelReplies.append(reply);
             return;
         }
+        // No claim is in flight (that would have deferred this cancel): from here on, none takes
+        // this row while its manifest is written and it is removed.
+        m_removing.insert(id);
         writeManifest(*row, [this, id, reply] {
             backend().db().run([id](QSqlDatabase &db) { deleteDownload(db, id); }, this,
-                               [this, reply] {
+                               [this, id, reply] {
+                                   m_removing.remove(id);
                                    changed();
                                    reply(Result::success(QJsonObject{{"removed", true}}));
                                });
@@ -575,8 +579,8 @@ void SearchDownloadService::pump()
     auto counted = std::make_shared<int>(0);
     auto names = std::make_shared<QSet<QString>>();
     backend().db().run(
-        [row, counted, names](QSqlDatabase &db) {
-            *row = claimNextDownload(db, nowMs());
+        [row, counted, names, removing = m_removing](QSqlDatabase &db) {
+            *row = claimNextDownload(db, nowMs(), removing);
             if (!*row)
                 return;
             const QJsonObject view = downloadView(db, **row);
@@ -1357,18 +1361,9 @@ void SearchDownloadService::stopRun(std::shared_ptr<Run> run)
     writeManifest(run->row, [this, run, cancel] {
         if (!current(run))
             return;
-        if (!cancel) {
-            endRun(run);
-            return;
-        }
-        const QString id = run->row.id;
-        backend().db().run([id](QSqlDatabase &db) { deleteDownload(db, id); }, this,
-                           [this, run] {
-                               if (!current(run))
-                                   return;
-                               run->finished = true;
-                               endRun(run);
-                           });
+        if (cancel)
+            run->finished = true;
+        endRun(run);
     });
 }
 
@@ -1376,13 +1371,25 @@ void SearchDownloadService::endRun(std::shared_ptr<Run> run)
 {
     if (!current(run))
         return;
+    // A cancel removes the row however the run ended: stopped by it, or done or failed when it
+    // came too late to stop the last batch.
+    const bool cancelled = m_pending == Pending::Cancel;
     m_run.reset();
     m_pending = Pending::None;
     m_busy = false;
     const QList<Reply> replies = std::exchange(m_cancelReplies, {});
+    if (cancelled) {
+        const QString id = run->row.id;
+        m_removing.insert(id);
+        backend().db().run([id](QSqlDatabase &db) { deleteDownload(db, id); }, this,
+                           [this, id, replies] {
+                               m_removing.remove(id);
+                               changed();
+                               for (const Reply &reply : replies)
+                                   reply(Result::success(QJsonObject{{"removed", true}}));
+                           });
+    }
     changed();
-    for (const Reply &reply : replies)
-        reply(Result::success(QJsonObject{{"removed", true}}));
     pump();
 }
 

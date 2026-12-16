@@ -76,6 +76,21 @@ private slots:
         });
     }
 
+    void claimSkipsRowsBeingRemoved()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        onDb(*b, [](QSqlDatabase &db) {
+            const QString first = insertDownload(db, draft(), 1);
+            const QString second = insertDownload(db, draft(), 2);
+            QVERIFY(!claimNextDownload(db, 3, {first, second}));
+            const auto claimed = claimNextDownload(db, 3, {first});
+            QVERIFY(claimed);
+            QCOMPARE(claimed->id, second);
+            QCOMPARE(readDownload(db, first)->state, QStringLiteral("queued"));
+        });
+    }
+
     void recordAndView()
     {
         jobstest::DataDir data;
