@@ -29,6 +29,7 @@ Item {
             Layout.alignment: Qt.AlignHCenter
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
             text: root.title
@@ -40,6 +41,7 @@ Item {
             Accessible.role: Accessible.Heading
         }
         Text {
+            textFormat: Text.PlainText
             visible: root.description.length > 0
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter

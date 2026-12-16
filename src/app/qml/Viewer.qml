@@ -1268,6 +1268,7 @@ FocusScope {
                 font.family: Theme.fontFamily
             }
             Text {
+                textFormat: Text.PlainText
                 visible: blacklistCard.tag !== ""
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
@@ -1404,7 +1405,7 @@ FocusScope {
         color: "#a014171b"
         opacity: shown ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 150 } }
-        Text { id: badgeText; anchors.centerIn: parent; text: stage.zoom.percent + "%"; color: "#bbc5d4"; font.pixelSize: 11 }
+        Text { id: badgeText; textFormat: Text.PlainText; anchors.centerIn: parent; text: stage.zoom.percent + "%"; color: "#bbc5d4"; font.pixelSize: 11 }
         Timer { id: badgeTimer; interval: 900; onTriggered: badge.shown = false }
     }
     Connections {

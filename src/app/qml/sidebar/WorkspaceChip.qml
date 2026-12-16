@@ -43,6 +43,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
         }
         Text {
+            textFormat: Text.PlainText
             objectName: "chipName"
             width: Math.max(0, Math.min(implicitWidth, root.room - chipRow.leftPadding
                             - chipRow.rightPadding - chipRow.spacing - 14

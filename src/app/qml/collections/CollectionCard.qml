@@ -101,6 +101,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
             }
             Text {
+                textFormat: Text.PlainText
                 text: root.title
                 width: Math.min(implicitWidth, labels.width - (root.pinned ? 20 : 0)
                                 - (root.safeBadge ? 19 : 0))
@@ -129,6 +130,7 @@ Item {
             onActiveFocusChanged: if (!activeFocus && root.renaming) { root.renaming = false; root.renameCancelled(); }
         }
         Text {
+            textFormat: Text.PlainText
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             text: root.subtitle

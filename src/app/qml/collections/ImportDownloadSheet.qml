@@ -75,12 +75,14 @@ PbDialog {
             Layout.fillWidth: true
             spacing: 4
             Text {
+                textFormat: Text.PlainText
                 text: root.info.posts === 1 ? qsTr("1 post") : qsTr("%1 posts").arg(root.count(root.info.posts))
                 color: Theme.text
                 font.pixelSize: Theme.fontSize
                 font.family: Theme.fontFamily
             }
             Text {
+                textFormat: Text.PlainText
                 visible: root.info.existing > 0
                 text: qsTr("%1 already in your library").arg(root.count(root.info.existing))
                 color: Theme.textDim
@@ -88,6 +90,7 @@ PbDialog {
                 font.family: Theme.fontFamily
             }
             Text {
+                textFormat: Text.PlainText
                 visible: root.info.missingFiles > 0
                 text: root.info.missingFiles === 1 ? qsTr("1 file is missing and is skipped")
                       : qsTr("%1 files are missing and are skipped").arg(root.count(root.info.missingFiles))
@@ -115,6 +118,7 @@ PbDialog {
         }
 
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: root.importError !== ""
             text: root.importError

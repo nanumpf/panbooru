@@ -545,6 +545,7 @@ Item {
 
                 // How many posts the search matches (Explore).
                 Text {
+                    textFormat: Text.PlainText
                     objectName: "resultTotal"
                     visible: root.resultTotalLabel !== "" && !Shell.compact   // filters sheet on phones
                     Layout.alignment: Qt.AlignVCenter
@@ -587,6 +588,7 @@ Item {
                         }
                         Text {
                             id: blacklistText
+                            textFormat: Text.PlainText
                             text: root.blacklistLabel
                             color: blacklistArea.containsMouse ? Theme.text : Theme.textMuted
                             font.pixelSize: 12
@@ -778,6 +780,7 @@ Item {
             onClicked: root.selectAllRequested()
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: Shell.compact
             elide: Text.ElideRight
             text: Shell.compact ? String(root.selectedCount)
@@ -842,6 +845,7 @@ Item {
         color: Theme.blue
         Text {
             id: badgeText
+            textFormat: Text.PlainText
             anchors.centerIn: parent
             text: parent.count
             color: "#10192a"
@@ -852,6 +856,7 @@ Item {
     }
 
     component PopoverTitle: Text {
+        textFormat: Text.PlainText
         color: Theme.textMuted
         font.pixelSize: 12
         font.weight: Font.DemiBold
@@ -938,6 +943,7 @@ Item {
                         }
                     }
                     contentItem: Text {
+                        textFormat: Text.PlainText
                         leftPadding: radio.indicator.width + radio.spacing
                         text: radio.text
                         color: Theme.text
@@ -999,6 +1005,7 @@ Item {
                         Accessible.name: modelData.label
                         Text {
                             id: chipText
+                            textFormat: Text.PlainText
                             anchors.centerIn: parent
                             text: modelData.label
                             color: Theme.text
@@ -1048,6 +1055,7 @@ Item {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: root.datesInverted ? qsTr("From is after To.") : MediaLogic.postedSummary(root.draftFrom, root.draftTo).text
                 color: root.datesInverted ? Theme.danger : Theme.textMuted
@@ -1148,6 +1156,7 @@ Item {
                 Accessible.role: Accessible.ListItem
                 Accessible.name: modelData.name
                 Text {
+                    textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
                     x: 10
                     width: parent.width - 100
@@ -1158,6 +1167,7 @@ Item {
                     font.family: Theme.fontFamily
                 }
                 Text {
+                    textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.right: parent.right
                     anchors.rightMargin: 10

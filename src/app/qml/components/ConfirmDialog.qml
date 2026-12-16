@@ -11,6 +11,7 @@ PbDialog {
     property string message
 
     Text {
+        textFormat: Text.PlainText
         width: parent.width
         visible: root.message.length > 0
         text: root.message

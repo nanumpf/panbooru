@@ -27,6 +27,7 @@ ToolTip {
         topPadding: 5
         bottomPadding: 5
         Text {
+            textFormat: Text.PlainText
             text: root.text
             color: Theme.text
             font.pixelSize: 12

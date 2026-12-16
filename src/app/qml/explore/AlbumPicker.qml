@@ -191,6 +191,7 @@ Popover {
         spacing: 4
 
         Text {
+            textFormat: Text.PlainText
             Layout.leftMargin: 8
             Layout.topMargin: 2
             text: root.whole ? qsTr("Add matching posts") : qsTr("Albums")
@@ -264,6 +265,7 @@ Popover {
                             blurred: CollectionData.faceBlurred(albumRow.face)
                         }
                         Text {
+                            textFormat: Text.PlainText
                             objectName: "pickerLabel"
                             x: root.labelX
                             width: parent.width - x - (root.whole ? 10
@@ -370,6 +372,7 @@ Popover {
                     size: Theme.menuIconSize
                 }
                 Text {
+                    textFormat: Text.PlainText
                     objectName: "pickerCreateLabel"
                     x: root.labelX
                     anchors.verticalCenter: parent.verticalCenter
@@ -418,6 +421,7 @@ Popover {
         }
 
         Text {
+            textFormat: Text.PlainText
             visible: root.message !== ""
             Layout.fillWidth: true
             Layout.leftMargin: 8

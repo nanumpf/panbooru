@@ -50,6 +50,7 @@ Button {
             anchors.verticalCenter: parent.verticalCenter
         }
         Text {
+            textFormat: Text.PlainText
             visible: root.text.length > 0
             text: root.text
             font: root.font

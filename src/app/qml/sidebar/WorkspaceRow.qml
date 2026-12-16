@@ -45,6 +45,7 @@ Rectangle {
                 PbToolTip { visible: shieldHover.hovered; text: qsTr("Safe workspace") }
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: root.name
                 color: Theme.text
@@ -53,6 +54,7 @@ Rectangle {
             }
         }
         Text {
+            textFormat: Text.PlainText
             text: root.detail
             color: Theme.textMuted
             font.pixelSize: 11

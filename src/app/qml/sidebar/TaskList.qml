@@ -128,6 +128,7 @@ ColumnLayout {
         Layout.bottomMargin: 2
         Layout.minimumHeight: 24
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: root.t.summary || qsTr("Background tasks")
             color: Theme.text
@@ -242,6 +243,7 @@ ColumnLayout {
                     spacing: 7
                     Icon { name: "check"; size: 13; color: Theme.green; Layout.alignment: Qt.AlignVCenter }
                     Text {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: row.modelData.title
                         color: Theme.taskTitle
@@ -249,6 +251,7 @@ ColumnLayout {
                         elide: Text.ElideRight
                     }
                     Text {
+                        textFormat: Text.PlainText
                         text: root.finishedTime(row.modelData.finishedAt)
                         color: Theme.textMuted
                         font.pixelSize: 11
@@ -256,6 +259,7 @@ ColumnLayout {
                     }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     Layout.leftMargin: 20
                     text: row.modelData.failedCount || ""

@@ -1,6 +1,7 @@
 #include "apibridge.h"
 #include "appcontext.h"
 #include "backend/backend.h"
+#include "fakehttpserver.h"
 
 #include <QtTest>
 
@@ -243,6 +244,50 @@ private slots:
         auto *b = make("import Panbooru\nAlbumCover { width: 25; height: 25; "
                        "source: \"file:///nonexistent/cover.png\"; blurred: true }");
         QVERIFY(b->findChild<QObject *>("blurredCover"));
+    }
+
+    // Bug hunt F4: an album name comes from outside the app (archive manifest). The row must show
+    // it as plain text; as AutoText an <img src> in it makes the QML engine fetch that URL itself,
+    // bypassing SafeFetcher.
+    void albumNameIsPlainTextAndFetchesNothing()
+    {
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse r;
+            r.headers = {{"Content-Type", "image/png"}};
+            return r;
+        });
+        QVERIFY(server.ok());
+        const QByteArray name = "<img src=\\\"" + server.baseUrl().toLatin1() + "/p.png\\\">";
+        auto *r = make("import Panbooru\nAlbumRow { width: 221; label: \"" + name + "\" }");
+        auto *label = itemProp(r, "labelItem");
+        QTest::qWait(500);
+        QCOMPARE(server.requests().size(), 0);
+        QCOMPARE(label->property("textFormat").toInt(), 0 /* Text.PlainText */);
+    }
+
+    // Bug hunt F4: rich text that is styled on purpose still must not reach the network. An
+    // engine with an AppContext refuses every request; the same text in a bare engine does fetch,
+    // so the check is not vacuous.
+    void styledTextImageFetchesNothing()
+    {
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse r;
+            r.headers = {{"Content-Type", "image/png"}};
+            return r;
+        });
+        QVERIFY(server.ok());
+        const QByteArray qml = "Text { textFormat: Text.StyledText; text: \"<img src=\\\""
+                               + server.baseUrl().toLatin1() + "/p.png\\\">\" }";
+        make(qml);
+        QTest::qWait(500);
+        QCOMPARE(server.requests().size(), 0);
+
+        QQmlEngine bare;
+        QQmlComponent component(&bare);
+        component.setData("import QtQuick\n" + qml, QUrl::fromLocalFile(m_dir.filePath("bare.qml")));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        QTRY_COMPARE(server.requests().size(), 1);
     }
 
     // Each album in the picker shows its cover next to the checkbox.

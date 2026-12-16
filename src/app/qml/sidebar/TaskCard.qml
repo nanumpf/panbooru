@@ -75,6 +75,7 @@ Rectangle {
                 Layout.alignment: Qt.AlignVCenter
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: root.title
                 color: Theme.taskTitle
@@ -84,6 +85,7 @@ Rectangle {
                 elide: Text.ElideRight
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.minimumWidth: Math.ceil(slot.advanceWidth)
                 horizontalAlignment: Text.AlignRight
                 text: root.stateText
@@ -119,6 +121,7 @@ Rectangle {
             visible: root.error === "" && (root.detail !== "" || root.detailEnd !== "")
             spacing: 8
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: root.detail
                 color: Theme.textMuted
@@ -127,6 +130,7 @@ Rectangle {
                 elide: Text.ElideRight
             }
             Text {
+                textFormat: Text.PlainText
                 visible: root.detailEnd !== ""
                 text: root.detailEnd
                 color: Theme.textMuted
@@ -135,6 +139,7 @@ Rectangle {
             }
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.rightMargin: root.closeAction ? 4 : 0
             visible: root.error === "" && root.note !== ""
@@ -144,6 +149,7 @@ Rectangle {
             wrapMode: Text.Wrap
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.rightMargin: root.closeAction ? 4 : 0
             visible: root.error !== ""
@@ -190,6 +196,7 @@ Rectangle {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 visible: root.morePosts > 0
                 height: 36
                 verticalAlignment: Text.AlignVCenter

@@ -47,6 +47,7 @@ CheckBox {
     }
 
     contentItem: Text {
+        textFormat: Text.PlainText
         text: root.text
         font: root.font
         color: Theme.text

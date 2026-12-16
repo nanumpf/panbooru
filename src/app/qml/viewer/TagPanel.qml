@@ -40,6 +40,7 @@ ViewerGlass {
                 width: col.width
                 spacing: 5
                 Text {
+                    textFormat: Text.PlainText
                     text: group.modelData.label
                     color: "#c6cdd8"
                     font.pixelSize: 11
@@ -55,6 +56,7 @@ ViewerGlass {
                         height: label.implicitHeight + 4
                         Text {
                             id: label
+                            textFormat: Text.PlainText
                             y: 2
                             width: parent.width - countText.implicitWidth - 12
                             text: row.modelData.display
@@ -66,6 +68,7 @@ ViewerGlass {
                         }
                         Text {
                             id: countText
+                            textFormat: Text.PlainText
                             anchors.right: parent.right
                             y: 4
                             text: row.modelData.count === null ? "" : Number(row.modelData.count).toLocaleString(Qt.locale(), "f", 0)

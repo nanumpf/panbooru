@@ -31,6 +31,7 @@ WorkspaceController *AppContext::workspace()
 void AppContext::attach(QQmlEngine *engine, AppContext *context)
 {
     engine->setProperty(kProperty, QVariant::fromValue<QObject *>(context));
+    engine->setNetworkAccessManagerFactory(&context->m_network);
 }
 
 AppContext *AppContext::of(QQmlEngine *engine)

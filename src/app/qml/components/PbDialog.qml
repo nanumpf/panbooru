@@ -98,6 +98,7 @@ Popup {
             spacing: 0
 
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: root.title
                 color: "#e4e8f0"

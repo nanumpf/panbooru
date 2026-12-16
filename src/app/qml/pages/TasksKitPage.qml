@@ -260,6 +260,7 @@ Item {
                 PbButton { text: "Restart"; onClicked: { page.tick = 0; grid.restart(); } }
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: "Each scenario shows the sidebar bar (click it for the real popover) above the popover's cards drawn inline. Strings come from TaskLogic; only the snapshots are simulated. Last action: " + (page.lastAction || "none")
                 color: Theme.textMuted
@@ -380,8 +381,9 @@ Item {
                             y: 14
                             width: parent.width - 32
                             spacing: 3
-                            Text { text: cell.sc.name; color: Theme.text; font.pixelSize: 14; font.weight: Font.Medium }
+                            Text { textFormat: Text.PlainText; text: cell.sc.name; color: Theme.text; font.pixelSize: 14; font.weight: Font.Medium }
                             Text { Layout.fillWidth: true; text: cell.sc.note; color: Theme.textFaint; font.pixelSize: 11
+                                   textFormat: Text.PlainText
                                    wrapMode: Text.Wrap }
                         }
 

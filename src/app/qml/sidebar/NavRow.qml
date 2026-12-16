@@ -108,6 +108,7 @@ FocusScope {
     }
     Text {
         id: labelText
+        textFormat: Text.PlainText
         x: Theme.navTextX
         width: Math.max(0, closeBtn.x - x)
         anchors.verticalCenter: parent.verticalCenter
@@ -184,8 +185,17 @@ FocusScope {
     HoverHandler { id: hover }
 
     ToolTip {
+        id: labelTip
         text: root.toolTipText
         visible: !Shell.compact && hover.hovered && root.toolTipText !== "" && labelText.truncated
         delay: 700
+        // The Basic style's own, but plain: the name comes from outside the app.
+        contentItem: Text {
+            text: labelTip.text
+            textFormat: Text.PlainText
+            font: labelTip.font
+            wrapMode: Text.Wrap
+            color: labelTip.palette.toolTipText
+        }
     }
 }

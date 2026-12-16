@@ -1,5 +1,7 @@
 #pragma once
 
+#include "offlinenetwork.h"
+
 #include <QObject>
 #include <QPointer>
 
@@ -32,6 +34,8 @@ public:
     /// Created on first use, kept across QML reloads (it holds the open workspace).
     WorkspaceController *workspace();
 
+    /// Makes `context` what `engine` works on, and cuts the engine off the network (all traffic
+    /// goes through the backend). Call it right after creating the engine, before loading QML.
     static void attach(QQmlEngine *engine, AppContext *context);
     static AppContext *of(QQmlEngine *engine);
     /// The context of the engine that created `object` (null outside QML).
@@ -44,6 +48,7 @@ private:
     backend::Backend *m_backend;
     ApiBridge *m_bridge;
     WorkspaceController *m_workspace = nullptr;
+    OfflineNetworkFactory m_network; ///< Shared by every attached engine; outlives them.
 };
 
 } // namespace panbooru::app

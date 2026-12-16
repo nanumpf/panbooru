@@ -295,6 +295,7 @@ PbDialog {
         }
 
         Text {
+            textFormat: Text.PlainText
             visible: root.visibleCandidates.length === 0
             Layout.fillWidth: true
             Layout.topMargin: 8
@@ -305,6 +306,7 @@ PbDialog {
         }
 
         Text {
+            textFormat: Text.PlainText
             visible: root.error.length > 0
             Layout.fillWidth: true
             Layout.topMargin: 12

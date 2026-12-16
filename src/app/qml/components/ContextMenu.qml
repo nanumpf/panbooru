@@ -138,6 +138,7 @@ Popover {
                         }
                         Text {
                             id: label
+                            textFormat: Text.PlainText
                             objectName: "menuLabel"
                             Layout.fillWidth: true
                             text: row.modelData.label

@@ -134,8 +134,8 @@ Item {
             anchors.rightMargin: 16
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
-            Text { width: parent.width; text: sr.label; color: Theme.text; font.pixelSize: Theme.fontSize; wrapMode: Text.Wrap }
-            Text { width: parent.width; visible: sr.hint !== ""; text: sr.hint; color: Theme.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; width: parent.width; text: sr.label; color: Theme.text; font.pixelSize: Theme.fontSize; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; width: parent.width; visible: sr.hint !== ""; text: sr.hint; color: Theme.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap }
         }
         Item {
             id: holder
@@ -147,6 +147,7 @@ Item {
     }
 
     component Note: Text {
+        textFormat: Text.PlainText
         readonly property string searchText: text
         readonly property bool sectionHit: parent && parent.parent ? parent.parent.titleHit === true : false
         visible: sectionHit || page.matches(searchText)
@@ -178,6 +179,7 @@ Item {
         height: implicitHeight
         Text {
             id: head
+            textFormat: Text.PlainText
             text: sec.title
             color: "#e4e8f0"
             font.pixelSize: 18
@@ -235,6 +237,7 @@ Item {
             onActivated: { searchField.forceActiveFocus(); searchField.selectAll(); }
         }
         Text {
+            textFormat: Text.PlainText
             anchors.right: searchField.left
             anchors.rightMargin: 16
             anchors.verticalCenter: parent.verticalCenter
@@ -283,6 +286,7 @@ Item {
                     Keys.onReturnPressed: page.jumpTo(modelData.id)
                     Keys.onSpacePressed: page.jumpTo(modelData.id)
                     Text {
+                        textFormat: Text.PlainText
                         anchors.left: parent.left
                         anchors.leftMargin: 12
                         anchors.verticalCenter: parent.verticalCenter
@@ -321,6 +325,7 @@ Item {
             spacing: 14
 
             Text {
+                textFormat: Text.PlainText
                 visible: !page.anyShown
                 width: parent.width
                 topPadding: 24
@@ -461,6 +466,7 @@ Item {
                         Row {
                             spacing: 10
                             Text {
+                                textFormat: Text.PlainText
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: qsTr("Use in %1").arg(Workspace.currentName)
                                 color: Theme.textMuted
@@ -542,6 +548,7 @@ Item {
                 keywords: "backup back up restore export copy library"
                 Note { text: qsTr("A backup is a folder with your library and every stored original. Credentials are not included: enter them again after a restore.") }
                 Text {
+                    textFormat: Text.PlainText
                     visible: page.restoreNotice !== ""
                     Layout.fillWidth: true
                     text: page.restoreNotice
@@ -576,6 +583,7 @@ Item {
                         value: backups.total > 0 ? backups.copied / backups.total : 0
                     }
                     Text {
+                        textFormat: Text.PlainText
                         text: backups.total > 0 ? qsTr("Copying originals: %1 of %2").arg(backups.copied).arg(backups.total)
                                                 : qsTr("Copying the library…")
                         color: Theme.textMuted
@@ -598,6 +606,7 @@ Item {
                     }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     visible: page.backupStatus !== "" || page.backupError !== ""
                     Layout.fillWidth: true
                     text: page.backupError !== "" ? page.backupError : page.backupStatus
@@ -630,6 +639,7 @@ Item {
                 title: qsTr("Gelbooru connection")
                 keywords: "credentials account login validate import favorites"
                 Text {
+                    textFormat: Text.PlainText
                     visible: page.credStatus !== ""
                     text: page.credStatus
                     color: page.credStatusError ? Theme.red : Theme.green
@@ -717,6 +727,7 @@ Item {
                     font.pixelSize: 12
                 }
                 Text {
+                    textFormat: Text.PlainText
                     visible: page.importError !== ""
                     text: page.importError
                     color: Theme.red
@@ -969,8 +980,8 @@ Item {
             anchors.rightMargin: 12
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
-            Text { width: parent.width; text: sc.label; color: Theme.text; font.pixelSize: Theme.fontSize }
-            Text { width: parent.width; text: sc.detail; color: Theme.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; width: parent.width; text: sc.label; color: Theme.text; font.pixelSize: Theme.fontSize }
+            Text { textFormat: Text.PlainText; width: parent.width; text: sc.detail; color: Theme.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap }
             Text {
                 visible: sc.userscript
                 width: parent.width
@@ -980,6 +991,7 @@ Item {
                 wrapMode: Text.Wrap
             }
             Text {
+                textFormat: Text.PlainText
                 visible: sc.conflictId !== ""
                 width: parent.width
                 color: Theme.red
@@ -1034,6 +1046,7 @@ Item {
                 }
                 Text {
                     id: chordText
+                    textFormat: Text.PlainText
                     anchors.centerIn: parent
                     text: sc.capturing ? qsTr("Press keys…") : (sc.chordList.length ? sc.chordList.map(c => c.text).join("  /  ") : qsTr("Unassigned"))
                     color: sc.chordList.length || sc.capturing ? Theme.text : Theme.textFaint

@@ -132,6 +132,7 @@ PbDialog {
     }
 
     component Label: Text {
+        textFormat: Text.PlainText
         Layout.alignment: Qt.AlignTop | Qt.AlignRight
         Layout.topMargin: 6
         color: Theme.textDim
@@ -139,6 +140,7 @@ PbDialog {
         font.family: Theme.fontFamily
     }
     component Faint: Text {
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         color: Theme.textDim
         opacity: 0.8
@@ -173,6 +175,7 @@ PbDialog {
                 Repeater {
                     model: root.names.ok ? root.names.names : []
                     delegate: Text {
+                        textFormat: Text.PlainText
                         required property string modelData
                         Layout.fillWidth: true
                         text: modelData
@@ -183,6 +186,7 @@ PbDialog {
                     }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     text: !root.names.ok ? root.names.error
@@ -256,6 +260,7 @@ PbDialog {
                     Layout.fillWidth: true
                     spacing: 10
                     Text {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: controller.displayFolder(root.folder)
                         elide: Text.ElideMiddle
@@ -277,6 +282,7 @@ PbDialog {
         }
 
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: root.startError !== ""
             text: root.startError

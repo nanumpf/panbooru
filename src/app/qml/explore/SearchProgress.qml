@@ -50,6 +50,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 4
             Text {
+                textFormat: Text.PlainText
                 text: !root.valid ? "" : root.progress.known ? root.progress.leftText : root.progress.count
                 color: "#eef0f5"
                 font.pixelSize: Theme.fontSize
@@ -57,6 +58,7 @@ Item {
                 font.family: Theme.fontFamily
             }
             Text {
+                textFormat: Text.PlainText
                 text: !root.valid ? "" : root.progress.known ? qsTr("left of %1").arg(root.progress.totalText)
                                                              : qsTr("reviewed")
                 color: "#9aa1b0"

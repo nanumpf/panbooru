@@ -16,6 +16,7 @@ BottomSheet {
         spacing: 0
 
         Text {
+            textFormat: Text.PlainText
             visible: root.row.resultTotalLabel !== ""
             Layout.fillWidth: true
             Layout.bottomMargin: 8
@@ -117,12 +118,14 @@ BottomSheet {
             spacing: 14
             Icon { name: filterRow.icon; size: 20; color: Theme.text }
             Text {
+                textFormat: Text.PlainText
                 text: filterRow.label
                 color: Theme.text
                 font.pixelSize: Theme.fontSize + 1
                 font.family: Theme.fontFamily
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignRight
                 text: filterRow.value
