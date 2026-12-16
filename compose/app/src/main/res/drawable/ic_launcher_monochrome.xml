@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- For themed icons: one colour, with the nori cut out of the rice. -->
+<!-- For themed icons: one colour, with the yolk cut out of the hill. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -12,10 +12,10 @@
         android:translateY="18">
         <path
             android:fillColor="#ffffff"
-            android:pathData="M649.72 325.13A94.56 94.56 0 1 1 838.84 325.13A94.56 94.56 0 1 1 649.72 325.13Z" />
+            android:pathData="M589.45 373.41A146 146 0 1 1 881.45 373.41A146 146 0 1 1 589.45 373.41Z" />
         <path
             android:fillColor="#ffffff"
             android:fillType="evenOdd"
-            android:pathData="M554.52 282.13Q657.08 446.64 747.47 617.26A109.49 109.49 0 0 1 650.72 778.00H272.50A109.49 109.49 0 0 1 175.75 617.26Q266.14 446.64 368.70 282.13A109.49 109.49 0 0 1 554.52 282.13ZM352.12 778.00V618.75Q352.12 568.98 401.89 568.98H521.33Q571.10 568.98 571.10 618.75V778.00Z" />
+            android:pathData="M1280.00 190.89L916.47 554.43A256 256 0 0 1 554.43 554.43L469.57 469.57A256 256 0 0 0 107.53 469.57L-256.00 833.11V1280H1280ZM142.55 650.59A146 146 0 1 1 434.55 650.59A146 146 0 1 1 142.55 650.59Z" />
     </group>
 </vector>
