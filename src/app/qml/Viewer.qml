@@ -968,9 +968,12 @@ FocusScope {
     }
 
     // Swallow presses and wheel the viewer's own layers leave unaccepted. This alone does not stop
-    // a press on the stage: its pointer handlers take passive grabs, and Qt then hands the press to
-    // pointer handlers underneath (the sidebar's New search, gallery tiles) before this MouseArea.
-    // So while the viewer covers the window, AppShell also turns the sidebar and the page off.
+    // a press on a pointer handler that only takes a passive grab (TapHandler's DragThreshold,
+    // DragHandler): Qt then hands the press to pointer handlers underneath (the sidebar's New
+    // search, gallery tiles) and never to this MouseArea. So while the viewer covers the window,
+    // AppShell turns the sidebar and the page off; during the open and close flights, when they
+    // show through and must not dim, the stage and the notes are off instead and the flying
+    // image's tap grabs the press.
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons
@@ -1079,6 +1082,8 @@ FocusScope {
     ViewerStage {
         id: stage
         anchors.fill: parent
+        // Off during the flights (see the MouseArea at the bottom).
+        enabled: root.morphPhase === "" && !root.closing
         // Hidden until the open is decided (the morph layer or finishEnter reveals it).
         mediaHidden: true
         post: root.current
@@ -1138,6 +1143,8 @@ FocusScope {
         readonly property real cornerRadius: Theme.tileRadius * (1 - t)
         TapHandler {
             enabled: root.closing && root.morphPhase === "leave"
+            // An exclusive grab, so the press stops here (see the MouseArea at the bottom).
+            gesturePolicy: TapHandler.WithinBounds
             onTapped: root.reopen()
         }
         // A blacklisted post flies blurred, as its tile and the stage draw it.
@@ -1176,6 +1183,7 @@ FocusScope {
         id: notesLayer
         anchors.fill: stage
         readonly property bool flying: root.morphPhase === "enter" && morphLayer.visible
+        enabled: !flying // its touch TapHandler would let a press through (see the bottom MouseArea)
         visible: root.notesShown && notes.length > 0 && !root.closing && !root.blurred
                  && stage.post !== null && !stage.isVideo && !stage.failed
                  && (flying || (!stage.mediaHidden && (stage.ready || stage.previewReady)))

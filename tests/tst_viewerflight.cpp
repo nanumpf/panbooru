@@ -94,6 +94,18 @@ Item {
         viewer.handleWheel({ phase: phase, pixelDelta: Qt.point(dx, 0), angleDelta: Qt.point(0, 0),
                              inverted: true, modifiers: Qt.NoModifier });
     }
+    // Something clickable under the viewer, as the sidebar's New search and the tiles are.
+    property int belowTaps: 0
+    Item {
+        anchors.fill: parent
+        TapHandler { onTapped: host.belowTaps += 1 }
+    }
+    /// The middle of the image flying between the tile and the stage.
+    function flyingCenter() {
+        const a = viewer._morphFrom, b = viewer._morphTo || a, t = viewer.morphT;
+        return Qt.point(a.left + (b.left - a.left) * t + (a.width + (b.width - a.width) * t) / 2,
+                        a.top + (b.top - a.top) * t + (a.height + (b.height - a.height) * t) / 2);
+    }
     Viewer {
         id: viewer
         anchors.fill: parent
@@ -268,6 +280,32 @@ private slots:
         QVERIFY(escape());
         QVERIFY(closing());
         QTRY_COMPARE_WITH_TIMEOUT(closed(), 1, 3000);
+    }
+
+    // Clicks during the open and close flights stay in the viewer: the stage's and the flying
+    // image's pointer handlers must not let a press through to handlers underneath.
+    void flightsDoNotLetClicksThrough()
+    {
+        const QPoint middle(600, 400);
+        const QPoint corner(1150, 750);
+        QTRY_VERIFY_WITH_TIMEOUT(phase() == QLatin1String("enter") && t() > 0.1, 2000);
+        QTest::mouseClick(m_window.get(), Qt::LeftButton, {}, middle);
+        QTest::mouseClick(m_window.get(), Qt::LeftButton, {}, corner);
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        QCOMPARE(m_host->property("belowTaps").toInt(), 0);
+
+        QVERIFY(escape());
+        QTRY_VERIFY_WITH_TIMEOUT(t() < 0.9, 2000);
+        QTest::mouseClick(m_window.get(), Qt::LeftButton, {}, corner);
+        QCOMPARE(m_host->property("belowTaps").toInt(), 0);
+        QVERIFY(closing()); // a click off the flying image does not reopen
+        // A click on the flying image still opens the post again.
+        QVariant at;
+        QMetaObject::invokeMethod(m_host, "flyingCenter", Q_RETURN_ARG(QVariant, at));
+        QTest::mouseClick(m_window.get(), Qt::LeftButton, {}, at.toPointF().toPoint());
+        QCOMPARE(m_host->property("belowTaps").toInt(), 0);
+        QVERIFY(!closing());
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
     }
 
     // With the details panel open the image fits beside it; zooming in widens the image's area
