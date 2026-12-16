@@ -18,8 +18,11 @@ class SecretStore
 {
 public:
     virtual ~SecretStore() = default;
+    /// True on success. An asynchronous store (CachedSecretStore) returns true once the write is
+    /// queued; apply() reports the real outcome.
     virtual bool set(const QString &key, const QString &value) = 0;
     virtual QString get(const QString &key) const = 0;
+    /// As set(): for an asynchronous store, true means queued.
     virtual bool remove(const QString &key) = 0;
 
     /// Like `get`, but nothing (instead of "") when the store could not be read: access denied
