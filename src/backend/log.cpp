@@ -42,6 +42,13 @@ const QList<Rule> &rules()
                      R"()["']?\s*[:=]\s*["']?)[^&"'\s,}]+)"),
                  ci),
              QStringLiteral("\\1<redacted>")},
+            // Gelbooru's favorites listing (s=favorite) takes the account's user id as `id=`,
+            // before or after `s=`. Elsewhere `id=` is a post id, which is not a secret.
+            {QRegularExpression(QStringLiteral(R"(([?&]s=favorite&(?:[^\s"'#]*&)?id=)[^&#\s"']+)")),
+             QStringLiteral("\\1<redacted>")},
+            {QRegularExpression(QStringLiteral(
+                 R"(([?&]id=)[^&#\s"']+(?=(?:&[^\s"'#]*)?&s=favorite(?:[&#\s"']|$)))")),
+             QStringLiteral("\\1<redacted>")},
             // Opaque media references and original ids in API paths.
             {QRegularExpression(QStringLiteral(R"((/api/media/)[A-Za-z0-9_\-]{16,})")),
              QStringLiteral("\\1<ref>")},

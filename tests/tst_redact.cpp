@@ -52,6 +52,13 @@ private slots:
                                  << "ABCDEF0123456789";
         QTest::newRow("user_id") << "https://x/index.php?api_key=ABCDEF0123456789&user_id=424242"
                                  << "424242";
+        // Bug hunt F5: the favorites import sends the account's user id as `id=`.
+        QTest::newRow("favorites id")
+            << "https://gelbooru.com/index.php?page=dapi&s=favorite&q=index&id=424242"
+               "&api_key=ABCDEF0123456789&user_id=424242"
+            << "424242";
+        QTest::newRow("favorites id before s")
+            << "https://gelbooru.com/index.php?page=dapi&id=424242&s=favorite&q=index" << "424242";
         QTest::newRow("userId json") << R"({"userId":"9876543"})" << "9876543";
         QTest::newRow("apiKey json")
             << R"({"apiKey": "sekrit-api-key-value"})" << "sekrit-api-key-value";
@@ -94,6 +101,10 @@ private slots:
         const QString uuid =
             QStringLiteral("GET /api/library/originals/0f96fa9f-5f4c-4c1c-a6ee-45ce40fbf9c8");
         QCOMPARE(redact(uuid), uuid);
+        // Outside the favorites listing `id=` is a post id, which is not a secret.
+        const QString post =
+            QStringLiteral("https://gelbooru.com/index.php?page=dapi&s=post&q=index&id=424242");
+        QCOMPARE(redact(post), post);
     }
 
     void messageHandlerRedacts()
