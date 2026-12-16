@@ -110,6 +110,11 @@ public:
     Download *find(quint64 id) const;
     /// Forgets finished, failed and cancelled downloads (files stay on disk).
     void clearFinished();
+    /// Forgets every download, running ones too (safe-mode switch: their names name posts).
+    /// Running ones finish (or fail) without signalling anyone and are deleted once settled;
+    /// they can no longer be cancelled. Every workspace switch passes through safe mode (closing
+    /// fails closed), so this runs on any switch, not only on a change between the two modes.
+    void forgetAll();
     void remove(quint64 id);
 
     /// File name from a Content-Disposition header value, sanitized to a bare file name.

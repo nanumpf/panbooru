@@ -178,6 +178,35 @@ private slots:
         downloader.clearFinished();
         QCOMPARE(downloader.downloads().size(), 0);
     }
+    // Bug hunt F9: main.cpp's rule is that nothing from one mode shows in the other, finished
+    // downloads included (their names name posts). A download still running at the safe-mode
+    // switch stays listed by name in the new mode (and later announces itself there).
+    void runningDownloadDoesNotSurviveSafeModeSwitch()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/hidden-post.png";
+        env.fetcher->files[url] = encode(gradient(50, 50), "png");
+        env.fetcher->stall.insert(url);
+        QTemporaryDir out;
+        Downloader downloader(env.backend.get());
+        downloader.setDirectory(out.path());
+        // The handler main.cpp installs on Backend::changed (copied: it lives in main()).
+        QObject::connect(env.backend.get(), &Backend::changed, &downloader, [&](const QString &kind) {
+            if (kind == QLatin1String("safeMode"))
+                downloader.forgetAll();
+        });
+        Download *d = downloader.get("/api/media/" + env.backend->remoteMedia().remember(QUrl(url)),
+                                     "hidden-post");
+        QVERIFY(d);
+        QTest::qWait(100);
+        QVERIFY(d->isActive());
+        env.backend->setSafeMode(true); // the user opens a safe workspace
+        QTest::qWait(50);
+        const bool listed = downloader.downloads().contains(d);
+        const QString shown = listed ? d->name() : QString();
+        d->cancel();
+        QVERIFY2(!listed, qPrintable("still listed in safe mode as: " + shown));
+    }
 };
 
 QTEST_MAIN(TstDownloader)

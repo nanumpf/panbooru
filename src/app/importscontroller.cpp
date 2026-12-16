@@ -71,9 +71,13 @@ void ImportsController::setSource(JobsModel *source)
     if (m_source == source)
         return;
     disconnect(m_tasksConnection);
+    disconnect(m_restartedConnection);
     m_source = source;
     if (source) {
         m_tasksConnection = connect(source, &JobsModel::tasksUpdated, this, &ImportsController::onTasks);
+        // Finished imports name albums of the old mode.
+        m_restartedConnection =
+            connect(source, &JobsModel::restarted, this, &ImportsController::clearFinished);
         onTasks(source->tasks());
     } else {
         onTasks({});

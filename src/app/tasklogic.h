@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QObject>
 #include <QQmlEngine>
+#include <QSet>
 #include <QVariantMap>
 
 #include "core/libraryrefresh.h"
@@ -57,7 +58,9 @@ private:
 
     panbooru::core::TaskSnapshot m_last;
     QHash<QString, QVariantMap> m_lastRaw; ///< Import id -> JSON of `m_last`'s imports.
-    QHash<QString, QString> m_downloadStates; ///< Search download id -> state at the last update.
+    /// Search downloads seen done (and not in another state since). Kept when a row leaves the
+    /// snapshot, as a safe workspace hides non-safe ones, so its return is not news.
+    QSet<QString> m_doneDownloads;
     bool m_downloadsSeen = false;
     panbooru::core::JobChangeTracker m_tracker;
     panbooru::core::StoppedImports m_stopped;

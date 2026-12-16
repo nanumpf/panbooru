@@ -214,7 +214,7 @@ void TaskLogic::reset()
 {
     m_last = {};
     m_lastRaw.clear();
-    m_downloadStates.clear();
+    m_doneDownloads.clear();
     m_downloadsSeen = false;
     m_tracker = {};
     m_sawActivity = false;
@@ -234,24 +234,25 @@ QVariantMap TaskLogic::update(const QVariant &data)
     QVariantList downloadViews;
     QVariantList finishedDownloads;
     QList<QVariantMap> activeDownloads, failedDownloads;
-    QHash<QString, QString> downloadStates;
     for (const QVariant &value : data.toMap().value("searchDownloads").toList()) {
         const QVariantMap d = value.toMap();
         const QString id = d.value("id").toString();
         const QString state = d.value("state").toString();
-        downloadStates.insert(id, state);
         downloadViews.append(downloadView(d));
         if (downloadActive(d))
             activeDownloads.append(d);
         if (state == QLatin1String("failed"))
             failedDownloads.append(d);
-        // Done since the last snapshot (rows already done when the bar first looked are not news).
-        if (state == QLatin1String("done") && m_downloadsSeen &&
-            m_downloadStates.value(id) != state)
+        if (state != QLatin1String("done")) {
+            m_doneDownloads.remove(id);
+            continue;
+        }
+        // Newly done (rows already done when the bar first looked are not news).
+        if (!m_doneDownloads.contains(id) && m_downloadsSeen)
             finishedDownloads.append(QVariantMap{
                 {"id", id}, {"name", d.value("name")}, {"written", d.value("written")}});
+        m_doneDownloads.insert(id);
     }
-    m_downloadStates = downloadStates;
     m_downloadsSeen = true;
     const bool downloadsRunning =
         std::any_of(activeDownloads.begin(), activeDownloads.end(), downloadRunning);

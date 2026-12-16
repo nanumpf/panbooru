@@ -15,8 +15,9 @@
 #include "tasklogic.h"
 
 /// Original-download jobs plus the aggregate task state, kept current without polling: while
-/// `active`, every `Backend::changed("jobs" | "imports")` triggers one `JobService::list`
-/// (requests that arrive meanwhile coalesce into one follow-up).
+/// `active`, every `Backend::changed("jobs" | "imports" | "downloads")` triggers one
+/// `JobService::list` (requests that arrive meanwhile coalesce into one follow-up), and
+/// "safeMode" starts over from a fresh snapshot.
 ///
 /// Rows (roles): jobId, state ("queued" | "leased" | "failed" | ...), progress (0..1), error
 /// (raw text, "" when none), itemId.
@@ -74,6 +75,8 @@ signals:
     void tasksChanged();
     /// A new snapshot was applied (`tasks` is current).
     void tasksUpdated(const QVariantMap &tasks);
+    /// The safe mode changed: what was shown under the old mode must go.
+    void restarted();
 
 protected:
     void backendChanged() override;
@@ -87,10 +90,13 @@ private:
     /// Calls back into refresh once a job action succeeded.
     std::function<void(const panbooru::backend::Result &)> refreshOnSuccess();
     void apply(const QJsonValue &data);
+    /// Safe mode changed: drop the old mode's snapshot and fetch the new one.
+    void restart();
 
     bool m_active = false;
     bool m_inflight = false;
     bool m_dirty = false;
+    int m_generation = 0; ///< Bumped to ignore list replies requested before a reset.
     bool m_paused = false;
     QList<Job> m_jobs;
     QVariantMap m_tasks;

@@ -128,6 +128,20 @@ private slots:
         QVERIFY(r.value("finishedDownloads").toList().isEmpty());
     }
 
+    // Bug hunt F8: a safe workspace's snapshot hides non-safe rows (listDownloads(db, safe=true));
+    // coming back must not announce an already-announced done download again.
+    void doneDownloadNotAnnouncedAgainAfterSafeRoundTrip()
+    {
+        TaskLogic logic;
+        logic.update(snapshot({download("a", "running", 1, 0, 3)}));
+        QVariantMap r = logic.update(snapshot({download("a", "done", 3, 0, 3)}));
+        QCOMPARE(r.value("finishedDownloads").toList().size(), 1); // announced once
+        logic.update(snapshot(QVariantList())); // safe workspace: row hidden
+        r = logic.update(snapshot({download("a", "done", 3, 0, 3)})); // back in a non-safe one
+        QVERIFY2(r.value("finishedDownloads").toList().isEmpty(),
+                 "done download announced again after a safe-workspace round trip");
+    }
+
     void doneRowsSeenFirstAreNotFinished()
     {
         TaskLogic logic;

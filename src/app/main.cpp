@@ -197,13 +197,14 @@ int main(int argc, char *argv[])
     // What every QML engine below works on (no process-wide singletons).
     panbooru::app::AppContext context(&backend, &bridge);
     // Nothing from one mode may show in the other: decoded media cached under one mode (cache hits
-    // skip the backend's safe-mode check) and finished downloads (their file names name posts).
+    // skip the backend's safe-mode check) and downloads (their file names name posts; running ones
+    // complete unannounced).
     QObject::connect(&backend, &panbooru::backend::Backend::changed, &app,
                      [&bridge](const QString &kind) {
                          if (kind != QLatin1String("safeMode"))
                              return;
                          MediaImageProvider::clearCache();
-                         bridge.downloader()->clearFinished();
+                         bridge.downloader()->forgetAll();
                      });
 
     // Closing the last window quits gracefully: running downloads get a grace period, the rest
