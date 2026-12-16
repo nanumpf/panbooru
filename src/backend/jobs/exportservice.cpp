@@ -16,6 +16,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSet>
 #include <QSqlQuery>
@@ -272,6 +273,17 @@ QJsonObject manifestItem(const Row &r, bool ready)
 
 ExportService::ExportService(Backend &backend) : Service(backend) {}
 
+ExportService::~ExportService()
+{
+    stop();
+}
+
+void ExportService::stop()
+{
+    m_cancel = true;
+    m_pool.waitForDone();
+}
+
 QString ExportService::defaultDirectory()
 {
     const QString override = qEnvironmentVariable("PANBOORU_DOWNLOAD_DIR");
@@ -291,9 +303,23 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
     // Read when the request arrives: a workspace switch after this cannot widen the selection.
     const bool safe = backend().safeMode();
     auto plan = std::make_shared<Plan>();
+    // The worker posts to this service (stop() joins it before the service goes away) and the
+    // posted call checks `context` on this thread: the context may be deleted while the worker
+    // runs (a Download at quit).
+    const QPointer<QObject> guard(context);
+    auto post = [this, guard](std::function<void()> fn) {
+        QMetaObject::invokeMethod(
+            this,
+            [guard, fn = std::move(fn)] {
+                if (guard)
+                    fn();
+            },
+            Qt::QueuedConnection);
+    };
+    auto cancelled = [this, shouldCancel] { return m_cancel || (shouldCancel && shouldCancel()); };
     backend().db().read(
         [=](QSqlDatabase &conn) { *plan = gather(conn, body, root, safe); }, context,
-        [=] {
+        [=, this] {
             auto finish = [=](ExportOutcome o) { done(o); };
             if (!plan->ok) {
                 ExportOutcome o;
@@ -302,7 +328,7 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
                 finish(o);
                 return;
             }
-            QThreadPool::globalInstance()->start([=] {
+            m_pool.start([=] {
                 ExportOutcome o;
                 QSet<QString> used, seenHashes;
                 struct Pick {
@@ -349,7 +375,7 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
                 if (total > kMaxBytes) {
                     o.code = QStringLiteral("PAYLOAD_TOO_LARGE");
                     o.message = QStringLiteral("Ready originals exceed the limit of 2 GiB");
-                    QMetaObject::invokeMethod(context, [=] { finish(o); }, Qt::QueuedConnection);
+                    post([=] { finish(o); });
                     return;
                 }
                 QDir().mkpath(QFileInfo(destination).absolutePath());
@@ -369,11 +395,10 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
                             if (report->elapsed() > 100) {
                                 report->restart();
                                 const qint64 at = base + n;
-                                QMetaObject::invokeMethod(
-                                    context, [=] { progress(at, total); }, Qt::QueuedConnection);
+                                post([=] { progress(at, total); });
                             }
                         },
-                        [&] { return !(shouldCancel && shouldCancel()); });
+                        [&] { return !cancelled(); });
                     written += p.size;
                 }
                 if (good && archive) {
@@ -400,13 +425,10 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
                     o.path = destination;
                     o.bytes = QFileInfo(destination).size();
                 }
-                QMetaObject::invokeMethod(
-                    context,
-                    [=] {
-                        progress(total, total);
-                        finish(o);
-                    },
-                    Qt::QueuedConnection);
+                post([=] {
+                    progress(total, total);
+                    finish(o);
+                });
             });
         });
 }

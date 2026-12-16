@@ -133,12 +133,11 @@ public:
     {
         if (m_server)
             m_server->close();
-        for (Conn *c : std::as_const(m_conns)) {
-            c->socket->abort();
-            c->socket->deleteLater();
-            delete c;
-        }
-        m_conns.clear();
+        // drop() unhooks the socket before aborting it: abort() on a connected socket emits
+        // `disconnected` synchronously, which would otherwise drop the connection a second time.
+        const QList<Conn *> conns = m_conns.values();
+        for (Conn *c : conns)
+            drop(c);
     }
 
 private:
