@@ -150,8 +150,10 @@ private slots:
         QVERIFY(waitFor([&] { return QFileInfo::exists(out.path() + "/panbooru.zip.part") || !d->isActive(); }, 20000));
         QVERIFY2(d->isActive(), "export finished before the test could quit under it");
         delete downloader; // as ~ApiBridge does at quit
-        QThreadPool::globalInstance()->waitForDone();
-        QCoreApplication::processEvents();
+        // The worker runs on ExportService's own pool: wait for it to give up (it removes the
+        // .part file), well before a full export could finish, while Env still holds the service.
+        QVERIFY2(waitFor([&] { return !QFileInfo::exists(out.path() + "/panbooru.zip.part"); }, 5000),
+                 "export kept running after its Download was deleted");
         QVERIFY2(!QFileInfo::exists(out.path() + "/panbooru.zip"),
                  "export kept writing to the end after its Download was deleted");
     }
