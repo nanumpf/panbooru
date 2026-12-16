@@ -215,10 +215,17 @@ Item {
                 anchors.leftMargin: Theme.navIconX + (Theme.navIconSlot - 24) / 2
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Theme.navTextX - anchors.leftMargin - 24
-                Rectangle {
-                    width: 24; height: 24; radius: 7
-                    color: "transparent"; border.width: 1; border.color: "#575c69"
+                Item {
+                    width: 24; height: 24
                     anchors.verticalCenter: parent.verticalCenter
+                    // The artwork has a 4% margin around its tile; 26 px makes the tile itself 24.
+                    Image {
+                        anchors.centerIn: parent
+                        width: 26; height: 26
+                        source: "qrc:/panbooru.svg"
+                        sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio),
+                                            Math.ceil(height * Screen.devicePixelRatio))
+                    }
                 }
                 Text {
                     text: "Panbooru"

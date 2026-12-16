@@ -57,6 +57,10 @@ qt_add_qml_module(panbooru_app
 # Browser userscripts, copied from Settings (ShortcutsController::copyUserscript).
 qt_add_resources(panbooru_app "panbooru_userscripts" PREFIX "/" FILES userscripts/gelbooru-edit.user.js)
 
+# The flat app icon: the sidebar's logo, and the window icon on Linux (main.cpp).
+qt_add_resources(panbooru_app "panbooru_logo" PREFIX "/" BASE ${PROJECT_SOURCE_DIR}/packaging/icon
+    FILES ${PROJECT_SOURCE_DIR}/packaging/icon/panbooru.svg)
+
 target_include_directories(panbooru_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(panbooru_app PUBLIC
     panbooru_core
@@ -130,9 +134,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         MACOSX_BUNDLE_ICON_FILE Panbooru
         # A changed icon relinks, so the signing step below seals the new one.
         LINK_DEPENDS "${_panbooru_icon_files}")
+    # macOS caches an app's icon by the date of the .app folder, which a rebuild leaves alone.
+    add_custom_command(TARGET panbooru POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E touch "$<TARGET_BUNDLE_DIR:panbooru>"
+        VERBATIM)
 elseif(UNIX AND NOT ANDROID)
-    qt_add_resources(panbooru "panbooru_window_icon" PREFIX "/" BASE ${PANBOORU_ICON_DIR}
-        FILES ${PANBOORU_ICON_DIR}/panbooru.svg)
     target_compile_definitions(panbooru PRIVATE PANBOORU_WINDOW_ICON)
 endif()
 
