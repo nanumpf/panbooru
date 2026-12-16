@@ -120,6 +120,9 @@ FocusScope {
             id: sidebarSlot
             Layout.fillHeight: true
             Layout.preferredWidth: Prefs.sidebarWidth
+            // Above the content: the sidebar's width handle reaches 6 px past its edge, and under
+            // the content that half showed the resize cursor but the press went to the page.
+            z: 1
             visible: !Shell.compact && Shell.sidebarVisible && shell.ready
         }
 
