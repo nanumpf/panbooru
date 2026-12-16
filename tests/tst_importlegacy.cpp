@@ -204,6 +204,8 @@ private slots:
             exec(db, "insert into post_snapshots values ('s77', 'i77', ?, 'gelbooru', '77', 100)",
                  {backend::library::snapshotJson(m)});
             exec(db, "insert into source_tags values ('gelbooru', 'girls&#039;_frontline', 'copyright', 1, 9)");
+            // The plain name exists too: the escaped row is dropped, which the report must expect.
+            exec(db, "insert into source_tags values ('gelbooru', 'girls''_frontline', 'copyright', 1, 9)");
             db.close();
         }
         QSqlDatabase::removeDatabase("legacy-tags");

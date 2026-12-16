@@ -262,6 +262,7 @@ QString originalRelativePath(const QString &hash, const QString &mime)
 bool run(const Options &options, Report *report, QString *error)
 {
     Report &rep = *report;
+    QMap<QString, qint64> decodeRemoved; // per table: rows the tag decode merged away or dropped
     rep = Report();
     QString err;
     auto fail = [&](const QString &message) {
@@ -347,7 +348,13 @@ bool run(const Options &options, Report *report, QString *error)
         // library, so decode the copied rows here.
         if (ok) {
             store::TagDecodeStats decoded;
+            QMap<QString, qint64> before;
+            for (const QString &table : copiedTables())
+                before.insert(table, countRows(native.db(), table));
             ok = store::decodeStoredTags(native.db(), &err, &decoded);
+            for (const QString &table : copiedTables())
+                if (const qint64 removed = before.value(table) - countRows(native.db(), table); removed != 0)
+                    decodeRemoved.insert(table, removed);
             if (ok && decoded.snapshots + decoded.tagNames > 0)
                 rep.notes << QStringLiteral("decoded HTML entities in tags: %1 snapshot(s), %2 item "
                                             "hash(es), %3 tag name(s), %4 duplicate item(s) merged")
@@ -398,6 +405,7 @@ bool run(const Options &options, Report *report, QString *error)
             c.skipped = skippedTables().contains(table);
             if (!c.skipped && native)
                 c.native = countRows(native->db(), table);
+            c.decoded = decodeRemoved.value(table);
             if (!c.match())
                 rep.countsMatch = false;
             rep.tables << c;
@@ -527,7 +535,9 @@ QString format(const Options &options, const Report &r)
                  .arg(c.table, -24)
                  .arg(c.legacy, 8)
                  .arg(nativeText, 9)
-                 .arg(c.match() ? QString() : QStringLiteral("   MISMATCH")));
+                 .arg(!c.match()     ? QStringLiteral("   MISMATCH")
+                      : c.decoded != 0 ? QStringLiteral("   (%1 merged by the tag decode)").arg(c.decoded)
+                                       : QString()));
     }
     line(QString());
     line(QStringLiteral("Library         %1 items, %2 albums, %3 favorites")

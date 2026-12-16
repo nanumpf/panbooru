@@ -2,6 +2,7 @@
 #include "embeddedfile.h"
 #include "originalstore.h"
 #include "core/downloadmanifest.h"
+#include "core/htmlentities.h"
 
 #include "backend/library/albumservice.h"
 #include "backend/library/sqlutil.h"
@@ -83,7 +84,9 @@ std::optional<ArchiveItem> parseItem(const QJsonValue &value)
     for (const QJsonValue &t : o.value(QLatin1String("tags")).toArray()) {
         if (!t.isString())
             return std::nullopt;
-        item.tags.append(t.toString());
+        // Archives exported before tags were decoded (legacy server, or native before schema 11)
+        // carry Gelbooru's escaped names; the library stores them decoded since migration 11.
+        item.tags.append(core::decodeEntities(t.toString()));
     }
     for (const QJsonValue &a : o.value(QLatin1String("albums")).toArray()) {
         if (!a.isString() || a.toString().trimmed().isEmpty())

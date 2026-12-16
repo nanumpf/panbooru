@@ -484,6 +484,34 @@ private slots:
         QCOMPARE(importFileUrl("gelbooru", "a b/1"), QString("https://import.panbooru.invalid/gelbooru/a%20b%2F1"));
     }
 
+    void escapedTagsMatchTheDecodedItem()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        const QByteArray f1 = body(1);
+
+        const auto archive = [&](const QString &name, const QString &tag, bool favorite, const QStringList &albums) {
+            QJsonObject item = itemJson("201", f1, favorite, albums);
+            item.insert("tags", QJsonArray{tag, "a"});
+            ZipBuilder zip;
+            zip.add("manifest.json",
+                    QJsonDocument(manifestJson(QJsonArray{item}, {f1})).toJson(QJsonDocument::Compact), true);
+            zip.add("files/" + sha(f1), f1, false);
+            return writeFile(data.dir.path() + "/" + name, zip.finish());
+        };
+
+        // The library holds the post with decoded tags; an older export of it has them escaped.
+        const ArchiveImportResult first = importZip(b, archive("new.zip", "girls'_frontline", true, {}));
+        QVERIFY2(first.ok, qPrintable(first.error));
+        QCOMPARE(first.imported, 1);
+        const ArchiveImportResult old = importZip(b, archive("old.zip", "girls&#039;_frontline", false, {"Cats"}));
+        QVERIFY2(old.ok, qPrintable(old.error));
+        QCOMPARE(old.conflicts.size(), 0);
+        QCOMPARE(scalar(b, "select count(*) from saved_items").toInt(), 1);
+        QCOMPARE(scalar(b, "select count(*) from album_items").toInt(), 1);
+    }
+
     void importsItemsAndOriginals()
     {
         DataDir data;

@@ -227,7 +227,9 @@ bool mergeInto(QSqlDatabase &db, const ItemRow &loser, const ItemRow &keeper, QS
                        "where instr(checkpoint, ?) > 0"),
         {l, k, l});
 
-    run(QStringLiteral("delete from post_snapshots where item_id = ?"), {l});
+    // The loser's snapshots stay, as older snapshots of the keeper: fields only a newer save
+    // recorded are kept, and the migration cannot be undone.
+    run(QStringLiteral("update post_snapshots set item_id = ? where item_id = ?"), {k, l});
     run(QStringLiteral("delete from saved_items where id = ?"), {l});
     return ok;
 }

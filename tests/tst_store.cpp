@@ -273,7 +273,8 @@ private slots:
             const auto tagsOf = [&](const QString &item) {
                 QStringList out;
                 const QJsonObject s = QJsonDocument::fromJson(
-                    value("select snapshot from post_snapshots where item_id = '" + item + "'").toString().toUtf8())
+                    value("select s.snapshot from post_snapshots s join saved_items i on i.snapshot_id = s.id "
+                          "where i.id = '" + item + "'").toString().toUtf8())
                                           .object();
                 for (const QJsonValue &t : s.value("tags").toArray())
                     out << t.toString();
@@ -287,6 +288,8 @@ private slots:
             QCOMPARE(value("select media_id from saved_items where id = 'old'").toString(), QString("m1"));
             QCOMPARE(tagsOf("old"), plain);
             QCOMPARE(value("select count(*) from post_snapshots where item_id = 'new'").toInt(), 0);
+            // The newer item's snapshot stays, as an older snapshot of the keeper.
+            QCOMPARE(value("select count(*) from post_snapshots where item_id = 'old'").toInt(), 2);
             QCOMPARE(value("select favorited_at from favorites where item_id = 'old'").toInt(), 210);
             QCOMPARE(value("select added_at from album_items where album_id = 'a1' and item_id = 'old'").toInt(), 150);
             QCOMPARE(value("select added_at from album_items where album_id = 'a2' and item_id = 'old'").toInt(), 230);
