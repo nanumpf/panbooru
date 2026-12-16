@@ -3,6 +3,8 @@
 #include "backend/jobs/zipwriter.h"
 #include "backend/downloader.h"
 
+#include <QThreadPool>
+
 using namespace panbooru::backend;
 using namespace mt;
 
@@ -122,6 +124,36 @@ private slots:
         QVERIFY(waitFinished(bad));
         QCOMPARE(bad->state(), Download::State::Failed);
         QCOMPARE(bad->errorCode(), QString("BAD_REQUEST"));
+    }
+
+    // Bug hunt F2: the export worker on the global pool posts to the Download as a raw
+    // QObject*. Deleting the Downloader (as at quit) neither aborts nor waits for it: it keeps
+    // zipping to the end and invokes methods on the freed Download (heap-use-after-free under
+    // the asan preset).
+    void deletingDownloaderStopsRunningExport()
+    {
+        Env env(newDir());
+        QJsonArray ids;
+        for (int i = 0; i < 6; ++i) {
+            const QByteArray bytes(128 * 1024 * 1024, char('a' + i));
+            const QString item =
+                env.seedItem(QStringLiteral("https://img.example/images/aa/bb/big%1.png").arg(i));
+            env.storeOriginal(item, bytes, "png");
+            ids.append(item);
+        }
+        QTemporaryDir out;
+        auto *downloader = new Downloader(env.backend.get());
+        downloader->setDirectory(out.path());
+        Download *d = downloader->exportItems(QJsonObject{{"itemIds", ids}});
+        QVERIFY(d);
+        // The worker has started writing the zip.
+        QVERIFY(waitFor([&] { return QFileInfo::exists(out.path() + "/panbooru.zip.part") || !d->isActive(); }, 20000));
+        QVERIFY2(d->isActive(), "export finished before the test could quit under it");
+        delete downloader; // as ~ApiBridge does at quit
+        QThreadPool::globalInstance()->waitForDone();
+        QCoreApplication::processEvents();
+        QVERIFY2(!QFileInfo::exists(out.path() + "/panbooru.zip"),
+                 "export kept writing to the end after its Download was deleted");
     }
 
     void cancelStopsTheDownload()

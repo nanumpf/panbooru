@@ -4,6 +4,8 @@
 
 #include <QJsonObject>
 #include <QStringList>
+#include <QThreadPool>
+#include <atomic>
 #include <functional>
 
 namespace panbooru::backend
@@ -42,13 +44,17 @@ public:
     static constexpr qint64 kMaxBytes = 2LL * 1024 * 1024 * 1024;
 
     explicit ExportService(Backend &backend);
+    ~ExportService() override;
+    /// Cancels a running export and waits for its worker.
+    void stop() override;
 
     /// Writes the archive into `defaultDirectory()` (`panbooru.zip`, `panbooru (1).zip`, ...) and
     /// replies `{name, included, omitted: [names], bytes}`. The app's downloads use `run`.
     void exportItems(const QJsonObject &selection, Reply reply);
 
     /// Writes the archive to `destination` (via a `.part` file, renamed on success). `progress`
-    /// runs on `context`'s thread with (bytes written, total bytes); `done` once. `shouldCancel`
+    /// runs on this service's thread with (bytes written, total bytes); `done` once. Neither runs
+    /// once `context` (which must live on this service's thread) is destroyed. `shouldCancel`
     /// may be called from a worker thread.
     void run(const QJsonObject &body, const QString &destination, QObject *context,
              std::function<void(qint64, qint64)> progress,
@@ -57,6 +63,10 @@ public:
 
     /// Default folder for `exportItems`.
     static QString defaultDirectory();
+
+private:
+    std::atomic<bool> m_cancel{false};
+    QThreadPool m_pool; ///< the zip workers; stop() waits for them
 };
 
 } // namespace panbooru::backend

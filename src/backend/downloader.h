@@ -56,6 +56,8 @@ signals:
 private:
     friend class Downloader;
     explicit Download(quint64 id, QObject *parent) : QObject(parent), m_id(id) {}
+    /// Stops the work still writing for this download (an export worker at quit).
+    ~Download() override { m_abort->store(true); }
     void settle(State state, const QString &code = {}, const QString &message = {});
 
     quint64 m_id;
