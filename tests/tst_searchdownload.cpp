@@ -533,7 +533,11 @@ private slots:
         QCOMPARE(fake->downloadsOf("1001.jpg"), 0);
         QCOMPARE(mediaFiles(folder), QStringList({"1000.jpg", "1001.jpg", "1002.jpg"}));
         QCOMPARE(readAll(folder + "/1001.jpg"), *embedded);
-        for (const auto &p : manifestIn(folder)->posts)
+        // Not `manifestIn(folder)->posts` in the range-for: before C++23 the temporary optional
+        // dies before the loop body runs.
+        const auto manifest = manifestIn(folder);
+        QVERIFY(manifest);
+        for (const auto &p : manifest->posts)
             if (p.id == "1001") {
                 QVERIFY(p.embedded);
                 QCOMPARE(p.size, tinyJpeg().size());
