@@ -80,8 +80,14 @@ QString OriginalStore::absolutePath(const QString &relativePath) const
 QString OriginalStore::promoteFile(const QString &tmpPath, const QString &sha256,
                                    const QString &extension, QString *error) const
 {
+    return promoteFile(backend().paths().root, tmpPath, sha256, extension, error);
+}
+
+QString OriginalStore::promoteFile(const QString &root, const QString &tmpPath,
+                                   const QString &sha256, const QString &extension, QString *error)
+{
     const QString relative = relativePathFor(sha256, extension);
-    const QString finalPath = backend().paths().root + QLatin1Char('/') + relative;
+    const QString finalPath = root + QLatin1Char('/') + relative;
     if (!QDir().mkpath(QFileInfo(finalPath).absolutePath())) {
         if (error)
             *error = QStringLiteral("Cannot create the originals folder");

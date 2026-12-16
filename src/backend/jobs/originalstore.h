@@ -52,6 +52,10 @@ public:
     /// Returns the relative path, or an empty string and `error`.
     QString promoteFile(const QString &tmpPath, const QString &sha256, const QString &extension,
                         QString *error = nullptr) const;
+    /// The same below the data directory `root`, for worker threads that must not reach the
+    /// service (it may be deleted at shutdown while they still run).
+    static QString promoteFile(const QString &root, const QString &tmpPath, const QString &sha256,
+                               const QString &extension, QString *error = nullptr);
     /// Records a promoted original: upserts `media_objects` by content hash and points the item at
     /// it. Runs on the DB thread (`conn` from `DbThread::run`). False if the item does not exist.
     static bool recordOriginal(QSqlDatabase &conn, const QString &itemId, const QString &sha256,

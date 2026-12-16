@@ -26,6 +26,7 @@ namespace
 {
 constexpr qint64 kLeaseMs = 30'000;
 constexpr qint64 kRateWindowMs = 4'000;
+constexpr qint64 kHashChunk = 1 << 20;
 
 } // namespace
 
@@ -67,6 +68,9 @@ JobService::JobService(Backend &backend) : Service(backend)
 
 JobService::~JobService()
 {
+    // stop() waits for verification only briefly. A task still running past it touches nothing
+    // but its own captures and this object (it checks the abort flag and skips the promote).
+    m_pool.waitForDone();
     qDeleteAll(m_active);
 }
 
@@ -235,11 +239,21 @@ void JobService::pump()
         this, [this, claim] {
             m_claiming = false;
             const bool again = std::exchange(m_pumpAgain, false);
+            // A cancel posted after the claim dismisses the leased row on the DB thread; the
+            // claimed job must not start (or be requeued) behind its back.
+            const bool cancelled = claim->found && m_cancelledWhileClaiming.contains(claim->id);
+            m_cancelledWhileClaiming.clear();
+            if (cancelled)
+                settle(claim->id, QStringLiteral("dismissed"), {}, 0, true);
             if (m_stopping) {
-                if (claim->found)
+                if (claim->found && !cancelled)
                     settle(claim->id, QStringLiteral("queued"), {}, 0, true);
                 if (m_active.isEmpty())
                     maybeFinishGracefulStop();
+                return;
+            }
+            if (cancelled) {
+                pump();
                 return;
             }
             if (claim->found) {
@@ -301,9 +315,7 @@ void JobService::onTransferDone(const QString &id, const FetchResult &result)
     if (!job)
         return;
     if (job->userCancelled) {
-        QFile::remove(job->tmpPath);
-        settle(id, QStringLiteral("dismissed"), {}, 0);
-        release(id, false);
+        dismissCancelled(job);
         return;
     }
     if (m_stopping && job->abort->load()) {
@@ -330,7 +342,10 @@ void JobService::onTransferDone(const QString &id, const FetchResult &result)
 
 void JobService::verify(Active *job)
 {
-    auto *store = backend().service<OriginalStore>();
+    // The task must not reach any service: at shutdown it can outlive stop()'s wait, and the
+    // other services (OriginalStore among them) are deleted before this one.
+    const QString root = backend().paths().root;
+    const auto abort = job->abort;
     const QString id = job->id;
     const QString tmp = job->tmpPath;
     const QString expected = job->expectedHash;
@@ -344,11 +359,15 @@ void JobService::verify(Active *job)
             out->error = QStringLiteral("verification failed");
         } else {
             QCryptographicHash hash(QCryptographicHash::Sha256);
-            hash.addData(&file);
+            QByteArray chunk;
+            while (!abort->load() && !(chunk = file.read(kHashChunk)).isEmpty())
+                hash.addData(chunk);
             out->size = file.size();
             file.close();
             out->sha256 = QString::fromLatin1(hash.result().toHex());
-            if (announced > 0 && out->size != announced) {
+            if (abort->load()) {
+                out->error = QStringLiteral("cancelled"); // stopping or cancelled: keep nothing
+            } else if (announced > 0 && out->size != announced) {
                 out->error = QStringLiteral("verification failed");
             } else if (!expected.isEmpty() && expected != out->sha256) {
                 out->error = QStringLiteral("hash mismatch");
@@ -356,8 +375,8 @@ void JobService::verify(Active *job)
                 out->error = QStringLiteral("not a media file");
             } else {
                 QString err;
-                out->relativePath = store->promoteFile(
-                    tmp, out->sha256, OriginalStore::extensionFor(fileUrl, out->mime), &err);
+                out->relativePath = OriginalStore::promoteFile(
+                    root, tmp, out->sha256, OriginalStore::extensionFor(fileUrl, out->mime), &err);
                 out->ok = !out->relativePath.isEmpty();
                 if (!out->ok)
                     out->error = err;
@@ -371,9 +390,14 @@ void JobService::verify(Active *job)
                     return;
                 if (!out->ok) {
                     QFile::remove(job->tmpPath);
-                    scheduleRetry(job, out->error);
+                    if (job->userCancelled)
+                        dismissCancelled(job);
+                    else
+                        scheduleRetry(job, out->error);
                     return;
                 }
+                // Promoted before the cancel arrived: the original is kept and recorded, the
+                // job still ends dismissed (below).
                 auto recorded = std::make_shared<bool>(false);
                 auto err = std::make_shared<QString>();
                 const QString itemId = job->itemId;
@@ -387,10 +411,14 @@ void JobService::verify(Active *job)
                         Active *job = m_active.value(id);
                         if (!job)
                             return;
-                        if (*recorded)
+                        if (job->userCancelled) {
+                            settle(id, QStringLiteral("dismissed"), {}, 0);
+                            release(id, *recorded);
+                        } else if (*recorded) {
                             finishJob(job);
-                        else
+                        } else {
                             fail(job, *err);
+                        }
                     });
             },
             Qt::QueuedConnection);
@@ -439,6 +467,13 @@ void JobService::finishJob(Active *job)
 {
     settle(job->id, QStringLiteral("done"), {}, 0);
     release(job->id, true);
+}
+
+void JobService::dismissCancelled(Active *job)
+{
+    QFile::remove(job->tmpPath);
+    settle(job->id, QStringLiteral("dismissed"), {}, 0);
+    release(job->id, false);
 }
 
 void JobService::release(const QString &id, bool completed)
@@ -678,6 +713,8 @@ void JobService::cancel(const QString &id, Reply reply)
         replyJobs(std::move(reply), false);
         return;
     }
+    if (m_claiming) // the claim may be leasing this very job
+        m_cancelledWhileClaiming.insert(id);
     updateJob(id,
               QStringLiteral("update jobs set state = 'dismissed', lease_until = null, "
                              "next_attempt_at = null where id = ? and kind = 'original' "

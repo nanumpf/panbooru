@@ -5,6 +5,7 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonArray>
+#include <QSet>
 #include <QThreadPool>
 #include <QTimer>
 #include <atomic>
@@ -127,6 +128,8 @@ private:
     void scheduleRetry(Active *job, const QString &error, qint64 minDelayMs = 0);
     void fail(Active *job, const QString &error);
     void finishJob(Active *job);
+    /// Ends a job the user cancelled: the row is dismissed, a partial file removed.
+    void dismissCancelled(Active *job);
     void release(const QString &id, bool completed);
     void emitChanged(bool throttled = false);
     void noteBytes(qint64 delta);
@@ -148,6 +151,8 @@ private:
     bool m_stopping = false;
     bool m_pumpAgain = false;
     bool m_claiming = false;
+    /// Jobs cancelled while a claim was in flight; the claim must not start them.
+    QSet<QString> m_cancelledWhileClaiming;
     int m_graceMs = 3000;
     qint64 m_backoffMs = 1000;
     QTimer m_wake;

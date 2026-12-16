@@ -3,7 +3,96 @@
 
 #include <QSignalSpy>
 
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <thread>
+#include <unistd.h>
+
 using namespace mt;
+
+namespace
+{
+/// Bug hunt F1: "downloads" an original as a named pipe, so verify() blocks reading it until the
+/// test feeds it. That stands in for hashing a large file on a slow disk.
+class FifoFetcher : public SafeFetcher
+{
+public:
+    QString path;
+    void fetch(const QUrl &, FetchKind, QObject *context, Done done, qint64) override
+    {
+        FetchResult r;
+        r.status = 404;
+        QTimer::singleShot(0, context, [done, r] { done(r); });
+    }
+    void download(const QUrl &, FetchKind, const QString &destFile, QObject *context, Progress,
+                  Done done, std::function<bool()>) override
+    {
+        QFile::remove(destFile);
+        ::mkfifo(QFile::encodeName(destFile).constData(), 0600);
+        path = destFile;
+        FetchResult r;
+        r.status = 200;
+        QTimer::singleShot(0, context, [done, r] { done(r); });
+    }
+};
+
+/// Opens the pipe for writing (blocks until a reader opens it) and writes `bytes`. Before the
+/// reader sees EOF, a regular file with the same bytes replaces the pipe, so the content sniffing
+/// that follows reads a normal file. A reader that stops early (it was aborted) makes the write
+/// fail with EPIPE; SIGPIPE is blocked on this thread so that does not end the test process.
+void feed(const QString &path, const QByteArray &bytes)
+{
+    sigset_t pipe;
+    sigemptyset(&pipe);
+    sigaddset(&pipe, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &pipe, nullptr);
+    const int fd = ::open(QFile::encodeName(path).constData(), O_WRONLY);
+    if (fd < 0)
+        return;
+#ifdef F_SETNOSIGPIPE
+    ::fcntl(fd, F_SETNOSIGPIPE, 1); // macOS: the signal would still reach the process
+#endif
+    qsizetype off = 0;
+    while (off < bytes.size()) {
+        const ssize_t n = ::write(fd, bytes.constData() + off, size_t(bytes.size() - off));
+        if (n <= 0)
+            break;
+        off += n;
+    }
+    const QString plain = path + ".plain";
+    QFile f(plain);
+    if (f.open(QIODevice::WriteOnly)) {
+        f.write(bytes);
+        f.close();
+        ::rename(QFile::encodeName(plain).constData(), QFile::encodeName(path).constData());
+    }
+    ::close(fd);
+}
+} // namespace
+
+/// Runs `afterTransfer` right after the job service has handled a finished transfer, i.e. while
+/// the verification (hash, sniff, promote) is on the pool: the user presses cancel then.
+class CancelAfterTransferFetcher : public FakeFetcher
+{
+public:
+    std::function<void()> afterTransfer;
+    void download(const QUrl &url, FetchKind kind, const QString &destFile, QObject *context,
+                  Progress progress, Done done, std::function<bool()> shouldCancel = {}) override
+    {
+        auto hook = afterTransfer;
+        FakeFetcher::download(url, kind, destFile, context, progress,
+                              [done, hook](const FetchResult &r) {
+                                  done(r);
+                                  if (hook)
+                                      hook();
+                              },
+                              shouldCancel);
+    }
+};
 
 class TstJobs : public QObject
 {
@@ -212,6 +301,41 @@ private slots:
         QVERIFY(waitFor([&] { return env.jobState(item2) == "done"; }));
     }
 
+    // Bug hunt F11: a cancel that arrives while the claim is in flight (posted, not answered)
+    // replies OK and dismisses the leased row, but the claim callback starts the transfer anyway.
+    void cancelWhileClaimInFlightIsHonoured()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/claimrace.png";
+        env.fetcher->files[url] = png();
+        const QString item = env.seedItem(url);
+        QTest::qWait(100); // let the startup claim settle, so kick() posts a fresh one
+        env.enqueue(item, url);
+        QString id;
+        env.backend->db().runBlocking([&](QSqlDatabase &c) {
+            QSqlQuery q(c);
+            q.prepare("select id from jobs where item_id = ?");
+            q.addBindValue(item);
+            MUST(q.exec() && q.next());
+            id = q.value(0).toString();
+        });
+        auto *jobs = env.svc<JobService>();
+        const int before = env.fetcher->downloads;
+        jobs->kick(); // posts the claim
+        bool replied = false, ok = false;
+        jobs->cancel(id, [&](const Result &r) {
+            replied = true;
+            ok = r.ok;
+        });
+        QVERIFY(waitFor([&] { return replied; }));
+        QVERIFY(ok); // the cancel reports success...
+        QTest::qWait(300);
+        QVERIFY(waitFor([&] { return jobs->activeCount() == 0; }));
+        // ...so nothing must be fetched and the row must stay dismissed.
+        QCOMPARE(env.jobState(item), QString("dismissed"));
+        QCOMPARE(env.fetcher->downloads, before);
+    }
+
     void gracefulStopRequeuesAfterGrace()
     {
         Env env(newDir());
@@ -234,6 +358,75 @@ private slots:
         QVERIFY(t.elapsed() >= 150);
         QCOMPARE(jobs->activeCount(), 0);
         QCOMPARE(env.jobState(item), QString("queued"));
+    }
+
+    // Bug hunt F1: the backend goes away while verify() is still reading the transfer. The pool
+    // is waited for 1 s only; then OriginalStore is deleted and the task calls promoteFile on it.
+    void destroyedWhileVerifying()
+    {
+        auto env = std::make_unique<Env>(newDir());
+        auto fetcher = std::make_unique<FifoFetcher>();
+        FifoFetcher *fifo = fetcher.get();
+        env->backend->setFetcher(std::move(fetcher));
+        const QString url = "https://img.example/images/aa/bb/slow.png";
+        const QString item = env->seedItem(url);
+        env->enqueue(item, url);
+        env->svc<JobService>()->kick();
+        QVERIFY(waitFor([&] { return !fifo->path.isEmpty(); }));
+        QTest::qWait(200); // verify() is now blocked opening the pipe
+        const QString pipe = fifo->path;
+        const QByteArray bytes = png();
+        // The "slow disk": the file's bytes arrive 1.5 s from now, past the 1 s pool wait.
+        std::thread writer([pipe, bytes] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+            feed(pipe, bytes);
+        });
+        env.reset(); // stop(): waitForDone(1000) times out; services are deleted
+        writer.join();
+        QVERIFY(true);
+    }
+
+    // Bug hunt F12: a cancel while the downloaded bytes are being verified must end the job
+    // dismissed; today the verify result wins (retry: downloaded again, or done).
+    void cancelDuringVerifyIsHonoured_data()
+    {
+        QTest::addColumn<bool>("media");
+        QTest::newRow("verify fails") << false;
+        QTest::newRow("verify succeeds") << true;
+    }
+    void cancelDuringVerifyIsHonoured()
+    {
+        QFETCH(bool, media);
+        Env env(newDir());
+        auto *jobs = env.svc<JobService>();
+        jobs->setBackoffMs(5);
+        auto owned = std::make_unique<CancelAfterTransferFetcher>();
+        CancelAfterTransferFetcher *fetcher = owned.get();
+        env.backend->setFetcher(std::move(owned));
+        const QString url = "https://img.example/images/aa/bb/verify.png";
+        fetcher->files[url] = media ? png() : QByteArray("<html>not media</html>");
+        const QString item = env.seedItem(url);
+        env.enqueue(item, url);
+        QString id;
+        env.backend->db().runBlocking([&](QSqlDatabase &c) {
+            QSqlQuery q(c);
+            q.prepare("select id from jobs where item_id = ?");
+            q.addBindValue(item);
+            if (q.exec() && q.next())
+                id = q.value(0).toString();
+        });
+        QVERIFY(!id.isEmpty());
+        bool cancelled = false;
+        fetcher->afterTransfer = [&] {
+            if (std::exchange(cancelled, true))
+                return;
+            jobs->cancel(id, [](const Result &) {});
+        };
+        jobs->kick();
+        QVERIFY(waitFor([&] { return cancelled; }));
+        QTest::qWait(300); // verify, the retry backoff (5 ms) and a second attempt
+        QCOMPARE(fetcher->downloads, 1);
+        QCOMPARE(env.jobState(item), QString("dismissed"));
     }
 };
 
