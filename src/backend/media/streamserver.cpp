@@ -331,12 +331,16 @@ private:
     void pollWaiting()
     {
         bool any = false;
-        const QList<Conn *> conns = m_conns.values();
-        for (Conn *c : conns) {
-            if (!m_conns.contains(c->socket) || !c->waiting)
+        // By socket, not by Conn: pump() may drop (delete) the Conn. The sockets are only
+        // deleteLater'd, so their pointers stay valid keys for this pass.
+        const QList<QTcpSocket *> sockets = m_conns.keys();
+        for (QTcpSocket *s : sockets) {
+            Conn *c = m_conns.value(s);
+            if (!c || !c->waiting)
                 continue;
             pump(c);
-            any = any || (m_conns.contains(c->socket) && c->waiting);
+            c = m_conns.value(s);
+            any = any || (c && c->waiting);
         }
         if (!any)
             m_poll->stop();
