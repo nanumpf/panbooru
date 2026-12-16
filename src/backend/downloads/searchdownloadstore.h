@@ -57,8 +57,8 @@ QString insertDownload(QSqlDatabase &db, const NewDownload &d, qint64 now);
 std::optional<DownloadRow> readDownload(QSqlDatabase &db, const QString &id);
 /// Startup recovery: rows a crash left `running` go back to `queued`. Returns how many.
 int recoverRunning(QSqlDatabase &db);
-/// The oldest `queued` row, now `running`.
-std::optional<DownloadRow> claimNextDownload(QSqlDatabase &db, qint64 now);
+/// The oldest `queued` row not in `skip`, now `running`.
+std::optional<DownloadRow> claimNextDownload(QSqlDatabase &db, qint64 now, const QSet<QString> &skip = {});
 
 /// A `written` or `skipped` file row exists for the post.
 bool isRecorded(QSqlDatabase &db, const QString &downloadId, qint64 postId);

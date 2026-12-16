@@ -12,7 +12,10 @@
 #include <QRegularExpression>
 #include <QtTest>
 #include <atomic>
+#include <fcntl.h>
 #include <memory>
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace panbooru;
 using backend::Backend;
@@ -880,6 +883,47 @@ private slots:
         QCOMPARE(mediaFiles(folder).size(), files.size());
     }
 
+    // Bug hunt F14: a cancel that lands after the last post is written but before the final
+    // batch commits replies {removed:true}, yet the row is committed as done and stays.
+    void cancelDuringFinalCommitRemovesTheRow()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 1;
+        install(*b, up);
+        const QString folder = m_out.path() + "/cancel-final";
+        bool sent = false, replied = false;
+        Result reply;
+        QString cancelled;
+        QObject guard;
+        connect(b.get(), &Backend::changed, &guard, [&](const QString &kind) {
+            if (sent || kind != QLatin1String("downloads"))
+                return;
+            // Emitted from the last post's recordWritten callback, right before release() runs
+            // fill() -> finishBatch() for the final batch.
+            if (jobstest::scalar(*b, "select count(*) from search_download_files "
+                                     "where state = 'written'")
+                    .toInt() != 1)
+                return;
+            sent = true;
+            cancelled = jobstest::scalar(*b, "select id from search_downloads").toString();
+            service(*b)->cancel(cancelled, [&](const Result &r) {
+                replied = true;
+                reply = r;
+            });
+        });
+        const QString id = create(*b, request(folder));
+        QTRY_VERIFY_WITH_TIMEOUT(replied, 10000);
+        QCOMPARE(cancelled, id);
+        QVERIFY2(reply.ok, qPrintable(reply.message));
+        QCOMPARE(reply.data.toObject().value("removed").toBool(), true);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 5000);
+        // The reply said removed: the row must be gone.
+        QCOMPARE(stateOf(*b, id), QString());
+        QCOMPARE(rowCount(*b), 0);
+    }
+
     void cancelQueuedRow()
     {
         jobstest::DataDir data;
@@ -1046,6 +1090,77 @@ private slots:
                 QCOMPARE(stateOf(*b, id), QStringLiteral("paused"));
             }
         }
+    }
+
+    // Bug hunt F13: a cancel of a queued row reads the row, writes its manifest and only then
+    // deletes it. If the running download ends in between, pump() claims the row being cancelled
+    // and a run starts that the delete never stops.
+    void cancelOfQueuedRowRacingTheClaim()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        const QString folderA = m_out.path() + "/raceA";
+        const QString folderB = m_out.path() + "/raceB";
+        QVERIFY(QDir().mkpath(folderA));
+        // A's manifest is a named pipe: A's final manifest write (on the service's one pool
+        // thread) blocks until the test opens it, which holds A's end right where the test wants.
+        const QByteArray pipe = QFile::encodeName(folderA + "/" + core::kDownloadManifestFile);
+        QCOMPARE(::mkfifo(pipe.constData(), 0600), 0);
+
+        // B is queued behind A.
+        const QString idB = create(*b, request(folderB, {{"query", "dog"}, {"name", "dog"}}));
+        QVERIFY(runOn(*b, &SearchDownloadService::pause, idB).ok);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        QCOMPARE(stateOf(*b, idB), QStringLiteral("paused"));
+        const qsizetype filesBeforeB = mediaFiles(folderB).size();
+        const QString idA = create(*b, request(folderA));
+        QVERIFY(runOn(*b, &SearchDownloadService::pause, idA).ok);
+        QVERIFY(runOn(*b, &SearchDownloadService::resume, idB).ok);
+        QCOMPARE(stateOf(*b, idB), QStringLiteral("queued"));
+        QTest::qWait(300);
+        // A's run is stopping and stuck writing its manifest.
+        QVERIFY(service(*b)->busy());
+        QCOMPARE(stateOf(*b, idA), QStringLiteral("paused"));
+
+        // The cancel sees A running (not B) and queues B's manifest write behind A's.
+        bool replied = false;
+        service(*b)->cancel(idB, [&](const Result &r) {
+            replied = true;
+            QVERIFY(r.ok);
+        });
+        QTest::qWait(300);
+        QVERIFY(!replied);
+        const qsizetype requestsBefore = fake->requests.size();
+
+        // Release A: its run ends (endRun -> pump) just before the cancel's delete is queued.
+        const int fd = ::open(pipe.constData(), O_WRONLY | O_NONBLOCK);
+        QVERIFY2(fd >= 0, "A's manifest write is not waiting on the pipe");
+        ::close(fd);
+
+        QTRY_VERIFY_WITH_TIMEOUT(replied, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        QTest::qWait(300);
+        QCOMPARE(rowCount(*b), 1); // A, paused
+
+        QStringList afterCancel;
+        for (qsizetype i = requestsBefore; i < fake->requests.size(); ++i) {
+            const QUrlQuery &q = fake->requests.at(i);
+            if (q.queryItemValue("s") == QLatin1String("post") && !q.hasQueryItem("id"))
+                afterCancel << q.queryItemValue("tags", QUrl::FullyDecoded);
+        }
+        const int orphans = jobstest::scalar(*b, QStringLiteral("select count(*) from search_download_files "
+                                                                "where download_id = '%1'")
+                                                     .arg(idB))
+                                .toInt();
+        const QStringList filesB = mediaFiles(folderB);
+        qWarning("after the cancel: batch requests %s; files in B's folder %s; rows for B %d",
+                 qPrintable(afterCancel.join(" | ")), qPrintable(filesB.join(',')), orphans);
+        QVERIFY2(afterCancel.filter("dog").isEmpty(), "the cancelled download fetched a batch");
+        QVERIFY2(filesB.size() == filesBeforeB, "the cancelled download wrote files");
+        QCOMPARE(orphans, 0);
     }
 
     void jobsListCarriesDownloads()

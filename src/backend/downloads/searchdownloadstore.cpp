@@ -136,11 +136,15 @@ int recoverRunning(QSqlDatabase &db)
     return q.numRowsAffected();
 }
 
-std::optional<DownloadRow> claimNextDownload(QSqlDatabase &db, qint64 now)
+std::optional<DownloadRow> claimNextDownload(QSqlDatabase &db, qint64 now, const QSet<QString> &skip)
 {
-    const QString id = scalar(db, QStringLiteral("select id from search_downloads where state = 'queued' "
-                                                 "order by created_at, rowid limit 1"))
-                           .toString();
+    QSqlQuery q(db);
+    run(db, QStringLiteral("select id from search_downloads where state = 'queued' order by created_at, rowid"), {},
+        &q);
+    QString id;
+    while (id.isEmpty() && q.next())
+        if (const QString next = q.value(0).toString(); !skip.contains(next))
+            id = next;
     if (id.isEmpty())
         return std::nullopt;
     if (!setState(db, id, QStringLiteral("queued"), QStringLiteral("running"), {}, now))
