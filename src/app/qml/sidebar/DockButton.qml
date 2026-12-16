@@ -57,7 +57,7 @@ FocusScope {
             anchors.verticalCenter: parent.verticalCenter
             text: root.shortLabel
             color: root.active || root.hovered ? "#f1f1f7" : "#a5a9b4"
-            font.pixelSize: 12
+            font.pixelSize: 11   // Sidebar.dockFont measures this
             font.family: Theme.fontFamily
         }
     }

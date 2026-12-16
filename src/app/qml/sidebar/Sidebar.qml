@@ -182,7 +182,7 @@ Item {
     // The dock names its buttons when all of them fit with their labels: each button then is at
     // least as wide as its own icon and label (4 px on each side, 5 between), so a short label
     // takes less room than a long one. Otherwise all of them show icons only, in equal cells.
-    FontMetrics { id: dockFont; font.pixelSize: 12; font.family: Theme.fontFamily }
+    FontMetrics { id: dockFont; font.pixelSize: 11; font.family: Theme.fontFamily }
     function dockNeed(short) { return 4 + 15 + 5 + Math.ceil(dockFont.advanceWidth(short)) + 4; }
     readonly property bool dockLabels: {
         let total = dockRow.spacing * (destinations.length - 1);
