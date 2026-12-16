@@ -42,3 +42,6 @@ target_link_libraries(tst_wheelscroller PRIVATE panbooru_appplugin Qt6::Quick)
 
 # Loads the real Panbooru QML module (viewer open/close flight).
 target_link_libraries(tst_viewerflight PRIVATE panbooru_appplugin Qt6::Quick)
+
+# Loads the real Panbooru QML module (Downloads singleton lifetime across engines).
+target_link_libraries(tst_downloadssingleton PRIVATE panbooru_appplugin Qt6::Quick)

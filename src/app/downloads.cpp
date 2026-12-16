@@ -48,10 +48,9 @@ Downloads::Downloads(panbooru::backend::Downloader *downloader, QObject *parent)
 
 Downloads *Downloads::create(QQmlEngine *engine, QJSEngine *)
 {
-    auto *bridge = panbooru::app::AppContext::of(engine)->bridge();
-    auto *model = new Downloads(bridge->downloader(), bridge);
-    QJSEngine::setObjectOwnership(model, QJSEngine::CppOwnership);
-    return model;
+    // One per engine, owned by it: a QML reload's new engine gets a fresh model, and the old
+    // engine's goes with it instead of staying wired to the downloader.
+    return new Downloads(panbooru::app::AppContext::of(engine)->bridge()->downloader());
 }
 
 void Downloads::watch(Download *d)
