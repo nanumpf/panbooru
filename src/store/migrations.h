@@ -10,6 +10,8 @@ namespace panbooru::store
 struct Migration {
     int version;
     QString sql; ///< Statements separated by ";\n".
+    /// A data step run after `sql`, in the same transaction (null for schema-only migrations).
+    bool (*data)(QSqlDatabase &db, QString *error) = nullptr;
 };
 
 const QList<Migration> &migrations();

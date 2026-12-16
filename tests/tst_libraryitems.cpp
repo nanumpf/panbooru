@@ -2,7 +2,9 @@
 
 #include "backend/library/itemstore.h"
 #include "backend/library/removal.h"
+#include "backend/source/gelboorunormalize.h"
 #include "backendtestutil.h"
+#include "store/migrations.h"
 #include "svccall.h"
 
 #include <QDateTime>
@@ -225,6 +227,40 @@ private slots:
         QCOMPARE(r.data.toObject().value("favorites").toArray().size(), 3);
     }
 
+    // Bug hunt F15: items saved before tag entities were decoded (or imported from the legacy
+    // library) keep Gelbooru's escaped tag names. Once the library is upgraded (migration 11),
+    // saving the same post again from a fresh (decoded) response must find that item, not create
+    // a second one with a second job.
+    void resavingPostWithEscapedStoredTagsDedupes()
+    {
+        TestBackend tb;
+        const Result old = svc::addFavorite(svc::be(tb), post("100", "a.jpg", {"girls&#039;_frontline", "solo"}));
+        QVERIFY(old.ok);
+        // The item above is what a library written before 22a26db holds: run its upgrade again.
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("delete from schema_migrations where version = 11"));
+            QString err;
+            QVERIFY2(panbooru::store::migrate(db, &err), qPrintable(err));
+        });
+
+        const QJsonObject raw{{"post", QJsonArray{QJsonObject{{"id", 100},
+                                                                {"tags", "girls&#039;_frontline solo"},
+                                                                {"width", 800},
+                                                                {"height", 600},
+                                                                {"rating", "general"},
+                                                                {"file_url", "https://img4.gelbooru.com/images/aa/bb/a.jpg?x=1"}}}}};
+        const auto posts = gelbooru::normalizePosts(raw);
+        QCOMPARE(posts.size(), 1);
+        QStringList fresh;
+        for (const QJsonValue &t : posts.first().json.value("tags").toArray())
+            fresh << t.toString();
+        QVERIFY(fresh.contains("girls'_frontline"));
+        const Result again = svc::addFavorite(svc::be(tb), post("100", "a.jpg", fresh));
+        QVERIFY(again.ok);
+        QCOMPARE(scalar(tb, "select count(*) from saved_items where remote_id = '100'").toInt(), 1);
+        QCOMPARE(scalar(tb, "select count(*) from jobs").toInt(), 1);
+    }
 };
 
 QTEST_MAIN(TstLibraryItems)

@@ -382,45 +382,6 @@ MatchOutcome matchSavedPosts(const QList<MatchCandidate> &posts, const QString &
     return out;
 }
 
-QString jsQuote(const QString &text)
-{
-    QString out;
-    out.reserve(text.size() + 2);
-    out.append(u'"');
-    const int n = int(text.size());
-    for (int i = 0; i < n; ++i) {
-        const QChar c = text.at(i);
-        const ushort u = c.unicode();
-        switch (u) {
-        case '"': out.append(QLatin1String("\\\"")); continue;
-        case '\\': out.append(QLatin1String("\\\\")); continue;
-        case '\b': out.append(QLatin1String("\\b")); continue;
-        case '\f': out.append(QLatin1String("\\f")); continue;
-        case '\n': out.append(QLatin1String("\\n")); continue;
-        case '\r': out.append(QLatin1String("\\r")); continue;
-        case '\t': out.append(QLatin1String("\\t")); continue;
-        default: break;
-        }
-        bool lone = false;
-        if (c.isHighSurrogate()) {
-            if (i + 1 < n && text.at(i + 1).isLowSurrogate()) {
-                out.append(c);
-                out.append(text.at(++i));
-                continue;
-            }
-            lone = true;
-        } else if (c.isLowSurrogate()) {
-            lone = true;
-        }
-        if (u < 0x20 || lone)
-            out.append(QStringLiteral("\\u%1").arg(u, 4, 16, QLatin1Char('0')));
-        else
-            out.append(c);
-    }
-    out.append(u'"');
-    return out;
-}
-
 QString jsNumber(double value)
 {
     if (value == 0)

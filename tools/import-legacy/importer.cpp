@@ -2,6 +2,7 @@
 
 #include "store/dbthread.h"
 #include "store/migrations.h"
+#include "store/tagdecode.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -341,6 +342,19 @@ bool run(const Options &options, Report *report, QString *error)
                 ok = false;
                 break;
             }
+        }
+        // The legacy server stored tags as Gelbooru escaped them; migration 11 ran on the empty
+        // library, so decode the copied rows here.
+        if (ok) {
+            store::TagDecodeStats decoded;
+            ok = store::decodeStoredTags(native.db(), &err, &decoded);
+            if (ok && decoded.snapshots + decoded.tagNames > 0)
+                rep.notes << QStringLiteral("decoded HTML entities in tags: %1 snapshot(s), %2 item "
+                                            "hash(es), %3 tag name(s), %4 duplicate item(s) merged")
+                                 .arg(decoded.snapshots)
+                                 .arg(decoded.hashes)
+                                 .arg(decoded.tagNames)
+                                 .arg(decoded.merged);
         }
         if (ok) {
             QSqlQuery q(native.db());

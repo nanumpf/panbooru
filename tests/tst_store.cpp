@@ -1,6 +1,11 @@
+#include "backend/library/itemstore.h"
 #include "backendtestutil.h"
 #include "store/migrations.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QThread>
@@ -12,8 +17,16 @@ using namespace panbooru;
 
 namespace
 {
+/// Version 11 changed only data: forgetting it is enough to run it again.
+void undoVersion11(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    QVERIFY(q.exec("delete from schema_migrations where version = 11"));
+}
+
 void undoVersion10(QSqlDatabase &db)
 {
+    undoVersion11(db);
     QSqlQuery q(db);
     QVERIFY(q.exec("drop table tag_safety_warmup"));
     QVERIFY(q.exec("drop table tag_safety"));
@@ -84,7 +97,7 @@ private slots:
     void tagSafetyTables()
     {
         TestBackend tb;
-        QCOMPARE(store::latestVersion(), 10);
+        QCOMPARE(store::latestVersion(), 11);
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
             QSqlQuery q(db);
             QVERIFY(q.exec("insert into tag_safety values ('gelbooru', 'hat', 10, 100, 1)"));
@@ -170,6 +183,142 @@ private slots:
             QVERIFY(q.exec("select blacklist from collection_imports where id = 'i1'"));
             QVERIFY(q.next());
             QVERIFY(q.value(0).isNull());
+        });
+    }
+    // Bug hunt F15: version 11 decodes the HTML entities older saves and legacy imports left in
+    // stored tags, and merges the duplicate a decoded re-save of the same post created.
+    void version11DecodesTagsAndMergesDuplicates()
+    {
+        TestBackend tb;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            undoVersion11(db);
+            const auto exec = [&](const QString &sql, const QVariantList &args = {}) {
+                QSqlQuery x(db);
+                x.prepare(sql);
+                for (const QVariant &a : args)
+                    x.addBindValue(a);
+                if (!x.exec())
+                    qFatal("%s: %s", qPrintable(sql), qPrintable(x.lastError().text()));
+            };
+            const auto meta = [](const QString &remoteId, const QStringList &tags) {
+                backend::library::PostMetadata m;
+                m.remoteId = remoteId;
+                m.tags = tags;
+                m.width = 800;
+                m.height = 600;
+                m.fileUrl = "https://img4.gelbooru.com/images/aa/bb/" + remoteId + ".jpg";
+                m.rating = "general";
+                return m;
+            };
+            // An item as a version-10 library stored it.
+            const auto save = [&](const QString &id, qint64 savedAt, const backend::library::PostMetadata &m,
+                                  const QVariant &media, const QString &hash = {}) {
+                exec("insert into saved_items values (?, ?, 1, ?, ?, 'gelbooru', ?, ?, 'retained')",
+                     {id, hash.isEmpty() ? backend::library::metadataHash(m) : hash, savedAt,
+                      "s-" + id, m.remoteId, media});
+                exec("insert into post_snapshots values (?, ?, ?, 'gelbooru', ?, ?)",
+                     {"s-" + id, id, backend::library::snapshotJson(m), m.remoteId, savedAt});
+            };
+            const QStringList escaped{"girls&#039;_frontline", "solo"};
+            const QStringList plain{"girls'_frontline", "solo"};
+            exec("insert into media_objects values ('m1', 'h1', 'originals/h1.jpg', 'image/jpeg', 1, 1, 'ready')");
+            exec("insert into media_objects values ('m2', 'h2', 'originals/h2.jpg', 'image/jpeg', 1, 1, 'ready')");
+            exec("insert into media_objects values ('m3', 'h3', 'originals/h3.jpg', 'image/jpeg', 1, 1, 'ready')");
+
+            // Post 100: saved escaped (older, with its original), then again decoded.
+            save("old", 100, meta("100", escaped), "m1");
+            exec("insert into albums (id, name, created_at) values ('a1', 'One', 1)");
+            exec("insert into albums (id, name, created_at, cover_saved, cover_primary) values "
+                 "('a2', 'Two', 1, 1, 'new')");
+            exec("insert into album_items values ('a1', 'old', 150)");
+            save("new", 200, meta("100", plain), QVariant());
+            exec("insert into jobs values ('j-new', 'original', 'new', 'original:new', 'queued', 0, "
+                 "null, null, 0, null, 'https://img4.gelbooru.com/images/aa/bb/100.jpg', null)");
+            exec("insert into favorites (item_id, favorited_at) values ('new', 210)");
+            exec("insert into album_items values ('a1', 'new', 220)");
+            exec("insert into album_items values ('a2', 'new', 230)");
+            exec("insert into post_notes values ('new', '[]', 240)");
+            exec("insert into workspaces (id, name, checkpoint, updated_at, last_accessed_at, "
+                 "created_at) values ('w1', 'Main', ?, 0, 0, 0)",
+                 {R"({"selected":"new","posts":[{"id":"7","mediaRef":"r:1","tags":["a&amp;b","c"]}]})"});
+            // Post 300: escaped only.
+            save("solo", 300, meta("300", escaped), QVariant());
+            // Post 400: a hash this snapshot did not produce stays.
+            save("odd", 400, meta("400", escaped), QVariant(), "not-a-hash");
+            // Post 500: escaped and decoded with different originals: both kept.
+            save("e", 500, meta("500", escaped), "m2");
+            save("f", 600, meta("500", plain), "m3");
+            exec("insert into source_tags values ('gelbooru', 'girls&#039;_frontline', 'copyright', 1, 1)");
+            exec("insert into source_tags values ('gelbooru', 'girls''_frontline', 'copyright', 2, 2)");
+            exec("insert into source_tags values ('gelbooru', 'a&amp;b', 'general', 3, 3)");
+            exec("insert into tag_safety values ('gelbooru', 'a&amp;b', 1, 2, 3)");
+            exec("insert into collection_imports (id, operation, destination_kind, source_kind, "
+                 "query, rating, media, sort, random_seed, excluded_ids, page_cursor, added_count, "
+                 "state, created_at, updated_at) values ('i1', 'add', 'favorite', "
+                 "'gelbooru-favorites', '', '[]', '[]', 'Newest', 0, '[]', 0, 0, 'paused', 0, 0)");
+            exec("insert into favorite_import_entries (import_id, position, post_id, metadata) "
+                 "values ('i1', 0, '900', ?)",
+                 {backend::library::snapshotJson(meta("900", escaped))});
+
+            QString err;
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+
+            const auto value = [&](const QString &sql) {
+                QSqlQuery x(db);
+                if (!x.exec(sql) || !x.next())
+                    return QVariant();
+                return x.value(0);
+            };
+            const auto tagsOf = [&](const QString &item) {
+                QStringList out;
+                const QJsonObject s = QJsonDocument::fromJson(
+                    value("select snapshot from post_snapshots where item_id = '" + item + "'").toString().toUtf8())
+                                          .object();
+                for (const QJsonValue &t : s.value("tags").toArray())
+                    out << t.toString();
+                return out;
+            };
+
+            // The older item stays, with the newer one's memberships, notes and cover slot.
+            QCOMPARE(value("select count(*) from saved_items where remote_id = '100'").toInt(), 1);
+            QCOMPARE(value("select metadata_hash from saved_items where id = 'old'").toString(),
+                     backend::library::metadataHash(meta("100", plain)));
+            QCOMPARE(value("select media_id from saved_items where id = 'old'").toString(), QString("m1"));
+            QCOMPARE(tagsOf("old"), plain);
+            QCOMPARE(value("select count(*) from post_snapshots where item_id = 'new'").toInt(), 0);
+            QCOMPARE(value("select favorited_at from favorites where item_id = 'old'").toInt(), 210);
+            QCOMPARE(value("select added_at from album_items where album_id = 'a1' and item_id = 'old'").toInt(), 150);
+            QCOMPARE(value("select added_at from album_items where album_id = 'a2' and item_id = 'old'").toInt(), 230);
+            QCOMPARE(value("select count(*) from album_items where item_id = 'new'").toInt(), 0);
+            QCOMPARE(value("select count(*) from post_notes where item_id = 'old'").toInt(), 1);
+            QCOMPARE(value("select cover_primary from albums where id = 'a2'").toString(), QString("old"));
+            QCOMPARE(value("select count(*) from jobs").toInt(), 0); // the kept item has its original
+            const QJsonObject checkpoint =
+                QJsonDocument::fromJson(value("select checkpoint from workspaces").toString().toUtf8()).object();
+            QCOMPARE(checkpoint.value("selected").toString(), QString("old"));
+            QCOMPARE(checkpoint.value("posts").toArray().at(0).toObject().value("tags").toArray().at(0).toString(),
+                     QString("a&b"));
+
+            // Post 300 is rehashed; post 400 keeps its unknown hash but gets decoded tags.
+            QCOMPARE(tagsOf("solo"), plain);
+            QCOMPARE(value("select metadata_hash from saved_items where id = 'solo'").toString(),
+                     backend::library::metadataHash(meta("300", plain)));
+            QCOMPARE(tagsOf("odd"), plain);
+            QCOMPARE(value("select metadata_hash from saved_items where id = 'odd'").toString(), QString("not-a-hash"));
+            // Two different originals are never merged, and no media is deleted.
+            QCOMPARE(value("select count(*) from saved_items where remote_id = '500'").toInt(), 2);
+            QCOMPARE(value("select count(*) from media_objects").toInt(), 3);
+
+            QCOMPARE(value("select group_concat(name, ' ') from (select name from source_tags order by name)").toString(),
+                     QString("a&b girls'_frontline"));
+            QCOMPARE(value("select count from source_tags where name = 'girls''_frontline'").toInt(), 2);
+            QCOMPARE(value("select name from tag_safety").toString(), QString("a&b"));
+            QVERIFY(value("select metadata from favorite_import_entries").toString().contains(
+                "\"tags\":[\"girls'_frontline\",\"solo\"]"));
+
+            QVERIFY(q.exec("pragma foreign_key_check"));
+            QVERIFY(!q.next());
         });
     }
     void readsRunBesideWrites()

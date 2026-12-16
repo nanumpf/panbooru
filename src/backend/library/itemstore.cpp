@@ -1,5 +1,5 @@
 #include "itemstore.h"
-#include "core/sha.h"
+#include "core/savehash.h"
 
 #include "query.h"
 #include "removal.h"
@@ -103,22 +103,6 @@ QString optionalFields(const PostMetadata &m, const QString &canonicalUrl)
     for (const auto &[key, value] : optionalPairs(m, canonicalUrl, true))
         out += QStringLiteral(",\"%1\":%2").arg(key, value);
     return out;
-}
-
-QStringList sortedTags(const QStringList &tags)
-{
-    QStringList sorted = tags;
-    std::stable_sort(sorted.begin(), sorted.end(),
-                     [](const QString &a, const QString &b) { return QString::compare(a, b) < 0; });
-    return sorted;
-}
-
-QString jsonStringArray(const QStringList &values)
-{
-    QStringList quoted;
-    for (const QString &v : values)
-        quoted.append(jsQuote(v));
-    return QLatin1Char('[') + quoted.join(QLatin1Char(',')) + QLatin1Char(']');
 }
 
 /// Appends fields a stored snapshot lacks (never overwrites). The text is extended in place so the
@@ -356,18 +340,16 @@ QString canonicalFileUrl(const QString &input)
 
 QString metadataHash(const PostMetadata &m)
 {
-    const QString canonical = QStringLiteral("[") + jsQuote(m.source) + u',' + jsQuote(m.remoteId) + u',' +
-                              jsonStringArray(sortedTags(m.tags)) + u',' + jsNumber(m.width) + u',' +
-                              jsNumber(m.height) + u',' + jsQuote(canonicalFileUrl(m.fileUrl)) + u']';
-    return QString::fromLatin1(
-        core::sha256(canonical.toUtf8()).toHex());
+    return core::metadataHash(m.source, m.remoteId, m.tags, m.width, m.height,
+                              canonicalFileUrl(m.fileUrl));
 }
 
 QString snapshotJson(const PostMetadata &m)
 {
     const QString canonical = canonicalFileUrl(m.fileUrl);
     return QStringLiteral("{\"source\":") + jsQuote(m.source) + QStringLiteral(",\"remoteId\":") +
-           jsQuote(m.remoteId) + QStringLiteral(",\"tags\":") + jsonStringArray(sortedTags(m.tags)) +
+           jsQuote(m.remoteId) + QStringLiteral(",\"tags\":") +
+           core::jsonStringArray(core::sortedTags(m.tags)) +
            QStringLiteral(",\"width\":") + jsNumber(m.width) + QStringLiteral(",\"height\":") +
            jsNumber(m.height) + QStringLiteral(",\"fileUrl\":") + jsQuote(canonical) +
            optionalFields(m, canonical) + u'}';

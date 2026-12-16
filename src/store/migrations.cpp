@@ -1,5 +1,7 @@
 #include "migrations.h"
 
+#include "tagdecode.h"
+
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QSqlError>
@@ -310,6 +312,15 @@ CREATE TABLE tag_safety_warmup (
 );
 )SQL";
 
+// v11: tags decoded. Gelbooru HTML-escapes tag names in a post's `tags` field and the legacy
+// server stored them that way; saves decode them since 22a26db. No schema change: the data step
+// (decodeStoredTags, tagdecode.h) decodes every stored tag, recomputes the item hashes and merges
+// the duplicates saving an escaped post again created.
+bool decodeTagsStep(QSqlDatabase &db, QString *error)
+{
+    return decodeStoredTags(db, error);
+}
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -323,6 +334,7 @@ const QList<Migration> &all()
         {8, QString::fromUtf8(kV8)},
         {9, QString::fromUtf8(kV9)},
         {10, QString::fromUtf8(kV10)},
+        {11, QString(), &decodeTagsStep},
     };
     return list;
 }
@@ -392,6 +404,8 @@ bool migrate(QSqlDatabase &db, QString *error)
                 break;
             }
         }
+        if (ok && m.data)
+            ok = m.data(db, &err);
         if (ok) {
             QSqlQuery q(db);
             q.prepare(QStringLiteral("insert into schema_migrations (version, applied_at, checksum) "

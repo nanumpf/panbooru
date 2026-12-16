@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/savehash.h"
+
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -100,7 +102,7 @@ MatchOutcome matchSavedPosts(const QList<MatchCandidate> &posts, const QString &
 
 /// JavaScript-compatible serialization helpers (used where a stored hash or snapshot must be
 /// byte-identical with what the legacy server wrote).
-QString jsQuote(const QString &text);   ///< JSON.stringify(string)
+using core::jsQuote;                    ///< JSON.stringify(string)
 QString jsNumber(double value);         ///< String(number) for finite values
 
 } // namespace panbooru::backend::library
