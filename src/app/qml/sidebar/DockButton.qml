@@ -44,7 +44,7 @@ FocusScope {
     }
     Row {
         anchors.centerIn: parent
-        spacing: 6
+        spacing: 5
         Icon {
             anchors.verticalCenter: parent.verticalCenter
             name: root.iconName

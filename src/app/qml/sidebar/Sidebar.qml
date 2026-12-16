@@ -179,13 +179,16 @@ Item {
         function onSidebarAlbumsChanged() { root.revealAlbum(); }
     }
 
-    // The dock names its buttons when every cell has room for its icon and label (with 6 px on
-    // each side); otherwise all of them show icons only.
+    // The dock names its buttons when all of them fit with their labels: each button then is at
+    // least as wide as its own icon and label (4 px on each side, 5 between), so a short label
+    // takes less room than a long one. Otherwise all of them show icons only, in equal cells.
     FontMetrics { id: dockFont; font.pixelSize: 12; font.family: Theme.fontFamily }
+    function dockNeed(short) { return 4 + 15 + 5 + Math.ceil(dockFont.advanceWidth(short)) + 4; }
     readonly property bool dockLabels: {
-        const widest = Math.max(...destinations.map(d => dockFont.advanceWidth(d.short)));
-        const cell = (dockRow.width - dockRow.spacing * (destinations.length - 1)) / destinations.length;
-        return cell >= 6 + 15 + 6 + Math.ceil(widest) + 6;
+        let total = dockRow.spacing * (destinations.length - 1);
+        for (const d of destinations)
+            total += dockNeed(d.short);
+        return dockRow.width >= total;
     }
 
     ContextMenu { id: menu }
@@ -554,7 +557,8 @@ Item {
                         id: destButton
                         required property var modelData
                         Layout.fillWidth: true
-                        Layout.preferredWidth: 1
+                        Layout.preferredWidth: root.dockLabels ? root.dockNeed(modelData.short) : 1
+                        Layout.minimumWidth: root.dockLabels ? root.dockNeed(modelData.short) : 0
                         Layout.preferredHeight: implicitHeight
                         label: modelData.label
                         iconName: modelData.icon
