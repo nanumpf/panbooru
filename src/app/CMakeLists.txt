@@ -98,6 +98,44 @@ if(ANDROID)
     endif()
 endif()
 
+# App icon. macOS: packaging/icon/Panbooru.icon (edit it in Icon Composer) compiled to Assets.car
+# plus an .icns for older systems. That needs Xcode 26's actool; without it the bundle gets only
+# the committed .icns, which actool made from the same file. Linux: the flat SVG as the window icon
+# (the launcher's copy is installed by the top-level CMakeLists.txt).
+set(PANBOORU_ICON_DIR ${PROJECT_SOURCE_DIR}/packaging/icon)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    execute_process(COMMAND xcrun actool --version
+        OUTPUT_VARIABLE _panbooru_actool ERROR_QUIET)
+    string(REGEX MATCH "short-bundle-version</key>[^<]*<string>([0-9.]+)" _panbooru_match "${_panbooru_actool}")
+    if(_panbooru_match AND CMAKE_MATCH_1 VERSION_GREATER_EQUAL 26)
+        set(_panbooru_icon_out ${CMAKE_CURRENT_BINARY_DIR}/icon)
+        set(_panbooru_icon_files ${_panbooru_icon_out}/Assets.car ${_panbooru_icon_out}/Panbooru.icns)
+        file(MAKE_DIRECTORY ${_panbooru_icon_out})
+        file(GLOB_RECURSE _panbooru_icon_sources CONFIGURE_DEPENDS ${PANBOORU_ICON_DIR}/Panbooru.icon/*)
+        add_custom_command(OUTPUT ${_panbooru_icon_files}
+            COMMAND xcrun actool ${PANBOORU_ICON_DIR}/Panbooru.icon --compile ${_panbooru_icon_out}
+                    --app-icon Panbooru --platform macosx --minimum-deployment-target 13.0
+                    --output-partial-info-plist ${_panbooru_icon_out}/partial.plist
+                    --output-format human-readable-text --errors --warnings
+            DEPENDS ${_panbooru_icon_sources}
+            COMMENT "Compiling the app icon"
+            VERBATIM)
+    else()
+        set(_panbooru_icon_files ${PANBOORU_ICON_DIR}/Panbooru.icns)
+    endif()
+    target_sources(panbooru PRIVATE ${_panbooru_icon_files})
+    set_source_files_properties(${_panbooru_icon_files} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    set_target_properties(panbooru PROPERTIES
+        MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in
+        MACOSX_BUNDLE_ICON_FILE Panbooru
+        # A changed icon relinks, so the signing step below seals the new one.
+        LINK_DEPENDS "${_panbooru_icon_files}")
+elseif(UNIX AND NOT ANDROID)
+    qt_add_resources(panbooru "panbooru_window_icon" PREFIX "/" BASE ${PANBOORU_ICON_DIR}
+        FILES ${PANBOORU_ICON_DIR}/panbooru.svg)
+    target_compile_definitions(panbooru PRIVATE PANBOORU_WINDOW_ICON)
+endif()
+
 # Shaders for the UI kit (squircle clip, icon tint). Compiled to .qsb at build time.
 qt_add_shaders(panbooru_app "shaders"
     PREFIX "/shaders"

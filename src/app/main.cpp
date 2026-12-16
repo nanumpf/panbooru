@@ -126,6 +126,12 @@ int main(int argc, char *argv[])
     QGuiApplication::setOrganizationDomain("panbooru.local");
     if (const QString label = devLabel(); !label.isEmpty())
         QGuiApplication::setWindowIcon(devLabelIcon(label));
+#ifdef PANBOORU_WINDOW_ICON
+    else
+        QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/panbooru.svg")));
+    // Wayland takes the icon from the launcher entry of this name (packaging/panbooru.desktop).
+    QGuiApplication::setDesktopFileName(QStringLiteral("panbooru"));
+#endif
 
     // The UI is fully custom-themed on top of the Basic style (see docs/PORT-PLAN.md, D5).
     QQuickStyle::setStyle("Basic");

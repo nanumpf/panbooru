@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The shapes of packaging/icon/Panbooru.icon: sun, rice, nori. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.0703125"
+        android:scaleY="0.0703125"
+        android:translateX="18"
+        android:translateY="18">
+        <path
+            android:fillColor="#f04e5e"
+            android:pathData="M649.72 325.13A94.56 94.56 0 1 1 838.84 325.13A94.56 94.56 0 1 1 649.72 325.13Z" />
+        <path
+            android:fillColor="#ffffff"
+            android:pathData="M554.52 282.13Q657.08 446.64 747.47 617.26A109.49 109.49 0 0 1 650.72 778.00H272.50A109.49 109.49 0 0 1 175.75 617.26Q266.14 446.64 368.70 282.13A109.49 109.49 0 0 1 554.52 282.13Z" />
+        <path
+            android:fillColor="#1d2433"
+            android:pathData="M352.12 778.00V618.75Q352.12 568.98 401.89 568.98H521.33Q571.10 568.98 571.10 618.75V778.00Z" />
+    </group>
+</vector>

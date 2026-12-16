@@ -19,6 +19,9 @@ native services, but it is never modified, never built or run from here, and nev
 - `tests/` — Qt Test. `tests/vectors/*.json` are generated from the TypeScript originals; do not edit by hand.
 - `tools/import-legacy/` — one-time, read-only importer for a legacy Node-server data directory.
 - `tools/export-vectors/` — regenerates vectors from a server checkout (`PANBOORU_DIR`).
+- `packaging/` — launcher entry, Arch package, macOS `Info.plist.in` and the app icon. `icon/Panbooru.icon`
+  is the source (open it in Icon Composer). After changing it, update `icon/Panbooru.icns` (copy it from
+  `build/dev/src/app/icon/`), the flat `icon/panbooru.svg` (Linux) and `compose/app/src/main/res/drawable/ic_launcher_*.xml`.
 - `docs/spec/` — snapshot of product docs; `docs/spec/SOURCE.md` records the source commit.
 - `docs/NATIVE-PLAN.md` is the current plan. `docs/PORT-PLAN.md` and `docs/WORK-PACKAGES.md` are historical.
 

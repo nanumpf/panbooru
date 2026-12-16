@@ -3,5 +3,6 @@ Type=Application
 Name=Panbooru
 Comment=Native booru library client
 Exec=panbooru
+Icon=panbooru
 Terminal=false
 Categories=Graphics;Network;

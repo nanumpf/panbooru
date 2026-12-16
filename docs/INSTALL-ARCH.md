@@ -98,6 +98,7 @@ The package installs its own launcher entry. If you run the built binary directl
 Type=Application
 Name=Panbooru
 Exec=/home/YOU/panbooru/build/release/src/app/panbooru
+Icon=/home/YOU/panbooru/packaging/icon/panbooru.svg
 Terminal=false
 Categories=Graphics;
 ```
@@ -114,7 +115,7 @@ makepkg -si
 ```
 
 This builds in Release mode, runs the tests, and installs `panbooru` and `import-legacy` into
-`/usr/bin` plus a launcher entry. The package version is `0.1.0.r<commit count>.g<hash>`.
+`/usr/bin` plus a launcher entry with its icon. The package version is `0.1.0.r<commit count>.g<hash>`.
 Uncommitted edits are not included, so commit first. Remove it with `sudo pacman -R panbooru`.
 
 ## 7. Import a legacy library (optional)

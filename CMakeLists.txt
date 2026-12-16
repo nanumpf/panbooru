@@ -55,4 +55,6 @@ install(TARGETS panbooru import-legacy
 if(NOT APPLE)
     install(FILES packaging/panbooru.desktop
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES packaging/icon/panbooru.svg
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 endif()
