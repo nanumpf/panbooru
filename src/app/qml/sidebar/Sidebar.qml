@@ -404,10 +404,18 @@ Item {
             Keys.onReturnPressed: toggle()
             Keys.onEnterPressed: toggle()
             Keys.onSpacePressed: toggle()
-            function toggle() { Prefs.albumsFolded = !Prefs.albumsFolded; }
+            function toggle() {
+                // Unfolding fades the chevron out with the fold even under the pointer; it shows
+                // on hover again once the pointer or focus has left and come back.
+                if (Prefs.albumsFolded)
+                    chevronHeld = true;
+                Prefs.albumsFolded = !Prefs.albumsFolded;
+            }
+            property bool chevronHeld: false
+            readonly property bool chevronLit: lit && !chevronHeld
             readonly property bool visualFocus: activeFocus && focusReason !== Qt.MouseFocusReason
             property int focusReason: Qt.OtherFocusReason
-            onActiveFocusChanged: if (!activeFocus) focusReason = Qt.OtherFocusReason
+            onActiveFocusChanged: if (!activeFocus) { focusReason = Qt.OtherFocusReason; chevronHeld = false; }
 
             Row {
                 x: Theme.navIconX
@@ -424,7 +432,7 @@ Item {
                 Icon {
                     // Unhovered, it fades with the fold itself (out while unfolding, in while
                     // folding); hover shows it at once.
-                    opacity: albumHeader.lit ? 1 : 1 - root.albumFold
+                    opacity: albumHeader.chevronLit ? 1 : 1 - root.albumFold
                     anchors.verticalCenter: parent.verticalCenter
                     name: "chevron-right"
                     size: 12
@@ -448,7 +456,10 @@ Item {
                 onPressed: albumHeader.focusReason = Qt.MouseFocusReason
                 onClicked: albumHeader.toggle()
             }
-            HoverHandler { id: headerHover }
+            HoverHandler {
+                id: headerHover
+                onHoveredChanged: if (!hovered) albumHeader.chevronHeld = false
+            }
         }
 
         // Temporary and pinned albums, in a drawer that folds under the header. The drawer's
