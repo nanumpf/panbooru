@@ -154,6 +154,20 @@ private slots:
         QVERIFY2(refreshedOnSwitch, "no task refresh after setSafeMode(true)");
     }
 
+    void safeModeSwitchClearsFinishedImports()
+    {
+        TestBackend t;
+        JobsModel jobs(t.backend.get());
+        ImportsController imports(t.backend.get());
+        imports.setSource(&jobs);
+        jobs.setActive(true);
+        emit jobs.tasksUpdated({{"finished", QVariantList{QVariantMap{{"id", "imp-1"}, {"title", "Add to Target"}}}}});
+        QCOMPARE(imports.finished().size(), 1);
+
+        t.backend->setSafeMode(true);
+        QVERIFY2(imports.finished().isEmpty(), "a finished import from the other mode is still shown");
+    }
+
     void jobsActionsReportUnknownIdsQuietly()
     {
         TestBackend t;

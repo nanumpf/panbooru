@@ -96,4 +96,5 @@ private:
     QVariantList m_views;
     QVariantList m_finished;
     QMetaObject::Connection m_tasksConnection;
+    QMetaObject::Connection m_restartedConnection;
 };

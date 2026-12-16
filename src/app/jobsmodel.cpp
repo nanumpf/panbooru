@@ -114,6 +114,7 @@ void JobsModel::restart()
     // what the new mode hides has not finished.
     ++m_generation;
     m_logic.reset();
+    emit restarted();
     refresh();
 }
 

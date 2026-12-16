@@ -75,6 +75,8 @@ signals:
     void tasksChanged();
     /// A new snapshot was applied (`tasks` is current).
     void tasksUpdated(const QVariantMap &tasks);
+    /// The safe mode changed: what was shown under the old mode must go.
+    void restarted();
 
 protected:
     void backendChanged() override;
