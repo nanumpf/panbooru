@@ -71,7 +71,9 @@ bool DbThread::open(const QString &path, QString *error)
             err = db.lastError().text();
             return;
         }
-        ok = migrate(db, &err);
+        // A library that is upgraded keeps a copy of itself from before, next to it.
+        ok = migrate(db, &err,
+                     path == QLatin1String(":memory:") ? QString() : QFileInfo(path).absolutePath());
     });
     if (!ok && error)
         *error = err;

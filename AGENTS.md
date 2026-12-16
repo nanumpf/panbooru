@@ -44,6 +44,11 @@ next to its budget and warns when one is over.
 
 Run the app: `./build/dev/src/app/panbooru` (Linux) or `open build/dev/src/app/panbooru.app` (macOS).
 `PANBOORU_DATA_DIR` points it at another data directory.
+Before an upgrade migrates a library, the app copies it to `library.v<N>-backup.sqlite` next to
+it (N: the schema version it had). To undo an upgrade, quit the app, delete `library.sqlite-wal`
+and `library.sqlite-shm`, and copy the backup over `library.sqlite`. The dev app opens the real
+library unless `PANBOORU_DATA_DIR` says otherwise: try a new migration on a copy first
+(`tools/dev/worktree-data <dir>`, then `PANBOORU_DATA_DIR=<dir> tools/dev/reload`).
 
 Android (experimental, arm64 only; tests and tools are not built). Needs Qt for
 `android_arm64_v8a` plus a desktop Qt of the same version (e.g. `aqt install-qt all_os android 6.12.0

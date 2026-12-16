@@ -2,6 +2,8 @@
 #include "backendtestutil.h"
 #include "store/migrations.h"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -94,6 +96,47 @@ private slots:
         });
         QCOMPARE(tables, 6);
     }
+    // An upgrade first copies the library next to itself, so it can be undone by hand.
+    void migrationBacksTheLibraryUpFirst()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("library.sqlite");
+        const auto maxVersion = [](const QString &file) {
+            QSqlDatabase db = store::openConnection(file, "backup-check");
+            QSqlQuery q(db);
+            q.exec("select max(version) from schema_migrations");
+            const int v = q.next() ? q.value(0).toInt() : -1;
+            q.finish();
+            db.close();
+            return v;
+        };
+        {
+            QSqlDatabase db = store::openConnection(path, "backup-test");
+            QString err;
+            // A new library has nothing to keep.
+            QVERIFY2(store::migrate(db, &err, dir.path()), qPrintable(err));
+            QVERIFY(QDir(dir.path()).entryList({"*backup*"}).isEmpty());
+            const int latest = store::latestVersion();
+            QSqlQuery q(db);
+            QVERIFY(q.exec(QString("delete from schema_migrations where version = %1").arg(latest)));
+
+            // Without room for the copy, nothing is migrated.
+            QVERIFY(!store::migrate(db, &err, dir.filePath("missing")));
+            QVERIFY(err.contains("back the library up"));
+
+            QVERIFY2(store::migrate(db, &err, dir.path()), qPrintable(err));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase("backup-test");
+        const QString backup = dir.filePath(store::backupFileName(store::latestVersion() - 1));
+        QVERIFY(QFileInfo::exists(backup));
+        QVERIFY(!QFileInfo::exists(backup + ".part"));
+        QCOMPARE(maxVersion(backup), store::latestVersion() - 1);
+        QSqlDatabase::removeDatabase("backup-check");
+        QCOMPARE(maxVersion(path), store::latestVersion());
+        QSqlDatabase::removeDatabase("backup-check");
+    }
+
     void tagSafetyTables()
     {
         TestBackend tb;

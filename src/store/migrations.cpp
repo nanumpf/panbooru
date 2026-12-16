@@ -4,6 +4,9 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QSqlError>
 #include <QSqlQuery>
 
@@ -360,7 +363,36 @@ static bool exec(QSqlDatabase &db, const QString &sql, QString *error)
     return true;
 }
 
-bool migrate(QSqlDatabase &db, QString *error)
+QString backupFileName(int version)
+{
+    return QStringLiteral("library.v%1-backup.sqlite").arg(version);
+}
+
+/// Copies the library to `dir` (see `migrate`). Written under a temporary name and renamed, so an
+/// interrupted copy never looks like a finished one.
+static bool backUp(QSqlDatabase &db, const QString &dir, int version, QString *error)
+{
+    const QString target = QDir(dir).filePath(backupFileName(version));
+    if (QFileInfo::exists(target))
+        return true;
+    const QString part = target + QStringLiteral(".part");
+    QFile::remove(part);
+    QString quoted = part;
+    quoted.replace(QLatin1Char('\''), QStringLiteral("''"));
+    if (!exec(db, QStringLiteral("vacuum into '%1'").arg(quoted), error)) {
+        QFile::remove(part);
+        *error = QStringLiteral("Could not back the library up before upgrading it: %1").arg(*error);
+        return false;
+    }
+    if (!QFile::rename(part, target)) {
+        QFile::remove(part);
+        *error = QStringLiteral("Could not store the library backup %1").arg(target);
+        return false;
+    }
+    return true;
+}
+
+bool migrate(QSqlDatabase &db, QString *error, const QString &backupDir)
 {
     QString err;
     if (!exec(db, QStringLiteral("create table if not exists schema_migrations (version integer "
@@ -383,6 +415,12 @@ bool migrate(QSqlDatabase &db, QString *error)
                                     "knows %2).")
                          .arg(current)
                          .arg(latestVersion());
+        return false;
+    }
+    if (current > 0 && current < latestVersion() && !backupDir.isEmpty() &&
+        !backUp(db, backupDir, current, &err)) {
+        if (error)
+            *error = err;
         return false;
     }
     for (const Migration &m : all()) {
