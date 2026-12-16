@@ -25,7 +25,9 @@ private slots:
 
         QSignalSpy saved(&s, &SettingsController::saved);
         s.save("12345", "secret-key");
+        QVERIFY(s.saving()); // until the keychain write finished
         QTRY_COMPARE(saved.count(), 1);
+        QVERIFY(!s.saving());
         QVERIFY(s.configured());
         QVERIFY(!s.validated());
         // The stored values are not readable through any property.
@@ -41,7 +43,9 @@ private slots:
 
         QSignalSpy cleared(&s, &SettingsController::cleared);
         s.clear();
+        QVERIFY(s.saving());
         QTRY_COMPARE(cleared.count(), 1);
+        QVERIFY(!s.saving());
         QVERIFY(!s.configured());
     }
 

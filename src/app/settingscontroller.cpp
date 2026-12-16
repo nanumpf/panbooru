@@ -34,20 +34,31 @@ void SettingsController::refresh()
     }));
 }
 
+void SettingsController::setSaving(bool saving)
+{
+    if (m_saving == saving)
+        return;
+    m_saving = saving;
+    emit savingChanged();
+}
+
 void SettingsController::store(const QString &userId, const QString &apiKey, bool validate)
 {
-    if (!appBackend())
+    if (!appBackend() || m_validating || m_saving)
         return;
     if (validate) {
-        if (m_validating)
-            return;
         m_validating = true;
         emit validatingChanged();
+    } else {
+        setSaving(true);
     }
+    // Replies once the keychain write finished (it runs off the GUI thread).
     auto done = app::replyOn(this, [this, validate](const backend::Result &r) {
         if (validate) {
             m_validating = false;
             emit validatingChanged();
+        } else {
+            setSaving(false);
         }
         if (!r.ok) {
             if (validate)
@@ -95,11 +106,15 @@ QVariantMap SettingsController::parseCredentials(const QString &text) const
 
 void SettingsController::clear()
 {
-    if (!appBackend())
+    if (!appBackend() || m_validating || m_saving)
         return;
+    setSaving(true);
     source()->clearSettings(app::replyOn(this, [this](const backend::Result &r) {
-        if (!r.ok)
+        setSaving(false);
+        if (!r.ok) {
+            emit clearFailed(r.message);
             return;
+        }
         applyStatus(r.data);
         emit cleared();
     }));

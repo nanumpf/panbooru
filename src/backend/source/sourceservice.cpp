@@ -693,24 +693,34 @@ void SourceService::saveSettings(const QString &rawUserId, const QString &rawApi
         return;
     }
     // Unvalidated store (tests, tools). The app UI only uses validateSettings.
-    SecretStore &s = backend().secrets();
-    if (!replaceCredentials(s, Credentials{userId, apiKey}) ||
-        !s.set(gelbooru_keys::validated, QStringLiteral("0"))) {
-        reply(Result::error("SECRET_UNAVAILABLE", "Credentials could not be stored"));
-        return;
-    }
-    reply(Result::success(settingsJson()));
+    backend().secrets().apply(
+        [next = Credentials{userId, apiKey}](SecretStore &s) {
+            return replaceCredentials(s, next) && s.set(gelbooru_keys::validated, QStringLiteral("0"));
+        },
+        this, [this, reply](bool ok) {
+            if (!ok)
+                reply(Result::error("SECRET_UNAVAILABLE", "Credentials could not be stored"));
+            else
+                reply(Result::success(settingsJson()));
+        });
 }
 
 void SourceService::clearSettings(Reply reply)
 {
-    SecretStore &s = backend().secrets();
-    s.remove(gelbooru_keys::userId);
-    s.remove(gelbooru_keys::apiKey);
-    s.remove(gelbooru_keys::validated);
-    reply(Result::success(settingsJson()));
+    backend().secrets().apply(
+        [](SecretStore &s) {
+            const bool user = s.remove(gelbooru_keys::userId);
+            const bool key = s.remove(gelbooru_keys::apiKey);
+            const bool validated = s.remove(gelbooru_keys::validated);
+            return user && key && validated;
+        },
+        this, [this, reply](bool ok) {
+            if (!ok)
+                reply(Result::error("SECRET_UNAVAILABLE", "Credentials could not be removed"));
+            else
+                reply(Result::success(settingsJson()));
+        });
 }
-
 
 void SourceService::validateSettings(const QString &rawUserId, const QString &rawApiKey, Reply reply)
 {
@@ -747,25 +757,41 @@ void SourceService::validateSettings(const QString &rawUserId, const QString &ra
                              const QJsonObject o = u.json.toObject();
                              rejected = o.value("success").isBool() && !o.value("success").toBool();
                          }
-                         SecretStore &s = backend().secrets();
+                         // The keychain writes run off this (the GUI) thread; the reply
+                         // follows once they finished.
+                         SecretStore &secrets = backend().secrets();
                          if (u.ok && !rejected) {
-                             if (explicitCredentials && !replaceCredentials(s, probe)) {
-                                 reply(Result::error("SECRET_UNAVAILABLE",
-                                                       "Credentials could not be stored. The "
-                                                       "saved ones are still in use"));
-                                 return;
-                             }
-                             s.set(gelbooru_keys::validated, QStringLiteral("1"));
-                             reply(Result::success(settingsJson()));
+                             secrets.apply(
+                                 [probe, explicitCredentials](SecretStore &s) {
+                                     if (explicitCredentials && !replaceCredentials(s, probe))
+                                         return false;
+                                     s.set(gelbooru_keys::validated, QStringLiteral("1"));
+                                     return true;
+                                 },
+                                 this, [this, reply](bool stored) {
+                                     if (!stored)
+                                         reply(Result::error("SECRET_UNAVAILABLE",
+                                                             "Credentials could not be stored. The "
+                                                             "saved ones are still in use"));
+                                     else
+                                         reply(Result::success(settingsJson()));
+                                 });
                              return;
                          }
-                         if (!explicitCredentials)
-                             s.set(gelbooru_keys::validated, QStringLiteral("0"));
-                         if (rejected)
-                             reply(Result::error("SOURCE_AUTH_REQUIRED",
-                                                   "Gelbooru rejected the credentials"));
-                         else
-                             reply(failureFor(u));
+                         const Result failure =
+                             rejected ? Result::error("SOURCE_AUTH_REQUIRED",
+                                                      "Gelbooru rejected the credentials")
+                                      : failureFor(u);
+                         if (explicitCredentials) {
+                             reply(failure);
+                             return;
+                         }
+                         secrets.apply(
+                             [](SecretStore &s) {
+                                 s.set(gelbooru_keys::validated, QStringLiteral("0"));
+                                 return true;
+                             },
+                             this, [reply, failure](bool) { reply(failure); });
                      },
                      &probe);
 }

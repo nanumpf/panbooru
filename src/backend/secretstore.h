@@ -6,6 +6,8 @@
 #include <memory>
 #include <optional>
 
+class QObject;
+
 namespace panbooru::backend
 {
 
@@ -16,8 +18,11 @@ class SecretStore
 {
 public:
     virtual ~SecretStore() = default;
+    /// True on success. An asynchronous store (CachedSecretStore) returns true once the write is
+    /// queued; apply() reports the real outcome.
     virtual bool set(const QString &key, const QString &value) = 0;
     virtual QString get(const QString &key) const = 0;
+    /// As set(): for an asynchronous store, true means queued.
     virtual bool remove(const QString &key) = 0;
 
     /// Like `get`, but nothing (instead of "") when the store could not be read: access denied
@@ -28,6 +33,15 @@ public:
     virtual bool readable(const QString &) const { return true; }
     /// Retries keys whose read failed (in the background; may show the keychain prompt again).
     virtual void retryUnreadable() {}
+
+    /// A change of several keys, run as one step: true when it succeeded.
+    using Change = std::function<bool(SecretStore &)>;
+    /// Runs `change` against this store, then `done(ok)` on `context`'s thread (never when
+    /// `context` is gone first; `done` may be empty). Stores whose writes can block (the keychain
+    /// behind the cache) run changes in order on a writer thread, so the caller never waits on
+    /// the keychain; the default runs it right away. `done` is always called later, never from
+    /// within `apply`.
+    virtual void apply(Change change, QObject *context, std::function<void(bool ok)> done);
 };
 
 /// 0600 JSON file. Also the fallback and the test double.
@@ -51,11 +65,13 @@ std::unique_ptr<SecretStore> makeDefaultSecretStore(const QString &dataRoot);
 
 /// In-memory cache over `inner` (what `makeDefaultSecretStore` wraps the keychain in): `preload`
 /// keys are read once on a worker thread; a failed read leaves the key unreadable (not "") until
-/// `retryUnreadable` succeeds. Exposed for tests.
+/// `retryUnreadable` succeeds. Writes never block the caller: `apply` runs on a writer thread,
+/// and `set`/`remove` queue the write there and return true (the cache shows the new value once
+/// it reached the keychain; use `apply` to learn whether it did). Exposed for tests.
 std::unique_ptr<SecretStore> makeCachedSecretStore(std::unique_ptr<SecretStore> inner,
                                                    QStringList preload);
 /// The same over a store built on the loader thread (the keychain probe can block on a prompt,
-/// so it never runs on the caller's thread). Writes wait up to 10 s for it.
+/// so it never runs on the caller's thread). Queued writes wait up to 10 s for it, then fail.
 std::unique_ptr<SecretStore> makeCachedSecretStore(std::function<std::unique_ptr<SecretStore>()> build,
                                                    QStringList preload);
 
