@@ -25,7 +25,8 @@ import "viewer"
 // Files: viewer/ViewerStage (artwork, zoom/pan input), ViewerChrome (back, icon bar, edge buttons),
 // SidePanel (DetailsPanel + TagPanel), VideoBar, VideoSurface, ViewerBackdrop.
 // Keyboard: arrows/A/D navigate (even zoomed), F fullscreen, I details, W favorite,
-// S album (Shift+S full picker), Space/J/L video, Cmd/Ctrl+Backspace remove (album/favorites).
+// S album: toggles the post in the view's quick add album when there is one, else the picker
+// (Shift+S: always the picker), Space/J/L video, Cmd/Ctrl+Backspace remove (album/favorites).
 FocusScope {
     id: root
 
@@ -467,6 +468,20 @@ FocusScope {
     function notify(message) {
         Toasts.show(message || qsTr("Something went wrong."), { tone: "info" });
     }
+    // The view's quick add album (the picker arms it): S and the album button toggle the post in
+    // it without opening the picker; Shift+S always opens the picker.
+    readonly property var quickTarget: viewKey !== "" ? QuickAlbum.target(viewKey) : ({})
+    readonly property string quickTargetId: quickTarget.id || ""
+    // Membership in it is known for Explore posts (ExplorePage looks it up for its results).
+    readonly property bool inQuickTarget: !library && quickTargetId !== "" && current !== null
+                                          && QuickAlbum.inAlbum(quickTargetId, current.id)
+
+    function _dragCurrent() {
+        // The picker takes drag posts, as the gallery passes them: an Explore post carries its
+        // Gelbooru id as `id`, which the membership lookup cannot use as it is.
+        const itemId = library ? (current.remoteId ? "" : current.id) : Favorites.itemId(current);
+        return QuickAlbum.dragPost(current, itemId);
+    }
     function toggleAlbum(full) {
         if (!current)
             return;
@@ -476,13 +491,28 @@ FocusScope {
             albumOpen = false;
             return;
         }
-        if (picker) {
-            // The picker takes drag posts, as the gallery passes them: an Explore post carries its
-            // Gelbooru id as `id`, which the membership lookup cannot use as it is.
-            const itemId = library ? (current.remoteId ? "" : current.id) : Favorites.itemId(current);
-            picker.openFor(chrome.albumButton, [QuickAlbum.dragPost(current, itemId)]);
-            albumOpen = true;
+        if (!full && quickTargetId !== "") {
+            const post = current;
+            QuickAlbum.toggle(viewKey, _dragCurrent(), function (result) {
+                if (result === "gone" || result === "failed") {
+                    if (result === "failed")
+                        root.notify(qsTr("Album could not be updated"));
+                    if (root.current === post)
+                        root.openPicker();
+                    return;
+                }
+                Library.refreshAlbums();
+            });
+            return;
         }
+        openPicker();
+    }
+    function openPicker() {
+        const picker = _picker();
+        if (!picker || !current)
+            return;
+        picker.openFor(chrome.albumButton, [_dragCurrent()], { viewId: viewKey });
+        albumOpen = true;
     }
     property var _pickerObj: null
     function _pickerComponent() {
@@ -1352,6 +1382,8 @@ FocusScope {
         onBackClicked: root.requestClose()
         onPrevClicked: root.move(-1)
         onNextClicked: root.move(1)
+        inQuickTarget: root.inQuickTarget
+        quickTargetName: root.quickTarget.name || ""
         onAlbumClicked: root.toggleAlbum(false)
         onFavoriteClicked: root.toggleFavorite()
         onDownloadClicked: root.download()

@@ -35,6 +35,11 @@ behaviour of the button and S) still holds.
   pill says "Quick add to *album*".
 - **Creating**: a name no album has (ignoring case) adds a last row, "Create album “name”".
   Clicking it, or Enter while it is highlighted, creates the album and adds the posts.
+- **In the viewer** the picker offers quick add for the view the viewer was opened from. With a
+  quick add album, S and the album button toggle the post in it (the button turns green while
+  the post is in it, for Explore posts, and its tooltip names the album); Shift+S always opens
+  the picker. An album that was deleted disarms and opens the picker. "Next after add" (UI
+  Decisions section 6) is not built yet.
 - **Whole-query selections** keep the "Add matching posts" heading and a plain list without
   quick add; choosing an album starts the import.
 

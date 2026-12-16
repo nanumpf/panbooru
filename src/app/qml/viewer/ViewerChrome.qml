@@ -13,6 +13,10 @@ Item {
     property bool canNext: false
     property bool favorite: false
     property bool albumOpen: false
+    /// The view has a quick add album (the album button toggles the post in it) and whether the
+    /// post is in it (the button turns green).
+    property string quickTargetName: ""
+    property bool inQuickTarget: false
     property bool fullscreen: false
     /// The post has Gelbooru notes; `notesShown` when they are drawn.
     property bool hasNotes: false
@@ -162,7 +166,14 @@ Item {
             id: row
             anchors.centerIn: parent
             spacing: 2
-            BarButton { id: albumBtn; iconName: "book-image"; label: qsTr("Album selector"); active: root.albumOpen; onClicked: root.albumClicked() }
+            BarButton {
+                id: albumBtn
+                iconName: "book-image"
+                label: root.quickTargetName ? qsTr("Toggle in %1").arg(root.quickTargetName) : qsTr("Album selector")
+                active: root.albumOpen
+                tint: root.inQuickTarget ? Theme.green : "white"
+                onClicked: root.albumClicked()
+            }
             BarButton { iconName: root.favorite ? "heart-fill" : "heart"; label: qsTr("Favorite"); tint: root.favorite ? "#ff899c" : "white"; onClicked: root.favoriteClicked() }
             BarButton { iconName: "download"; label: qsTr("Download original"); onClicked: root.downloadClicked() }
             BarButton { iconName: "external"; label: qsTr("Open Gelbooru page"); onClicked: root.externalClicked() }

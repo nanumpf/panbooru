@@ -54,6 +54,9 @@ Item {
         }
     }
     readonly property string phase: viewer.morphPhase
+    property alias viewer: viewer
+    function armQuick(id, name) { Selection.setQuickTarget("flight", id, name); }
+    function quickTargetId() { return Selection.quickTarget("flight").id || ""; }
     readonly property bool closing: viewer.closing
     readonly property real t: viewer.morphT
     readonly property real tileOpacity: tile.opacity
@@ -237,6 +240,34 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(closed(), 1, 3000);
         QCOMPARE(t(), 0.0);
         QCOMPARE(m_host->property("tileOpacity").toDouble(), 1.0);
+    }
+
+    // The viewer's album picker offers quick add for the viewer's view. With a quick add album,
+    // S toggles the post in it instead; an album that is gone disarms and opens the picker.
+    void quickAddInTheViewer()
+    {
+        QTRY_COMPARE_WITH_TIMEOUT(phase(), QString(), 3000);
+        auto *viewer = m_host->property("viewer").value<QQuickItem *>();
+        QVERIFY(viewer);
+        QMetaObject::invokeMethod(viewer, "toggleAlbum", Q_ARG(QVariant, false));
+        auto *picker = viewer->property("_pickerObj").value<QObject *>();
+        QVERIFY(picker);
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QCOMPARE(picker->property("viewId").toString(), QStringLiteral("flight"));
+        QVERIFY(picker->property("targetable").toBool());
+        QMetaObject::invokeMethod(viewer, "toggleAlbum", Q_ARG(QVariant, false));
+        QTRY_VERIFY(!picker->property("visible").toBool());
+
+        QMetaObject::invokeMethod(m_host, "armQuick", Q_ARG(QVariant, "gone-album"), Q_ARG(QVariant, "Cats"));
+        QTRY_COMPARE(viewer->property("quickTargetId").toString(), QStringLiteral("gone-album"));
+        QMetaObject::invokeMethod(viewer, "toggleAlbum", Q_ARG(QVariant, false));
+        QVERIFY(!picker->property("opened").toBool()); // S went to quick add, not the picker
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QVariant id;
+        QMetaObject::invokeMethod(m_host, "quickTargetId", Q_RETURN_ARG(QVariant, id));
+        QCOMPARE(id.toString(), QString());
+        QMetaObject::invokeMethod(picker, "closeExplicit");
+        QTRY_VERIFY(!picker->property("visible").toBool());
     }
 
     // The flight lands (and the viewer acts on it) no later than the 420 ms animation it replaced.
