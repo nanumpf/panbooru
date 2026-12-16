@@ -388,7 +388,8 @@ Item {
         }
 
         // The Albums header folds the album section (remembered in Prefs). While folded it shows
-        // how many albums are hidden; the chevron shows on hover and while folded.
+        // how many albums are hidden; the chevron shows on hover and while folded. The count sits
+        // after the chevron, so showing or hiding it never moves the turning chevron.
         Item {
             id: albumHeader
             Layout.fillWidth: true
@@ -420,6 +421,15 @@ Item {
                     font.family: Theme.fontFamily
                     font.weight: Font.DemiBold
                 }
+                Icon {
+                    // Stays through the fold animation so it turns all the way, not only when folded.
+                    visible: albumHeader.folded || albumHeader.lit || root.albumFold < 1
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "chevron-right"
+                    size: 12
+                    rotation: 90 * root.albumFold
+                    color: albumHeader.lit ? "#a5a9b4" : "#6e7482"
+                }
                 Text {
                     visible: albumHeader.folded && albumList.count > 0
                     anchors.verticalCenter: parent.verticalCenter
@@ -428,14 +438,6 @@ Item {
                     font.pixelSize: 12
                     font.family: Theme.fontFamily
                     font.weight: Font.DemiBold
-                }
-                Icon {
-                    visible: albumHeader.folded || albumHeader.lit
-                    anchors.verticalCenter: parent.verticalCenter
-                    name: "chevron-right"
-                    size: 12
-                    rotation: 90 * root.albumFold
-                    color: albumHeader.lit ? "#a5a9b4" : "#6e7482"
                 }
             }
             FocusRing { shown: albumHeader.visualFocus; baseRadius: 4 }
