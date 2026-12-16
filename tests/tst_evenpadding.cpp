@@ -12,6 +12,7 @@
 #include <QQuickWindow>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 
@@ -75,6 +76,14 @@ class TstEvenPadding : public QObject
                 walk(child);
         };
         walk(root);
+        return out;
+    }
+
+    // Items named `name` that are shown (delegates of other kinds keep theirs hidden).
+    static QList<QQuickItem *> shown(QQuickItem *root, const QString &name)
+    {
+        QList<QQuickItem *> out = named(root, name);
+        out.removeIf([](QQuickItem *item) { return !item->isVisible(); });
         return out;
     }
 
@@ -236,11 +245,11 @@ private slots:
         QCOMPARE(in[3], 5.0);
     }
 
-    // Album picker: 6 around everything; 28 px rows with the 20 px cover 4 from the row's left, top
-    // and bottom and the name at 32; no checkbox: a 16 px check mark 6 from the right, top and
-    // bottom on albums the posts are in, a dash on albums only some are in; the target button left
-    // of the mark, shown only on hover or when it is the target; Create album is a row of the same
-    // height (icon 6 on every side, label at 32).
+    // Album picker: 6 around everything; a 28 px find field on top; 28 px rows with the 20 px
+    // cover 4 from the row's left, top and bottom and the name at 32; no marks: albums the posts
+    // are in come first, then a separator, then the rest; the quick add button 2 from the right,
+    // top and bottom, shown only on the highlighted row or the quick add album; a name no album
+    // has offers a create row of the same height (icon 6 on every side, label at 32).
     void albumPickerEvenPadding()
     {
         auto *w = window("property alias picker: pk\nAlbumPicker { id: pk }");
@@ -251,9 +260,13 @@ private slots:
         QCOMPARE(picker->property("topPadding").toReal(), 6.0);
         QQuickItem *root = popupItem(picker);
 
-        QTRY_VERIFY(named(root, "pickerRow").size() == 2);
-        QVERIFY(named(root, "pickerBox").isEmpty());
-        QQuickItem *row = named(root, "pickerRow").first();
+        QQuickItem *find = one(root, "pickerFind");
+        QCOMPARE(find->height(), 28.0);
+        QTRY_VERIFY(find->hasActiveFocus());
+
+        QTRY_VERIFY(shown(root, "pickerRow").size() == 2);
+        QVERIFY(named(root, "pickerCheck").isEmpty());
+        QQuickItem *row = shown(root, "pickerRow").first();
         QTRY_COMPARE(row->height(), 28.0);
         QQuickItem *cover = one(row, "pickerCover");
         QCOMPARE(cover->width(), 20.0);
@@ -264,50 +277,79 @@ private slots:
         QCOMPARE(in[3], 4.0);
         QCOMPARE(at(one(row, "pickerLabel"), row).x(), 32.0);
 
-        // Not in the album: no mark. In it: the check mark. Two posts, one in it: the dash.
-        QQuickItem *check = one(row, "pickerCheck");
-        QQuickItem *partial = one(row, "pickerPartial");
-        QVERIFY(!check->isVisible());
-        QVERIFY(!partial->isVisible());
-        picker->setProperty("memberships", QVariantList{QVariantMap{{"albumId", "a1"}, {"itemId", "i1"}}});
-        QTRY_VERIFY(check->isVisible());
-        QVERIFY(!partial->isVisible());
-        QCOMPARE(check->width(), 16.0);
-        in = insets(check, row);
-        QCOMPARE(in[1], 6.0);
-        QCOMPARE(in[2], 6.0);
-        QCOMPARE(in[3], 6.0);
-        picker->setProperty("posts", QVariantList{QVariantMap{{"remoteId", "1"}}, QVariantMap{{"remoteId", "2"}}});
-        QTRY_VERIFY(partial->isVisible());
-        QVERIFY(!check->isVisible());
-        // The dash is centered where the check mark sits.
-        QCOMPARE(at(partial, row).x() + partial->width() / 2, at(check, row).x() + check->width() / 2);
+        // Nothing in an album: no separator, the given order.
+        auto labels = [root] {
+            QStringList out;
+            QList<QQuickItem *> rows = shown(root, "pickerRow");
+            std::sort(rows.begin(), rows.end(), [root](QQuickItem *x, QQuickItem *y) {
+                return x->mapToItem(root, QPointF()).y() < y->mapToItem(root, QPointF()).y();
+            });
+            for (QQuickItem *r : rows)
+                out << r->property("text").toString();
+            return out;
+        };
+        auto separatorShown = [root] { return !shown(root, "pickerSeparator").isEmpty(); };
+        QCOMPARE(labels(), (QStringList{"Cats", "Dogs"}));
+        QVERIFY(!separatorShown());
 
-        // The target button: 2 from the row's top and bottom, 4 left of the mark, hidden at rest.
-        QQuickItem *target = one(root, "pickerTarget");
+        // The post is in Dogs: Dogs first, then the line, then Cats.
+        picker->setProperty("memberships", QVariantList{QVariantMap{{"albumId", "a2"}, {"itemId", "i1"}}});
+        QTRY_COMPARE(labels(), (QStringList{"Dogs", "Cats"}));
+        QTRY_VERIFY(separatorShown());
+        QQuickItem *separator = shown(root, "pickerSeparator").first();
+        QCOMPARE(separator->parentItem()->height(), 9.0);
+        QCOMPARE(separator->height(), 1.0);
+
+        // Two posts, one in Dogs: Dogs stays on top and says how many.
+        picker->setProperty("posts", QVariantList{QVariantMap{{"remoteId", "1"}}, QVariantMap{{"remoteId", "2"}}});
+        QQuickItem *dogs = nullptr;
+        for (QQuickItem *r : shown(root, "pickerRow"))
+            if (r->property("text").toString() == "Dogs")
+                dogs = r;
+        QVERIFY(dogs);
+        QQuickItem *count = one(dogs, "pickerCount");
+        QTRY_VERIFY(count->isVisible());
+        QCOMPARE(count->property("text").toString(), QStringLiteral("1 of 2"));
+        QCOMPARE(labels(), (QStringList{"Dogs", "Cats"}));
+
+        // The quick add button: 2 from the row's right, top and bottom, hidden at rest.
+        QQuickItem *target = shown(root, "pickerTarget").first();
         QVERIFY(target->isVisible());
         QCOMPARE(target->opacity(), 0.0);
         in = insets(target, target->parentItem());
         QCOMPARE(in[1], 2.0);
-        QCOMPARE(in[2], 26.0);
+        QCOMPARE(in[2], 2.0);
         QCOMPARE(in[3], 2.0);
-        // The name ends before the target button.
-        QQuickItem *label = one(row, "pickerLabel");
-        QVERIFY(at(label, row).x() + label->width() <= at(target, row).x());
+        // Highlighted (Down from the field): shown.
+        picker->setProperty("highlighted", 0);
+        QTRY_COMPARE(target->opacity(), 1.0);
+        // The name ends before the button.
+        QQuickItem *label = one(dogs, "pickerLabel");
+        QVERIFY(at(label, dogs).x() + label->width() + one(dogs, "pickerCount")->width()
+                <= at(target, target->parentItem()).x());
 
-        QQuickItem *create = one(root, "pickerCreate");
+        // A name no album has: the create row, highlighted, with the plus where the cover is.
+        picker->setProperty("filterText", "Birds");
+        QTRY_VERIFY(!shown(root, "pickerCreate").isEmpty());
+        QTRY_VERIFY(shown(root, "pickerRow").isEmpty());
+        QQuickItem *create = shown(root, "pickerCreate").first();
         QCOMPARE(create->height(), 28.0);
+        QCOMPARE(create->property("text").toString(), QStringLiteral("Create album \u201cBirds\u201d"));
         in = insets(one(create, "pickerCreateIcon"), create);
         QCOMPARE(in[0], 6.0);
         QCOMPARE(in[1], 6.0);
         QCOMPARE(in[3], 6.0);
         QCOMPARE(at(one(create, "pickerCreateLabel"), create).x(), 32.0);
+        QTRY_COMPARE(picker->property("highlighted").toInt(), 0);
+        // An exact name (any case) offers no create row.
+        picker->setProperty("filterText", "cats");
+        QTRY_VERIFY(shown(root, "pickerCreate").isEmpty());
 
         QMetaObject::invokeMethod(picker, "closeExplicit");
         QTRY_VERIFY(!picker->property("visible").toBool());
     }
 
-    // Query mode (a whole-query selection): the same rows without a mark or a target button.
+    // Query mode (a whole-query selection): the same rows without a quick add button.
     void albumPickerQueryRows()
     {
         auto *w = window("property alias picker: pk\nAlbumPicker { id: pk }");
@@ -324,8 +366,40 @@ private slots:
         QCOMPARE(in[1], 4.0);
         QCOMPARE(in[3], 4.0);
         QCOMPARE(at(one(row, "pickerLabel"), row).x(), 32.0);
-        QVERIFY(!one(row, "pickerCheck")->isVisible());
+        QVERIFY(!one(row, "pickerCount")->isVisible());
         QVERIFY(!one(root, "pickerTarget")->isVisible());
+        QMetaObject::invokeMethod(picker, "closeExplicit");
+        QTRY_VERIFY(!picker->property("visible").toBool());
+    }
+
+    // Clicks show at once and queue their saves: two quick clicks both move their rows above the
+    // line. Saving fails here (the albums do not exist): nothing stays pending and it says so.
+    void albumPickerQueuesClicks()
+    {
+        auto *w = window("property alias picker: pk\nAlbumPicker { id: pk }");
+        QObject *picker = openPicker(w, {{"viewId", "v1"}},
+                                     {QVariantMap{{"id", "a1"}, {"name", "Cats"}},
+                                      QVariantMap{{"id", "a2"}, {"name", "Dogs"}},
+                                      QVariantMap{{"id", "a3"}, {"name", "Fish"}}});
+        QQuickItem *root = popupItem(picker);
+        auto order = [root] {
+            QList<QQuickItem *> rows = shown(root, "pickerRow");
+            std::sort(rows.begin(), rows.end(), [root](QQuickItem *x, QQuickItem *y) {
+                return x->mapToItem(root, QPointF()).y() < y->mapToItem(root, QPointF()).y();
+            });
+            QStringList out;
+            for (QQuickItem *r : rows)
+                out << r->property("text").toString();
+            return out;
+        };
+        QTRY_COMPARE(order(), (QStringList{"Cats", "Dogs", "Fish"}));
+        QMetaObject::invokeMethod(picker, "toggleAlbum", Q_ARG(QVariant, "a3"));
+        QMetaObject::invokeMethod(picker, "toggleAlbum", Q_ARG(QVariant, "a2"));
+        QCOMPARE(order(), (QStringList{"Dogs", "Fish", "Cats"}));
+        QVERIFY(!shown(root, "pickerSeparator").isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(!picker->property("busy").toBool()
+                                     && picker->property("pending").toMap().isEmpty(), 5000);
+        QCOMPARE(picker->property("message").toString(), QStringLiteral("Album could not be updated"));
         QMetaObject::invokeMethod(picker, "closeExplicit");
         QTRY_VERIFY(!picker->property("visible").toBool());
     }

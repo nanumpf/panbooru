@@ -781,7 +781,7 @@ Item {
                 Text {
                     textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Adding to: %1").arg(page.quickTarget.name || "")
+                    text: qsTr("Quick add to %1").arg(page.quickTarget.name || "")
                     color: Theme.text
                     elide: Text.ElideRight
                     width: Math.min(implicitWidth, 220)
@@ -790,7 +790,7 @@ Item {
                 }
                 IconButton {
                     iconName: "x"
-                    label: qsTr("Stop adding to this album")
+                    label: qsTr("Stop quick add")
                     iconSize: 14
                     implicitWidth: 24; implicitHeight: 24
                     anchors.verticalCenter: parent.verticalCenter

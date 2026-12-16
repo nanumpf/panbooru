@@ -31,6 +31,7 @@ nav = [
   ] },
   { "Feature designs" = [
     { "Overview" = "docs/features/README.md" },
+    { "Album picker" = "docs/features/album-picker.md" },
     { "Color sort and filter" = "docs/features/color-sort.md" },
     { "Command palette" = "docs/features/command-palette.md" },
     { "Drag and hover actions" = "docs/features/drag-and-hover-actions.md" },

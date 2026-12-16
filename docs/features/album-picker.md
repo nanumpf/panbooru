@@ -1,0 +1,42 @@
+# Album picker
+
+The picker that opens from a tile's or the viewer's `book-image` button, Shift+S, or the
+selection bar. It replaces the check-mark list of UI Decisions section 6; the rest of that
+section (immediate saves, stays open for several albums, the quick add album, the toggle
+behaviour of the button and S) still holds.
+
+## What the owner asked for
+
+- The quick add button sat left of the check mark, so rows of albums the post is not in had an
+  empty gap at the right edge. Swapping them would look worse.
+- Fills, outlines and badges for membership were tried and rejected; the split list was
+  chosen: "split list, yeah".
+- "S" on its own reads like part of a name: say what quick add is, not just its key.
+- No separate list for choosing the quick add album: arm it in the main list.
+- No "In" and "Add to" headings: "A separator line suffices."
+
+## Design
+
+![Left: just opened, the albums the post is in above the line, Wallpapers is the quick add album, the pointer on Night scenes. Right: typing a name no album has offers to create it](img/album-picker-picker.png)
+
+- **Find or create album** is always the first row and has focus when the picker opens (not in
+  the phone layout, where it would bring up the keyboard). Typing filters; Up/Down move the
+  highlight, Enter acts on it. The first Escape clears the text, the next closes the picker.
+  While the field has focus, S and Shift+S type letters: Escape or the button closes.
+- **Albums the posts are in come first**, then a separator line, then the others. There are no
+  check marks: the side of the line is the state. With a selection, an album only some of the
+  posts are in stays above the line and says how many ("2 of 5"); clicking it adds the rest.
+- **Clicking a row** adds the posts or removes them, and the row moves across the line at once.
+  Saves run one after another in the background, so quick clicks on several albums all count.
+  A failed save moves the row back and shows "Album could not be updated".
+- **Quick add** owns each row's right edge, 2 px from the row's right, top and bottom: the green
+  target icon on the quick add album, always shown; a muted one on the highlighted row
+  elsewhere ("Quick add here", with the album shortcut in the tooltip). The gallery's status
+  pill says "Quick add to *album*".
+- **Creating**: a name no album has (ignoring case) adds a last row, "Create album “name”".
+  Clicking it, or Enter while it is highlighted, creates the album and adds the posts.
+- **Whole-query selections** keep the "Add matching posts" heading and a plain list without
+  quick add; choosing an album starts the import.
+
+Rows stay 28 px with a 20 px cover 4 from the left, top and bottom and the name at 32; the
+separator is a 1 px line in a 9 px row. Mockup: `mockups/album-picker/picker.qml`.
