@@ -15,6 +15,8 @@
 #include <QThreadPool>
 #include <QUrl>
 
+#include <utility>
+
 namespace panbooru::backend
 {
 
@@ -257,6 +259,20 @@ void Downloader::clearFinished()
     for (Download *d : list)
         if (!d->isActive())
             remove(d->id());
+}
+
+void Downloader::forgetAll()
+{
+    const auto list = std::exchange(m_downloads, {});
+    for (Download *d : list) {
+        emit downloadRemoved(d->id());
+        // Nobody hears from it again; a running one finishes into the folder on its own.
+        d->disconnect();
+        if (d->isActive())
+            connect(d, &Download::finished, d, &QObject::deleteLater);
+        else
+            d->deleteLater();
+    }
 }
 
 void Downloader::remove(quint64 id)

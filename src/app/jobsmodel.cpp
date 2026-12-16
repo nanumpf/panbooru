@@ -61,14 +61,17 @@ void JobsModel::setActive(bool active)
         if (auto *be = appBackend()) {
             m_changedConnection =
                 connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
-                    if (kind == QLatin1String("jobs") || kind == QLatin1String("imports") ||
-                        kind == QLatin1String("downloads"))
+                    if (kind == QLatin1String("safeMode"))
+                        restart();
+                    else if (kind == QLatin1String("jobs") || kind == QLatin1String("imports") ||
+                             kind == QLatin1String("downloads"))
                         refresh();
                 });
         }
         refresh();
     } else {
         disconnect(m_changedConnection);
+        ++m_generation;
         m_dirty = false;
         beginResetModel();
         m_jobs.clear();
@@ -93,15 +96,25 @@ void JobsModel::refresh()
         return;
     }
     m_inflight = true;
-    jobs->list(app::replyOn(this, [this](const backend::Result &r) {
+    jobs->list(app::replyOn(this, [this, generation = m_generation](const backend::Result &r) {
         m_inflight = false;
-        if (m_active && r.ok)
+        if (m_active && r.ok && generation == m_generation)
             apply(r.data);
         if (m_dirty) {
             m_dirty = false;
             refresh();
         }
     }));
+}
+
+void JobsModel::restart()
+{
+    // The service filters jobs, imports and search downloads by safe mode when it lists them, so
+    // a snapshot (in flight or applied) from the other mode is not compared with the next one:
+    // what the new mode hides has not finished.
+    ++m_generation;
+    m_logic.reset();
+    refresh();
 }
 
 void JobsModel::apply(const QJsonValue &data)

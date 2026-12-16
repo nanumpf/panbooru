@@ -435,8 +435,9 @@ void WorkspaceController::switchWorkspace()
         if (!m_currentId.isEmpty())
             service()->close();
         releaseHold();
-        showWorkspace(std::nullopt);
+        // Leave "ready" first: a view announced while ready is one to search (ExplorePage).
         setPhase(QStringLiteral("picker"));
+        showWorkspace(std::nullopt);
         emit workspaceLeft();
         showPicker();
     });
@@ -494,8 +495,8 @@ void WorkspaceController::releaseHold()
 void WorkspaceController::lose()
 {
     releaseHold();
+    setPhase(QStringLiteral("picker")); // before the blank view, as in switchWorkspace()
     showWorkspace(std::nullopt);
-    setPhase(QStringLiteral("picker"));
     emit workspaceLeft();
     emit notice(kGoneNotice);
     showPicker(kGoneNotice);

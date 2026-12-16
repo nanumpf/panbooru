@@ -187,6 +187,26 @@ private slots:
             QCOMPARE(model->index(row, 0).data(WorkspaceViewsModel::QueryRole).toString(),
                      workspace.navigation().views.at(row).query);
     }
+
+    // Bug hunt F10: leaving a workspace must not hand the Explore page (which searches whenever
+    // the active view changes while the phase is "ready") a fresh blank view to search.
+    void leavingDoesNotAnnounceABlankViewWhileReady()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        workspace.newView("cat");
+        QStringList readyWhileGone; // view ids announced while "ready" but with no workspace
+        connect(&workspace, &WorkspaceController::activeViewChanged, this, [&] {
+            if (workspace.phase() == QLatin1String("ready") && workspace.currentId().isEmpty())
+                readyWhileGone.append(workspace.activeViewMap().value("id").toString());
+        });
+        workspace.switchWorkspace();
+        QTRY_COMPARE(workspace.phase(), QString("picker"));
+        QVERIFY2(readyWhileGone.isEmpty(),
+                 qPrintable("activeViewChanged in phase ready after leaving, view " +
+                            readyWhileGone.join(',')));
+    }
 };
 
 QTEST_MAIN(TstWorkspaceController)

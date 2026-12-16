@@ -108,6 +108,9 @@ public:
     Download *find(quint64 id) const;
     /// Forgets finished, failed and cancelled downloads (files stay on disk).
     void clearFinished();
+    /// Forgets every download, running ones too (safe-mode switch: their names name posts).
+    /// Running ones finish (or fail) without signalling anyone and are deleted once settled.
+    void forgetAll();
     void remove(quint64 id);
 
     /// File name from a Content-Disposition header value, sanitized to a bare file name.
