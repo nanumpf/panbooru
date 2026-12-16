@@ -422,8 +422,10 @@ Item {
                     font.weight: Font.DemiBold
                 }
                 Icon {
-                    // Stays through the fold animation so it turns all the way, not only when folded.
-                    visible: albumHeader.folded || albumHeader.lit || root.albumFold < 1
+                    // Stays through the fold animation so it turns all the way, then fades out
+                    // (asked for explicitly) rather than vanishing.
+                    opacity: albumHeader.folded || albumHeader.lit || root.albumFold < 1 ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutQuad } }
                     anchors.verticalCenter: parent.verticalCenter
                     name: "chevron-right"
                     size: 12
