@@ -2,20 +2,7 @@
   "fill-specializations": [
     {
       "value": {
-        "linear-gradient": [
-          "srgb:0.06667,0.10588,0.20000,1.00000",
-          "srgb:0.12157,0.19608,0.34902,1.00000"
-        ],
-        "orientation": {
-          "start": {
-            "x": 0.5,
-            "y": 0
-          },
-          "stop": {
-            "x": 0.5,
-            "y": 1
-          }
-        }
+        "solid": "srgb:0.42745,0.71373,0.90196,1.00000"
       }
     },
     {
@@ -40,22 +27,22 @@
   ],
   "groups": [
     {
-      "name": "Moon",
+      "name": "Sun",
       "layers": [
         {
-          "image-name": "moon.svg",
-          "name": "Moon",
+          "image-name": "sun.svg",
+          "name": "Sun",
           "glass": true,
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:1.00000,0.98039,0.94118,1.00000"
+                "solid": "srgb:0.94118,0.30588,0.36863,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.93725,0.90980,0.85490,1.00000"
+                "solid": "srgb:0.94118,0.30588,0.36863,1.00000"
               }
             },
             {
@@ -87,13 +74,13 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:1.00000,0.67843,0.10196,1.00000"
+                "solid": "srgb:1.00000,0.69804,0.14118,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:1.00000,0.64706,0.06275,1.00000"
+                "solid": "srgb:1.00000,0.67059,0.07843,1.00000"
               }
             },
             {
@@ -125,7 +112,7 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:1.00000,0.98039,0.94118,1.00000"
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
               }
             },
             {
