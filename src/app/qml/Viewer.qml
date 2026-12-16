@@ -140,7 +140,10 @@ FocusScope {
     onViewKeyChanged: {
         panelWidth = ViewerSupport.panelWidth(viewKey);
     }
+    onCoversGalleryChanged: Shell.viewerCovers = coversGallery
     Component.onDestruction: {
+        if (coversGallery)
+            Shell.viewerCovers = false;
         _alive = false;
         setTileHidden(null);
         if (stage.videoPlayable)
@@ -964,9 +967,10 @@ FocusScope {
         easing.bezierCurve: Theme.viewerMorphCurve
     }
 
-    // Swallow presses and wheel the viewer's own layers leave unaccepted. The stage only has pointer
-    // handlers (passive grabs), so without this a click falls through to the sidebar and page
-    // underneath the overlay.
+    // Swallow presses and wheel the viewer's own layers leave unaccepted. This alone does not stop
+    // a press on the stage: its pointer handlers take passive grabs, and Qt then hands the press to
+    // pointer handlers underneath (the sidebar's New search, gallery tiles) before this MouseArea.
+    // So while the viewer covers the window, AppShell also turns the sidebar and the page off.
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons

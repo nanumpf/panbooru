@@ -126,6 +126,7 @@ FocusScope {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            enabled: !Shell.viewerCovers
 
             Loader {
                 anchors.fill: parent
@@ -155,6 +156,8 @@ FocusScope {
         parent: Shell.compact ? drawer.contentItem : sidebarSlot
         anchors.fill: parent
         visible: shell.ready
+        // Under the viewer on desktop; the compact drawer opens above it.
+        enabled: Shell.compact || !Shell.viewerCovers
     }
 
     // Compact (phone) layout: the sidebar slides in from the left, from ☰ (MenuButton) or a swipe
