@@ -1,3 +1,4 @@
+#include "backend/library/itemstore.h"
 #include "importer.h"
 #include "store/dbthread.h"
 #include "store/migrations.h"
@@ -183,6 +184,49 @@ private slots:
         QVERIFY(importer::run(v, &r, &err));
         QCOMPARE(r.mismatched.size(), 1);
         QVERIFY(!QFileInfo::exists(tmp.path() + "/native-x"));
+    }
+    void decodesEscapedTags()
+    {
+        // Bug hunt F15: the legacy server stored tags as Gelbooru escaped them. The import decodes
+        // them, so a decoded re-save of the post finds the imported item.
+        QTemporaryDir tmp;
+        makeLegacy(tmp.path() + "/legacy");
+        backend::library::PostMetadata m;
+        m.remoteId = "77";
+        m.tags = {"girls&#039;_frontline", "solo"};
+        m.width = 10;
+        m.height = 20;
+        m.fileUrl = "https://img4.gelbooru.com/images/aa/bb/77.jpg";
+        {
+            QSqlDatabase db = store::openConnection(tmp.path() + "/legacy/db/panbooru.sqlite", "legacy-tags");
+            exec(db, "insert into saved_items values ('i77', ?, 1, 100, 's77', 'gelbooru', '77', null, 'kept')",
+                 {backend::library::metadataHash(m)});
+            exec(db, "insert into post_snapshots values ('s77', 'i77', ?, 'gelbooru', '77', 100)",
+                 {backend::library::snapshotJson(m)});
+            exec(db, "insert into source_tags values ('gelbooru', 'girls&#039;_frontline', 'copyright', 1, 9)");
+            // The plain name exists too: the escaped row is dropped, which the report must expect.
+            exec(db, "insert into source_tags values ('gelbooru', 'girls''_frontline', 'copyright', 1, 9)");
+            db.close();
+        }
+        QSqlDatabase::removeDatabase("legacy-tags");
+
+        importer::Options o{tmp.path() + "/legacy", tmp.path() + "/native"};
+        importer::Report r;
+        QString err;
+        QVERIFY2(importer::run(o, &r, &err), qPrintable(err));
+        QVERIFY2(r.ok(), qPrintable(importer::format(o, r)));
+
+        const QString db = tmp.path() + "/native/library.sqlite";
+        m.tags = {"girls'_frontline", "solo"};
+        QCOMPARE(nativeCount(db, "select count(*) from saved_items where id = 'i77' and metadata_hash = '" +
+                                     backend::library::metadataHash(m) + "'"),
+                 1);
+        QCOMPARE(nativeCount(db, "select count(*) from post_snapshots where snapshot like '%&#039;%'"), 0);
+        QCOMPARE(nativeCount(db, "select count(*) from source_tags where name = 'girls''_frontline'"), 1);
+        // The legacy library was not touched.
+        QCOMPARE(nativeCount(tmp.path() + "/legacy/db/panbooru.sqlite",
+                             "select count(*) from post_snapshots where snapshot like '%&#039;%'"),
+                 1);
     }
     void refusesActiveWriter()
     {
