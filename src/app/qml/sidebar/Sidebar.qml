@@ -572,9 +572,9 @@ Item {
     Item {
         id: sideHandle
         visible: !Shell.compact
-        // 10 px centred on the edge: half over the sidebar, half over the content.
+        // 12 px centred on the edge: half over the sidebar, half over the content.
         x: parent.width - width / 2
-        width: 10
+        width: 12
         height: parent.height
         z: 10
         activeFocusOnTab: true
