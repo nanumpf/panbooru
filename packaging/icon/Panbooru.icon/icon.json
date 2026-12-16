@@ -27,22 +27,22 @@
   ],
   "groups": [
     {
-      "name": "Sun",
+      "name": "Moon",
       "layers": [
         {
-          "image-name": "sun.svg",
-          "name": "Sun",
+          "image-name": "moon.svg",
+          "name": "Moon",
           "glass": true,
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.94118,0.30588,0.36863,1.00000"
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.94118,0.30588,0.36863,1.00000"
+                "solid": "srgb:0.93725,0.90980,0.85490,1.00000"
               }
             },
             {

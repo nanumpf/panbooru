@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The shapes of packaging/icon/Panbooru.icon: sun, rice hill, yolk. The hill fills the bleed. -->
+<!-- The shapes of packaging/icon/Panbooru.icon: moon, rice hill, yolk. The hill fills the bleed. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -11,7 +11,7 @@
         android:translateX="18"
         android:translateY="18">
         <path
-            android:fillColor="#f04e5e"
+            android:fillColor="#ffffff"
             android:pathData="M589.45 373.41A146 146 0 1 1 881.45 373.41A146 146 0 1 1 589.45 373.41Z" />
         <path
             android:fillColor="#ffffff"
