@@ -191,6 +191,18 @@ private slots:
         d->setProperty("active", false);
         QCOMPARE(d->property("fillColor").value<QColor>().alpha(), 0);
     }
+    // The dock's label shows only when the sidebar says there is room.
+    void dockButtonLabel()
+    {
+        auto *d = make("import Panbooru\nDockButton { width: 100; label: \"Saved searches\"; shortLabel: \"Saved\"; "
+                       "iconName: \"saved\" }");
+        auto *text = d->findChild<QQuickItem *>("dockLabel");
+        QVERIFY(text);
+        QVERIFY(!text->isVisible());
+        QCOMPARE(text->property("text").toString(), QString("Saved"));
+        d->setProperty("showLabel", true);
+        QVERIFY(text->isVisible());
+    }
     // A pinned album has no close button, for screen readers either.
     void pinnedHasNoCloseButton()
     {

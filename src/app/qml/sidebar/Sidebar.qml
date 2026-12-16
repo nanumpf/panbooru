@@ -10,10 +10,10 @@ Item {
 
     readonly property string dropMime: "application/x-panbooru-posts"
     readonly property var destinations: [
-        { page: "albums", label: qsTr("Albums"), icon: "book-image", shortcut: "Mod+2" },
-        { page: "favorites", label: qsTr("Favorites"), icon: "heart", shortcut: "Mod+3" },
-        { page: "saved", label: qsTr("Saved searches"), icon: "saved", shortcut: "Mod+4" },
-        { page: "settings", label: qsTr("Settings"), icon: "settings", shortcut: "Mod+," }
+        { page: "albums", label: qsTr("Albums"), short: qsTr("Albums"), icon: "book-image", shortcut: "Mod+2" },
+        { page: "favorites", label: qsTr("Favorites"), short: qsTr("Favorites"), icon: "heart", shortcut: "Mod+3" },
+        { page: "saved", label: qsTr("Saved searches"), short: qsTr("Saved"), icon: "saved", shortcut: "Mod+4" },
+        { page: "settings", label: qsTr("Settings"), short: qsTr("Settings"), icon: "settings", shortcut: "Mod+," }
     ]
     property string dropTarget: ""
     property var categories: ({})
@@ -177,6 +177,15 @@ Item {
     Connections {
         target: Library
         function onSidebarAlbumsChanged() { root.revealAlbum(); }
+    }
+
+    // The dock names its buttons when every cell has room for its icon and label (with 6 px on
+    // each side); otherwise all of them show icons only.
+    FontMetrics { id: dockFont; font.pixelSize: 12; font.family: Theme.fontFamily }
+    readonly property bool dockLabels: {
+        const widest = Math.max(...destinations.map(d => dockFont.advanceWidth(d.short)));
+        const cell = (dockRow.width - dockRow.spacing * (destinations.length - 1)) / destinations.length;
+        return cell >= 6 + 15 + 6 + Math.ceil(widest) + 6;
     }
 
     ContextMenu { id: menu }
@@ -549,6 +558,8 @@ Item {
                         Layout.preferredHeight: implicitHeight
                         label: modelData.label
                         iconName: modelData.icon
+                        shortLabel: modelData.short
+                        showLabel: root.dockLabels
                         shortcut: modelData.shortcut
                         active: Router.page === modelData.page
                         dropTarget: modelData.page === "favorites" && root.dropTarget === "favorites"

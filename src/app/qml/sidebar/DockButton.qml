@@ -1,13 +1,15 @@
 import QtQuick
 import Panbooru
 
-// One destination in the sidebar's dock: an icon in an equal-width cell, the name and shortcut
-// in a tooltip. Same row looks as NavRow (active, hover, drop target), on the dock's surface.
+// One destination in the sidebar's dock: an icon in an equal-width cell, with `shortLabel` beside
+// it when the sidebar decides there is room (`showLabel`); the full name and shortcut in a tooltip. Same row looks as NavRow (active, hover, drop target), on the dock's surface.
 FocusScope {
     id: root
 
     property string label
     property string iconName
+    property string shortLabel: label
+    property bool showLabel: false
     property string shortcut
     property bool active: false
     property bool dropTarget: false
@@ -40,11 +42,24 @@ FocusScope {
         border.color: "#90a9c5"
         FocusRing { shown: root.visualFocus; baseRadius: 7 }
     }
-    Icon {
+    Row {
         anchors.centerIn: parent
-        name: root.iconName
-        size: 15
-        color: root.active || root.hovered ? "#f1f1f7" : "#8f939e"
+        spacing: 6
+        Icon {
+            anchors.verticalCenter: parent.verticalCenter
+            name: root.iconName
+            size: 15
+            color: root.active || root.hovered ? "#f1f1f7" : "#8f939e"
+        }
+        Text {
+            objectName: "dockLabel"
+            visible: root.showLabel
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.shortLabel
+            color: root.active || root.hovered ? "#f1f1f7" : "#a5a9b4"
+            font.pixelSize: 12
+            font.family: Theme.fontFamily
+        }
     }
     MouseArea {
         anchors.fill: parent
