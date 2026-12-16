@@ -294,6 +294,25 @@ private slots:
                 QVERIFY(!streamed); // on disk: the file itself
         }
     }
+
+    // Bug hunt F16: stopping the server while a client keeps its keep-alive connection open.
+    // StreamWorker::shutdown() aborts the socket, whose synchronous `disconnected` drops (frees)
+    // the Conn that shutdown() then uses and deletes again.
+    void stopWithAnOpenKeepAliveConnection()
+    {
+        QTcpSocket s; // outlives the server
+        auto env = std::make_unique<Env>(newDir());
+        auto *server = env->svc<MediaStreamServer>();
+        const QByteArray all = pattern(1000);
+        const QUrl url = server->publish(growing(env->dir + "/k.part", all, 1000), "mp4");
+        QVERIFY(connectTo(s, url));
+        const Response r = request(s, url, "GET", "Range: bytes=0-1\r\n");
+        QCOMPARE(r.status, 206);
+        QCOMPARE(s.state(), QAbstractSocket::ConnectedState);
+        server->stop(); // the server's socket is still connected here
+        env.reset();
+        QVERIFY(true);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestStreamServer)
