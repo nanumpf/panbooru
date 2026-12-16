@@ -309,7 +309,9 @@ private slots:
         const QString url = "https://img.example/images/aa/bb/claimrace.png";
         env.fetcher->files[url] = png();
         const QString item = env.seedItem(url);
-        QTest::qWait(100); // let the startup claim settle, so kick() posts a fresh one
+        auto *jobs = env.svc<JobService>();
+        // Let the startup claim settle, so kick() posts a fresh one.
+        QVERIFY(waitFor([&] { return !jobs->claiming(); }));
         env.enqueue(item, url);
         QString id;
         env.backend->db().runBlocking([&](QSqlDatabase &c) {
@@ -319,9 +321,9 @@ private slots:
             MUST(q.exec() && q.next());
             id = q.value(0).toString();
         });
-        auto *jobs = env.svc<JobService>();
         const int before = env.fetcher->downloads;
         jobs->kick(); // posts the claim
+        QVERIFY2(jobs->claiming(), "the cancel would not race a claim");
         bool replied = false, ok = false;
         jobs->cancel(id, [&](const Result &r) {
             replied = true;

@@ -101,6 +101,8 @@ public:
     /// Tests: base of the retry backoff (default 1000 ms; doubles per attempt, capped at 60 s).
     void setBackoffMs(qint64 ms) { m_backoffMs = ms; }
     int activeCount() const { return int(m_active.size()); }
+    /// Whether a claim is in flight on the writer (tests).
+    bool claiming() const { return m_claiming; }
 
 private:
     struct Active {
