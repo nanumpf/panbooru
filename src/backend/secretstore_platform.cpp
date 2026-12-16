@@ -4,7 +4,9 @@
 
 #include <QDeadlineTimer>
 #include <QDir>
+#include <QFuture>
 #include <QProcess>
+#include <QPromise>
 #include <QStandardPaths>
 #include <QUuid>
 #include <QtGlobal>
@@ -19,15 +21,13 @@
 #endif
 
 #include <QHash>
-
+#include <QList>
 #include <QMutex>
-
 #include <QSet>
-
 #include <QWaitCondition>
 
-#include <memory>
 #include <functional>
+#include <memory>
 #include <thread>
 
 namespace panbooru::backend
@@ -296,11 +296,17 @@ namespace
 /// Keeps the credentials in memory so reads on the GUI thread never touch the OS keychain: a
 /// keychain read can block on an access prompt (every rebuilt binary triggers one on macOS) and
 /// would freeze the UI. The known keys are loaded once on a worker thread; `get` waits for that
-/// at most `kWaitMs`, then answers from the cache (empty if the load is still pending).
+/// at most `kWaitMs`, then answers from the cache (empty if the load is still pending). Writes
+/// go to the keychain on a writer thread, in order, for the same reason.
 class CachedSecretStore : public SecretStore
 {
-    // Shared with the loader thread, which may outlive the store when the keychain is blocked on
-    // an access prompt at quit: it is detached and only touches this state.
+    struct Write {
+        Change change;
+        std::shared_ptr<QPromise<bool>> result;
+    };
+
+    // Shared with the loader and writer threads, which may outlive the store when the keychain is
+    // blocked on an access prompt at quit: they are detached and only touch this state.
     struct State {
         std::function<std::unique_ptr<SecretStore>()> factory; ///< Builds `inner` on the loader.
         std::shared_ptr<SecretStore> inner;
@@ -313,6 +319,52 @@ class CachedSecretStore : public SecretStore
         QSet<QString> failed; ///< Read failed (denied/cancelled prompt): value unknown, not "".
         bool ready = false;
         bool reloading = false;
+        QList<Write> writes; ///< Queued for the writer thread.
+        bool writing = false; ///< The writer thread is running.
+    };
+
+    /// What a change sees on the writer thread: the keychain, with every value that reached it
+    /// also put into the cache.
+    class WriteThrough : public SecretStore
+    {
+    public:
+        WriteThrough(State &st, SecretStore &inner) : m_st(st), m_inner(inner) {}
+        bool set(const QString &key, const QString &value) override
+        {
+            // Only a value that reached the keychain replaces the cached one: a failed write must
+            // not leave the source using credentials that were never stored.
+            if (!m_inner.set(key, value))
+                return false;
+            QMutexLocker lock(&m_st.mutex);
+            m_st.cache.insert(key, value);
+            m_st.touched.insert(key);
+            m_st.failed.remove(key);
+            return true;
+        }
+        QString get(const QString &key) const override { return read(key).value_or(QString()); }
+        std::optional<QString> read(const QString &key) const override
+        {
+            {
+                QMutexLocker lock(&m_st.mutex);
+                if (m_st.cache.contains(key) && !m_st.failed.contains(key))
+                    return m_st.cache.value(key);
+            }
+            return m_inner.read(key);
+        }
+        bool remove(const QString &key) override
+        {
+            {
+                QMutexLocker lock(&m_st.mutex);
+                m_st.cache.insert(key, QString());
+                m_st.touched.insert(key);
+                m_st.failed.remove(key);
+            }
+            return m_inner.remove(key);
+        }
+
+    private:
+        State &m_st;
+        SecretStore &m_inner;
     };
 
     static void load(std::shared_ptr<State> st, QStringList keys)
@@ -354,6 +406,43 @@ class CachedSecretStore : public SecretStore
         }).detach();
     }
 
+    /// Runs the queued writes until none are left. Started with `writing` set.
+    static void write(std::shared_ptr<State> st)
+    {
+        std::thread([st = std::move(st)] {
+            std::shared_ptr<SecretStore> inner;
+            {
+                // Null if the keychain probe has not finished in time: the writes then fail
+                // (SECRET_UNAVAILABLE) instead of waiting on the prompt for ever.
+                QMutexLocker lock(&st->mutex);
+                QDeadlineTimer deadline(kBuildWaitMs);
+                while (!st->built && !st->inner)
+                    if (!st->done.wait(&st->mutex, deadline))
+                        break;
+                inner = st->inner;
+            }
+            for (;;) {
+                Write w;
+                {
+                    QMutexLocker lock(&st->mutex);
+                    if (st->writes.isEmpty()) {
+                        st->writing = false;
+                        st->done.wakeAll();
+                        return;
+                    }
+                    w = st->writes.takeFirst();
+                }
+                bool ok = false;
+                if (inner) {
+                    WriteThrough view(*st, *inner);
+                    ok = w.change(view);
+                }
+                w.result->addResult(ok);
+                w.result->finish();
+            }
+        }).detach();
+    }
+
 public:
     explicit CachedSecretStore(std::function<std::unique_ptr<SecretStore>()> factory,
                                QStringList preload)
@@ -363,17 +452,31 @@ public:
         m_s->preload = std::move(preload);
         load(m_s, m_s->preload);
     }
+    ~CachedSecretStore() override
+    {
+        // A quit right after saving should not lose the write (bounded: a prompt may be open).
+        QMutexLocker lock(&m_s->mutex);
+        QDeadlineTimer deadline(kBuildWaitMs);
+        while (m_s->writing)
+            if (!m_s->done.wait(&m_s->mutex, deadline))
+                break;
+    }
+    void apply(Change change, QObject *context, std::function<void(bool ok)> done) override
+    {
+        auto result = std::make_shared<QPromise<bool>>();
+        result->start();
+        if (done && context)
+            result->future().then(context, [done = std::move(done)](bool ok) { done(ok); });
+        QMutexLocker lock(&m_s->mutex);
+        m_s->writes.append(Write{std::move(change), std::move(result)});
+        if (m_s->writing)
+            return;
+        m_s->writing = true;
+        write(m_s);
+    }
     bool set(const QString &key, const QString &value) override
     {
-        const std::shared_ptr<SecretStore> inner = innerStore();
-        // Only a value that reached the keychain replaces the cached one: a failed write must
-        // not leave the source using credentials that were never stored.
-        if (!inner || !inner->set(key, value))
-            return false;
-        QMutexLocker lock(&m_s->mutex);
-        m_s->cache.insert(key, value);
-        m_s->touched.insert(key);
-        m_s->failed.remove(key);
+        apply([key, value](SecretStore &s) { return s.set(key, value); }, nullptr, {});
         return true;
     }
     QString get(const QString &key) const override
@@ -393,16 +496,8 @@ public:
     }
     bool remove(const QString &key) override
     {
-        const std::shared_ptr<SecretStore> inner = innerStore();
-        if (!inner)
-            return false;
-        {
-            QMutexLocker lock(&m_s->mutex);
-            m_s->cache.insert(key, QString());
-            m_s->touched.insert(key);
-            m_s->failed.remove(key);
-        }
-        return inner->remove(key);
+        apply([key](SecretStore &s) { return s.remove(key); }, nullptr, {});
+        return true;
     }
     bool readable(const QString &key) const override
     {
@@ -426,7 +521,7 @@ public:
 
 private:
     /// The store behind the cache, waiting (bounded) while the loader still chooses it. Null if
-    /// the keychain probe has not finished in time (a write then fails: SECRET_UNAVAILABLE).
+    /// the keychain probe has not finished in time.
     std::shared_ptr<SecretStore> innerStore() const
     {
         QMutexLocker lock(&m_s->mutex);

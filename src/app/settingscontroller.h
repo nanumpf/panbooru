@@ -29,7 +29,10 @@ class SettingsController : public QObject, public panbooru::app::BackendClient, 
     Q_PROPERTY(bool validated READ validated NOTIFY stateChanged)
     /// The OS key store cannot be used.
     Q_PROPERTY(bool unavailable READ unavailable NOTIFY stateChanged)
+    /// Checking credentials with Gelbooru, then storing them (until the keychain write finished).
     Q_PROPERTY(bool validating READ validating NOTIFY validatingChanged)
+    /// Storing or clearing credentials without a check (the keychain write runs in the background).
+    Q_PROPERTY(bool saving READ saving NOTIFY savingChanged)
     Q_PROPERTY(bool importing READ importing NOTIFY importingChanged)
 public:
     explicit SettingsController(QObject *parent = nullptr) : QObject(parent) {}
@@ -46,6 +49,7 @@ public:
     bool validated() const { return m_validated; }
     bool unavailable() const { return m_unavailable; }
     bool validating() const { return m_validating; }
+    bool saving() const { return m_saving; }
     bool importing() const { return m_importing; }
 
     /// Reads the stored status (no secrets).
@@ -60,6 +64,7 @@ public:
     /// Splits Gelbooru's credential string into {ok, userId, apiKey}; ok=false when incomplete.
     /// Only echoes what the user just entered; stored values are never returned.
     Q_INVOKABLE QVariantMap parseCredentials(const QString &text) const;
+    /// Removes the stored credentials (`cleared`, or `clearFailed` when the keychain refused).
     Q_INVOKABLE void clear();
     /// Starts the background import of the favorites of Gelbooru account `userId`.
     Q_INVOKABLE void importFavorites(const QString &userId);
@@ -69,12 +74,14 @@ public:
 signals:
     void stateChanged();
     void validatingChanged();
+    void savingChanged();
     void importingChanged();
     void credentialsValidated();
     void validationFailed(const QString &message);
     void saved();
     void saveFailed(const QString &message);
     void cleared();
+    void clearFailed(const QString &message);
     void importStarted();
     void importFailed(const QString &message);
     void removalIdLoaded(bool ok, const QString &removalId);
@@ -85,6 +92,7 @@ protected:
 private:
     void applyStatus(const QJsonValue &data);
     void store(const QString &userId, const QString &apiKey, bool validate);
+    void setSaving(bool saving);
     panbooru::backend::SourceService *source() const
     {
         return service<panbooru::backend::SourceService>();
@@ -94,5 +102,6 @@ private:
     bool m_validated = false;
     bool m_unavailable = false;
     bool m_validating = false;
+    bool m_saving = false;
     bool m_importing = false;
 };

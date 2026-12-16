@@ -642,6 +642,7 @@ Item {
                     PbTextField {
                         id: userIdField
                         width: 240
+                        enabled: !page.credBusy
                         placeholderText: page.credConfigured ? qsTr("Enter to replace") : qsTr("User ID")
                         inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
                         Accessible.name: qsTr("Gelbooru user ID")
@@ -657,6 +658,7 @@ Item {
                         PbTextField {
                             id: apiKeyField
                             Layout.preferredWidth: 240
+                            enabled: !page.credBusy
                             echoMode: showKey.checked ? TextInput.Normal : TextInput.Password
                             placeholderText: page.credConfigured ? qsTr("Enter to replace") : qsTr("API key")
                             inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
@@ -678,9 +680,9 @@ Item {
                 RowLayout {
                     Layout.topMargin: 6
                     PbButton {
-                        text: page.validating ? qsTr("Validating…") : qsTr("Validate")
+                        text: page.validating ? qsTr("Validating…") : page.saving ? qsTr("Saving…") : qsTr("Validate")
                         variant: "primary"
-                        enabled: !page.validating && /^\d+$/.test(userIdField.text.trim()) && apiKeyField.text.length > 0
+                        enabled: !page.credBusy && /^\d+$/.test(userIdField.text.trim()) && apiKeyField.text.length > 0
                         onClicked: page.validate(userIdField, apiKeyField)
                     }
                 }
@@ -829,7 +831,10 @@ Item {
     property bool credStatusError: false
     property string importError: ""
     readonly property bool credConfigured: settings.configured
+    // Validating includes storing the accepted credentials: both last until the keychain write finished.
     readonly property bool validating: settings.validating
+    readonly property bool saving: settings.saving
+    readonly property bool credBusy: validating || saving
     readonly property bool importing: settings.importing
     readonly property var favoriteTasks: (Library.tasks.imports || []).filter(t => t.source === "gelbooru-favorites")
     readonly property bool favoriteRunning: favoriteTasks.some(t => t.state === "queued" || t.state === "leased" || t.state === "paused")
@@ -857,6 +862,14 @@ Item {
             page.credStatus = page.credConfigured ? qsTr("%1. The saved credentials were kept.").arg(base.replace(/\.$/, "")) : base;
             page.credStatusError = true;
         }
+        onSaveFailed: message => {
+            page.credStatus = message || qsTr("Credentials could not be stored");
+            page.credStatusError = true;
+        }
+        onClearFailed: message => {
+            page.credStatus = message || qsTr("Credentials could not be removed");
+            page.credStatusError = true;
+        }
         onImportStarted: Library.refreshJobs()
         onImportFailed: message => page.importError = message || qsTr("The import could not be started.")
     }
@@ -878,7 +891,7 @@ Item {
     // Only `validate` replaces the stored credentials, and only after Gelbooru accepted them.
     // Typing, focus changes and Escape just edit these fields; the saved pair stays in use.
     function validate(userField, keyField) {
-        if (validating) return;
+        if (credBusy) return;
         credStatus = "";
         settings.validate(userField.text.trim(), keyField.text.trim());
     }

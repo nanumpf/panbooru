@@ -3,6 +3,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QObject>
 #include <QSaveFile>
 
 namespace panbooru::backend
@@ -24,6 +25,14 @@ static bool writeAll(const QString &path, const QJsonObject &obj)
     f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     f.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
     return f.commit();
+}
+
+void SecretStore::apply(Change change, QObject *context, std::function<void(bool ok)> done)
+{
+    const bool ok = change(*this);
+    if (done && context)
+        QMetaObject::invokeMethod(context, [done = std::move(done), ok] { done(ok); },
+                                  Qt::QueuedConnection);
 }
 
 bool FileSecretStore::set(const QString &key, const QString &value)

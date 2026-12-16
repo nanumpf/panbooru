@@ -3,9 +3,11 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QSemaphore>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QUuid>
+#include <thread>
 #include <QtTest>
 
 using namespace panbooru::backend;
@@ -63,12 +65,65 @@ private slots:
             {"k"});
         QVERIFY(t.elapsed() < 200);
         QVERIFY(!store->readable("k")); // still loading: not "absent"
-        QVERIFY(store->set("k", "v"));  // waits for the store
+        QVERIFY(store->set("k", "v"));  // queued: the writer waits for the store
+        for (int i = 0; i < 100 && store->get("k") != QLatin1String("v"); ++i)
+            QThread::msleep(10);
         QCOMPARE(store->get("k"), QString("v"));
         QCOMPARE(FileSecretStore(path).get("k"), QString("v"));
         for (int i = 0; i < 100 && !store->readable("k"); ++i)
             QThread::msleep(10);
         QVERIFY(store->readable("k"));
+    }
+    // Bug hunt F3: a write must not block the caller (the GUI thread, where SourceService runs)
+    // while the keychain probe is still pending, e.g. on an unanswered access prompt.
+    void writeDoesNotWaitForPendingKeychainProbe()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/s.json";
+        auto prompt = std::make_shared<QSemaphore>(0);
+        auto store = makeCachedSecretStore(
+            [path, prompt]() -> std::unique_ptr<SecretStore> {
+                prompt->acquire(); // the user has not answered the keychain prompt yet
+                return std::make_unique<FileSecretStore>(path);
+            },
+            {"gelbooru.userId"});
+        // The user answers after 1 s (bounded so the test ends even when set() blocks).
+        std::thread answer([prompt] {
+            QThread::msleep(1000);
+            prompt->release();
+        });
+        QElapsedTimer t;
+        t.start();
+        store->set("gelbooru.userId", "42");
+        const qint64 blocked = t.elapsed();
+        answer.join();
+        QVERIFY2(blocked < 50, qPrintable(QString("set() blocked the caller for %1 ms").arg(blocked)));
+    }
+
+    // Bug hunt F3: the keychain write itself also runs on the caller's thread.
+    void writeDoesNotBlockOnSlowKeychain()
+    {
+        class SlowStore : public FileSecretStore
+        {
+        public:
+            using FileSecretStore::FileSecretStore;
+            bool set(const QString &k, const QString &v) override
+            {
+                QThread::msleep(500); // SecItemUpdate waiting on an access prompt
+                return FileSecretStore::set(k, v);
+            }
+        };
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/s.json";
+        auto store = makeCachedSecretStore(std::unique_ptr<SecretStore>(std::make_unique<SlowStore>(path)),
+                                           {"gelbooru.userId"});
+        for (int i = 0; i < 100 && !store->readable("gelbooru.userId"); ++i)
+            QThread::msleep(10);
+        QElapsedTimer t;
+        t.start();
+        store->set("gelbooru.userId", "42");
+        const qint64 blocked = t.elapsed();
+        QVERIFY2(blocked < 50, qPrintable(QString("set() blocked the caller for %1 ms").arg(blocked)));
     }
 };
 

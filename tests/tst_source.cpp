@@ -13,9 +13,11 @@
 #include <QLoggingCategory>
 #include <QSqlQuery>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QUrlQuery>
 #include <QtTest>
 #include <atomic>
+#include <optional>
 
 using namespace panbooru::backend;
 
@@ -682,6 +684,40 @@ private slots:
         QCOMPARE(store->get("a"), QString("va"));
         QVERIFY(store->readable("b"));
         QCOMPARE(store->get("b"), QString());
+    }
+
+    // Bug hunt F3: writes run on the cache's writer thread and report back on the caller's.
+    void cachedStoreReportsWritesOnCallerThread()
+    {
+        struct RefusingStore : FileSecretStore {
+            using FileSecretStore::FileSecretStore;
+            bool set(const QString &k, const QString &v) override
+            {
+                return k != "refused" && FileSecretStore::set(k, v);
+            }
+        };
+        QTemporaryDir dir;
+        auto store = makeCachedSecretStore(std::make_unique<RefusingStore>(dir.path() + "/s.json"),
+                                           {"a", "refused"});
+        QObject context;
+        std::optional<bool> stored;
+        QThread *doneOn = nullptr;
+        store->apply([](SecretStore &s) { return s.set("a", "1"); }, &context, [&](bool ok) {
+            stored = ok;
+            doneOn = QThread::currentThread();
+        });
+        QVERIFY(!stored); // never from within apply
+        QTRY_VERIFY(stored.has_value());
+        QVERIFY(*stored);
+        QCOMPARE(doneOn, QThread::currentThread());
+        QCOMPARE(store->get("a"), QString("1"));
+
+        stored.reset();
+        store->apply([](SecretStore &s) { return s.set("refused", "x"); }, &context,
+                     [&](bool ok) { stored = ok; });
+        QTRY_VERIFY(stored.has_value());
+        QVERIFY(!*stored);
+        QCOMPARE(store->get("refused"), QString()); // a failed write never reaches the cache
     }
 
     void redactedUrlHelper()
