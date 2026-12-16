@@ -61,6 +61,7 @@ Item {
             spacing: 8
             Text {
                 id: caption
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: trigger.done ? qsTr("All tasks finished") : (root.t.caption || qsTr("Background tasks"))
                 color: root.tone === "failed" ? Theme.red : trigger.textColor
@@ -70,6 +71,7 @@ Item {
             }
             Text {
                 id: failedLabel
+                textFormat: Text.PlainText
                 visible: trigger.failedText !== ""
                 text: trigger.failedText
                 color: Theme.red
@@ -77,6 +79,7 @@ Item {
                 font.features: { "tnum": 1 }
             }
             Text {
+                textFormat: Text.PlainText
                 visible: trigger.endText !== ""
                 text: trigger.endText
                 color: trigger.textColor

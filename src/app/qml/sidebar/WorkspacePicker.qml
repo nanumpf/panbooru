@@ -58,6 +58,7 @@ Popup {
                 font.weight: Font.Medium
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: Workspace.pickerNotice !== ""
                 text: Workspace.pickerNotice
@@ -67,6 +68,7 @@ Popup {
                 Accessible.role: Accessible.AlertMessage
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: Workspace.error !== ""
                 text: Workspace.error

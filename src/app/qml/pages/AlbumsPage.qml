@@ -307,6 +307,7 @@ Item {
                 visible: page.selecting
                 IconButton { iconName: "x"; label: qsTr("Exit selection"); onClicked: page.clearSelection() }
                 Text {
+                    textFormat: Text.PlainText
                     text: qsTr("%1 selected").arg(page.selectedCount)
                     color: Theme.text
                     font.pixelSize: Theme.fontSize
@@ -323,6 +324,7 @@ Item {
         }
 
         Text {
+            textFormat: Text.PlainText
             visible: page.errorText.length > 0
             text: page.errorText
             color: Theme.danger

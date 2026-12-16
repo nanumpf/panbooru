@@ -22,6 +22,7 @@ ComboBox {
     }
 
     contentItem: Text {
+        textFormat: Text.PlainText
         text: root.displayText
         font: root.font
         color: Theme.text
@@ -50,6 +51,7 @@ ComboBox {
         hoverEnabled: true
         highlighted: root.highlightedIndex === index
         contentItem: Text {
+            textFormat: Text.PlainText
             text: item.model[root.textRole] !== undefined ? item.model[root.textRole] : item.model.modelData
             font: root.font
             color: root.currentIndex === item.index ? Theme.blue : Theme.text

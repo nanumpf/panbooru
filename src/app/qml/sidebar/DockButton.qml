@@ -52,6 +52,7 @@ FocusScope {
             color: root.active || root.hovered ? "#f1f1f7" : "#8f939e"
         }
         Text {
+            textFormat: Text.PlainText
             objectName: "dockLabel"
             visible: root.showLabel
             anchors.verticalCenter: parent.verticalCenter

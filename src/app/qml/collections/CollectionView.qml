@@ -428,6 +428,7 @@ FocusScope {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 34
                 Text {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: view.heading
                     elide: Text.ElideRight
@@ -495,6 +496,7 @@ FocusScope {
             }
 
             Text {
+                textFormat: Text.PlainText
                 visible: view.actionError.length > 0
                 Layout.fillWidth: true
                 text: view.actionError
@@ -504,6 +506,7 @@ FocusScope {
                 font.family: Theme.fontFamily
             }
             Text {
+                textFormat: Text.PlainText
                 visible: view.explanation.length > 0
                 Layout.fillWidth: true
                 text: view.explanation

@@ -66,6 +66,7 @@ Popup {
         }
 
         Text {
+            textFormat: Text.PlainText
             visible: root.title !== ""
             Layout.fillWidth: true
             Layout.leftMargin: 20

@@ -42,6 +42,7 @@ Row {
             border.color: "#14ffffff"
             Text {
                 id: cap
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 text: parent.modelData
                 color: root.color

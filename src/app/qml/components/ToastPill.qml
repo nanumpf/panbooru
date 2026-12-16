@@ -41,6 +41,7 @@ PopupSurface {
 
         Icon { objectName: "toastIcon"; name: "check"; size: 16; color: root.accent }
         Text {
+            textFormat: Text.PlainText
             text: root.message
             color: "#e8ecf4"
             font.pixelSize: 13
@@ -57,6 +58,7 @@ PopupSurface {
             color: actionArea.containsMouse ? Qt.alpha(root.accent, 0.27) : Qt.alpha(root.accent, 0.16)
             Text {
                 id: actionText
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 text: root.actionLabel
                 color: root.accent

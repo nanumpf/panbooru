@@ -447,6 +447,7 @@ Item {
                     color: albumHeader.lit ? "#a5a9b4" : "#6e7482"
                 }
                 Text {
+                    textFormat: Text.PlainText
                     visible: albumHeader.folded && albumList.count > 0
                     anchors.verticalCenter: parent.verticalCenter
                     text: albumList.count

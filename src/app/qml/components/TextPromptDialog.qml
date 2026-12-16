@@ -53,6 +53,7 @@ PbDialog {
             onAccepted: root.submit()
         }
         Text {
+            textFormat: Text.PlainText
             visible: root.showError
             text: root.emptyMessage
             color: Theme.red

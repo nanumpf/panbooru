@@ -327,6 +327,7 @@ Rectangle {
         Repeater {
             model: root.lineReasons
             delegate: Text {
+                textFormat: Text.PlainText
                 required property var modelData
                 readonly property rect r: { area.contentHeight; area.text; return area.positionToRectangle(modelData.start); }
                 anchors.right: parent.right
@@ -376,6 +377,7 @@ Rectangle {
                 Accessible.role: Accessible.ListItem
                 Accessible.name: modelData.name
                 Text {
+                    textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
                     x: 10
                     width: parent.width - 100
@@ -386,6 +388,7 @@ Rectangle {
                     font.family: Theme.fontFamily
                 }
                 Text {
+                    textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.right: parent.right
                     anchors.rightMargin: 10

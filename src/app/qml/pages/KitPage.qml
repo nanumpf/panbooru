@@ -72,6 +72,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 12
                 Text {
+                    textFormat: Text.PlainText
                     text: sec.heading
                     color: Theme.textMuted
                     font.pixelSize: 11
@@ -97,6 +98,7 @@ Item {
                         width: 62
                         Icon { name: modelData; anchors.horizontalCenter: parent.horizontalCenter }
                         Text { text: modelData; color: Theme.textFaint; font.pixelSize: 9; width: parent.width
+                            textFormat: Text.PlainText
                             horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
                     }
                 }
@@ -144,6 +146,7 @@ Item {
                     spacing: 10
                     PbSlider { id: slider; from: 80; to: 320; value: 190 }
                     Text { text: Math.round(slider.value) + " px"; color: Theme.textMuted
+                        textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter }
                 }
             }

@@ -25,7 +25,7 @@ Item {
     Component.onCompleted: token = SourceController.search(panbooruViewerTest.query, 0)
 
     Rectangle { anchors.fill: parent; color: Theme.background; visible: root.posts.length === 0 }
-    Text { anchors.centerIn: parent; text: root.status; color: Theme.text; visible: root.posts.length === 0 }
+    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: root.status; color: Theme.text; visible: root.posts.length === 0 }
 
     // PANBOORU_VIEWER_ACTIONS="panel,zoom,next,controls" runs these once the image is ready (screenshots).
     Timer {

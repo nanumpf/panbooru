@@ -19,6 +19,7 @@ Button {
         FocusRing { shown: root.visualFocus; baseRadius: 6 }
     }
     contentItem: Text {
+        textFormat: Text.PlainText
         text: root.text
         font: root.font
         color: root.quiet ? (root.hovered ? Theme.text : Theme.taskTextSoft) : Theme.taskText

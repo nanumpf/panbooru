@@ -634,6 +634,7 @@ Item {
         y: gallery.headerHeight + 40
         spacing: 10
         Text {
+            textFormat: Text.PlainText
             anchors.horizontalCenter: parent.horizontalCenter
             text: qsTr("Finding posts from %1").arg(MediaLogic.postedSummary(results.resolvingFrom, results.resolvingTo).text)
             color: Theme.textMuted
@@ -778,6 +779,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 Icon { name: "book-image"; size: 16; color: Theme.green; anchors.verticalCenter: parent.verticalCenter }
                 Text {
+                    textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Adding to: %1").arg(page.quickTarget.name || "")
                     color: Theme.text

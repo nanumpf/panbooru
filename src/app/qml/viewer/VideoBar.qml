@@ -41,6 +41,7 @@ ViewerGlass {
             onClicked: root.surface.togglePlayback()
         }
         Text {
+            textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
             text: root.clock(root.player.position)
             color: Theme.text; font.pixelSize: 12; font.family: Theme.fontFamily
@@ -59,6 +60,7 @@ ViewerGlass {
             onMoved: root.player.position = value
         }
         Text {
+            textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
             text: root.clock(root.player.duration)
             color: Theme.textDim; font.pixelSize: 12; font.family: Theme.fontFamily

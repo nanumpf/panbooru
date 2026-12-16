@@ -53,8 +53,8 @@ ViewerGlass {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 spacing: 3
-                Text { text: modelData.k; color: "#87909d"; font.pixelSize: 10; font.family: Theme.fontFamily }
-                Text { text: modelData.v; color: Theme.text; font.pixelSize: 12; font.family: Theme.fontFamily }
+                Text { textFormat: Text.PlainText; text: modelData.k; color: "#87909d"; font.pixelSize: 10; font.family: Theme.fontFamily }
+                Text { textFormat: Text.PlainText; text: modelData.v; color: Theme.text; font.pixelSize: 12; font.family: Theme.fontFamily }
             }
         }
         Column {

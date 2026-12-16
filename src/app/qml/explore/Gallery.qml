@@ -563,6 +563,7 @@ Item {
                 spacing: 10
                 visible: root.errorText !== "" && rowsModel.postCount > 0
                 Text {
+                    textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.errorText
                     color: Theme.textMuted
@@ -745,6 +746,7 @@ Item {
         y: root.headerHeight + 80
         spacing: 12
         Text {
+            textFormat: Text.PlainText
             anchors.horizontalCenter: parent.horizontalCenter
             text: root.errorText !== "" ? root.errorText : root.emptyText
             color: root.errorText !== "" ? Theme.text : Theme.textFaint
