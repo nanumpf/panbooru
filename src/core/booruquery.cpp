@@ -46,10 +46,19 @@ std::optional<QList<Item>> parseItems(const QString &query)
                     expectTerm = true;
                     continue;
                 }
-                if (!expectTerm)
+                // `{a ~b}`: a leading `~` is a separator, as with loose terms.
+                QString term = inner;
+                if (term.startsWith(u'~')) {
+                    if (expectTerm)
+                        return std::nullopt;
+                    term.remove(0, 1);
+                    if (term.startsWith(u'~'))
+                        return std::nullopt;
+                } else if (!expectTerm) {
                     return std::nullopt;
+                }
                 expectTerm = false;
-                group.terms.append(inner);
+                group.terms.append(term);
             }
             if (i >= pieces.size() || expectTerm)
                 return std::nullopt;
@@ -81,7 +90,7 @@ QStringList rewriteRating(const QString &term, const BooruProfile &profile)
     if (colon < 0 || body.left(colon).compare(QStringLiteral("rating"), Qt::CaseInsensitive) != 0)
         return {term};
 
-    const QString rating = normalizeRating(body.mid(colon + 1));
+    const QString rating = normalizeBooruRating(body.mid(colon + 1));
     const QString minus = negated ? QStringLiteral("-") : QString();
     const auto rate = [](const QString &value) { return QStringLiteral("rating:") + value; };
     if (rating == u"sensitive") {
@@ -101,7 +110,7 @@ QStringList rewriteRating(const QString &term, const BooruProfile &profile)
 
 } // namespace
 
-QString normalizeRating(const QString &rating)
+QString normalizeBooruRating(const QString &rating)
 {
     const QString v = rating.toLower();
     if (v == u"s" || v == u"safe" || v == u"sensitive")
@@ -130,16 +139,16 @@ std::optional<QString> translateQuery(const QString &query, const BooruProfile &
             out.append(rewriteRating(item.terms.first(), profile));
             continue;
         }
+        if (item.terms.size() == 1) { // not an OR, so a rating may expand like a plain term
+            out.append(rewriteRating(item.terms.first(), profile));
+            continue;
+        }
         QStringList terms;
         for (const QString &term : item.terms) {
             const QStringList rewritten = rewriteRating(term, profile);
             if (rewritten.size() != 1)
                 return std::nullopt;
             terms.append(rewritten);
-        }
-        if (terms.size() == 1) {
-            out.append(terms);
-            continue;
         }
         switch (profile.orStyle) {
         case OrStyle::None:

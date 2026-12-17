@@ -24,6 +24,6 @@ std::optional<QString> translateQuery(const QString &query, const BooruProfile &
 
 /// "s"/"safe"/"sensitive" -> "sensitive", "g" -> "general", "q" -> "questionable", "e" ->
 /// "explicit" (also lower-cased in their long form); others unchanged.
-QString normalizeRating(const QString &rating);
+QString normalizeBooruRating(const QString &rating);
 
 } // namespace panbooru::core

@@ -97,7 +97,7 @@ std::optional<BooruProfile> profileFromJson(const QString &id, const QJsonObject
                                 ? json.value(QStringLiteral("apiHost")).toString()
                                 : siteHost;
     const auto style = orStyleFromName(json.value(QStringLiteral("orStyle")).toString());
-    if (id.isEmpty() || name.isEmpty() || !style)
+    if ((id != kGelbooru && id != siteHost) || name.isEmpty() || !style)
         return std::nullopt;
     // Hosts end up in URLs: only plain, lower case host names are kept.
     for (const QString &host : {siteHost, apiHost}) {
@@ -129,7 +129,8 @@ BooruAddress parseBooruAddress(const QString &text)
     if (rest.isEmpty())
         return refuse(QStringLiteral("Enter the address of a booru."));
     const qsizetype scheme = rest.indexOf(QStringLiteral("://"));
-    if (scheme >= 0) {
+    const qsizetype firstSlash = rest.indexOf(QRegularExpression(QStringLiteral("[/?#]")));
+    if (scheme >= 0 && (firstSlash < 0 || scheme < firstSlash)) {
         const QString name = rest.left(scheme).toLower();
         if (name != u"http" && name != u"https")
             return refuse(QStringLiteral("Only http and https addresses work."));

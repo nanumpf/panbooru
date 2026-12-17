@@ -100,15 +100,31 @@ private slots:
         QCOMPARE(translateQuery("{a ~ rating:safe}", parens), std::nullopt);
         QCOMPARE(translateQuery("{a ~ -rating:safe}", parens), std::nullopt);
     }
+    void tildeInGroup()
+    {
+        const BooruProfile parens = site("safebooru.org");
+        QCOMPARE(translateQuery("{a ~b}", parens), Opt("( a ~ b )"));
+        QCOMPARE(translateQuery("{a ~b ~c}", parens), Opt("( a ~ b ~ c )"));
+        QCOMPARE(translateQuery("{~a}", parens), std::nullopt);
+        QCOMPARE(translateQuery("{a ~~b}", parens), std::nullopt);
+    }
+    void singleTermGroups()
+    {
+        const BooruProfile parens = site("safebooru.org");
+        const QString expanded = "-rating:general -rating:questionable -rating:explicit";
+        QCOMPARE(translateQuery("{rating:sensitive}", parens), Opt(expanded));
+        QCOMPARE(translateQuery("~rating:sensitive", parens), Opt(expanded));
+        QCOMPARE(translateQuery("a {rating:sensitive}", site("tbib.org")), Opt("a " + expanded));
+    }
     void normalize()
     {
-        QCOMPARE(normalizeRating("s"), QString("sensitive"));
-        QCOMPARE(normalizeRating("Safe"), QString("sensitive"));
-        QCOMPARE(normalizeRating("sensitive"), QString("sensitive"));
-        QCOMPARE(normalizeRating("g"), QString("general"));
-        QCOMPARE(normalizeRating("q"), QString("questionable"));
-        QCOMPARE(normalizeRating("E"), QString("explicit"));
-        QCOMPARE(normalizeRating("odd"), QString("odd"));
+        QCOMPARE(normalizeBooruRating("s"), QString("sensitive"));
+        QCOMPARE(normalizeBooruRating("Safe"), QString("sensitive"));
+        QCOMPARE(normalizeBooruRating("sensitive"), QString("sensitive"));
+        QCOMPARE(normalizeBooruRating("g"), QString("general"));
+        QCOMPARE(normalizeBooruRating("q"), QString("questionable"));
+        QCOMPARE(normalizeBooruRating("E"), QString("explicit"));
+        QCOMPARE(normalizeBooruRating("odd"), QString("odd"));
     }
 };
 

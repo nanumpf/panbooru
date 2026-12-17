@@ -232,7 +232,7 @@ BooruAddress parseBooruAddress(const QString &text); ///< scheme optional; drops
 /// Gelbooru syntax to the profile's. Nullopt when it can't be expressed (OR with OrStyle::None).
 std::optional<QString> translateQuery(const QString &query, const BooruProfile &profile);
 /// "s"/"safe"/"sensitive" -> "sensitive", "g" -> "general", "q", "e"; others unchanged.
-QString normalizeRating(const QString &rating);
+QString normalizeBooruRating(const QString &rating);
 ```
 
 rule34.xxx is `Parens`, `hasGeneral = false`, `needsKey = true`.
@@ -271,7 +271,7 @@ QCOMPARE(profileFromJson(p.id, profileToJson(p)), p); // every known booru
 - Test: `tests/tst_dapixml.cpp`, `tests/tst_source.cpp`, `tests/tst_gelboorucredentials.cpp`
 
 **Interfaces:**
-- Consumes: `BooruProfile`, `normalizeRating`.
+- Consumes: `BooruProfile`, `normalizeBooruRating`.
 - Produces:
 
 ```cpp

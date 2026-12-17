@@ -73,6 +73,9 @@ private slots:
         const QJsonObject good{{"name", "X"}, {"siteHost", "x.org"}, {"orStyle", "parens"}};
         QVERIFY(profileFromJson("x.org", good));
         QVERIFY(!profileFromJson("", good));
+        QVERIFY(!profileFromJson("other.org", good));
+        QVERIFY(profileFromJson("gelbooru", {{"name", "G"}, {"siteHost", "x.org"},
+                                              {"orStyle", "none"}}));
         QVERIFY(!profileFromJson("x.org", {}));
         QJsonObject bad = good;
         bad["orStyle"] = "weird";
@@ -96,6 +99,8 @@ private slots:
         QCOMPARE(parseBooruAddress("www.tbib.org?x=1").host, QString("tbib.org"));
         QCOMPARE(parseBooruAddress("api.rule34.xxx").host, QString("api.rule34.xxx"));
         QCOMPARE(parseBooruAddress("a-b.example.co.uk").host, QString("a-b.example.co.uk"));
+        QCOMPARE(parseBooruAddress("rule34.xxx/index.php?u=http://x").host, QString("rule34.xxx"));
+        QCOMPARE(parseBooruAddress("rule34.xxx#http://x").host, QString("rule34.xxx"));
         QVERIFY(parseBooruAddress("rule34.xxx").ok);
         QVERIFY(parseBooruAddress("rule34.xxx").reason.isEmpty());
     }
