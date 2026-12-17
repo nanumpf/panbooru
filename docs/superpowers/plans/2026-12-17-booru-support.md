@@ -34,6 +34,9 @@
 - Media directories are numbers on most sites (`/images/4449/<file>`), two hex pairs on hypnohub.net (`/images/b1/2e/<file>`). TBIB's file names are not the md5. xbooru.com serves from `img.xbooru.com` too.
 - A missing key answers `<error>Missing authentication. ...</error>` (XML) or a bare JSON string, with HTTP 200.
 - All serve `/favicon.ico` as `image/x-icon`.
+- rule34.xxx, checked with a key: XML has the same attributes as the others (`created_at`, `md5`, `count`), `( a ~ b )` works (exact union), `{a ~ b}` returns 0, and `-tag`, wildcards, `id:<n`, `sort:id`, `sort:score`, `id=`, `name=` and notes work. A wrong key gives the same `<error>` as a missing one. Media comes from `api-cdn.rule34.xxx` and `api-cdn-mp4.rule34.xxx`, numbered directories, with or without a Referer. About a sixth of file names are not the md5.
+- rule34.xxx rates posts only questionable or explicit: `rating:safe`, `rating:general` and `rating:sensitive` all return 0. Its search index lags behind the posts: excluding questionable and explicit returned 31 posts whose own rating is `q`.
+- `sort:random:<n>` repeated its order on every site, except once on rule34.xxx, where two identical requests differed. Plain `sort:random` usually differs. Always send the seed, and rely on dropping posts by key, not on the order.
 
 ## Review Focus
 
@@ -232,7 +235,7 @@ std::optional<QString> translateQuery(const QString &query, const BooruProfile &
 QString normalizeRating(const QString &rating);
 ```
 
-rule34.xxx starts as `Parens`, `hasGeneral = false`, `needsKey = true`; the probe in Task 8 overrides it.
+rule34.xxx is `Parens`, `hasGeneral = false`, `needsKey = true`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -263,7 +266,7 @@ QCOMPARE(profileFromJson(p.id, profileToJson(p)), p); // every known booru
 ### Task 4: One client per booru, XML replies
 
 **Files:**
-- Create: `src/backend/source/dapixml.{h,cpp}`, `tests/fixtures/boorus/{safebooru.org,tbib.org,xbooru.com,hypnohub.net}/{posts,tags,empty}.xml`, `tests/fixtures/boorus/rule34.xxx/{error.xml,autocomplete.json}`
+- Create: `src/backend/source/dapixml.{h,cpp}`, `tests/fixtures/boorus/{safebooru.org,tbib.org,xbooru.com,hypnohub.net}/{posts,tags,empty}.xml`, `tests/fixtures/boorus/rule34.xxx/{posts,error}.xml` and `autocomplete.json`
 - Modify: `src/backend/source/gelbooruclient.{h,cpp}`, `gelboorunormalize.{h,cpp}`, `src/backend/secretstore.h`, `secretstore_platform.cpp`
 - Test: `tests/tst_dapixml.cpp`, `tests/tst_source.cpp`, `tests/tst_gelboorucredentials.cpp`
 
@@ -296,7 +299,7 @@ virtual void preload(const QStringList &keys) {} // the cached store reads them 
 - For boorus other than Gelbooru, `normalizePosts` normalizes ratings, strips queries from media URLs, and clears any media URL whose host is neither `siteHost` nor a subdomain of it. This is what keeps one booru from pointing at another's hosts.
 - `request` hands XML profiles' replies through `dapiXmlToJson`, so callers always get the JSON shape.
 
-- [ ] **Step 1:** Record the fixtures with `rating:safe` searches and `limit=3`, for example `curl 'https://tbib.org/index.php?page=dapi&s=post&q=index&limit=3&tags=rating:safe'`. Replace `source` attributes with `https://example.com/`.
+- [ ] **Step 1:** Record the fixtures with `rating:safe` searches and `limit=3`, for example `curl 'https://tbib.org/index.php?page=dapi&s=post&q=index&limit=3&tags=rating:safe'`. Replace `source` attributes with `https://example.com/`. Write rule34.xxx's `posts.xml` by hand from the facts above, with made-up tags and ids; it needs no key.
 - [ ] **Step 2: Write the failing tests**
 
 ```cpp
@@ -438,6 +441,7 @@ void searchesAnotherBooru() {
 void unsupportedSendsNothing();   // "{a ~ b}" on tbib.org -> BOORU_UNSUPPORTED, 0 requests
 void switchedOffSendsNothing();   // BOORU_UNAVAILABLE, 0 requests
 void safeWorkspaceDropsSafeRated(); // reply with rating="s" and "general": only "general" is returned
+void ratingsAreCheckedLocally(); // ratings {sensitive} on rule34.xxx, reply has rating="q": left out
 void blacklistIsCheckedLocally(); // another booru returns a post with a blacklisted tag: left out
 void savedElsewhereUsesItemRef(); // Gelbooru item with the same md5 -> mediaRef is that item's ref
 void tagsAskOneByOne() {
@@ -449,7 +453,7 @@ void dateBoundsKeepBoorusApart(); // samples stored under "safebooru.org"; Gelbo
 ```
 
 - [ ] **Step 2:** Run `source`. Expected: FAIL.
-- [ ] **Step 3:** Implement. One `GelbooruClient` and one `TagSafety` per booru, created on demand and dropped on `BooruRegistry::changed`. `TagSafety` takes the booru id for its SQL; only Gelbooru's runs the warm-up. `m_resolved`, `m_newest` and `m_newestAt` move into a struct per booru. At most 4 single-tag requests run at once per booru. The local blacklist check applies to other boorus only.
+- [ ] **Step 3:** Implement. One `GelbooruClient` and one `TagSafety` per booru, created on demand and dropped on `BooruRegistry::changed`. `TagSafety` takes the booru id for its SQL; only Gelbooru's runs the warm-up. `m_resolved`, `m_newest` and `m_newestAt` move into a struct per booru. At most 4 single-tag requests run at once per booru. The local rating and blacklist checks apply to other boorus only.
 - [ ] **Step 4:** `NotesService` parses the key and asks `clientFor(key.booru)`; with a null client a post has no notes rather than an error. Library tag refresh stays Gelbooru only.
 - [ ] **Step 5:** Run `source|tagsafety|notes|safemode.*|blacklist.*`. Expected: PASS.
 - [ ] **Step 6:** Commit: `Source: search, tags, dates and notes on any booru`
@@ -610,4 +614,4 @@ void oldRowsResume();             // a row written before version 12 runs on Gel
 - [ ] **Step 1:** `AGENTS.md`: posts are addressed by key, the allow-list is per booru and grows only through `BooruSetup`, and credentials stay with their booru. `NATIVE-PLAN.md`: the same in the source section. `boorus.md`: the facts listed at the top of this plan. `README.md`: the status row for other boorus.
 - [ ] **Step 2:** Run the whole suite with `dev`, then `cmake --preset asan && cmake --build --preset asan && ctest --preset asan`. Expected: PASS.
 - [ ] **Step 3:** Commit: `Docs: boorus beyond Gelbooru`
-- [ ] **Step 4:** Ask the owner to check in the app, since only this shows the real sites: add `safebooru.org` (no key) and `rule34.xxx` (with their key); on each, search, open an image and a video, favorite one, and use a date filter; confirm Gelbooru looks and feels as before. Fix what rule34.xxx does differently, adding a redacted fixture and a test for each difference.
+- [ ] **Step 4:** Ask the owner to check in the app: add `safebooru.org` (no key) and `rule34.xxx` (with their key); on each, search, open an image and a video, favorite one, and use a date filter; confirm Gelbooru looks and feels as before.

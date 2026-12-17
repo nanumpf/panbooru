@@ -127,18 +127,17 @@ credentials, a default choice, and **Add booru**.
 ## One search text, many boorus
 
 The search text stays in Gelbooru's syntax and is translated per booru. Checked live on 17 December
-2026, without keys:
+2026, rule34.xxx with the owner's key:
 
-| | safebooru.org | xbooru.com | tbib.org | hypnohub.net |
-|---|---|---|---|---|
-| OR as `{a ~ b}` | 0 results | 0 results | 0 results | 0 results |
-| OR as `( a ~ b )` | works | works | **0 results** | works |
-| `-tag`, `id:<n`, `sort:id:asc`, `sort:random` | works | works | works | not checked |
-| `rating:general` / `rating:safe` | both in use | only safe | both in use | only safe |
-| `created_at`, `md5`, total, in XML | yes | yes | yes | yes |
-| `created_at` in JSON | no | no | no | no |
+| | safebooru.org | xbooru.com | tbib.org | hypnohub.net | rule34.xxx |
+|---|---|---|---|---|---|
+| OR as `{a ~ b}` | 0 results | 0 results | 0 results | 0 results | 0 results |
+| OR as `( a ~ b )` | works | works | **0 results** | works | works |
+| `-tag`, `id:<n`, `sort:id:asc`, `sort:random` | works | works | works | not checked | works |
+| `rating:general` / `rating:safe` | both in use | only safe | both in use | only safe | neither, only questionable and explicit |
+| `created_at`, `md5`, total, in XML | yes | yes | yes | yes | yes |
+| `created_at` in JSON | no | no | no | no | no |
 
-rule34.xxx needs a key and is unverified.
 These older sites also answer an unknown tag with a plain empty result, not an error.
 
 So each booru has a small **profile**: API host, media hosts, response format (XML for these, JSON
@@ -253,4 +252,4 @@ Each step works on its own, and Gelbooru-only use stays unchanged throughout:
 ## Left to the builder
 
 Class and table names, cache lifetimes, buffer sizes, the exact deadline, and how the interface is
-split. rule34.xxx's quirks have to be checked with the owner's key during step 2.
+split.
