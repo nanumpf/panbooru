@@ -311,6 +311,7 @@ class CachedSecretStore : public SecretStore
         std::function<std::unique_ptr<SecretStore>()> factory; ///< Builds `inner` on the loader.
         std::shared_ptr<SecretStore> inner;
         bool built = false;
+        bool building = false; ///< A loader is running `factory`.
         QStringList preload;
         QMutex mutex;
         QWaitCondition done;
@@ -367,26 +368,39 @@ class CachedSecretStore : public SecretStore
         SecretStore &m_inner;
     };
 
-    static void load(std::shared_ptr<State> st, QStringList keys)
+    /// The first load (marks the cache ready), a retry of failed reads, or keys added later.
+    enum class Load { Initial, Retry, Added };
+
+    /// Reads `keys` on a new thread.
+    static void load(std::shared_ptr<State> st, QStringList keys, Load kind)
     {
-        std::thread([st = std::move(st), keys = std::move(keys)] {
+        std::thread([st = std::move(st), keys = std::move(keys), kind] {
             std::shared_ptr<SecretStore> inner;
+            bool build = false;
             {
+                // Another loader (a later preload) may already be choosing the store: wait for it
+                // rather than probing the keychain twice.
                 QMutexLocker lock(&st->mutex);
+                while (!st->built && st->building)
+                    st->done.wait(&st->mutex);
                 inner = st->inner;
+                build = !st->built;
+                if (build)
+                    st->building = true;
             }
-            if (!inner) {
+            if (build) {
                 // Choosing the store probes the keychain (a write, read and delete that may show
                 // an access prompt or wait on secret-tool), so it happens here, not at startup.
                 inner = std::shared_ptr<SecretStore>(st->factory());
                 QMutexLocker lock(&st->mutex);
                 st->inner = inner;
                 st->built = true;
+                st->building = false;
                 st->done.wakeAll();
             }
             QHash<QString, std::optional<QString>> loaded;
             for (const QString &key : keys)
-                loaded.insert(key, inner->read(key));
+                loaded.insert(key, inner ? inner->read(key) : std::nullopt);
             {
                 QMutexLocker lock(&st->mutex);
                 for (auto it = loaded.begin(); it != loaded.end(); ++it) {
@@ -399,8 +413,10 @@ class CachedSecretStore : public SecretStore
                         st->failed.insert(it.key());
                     }
                 }
-                st->ready = true;
-                st->reloading = false;
+                if (kind == Load::Initial)
+                    st->ready = true;
+                if (kind == Load::Retry)
+                    st->reloading = false;
             }
             st->done.wakeAll();
         }).detach();
@@ -450,7 +466,7 @@ public:
     {
         m_s->factory = std::move(factory);
         m_s->preload = std::move(preload);
-        load(m_s, m_s->preload);
+        load(m_s, m_s->preload, Load::Initial);
     }
     ~CachedSecretStore() override
     {
@@ -516,7 +532,22 @@ public:
             keys = QStringList(m_s->failed.begin(), m_s->failed.end());
             m_s->reloading = true;
         }
-        load(m_s, keys);
+        load(m_s, keys, Load::Retry);
+    }
+    void preload(const QStringList &keys) override
+    {
+        QStringList added;
+        {
+            QMutexLocker lock(&m_s->mutex);
+            for (const QString &key : keys) {
+                if (m_s->preload.contains(key) || added.contains(key))
+                    continue;
+                added << key;
+                m_s->preload << key;
+            }
+        }
+        if (!added.isEmpty())
+            load(m_s, added, Load::Added);
     }
 
 private:

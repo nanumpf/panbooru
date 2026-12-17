@@ -59,6 +59,14 @@ private slots:
             << "424242";
         QTest::newRow("favorites id before s")
             << "https://gelbooru.com/index.php?page=dapi&id=424242&s=favorite&q=index" << "424242";
+        QTest::newRow("rule34.xxx api_key")
+            << "https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&tags=a&user_id=7654321"
+               "&api_key=f00dfeedc0ffee0123456789abcdef"
+            << "f00dfeedc0ffee0123456789abcdef";
+        QTest::newRow("rule34.xxx user_id")
+            << "https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&tags=a&user_id=7654321"
+               "&api_key=f00dfeedc0ffee0123456789abcdef"
+            << "7654321";
         QTest::newRow("userId json") << R"({"userId":"9876543"})" << "9876543";
         QTest::newRow("apiKey json")
             << R"({"apiKey": "sekrit-api-key-value"})" << "sekrit-api-key-value";

@@ -7,6 +7,8 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QUuid>
+#include <atomic>
+#include <optional>
 #include <thread>
 #include <QtTest>
 
@@ -125,7 +127,108 @@ private slots:
         const qint64 blocked = t.elapsed();
         QVERIFY2(blocked < 50, qPrintable(QString("set() blocked the caller for %1 ms").arg(blocked)));
     }
+
+    // Keys preloaded later (another booru's) behave like the ones given at construction: the
+    // caller never reads the keychain, and they are unreadable, not "not set", until loaded.
+    void preloadReadsOnTheLoaderThread()
+    {
+        struct ThreadCheckingStore : FileSecretStore {
+            using FileSecretStore::FileSecretStore;
+            std::shared_ptr<std::atomic<bool>> readOnCaller;
+            std::thread::id caller;
+            std::optional<QString> read(const QString &k) const override
+            {
+                if (std::this_thread::get_id() == caller)
+                    readOnCaller->store(true);
+                QThread::msleep(200); // an access prompt
+                return FileSecretStore::get(k);
+            }
+            QString get(const QString &k) const override { return read(k).value_or(QString()); }
+        };
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/s.json";
+        QVERIFY(FileSecretStore(path).set("booru.rule34.xxx.userId", "7"));
+        auto inner = std::make_unique<ThreadCheckingStore>(path);
+        auto readOnCaller = std::make_shared<std::atomic<bool>>(false);
+        inner->readOnCaller = readOnCaller;
+        inner->caller = std::this_thread::get_id();
+        auto store = makeCachedSecretStore(std::unique_ptr<SecretStore>(std::move(inner)),
+                                           {"gelbooru.userId"});
+        QTRY_VERIFY(store->readable("gelbooru.userId"));
+
+        const QStringList keys{"booru.rule34.xxx.userId", "booru.rule34.xxx.apiKey"};
+        store->preload(keys);
+        QVERIFY(!store->readable("booru.rule34.xxx.userId"));
+        QElapsedTimer t;
+        t.start();
+        QCOMPARE(store->get("booru.rule34.xxx.userId"), QString()); // not loaded yet
+        QVERIFY(t.elapsed() < 180);
+        QTRY_VERIFY(store->readable("booru.rule34.xxx.userId"));
+        QTRY_VERIFY(store->readable("booru.rule34.xxx.apiKey"));
+        QCOMPARE(store->get("booru.rule34.xxx.userId"), QString("7"));
+        QCOMPARE(store->get("booru.rule34.xxx.apiKey"), QString());
+        store->preload(keys); // again: nothing to do, nothing becomes unreadable
+        QVERIFY(store->readable("booru.rule34.xxx.userId"));
+        QVERIFY(!readOnCaller->load());
+    }
+
+    // A preload while the keychain probe is still pending waits for it instead of building a
+    // second store.
+    void preloadDuringPendingProbe()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/s.json";
+        QVERIFY(FileSecretStore(path).set("booru.x.org.apiKey", "k"));
+        auto prompt = std::make_shared<QSemaphore>(0);
+        auto builds = std::make_shared<std::atomic<int>>(0);
+        auto store = makeCachedSecretStore(
+            [path, prompt, builds]() -> std::unique_ptr<SecretStore> {
+                ++*builds;
+                prompt->acquire();
+                return std::make_unique<FileSecretStore>(path);
+            },
+            {"gelbooru.userId"});
+        store->preload({"booru.x.org.apiKey"});
+        QVERIFY(!store->readable("booru.x.org.apiKey"));
+        prompt->release(2);
+        QTRY_VERIFY(store->readable("booru.x.org.apiKey"));
+        QTRY_VERIFY(store->readable("gelbooru.userId")); // its own loader, after the same build
+        QCOMPARE(store->get("booru.x.org.apiKey"), QString("k"));
+        QCOMPARE(builds->load(), 1);
+    }
+
+    // A preloaded key whose read failed is retried like the others.
+    void preloadedKeyIsRetried()
+    {
+        struct PromptStore : FileSecretStore {
+            using FileSecretStore::FileSecretStore;
+            std::shared_ptr<std::atomic<bool>> allow;
+            std::optional<QString> read(const QString &k) const override
+            {
+                if (!allow->load())
+                    return std::nullopt;
+                return FileSecretStore::get(k);
+            }
+        };
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/s.json";
+        QVERIFY(FileSecretStore(path).set("booru.x.org.userId", "9"));
+        auto allow = std::make_shared<std::atomic<bool>>(true);
+        auto inner = std::make_unique<PromptStore>(path);
+        inner->allow = allow;
+        auto store = makeCachedSecretStore(std::unique_ptr<SecretStore>(std::move(inner)),
+                                           {"gelbooru.userId"});
+        QTRY_VERIFY(store->readable("gelbooru.userId"));
+        allow->store(false);
+        store->preload({"booru.x.org.userId"});
+        QTest::qWait(50);
+        QVERIFY(!store->readable("booru.x.org.userId"));
+        allow->store(true);
+        store->retryUnreadable();
+        QTRY_VERIFY(store->readable("booru.x.org.userId"));
+        QCOMPARE(store->get("booru.x.org.userId"), QString("9"));
+    }
 };
 
-QTEST_APPLESS_MAIN(TstSecretStore)
+QTEST_GUILESS_MAIN(TstSecretStore)
 #include "tst_secretstore.moc"

@@ -1,8 +1,12 @@
 #include <QtTest>
 
+#include "backend/source/gelbooruclient.h"
 #include "core/gelboorucredentials.h"
 
 using namespace panbooru::core;
+using panbooru::backend::BooruSecretKeys;
+using panbooru::backend::secretKeys;
+namespace gelbooru_keys = panbooru::backend::gelbooru_keys;
 
 // Placeholder values only; never real credentials.
 class TstGelbooruCredentials : public QObject
@@ -60,6 +64,23 @@ private slots:
     {
         QFETCH(QString, text);
         QVERIFY(!parseGelbooruCredentials(text).has_value());
+    }
+
+    // Each booru's credentials live under their own keys; Gelbooru's keep their old names.
+    void secretKeyNames()
+    {
+        const BooruSecretKeys gel = secretKeys("gelbooru");
+        QCOMPARE(gel.userId, QString("gelbooru.userId"));
+        QCOMPARE(gel.apiKey, QString("gelbooru.apiKey"));
+        QCOMPARE(gel.validated, QString("gelbooru.validated"));
+        QCOMPARE(gel.userId, gelbooru_keys::userId);
+        QCOMPARE(gel.apiKey, gelbooru_keys::apiKey);
+        QCOMPARE(gel.validated, gelbooru_keys::validated);
+        const BooruSecretKeys r34 = secretKeys("rule34.xxx");
+        QCOMPARE(r34.userId, QString("booru.rule34.xxx.userId"));
+        QCOMPARE(r34.apiKey, QString("booru.rule34.xxx.apiKey"));
+        QCOMPARE(r34.validated, QString("booru.rule34.xxx.validated"));
+        QVERIFY(secretKeys("safebooru.org").apiKey != r34.apiKey);
     }
 
     void detection()

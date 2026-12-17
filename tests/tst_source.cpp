@@ -1,8 +1,10 @@
 #include "backend/log.h"
 #include "svccall.h"
 #include "backend/net/gelboorufetcher.h"
+#include "backend/net/destinationpolicy.h"
 #include "backend/source/gelbooruclient.h"
 #include "backendtestutil.h"
+#include "core/booruprofile.h"
 #include "libraryutil.h"
 #include "fakehttpserver.h"
 
@@ -29,6 +31,44 @@ QByteArray fixture(const QString &name)
     if (!f.open(QIODevice::ReadOnly))
         qFatal("missing fixture %s", qPrintable(name));
     return f.readAll();
+}
+
+QByteArray booruFixture(const QString &path)
+{
+    QFile f(QFileInfo(QStringLiteral(__FILE__)).absolutePath() + "/fixtures/boorus/" + path);
+    if (!f.open(QIODevice::ReadOnly))
+        qFatal("missing fixture %s", qPrintable(path));
+    return f.readAll();
+}
+
+panbooru::core::BooruProfile knownBooru(const QString &id)
+{
+    for (const auto &p : panbooru::core::knownBoorus())
+        if (p.id == id)
+            return p;
+    qFatal("unknown booru %s", qPrintable(id));
+}
+
+FakeResponse xmlResponse(const QByteArray &body)
+{
+    FakeResponse r;
+    r.status = 200;
+    r.add("Content-Type", "text/xml");
+    r.body = body;
+    return r;
+}
+
+/// Sends one request through `client` and waits for its result.
+UpstreamResult awaitUpstream(const std::function<void(std::function<void(UpstreamResult)>)> &send)
+{
+    std::optional<UpstreamResult> out;
+    send([&](UpstreamResult r) { out = std::move(r); });
+    QDeadlineTimer deadline(10000);
+    while (!out && !deadline.hasExpired())
+        QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 5);
+    if (!out)
+        qFatal("upstream request timed out");
+    return *out;
 }
 
 QUrlQuery queryOf(const FakeRequest &r)
@@ -722,11 +762,199 @@ private slots:
 
     void redactedUrlHelper()
     {
-        const QUrl url = GelbooruClient::buildUrl({{"tags", "a b+c"}, {"user_id", kUser}, {"api_key", kKey}});
+        TestBackend tb;
+        GelbooruClient client(*tb.backend);
+        const QUrl url = client.buildUrl({{"tags", "a b+c"}, {"user_id", kUser}, {"api_key", kKey}});
         const QString shown = GelbooruClient::redactedUrl(url);
         QVERIFY(!shown.contains(kKey));
         QVERIFY(!shown.contains(kUser));
         QVERIFY(url.toEncoded().contains("tags=a%20b%2Bc"));
+    }
+
+    // Gelbooru requests stay byte for byte what they were before boorus came along.
+    void gelbooruUrlIsUnchanged()
+    {
+        TestBackend tb;
+        GelbooruClient implicit(*tb.backend);
+        GelbooruClient explicitProfile(*tb.backend, panbooru::core::gelbooruProfile());
+        const Params params{{"s", "post"}, {"q", "index"}, {"tags", "a b+c"}, {"limit", "20"}};
+        const QByteArray expected =
+            "https://gelbooru.com/index.php?page=dapi&json=1&s=post&q=index&tags=a%20b%2Bc&limit=20";
+        QCOMPARE(implicit.buildUrl(params).toEncoded(), expected);
+        QCOMPARE(explicitProfile.buildUrl(params).toEncoded(), expected);
+        QCOMPARE(implicit.profile(), panbooru::core::gelbooruProfile());
+    }
+
+    void xmlBoorusGetXmlUrlsOnTheirApiHost()
+    {
+        TestBackend tb;
+        GelbooruClient rule34(*tb.backend, knownBooru("rule34.xxx"));
+        QCOMPARE(rule34.buildUrl({{"s", "post"}, {"q", "index"}, {"tags", "a b"}}).toEncoded(),
+                 QByteArray("https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&tags=a%20b"));
+    }
+
+    void xmlRepliesReachCallersAsJson()
+    {
+        TestBackend tb;
+        tb.backend->fetcher()->setDestinations(
+            {DestinationOptions::forProfile(panbooru::core::gelbooruProfile()),
+             DestinationOptions::forProfile(knownBooru("safebooru.org"))});
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
+            ->setTestHostOverride("safebooru.org", QUrl(server.baseUrl()));
+        GelbooruClient client(*tb.backend, knownBooru("safebooru.org"));
+        const UpstreamResult u = awaitUpstream([&](auto done) {
+            client.request({{"s", "post"}, {"q", "index"}, {"limit", "3"}}, &client, done);
+        });
+        QVERIFY(u.ok);
+        QCOMPARE(gelbooru::totalCount(u.json), std::optional<qint64>(3852884));
+        QCOMPARE(gelbooru::normalizePosts(u.json, client.profile()).size(), 3);
+        const FakeRequest &req = server.requests().first();
+        QVERIFY(req.target.startsWith("/index.php?page=dapi&s=post&q=index&limit=3"));
+        QVERIFY(!queryOf(req).hasQueryItem("json"));
+        QVERIFY(!queryOf(req).hasQueryItem("user_id")); // no key stored, none needed
+        QVERIFY(!queryOf(req).hasQueryItem("api_key"));
+    }
+
+    // Review focus 2: a missing or wrong key answered with HTTP 200 is rejected credentials.
+    void missingKeyWith200IsAuth_data()
+    {
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<bool>("withKey");
+        QTest::addColumn<int>("reason");
+        const QByteArray xml = booruFixture("rule34.xxx/error.xml");
+        const QByteArray string =
+            "\"Missing authentication. Go to api.rule34.xxx for more information\"";
+        const int auth = int(UpstreamResult::Reason::Auth);
+        const int invalid = int(UpstreamResult::Reason::Invalid);
+        QTest::newRow("xml, no key") << xml << false << auth;
+        QTest::newRow("xml, wrong key") << xml << true << auth;
+        QTest::newRow("json string, no key") << string << false << auth;
+        QTest::newRow("json string, wrong key") << string << true << auth;
+        QTest::newRow("other error") << QByteArray("<error>Search is down</error>") << false << invalid;
+        QTest::newRow("other string") << QByteArray("\"Search is down\"") << false << invalid;
+        QTest::newRow("html") << QByteArray("<html><body>hi</body></html>") << false << invalid;
+    }
+    void missingKeyWith200IsAuth()
+    {
+        QFETCH(QByteArray, body);
+        QFETCH(bool, withKey);
+        QFETCH(int, reason);
+        TestBackend tb;
+        const auto r34 = knownBooru("rule34.xxx");
+        tb.backend->fetcher()->setDestinations({DestinationOptions::forProfile(r34)});
+        FakeHttpServer server([&](const FakeRequest &) { return xmlResponse(body); });
+        qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
+            ->setTestHostOverride("api.rule34.xxx", QUrl(server.baseUrl()));
+        if (withKey) {
+            const BooruSecretKeys keys = secretKeys(r34.id);
+            QVERIFY(tb.backend->secrets().set(keys.userId, "7"));
+            QVERIFY(tb.backend->secrets().set(keys.apiKey, "WRONGKEY"));
+        }
+        GelbooruClient client(*tb.backend, r34);
+        // `requestXml` (notes) hands any other XML to its caller, so only auth is checked there.
+        const bool auth = reason == int(UpstreamResult::Reason::Auth);
+        for (const bool xmlRequest : {false, true}) {
+            if (xmlRequest && !auth)
+                continue;
+            const UpstreamResult u = awaitUpstream([&](auto done) {
+                const Params params{{"s", "post"}, {"q", "index"}};
+                if (xmlRequest)
+                    client.requestXml(params, &client, done);
+                else
+                    client.request(params, &client, done);
+            });
+            QVERIFY(!u.ok);
+            QCOMPARE(int(u.reason), reason);
+        }
+        QCOMPARE(queryOf(server.requests().first()).queryItemValue("api_key"),
+                 withKey ? QString("WRONGKEY") : QString());
+    }
+
+    void credentialsStayWithTheirBooru()
+    {
+        TestBackend tb;
+        const auto safe = knownBooru("safebooru.org");
+        const auto r34 = knownBooru("rule34.xxx");
+        tb.backend->fetcher()->setDestinations(
+            {DestinationOptions::forProfile(panbooru::core::gelbooruProfile()),
+             DestinationOptions::forProfile(safe), DestinationOptions::forProfile(r34)});
+        FakeHttpServer server([](const FakeRequest &req) {
+            if (req.target.startsWith("/autocomplete.php"))
+                return FakeResponse::json(200, booruFixture("rule34.xxx/autocomplete.json"));
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        auto *f = qobject_cast<GelbooruFetcher *>(tb.backend->fetcher());
+        for (const char *host : {"gelbooru.com", "safebooru.org", "api.rule34.xxx"})
+            f->setTestHostOverride(host, QUrl(server.baseUrl()));
+        saveCreds(tb);
+        const QString safeUser = QStringLiteral("uid313131");
+        const QString safeKey = QStringLiteral("SAFEKEY0a1b2c3d");
+        QVERIFY(tb.backend->secrets().set(secretKeys(safe.id).userId, safeUser));
+        QVERIFY(tb.backend->secrets().set(secretKeys(safe.id).apiKey, safeKey));
+
+        GelbooruClient safeClient(*tb.backend, safe);
+        QVERIFY(awaitUpstream([&](auto done) {
+            safeClient.request({{"s", "post"}, {"q", "index"}}, &safeClient, done);
+        }).ok);
+        const QByteArray safeTarget = server.requests().last().target;
+        QVERIFY(safeTarget.contains(safeUser.toUtf8()));
+        QVERIFY(safeTarget.contains(safeKey.toUtf8()));
+        QVERIFY(!safeTarget.contains(kUser.toUtf8()));
+        QVERIFY(!safeTarget.contains(kKey.toUtf8()));
+
+        GelbooruClient gelbooruClient(*tb.backend);
+        awaitUpstream([&](auto done) {
+            gelbooruClient.request({{"s", "post"}, {"q", "index"}}, &gelbooruClient, done);
+        });
+        const QByteArray gelTarget = server.requests().last().target;
+        QVERIFY(gelTarget.contains(kKey.toUtf8()));
+        QVERIFY(!gelTarget.contains(safeUser.toUtf8()));
+        QVERIFY(!gelTarget.contains(safeKey.toUtf8()));
+
+        // rule34.xxx has no key of its own stored: it gets neither of the others.
+        GelbooruClient r34Client(*tb.backend, r34);
+        awaitUpstream([&](auto done) {
+            r34Client.request({{"s", "post"}, {"q", "index"}}, &r34Client, done);
+        });
+        const QByteArray r34Target = server.requests().last().target;
+        QVERIFY(!r34Target.contains("user_id"));
+        QVERIFY(!r34Target.contains("api_key"));
+
+        // The autocomplete never carries credentials, not even the booru's own.
+        QVERIFY(tb.backend->secrets().set(secretKeys(r34.id).userId, safeUser));
+        QVERIFY(tb.backend->secrets().set(secretKeys(r34.id).apiKey, safeKey));
+        const UpstreamResult ac = awaitUpstream([&](auto done) {
+            r34Client.requestAutocomplete("land scape&x", &r34Client, done);
+        });
+        QVERIFY(ac.ok);
+        QCOMPARE(ac.json.toArray().size(), 3);
+        const QByteArray acTarget = server.requests().last().target;
+        QCOMPARE(acTarget, QByteArray("/autocomplete.php?q=land%20scape%26x"));
+        for (const QString &secret : {kUser, kKey, safeUser, safeKey})
+            QVERIFY(!acTarget.contains(secret.toUtf8()));
+    }
+
+    // Like Gelbooru's: a stored key that is only half there, or unreadable, sends nothing.
+    void partialBooruKeySendsNothing()
+    {
+        TestBackend tb;
+        const auto safe = knownBooru("safebooru.org");
+        tb.backend->fetcher()->setDestinations({DestinationOptions::forProfile(safe)});
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
+            ->setTestHostOverride("safebooru.org", QUrl(server.baseUrl()));
+        QVERIFY(tb.backend->secrets().set(secretKeys(safe.id).userId, kUser));
+        GelbooruClient client(*tb.backend, safe);
+        const UpstreamResult u = awaitUpstream([&](auto done) {
+            client.request({{"s", "post"}, {"q", "index"}}, &client, done);
+        });
+        QCOMPARE(int(u.reason), int(UpstreamResult::Reason::Credentials));
+        QCOMPARE(server.requests().size(), 0);
     }
 
     void tagEntitiesAreDecoded()

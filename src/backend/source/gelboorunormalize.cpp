@@ -1,6 +1,8 @@
 #include "gelboorunormalize.h"
 
+#include "core/booruquery.h"
 #include "core/playable.h"
+#include "core/postkey.h"
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -54,6 +56,21 @@ QList<QJsonObject> records(const QJsonValue &v)
 QJsonValue number(double d)
 {
     return d == double(qint64(d)) ? QJsonValue(qint64(d)) : QJsonValue(d);
+}
+
+/// A media URL of a booru other than Gelbooru: without its query, and empty unless its host is
+/// the site host or below it.
+QUrl ownMediaUrl(const QString &text, const core::BooruProfile &profile)
+{
+    if (text.isEmpty())
+        return {};
+    QUrl url(text);
+    url.setQuery(QString());
+    const QString host = url.host();
+    const QString site = profile.siteHost;
+    if (site.isEmpty() || (host != site && !host.endsWith(QLatin1Char('.') + site)))
+        return {};
+    return url;
 }
 
 } // namespace
@@ -122,20 +139,25 @@ bool isVideoUrl(const QUrl &url)
     return url.isValid() && re.match(url.path()).hasMatch();
 }
 
-QList<Post> normalizePosts(const QJsonValue &json)
+QList<Post> normalizePosts(const QJsonValue &json, const core::BooruProfile &profile)
 {
     QList<Post> out;
     if (!json.isObject())
         return out;
+    const bool gelbooru = profile.id == core::kGelbooru;
+    const auto media = [&](const QString &text) {
+        return gelbooru ? QUrl(text) : ownMediaUrl(text, profile);
+    };
     for (const QJsonObject &p : records(json.toObject().value(QStringLiteral("post")))) {
         Post post;
         post.id = str(p.value(QStringLiteral("id")));
-        post.fileUrl = QUrl(str(p.value(QStringLiteral("file_url"))));
+        post.md5 = str(p.value(QStringLiteral("md5")));
+        post.fileUrl = media(str(p.value(QStringLiteral("file_url"))));
         const QString preview = str(p.value(QStringLiteral("preview_url")));
-        post.previewUrl = preview.isEmpty() ? post.fileUrl : QUrl(preview);
+        post.previewUrl = preview.isEmpty() ? post.fileUrl : media(preview);
         const QString sample = str(p.value(QStringLiteral("sample_url")));
-        if (!sample.isEmpty() && QUrl(sample) != post.fileUrl)
-            post.sampleUrl = QUrl(sample);
+        if (const QUrl sampleUrl = media(sample); !sampleUrl.isEmpty() && sampleUrl != post.fileUrl)
+            post.sampleUrl = sampleUrl;
 
         QJsonArray tags;
         for (const QString &t : str(p.value(QStringLiteral("tags")))
@@ -149,7 +171,8 @@ QList<Post> normalizePosts(const QJsonValue &json)
         o.insert(QStringLiteral("width"), number(num(p.value(QStringLiteral("width"))).value_or(0)));
         o.insert(QStringLiteral("height"),
                  number(num(p.value(QStringLiteral("height"))).value_or(0)));
-        o.insert(QStringLiteral("rating"), str(p.value(QStringLiteral("rating"))));
+        const QString rating = str(p.value(QStringLiteral("rating")));
+        o.insert(QStringLiteral("rating"), gelbooru ? rating : core::normalizeBooruRating(rating));
         if (const auto score = num(p.value(QStringLiteral("score"))))
             o.insert(QStringLiteral("score"), number(*score));
         if (const auto size = num(p.value(QStringLiteral("file_size"))); size && *size >= 0)

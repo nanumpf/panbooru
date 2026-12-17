@@ -2,6 +2,8 @@
 
 #include "backend/backend.h"
 #include "backend/log.h"
+#include "backend/source/dapixml.h"
+#include "core/postkey.h"
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -11,16 +13,33 @@
 namespace panbooru::backend
 {
 
-GelbooruClient::GelbooruClient(Backend &backend, QObject *parent)
-    : QObject(parent), m_backend(backend)
+BooruSecretKeys secretKeys(const QString &booru)
 {
+    if (booru == core::kGelbooru)
+        return {gelbooru_keys::userId, gelbooru_keys::apiKey, gelbooru_keys::validated};
+    const QString prefix = QStringLiteral("booru.") + booru + QLatin1Char('.');
+    return {prefix + QStringLiteral("userId"), prefix + QStringLiteral("apiKey"),
+            prefix + QStringLiteral("validated")};
+}
+
+GelbooruClient::GelbooruClient(Backend &backend, QObject *parent)
+    : GelbooruClient(backend, core::gelbooruProfile(), parent)
+{
+}
+
+GelbooruClient::GelbooruClient(Backend &backend, core::BooruProfile profile, QObject *parent)
+    : QObject(parent), m_backend(backend), m_profile(std::move(profile))
+{
+    const BooruSecretKeys keys = secretKeys(m_profile.id);
+    m_backend.secrets().preload({keys.userId, keys.apiKey, keys.validated});
 }
 
 Credentials GelbooruClient::storedCredentials() const
 {
+    const BooruSecretKeys keys = secretKeys(m_profile.id);
     Credentials c;
-    c.userId = m_backend.secrets().get(gelbooru_keys::userId);
-    c.apiKey = m_backend.secrets().get(gelbooru_keys::apiKey);
+    c.userId = m_backend.secrets().get(keys.userId);
+    c.apiKey = m_backend.secrets().get(keys.apiKey);
     return c;
 }
 
@@ -32,10 +51,12 @@ void GelbooruClient::appendCredentials(Params &params, const Credentials &creden
     params.push_back({QStringLiteral("api_key"), credentials.apiKey});
 }
 
-QUrl GelbooruClient::buildUrl(const Params &params)
+QUrl GelbooruClient::buildUrl(const Params &params) const
 {
-    QUrl url(QStringLiteral("https://gelbooru.com/index.php"));
-    QStringList parts{QStringLiteral("page=dapi"), QStringLiteral("json=1")};
+    QUrl url(QStringLiteral("https://") + m_profile.apiHost + QStringLiteral("/index.php"));
+    QStringList parts{QStringLiteral("page=dapi")};
+    if (!m_profile.xml)
+        parts << QStringLiteral("json=1");
     for (const auto &p : params)
         parts << QString::fromLatin1(QUrl::toPercentEncoding(p.first)) + QLatin1Char('=') +
                      QString::fromLatin1(QUrl::toPercentEncoding(p.second));
@@ -85,8 +106,8 @@ void GelbooruClient::send(const Params &params, Format format, QObject *context,
     } else {
         credentials = storedCredentials();
         const SecretStore &secrets = m_backend.secrets();
-        const bool unknown =
-            !secrets.readable(gelbooru_keys::userId) || !secrets.readable(gelbooru_keys::apiKey);
+        const BooruSecretKeys keys = secretKeys(m_profile.id);
+        const bool unknown = !secrets.readable(keys.userId) || !secrets.readable(keys.apiKey);
         const bool partial = credentials.userId.isEmpty() != credentials.apiKey.isEmpty();
         if (unknown || partial) {
             QMetaObject::invokeMethod(
@@ -102,15 +123,86 @@ void GelbooruClient::send(const Params &params, Format format, QObject *context,
     }
     Params all = params;
     appendCredentials(all, credentials);
-    const QUrl url = buildUrl(all);
-    qCDebug(lcApi) << "gelbooru request" << redactedUrl(url);
+    fetch(buildUrl(all), format, context, std::move(done));
+}
 
-    fetcher->fetch(url, FetchKind::Api, context,
-                   [format, done = std::move(done)](const FetchResult &fr) {
+void GelbooruClient::requestAutocomplete(const QString &text, QObject *context,
+                                         std::function<void(UpstreamResult)> done)
+{
+    m_lastForegroundMs = QDateTime::currentMSecsSinceEpoch();
+    if (!m_backend.fetcher()) {
+        UpstreamResult r;
+        r.reason = UpstreamResult::Reason::Unavailable;
+        done(r);
+        return;
+    }
+    QUrl url(QStringLiteral("https://") + m_profile.apiHost + QStringLiteral("/autocomplete.php"));
+    url.setQuery(QStringLiteral("q=") + QString::fromLatin1(QUrl::toPercentEncoding(text)),
+                 QUrl::StrictMode);
+    fetch(url, Format::Json, context, std::move(done));
+}
+
+namespace
+{
+
+/// A successful reply's body as the result for `format`. `xmlBooru`: XML posts and tags are the
+/// booru's answer and are converted; otherwise only an authentication error is recognized in XML.
+UpstreamResult parseBody(const QByteArray &body, bool xmlFormat, bool xmlBooru)
+{
+    using Reason = UpstreamResult::Reason;
+    UpstreamResult r;
+    const QByteArray trimmed = body.trimmed();
+    if (trimmed.startsWith('<')) {
+        bool auth = false;
+        const std::optional<QJsonObject> json = dapiXmlToJson(trimmed, &auth);
+        if (auth) {
+            r.reason = Reason::Auth;
+        } else if (xmlFormat) {
+            r.ok = true;
+            r.raw = trimmed;
+        } else if (json && xmlBooru) {
+            r.ok = true;
+            r.json = *json;
+        } else {
+            r.reason = Reason::Invalid;
+        }
+        return r;
+    }
+    if (trimmed.startsWith('"')) {
+        // A bare JSON string is how some boorus say "Missing authentication." to `json=1`.
+        const QJsonDocument doc = QJsonDocument::fromJson("[" + trimmed + "]");
+        const QString text = doc.array().at(0).toString();
+        r.reason = mentionsAuthentication(text) ? Reason::Auth : Reason::Invalid;
+        return r;
+    }
+    if (xmlFormat) {
+        r.reason = Reason::Invalid;
+        return r;
+    }
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(trimmed, &err);
+    if (err.error != QJsonParseError::NoError) {
+        r.reason = Reason::Invalid;
+    } else {
+        r.ok = true;
+        r.json = doc.isObject() ? QJsonValue(doc.object()) : QJsonValue(doc.array());
+    }
+    return r;
+}
+
+} // namespace
+
+void GelbooruClient::fetch(const QUrl &url, Format format, QObject *context,
+                           std::function<void(UpstreamResult)> done)
+{
+    qCDebug(lcApi) << m_profile.id << "request" << redactedUrl(url);
+    const bool xmlBooru = m_profile.xml;
+    m_backend.fetcher()->fetch(url, FetchKind::Api, context,
+                               [format, xmlBooru, done = std::move(done)](const FetchResult &fr) {
         UpstreamResult r;
         using Reason = UpstreamResult::Reason;
         if (!fr.ok())
-            qCDebug(lcApi) << "gelbooru request failed:" << fr.status << fr.errorCode << fr.error;
+            qCDebug(lcApi) << "booru request failed:" << fr.status << fr.errorCode << fr.error;
         if (fr.errorCode == QLatin1String("RATE_LIMITED")) {
             r.reason = Reason::RateLimited;
             r.retryAfterMs = fr.retryAfterMs;
@@ -120,24 +212,8 @@ void GelbooruClient::send(const Params &params, Format format, QObject *context,
             r.reason = Reason::Unavailable;
         } else if (!fr.ok()) {
             r.reason = Reason::Invalid;
-        } else if (format == Format::Xml) {
-            const QByteArray trimmed = fr.body.trimmed();
-            if (trimmed.startsWith('<')) {
-                r.ok = true;
-                r.raw = trimmed;
-            } else {
-                r.reason = Reason::Invalid;
-            }
         } else {
-            const QByteArray trimmed = fr.body.trimmed();
-            QJsonParseError err;
-            const QJsonDocument doc = QJsonDocument::fromJson(trimmed, &err);
-            if (trimmed.startsWith('<') || err.error != QJsonParseError::NoError) {
-                r.reason = Reason::Invalid;
-            } else {
-                r.ok = true;
-                r.json = doc.isObject() ? QJsonValue(doc.object()) : QJsonValue(doc.array());
-            }
+            r = parseBody(fr.body, format == Format::Xml, xmlBooru);
         }
         done(r);
     });

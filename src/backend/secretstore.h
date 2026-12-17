@@ -2,6 +2,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <QtGlobal>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -33,6 +34,10 @@ public:
     virtual bool readable(const QString &) const { return true; }
     /// Retries keys whose read failed (in the background; may show the keychain prompt again).
     virtual void retryUnreadable() {}
+    /// Adds `keys` to the keys read ahead (another booru's credentials). The cached store reads
+    /// them on its loader thread; until then they are not `readable` and `get` answers "" without
+    /// touching the keychain, as for the keys it was built with. Keys already known are skipped.
+    virtual void preload(const QStringList &keys) { Q_UNUSED(keys); }
 
     /// A change of several keys, run as one step: true when it succeeded.
     using Change = std::function<bool(SecretStore &)>;

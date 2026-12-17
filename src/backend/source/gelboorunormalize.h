@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/booruprofile.h"
 #include "core/htmlentities.h"
 
 #include <QJsonObject>
@@ -21,6 +22,7 @@ struct Post {
     QUrl fileUrl;
     QUrl previewUrl;
     QUrl sampleUrl; ///< Empty when the post has no distinct sample.
+    QString md5;    ///< From `md5`, as the booru gives it; empty when missing.
 };
 
 struct Tag {
@@ -38,8 +40,12 @@ using core::decodeEntities;
 std::optional<qint64> totalCount(const QJsonValue &json);
 /// Gelbooru tag `type` code to category name ("unknown" for anything else).
 QString tagCategory(const QString &type);
-/// Lenient: `post` may be an array, a single object or missing.
-QList<Post> normalizePosts(const QJsonValue &json);
+/// Lenient: `post` may be an array, a single object or missing. For a booru other than Gelbooru
+/// the ratings are spelled out (`normalizeBooruRating`), queries are stripped from media URLs, and
+/// a media URL whose host is neither the profile's site host nor a subdomain of it is cleared, so
+/// one booru's reply never points at another's hosts.
+QList<Post> normalizePosts(const QJsonValue &json,
+                           const core::BooruProfile &profile = core::gelbooruProfile());
 QList<Tag> normalizeTags(const QJsonValue &json);
 bool isVideoUrl(const QUrl &url);
 /// Rating selection to search tags: "" for none/all, `rating:x` for one, else negations.
