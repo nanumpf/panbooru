@@ -57,6 +57,18 @@ void deliver(const QPointer<QObject> &context, bool hasContext, std::function<vo
 
 } // namespace
 
+std::function<void()> SafeFetcher::fetchRange(const QUrl &, FetchKind, qint64, qint64, int,
+                                              QObject *context, OnChunk, Done done)
+{
+    deliver(context, context != nullptr, [done = std::move(done)] {
+        FetchResult r;
+        r.errorCode = QStringLiteral("NO_RANGES");
+        r.error = QStringLiteral("Ranges are not supported");
+        done(r);
+    });
+    return [] {};
+}
+
 GelbooruFetcher::GelbooruFetcher(QObject *parent) : SafeFetcher(), m_nam(this)
 {
     setParent(parent);
@@ -88,9 +100,14 @@ void GelbooruFetcher::mediaReceived(QNetworkAccessManager *nam, qint64 bytes)
     if (nam != m_media)
         return;
     m_mediaBytes += bytes;
-    if (m_mediaBytes < m_mediaBudget)
+    if (m_mediaBytes >= m_mediaBudget)
+        retireMedia(nam);
+}
+
+void GelbooruFetcher::retireMedia(QNetworkAccessManager *nam)
+{
+    if (nam != m_media)
         return;
-    // Retire it: replies in flight finish on it, the next request opens a fresh connection.
     m_media = nullptr;
     ++m_mediaGeneration;
     if (m_mediaReplies.value(nam) == 0) {
@@ -204,6 +221,35 @@ void GelbooruFetcher::download(const QUrl &url, FetchKind kind, const QString &d
     QMetaObject::invokeMethod(this, [this, job] { begin(job); }, Qt::QueuedConnection);
 }
 
+std::function<void()> GelbooruFetcher::fetchRange(const QUrl &url, FetchKind kind, qint64 offset,
+                                                  qint64 length, int stallMs, QObject *context,
+                                                  OnChunk onChunk, Done done)
+{
+    auto job = std::make_shared<Job>();
+    job->url = url;
+    job->kind = kind;
+    job->context = context;
+    job->hasContext = context != nullptr;
+    job->done = std::move(done);
+    job->onChunk = std::move(onChunk);
+    job->rangeOffset = offset;
+    job->rangeLength = length;
+    job->timeoutMs = stallMs;
+    job->maxBytes = kMaxDownloadBytes;
+    job->shouldCancel = [raw = job.get()] { return raw->aborted.load(); };
+    QMetaObject::invokeMethod(this, [this, job] { begin(job); }, Qt::QueuedConnection);
+    return [self = QPointer<GelbooruFetcher>(this), weak = std::weak_ptr<Job>(job)] {
+        const auto j = weak.lock();
+        if (!j || j->aborted.exchange(true) || !self)
+            return;
+        QMetaObject::invokeMethod(self.data(), [weak] {
+            const auto live = weak.lock();
+            if (live && live->reply)
+                live->reply->abort();
+        }, Qt::QueuedConnection);
+    };
+}
+
 void GelbooruFetcher::finish(const std::shared_ptr<Job> &job, FetchResult result)
 {
     if (!job->done)
@@ -279,6 +325,10 @@ void GelbooruFetcher::begin(std::shared_ptr<Job> job)
 
 void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const QString &pinnedHost)
 {
+    if (job->aborted) { // while its host was being looked up
+        fail(job, QStringLiteral("ABORTED"), QStringLiteral("Cancelled"));
+        return;
+    }
     // The destination is opened on the first data, not here: QNAM queues requests beyond its
     // per-host connection limit, and a file per queued request runs the process out of
     // descriptors when a gallery asks for a few hundred thumbnails at once.
@@ -294,7 +344,7 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
                          QNetworkRequest::AlwaysNetwork);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
-    request.setTransferTimeout(m_timeoutMs);
+    request.setTransferTimeout(job->timeoutMs > 0 ? job->timeoutMs : m_timeoutMs);
     if (!pinnedHost.isEmpty()) {
         // The URL names the checked address; HTTP and TLS still talk to the real host.
         request.setRawHeader("Host", pinnedHost.toUtf8());
@@ -307,11 +357,18 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
     // sent for media only; the URL itself is never echoed.
     if (job->kind == FetchKind::Media)
         request.setRawHeader("Referer", "https://gelbooru.com/");
+    const bool ranged = bool(job->onChunk);
+    if (ranged) {
+        request.setRawHeader("Range", "bytes=" + QByteArray::number(job->rangeOffset) + '-' +
+                                          QByteArray::number(job->rangeOffset + job->rangeLength - 1));
+        request.setRawHeader("Accept-Encoding", "identity"); // offsets are of the file itself
+    }
     // Deliberately no Origin, Cookie or Authorization header.
 
     const bool media = job->kind == FetchKind::Media;
     QNetworkAccessManager *nam = media ? mediaManager() : &m_nam;
     QNetworkReply *reply = nam->get(request);
+    job->reply = reply;
     if (media)
         ++m_mediaReplies[nam];
     auto body = std::make_shared<QByteArray>();
@@ -332,6 +389,38 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
                 *aborted = QStringLiteral("TOO_LARGE");
                 reply->abort();
             }
+            return;
+        }
+        if (ranged) {
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if ((status != 200 && status != 206) || !aborted->isEmpty())
+                return; // an error page
+            RangeChunk piece;
+            piece.offset = *received - chunk.size();
+            if (status == 206) {
+                // Content-Range: bytes <first>-<last>/<total>
+                const QByteArray value = reply->rawHeader("Content-Range").trimmed();
+                const qint64 first = value.mid(6, value.indexOf('-') - 6).trimmed().toLongLong();
+                piece.total = value.mid(value.indexOf('/') + 1).toLongLong();
+                if (!value.startsWith("bytes ") || piece.total <= 0 || first != job->rangeOffset) {
+                    *aborted = QStringLiteral("NO_RANGES");
+                    reply->abort();
+                    return;
+                }
+                piece.offset += first;
+            } else {
+                piece.total = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
+                if (job->rangeOffset != 0 || piece.total <= 0) {
+                    *aborted = QStringLiteral("NO_RANGES");
+                    reply->abort();
+                    return;
+                }
+            }
+            piece.bytes = chunk;
+            deliver(job->context, job->hasContext, [job, piece] {
+                if (!job->aborted)
+                    job->onChunk(piece);
+            });
             return;
         }
         if (toFile) {
@@ -373,6 +462,13 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
         };
         FetchResult r;
         r.status = status;
+        if (job->aborted && aborted->isEmpty())
+            *aborted = QStringLiteral("ABORTED");
+        // A connection that went silent or broke may linger in the manager's pool: a ranged
+        // request is retried at once, so let it open a new one.
+        if (ranged && aborted->isEmpty() && reply->error() != QNetworkReply::NoError &&
+            (status == 0 || status == 200 || status == 206))
+            retireMedia(nam);
         if (!aborted->isEmpty()) {
             discardPartial();
             r.status = 0;

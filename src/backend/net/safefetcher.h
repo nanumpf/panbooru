@@ -18,7 +18,7 @@ struct FetchResult {
     int status = 0;       ///< HTTP status, 0 if no response.
     QByteArray body;      ///< For fetch(); empty for download().
     QString error;        ///< Empty on success. Redacted, safe to log.
-    QString errorCode;    ///< POLICY_REJECTED, NETWORK, TIMEOUT, RATE_LIMITED, HTTP_<n>, ABORTED.
+    QString errorCode;    ///< POLICY_REJECTED, NETWORK, TIMEOUT, RATE_LIMITED, HTTP_<n>, ABORTED, NO_RANGES.
     qint64 retryAfterMs = 0; ///< From Retry-After on 429/503, else 0.
     bool ok() const { return error.isEmpty() && status >= 200 && status < 300; }
 };
@@ -44,6 +44,21 @@ public:
     virtual void download(const QUrl &url, FetchKind kind, const QString &destFile, QObject *context,
                           Progress progress, Done done,
                           std::function<bool()> shouldCancel = {}) = 0;
+
+    /// One piece of a ranged download: `bytes` belong at `offset` of a file of `total` bytes.
+    struct RangeChunk {
+        qint64 offset = 0;
+        qint64 total = 0;
+        QByteArray bytes;
+    };
+    using OnChunk = std::function<void(const RangeChunk &)>;
+    /// GET of `length` bytes (clipped to the file) from `offset`, handed over as they arrive. A
+    /// server that ignores ranges answers with the whole file: fine from offset 0, `NO_RANGES`
+    /// otherwise. Fails with `TIMEOUT` after `stallMs` without a byte. The returned function
+    /// aborts the request (any thread; `done` then still runs, with `ABORTED`).
+    virtual std::function<void()> fetchRange(const QUrl &url, FetchKind kind, qint64 offset,
+                                             qint64 length, int stallMs, QObject *context,
+                                             OnChunk onChunk, Done done);
 };
 
 } // namespace panbooru::backend

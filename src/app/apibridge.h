@@ -53,12 +53,17 @@ public:
     ///   Api.resolveFile("/api/library/originals/" + id, function (url) { player.source = url; })
     Q_INVOKABLE void resolveFile(const QString &path, const QJSValue &callback);
     void resolveFile(const QString &path, std::function<void(const QString &)> callback);
-    /// Like `resolveFile`, for playback: a remote file that is not cached yet answers as soon as
-    /// its first bytes arrive, with a loopback URL that plays it while it downloads
-    /// (`MediaStreamServer`); otherwise the local file URL. `callback(url)` runs once, "" on
-    /// failure.
-    Q_INVOKABLE void resolveStream(const QString &path, const QJSValue &callback);
-    void resolveStream(const QString &path, std::function<void(const QString &)> callback);
+    /// Opens the video behind `path` for playback. `onUrl(url)` runs once with something to play:
+    /// the local file URL when it is on disk, else, as soon as the first bytes are there, a
+    /// loopback URL that plays it while it downloads (`MediaStreamServer`); "" on failure.
+    /// `onEnd(ok)` runs once when the file is complete on disk or the download has failed (also
+    /// after `onUrl`). Returns a handle for `closeStream`, 0 when neither will run later.
+    Q_INVOKABLE double openStream(const QString &path, const QJSValue &onUrl, const QJSValue &onEnd);
+    quint64 openStream(const QString &path, std::function<void(const QString &)> onUrl,
+                       std::function<void(bool)> onEnd);
+    /// Nobody watches any more: stops the download unless others wait for it (what arrived is kept
+    /// for coming back). No callback runs after this.
+    Q_INVOKABLE void closeStream(double handle);
 
     /// Original files of posts for a drag out of the app (e.g. into a chat): `items` are
     /// `{path, name}` with `path` as for `resolveFile` and `name` the file name without
@@ -91,6 +96,8 @@ private:
     panbooru::backend::Backend *m_backend;
     panbooru::backend::Downloader *m_downloader = nullptr;
     QHash<QString, QUrl> m_resolved;
+    QHash<quint64, quint64> m_streams; ///< open stream -> its request
+    quint64 m_streamSeq = 0;
     QHash<quint64, QJSValue> m_shareCallbacks;
     quint64 m_shareSeq = 0;
     bool m_sharedCleared = false; ///< the share folder of an earlier run was emptied

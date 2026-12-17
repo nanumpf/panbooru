@@ -5,7 +5,9 @@
 
 #include <QHostAddress>
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QPointer>
+#include <atomic>
 #include <functional>
 
 namespace panbooru::backend
@@ -38,6 +40,9 @@ public:
                qint64 maxBytes = 32 * 1024 * 1024) override;
     void download(const QUrl &url, FetchKind kind, const QString &destFile, QObject *context,
                   Progress progress, Done done, std::function<bool()> shouldCancel = {}) override;
+    std::function<void()> fetchRange(const QUrl &url, FetchKind kind, qint64 offset, qint64 length,
+                                     int stallMs, QObject *context, OnChunk onChunk,
+                                     Done done) override;
 
     DestinationOptions &options() { return m_options; }
     RateLimit rateLimit(FetchKind kind) const;
@@ -80,6 +85,12 @@ private:
         QString destFile;
         qint64 maxBytes = 0;
         std::function<bool()> shouldCancel;
+        OnChunk onChunk;        ///< ranged requests only
+        qint64 rangeOffset = 0;
+        qint64 rangeLength = 0;
+        int timeoutMs = 0;      ///< 0: the fetcher's own
+        QPointer<QNetworkReply> reply;
+        std::atomic_bool aborted = false;
         qint64 sentAtMs = 0; ///< When the request passed the rate-limit check.
     };
     struct State {
@@ -106,6 +117,8 @@ private:
     QNetworkAccessManager *mediaManager();
     QNetworkAccessManager *newManager();
     void mediaReceived(QNetworkAccessManager *nam, qint64 bytes);
+    /// The next media request opens a fresh connection; running replies finish on this one.
+    void retireMedia(QNetworkAccessManager *nam);
     void mediaReplyDone(QNetworkAccessManager *nam);
 
     QNetworkAccessManager m_nam;

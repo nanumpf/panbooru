@@ -250,7 +250,7 @@ private slots:
         QCOMPARE(QFileInfo(r.path).size(), 2048);
         QCOMPARE(derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Thumb).code, QString("UNSUPPORTED"));
         derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::None);
-        QCOMPARE(env.fetcher->downloads, 1);
+        QCOMPARE(env.fetcher->rangeOffsets.size(), 1);
     }
 
     // The size of an original is known once it is on disk, and asking never fetches anything.

@@ -204,42 +204,61 @@ void ApiBridge::shareFiles(const QVariantList &items, const QJSValue &callback)
     }
 }
 
-void ApiBridge::resolveStream(const QString &path, const QJSValue &callback)
+double ApiBridge::openStream(const QString &path, const QJSValue &onUrl, const QJSValue &onEnd)
 {
-    QJSValue cb = callback;
-    resolveStream(path, [cb](const QString &url) mutable {
-        if (cb.isCallable())
-            cb.call({url});
-    });
+    return double(openStream(
+        path,
+        [cb = onUrl](const QString &url) mutable {
+            if (cb.isCallable())
+                cb.call({url});
+        },
+        [cb = onEnd](bool ok) mutable {
+            if (cb.isCallable())
+                cb.call({ok});
+        }));
 }
 
-void ApiBridge::resolveStream(const QString &path, std::function<void(const QString &)> reply)
+quint64 ApiBridge::openStream(const QString &path, std::function<void(const QString &)> onUrl,
+                              std::function<void(bool)> onEnd)
 {
     const QString ref = mediaRefForPath(path);
     auto *svc = m_backend->service<panbooru::backend::DerivativeService>();
     if (ref.isEmpty() || !svc) {
-        reply(QString());
-        return;
+        onUrl(QString());
+        onEnd(false);
+        return 0;
     }
     if (m_resolved.contains(ref) && QFile::exists(m_resolved.value(ref).toLocalFile())) {
-        reply(m_resolved.value(ref).toString());
-        return;
+        onUrl(m_resolved.value(ref).toString());
+        onEnd(true);
+        return 0;
     }
+    const quint64 handle = ++m_streamSeq;
     auto answered = std::make_shared<bool>(false);
     panbooru::backend::DerivativeService::Request req;
     req.ref = ref;
-    req.stream = [reply, answered](const QUrl &url) {
-        if (std::exchange(*answered, true))
-            return;
-        reply(url.toString());
+    req.stream = [this, handle, onUrl, answered](const QUrl &url) {
+        if (m_streams.contains(handle) && !std::exchange(*answered, true))
+            onUrl(url.toString());
     };
-    svc->request(req, this, [this, ref, reply, answered](const panbooru::backend::DerivativeService::Result &r) {
+    const quint64 id = svc->request(req, this, [=, this](const panbooru::backend::DerivativeService::Result &r) {
         if (r.ok)
             m_resolved.insert(ref, QUrl::fromLocalFile(r.path));
-        if (std::exchange(*answered, true))
-            return;
-        reply(r.ok ? QUrl::fromLocalFile(r.path).toString() : QString());
+        if (!m_streams.remove(handle))
+            return; // closed
+        if (!std::exchange(*answered, true))
+            onUrl(r.ok ? QUrl::fromLocalFile(r.path).toString() : QString());
+        onEnd(r.ok);
     });
+    m_streams.insert(handle, id);
+    return handle;
+}
+
+void ApiBridge::closeStream(double handle)
+{
+    const quint64 id = m_streams.take(quint64(handle));
+    if (auto *svc = m_backend->service<panbooru::backend::DerivativeService>(); id && svc)
+        svc->cancel(id);
 }
 
 double ApiBridge::finishWith(panbooru::backend::Download *download, const QJSValue &callback)

@@ -2,8 +2,9 @@ import QtQuick
 import QtMultimedia
 import Panbooru
 
-// Plays one video post: the stored original, or the remote file streamed while it downloads into the cache. Autoplays on first open (paused at the
-// remembered position on a revisit), loops, and remembers volume/mute in MediaLogic.
+// Plays one video post: the stored original, or the remote file streamed while it downloads into
+// the cache. Autoplays on first open (paused at the remembered position on a revisit), loops, and
+// remembers volume/mute in MediaLogic.
 Item {
     id: root
 
@@ -19,29 +20,29 @@ Item {
     signal interacted()
 
     readonly property alias player: player
-    readonly property bool ready: player.mediaStatus === MediaPlayer.LoadedMedia
-        || player.mediaStatus === MediaPlayer.BufferedMedia
-        || player.mediaStatus === MediaPlayer.EndOfMedia
+    readonly property bool ready: player.ready
+    /// Nothing moves although it should: the first bytes or the place skipped to are on their way.
+    readonly property bool waiting: !failed && (!player.ready || player.stalled)
     /// The whole file is on disk (read from the library, or its download finished); playback may
     /// start earlier, from a stream of the download.
     readonly property bool resolved: _onDisk
     property bool _onDisk: false
-    readonly property bool failed: player.error !== MediaPlayer.NoError || _resolveFailed
-    readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
+    /// What already arrived keeps playing after a failed download, until it runs out.
+    readonly property bool failed: player.failed || (_loadFailed && (!player.ready || player.stalled))
+    readonly property bool playing: player.playing
     property real volume: 1
     property bool muted: false
-    property bool _started: false
-    property bool _resolveFailed: false
+    property bool _loadFailed: false
+    property real _stream: 0
 
     function togglePlayback() {
-        if (player.playbackState === MediaPlayer.PlayingState)
+        if (player.playing)
             player.pause();
         else
             player.play();
     }
     function seekBy(seconds) {
-        const dur = player.duration > 0 ? player.duration : 0;
-        player.position = Math.max(0, Math.min(dur, player.position + seconds * 1000));
+        player.seek(player.position + seconds * 1000);
     }
     function setVolume(value) {
         volume = Math.max(0, Math.min(1, value));
@@ -58,34 +59,58 @@ Item {
     }
 
     // The surface lives as long as the stage, which hands it a new post (often right after
-    // creation), so the file is resolved again whenever the media changes.
+    // creation), so the file is opened again whenever the media changes.
     property string _loadedBase: ""
     function _load() {
         const base = root.mediaBase;
         if (base === _loadedBase)
             return;
         _loadedBase = base;
-        player.stop();
-        player.source = "";
-        _started = false;
-        _held = false;
-        _resolveFailed = false;
-        _onDisk = false;
-        if (!base)
+        _close();
+        // Later: `post` may still be the previous one here, and stepping quickly through posts
+        // opens nothing.
+        Qt.callLater(root._openPost);
+    }
+    function _openPost() {
+        if (!_loadedBase)
             return;
-        Api.resolveStream(base, function (url) {
-            if (root.mediaBase !== base)
+        const saved = MediaLogic.savedPosition(root.post.id);
+        const at = saved > 0 ? saved * 1000 : 0;
+        _open(at, at === 0); // paused where it was left
+    }
+    function _close() {
+        if (_stream)
+            Api.closeStream(_stream); // stops the download of a video nobody watches
+        _stream = 0;
+        player.unload();
+        _loadFailed = false;
+        _onDisk = false;
+        _held = false;
+    }
+    function _open(at, play) {
+        _close();
+        const base = _loadedBase;
+        _stream = Api.openStream(base, function (url) {
+            if (root._loadedBase !== base)
                 return;
-            if (url)
-                player.source = url;
-            else
-                root._resolveFailed = true;
+            if (!url) {
+                root._loadFailed = true;
+                return;
+            }
+            root._held = play && root.holdPlayback;
+            player.load(url, at, play && !root.holdPlayback);
+        }, function (ok) {
+            if (root._loadedBase !== base)
+                return;
+            root._stream = 0;
+            root._onDisk = ok;
+            if (!ok)
+                root._loadFailed = true;
         });
-        // Joins the same download; answers once the file is complete on disk.
-        Api.resolveFile(base, function (url) {
-            if (root.mediaBase === base && url)
-                root._onDisk = true;
-        });
+    }
+    /// After a failure: the same place again, with what was downloaded so far.
+    function retry() {
+        _open(player.position, true);
     }
     onMediaBaseChanged: _load()
     onHoldPlaybackChanged: {
@@ -94,7 +119,7 @@ Item {
             _held = true;
         } else if (!holdPlayback && _held) {
             _held = false;
-            _startPlayback();
+            player.play();
         }
     }
 
@@ -106,46 +131,22 @@ Item {
     }
     Component.onDestruction: {
         remember();
-        player.stop();
+        _close();
     }
 
     Image {
         anchors.fill: parent
-        visible: !root.ready || !video.visible
+        visible: !player.hasFrame
         source: root.posterUrl
         fillMode: Image.PreserveAspectFit
         asynchronous: true
     }
 
-    MediaPlayer {
+    VideoPlayback {
         id: player
         videoOutput: video
-        audioOutput: AudioOutput {
-            volume: root.volume
-            muted: root.muted
-        }
-        loops: MediaPlayer.Infinite
-        onMediaStatusChanged: {
-            const st = player.mediaStatus;
-            if (root._started || !(st === MediaPlayer.LoadedMedia || st === MediaPlayer.BufferedMedia))
-                return;
-            root._started = true;
-            if (root.holdPlayback) {
-                root._held = true;
-                player.pause();
-                return;
-            }
-            root._startPlayback();
-        }
-    }
-    function _startPlayback() {
-        const saved = MediaLogic.savedPosition(root.post.id);
-        if (saved !== null && saved !== undefined && saved > 0) {
-            player.position = saved * 1000;
-            player.pause();
-        } else {
-            player.play();
-        }
+        volume: root.volume
+        muted: root.muted
     }
 
     VideoOutput {

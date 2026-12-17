@@ -8,6 +8,7 @@
 
 #include <QBuffer>
 #include <QCryptographicHash>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -216,6 +217,12 @@ void DerivativeService::stop()
         flag->store(true);
     for (const Stream &stream : std::as_const(m_streams))
         stream.source->fail();
+    for (const Video &video : std::as_const(m_videos))
+        delete video.download;
+    m_videos.clear();
+    for (const Video &video : std::as_const(m_parked))
+        delete video.download;
+    m_parked.clear();
     m_pool.waitForDone(3000);
 }
 
@@ -298,6 +305,12 @@ void DerivativeService::pruneCache()
     m_pool.start([dir, limit] {
         QFileInfoList files = QDir(dir).entryInfoList(QDir::Files);
         qint64 total = 0;
+        // Unfinished downloads of a run that crashed. Another running build may share the folder
+        // (worktrees), so only old ones.
+        const QDateTime old = QDateTime::currentDateTime().addDays(-1);
+        files.removeIf([&old](const QFileInfo &f) {
+            return f.suffix() == QLatin1String("part") && (f.lastModified() > old || QFile::remove(f.absoluteFilePath()));
+        });
         for (const QFileInfo &f : files)
             total += f.size();
         if (total <= limit)
@@ -373,6 +386,10 @@ void DerivativeService::cancel(quint64 id)
                 const QString identity = it.key().section(QLatin1Char('#'), 0, -2);
                 if (m_live.value(identity) == it.key())
                     m_live.remove(identity);
+                if (const QString key = it.key(); m_videos.contains(key)) {
+                    parkVideo(key);
+                    finishFlight(key, failure(QStringLiteral("CANCELLED"), QStringLiteral("Cancelled")));
+                }
             }
             break;
         }
@@ -479,22 +496,69 @@ void DerivativeService::finishFlight(const QString &key, const Result &result)
     }
 }
 
-void DerivativeService::openStream(const QString &key, const QString &part, qint64 total,
-                                   const QString &ext)
+void DerivativeService::downloadVideo(const QString &key, const QUrl &url, const QString &file)
 {
     static const QHash<QString, QString> mimes = {
         {QStringLiteral("mp4"), QStringLiteral("video/mp4")},
         {QStringLiteral("m4v"), QStringLiteral("video/mp4")},
         {QStringLiteral("webm"), QStringLiteral("video/webm")},
         {QStringLiteral("mov"), QStringLiteral("video/quicktime")},
-        {QStringLiteral("gif"), QStringLiteral("image/gif")},
     };
-    Stream stream;
-    stream.source = std::make_shared<StreamSource>(
-        part, total, mimes.value(ext.toLower(), QStringLiteral("application/octet-stream")));
-    stream.ext = ext;
-    m_streams.insert(key, stream);
-    offerStream(key, m_flights.value(key));
+    RangeDownload *download = nullptr;
+    for (qsizetype i = 0; i < m_parked.size() && !download; ++i)
+        if (m_parked.at(i).file == file)
+            download = m_parked.takeAt(i).download;
+    if (!download) {
+        // Unique per flight and process: several dev builds share the cache folder.
+        const QString part = file + QLatin1Char('.') + QString::number(QCoreApplication::applicationPid()) +
+                             QLatin1Char('-') + key.section(QLatin1Char('#'), -1) + QStringLiteral(".part");
+        download = new RangeDownload(backend().fetcher(), url, part, this);
+    }
+    m_videos.insert(key, {file, download});
+    const QString ext = QFileInfo(file).suffix();
+    RangeDownload::Callbacks on;
+    on.ready = [this, key, ext, download](qint64 total) {
+        Stream stream;
+        stream.source = std::make_shared<StreamSource>(
+            download->path(), total, mimes.value(ext.toLower(), QStringLiteral("application/octet-stream")));
+        stream.ext = ext;
+        download->setSource(stream.source);
+        m_streams.insert(key, stream);
+        offerStream(key, m_flights.value(key));
+    };
+    on.progress = m_progress.value(key);
+    on.done = [this, key, file, download](const FetchResult &f) {
+        if (!f.ok()) {
+            parkVideo(key); // a retry carries on
+            finishFlight(key, fromFetch(f));
+            return;
+        }
+        m_videos.remove(key);
+        download->deleteLater();
+        QFile::remove(file);
+        if (!QFile::rename(download->path(), file)) {
+            QFile::remove(download->path());
+            finishFlight(key, failure(QStringLiteral("IO"), QStringLiteral("Cannot cache the file")));
+            return;
+        }
+        Result r;
+        r.ok = true;
+        r.path = file;
+        r.mime = OriginalStore::sniffMediaMime(file);
+        finishFlight(key, r);
+    };
+    download->start(std::move(on));
+}
+
+void DerivativeService::parkVideo(const QString &key)
+{
+    const Video video = m_videos.take(key);
+    if (!video.download)
+        return;
+    video.download->pause();
+    m_parked.append(video);
+    while (m_parked.size() > kMaxParked)
+        m_parked.takeFirst().download->deleteLater();
 }
 
 void DerivativeService::offerStream(const QString &key, const QList<quint64> &ids)
@@ -567,19 +631,20 @@ void DerivativeService::execute(const std::shared_ptr<Plan> &plan, const QString
             finishFlight(key, r);
             return;
         }
+        if (OriginalStore::isVideoPath(plan->remoteUrl.path())) {
+            downloadVideo(key, plan->remoteUrl, file);
+            return;
+        }
         // Per flight: an aborted flight for the same file may still be finishing.
         const QString part = file + QLatin1Char('.') + key.section(QLatin1Char('#'), -1) +
                              QStringLiteral(".part");
         auto abort = m_abort.value(key);
         auto progress = m_progress.value(key);
-        const QString ext = QFileInfo(file).suffix();
         fetcher->download(
             plan->remoteUrl, FetchKind::Media, part, this,
-            [this, progress, key, part, ext](qint64 got, qint64 total) {
+            [progress](qint64 got, qint64 total) {
                 if (progress)
                     progress(got, total);
-                if (got > 0 && total > 0 && !m_streams.contains(key) && m_flights.contains(key))
-                    openStream(key, part, total, ext);
             },
             [this, key, file, part](const FetchResult &f) {
                 if (!f.ok()) {
