@@ -1,6 +1,6 @@
 # Multi-Booru: more boorus, one search
 
-Status: draft for the owner's approval, 17 December 2026. No code yet. Desktop app only.
+Status: approved by the owner, 17 December 2026. No code yet. Desktop app only.
 
 ## Why
 
@@ -131,14 +131,14 @@ The search text stays in Gelbooru's syntax and is translated per booru. Checked 
 
 | | safebooru.org | xbooru.com | tbib.org | hypnohub.net |
 |---|---|---|---|---|
-| OR as `{a ~ b}` | 0 results | 0 results | 0 results | not testable |
-| OR as `( a ~ b )` | works | works | **0 results** | not testable |
-| `-tag`, `id:<n`, `sort:id:asc`, `sort:random` | works | works | works | not testable |
-| `rating:general` / `rating:safe` | both in use | only safe | both in use | safe in use |
+| OR as `{a ~ b}` | 0 results | 0 results | 0 results | 0 results |
+| OR as `( a ~ b )` | works | works | **0 results** | works |
+| `-tag`, `id:<n`, `sort:id:asc`, `sort:random` | works | works | works | not checked |
+| `rating:general` / `rating:safe` | both in use | only safe | both in use | only safe |
 | `created_at`, `md5`, total, in XML | yes | yes | yes | yes |
 | `created_at` in JSON | no | no | no | no |
 
-HypnoHub lacked the test tags, so its syntax is open. rule34.xxx needs a key and is unverified.
+rule34.xxx needs a key and is unverified.
 These older sites also answer an unknown tag with a plain empty result, not an error.
 
 So each booru has a small **profile**: API host, media hosts, response format (XML for these, JSON
@@ -171,7 +171,8 @@ Otherwise the tag is missing. A missing required tag marks the booru as failed. 
 tag is left out, since it excludes nothing there. In an OR group, missing alternatives are left out
 and the group fails only when none remain. Wildcards are sent as typed.
 
-**Lookups:** exact names, categories and counts come from the tag API (`s=tag&name=`), and candidates
+**Lookups:** exact names, categories and counts come from the tag API (`s=tag&name=`, one tag per
+request, because these sites ignore the batched `names=`), and candidates
 for steps 3 and 4 from `autocomplete.php`. Both were checked live and work on all four keyless sites.
 The destination policy therefore allows `/autocomplete.php` as a second API path, only for boorus
 whose profile uses it. Gelbooru keeps using its tag API for both.
