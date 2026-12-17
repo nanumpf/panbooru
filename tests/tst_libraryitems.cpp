@@ -432,6 +432,39 @@ private slots:
         QCOMPARE(scalar(tb, "select count(*) from saved_items where md5 is not null").toInt(), 0);
     }
 
+    // Only Gelbooru names its files by md5: elsewhere the name is not trusted (TBIB, part of
+    // rule34.xxx), the md5 comes from the source service or from hashing the original.
+    void fileNamesAreMd5OnlyOnGelbooru()
+    {
+        TestBackend tb;
+        QVERIFY(svc::addFavorite(svc::be(tb), post("40", kMd5A + ".jpg")).ok);
+        QVERIFY(svc::addFavorite(svc::be(tb), post("tbib.org:41", kMd5B + ".jpg")).ok);
+        tb.backend->postHashes().remember("rule34.xxx:42", kMd5B);
+        QVERIFY(svc::addFavorite(svc::be(tb), post("rule34.xxx:42", kMd5A + ".jpg")).ok);
+        QCOMPARE(scalar(tb, "select md5 from saved_items where remote_id = '40'").toString(),
+                 kMd5A);
+        QVERIFY(scalar(tb, "select md5 from saved_items where remote_id = '41'").isNull());
+        QCOMPARE(scalar(tb, "select md5 from saved_items where remote_id = '42'").toString(),
+                 kMd5B);
+        QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 3);
+    }
+
+    // Ruling: an md5 match counts only between different boorus. Two Gelbooru posts with one file
+    // stay two posts, in lookups as in saves.
+    void sameFileOnOneBooruIsTwoPosts()
+    {
+        TestBackend tb;
+        const Result five = svc::addFavorite(svc::be(tb), post("5", kMd5A + ".jpg"));
+        QVERIFY(five.ok);
+        tb.backend->postHashes().remember("6", kMd5A);
+        QVERIFY(favoriteKeys(svc::lookupFavorites(svc::be(tb), {"6"})).isEmpty());
+        QHash<QString, QString> items;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            items = library::itemsForPosts(db, {{"6", kMd5A}, {"rule34.xxx:6", kMd5A}});
+        });
+        QCOMPARE(items.keys(), QStringList{"rule34.xxx:6"});
+    }
+
     // Ids are not comparable between boorus: Newest goes by upload date.
     void newestOrdersByUploadDateAcrossBoorus()
     {
@@ -493,50 +526,75 @@ private slots:
         QTemporaryDir dir;
         const DataPaths paths{dir.path() + "/data", dir.path() + "/cache"};
         const QByteArray bytes = "not really a picture";
-        const QString md5 =
-            QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Md5).toHex());
+        const QByteArray other = "another picture";
+        const auto md5Hex = [](const QByteArray &b) {
+            return QString::fromLatin1(
+                QCryptographicHash::hash(b, QCryptographicHash::Md5).toHex());
+        };
         {
             Backend be(paths);
             QString err;
             QVERIFY2(be.open(&err), qPrintable(err));
             QVERIFY(QDir().mkpath(paths.originals()));
-            QFile file(paths.originals() + "/a.jpg");
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            file.write(bytes);
-            file.close();
-            for (const QString &id : {"1", "2", "3"})
-                QVERIFY(
-                    runOn(be, &library::ItemService::addFavorite, post(id, "f" + id + ".jpg")).ok);
+            for (const auto &[name, content] :
+                 {std::pair{"a.jpg", bytes}, std::pair{"d.jpg", other}}) {
+                QFile file(paths.originals() + "/" + name);
+                QVERIFY(file.open(QIODevice::WriteOnly));
+                file.write(content);
+            }
+            // Items are hashed in id order: the missing file of "b" comes before "c" and "d".
             be.db().runBlocking([&](QSqlDatabase &db) {
+                const auto item = [&](const QString &id, const QString &source,
+                                      const QVariant &media) {
+                    QSqlQuery q(db);
+                    q.prepare("insert into saved_items (id, metadata_hash, hash_version, saved_at, "
+                              "snapshot_id, source, remote_id, media_id, retention_state) values "
+                              "(?, ?, 1, 1, ?, ?, ?, ?, 'retained')");
+                    for (const QVariant &v :
+                         QVariantList{id, "h-" + id, "s-" + id, source, id, media})
+                        q.addBindValue(v);
+                    QVERIFY2(q.exec(), qPrintable(id));
+                    q.prepare(
+                        "insert into post_snapshots (id, item_id, snapshot, source, remote_id, "
+                        "fetched_at) values (?, ?, '{}', ?, ?, 1)");
+                    for (const QVariant &v : QVariantList{"s-" + id, id, source, id})
+                        q.addBindValue(v);
+                    QVERIFY2(q.exec(), qPrintable(id));
+                };
                 QSqlQuery q(db);
                 QVERIFY(q.exec("insert into media_objects values ('m1', 'h1', 'originals/a.jpg', "
                                "'image/jpeg', 20, 1, 'ready')"));
                 QVERIFY(
                     q.exec("insert into media_objects values ('m2', 'h2', 'originals/gone.jpg', "
                            "'image/jpeg', 20, 1, 'ready')"));
-                QVERIFY(q.exec("update saved_items set media_id = 'm1' where remote_id = '1'"));
-                QVERIFY(q.exec("update saved_items set media_id = 'm2' where remote_id = '2'"));
+                QVERIFY(q.exec("insert into media_objects values ('m4', 'h4', 'originals/d.jpg', "
+                               "'image/jpeg', 15, 1, 'ready')"));
+                item("a", "gelbooru", "m1");
+                item("b", "gelbooru", "m2");                                     // its file is gone
+                item("c", "gelbooru", QVariant(QMetaType::fromType<QString>())); // no original yet
+                item("d", "rule34.xxx", "m4"); // another booru: md5 from its bytes
             });
             be.shutdown();
         }
         Backend be(paths);
         QString err;
         QVERIFY2(be.open(&err), qPrintable(err));
-        const auto md5Of = [&](const QString &remoteId) {
+        const auto md5Of = [&](const QString &id) {
             QVariant out;
             be.db().runBlocking([&](QSqlDatabase &db) {
                 QSqlQuery q(db);
-                q.prepare("select md5 from saved_items where remote_id = ?");
-                q.addBindValue(remoteId);
+                q.prepare("select md5 from saved_items where id = ?");
+                q.addBindValue(id);
                 if (q.exec() && q.next())
                     out = q.value(0);
             });
             return out;
         };
-        QTRY_COMPARE(md5Of("1").toString(), md5);
-        QTest::qWait(100);
-        QVERIFY(md5Of("2").isNull()); // its file is gone
-        QVERIFY(md5Of("3").isNull()); // no original yet
+        QTRY_COMPARE(md5Of("a").toString(), md5Hex(bytes));
+        // "d" comes after the unreadable "b": hashing went past it.
+        QTRY_COMPARE(md5Of("d").toString(), md5Hex(other));
+        QVERIFY(md5Of("b").isNull());
+        QVERIFY(md5Of("c").isNull());
         be.shutdown();
     }
 };

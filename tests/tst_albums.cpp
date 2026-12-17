@@ -205,6 +205,17 @@ private slots:
         QVERIFY(added.ok);
         QCOMPARE(data(added).value("itemId").toString(), QString("r5"));
         QCOMPARE(scalar(t, "select count(*) from saved_items").toInt(), 2);
+
+        // The same file on the same booru is another post: not a member.
+        t.backend->postHashes().remember("rule34.xxx:8", QString(32, u'a'));
+        QCOMPARE(
+            data(svc::albumLookup(svc::be(t), album, {"rule34.xxx:8"})).value("members").toArray(),
+            QJsonArray());
+        QCOMPARE(data(svc::memberships(svc::be(t), QString(), "rule34.xxx:8"))
+                     .value("memberships")
+                     .toArray()
+                     .size(),
+                 0);
     }
 
     void membershipRemovalAndCover()

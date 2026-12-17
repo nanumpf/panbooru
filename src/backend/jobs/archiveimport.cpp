@@ -543,8 +543,9 @@ ArchiveImportResult ArchiveImportService::runFolder(const QString &folder, const
     // Rows the import wrote get their md5 and upload date where they still lack them.
     backend().db().runBlocking([](QSqlDatabase &db) {
         library::Transaction tx(db);
-        if (library::fillItemColumns(db))
-            tx.commit();
+        QString error;
+        if (!library::fillItemColumns(db, &error) || !tx.commit())
+            qWarning("import: filling md5 and upload dates failed: %s", qPrintable(error));
     });
     return result;
 }
@@ -659,8 +660,9 @@ ArchiveImportResult ArchiveImportService::run(const QString &zipPath, bool dryRu
     // Rows the import wrote get their md5 and upload date where they still lack them.
     backend().db().runBlocking([](QSqlDatabase &db) {
         library::Transaction tx(db);
-        if (library::fillItemColumns(db))
-            tx.commit();
+        QString error;
+        if (!library::fillItemColumns(db, &error) || !tx.commit())
+            qWarning("import: filling md5 and upload dates failed: %s", qPrintable(error));
     });
     return result;
 }

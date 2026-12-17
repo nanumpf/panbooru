@@ -29,8 +29,8 @@ struct PostMetadata {
     std::optional<double> score;
     std::optional<double> fileSize; ///< Original size in bytes.
     std::optional<double> postedAt; ///< Unix milliseconds.
-    /// The file's md5 when the booru said it; else the file name's (store::md5FromFileUrl). Not
-    /// part of the hash or the snapshot.
+    /// The file's md5 when the booru said it; else, on Gelbooru only, the file name's
+    /// (store::md5FromFileUrl). Not part of the hash or the snapshot.
     QString md5;
 };
 
@@ -40,8 +40,9 @@ struct PostRef {
     QString md5;
 };
 
-/// Item id per key: the item of exactly that post, else the oldest saved item with that md5. Keys
-/// with neither are left out. Call on the DB thread.
+/// Item id per key: the item of exactly that post, else the oldest saved item of another booru
+/// with that md5 (two posts of one booru with one file stay two posts). Keys with neither are left
+/// out. Call on the DB thread.
 QHash<QString, QString> itemsForPosts(QSqlDatabase &db, const QList<PostRef> &posts);
 /// The same among the items for which the SQL condition `within` (on `saved_items`, with
 /// `withinBinds` for its placeholders) holds, e.g. only favorites.

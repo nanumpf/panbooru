@@ -91,7 +91,8 @@ bool fillItemColumns(QSqlDatabase &db, QString *error)
                     q.value(4)};
             const QJsonObject snapshot =
                 QJsonDocument::fromJson(q.value(5).toString().toUtf8()).object();
-            if (row.md5.isNull()) {
+            // Only Gelbooru names its files by md5; other boorus get it from hashing the original.
+            if (row.md5.isNull() && row.source == core::kGelbooru) {
                 const QString md5 =
                     md5FromFileUrl(snapshot.value(QLatin1String("fileUrl")).toString());
                 if (!md5.isEmpty())

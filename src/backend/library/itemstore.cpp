@@ -178,13 +178,14 @@ struct ItemRef {
     QString mediaId;
 };
 
-/// The md5 to store for `m`: the booru's, else the file name's; "" when neither says.
+/// The md5 to store for `m`: the booru's, else on Gelbooru the file name's (only Gelbooru names its
+/// files by md5); "" when neither says.
 QString itemMd5(const PostMetadata &m)
 {
     static const QRegularExpression hex(QStringLiteral("^[0-9a-fA-F]{32}$"));
     if (hex.match(m.md5).hasMatch())
         return m.md5.toLower();
-    return store::md5FromFileUrl(m.fileUrl);
+    return m.source == core::kGelbooru ? store::md5FromFileUrl(m.fileUrl) : QString();
 }
 
 /// The upload date to store for `m`: its own, else for a Gelbooru post the library's estimate.
@@ -247,10 +248,11 @@ bool ensureItem(QSqlDatabase &db, const PostMetadata &m, qint64 now, ItemRef *ou
     if (findItem(db, m, out, &sameHash)) {
         if (sameHash) {
             enrichSnapshot(db, out->id, out->snapshotId, m);
-            run(db,
-                QStringLiteral("update saved_items set md5 = coalesce(md5, ?), posted_at = "
-                               "coalesce(posted_at, ?) where id = ?"),
-                {nullable(itemMd5(m)), itemPostedAt(db, m), out->id});
+            if (!run(db,
+                     QStringLiteral("update saved_items set md5 = coalesce(md5, ?), posted_at = "
+                                    "coalesce(posted_at, ?) where id = ?"),
+                     {nullable(itemMd5(m)), itemPostedAt(db, m), out->id}))
+                qWarning("saved item: storing its md5 and upload date failed");
         }
         return true;
     }
@@ -316,10 +318,12 @@ QHash<QString, QString> itemsForPosts(QSqlDatabase &db, const QList<PostRef> &po
     exact.prepare(QStringLiteral("select id from saved_items where source = ? and remote_id = ?%1 "
                                  "order by saved_at, id limit 1")
                       .arg(condition));
+    // An md5 match counts only between different boorus: two posts with one file on the same
+    // booru stay two posts (as findItem does for saves).
     QSqlQuery sameFile(db);
-    sameFile.prepare(
-        QStringLiteral("select id from saved_items where md5 = ?%1 order by saved_at, id limit 1")
-            .arg(condition));
+    sameFile.prepare(QStringLiteral("select id from saved_items where md5 = ? and source <> ?%1 "
+                                    "order by saved_at, id limit 1")
+                         .arg(condition));
     const auto first = [&](QSqlQuery &q, const QVariantList &binds) {
         for (const QVariant &b : binds + withinBinds)
             q.addBindValue(b);
@@ -336,7 +340,7 @@ QHash<QString, QString> itemsForPosts(QSqlDatabase &db, const QList<PostRef> &po
             continue;
         QString id = first(exact, {key.booru, key.id});
         if (id.isEmpty() && !post.md5.isEmpty())
-            id = first(sameFile, {post.md5.toLower()});
+            id = first(sameFile, {post.md5.toLower(), key.booru});
         if (!id.isEmpty())
             out.insert(post.key, id);
     }

@@ -40,8 +40,10 @@ results).
 
 Every `remoteId` a call takes or returns is a post key. The database keeps the booru and its bare id
 apart (`saved_items.source`, `remote_id`). A post counts as saved when the item of exactly that post
-is, or else an item of the same file (same md5) from another booru: the oldest one. Saving such a
-post uses that item and adds none.
+is, or else an item of the same file (same md5) from another booru: the oldest one. Two posts of
+one booru with one file stay two posts. Saving such a post uses that item and adds none. Only
+Gelbooru names its files by md5; other boorus' md5 comes from the source service or from hashing
+the original.
 
 | Call | Reply |
 |---|---|

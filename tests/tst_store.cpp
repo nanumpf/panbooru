@@ -481,6 +481,9 @@ private slots:
                         "https://img4.gelbooru.com/images/01/23/sample_" + md5 + ".jpg", 5.0);
             saveV11Item(db, "c", "tbib.org", md5, "https://import.panbooru.invalid/tbib.org/" + md5,
                         std::nullopt);
+            // Only Gelbooru names files by md5.
+            saveV11Item(db, "d", "tbib.org", "7", "https://tbib.org/images/1/" + md5 + ".jpg",
+                        std::nullopt);
             QString err;
             QVERIFY2(store::migrate(db, &err), qPrintable(err));
             QCOMPARE(itemColumn(db, "md5", "a").toString(), md5.toLower());
@@ -489,6 +492,8 @@ private slots:
             QCOMPARE(itemColumn(db, "posted_at", "b").toLongLong(), 5LL);
             QVERIFY(itemColumn(db, "md5", "c").isNull());
             QVERIFY(itemColumn(db, "posted_at", "c").isNull());
+            QVERIFY(itemColumn(db, "id", "d").isValid());
+            QVERIFY(itemColumn(db, "md5", "d").isNull());
 
             QSqlQuery q(db);
             QVERIFY(q.exec("select id, profile, enabled, is_default, position from boorus"));

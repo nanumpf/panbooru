@@ -19,10 +19,11 @@ QString md5FromFileUrl(const QString &fileUrl);
 /// when the id is not a number or nothing older is known.
 std::optional<qint64> estimatedPostedAt(QSqlDatabase &db, const QString &remoteId);
 
-/// Fills `md5` and `posted_at` of the items where they are null: `md5` from the snapshot's
-/// `fileUrl` (md5FromFileUrl), `posted_at` from its `postedAt`, else for a Gelbooru item as
-/// `estimatedPostedAt` does. Anything still unknown stays null. Run by migration 12 and after
-/// legacy and archive imports. Caller owns the transaction.
+/// Fills `md5` and `posted_at` of the items where they are null: `md5` of a Gelbooru item from the
+/// snapshot's `fileUrl` (md5FromFileUrl; other boorus do not name files by md5), `posted_at` from
+/// its `postedAt`, else for a Gelbooru item as `estimatedPostedAt` does. Anything still unknown
+/// stays null. Run by migration 12 and after legacy and archive imports. Caller owns the
+/// transaction.
 bool fillItemColumns(QSqlDatabase &db, QString *error = nullptr);
 
 } // namespace panbooru::store
