@@ -1,0 +1,98 @@
+#pragma once
+
+#include "backend/backend.h"
+#include "core/booruprofile.h"
+
+#include <QByteArray>
+#include <QList>
+#include <QString>
+#include <deque>
+#include <functional>
+#include <optional>
+
+namespace panbooru::backend
+{
+
+struct DestinationOptions;
+
+/// The boorus the app knows, stored in `boorus` (one row each; Gelbooru's profile is `{}` and
+/// means core::gelbooruProfile()). The one place that decides which sites the fetcher may contact:
+/// every change sets `SafeFetcher::setDestinations` to Gelbooru, then the other boorus by
+/// position, then the probe candidate. An enabled booru gets its full destinations; a switched-off
+/// one only its media (saved posts still download); a removed one nothing.
+///
+/// State lives on the GUI thread; SQL runs on the DB thread. Until the first load finished the
+/// registry answers with Gelbooru alone; operations that arrive earlier run after it, one at a
+/// time in arrival order. `changed` fires once the state and the fetcher's destinations are
+/// updated. A stored row whose profile can't be read, or whose hosts overlap a booru read before
+/// it, is skipped (and logged without its contents). Exactly one booru is the default: when the
+/// stored data has none, several or a switched-off one, Gelbooru, else the first enabled one.
+class BooruRegistry : public Service
+{
+    Q_OBJECT
+public:
+    struct Entry {
+        core::BooruProfile profile;
+        bool enabled = true;
+        bool isDefault = false;
+        QByteArray iconPng; ///< As given to `add`; empty for Gelbooru.
+    };
+
+    explicit BooruRegistry(Backend &backend);
+    void start() override;
+
+    /// Gelbooru first, then by position.
+    QList<Entry> entries() const;
+    std::optional<core::BooruProfile> profile(const QString &id) const;
+    /// Enabled; with `needsKey` both the user id and API key are stored and readable; with `safe`
+    /// `hasGeneral`. Gelbooru keeps its rule: searchable without a key.
+    bool usable(const QString &id, bool safe) const;
+    /// The default when it is usable, else the first usable booru; empty when none is.
+    QString defaultBooru(bool safe) const;
+
+    /// Adds an enabled booru after the others: `{id}`. CONFLICT for Gelbooru's id, an id already
+    /// added, or a site or API host that equals, contains or is contained in (at a label boundary)
+    /// a host of an added booru (Gelbooru included). BAD_REQUEST for a profile that does not
+    /// survive core::profileToJson / core::profileFromJson unchanged. `iconPng` is stored as given.
+    /// A stored row of the same id that was skipped when loading is replaced.
+    void add(const core::BooruProfile &profile, const QByteArray &iconPng, Reply reply);
+    /// Deletes the booru's row and its three secrets (`secretKeys`); saved posts stay. CONFLICT
+    /// for Gelbooru and for the default, NOT_FOUND for an unknown id.
+    void remove(const QString &id, Reply reply);
+    /// CONFLICT when switching off the default, NOT_FOUND for an unknown id.
+    void setEnabled(const QString &id, bool enabled, Reply reply);
+    /// BAD_REQUEST unless enabled, NOT_FOUND for an unknown id.
+    void setDefault(const QString &id, Reply reply);
+    /// Runs `fn` once loaded (at once when already loaded).
+    void whenLoaded(std::function<void()> fn);
+
+    /// A site being tried before it is added: its destinations go after the stored boorus until
+    /// cleared with nullopt. Stores nothing. A profile that `add` would refuse as BAD_REQUEST, or
+    /// with Gelbooru's id, is ignored (no probe).
+    void setProbe(std::optional<core::BooruProfile> candidate);
+
+signals:
+    void changed();
+
+private:
+    using Op = std::function<void(std::function<void()> next)>;
+    /// Runs `op` after the load and after every op queued before it.
+    void enqueue(Op op);
+    void runNext();
+    void load(std::function<void()> next);
+    /// Pushes the destinations and secret preloads, then emits `changed`.
+    void publish();
+    void pushDestinations();
+    QList<DestinationOptions> destinations() const;
+    const Entry *find(const QString &id) const;
+    Entry *find(const QString &id);
+
+    QList<Entry> m_entries;
+    std::optional<core::BooruProfile> m_probe;
+    bool m_started = false;
+    bool m_loaded = false;
+    bool m_running = false;
+    std::deque<Op> m_ops;
+};
+
+} // namespace panbooru::backend

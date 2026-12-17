@@ -1,6 +1,7 @@
 #pragma once
 
 #include "backend/backend.h"
+#include "backend/source/booruregistry.h"
 
 #include <QCoreApplication>
 #include <QDeadlineTimer>
@@ -39,6 +40,22 @@ panbooru::backend::Result runOn(panbooru::backend::Backend &backend, void (S::*m
     });
 }
 
+/// Spins the event loop until the booru registry has loaded (and set the fetcher's
+/// destinations), so a test's own `setDestinations` is not overwritten by it afterwards.
+inline void waitForBoorus(panbooru::backend::Backend &backend)
+{
+    auto *registry = backend.service<panbooru::backend::BooruRegistry>();
+    if (!registry)
+        return;
+    bool loaded = false;
+    registry->whenLoaded([&loaded] { loaded = true; });
+    QDeadlineTimer deadline(10000);
+    while (!loaded && !deadline.hasExpired())
+        QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 5);
+    if (!loaded)
+        qFatal("booru registry did not load");
+}
+
 /// A Backend over a temp data dir with all installed services. For service tests.
 struct TestBackend {
     QTemporaryDir dir;
@@ -50,6 +67,7 @@ struct TestBackend {
         QString err;
         if (!backend->open(&err))
             qFatal("backend open failed: %s", qPrintable(err));
+        waitForBoorus(*backend);
     }
     template <class S, class... P, class... A>
     panbooru::backend::Result run(void (S::*method)(P...), A &&...args)

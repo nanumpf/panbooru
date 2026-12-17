@@ -1,0 +1,487 @@
+#include "booruregistry.h"
+
+#include "backend/log.h"
+#include "backend/net/destinationpolicy.h"
+#include "backend/source/gelbooruclient.h"
+#include "core/postkey.h"
+
+#include <QJsonDocument>
+#include <QSqlQuery>
+#include <memory>
+
+namespace panbooru::backend
+{
+
+namespace
+{
+
+using Entry = BooruRegistry::Entry;
+
+bool hostsOverlap(const QString &a, const QString &b)
+{
+    return a == b || a.endsWith(QLatin1Char('.') + b) || b.endsWith(QLatin1Char('.') + a);
+}
+
+/// True when a site or API host of `profile` equals, contains or is contained in one of an
+/// entry's hosts at a label boundary.
+bool overlapsAny(const core::BooruProfile &profile, const QList<Entry> &entries)
+{
+    for (const Entry &e : entries)
+        for (const QString &mine : {profile.siteHost, profile.apiHost})
+            for (const QString &theirs : {e.profile.siteHost, e.profile.apiHost})
+                if (hostsOverlap(mine, theirs))
+                    return true;
+    return false;
+}
+
+/// The profile as `add` would store it, when it survives the JSON round trip unchanged.
+bool roundTrips(const core::BooruProfile &profile)
+{
+    const auto back = core::profileFromJson(profile.id, core::profileToJson(profile));
+    return back && *back == profile;
+}
+
+Entry gelbooruEntry()
+{
+    return {core::gelbooruProfile(), true, true, {}};
+}
+
+/// Exactly one default: the stored one when it is the only one marked and enabled, else
+/// Gelbooru when enabled, else the first enabled one, else Gelbooru. True when it moved.
+bool settleDefault(QList<Entry> &entries)
+{
+    int marked = 0;
+    for (const Entry &e : entries)
+        marked += e.isDefault;
+    if (marked == 1)
+        for (const Entry &e : entries)
+            if (e.isDefault && e.enabled)
+                return false;
+    qsizetype pick = -1;
+    for (qsizetype i = 0; i < entries.size() && pick < 0; ++i)
+        if (entries[i].enabled)
+            pick = i;
+    for (qsizetype i = 0; i < entries.size(); ++i)
+        if (entries[i].profile.id == core::kGelbooru && (entries[i].enabled || pick < 0))
+            pick = i;
+    for (qsizetype i = 0; i < entries.size(); ++i)
+        entries[i].isDefault = i == pick;
+    return true;
+}
+
+/// DB thread. Reads every row, Gelbooru first then by position; puts back a missing Gelbooru
+/// row and stores a settled default.
+QList<Entry> loadEntries(QSqlDatabase &db)
+{
+    QSqlQuery insert(db);
+    insert.exec(QStringLiteral(
+        "insert or ignore into boorus (id, profile, enabled, is_default, position) "
+        "values ('gelbooru', '{}', 1, 0, (select coalesce(min(position), 1) - 1 from boorus))"));
+
+    QList<Entry> entries;
+    QSqlQuery q(db);
+    q.exec(QStringLiteral("select id, profile, enabled, is_default, icon from boorus "
+                          "order by id = 'gelbooru' desc, position, id"));
+    while (q.next()) {
+        const QString id = q.value(0).toString();
+        Entry e;
+        e.enabled = q.value(2).toInt() != 0;
+        e.isDefault = q.value(3).toInt() != 0;
+        if (id == core::kGelbooru) {
+            e.profile = core::gelbooruProfile();
+        } else {
+            const QJsonDocument doc = QJsonDocument::fromJson(q.value(1).toByteArray());
+            const auto profile =
+                doc.isObject() ? core::profileFromJson(id, doc.object()) : std::nullopt;
+            if (!profile) {
+                qCWarning(lcApi) << "Skipped a stored booru that could not be read";
+                continue;
+            }
+            if (overlapsAny(*profile, entries)) {
+                qCWarning(lcApi) << "Skipped a stored booru whose hosts overlap another booru";
+                continue;
+            }
+            e.profile = *profile;
+            e.iconPng = q.value(4).toByteArray();
+        }
+        entries.append(e);
+    }
+    if (entries.isEmpty() || entries.first().profile.id != core::kGelbooru)
+        entries.prepend(gelbooruEntry()); // the insert failed: Gelbooru is always there
+
+    if (settleDefault(entries)) {
+        QString id;
+        for (const Entry &e : entries)
+            if (e.isDefault)
+                id = e.profile.id;
+        QSqlQuery update(db);
+        update.prepare(QStringLiteral("update boorus set is_default = (id = ?)"));
+        update.addBindValue(id);
+        update.exec();
+    }
+    return entries;
+}
+
+/// Runs `work` on the DB thread, then `done(ok)` on `context`'s thread.
+void runWrite(Backend &backend, QObject *context, std::function<bool(QSqlDatabase &)> work,
+              std::function<void(bool)> done)
+{
+    auto ok = std::make_shared<bool>(false);
+    backend.db().run([ok, work = std::move(work)](QSqlDatabase &db) { *ok = work(db); }, context,
+                     [ok, done = std::move(done)] { done(*ok); });
+}
+
+bool exec(QSqlDatabase &db, const QString &sql, const QVariantList &values)
+{
+    QSqlQuery q(db);
+    q.prepare(sql);
+    for (const QVariant &v : values)
+        q.addBindValue(v);
+    return q.exec();
+}
+
+Result notFound()
+{
+    return Result::notFound(QStringLiteral("No such booru"));
+}
+
+Result conflict(const QString &message)
+{
+    return Result::error(QStringLiteral("CONFLICT"), message);
+}
+
+Result failed()
+{
+    return Result::internal(QStringLiteral("The boorus could not be saved"));
+}
+
+QJsonObject idJson(const QString &id)
+{
+    return {{QStringLiteral("id"), id}};
+}
+
+} // namespace
+
+BooruRegistry::BooruRegistry(Backend &backend) : Service(backend), m_entries{gelbooruEntry()}
+{
+    // The load is the first operation; nothing runs before `start`.
+    enqueue([this](std::function<void()> next) { load(std::move(next)); });
+}
+
+void BooruRegistry::start()
+{
+    m_started = true;
+    runNext();
+}
+
+void BooruRegistry::enqueue(Op op)
+{
+    m_ops.push_back(std::move(op));
+    runNext();
+}
+
+void BooruRegistry::runNext()
+{
+    if (!m_started || m_running || m_ops.empty())
+        return;
+    m_running = true;
+    Op op = std::move(m_ops.front());
+    m_ops.pop_front();
+    op([this] {
+        m_running = false;
+        runNext();
+    });
+}
+
+void BooruRegistry::load(std::function<void()> next)
+{
+    auto loaded = std::make_shared<QList<Entry>>();
+    backend().db().run([loaded](QSqlDatabase &db) { *loaded = loadEntries(db); }, this,
+                       [this, loaded, next = std::move(next)] {
+                           m_entries = *loaded;
+                           m_loaded = true;
+                           publish();
+                           next();
+                       });
+}
+
+void BooruRegistry::whenLoaded(std::function<void()> fn)
+{
+    if (m_loaded) {
+        fn();
+        return;
+    }
+    enqueue([fn = std::move(fn)](std::function<void()> next) {
+        fn();
+        next();
+    });
+}
+
+QList<Entry> BooruRegistry::entries() const
+{
+    return m_entries;
+}
+
+const Entry *BooruRegistry::find(const QString &id) const
+{
+    for (const Entry &e : m_entries)
+        if (e.profile.id == id)
+            return &e;
+    return nullptr;
+}
+
+Entry *BooruRegistry::find(const QString &id)
+{
+    return const_cast<Entry *>(std::as_const(*this).find(id));
+}
+
+std::optional<core::BooruProfile> BooruRegistry::profile(const QString &id) const
+{
+    if (const Entry *e = find(id))
+        return e->profile;
+    return std::nullopt;
+}
+
+bool BooruRegistry::usable(const QString &id, bool safe) const
+{
+    const Entry *e = find(id);
+    if (!e || !e->enabled || (safe && !e->profile.hasGeneral))
+        return false;
+    // Gelbooru searches without a key today; that stays.
+    if (id == core::kGelbooru || !e->profile.needsKey)
+        return true;
+    const BooruSecretKeys keys = secretKeys(id);
+    SecretStore &secrets = backend().secrets();
+    return secrets.readable(keys.userId) && secrets.readable(keys.apiKey) &&
+           !secrets.get(keys.userId).isEmpty() && !secrets.get(keys.apiKey).isEmpty();
+}
+
+QString BooruRegistry::defaultBooru(bool safe) const
+{
+    for (const Entry &e : m_entries)
+        if (e.isDefault && usable(e.profile.id, safe))
+            return e.profile.id;
+    for (const Entry &e : m_entries)
+        if (usable(e.profile.id, safe))
+            return e.profile.id;
+    return {};
+}
+
+QList<DestinationOptions> BooruRegistry::destinations() const
+{
+    QList<DestinationOptions> out;
+    for (const Entry &e : m_entries) {
+        DestinationOptions o = DestinationOptions::forProfile(e.profile);
+        o.mediaOnly = !e.enabled;
+        out.append(o);
+    }
+    if (m_probe)
+        out.append(DestinationOptions::forProfile(*m_probe));
+    return out;
+}
+
+void BooruRegistry::pushDestinations()
+{
+    if (SafeFetcher *fetcher = backend().fetcher())
+        fetcher->setDestinations(destinations());
+}
+
+void BooruRegistry::publish()
+{
+    pushDestinations();
+    QStringList keys;
+    for (const Entry &e : m_entries) {
+        if (!e.enabled)
+            continue;
+        const BooruSecretKeys k = secretKeys(e.profile.id);
+        keys << k.userId << k.apiKey << k.validated;
+    }
+    SecretStore &secrets = backend().secrets();
+    secrets.preload(keys);
+    QStringList pending;
+    for (const QString &key : std::as_const(keys))
+        if (secrets.pending(key))
+            pending << key;
+    // `usable` may change once the keys are read.
+    if (!pending.isEmpty())
+        secrets.whenLoaded(pending, this, [this] { emit changed(); });
+    emit changed();
+}
+
+void BooruRegistry::setProbe(std::optional<core::BooruProfile> candidate)
+{
+    if (candidate && (candidate->id == core::kGelbooru || !roundTrips(*candidate))) {
+        qCWarning(lcApi) << "Ignored a booru candidate that could not be read";
+        candidate.reset();
+    }
+    m_probe = std::move(candidate);
+    pushDestinations();
+}
+
+void BooruRegistry::add(const core::BooruProfile &profile, const QByteArray &iconPng, Reply reply)
+{
+    enqueue([this, profile, iconPng, reply](std::function<void()> next) {
+        if (refuseWrite(reply))
+            return next();
+        if (profile.id == core::kGelbooru || find(profile.id)) {
+            reply(conflict(QStringLiteral("This booru is already added")));
+            return next();
+        }
+        if (!roundTrips(profile)) {
+            reply(Result::badRequest(QStringLiteral("This booru can't be added")));
+            return next();
+        }
+        if (overlapsAny(profile, m_entries)) {
+            reply(conflict(QStringLiteral("This site belongs to a booru already added")));
+            return next();
+        }
+        const QByteArray json =
+            QJsonDocument(core::profileToJson(profile)).toJson(QJsonDocument::Compact);
+        runWrite(
+            backend(), this,
+            [id = profile.id, json, iconPng](QSqlDatabase &db) {
+                // A row of this id that was skipped when loading is replaced.
+                return exec(db,
+                            QStringLiteral("insert or replace into boorus "
+                                           "(id, profile, enabled, is_default, position, icon) "
+                                           "values (?, ?, 1, 0, (select coalesce(max(position), 0) "
+                                           "+ 1 from boorus where id != ?), ?)"),
+                            {id, QString::fromUtf8(json), id, iconPng});
+            },
+            [this, profile, iconPng, reply, next](bool ok) {
+                if (!ok) {
+                    reply(failed());
+                    return next();
+                }
+                m_entries.append({profile, true, false, iconPng});
+                publish();
+                reply(Result::success(idJson(profile.id)));
+                next();
+            });
+    });
+}
+
+void BooruRegistry::remove(const QString &id, Reply reply)
+{
+    enqueue([this, id, reply](std::function<void()> next) {
+        if (refuseWrite(reply))
+            return next();
+        const Entry *e = find(id);
+        if (!e) {
+            reply(notFound());
+            return next();
+        }
+        if (id == core::kGelbooru || e->isDefault) {
+            reply(conflict(id == core::kGelbooru
+                               ? QStringLiteral("Gelbooru can't be removed")
+                               : QStringLiteral("The default booru can't be removed")));
+            return next();
+        }
+        runWrite(
+            backend(), this,
+            [id](QSqlDatabase &db) {
+                return exec(db, QStringLiteral("delete from boorus where id = ?"), {id});
+            },
+            [this, id, reply, next](bool ok) {
+                if (!ok) {
+                    reply(failed());
+                    return next();
+                }
+                m_entries.removeIf([&id](const Entry &e) { return e.profile.id == id; });
+                publish();
+                const BooruSecretKeys keys = secretKeys(id);
+                backend().secrets().apply(
+                    [keys](SecretStore &s) {
+                        const bool user = s.remove(keys.userId);
+                        const bool key = s.remove(keys.apiKey);
+                        const bool validated = s.remove(keys.validated);
+                        return user && key && validated;
+                    },
+                    this,
+                    [reply, next, id](bool removed) {
+                        if (!removed)
+                            qCWarning(lcApi)
+                                << "The credentials of a removed booru could not be deleted";
+                        reply(Result::success(idJson(id)));
+                        next();
+                    });
+            });
+    });
+}
+
+void BooruRegistry::setEnabled(const QString &id, bool enabled, Reply reply)
+{
+    enqueue([this, id, enabled, reply](std::function<void()> next) {
+        if (refuseWrite(reply))
+            return next();
+        const Entry *e = find(id);
+        if (!e) {
+            reply(notFound());
+            return next();
+        }
+        if (e->enabled == enabled) {
+            reply(Result::success(idJson(id)));
+            return next();
+        }
+        if (!enabled && e->isDefault) {
+            reply(conflict(QStringLiteral("The default booru can't be switched off")));
+            return next();
+        }
+        runWrite(
+            backend(), this,
+            [id, enabled](QSqlDatabase &db) {
+                return exec(db, QStringLiteral("update boorus set enabled = ? where id = ?"),
+                            {int(enabled), id});
+            },
+            [this, id, enabled, reply, next](bool ok) {
+                if (!ok) {
+                    reply(failed());
+                    return next();
+                }
+                if (Entry *entry = find(id))
+                    entry->enabled = enabled;
+                publish();
+                reply(Result::success(idJson(id)));
+                next();
+            });
+    });
+}
+
+void BooruRegistry::setDefault(const QString &id, Reply reply)
+{
+    enqueue([this, id, reply](std::function<void()> next) {
+        if (refuseWrite(reply))
+            return next();
+        const Entry *e = find(id);
+        if (!e) {
+            reply(notFound());
+            return next();
+        }
+        if (!e->enabled) {
+            reply(Result::badRequest(QStringLiteral("Switch the booru on first")));
+            return next();
+        }
+        if (e->isDefault) {
+            reply(Result::success(idJson(id)));
+            return next();
+        }
+        runWrite(
+            backend(), this,
+            [id](QSqlDatabase &db) {
+                return exec(db, QStringLiteral("update boorus set is_default = (id = ?)"), {id});
+            },
+            [this, id, reply, next](bool ok) {
+                if (!ok) {
+                    reply(failed());
+                    return next();
+                }
+                for (Entry &entry : m_entries)
+                    entry.isDefault = entry.profile.id == id;
+                publish();
+                reply(Result::success(idJson(id)));
+                next();
+            });
+    });
+}
+
+} // namespace panbooru::backend

@@ -136,6 +136,7 @@ std::unique_ptr<Backend> slowKeychainBackend(QTemporaryDir &dir, bool failBooruR
     QString err;
     if (!backend->open(&err))
         qFatal("backend open failed: %s", qPrintable(err));
+    waitForBoorus(*backend);
     return backend;
 }
 
