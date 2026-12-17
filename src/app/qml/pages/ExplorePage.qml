@@ -305,6 +305,21 @@ Item {
         gallery.scope = results.scopeOf(v);
     }
 
+    /** New search (Shell.newSearch): the tag input takes focus once the page is ready. */
+    function takeSearchFocus() {
+        if (!Shell.searchFocusPending || !ready)
+            return;
+        Shell.searchFocusPending = false;
+        Qt.callLater(function () { search.focusInput(); });
+    }
+
+    onReadyChanged: takeSearchFocus()
+
+    Connections {
+        target: Shell
+        function onFocusSearchRequested() { page.takeSearchFocus(); }
+    }
+
     Connections {
         target: Workspace
         function onActiveViewChanged() { page.sync(); page.followViewer(); }
@@ -318,6 +333,7 @@ Item {
         syncTracking();
         sync();
         forceActiveFocus();
+        takeSearchFocus();
         const q = Qt.application.arguments.indexOf("--explore-query");
         if (q >= 0 && q + 1 < Qt.application.arguments.length)
             debugQuery.query = Qt.application.arguments[q + 1];

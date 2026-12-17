@@ -43,8 +43,15 @@ QtObject {
     /** Set by Main.qml to the window; used by the View menu. */
     property var window: null
 
-    /** Pages with a search field focus it when this fires. */
+    /** Pages with a search field focus it when this fires. A page that is not ready yet (or
+        not created yet) takes it later: it clears `searchFocusPending` when it has focused. */
     signal focusSearchRequested()
+    property bool searchFocusPending: false
+
+    function requestSearchFocus() {
+        searchFocusPending = true;
+        focusSearchRequested();
+    }
 
     function go(page, params) {
         closeDrawer();
@@ -65,7 +72,7 @@ QtObject {
         Workspace.startSearch();
         if (Router.page !== "explore")
             Router.go("explore");
-        focusSearchRequested();
+        requestSearchFocus();
     }
 
     function activateView(id) {
@@ -95,7 +102,7 @@ QtObject {
         if (Router.page !== "explore" && Workspace.activeId === "")
             return;
         if (wasActive && Workspace.viewCount === 0)
-            focusSearchRequested();
+            requestSearchFocus();
     }
 
     /** False for an album that was deleted or closed (neither temporary nor pinned). */

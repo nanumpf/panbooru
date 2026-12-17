@@ -201,6 +201,12 @@ Item {
         focusReleased();
     }
 
+    /** Focus the input with the caret at the end, the text as it is (new search). */
+    function focusInput() {
+        input.forceActiveFocus();
+        input.cursorPosition = input.length;
+    }
+
     /** Focus the input with the caret at the end after one trailing space (tag actions). */
     function focusEnd() {
         if (draft.length > 0 && !/\s$/.test(draft)) {
