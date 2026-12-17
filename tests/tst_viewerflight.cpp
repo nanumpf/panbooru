@@ -112,6 +112,30 @@ Item {
         return Qt.point(a.left + (b.left - a.left) * t + (a.width + (b.width - a.width) * t) / 2,
                         a.top + (b.top - a.top) * t + (a.height + (b.height - a.height) * t) / 2);
     }
+    // A second viewer hosted the way ExplorePage hosts it: posts and index handed over once it
+    // exists, the index still naming the post viewed before until the workspace catches up.
+    property int hostedIndex: 0
+    property var hostedShown: []
+    Loader {
+        id: hosted
+        anchors.fill: parent
+        active: false
+        sourceComponent: Viewer { source: "gelbooru"; viewKey: "hosted" }
+        onLoaded: {
+            const v = item;
+            v.currentChanged.connect(() => {
+                if (v.current)
+                    host.hostedShown = host.hostedShown.concat([v.current.id]);
+            });
+            v.posts = Qt.binding(() => host.posts);
+            v.index = Qt.binding(() => host.hostedIndex);
+        }
+    }
+    function openHosted(stale, wanted) {
+        hostedIndex = stale;
+        hosted.active = true;
+        hostedIndex = wanted;
+    }
     Viewer {
         id: viewer
         anchors.fill: parent
@@ -598,6 +622,17 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(m_host->property("moved").toInt(), 4, 3000);
         QTRY_VERIFY_WITH_TIMEOUT(!m_host->property("sliding").toBool(), 1000);
         QCOMPARE(m_host->property("slideX").toDouble(), 0.0);
+    }
+
+    // A viewer shows only the post it was opened on: not the first post or the one viewed
+    // before, which the host hands over on the way (their media would load, and a video of them
+    // would start playing).
+    void opensOnlyTheWantedPost()
+    {
+        QMetaObject::invokeMethod(m_host, "openHosted", Q_ARG(QVariant, 1), Q_ARG(QVariant, 3));
+        QTRY_VERIFY(!m_host->property("hostedShown").toStringList().isEmpty());
+        QTest::qWait(50);
+        QCOMPARE(m_host->property("hostedShown").toStringList(), QStringList{QStringLiteral("g3")});
     }
 };
 

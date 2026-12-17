@@ -117,10 +117,22 @@ FocusScope {
         probedSize = -1;
         onCurrentShown();
     }
-    onIndexChanged: showIndex(index)
+    // Hosts hand over `posts` and `index` one after the other once the viewer exists (ExplorePage
+    // in Loader.onLoaded, with an index that still names the post viewed before until the
+    // workspace catches up). The first post is shown once that is done: showing the ones on the
+    // way would load their media, and start a video that is not the one opened.
+    property bool _startPending: true
+    function _start() {
+        if (!_alive)
+            return;
+        _startPending = false;
+        showIndex(index);
+    }
+    onIndexChanged: if (!_startPending) showIndex(index)
     onPostsChanged: {
         if (!current) {
-            showIndex(index);
+            if (!_startPending)
+                showIndex(index);
             return;
         }
         const i = indexOfId(current.id);
@@ -133,7 +145,7 @@ FocusScope {
         // The details panel always starts closed; only its width is remembered.
         panelOpen = false;
         panelWidth = ViewerSupport.panelWidth(viewKey);
-        showIndex(index);
+        Qt.callLater(_start);
         pushLayers();
         forceActiveFocus();
         revealControls();
