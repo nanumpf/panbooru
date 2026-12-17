@@ -44,6 +44,15 @@ class TestRangeDownload : public QObject
         return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
     }
 
+private:
+    /// The fetcher opens its second media connection ahead with a request for one byte.
+    static bool isWarmUp(const FakeRequest &request) { return request.header("range") == "bytes=0-0"; }
+    static QList<FakeRequest> withoutWarmUps(QList<FakeRequest> requests)
+    {
+        requests.removeIf(isWarmUp);
+        return requests;
+    }
+
 private slots:
     void byteRanges()
     {
@@ -115,6 +124,38 @@ private slots:
         QVERIFY(read(d.path()) == all);
     }
 
+    // A skip makes the player ask for two places close together, in either order.
+    void twoWaitsAtOnePlaceGetOneRequest()
+    {
+        const qint64 mb = 1024 * 1024;
+        for (const bool furtherFirst : {true, false}) {
+            mt::FakeFetcher fetcher;
+            fetcher.files[kUrl] = pattern(40 * mb);
+            fetcher.rangeBytes = 64 * 1024;
+            Run run;
+            RangeDownload d(&fetcher, QUrl(kUrl), newPath());
+            d.start(run.callbacks());
+            QTRY_VERIFY(run.total > 0);
+            auto source = std::make_shared<StreamSource>(d.path(), run.total, "video/mp4");
+            d.setSource(source);
+            int keyFrame = 0, further = 0;
+            if (furtherFirst) {
+                source->setDemand(&further, 31 * mb + 500000);
+                QTRY_VERIFY(fetcher.rangeOffsets.contains(31 * mb + 500000)); // asked for, nothing here yet
+            }
+            source->setDemand(&keyFrame, 30 * mb);
+            if (!furtherFirst)
+                source->setDemand(&further, 31 * mb + 500000);
+            // The reader of the first place follows its bytes; the other one keeps waiting.
+            qint64 at = 30 * mb;
+            QTRY_VERIFY_WITH_TIMEOUT((source->setDemand(&keyFrame, at += source->available(at)), source->available(31 * mb + 500000) > 0), 5000);
+            QCOMPARE(fetcher.rangeOffsets.count(30 * mb), 1);
+            QVERIFY(fetcher.rangeOffsets.count(31 * mb + 500000) <= (furtherFirst ? 1 : 0));
+            QCOMPARE(fetcher.rangeOffsets.size(), furtherFirst ? 3 : 2);
+            QCOMPARE(source->available(30 * mb), at - 30 * mb + source->available(at));
+        }
+    }
+
     void manyWaitsStayWithinTheLimitAndTheNewestWins()
     {
         mt::FakeFetcher fetcher;
@@ -132,8 +173,7 @@ private slots:
         QTRY_VERIFY(source->available(50 * 1024 * 1024) > 0);
         // The newest waits got the first slots.
         const qint64 mb = 1024 * 1024;
-        // ...together with what lies just before them.
-        QCOMPARE(fetcher.rangeOffsets.mid(1, 3), (QList<qint64>{50 * mb, 49 * mb, 45 * mb}));
+        QCOMPARE(fetcher.rangeOffsets.mid(1, 3), (QList<qint64>{50 * mb, 45 * mb, 40 * mb}));
     }
 
     void brokenRequestsAreRetriedWithoutLosingBytes()
@@ -215,8 +255,10 @@ private slots:
         const QByteArray all = pattern(300 * 1024);
         int n = 0;
         FakeHttpServer server([&](const FakeRequest &request) {
-            ++n;
             FakeResponse r = serveWithRange(request, all);
+            if (isWarmUp(request))
+                return r;
+            ++n;
             if (n == 1) { // announces more than it sends
                 r.declaredLength = r.body.size();
                 r.body.truncate(100 * 1024);
@@ -235,9 +277,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(run.ended, 10000);
         QVERIFY2(run.result.ok(), qPrintable(run.result.errorCode));
         QVERIFY(read(d.path()) == all);
-        QCOMPARE(server.requests().first().header("range"),
-                 "bytes=0-" + QByteArray::number(RangeDownload::kSegment - 1));
-        QCOMPARE(server.requests().last().header("range"), QByteArray("bytes=102400-307199"));
+        const QList<FakeRequest> requests = withoutWarmUps(server.requests());
+        QCOMPARE(requests.first().header("range"), "bytes=0-" + QByteArray::number(RangeDownload::kSegment - 1));
+        QCOMPARE(requests.last().header("range"), QByteArray("bytes=102400-307199"));
     }
 
     void silentAndAbortedRequestsEnd()
@@ -256,7 +298,7 @@ private slots:
                            [&](const FetchResult &r) { silent = r.errorCode; });
         const auto abort = fetcher.fetchRange(url, FetchKind::Media, 0, 10, 60000, &context, [](const auto &) {},
                                               [&](const FetchResult &r) { aborted = r.errorCode; });
-        QTRY_COMPARE(server.requests().size(), 2);
+        QTRY_COMPARE(withoutWarmUps(server.requests()).size(), 2);
         abort();
         QTRY_COMPARE(aborted, QString("ABORTED"));
         QTRY_COMPARE(silent, QString("TIMEOUT"));

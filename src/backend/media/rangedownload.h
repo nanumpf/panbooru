@@ -46,10 +46,11 @@ public:
     static constexpr qint64 kSegment = 8 * 1024 * 1024; ///< most bytes asked for in one request
     /// A wait this close ahead of a running request is served by it.
     static constexpr qint64 kNear = 512 * 1024;
-    static constexpr qint64 kLead = 1024 * 1024; ///< also fetched before a place skipped to
+    /// A wait this close ahead of another wait is one place in the video: one request for both.
+    static constexpr qint64 kPlace = 4 * 1024 * 1024;
     static constexpr int kMaxFetches = 4;
     static constexpr int kStallMs = 10000;   ///< a request silent for this long is retried
-    static constexpr qint64 kClose = 8 * 1024 * 1024; ///< still the same place in the video
+    static constexpr qint64 kClose = 8 * 1024 * 1024; ///< this far ahead of a wait: still the same place
     static constexpr int kIdleMs = 2000;     ///< a request nobody waited for this long makes room
     static constexpr int kLeftMs = 300;      ///< ...and this long when it is far from every wait
     static constexpr int kMaxFailures = 6;   ///< in a row, without data in between

@@ -19,7 +19,8 @@ namespace panbooru::app
 /// a freed object). A player that is done with is silenced, detached and deleted once it has
 /// settled (`retire`).
 ///
-/// It also keeps playback going: seeks while scrubbing are thinned out, a playback that stands
+/// It also keeps playback going: seeks while scrubbing are thinned out, nothing of the place
+/// left plays on while a skip loads, a playback that stands
 /// still is reported (`stalled`) and started afresh at the same place, and so is one that fails.
 class VideoPlayback : public QObject
 {
@@ -96,6 +97,8 @@ private:
     void statusChanged(QMediaPlayer::MediaStatus status);
     void playerMoved(qint64 position);
     void applySeek();
+    void frameArrived(qint64 timeMs);
+    void release();
     void recover();
     void watch();
     void setPositionValue(qint64 position);
@@ -117,6 +120,10 @@ private:
     qint64 m_duration = 0;
     qint64 m_seekTo = -1;     ///< not handed to the player yet
     qint64 m_seeking = -1;    ///< handed over; the player still reports this position
+    /// The player is held (paused) until its picture at this position arrives, so the place left
+    /// is not seen and heard while the one skipped to loads. -1: not held.
+    qint64 m_heldFor = -1;
+    QElapsedTimer m_heldSince;
     bool m_playing = false;
     bool m_ready = false;
     bool m_hasFrame = false;

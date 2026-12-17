@@ -35,8 +35,10 @@ void VideoPlayback::setVideoOutput(QObject *output)
     m_sink = output ? output->property("videoSink").value<QVideoSink *>() : nullptr;
     if (m_sink) {
         connect(m_sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
-            if (frame.isValid() && m_player)
-                set(m_hasFrame, true, &VideoPlayback::hasFrameChanged);
+            if (!frame.isValid() || !m_player)
+                return;
+            set(m_hasFrame, true, &VideoPlayback::hasFrameChanged);
+            frameArrived(frame.startTime() < 0 ? -1 : frame.startTime() / 1000);
         });
     }
     if (m_player)
@@ -114,7 +116,7 @@ void VideoPlayback::retire()
 {
     m_seekTimer.stop();
     m_watch.stop();
-    m_seekTo = m_seeking = -1;
+    m_seekTo = m_seeking = m_heldFor = -1;
     set(m_ready, false, &VideoPlayback::readyChanged);
     set(m_stalled, false, &VideoPlayback::stalledChanged);
     if (!m_player)
@@ -181,7 +183,7 @@ void VideoPlayback::play()
         return;
     set(m_playing, true, &VideoPlayback::playingChanged);
     m_moved.start();
-    if (m_player && m_ready)
+    if (m_player && m_ready && m_heldFor < 0)
         m_player->play();
 }
 
@@ -190,6 +192,7 @@ void VideoPlayback::pause()
     set(m_playing, false, &VideoPlayback::playingChanged);
     set(m_stalled, false, &VideoPlayback::stalledChanged);
     m_playedFor.invalidate();
+    m_heldFor = -1; // paused for real
     if (m_player && m_ready)
         m_player->pause();
 }
@@ -215,9 +218,37 @@ void VideoPlayback::applySeek()
 {
     if (m_seekTo < 0 || !m_player)
         return;
+    // Until the seek lands the player would carry on where it was, picture and sound. With a
+    // video output its picture tells when it has landed; without one there is nothing to wait for.
+    if (m_playing && m_sink) {
+        if (m_heldFor < 0)
+            m_player->pause(); // reports its old position: ignored while m_seekTo is set
+        m_heldFor = m_seekTo;
+        m_heldSince.start();
+    }
     m_seeking = std::exchange(m_seekTo, -1);
     m_player->setPosition(m_seeking);
     m_seekTimer.start(); // the next one waits
+}
+
+void VideoPlayback::frameArrived(qint64 timeMs)
+{
+    if (m_heldFor < 0 || m_seekTo >= 0)
+        return;
+    // A picture of the place skipped to. One still on its way from the place left has another
+    // time and comes at once; a paused player sends no more of those.
+    const bool there = (timeMs >= 0 && qAbs(timeMs - m_heldFor) < 2000) || m_heldSince.elapsed() > 400;
+    if (there)
+        release();
+}
+
+void VideoPlayback::release()
+{
+    if (m_heldFor < 0)
+        return;
+    m_heldFor = -1;
+    if (m_playing && m_player && m_ready)
+        m_player->play();
 }
 
 /// After an error: the same place in a new player, a few times.

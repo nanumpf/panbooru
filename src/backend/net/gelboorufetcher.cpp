@@ -85,44 +85,86 @@ QNetworkAccessManager *GelbooruFetcher::newManager()
     return nam;
 }
 
-QNetworkAccessManager *GelbooruFetcher::mediaManager()
+QNetworkAccessManager *GelbooruFetcher::newMediaManager()
 {
-    if (!m_media) {
-        m_media = newManager();
-        m_mediaReplies.insert(m_media, 0);
-        m_mediaBytes = 0;
+    QNetworkAccessManager *nam = newManager();
+    m_mediaUse.insert(nam, {});
+    return nam;
+}
+
+GelbooruFetcher::MediaSlot *GelbooruFetcher::mediaSlot(QNetworkAccessManager *nam)
+{
+    for (MediaSlot &slot : m_media)
+        if (slot.nam == nam)
+            return &slot;
+    return nullptr;
+}
+
+QNetworkAccessManager *GelbooruFetcher::mediaManager(bool ranged)
+{
+    if (!m_media[0].nam)
+        m_media[0].nam = newMediaManager();
+    if (!ranged)
+        return m_media[0].nam;
+    if (!m_media[1].nam) { // ready before the player skips
+        m_media[1].nam = newMediaManager();
+        warm(m_media[1].nam);
+        return m_media[0].nam;
     }
-    return m_media;
+    return m_mediaUse.value(m_media[1].nam).ranged < m_mediaUse.value(m_media[0].nam).ranged ? m_media[1].nam
+                                                                                              : m_media[0].nam;
+}
+
+void GelbooruFetcher::warm(QNetworkAccessManager *nam)
+{
+    if (!m_mediaLast.url().isValid())
+        return;
+    QNetworkRequest request = m_mediaLast;
+    request.setRawHeader("Range", "bytes=0-0");
+    QNetworkReply *reply = nam->get(request);
+    connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
 }
 
 void GelbooruFetcher::mediaReceived(QNetworkAccessManager *nam, qint64 bytes)
 {
-    if (nam != m_media)
+    MediaSlot *slot = mediaSlot(nam);
+    if (!slot)
         return;
-    m_mediaBytes += bytes;
-    if (m_mediaBytes >= m_mediaBudget)
+    const qint64 carried = m_mediaUse[nam].bytes += bytes;
+    if (carried >= m_mediaBudget) {
         retireMedia(nam);
+    } else if (carried >= m_mediaBudget / 2 && !slot->next) {
+        slot->next = newMediaManager();
+        warm(slot->next);
+    }
 }
 
-void GelbooruFetcher::retireMedia(QNetworkAccessManager *nam)
+void GelbooruFetcher::retireMedia(QNetworkAccessManager *nam, bool broken)
 {
-    if (nam != m_media)
+    MediaSlot *slot = mediaSlot(nam);
+    if (!slot)
         return;
-    m_media = nullptr;
+    slot->nam = std::exchange(slot->next, nullptr);
+    if (!slot->nam && !broken) {
+        slot->nam = newMediaManager();
+        warm(slot->nam);
+    }
     ++m_mediaGeneration;
-    if (m_mediaReplies.value(nam) == 0) {
-        m_mediaReplies.remove(nam);
+    if (m_mediaUse.value(nam).replies == 0) {
+        m_mediaUse.remove(nam);
         nam->deleteLater();
     }
 }
 
-void GelbooruFetcher::mediaReplyDone(QNetworkAccessManager *nam)
+void GelbooruFetcher::mediaReplyDone(QNetworkAccessManager *nam, bool ranged)
 {
-    auto it = m_mediaReplies.find(nam);
-    if (it == m_mediaReplies.end())
+    auto it = m_mediaUse.find(nam);
+    if (it == m_mediaUse.end())
         return;
-    if (--*it == 0 && nam != m_media) {
-        m_mediaReplies.erase(it);
+    if (ranged)
+        --it->ranged;
+    if (--it->replies == 0 && !mediaSlot(nam) && nam != m_media[0].next && nam != m_media[1].next) {
+        m_mediaUse.erase(it);
         nam->deleteLater();
     }
 }
@@ -366,11 +408,15 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
     // Deliberately no Origin, Cookie or Authorization header.
 
     const bool media = job->kind == FetchKind::Media;
-    QNetworkAccessManager *nam = media ? mediaManager() : &m_nam;
+    if (media)
+        m_mediaLast = request;
+    QNetworkAccessManager *nam = media ? mediaManager(ranged) : &m_nam;
     QNetworkReply *reply = nam->get(request);
     job->reply = reply;
-    if (media)
-        ++m_mediaReplies[nam];
+    if (media) {
+        ++m_mediaUse[nam].replies;
+        m_mediaUse[nam].ranged += ranged ? 1 : 0;
+    }
     auto body = std::make_shared<QByteArray>();
     auto received = std::make_shared<qint64>(0);
     auto aborted = std::make_shared<QString>(); // error code when we aborted on purpose
@@ -451,7 +497,7 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
         drain();
         reply->deleteLater();
         if (media)
-            mediaReplyDone(nam);
+            mediaReplyDone(nam, ranged);
         const bool opened = file->isOpen();
         if (opened)
             file->close();
@@ -468,7 +514,7 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
         // request is retried at once, so let it open a new one.
         if (ranged && aborted->isEmpty() && reply->error() != QNetworkReply::NoError &&
             (status == 0 || status == 200 || status == 206))
-            retireMedia(nam);
+            retireMedia(nam, true);
         if (!aborted->isEmpty()) {
             discardPartial();
             r.status = 0;

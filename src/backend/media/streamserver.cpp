@@ -1,5 +1,7 @@
 #include "streamserver.h"
 
+#include "backend/log.h"
+
 #include <QFile>
 #include <QHash>
 #include <QHostAddress>
@@ -339,6 +341,7 @@ private:
                 }
                 continue;
             }
+            qCDebug(lcMedia, "player asks for %lld..%lld of %lld", first, last, total);
             c->source = src;
             c->pos = first;
             c->end = last;

@@ -13,6 +13,7 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
+#include <QVideoFrame>
 #include <QVideoSink>
 #include <QtEndian>
 
@@ -112,6 +113,37 @@ private slots:
         QVERIFY(qAbs(p.position() - 5000) < 50);
         p.play();
         QTRY_VERIFY(p.position() > 5200);
+    }
+
+    // Until a skip has landed, the player would carry on with the picture and sound of the place
+    // left: it is held until the picture of the new place is there.
+    void nothingOfThePlaceLeftPlaysWhileASkipLoads()
+    {
+        Output output;
+        VideoPlayback p;
+        p.setMuted(true);
+        p.setVideoOutput(&output);
+        qint64 frameAt = -1;
+        connect(output.videoSink(), &QVideoSink::videoFrameChanged, this, [&](const QVideoFrame &frame) {
+            if (frame.isValid())
+                frameAt = frame.startTime() / 1000;
+        });
+        p.load(QUrl::fromLocalFile(kClip), 0, true);
+        QTRY_VERIFY(p.position() > 300);
+        p.seek(8000);
+        QVERIFY(p.playing()); // as far as the user is concerned
+        QCOMPARE(p.testPlayer()->playbackState(), QMediaPlayer::PausedState);
+        QTRY_COMPARE(p.testPlayer()->playbackState(), QMediaPlayer::PlayingState);
+        QVERIFY2(qAbs(frameAt - 8000) < 2000, qPrintable(QString::number(frameAt)));
+        QTRY_VERIFY(p.position() > 8200);
+
+        // Pausing in the meantime is not undone when the picture arrives.
+        p.seek(2000);
+        p.pause();
+        QTRY_VERIFY(qAbs(frameAt - 2000) < 2000);
+        QTest::qWait(300);
+        QCOMPARE(p.testPlayer()->playbackState(), QMediaPlayer::PausedState);
+        QVERIFY(qAbs(p.position() - 2000) < 50);
     }
 
     void scrubbingEndsWhereItStopped()

@@ -1,5 +1,7 @@
 #include "rangedownload.h"
 
+#include "backend/log.h"
+
 #include <algorithm>
 
 namespace panbooru::backend
@@ -88,13 +90,36 @@ void RangeDownload::schedule()
         });
         if (serving != m_fetches.end())
             serving->lastWantedMs = now, serving->filler = false;
-        else if (std::none_of(missing.cbegin(), missing.cend(), [&](qint64 m) { return pos >= m && pos - m <= kNear; }))
+        else
             missing.append(pos);
     }
-    // Requests nobody waits for any more take bandwidth from those somebody does. One far from
-    // every wait belongs to a place the player has left and goes soon. A close one may be the
-    // other half of what plays now (sound and picture are read in turns) and gets longer. Never
-    // at once: a wait is over with the first bytes, and the next one follows in a moment.
+    // A player that skips asks for two places close together: where the picture can start (its
+    // key frame) and a little further on, and reads from the first to the second before it shows
+    // anything. Two requests would share the connection, and not fairly. One from the first place
+    // brings everything in the order it is needed.
+    const auto reached = [&](qint64 pos, qint64 from) { return pos > from && pos - from <= kPlace; };
+    for (qsizetype i = missing.size() - 1; i >= 0; --i) {
+        const qint64 pos = missing.at(i);
+        // Wanted a moment ago counts: the wait for the first place ends with every byte it gets.
+        const auto onItsWay = std::find_if(m_fetches.begin(), m_fetches.end(), [&](const Fetch &f) {
+            return !f.filler && now - f.lastWantedMs <= kIdleMs && pos < f.end && reached(pos, f.pos);
+        });
+        if (onItsWay != m_fetches.end())
+            onItsWay->lastWantedMs = now;
+        if (onItsWay != m_fetches.end() || std::any_of(missing.cbegin(), missing.cend(), [&](qint64 m) { return reached(pos, m); }))
+            missing.removeAt(i);
+    }
+    for (qint64 pos : std::as_const(missing)) {
+        // The further place was asked for a moment earlier and has a request that brought nothing yet.
+        for (qsizetype i = m_fetches.size() - 1; i >= 0; --i)
+            if (m_fetches.at(i).pos == m_fetches.at(i).first && reached(m_fetches.at(i).first, pos))
+                abortAt(i);
+    }
+    // Requests nobody waits for any more take bandwidth from those somebody does. One that is
+    // not just ahead of a wait belongs to a place the player has left and goes soon. One that is
+    // may be the other half of what plays now (sound and picture are read in turns) and gets
+    // longer. Never at once: a wait is over with the first bytes, and the next one follows in a
+    // moment.
     QList<qint64> places = missing;
     for (const Fetch &f : std::as_const(m_fetches))
         if (f.lastWantedMs == now)
@@ -102,7 +127,7 @@ void RangeDownload::schedule()
     if (!places.isEmpty()) {
         for (qsizetype i = m_fetches.size() - 1; i >= 0; --i) {
             const Fetch &f = m_fetches.at(i);
-            const bool close = std::any_of(places.cbegin(), places.cend(), [&](qint64 p) { return qAbs(p - f.pos) <= kClose; });
+            const bool close = std::any_of(places.cbegin(), places.cend(), [&](qint64 p) { return f.pos >= p - kNear && f.pos - p <= kClose; });
             if (now - f.lastWantedMs > (close ? kIdleMs : kLeftMs))
                 abortAt(i);
         }
@@ -117,12 +142,6 @@ void RangeDownload::schedule()
             abortAt(oldest - m_fetches.cbegin());
         }
         startFetch(pos);
-        // A player that lands here next asks for the sound (or picture) that goes with it, which
-        // an MP4 keeps a little before: have it under way rather than wait for another round trip.
-        const qint64 lead = m_have.firstGap(qMax<qint64>(0, pos - kLead), m_total);
-        if (lead >= 0 && lead < pos && m_fetches.size() < kMaxFetches &&
-            std::none_of(m_fetches.cbegin(), m_fetches.cend(), [&](const Fetch &f) { return lead >= f.pos && lead < f.end; }))
-            startFetch(lead);
     }
     if (m_fetches.isEmpty()) {
         const qint64 gap = m_have.firstGap(m_cursor, m_total);
@@ -156,6 +175,7 @@ void RangeDownload::startFetch(qint64 pos)
     if (!m_fetcher)
         return;
     const quint64 id = f.id;
+    qCDebug(lcMedia, "video %p: request %llu for %lld..%lld (%lld running)", static_cast<void *>(this), id, pos, f.end, qlonglong(m_fetches.size()));
     m_fetches.last().abort = m_fetcher->fetchRange(
         m_url, FetchKind::Media, pos, f.end - pos, kStallMs, this,
         [this, id](const SafeFetcher::RangeChunk &chunk) { received(id, chunk); },
@@ -165,6 +185,7 @@ void RangeDownload::startFetch(qint64 pos)
 void RangeDownload::abortAt(qsizetype index)
 {
     const Fetch f = m_fetches.takeAt(index);
+    qCDebug(lcMedia, "video %p: request %llu dropped at %lld", static_cast<void *>(this), f.id, f.pos);
     if (f.abort)
         f.abort();
 }
@@ -195,6 +216,8 @@ void RangeDownload::received(quint64 id, const SafeFetcher::RangeChunk &chunk)
         return;
     }
     const qint64 size = chunk.bytes.size();
+    if (it->pos == it->first)
+        qCDebug(lcMedia, "video %p: request %llu answered", static_cast<void *>(this), id);
     if (it->pos == it->first)
         it->lastWantedMs = qMax<qint64>(it->lastWantedMs, it->filler ? 0 : m_clock.elapsed()); // it gets its chance
     it->pos = chunk.offset + size;
