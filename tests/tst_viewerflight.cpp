@@ -93,6 +93,9 @@ Item {
         const at = viewer.index;
         return viewer.slideX + (i === at ? 0 : i > at ? viewer.swipeSpan : -viewer.swipeSpan);
     }
+    /// Where the stage draws the current post.
+    readonly property real stageX: viewer.stage.slideX
+    function slideTo(x) { viewer.slideX = x; }
     function wheel(phase, dx) {
         viewer.handleWheel({ phase: phase, pixelDelta: Qt.point(dx, 0), angleDelta: Qt.point(0, 0),
                              inverted: true, modifiers: Qt.NoModifier });
@@ -358,6 +361,39 @@ private slots:
         QMetaObject::invokeMethod(m_host, "doubleClick", Q_ARG(QVariant, 300), Q_ARG(QVariant, 400));
         QTRY_VERIFY_WITH_TIMEOUT(!m_host->property("zoomMoving").toBool(), 3000);
         QTRY_COMPARE_WITH_TIMEOUT(m_host->property("scale").toDouble(), fit, 2000);
+    }
+
+    // With the details panel open a post enters and leaves at the window's right edge, not under
+    // the see-through panel, and nothing moves when the swipe switches posts.
+    void swipeWithDetailsOpenUsesTheWindowEdge()
+    {
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        QMetaObject::invokeMethod(m_host, "toggleDetails");
+        QTRY_VERIFY_WITH_TIMEOUT(m_host->property("span").toDouble() < 1000, 2000);
+        QTest::qWait(300); // the panel has opened
+        const double span = m_host->property("span").toDouble();
+        auto *next = m_host->findChild<QQuickItem *>("swipeNext");
+        auto *previous = m_host->findChild<QQuickItem *>("swipePrevious");
+        QVERIFY(next && previous);
+        const auto slideTo = [&](double x) {
+            QMetaObject::invokeMethod(m_host, "slideTo", Q_ARG(QVariant, x));
+        };
+        const auto stageX = [&] { return m_host->property("stageX").toDouble(); };
+
+        slideTo(-1);
+        QVERIFY2(next->x() >= 1200, qPrintable(QString::number(next->x())));
+        QCOMPARE(stageX(), -1.0);
+        slideTo(-span);
+        QVERIFY(qAbs(next->x()) < 0.001);
+        slideTo(span);
+        QVERIFY2(stageX() >= 1200, qPrintable(QString::number(stageX())));
+        QVERIFY(qAbs(previous->x()) < 0.001);
+        // The next post at some point of the slide, and the same point once it is the current one.
+        slideTo(-span + 300);
+        const double before = next->x();
+        slideTo(300);
+        QVERIFY(qAbs(stageX() - before) < 0.001);
+        slideTo(0);
     }
 
     void swipeLandingFollowsTheFingers()

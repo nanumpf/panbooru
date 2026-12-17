@@ -198,12 +198,21 @@ FocusScope {
     property int swipeStep: 0
     readonly property bool swipeAnimating: swipeSlide.running
     readonly property real swipeSpan: Math.max(1, stage.width - reserved) + 24
+    /// The way between a post's place and the window's right edge (plus the gap). With the info
+    /// panel open it is longer than `swipeSpan`, as it leads on under the panel.
+    readonly property real swipeTravel: stage.width + 24
+    /// Where a post is drawn that the swipe has at `x` (0: its place). Right of its place it moves
+    /// faster, so that it covers `swipeTravel` while the other post covers `swipeSpan`: it enters
+    /// and leaves at the window's edge, not in the middle of the see-through panel.
+    function swipePlace(x) { return x > 0 ? x * swipeTravel / swipeSpan : x; }
+    /// Where the current post is drawn.
+    readonly property real shownX: swipePlace(slideX)
     /// Backdrop parallax: inside its column (which moves with the post) the blurred picture lags
     /// behind by this share of the slide, so it reads as a farther layer.
     readonly property real backdropParallax: 0.4
     /// How far the backdrop picture may shift: the widest swipe span (no info panel), so toggling
     /// the panel does not resize, and so move, the blurred picture.
-    readonly property real backdropOverscan: (stage.width + 24) * backdropParallax
+    readonly property real backdropOverscan: swipeTravel * backdropParallax
     /// Rubber-banding past the first or last post: no neighbor slides in, and the background stays
     /// put (only the post moves), so no void opens beside it.
     readonly property bool swipeAtEnd: slideX !== 0
@@ -1070,8 +1079,8 @@ FocusScope {
         // Slides with the post during a trackpad swipe; clipped so its blur overscan does not
         // spill (undimmed) over the neighbor's backdrop.
         clip: true
-        transform: Translate { x: root.swipeAtEnd ? 0 : root.slideX }
-        shift: root.swipeAtEnd ? 0 : -root.slideX * root.backdropParallax
+        transform: Translate { x: root.swipeAtEnd ? 0 : root.shownX }
+        shift: root.swipeAtEnd ? 0 : -root.shownX * root.backdropParallax
         overscan: root.backdropOverscan
     }
     // A swipe preview's backdrop: a neighbor's, sliding in beside the current one, or (`side` 0)
@@ -1084,9 +1093,10 @@ FocusScope {
         property SwipePreview preview: null
         property int side: 0
         visible: preview.visible && root.backdropIn
-        x: side > 0 ? root.slideX + root.width : side < 0 ? root.slideX - root.swipeSpan
-           : root.swipeAtEnd ? 0 : root.slideX
-        width: side !== 0 ? root.swipeSpan : root.width
+        // The next one's covers the current backdrop from the gap on; the previous one's reaches
+        // up to it.
+        x: side > 0 ? preview.x - 24 : side < 0 ? preview.x : root.swipeAtEnd ? 0 : root.shownX
+        width: side > 0 ? root.swipeTravel : side < 0 ? root.shownX - x : root.width
         height: root.height
         clip: true
 
@@ -1124,7 +1134,7 @@ FocusScope {
         blurred: root.blurred
         reservedRight: root.reserved
         cursorHidden: !root.controlsShown && !chrome.pointerOverControls
-        slideX: root.slideX
+        slideX: root.shownX
         onNavigateWheel: event => root.handleWheel(event)
         onFullscreenToggle: root.toggleFullscreen()
         onInteracted: root.revealControls()
@@ -1148,25 +1158,18 @@ FocusScope {
         visible: post !== null && root.slideX > 0
         x: root.slideX - root.swipeSpan
     }
-    // The next post starts just past the area the info panel leaves the stage, so it is clipped
-    // there: otherwise it would show under the open panel as soon as a swipe begins.
-    Item {
-        width: root.width - root.reserved
-        height: root.height
-        clip: root.reserved > 0
-        StagePreview {
-            id: nextPreview
-            objectName: "swipeNext"
-            post: root.swipeMoving ? root.postAt(root.neighborIndices.next) : null
-            visible: post !== null && root.slideX < 0
-            x: root.slideX + root.swipeSpan
-        }
+    StagePreview {
+        id: nextPreview
+        objectName: "swipeNext"
+        post: root.swipeMoving ? root.postAt(root.neighborIndices.next) : null
+        visible: post !== null && root.slideX < 0
+        x: root.swipePlace(root.slideX + root.swipeSpan)
     }
     StagePreview {
         id: heldPreview
         post: root.swipeHeld
         visible: post !== null
-        x: root.slideX
+        x: root.shownX
     }
 
     // The flying copy of the artwork for the open/close morph.
@@ -1275,7 +1278,7 @@ FocusScope {
     ViewerGlass {
         id: blacklistCard
         visible: root.blurred && root.morphPhase === "" && !root.closing
-        transform: Translate { x: root.slideX }
+        transform: Translate { x: root.shownX }
         x: (parent.width - root.reserved - width) / 2
         y: (parent.height - height) / 2
         width: 300
