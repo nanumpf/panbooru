@@ -1,7 +1,8 @@
 #include "core/viewernav.h"
 
+#include "core/postkey.h"
+
 #include <QHash>
-#include <QUrl>
 
 namespace panbooru::core
 {
@@ -63,13 +64,12 @@ QString viewerDownloadName(const QString &remoteId, const QString &id, const QSt
         {QStringLiteral("video/mp4"), QStringLiteral(".mp4")},
         {QStringLiteral("video/webm"), QStringLiteral(".webm")},
     };
-    return (remoteId.isEmpty() ? id : remoteId) + extensions.value(mediaType);
+    return PostKey::parse(remoteId.isEmpty() ? id : remoteId).id + extensions.value(mediaType);
 }
 
 QString viewerExternalUrl(const QString &remoteId, const QString &id)
 {
-    return QStringLiteral("https://gelbooru.com/index.php?page=post&s=view&id=") +
-           QString::fromLatin1(QUrl::toPercentEncoding(remoteId.isEmpty() ? id : remoteId));
+    return postPageUrl(PostKey::parse(remoteId.isEmpty() ? id : remoteId));
 }
 
 } // namespace panbooru::core

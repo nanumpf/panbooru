@@ -1,5 +1,7 @@
 #include "sidecars.h"
 
+#include "core/postkey.h"
+
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -37,11 +39,6 @@ void writeList(QXmlStreamWriter &xml, const QString &property, const QString &co
 }
 } // namespace
 
-QString postPageUrl(const QString &id)
-{
-    return QStringLiteral("https://gelbooru.com/index.php?page=post&s=view&id=%1").arg(id);
-}
-
 QByteArray sidecarJson(const DownloadedPost &post)
 {
     const qsizetype dot = post.file.lastIndexOf(u'.');
@@ -64,7 +61,7 @@ QByteArray sidecarJson(const DownloadedPost &post)
                                                      {"sha256", post.sha256},
                                                      {"size", post.size},
                                                      {"mime", post.mime},
-                                                     {"page", postPageUrl(post.id)},
+                                                     {"page", postPageUrl({post.source, post.id})},
                                                      {"tags", byCategory}});
     return QJsonDocument(o).toJson(QJsonDocument::Indented);
 }

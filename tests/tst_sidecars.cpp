@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include "core/postkey.h"
 #include "core/sidecars.h"
 
 #include <QJsonDocument>
@@ -54,15 +55,25 @@ private slots:
         QCOMPARE(pb.value("sha256").toString(), post().sha256);
         QCOMPARE(pb.value("size").toInteger(), 4096);
         QCOMPARE(pb.value("mime").toString(), QStringLiteral("image/jpeg"));
-        QCOMPARE(pb.value("page").toString(), postPageUrl(QStringLiteral("10377120")));
+        QCOMPARE(pb.value("page").toString(), postPageUrl({QStringLiteral("gelbooru"), QStringLiteral("10377120")}));
         QCOMPARE(pb.value("tags").toObject().value("copyright").toArray().first().toString(),
                  QStringLiteral("fate"));
     }
 
     void pageUrl()
     {
-        QCOMPARE(postPageUrl(QStringLiteral("5")),
+        QCOMPARE(postPageUrl({QStringLiteral("gelbooru"), QStringLiteral("5")}),
                  QStringLiteral("https://gelbooru.com/index.php?page=post&s=view&id=5"));
+    }
+
+    void pageUrlFollowsSource()
+    {
+        DownloadedPost p = post();
+        p.source = QStringLiteral("rule34.xxx");
+        p.id = QStringLiteral("9");
+        const QJsonObject o = QJsonDocument::fromJson(sidecarJson(p)).object();
+        QCOMPARE(o.value("panbooru").toObject().value("page").toString(),
+                 QStringLiteral("https://rule34.xxx/index.php?page=post&s=view&id=9"));
     }
 
     void xmpEscapesAndLists()

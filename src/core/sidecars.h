@@ -32,8 +32,6 @@ struct DownloadedPost {
     bool embedded = false;
 };
 
-/// `https://gelbooru.com/index.php?page=post&s=view&id=<id>` (public, built from the id).
-QString postPageUrl(const QString &id);
 /// gallery-dl-shaped JSON with a `panbooru` object.
 QByteArray sidecarJson(const DownloadedPost &post);
 /// XMP with `dc:subject`, `digiKam:TagsList`, `lr:hierarchicalSubject` and `xmp:Identifier`

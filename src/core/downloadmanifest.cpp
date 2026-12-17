@@ -1,5 +1,7 @@
 #include "downloadmanifest.h"
 
+#include "core/postkey.h"
+
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -35,7 +37,7 @@ QJsonObject postJson(const DownloadedPost &p)
     QJsonObject o{{"source", p.source}, {"id", p.id},         {"md5", p.md5},
             {"sha256", p.sha256}, {"size", p.size},     {"mime", p.mime},
             {"width", p.width},   {"height", p.height}, {"rating", p.rating},
-            {"score", p.score},   {"tags", tags},       {"page", postPageUrl(p.id)},
+            {"score", p.score},   {"tags", tags},       {"page", postPageUrl({p.source, p.id})},
             {"file", p.file},     {"sidecars", QJsonArray::fromStringList(p.sidecars)}};
     if (p.embedded)
         o.insert(QStringLiteral("embedded"), true);

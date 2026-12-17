@@ -1,0 +1,27 @@
+#pragma once
+
+#include <QString>
+
+namespace panbooru::core
+{
+
+inline const QString kGelbooru = QStringLiteral("gelbooru");
+
+/// A post's identity across boorus: its booru and the booru's own id. The text form is the
+/// opaque key used outside `src/backend/source/`: `123` on Gelbooru, `rule34.xxx:123` elsewhere.
+struct PostKey {
+    QString booru = kGelbooru; ///< "gelbooru", else the site's host ("rule34.xxx")
+    QString id;                ///< the booru's own id
+
+    /// No ':' (or an empty booru before it) means Gelbooru; splits at the last ':'.
+    static PostKey parse(const QString &key);
+    /// The bare id on Gelbooru; "" when the id is empty.
+    QString toString() const;
+    bool operator==(const PostKey &) const = default;
+};
+
+/// `https://gelbooru.com/...` or `https://<booru>/index.php?page=post&s=view&id=<id>`; "" when the
+/// booru is neither "gelbooru" nor a host name (a foreign source from an imported archive).
+QString postPageUrl(const PostKey &post);
+
+} // namespace panbooru::core

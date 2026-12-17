@@ -119,7 +119,10 @@ private slots:
         QCOMPARE(viewerDownloadName("123", "i1", "image/png"), QString("123.png"));
         QCOMPARE(viewerDownloadName("", "i1", "video/webm"), QString("i1.webm"));
         QCOMPARE(viewerDownloadName("5", "", "application/x-unknown"), QString("5"));
+        QCOMPARE(viewerDownloadName("rule34.xxx:5", "x", "image/png"), QString("5.png"));
         QCOMPARE(viewerExternalUrl("7", "x"), QString("https://gelbooru.com/index.php?page=post&s=view&id=7"));
+        QCOMPARE(viewerExternalUrl("rule34.xxx:7", "x"),
+                 QString("https://rule34.xxx/index.php?page=post&s=view&id=7"));
     }
     void qmlFacade()
     {

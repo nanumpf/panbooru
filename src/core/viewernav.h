@@ -34,11 +34,12 @@ struct ViewerAfterRemoval {
 };
 ViewerAfterRemoval viewerAfterRemoval(const QStringList &ids, const QString &removedId);
 
-/// File name for downloading a post's original: its Gelbooru id (else the library id) plus the
-/// extension for `mediaType` (none for unknown types).
+/// File name for downloading a post's original: its booru's own id (else the library id) plus the
+/// extension for `mediaType` (none for unknown types). `remoteId` is a post key.
 QString viewerDownloadName(const QString &remoteId, const QString &id, const QString &mediaType);
 
-/// The post's page on Gelbooru.
+/// The post's page on its booru (`remoteId` is a post key; else the library id is taken as a
+/// Gelbooru id).
 QString viewerExternalUrl(const QString &remoteId, const QString &id);
 
 } // namespace panbooru::core
