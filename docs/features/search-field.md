@@ -249,8 +249,10 @@ gallery shows the quiet **No results**.
 
 ## Phases
 
-1. **Colors** (2–3 days): tokenizer and vectors, category map, `TextEdit` switch, highlighter.
-2. **Count** (2 days): `totalCount` zero fix, `SourceService::count` with cache, bucket and lane,
-   field slot and states.
-3. **Zero hints** (2–3 days): unknown-tag culprit with suggestion, tooltip, autocomplete *Did you
-   mean* row; then conflicts via leave-one-out and the filter case.
+Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is open question n above.
+
+| Phase | Scope | Agent | Owner | Risk |
+|---|---|---|---|---|
+| 1. Colors | Tokenizer and vectors, category map, `TextEdit` switch, highlighter | Done | | |
+| 2. Count | `totalCount` zero fix, `SourceService::count` with cache, bucket and lane, field slot and states | S | Q1, Q4; light feel | `live` |
+| 3. Zero hints | Unknown-tag culprit with suggestion, tooltip, autocomplete *Did you mean* row; then conflicts via leave-one-out and the filter case | M | Q2, Q5; light feel | `live` |

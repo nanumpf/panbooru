@@ -211,9 +211,10 @@ for anyone who turned prefetch off on purpose (a value of 0 keeps prefetch off).
 
 ## Phases and effort
 
-1. **Make warm real** (about 1 day): the existing plan through `DerivativeService` with priority
-   and cancellation, and pre-decoding of the next post. Expected to remove most hiccups.
-2. **Meter and planner** (about 4 days): `bandwidthmeter`, `prefetchplanner` with unit tests,
-   `ViewerPrefetch`, Balanced mode, and the Settings migration.
-3. **UI and bench** (about 2 days): low-tier chip, O key, debug overlay, `bench_viewerprefetch`
-   with the fake upstream.
+Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is open question n above.
+
+| Phase | Scope | Agent | Owner | Risk |
+|---|---|---|---|---|
+| 1. Make warm real | The existing plan through `DerivativeService` with priority and cancellation, pre-decoding of the next post | Done | | |
+| 2. Meter and planner | `bandwidthmeter`, `prefetchplanner` with unit tests, `ViewerPrefetch`, Balanced mode, the Settings migration | M | Q2, Q3, Q4 | `live` (Q1, Q3) |
+| 3. UI and bench | Low-tier chip, O key, debug overlay, `bench_viewerprefetch` with the fake upstream | S | Q5; light feel | None |

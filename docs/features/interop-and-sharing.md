@@ -326,11 +326,15 @@ sheet, so the second option costs little.
 
 ## Phases and effort
 
-1. **Files export** (template, safe names, XMP/JSON/txt sidecars, export task, ZIP64, the Export sheet
-   with only Files enabled): ~1.5 weeks.
-2. **Light share** (link and `.panbooru` file, preview sheet, `id-list` import kind, Import sheet with
-   the Panbooru source, URL scheme and file association on macOS and Linux): ~1.5 weeks.
-3. **Package** (`panbooru-album-1` write and read, streaming `ZipReader`): ~1 week.
-4. **CBZ** (~3 days), then **Web gallery** (~1 week, including escaping tests and three browsers).
-5. **Imports from other apps**: folder sidecars first (~1 week, after the local-post decision), then
-   Hydrus Client API (~1 week), then Eagle `.library` (~4 days).
+Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is open question n above.
+
+| Phase | Scope | Agent | Owner | Risk |
+|---|---|---|---|---|
+| 1. Files export | Template, safe names, XMP/JSON/txt sidecars, export task, ZIP64, the Export sheet with only Files enabled (sidecars and embedding exist from search downloads) | M | Light feel | None |
+| 2. Light share | Link and `.panbooru` file, preview sheet, `id-list` import kind, Import sheet with the Panbooru source, URL scheme and file association on macOS and Linux | L | Q3, Q5, Q6; light feel | `platform`, `live` (Q3) |
+| 3. Package | `panbooru-album-1` write and read, streaming `ZipReader` | M | None | None |
+| 4a. CBZ | CBZ export | S | Q7 | `live` (Komga, Kavita) |
+| 4b. Web gallery | Offline web gallery, escaping tests, three browsers | M | Light feel | None |
+| 5a. Folder import | gallery-dl and similar folders with sidecars, after the local-post decision | M | Q1, Q2 | `migration` (local posts) |
+| 5b. Hydrus | Hydrus Client API import | M | Q4 | `network`, `live` |
+| 5c. Eagle | Eagle `.library` import | S | None | None |

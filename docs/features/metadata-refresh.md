@@ -223,7 +223,11 @@ rows that would *reveal* a post (→ General) are omitted; they wait for a norma
 
 ## Phases and effort
 
-1. Schema, `metadatadiff`, single-post manual refresh in the viewer, deleted detection (≈4 days).
-2. Change card, history, Use, held changes and review dialog, safe-mode stricter rating (≈4 days).
-3. Batched library/album refresh task, Tasks integration, Settings > Library (≈3 days).
-4. Background trickle, on-open checks, hover chip, album-info count and filter (≈2 days).
+Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is open question n above.
+
+| Phase | Scope | Agent | Owner | Risk |
+|---|---|---|---|---|
+| 1. Single post | Schema, `metadatadiff`, manual refresh of one post in the viewer, deleted detection | M | Q2 | `migration`, `live` (Q1) |
+| 2. Review | Change card, history, Use, held changes and review dialog, safe-mode stricter rating | M | Q4; light feel | `invariant` (safe mode) |
+| 3. Batched refresh | Library and album refresh task, Tasks integration, Settings > Library | M | Q3 (tuned on the real library) | `live` |
+| 4. Background | Background trickle, on-open checks, hover chip, album-info count and filter | S | Light feel | None |

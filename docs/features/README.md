@@ -34,6 +34,45 @@ follow. They use abstract placeholder art, never library content.
 Research notes behind these: [boorus](research/boorus.md) (25 sites by engine, API facts, adapter
 order), [interop formats](research/interop.md), [Gelbooru API, SauceNAO and models](research/gelbooru-and-models.md).
 
+## Effort
+
+AI agents write the code, so phases are not estimated in developer days. Each phase gives three
+things instead: how long an agent gets, how much of the owner's time it needs, and its risks.
+
+**Agent size.** The size is also the agent's time box. An agent that reaches twice its box
+stops, commits nothing half-finished and reports what is blocking it, so the phase can be
+re-planned or split.
+
+| Size | What it is | Time box | Calibration (built, agent time from the commit history) |
+|---|---|---|---|
+| XS | A direct change, no plan | 30 min | Album picker split list (about 0.2 h); safe-mode tag suggestions (about 0.3 h) |
+| S | One short plan | 2 h | Gelbooru notes (about 1.3 h); phone layout, first part (about 1.5 h) |
+| M | One full plan with tests and a review | 4 h | Tag blacklist (about 3.5 h); search downloads (about 3.4 h); gesture physics (about 3.4 h, before tuning) |
+| L | Several plans, or tracks in parallel worktrees | 1 day | Compose app milestones 1 and 2 (about 3.9 h, in parallel) |
+| XL | Too big for one go | | Split it until every part is L or smaller |
+
+Agent time was measured between commits, leaving out gaps over 90 minutes, so the
+figures leave out the design work before the first commit. Lines of code do not predict the
+size: the Compose milestones added 17,000 lines in about the time gesture physics took for 3,500.
+
+**Owner time.** This is the scarce part.
+
+- **Decisions:** the design's open questions that must be answered before or while building,
+  written as Q1, Q2 and so on.
+- **Feel:** none; **light** (one look in the running app); **heavy** (motion, gestures or layout
+  that will be tuned over several rounds after the build, like the viewer swipe).
+
+**Risk flags.** These decide how the work is checked, not how long it takes:
+
+| Flag | Meaning | Check |
+|---|---|---|
+| `migration` | Changes the schema | Try it on a copy of the library first (AGENTS.md) |
+| `network` | Adds a host to the destination policy or a new kind of request | Review the policy change on its own |
+| `dependency` | Adds a library or a model download | Owner approves the size and packaging |
+| `live` | Behavior of an outside service is unverified (Gelbooru, SauceNAO, Hydrus, Komga) | Check against the real service before building on it |
+| `platform` | macOS-, Linux- or Android-specific code | Build and run on each platform it touches |
+| `invariant` | Touches an AGENTS.md invariant (safe mode, secrets, QML and URLs, TypeScript parity) | A separate review agent |
+
 ## Problems in the current code found along the way
 
 Found independent of any feature. Two are fixed; the other four are still real (17 December 2026):

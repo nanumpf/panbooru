@@ -304,10 +304,13 @@ Otherwise the template without it is used.
 
 ## Phases and effort
 
-1. **Scoring core** (`core/taste`) with unit tests and a bench on 50k synthetic items: 2 days.
-2. **Service, migration, cache, dismissals, search log, count cache:** 2–3 days.
-3. **Shelf UI** (cards, groups, Show others, collapse, early and empty states, Settings switch),
-   plus lazy previews and the prefetch handover to `ExploreSearch`: 3–4 days.
-4. **Why popover, context menu, keyboard navigation, empty-field dropdown:** 2 days.
+Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is open question n above.
 
-Total: about 2 weeks. Phases 1–3 alone are a shippable v1.
+| Phase | Scope | Agent | Owner | Risk |
+|---|---|---|---|---|
+| 1. Scoring core | `core/taste` with unit tests and a bench on 50k synthetic items | S | Q4 (tuned later) | None |
+| 2. Service | Service, migration, cache, dismissals, search log, count cache | M | Q1 | `migration` |
+| 3. Shelf UI | Cards, groups, Show others, collapse, early and empty states, Settings switch; lazy previews and the prefetch handover to `ExploreSearch` | M | Q2, Q3; heavy feel | None |
+| 4. Extras | Why popover, context menu, keyboard navigation, empty-field dropdown | S | Light feel | None |
+
+Phases 1–3 alone are a shippable v1.

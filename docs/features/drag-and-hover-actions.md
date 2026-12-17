@@ -163,8 +163,11 @@ new state, no toast; the eyes are on the tile anyway:
 
 ## Phases and effort
 
-1. **Hover shortcuts** (S): target resolver, W/S/Shift+S/Mod+S in galleries (done), tile pulse
-   and pill (not yet: the tile shows the new heart and album state).
-2. **Drag-out with local files** (M): export call, uri-list, ghost stack, remove `text/plain`.
-3. **Drop and paste links** (S): parser, overlay, child view.
-4. **macOS file promises for originals** (M).
+Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is open question n above.
+
+| Phase | Scope | Agent | Owner | Risk |
+|---|---|---|---|---|
+| 1. Hover shortcuts | Target resolver and W/S/Shift+S/Mod+S in galleries are done; the tile pulse and pill are left | XS | Decide whether the pulse stays (new UI has no animations); light feel | None |
+| 2. Drag-out with local files | Export call and uri-list are done, `text/plain` is gone; the fanned ghost stack is left | XS | Light feel | None |
+| 3. Drop and paste links | Parser, overlay, child view | S | Q3 | `live` (Q3) |
+| 4. macOS file promises for originals | File promises for originals not yet downloaded | M | Q1 | `platform` |

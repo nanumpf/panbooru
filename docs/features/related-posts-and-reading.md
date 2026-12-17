@@ -207,9 +207,10 @@ default.
 
 ## Phases and effort
 
-1. **Strip and card for families** (about 3 days): normalize fields, `family()`, strip, card,
-   [ and ] keys.
-2. **Reading mode for families and `pool:` queries** (about 4 days): `ReaderView` Scroll and
-   Pages, positions table, Read in the search row.
-3. **Pool discovery from the post page** (about 3 days plus policy review): HTML fetch, parser,
-   cache table, pool row in the card.
+Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is open question n above.
+
+| Phase | Scope | Agent | Owner | Risk |
+|---|---|---|---|---|
+| 1. Families | Normalize `parent_id` and `has_children`, `family()`, strip, card, [ and ] keys | S | Q1 (measure first); light feel | `live` |
+| 2. Reading mode | `ReaderView` Scroll and Pages for families and `pool:` queries, positions table, Read in the search row | M | Q4, Q5; heavy feel | `migration` |
+| 3. Pool discovery | HTML fetch of the post page, parser, cache table, pool row in the card | M | Q2, Q3 | `network`, `live`, `migration` |

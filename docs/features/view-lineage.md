@@ -178,9 +178,12 @@ The spec rules stay; lineage only adds family coherence:
 
 ## Phases and effort
 
-1. **Model and placement** (S): `parentId`, `lastActiveAt`, insertion below parent, promotion on
-   close, checkpoint round trip, tests. Indent in the sidebar.
-2. **Hover lines and breadcrumb tooltip** (S).
-3. **Close branch / others / stale, grouped closed history, Undo toast** (M).
-4. **Go to view (Mod+K)** (S).
-5. **Family drag reorder** (M), after the existing view drag-reorder lands.
+Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is open question n above.
+
+| Phase | Scope | Agent | Owner | Risk |
+|---|---|---|---|---|
+| 1. Model and placement | `parentId`, `lastActiveAt`, insertion below parent, promotion on close, checkpoint round trip, tests; indent in the sidebar | S | Q3 | None |
+| 2. Hover lines | Hover lines and breadcrumb tooltip | S | Light feel | None |
+| 3. Closing | Close branch, others and stale; grouped closed history; Undo toast | M | Q2, Q4; light feel | None |
+| 4. Go to view | Now the command palette's Views section (see README, Settled between designs) | XS | Q1 | None |
+| 5. Family drag reorder | Moving a family with the existing view drag-reorder | M | Heavy feel | None |

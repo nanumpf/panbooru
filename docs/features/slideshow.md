@@ -198,7 +198,9 @@ A **Slideshow** section after Playback. The two screensaver rows ship in phase 2
 
 ## Phases and effort
 
-1. **Slideshow** (about 3 days): controller, bar, interval list, video rules, P, context menu,
-   sleep inhibit, Settings rows.
-2. **Screensaver and collection Random fix** (about 2 days): idle filter, source picker, restore
-   state, seeded hash and vector.
+Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is open question n above.
+
+| Phase | Scope | Agent | Owner | Risk |
+|---|---|---|---|---|
+| 1. Slideshow | Controller, bar, interval list, video rules, P, context menu, sleep inhibit, Settings rows | M | Q2, Q4; heavy feel | `platform` (sleep inhibit) |
+| 2. Screensaver and Random fix | Idle filter, source picker, restore state; seeded hash for collection Random and its vector | S | Q1, Q3; light feel | `invariant` (breaks TypeScript parity, Q1) |

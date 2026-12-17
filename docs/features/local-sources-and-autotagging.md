@@ -426,12 +426,12 @@ are Similarweb estimates for October 2026 (visits per month).
 
 ## 9. Phases and effort
 
-S is days, M is one to two weeks, L is several weeks.
+Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is open question n above.
 
-| Phase | Scope | Size |
-|---|---|---|
-| 1. Local folders | Folder dialog, scan, hash, clone or copy, linked mode, dedupe, subfolder albums, watcher, gallery-dl sidecars, Gelbooru `md5:` linking, provenance line, Sources settings | M |
-| 2. SauceNAO | `SafeFetcher::post`, the `saucenao.com` profile, key in `SecretStore`, durable queue that reads its limits from responses, linking, review page, task cards | M |
-| 3. Tagger | ONNX Runtime, model download with SHA-256, inference worker, machine tags (keep, remove, Keep all), rating head, alias table, Danbooru-id → md5 bridge, "Larger on Gelbooru" | L |
-| 4. Source seam | `SourceAdapter` extracted from `GelbooruClient`, dapi profiles (rule34.xxx, safebooru.org), source picker, sidebar cue, source in saved searches and imports | M |
-| 5. More adapters | Danbooru 2 (+ AIBooru), e621 variant, Moebooru | M each |
+| Phase | Scope | Agent | Owner | Risk |
+|---|---|---|---|---|
+| 1. Local folders | Folder dialog, scan, hash, clone or copy, linked mode, dedupe, subfolder albums, watcher, gallery-dl sidecars, Gelbooru `md5:` linking, provenance line, Sources settings | L | Q5, Q7, Q8; the local-post decision (interop Q1) | `migration`, `platform`, `live` (Q8) |
+| 2. SauceNAO | `SafeFetcher::post`, the `saucenao.com` profile, key in `SecretStore`, durable queue that reads its limits from responses, linking, review page, task cards | M | Q1, Q2 | `network`, `live`, `invariant` (key in `SecretStore`) |
+| 3. Tagger | ONNX Runtime, model download with SHA-256, inference worker, machine tags (keep, remove, Keep all), rating head, alias table, Danbooru-id to md5 bridge, "Larger on Gelbooru" | L | Q3, Q4, Q6 | `dependency`, `network`, `migration` |
+| 4. Source seam | `SourceAdapter` extracted from `GelbooruClient`, dapi profiles (rule34.xxx, safebooru.org), source picker, sidebar cue, source in saved searches and imports | L | None | `network`, `live`, `invariant` (safe mode per source) |
+| 5. More adapters | Danbooru 2 (+ AIBooru), e621 variant, Moebooru | M each | None | `network`, `live` |

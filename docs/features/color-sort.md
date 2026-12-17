@@ -140,9 +140,11 @@ paging behave exactly like "Date added".
 
 ## Phases and effort
 
-1. **Palette core** (S): Lab k-means, keys and bins in `src/core`, unit tests and a bench.
-2. **Library colors** (M): migration, compute on thumb creation, backfill job.
-3. **Collection sorts and filter** (S): SQL order and filter, popover radios, swatch row, in-field
-   swatch.
-4. **Explore arrangement and filter** (M): remote palette cache, arrange call, paused infinite
-   scroll with Load more, checkpoint fields.
+Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is open question n above.
+
+| Phase | Scope | Agent | Owner | Risk |
+|---|---|---|---|---|
+| 1. Palette core | Lab k-means, keys and bins in `src/core`, unit tests and a bench | S | Q3, Q4 | None |
+| 2. Library colors | Migration, compute on thumb creation, backfill job | M | None | `migration` |
+| 3. Collection sorts and filter | SQL order and filter, popover radios, swatch row, in-field swatch | S | Light feel | None |
+| 4. Explore arrangement and filter | Remote palette cache, arrange call, paused infinite scroll with Load more, checkpoint fields | M | Q1, Q2; light feel | `live` (thumb fetch load) |

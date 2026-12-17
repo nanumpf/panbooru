@@ -241,11 +241,11 @@ search; no previews or thumbnails beyond album covers; no nested menus except th
 
 ## Phases
 
-1. **Switcher** (3 days): fuzzy matcher, model with views, albums, Favorites, saved searches and
-   settings; recents and frecency; Cmd+K, menu item, popup.
-2. **Actions** (2–3 days): registry with shortcut ids and context predicates; `>` mode; the
-   existing actions wired; the new small actions (Close other views, Duplicate view, Shuffle,
-   Retry failed, Back up now).
-3. **Scopes** (2 days): album/Favorites scope with scoped completion and local count; workspaces
-   scope; tag fallback row.
-4. **Viewer context** (1 day): This post, Search from this post.
+Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is open question n above.
+
+| Phase | Scope | Agent | Owner | Risk |
+|---|---|---|---|---|
+| 1. Switcher | Fuzzy matcher, model with views, albums, Favorites, saved searches and settings; recents and frecency; Cmd+K, menu item, popup | M | Q2, Q4, Q5; heavy feel | None |
+| 2. Actions | Registry with shortcut ids and context predicates; `>` mode; the existing actions wired; the new small actions (Close other views, Duplicate view, Shuffle, Retry failed, Back up now) | M | Q1; light feel | None |
+| 3. Scopes | Album/Favorites scope with scoped completion and local count; workspaces scope; tag fallback row | S | Light feel | None |
+| 4. Viewer context | This post, Search from this post | XS | Q3 | `invariant` (a Gelbooru URL through QML) |

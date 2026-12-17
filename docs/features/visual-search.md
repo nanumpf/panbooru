@@ -233,11 +233,13 @@ decoding, so it never competes with scrolling (budget: NATIVE-PLAN section 14).
 
 ## Phases and effort
 
-| Phase | Scope | Size |
-|---|---|---|
-| 1. Index | `vision/` service, ONNX Runtime integration, model download task, indexing job, schema v6, Settings section, perceptual hashes. Bench in `tests/bench_vision.cpp` (encode time, 100k scan). | M |
-| 2. More like this | Similar card, M, context menu, Similar view (sidebar kind, scope, tag filters, divider), remote-post on-the-fly embed, near-identical notice. | M |
-| 3. Album suggestion | Centroids, picker label, viewer hint, setting. | S |
-| 4. Find by image | Drop target, clipboard paste, dropped-seed views. | S |
+Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is open question n above.
+
+| Phase | Scope | Agent | Owner | Risk |
+|---|---|---|---|---|
+| 1. Index | `vision/` service, ONNX Runtime integration, model download task, indexing job, schema migration, Settings section, perceptual hashes; bench in `tests/bench_vision.cpp` (encode time, 100k scan) | L | Q2, Q4, Q7 | `dependency`, `network`, `migration`, `platform` |
+| 2. More like this | Similar card, M, context menu, Similar view (sidebar kind, scope, tag filters, divider), remote-post on-the-fly embed, near-identical notice | M | Q1, Q5, Q6; light feel | None |
+| 3. Album suggestion | Centroids, picker label, viewer hint, setting | S | Q3; light feel | None |
+| 4. Find by image | Drop target, clipboard paste, dropped-seed views | S | Light feel | None |
 
 Phases 2–4 depend on 1 and are otherwise independent.

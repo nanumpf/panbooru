@@ -162,6 +162,10 @@ away; history after a quiet period is reached from Settings.
 
 ## Phases and effort
 
-1. Stats queries and album info panel (≈3 days).
-2. Storage page with the bars and growth chart (≈2 days).
-3. Task history table, Tasks page, popover footer (≈2-3 days).
+Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is open question n above.
+
+| Phase | Scope | Agent | Owner | Risk |
+|---|---|---|---|---|
+| 1. Album info | Stats queries and the album info panel | M | Q1; light feel | `invariant` (safe-mode counts) |
+| 2. Storage page | Bars, albums by size, growth chart, directory walk | M | Q2, Q4; light feel | None |
+| 3. Tasks page | Task history table, Tasks page, popover footer | M | Q3; light feel | `migration` |
