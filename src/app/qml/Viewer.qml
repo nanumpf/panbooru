@@ -201,6 +201,9 @@ FocusScope {
     /// Backdrop parallax: inside its column (which moves with the post) the blurred picture lags
     /// behind by this share of the slide, so it reads as a farther layer.
     readonly property real backdropParallax: 0.4
+    /// How far the backdrop picture may shift: the widest swipe span (no info panel), so toggling
+    /// the panel does not resize, and so move, the blurred picture.
+    readonly property real backdropOverscan: (stage.width + 24) * backdropParallax
     /// Rubber-banding past the first or last post: no neighbor slides in, and the background stays
     /// put (only the post moves), so no void opens beside it.
     readonly property bool swipeAtEnd: slideX !== 0
@@ -1069,7 +1072,7 @@ FocusScope {
         clip: true
         transform: Translate { x: root.swipeAtEnd ? 0 : root.slideX }
         shift: root.swipeAtEnd ? 0 : -root.slideX * root.backdropParallax
-        overscan: root.swipeSpan * root.backdropParallax
+        overscan: root.backdropOverscan
     }
     // A swipe preview's backdrop: a neighbor's, sliding in beside the current one, or (`side` 0)
     // the landed post's, standing in over the stage's. It switches at once: no crossfade between
@@ -1095,7 +1098,7 @@ FocusScope {
             source: swipeBackdrop.preview.thumbUrl
             quickLoadMs: 1000000
             shift: -at * root.backdropParallax
-            overscan: root.swipeSpan * root.backdropParallax
+            overscan: root.backdropOverscan
         }
         Rectangle {
             visible: swipeBackdrop.side !== 0
