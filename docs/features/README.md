@@ -3,7 +3,7 @@
 Design proposals for Panbooru written on 1 December 2026, after the owner reviewed a first list of
 ideas. Each document covers what the owner asked for, the design with mockups, how it fits the
 architecture (see [NATIVE-PLAN.md](../NATIVE-PLAN.md)), alternatives, open questions and rough
-phases. Implemented so far: [Search downloads](search-downloads.md).
+phases. The Status column was last checked against the code on 17 December 2026.
 
 Mockups are QML built from the app's real `Panbooru` module and rendered to PNG; see
 [mockups/README.md](mockups/README.md) for the kit, the render command and the UI principles they
@@ -11,42 +11,43 @@ follow. They use abstract placeholder art, never library content.
 
 ## Features
 
-| Feature | Headline decision | Mockups |
-|---|---|---|
-| [For you](for-you.md) | A shelf at the top of a blank New search view, grouped as artists, characters, tag combinations and "from your albums". Every card gives one reason ("You've saved 41 posts by wlop"). Scored by how much more often you save a tag than Gelbooru has it, weighted toward recent saves. | 5 |
-| [Visual search](visual-search.md) | A "Similar" card in the viewer panel and a Similar view. Quiet album suggestions and dropping an image to search by it. ONNX Runtime on a low-priority worker; brute-force search over fp16 vectors. | 9 |
-| [Search field](search-field.md) | Tags colored by category as plain text (no pills). A live count beside the filter icons. For zero results, "No posts" in the count plus a wavy underline on the tag that causes it, with a hover explanation. | 6 |
-| [Command palette](command-palette.md) | Cmd+K over views (open and recently closed), albums (Tab searches inside one), saved searches, settings and context actions. `>` filters to actions; shortcut caps follow the user's bindings. | 5 |
-| [View lineage](view-lineage.md) | Children are indented under their parent, and connecting lines show only while a family is hovered. Close branch, Close others and "close stale views". Closing a parent moves its children up. | 4 |
-| [Tag blacklist](tag-blacklist.md) | One tag per line, in a global list and a per-workspace list, with a per-workspace switch for the global one. Gelbooru searches send the tags as `-tag` (fixed per search, so totals and review progress stay exact); albums and favorites blur matches. | 5 |
-| [Metadata refresh](metadata-refresh.md) | Hybrid: small tag changes apply automatically as revisions. Rating changes, replaced files and large tag removals wait for review. "Deleted on Gelbooru" after two clean checks at least 24 h apart. Safe mode uses the stricter rating. | 6 |
-| [Library stats and tasks](library-stats-and-jobs.md) | An info panel per album (space used only by that album vs shared). A Storage page with a size breakdown, albums by size and growth per month. A separate Tasks page with running, failed and finished tasks, reached from the task strip. | 4 |
-| [Related posts and reading](related-posts-and-reading.md) | A glass strip of parent and child posts that appears only when relations exist. A reading mode that scrolls or turns pages. Pools have no API: `pool:<id>` works, membership needs the HTML page. | 4 |
-| [Slideshow](slideshow.md) | No shuffle toggle: it plays the view's order, and Random sort already exists. Auto-hiding glass bar, a hairline progress line, videos play to the end (capped), an in-app idle screensaver. | 4 |
-| [Smart prefetch](smart-prefetch.md) | Neighbor warming is a no-op today; making it real is phase 1. Then a prediction based on viewing direction and dwell time, a bandwidth estimate per host, and choosing the image size from the expected wait. A quiet "Sample" chip; one "Image quality" setting. | 2 |
-| [Color sort and filter](color-sort.md) | Hue and Brightness in the sort popover (Explore: loaded posts only; collections: the whole library), plus 11 color swatches to filter by. | 3 |
-| [Album picker](album-picker.md) | Albums the post is in above a separator line, the rest below; no check marks. Quick add owns each row's right edge. A focused "Find or create album" field; clicks show at once and save in order. | 1 |
-| [Drag and hover actions](drag-and-hover-actions.md) | Keys act on the hovered tile, or on the whole selection when it is under the pointer. Drag tiles out as files; drop or paste Gelbooru links to open them. | 4 |
-| [Export, import and sharing](interop-and-sharing.md) | One Export sheet (Files with sidecars, CBZ, Web gallery, Panbooru) and one Import sheet (Panbooru, Hydrus, Eagle, gallery-dl folder). Album sharing as a small link file (default) or a full package. | 7 |
-| [Search downloads](search-downloads.md) | Download a whole search or saved search into a plain folder, in Downloads or a chosen folder, never into the library. A durable task that walks by id (past Gelbooru's 20,000-post cap), pauses and resumes. A Panbooru manifest makes the folder importable into another Panbooru. | 0 |
-| [Local folders, auto-tagging, other boorus](local-sources-and-autotagging.md) | Folders are copied in (an APFS clone). The tagger suggests tags at once, and a SauceNAO match (opt-in per folder) replaces them with the real Gelbooru post. A review screen handles uncertain matches. | 7 |
+| Feature | Status | Headline decision | Mockups |
+|---|---|---|---|
+| [For you](for-you.md) | Not started | A shelf at the top of a blank New search view, grouped as artists, characters, tag combinations and "from your albums". Every card gives one reason ("You've saved 41 posts by wlop"). Scored by how much more often you save a tag than Gelbooru has it, weighted toward recent saves. | 5 |
+| [Visual search](visual-search.md) | Not started | A "Similar" card in the viewer panel and a Similar view. Quiet album suggestions and dropping an image to search by it. ONNX Runtime on a low-priority worker; brute-force search over fp16 vectors. | 9 |
+| [Search field](search-field.md) | Partly built: colored tags and OR groups. Live count and zero-result hints are left. | Tags colored by category as plain text (no pills). A live count beside the filter icons. For zero results, "No posts" in the count plus a wavy underline on the tag that causes it, with a hover explanation. | 6 |
+| [Command palette](command-palette.md) | Not started | Cmd+K over views (open and recently closed), albums (Tab searches inside one), saved searches, settings and context actions. `>` filters to actions; shortcut caps follow the user's bindings. | 5 |
+| [View lineage](view-lineage.md) | Not started | Children are indented under their parent, and connecting lines show only while a family is hovered. Close branch, Close others and "close stale views". Closing a parent moves its children up. | 4 |
+| [Tag blacklist](tag-blacklist.md) | Built, without the alias and unknown-tag check | One tag per line, in a global list and a per-workspace list, with a per-workspace switch for the global one. Gelbooru searches send the tags as `-tag` (fixed per search, so totals and review progress stay exact); albums and favorites blur matches. | 5 |
+| [Metadata refresh](metadata-refresh.md) | Not started (only tag categories refresh) | Hybrid: small tag changes apply automatically as revisions. Rating changes, replaced files and large tag removals wait for review. "Deleted on Gelbooru" after two clean checks at least 24 h apart. Safe mode uses the stricter rating. | 6 |
+| [Library stats and tasks](library-stats-and-jobs.md) | Partly built: the task popover lists failures first and a Recent section. Album info, Storage and the Tasks page are left. | An info panel per album (space used only by that album vs shared). A Storage page with a size breakdown, albums by size and growth per month. A separate Tasks page with running, failed and finished tasks, reached from the task strip. | 4 |
+| [Related posts and reading](related-posts-and-reading.md) | Not started | A glass strip of parent and child posts that appears only when relations exist. A reading mode that scrolls or turns pages. Pools have no API: `pool:<id>` works, membership needs the HTML page. | 4 |
+| [Slideshow](slideshow.md) | Not started | No shuffle toggle: it plays the view's order, and Random sort already exists. Auto-hiding glass bar, a hairline progress line, videos play to the end (capped), an in-app idle screensaver. | 4 |
+| [Smart prefetch](smart-prefetch.md) | Partly built: neighbors preload (phase 1). Prediction, bandwidth meter and the Sample chip are left. | Neighbor warming was a no-op; making it real is phase 1. Then a prediction based on viewing direction and dwell time, a bandwidth estimate per host, and choosing the image size from the expected wait. A quiet "Sample" chip; one "Image quality" setting. | 2 |
+| [Color sort and filter](color-sort.md) | Not started | Hue and Brightness in the sort popover (Explore: loaded posts only; collections: the whole library), plus 11 color swatches to filter by. | 3 |
+| [Album picker](album-picker.md) | Built, except "Next after add" | Albums the post is in above a separator line, the rest below; no check marks. Quick add owns each row's right edge. A focused "Find or create album" field; clicks show at once and save in order. | 1 |
+| [Drag and hover actions](drag-and-hover-actions.md) | Partly built: hover keys and dragging files out. Tile pulse and pill, the fanned stack, dropping or pasting links and file promises are left. | Keys act on the hovered tile, or on the whole selection when it is under the pointer. Drag tiles out as files; drop or paste Gelbooru links to open them. | 4 |
+| [Export, import and sharing](interop-and-sharing.md) | Partly built: sidecars and embedded tags (through search downloads), importing a Panbooru download folder. The Export and Import sheets, sharing, CBZ, web gallery and other apps are left. | One Export sheet (Files with sidecars, CBZ, Web gallery, Panbooru) and one Import sheet (Panbooru, Hydrus, Eagle, gallery-dl folder). Album sharing as a small link file (default) or a full package. | 7 |
+| [Search downloads](search-downloads.md) | Built (13 December 2026) | Download a whole search or saved search into a plain folder, in Downloads or a chosen folder, never into the library. A durable task that walks by id (past Gelbooru's 20,000-post cap), pauses and resumes. A Panbooru manifest makes the folder importable into another Panbooru. | 0 |
+| [Local folders, auto-tagging, other boorus](local-sources-and-autotagging.md) | Not started | Folders are copied in (an APFS clone). The tagger suggests tags at once, and a SauceNAO match (opt-in per folder) replaces them with the real Gelbooru post. A review screen handles uncertain matches. | 7 |
 
 Research notes behind these: [boorus](research/boorus.md) (25 sites by engine, API facts, adapter
 order), [interop formats](research/interop.md), [Gelbooru API, SauceNAO and models](research/gelbooru-and-models.md).
 
 ## Problems in the current code found along the way
 
-These are real today, independent of any feature:
+Found independent of any feature. Two are fixed; the other four are still real (17 December 2026):
 
-- `ViewerSupport::warm()` is a no-op ("Cache warming went with the HTTP layer"). `neighborWarmPlan` is
-  computed and never carried out, so every step to a remote post fetches cold. ([smart-prefetch](smart-prefetch.md))
+- Fixed (`f107fba`): `ViewerSupport::warm()` was a no-op ("Cache warming went with the HTTP
+  layer"), so every step to a remote post fetched cold. The viewer preloads neighbors again.
+  ([smart-prefetch](smart-prefetch.md))
 - `gelboorunormalize.cpp` `totalCount()` drops `count == 0`, so a real zero looks the same as a missing
   count. ([search-field](search-field.md))
 - `gelboorunormalize.cpp` drops `parent_id` and `has_children`. ([related-posts-and-reading](related-posts-and-reading.md))
 - Saving the same post again after its tags changed on Gelbooru creates a second item, because the
   metadata hash includes the tags (`itemstore.cpp`). ([metadata-refresh](metadata-refresh.md))
-- The gallery drag puts post JSON on `text/plain`, which would paste raw JSON into other apps once
-  tiles can be dragged out. ([drag-and-hover-actions](drag-and-hover-actions.md))
+- Fixed: the gallery drag put post JSON on `text/plain`. It now carries the post payload and
+  `text/uri-list` only. ([drag-and-hover-actions](drag-and-hover-actions.md))
 - Collection Random sort with UUID ids only rotates about 16 groups, so reseeding barely changes the
   order. ([slideshow](slideshow.md))
 
