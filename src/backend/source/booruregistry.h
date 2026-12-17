@@ -67,9 +67,14 @@ public:
     void whenLoaded(std::function<void()> fn);
 
     /// A site being tried before it is added: its destinations go after the stored boorus until
-    /// cleared with nullopt. Stores nothing. A profile that `add` would refuse as BAD_REQUEST, or
-    /// with Gelbooru's id, is ignored (no probe).
-    void setProbe(std::optional<core::BooruProfile> candidate);
+    /// cleared with nullopt. Stores nothing. False (and no probe) for a candidate with Gelbooru's
+    /// id, one that `add` would refuse as BAD_REQUEST, or one whose hosts overlap a stored booru's
+    /// (as for `add`, switched-off boorus included). The overlap is checked again whenever the
+    /// destinations are computed: a probe that overlaps a booru loaded or added later (the probed
+    /// booru itself included) is dropped.
+    bool setProbe(std::optional<core::BooruProfile> candidate);
+    /// A booru's credentials were saved or cleared: emits `changed`, as `usable` may differ.
+    void credentialsChanged();
 
 signals:
     void changed();
@@ -83,6 +88,8 @@ private:
     /// Pushes the destinations and secret preloads, then emits `changed`.
     void publish();
     void pushDestinations();
+    /// One wait at a time for enabled boorus' keys still being read; `changed` once they are in.
+    void watchPendingKeys();
     QList<DestinationOptions> destinations() const;
     const Entry *find(const QString &id) const;
     Entry *find(const QString &id);
@@ -91,6 +98,7 @@ private:
     std::optional<core::BooruProfile> m_probe;
     bool m_started = false;
     bool m_loaded = false;
+    bool m_watchingKeys = false;
     bool m_running = false;
     std::deque<Op> m_ops;
 };

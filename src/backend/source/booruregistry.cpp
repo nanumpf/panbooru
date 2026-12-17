@@ -6,6 +6,7 @@
 #include "core/postkey.h"
 
 #include <QJsonDocument>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <memory>
 
@@ -74,14 +75,17 @@ bool settleDefault(QList<Entry> &entries)
 QList<Entry> loadEntries(QSqlDatabase &db)
 {
     QSqlQuery insert(db);
-    insert.exec(QStringLiteral(
-        "insert or ignore into boorus (id, profile, enabled, is_default, position) "
-        "values ('gelbooru', '{}', 1, 0, (select coalesce(min(position), 1) - 1 from boorus))"));
+    if (!insert.exec(QStringLiteral(
+            "insert or ignore into boorus (id, profile, enabled, is_default, position) values "
+            "('gelbooru', '{}', 1, 0, (select coalesce(min(position), 1) - 1 from boorus))")))
+        qCWarning(lcApi) << "Could not put back Gelbooru's booru row:" << insert.lastError().text();
 
     QList<Entry> entries;
+    QStringList overlapping;
     QSqlQuery q(db);
-    q.exec(QStringLiteral("select id, profile, enabled, is_default, icon from boorus "
-                          "order by id = 'gelbooru' desc, position, id"));
+    if (!q.exec(QStringLiteral("select id, profile, enabled, is_default, icon from boorus "
+                               "order by id = 'gelbooru' desc, position, id")))
+        qCWarning(lcApi) << "Could not read the stored boorus:" << q.lastError().text();
     while (q.next()) {
         const QString id = q.value(0).toString();
         Entry e;
@@ -98,7 +102,10 @@ QList<Entry> loadEntries(QSqlDatabase &db)
                 continue;
             }
             if (overlapsAny(*profile, entries)) {
+                // Switched off, so it doesn't come back on once the other booru is removed.
                 qCWarning(lcApi) << "Skipped a stored booru whose hosts overlap another booru";
+                if (e.enabled)
+                    overlapping << id;
                 continue;
             }
             e.profile = *profile;
@@ -109,6 +116,15 @@ QList<Entry> loadEntries(QSqlDatabase &db)
     if (entries.isEmpty() || entries.first().profile.id != core::kGelbooru)
         entries.prepend(gelbooruEntry()); // the insert failed: Gelbooru is always there
 
+    for (const QString &id : std::as_const(overlapping)) {
+        QSqlQuery off(db);
+        off.prepare(QStringLiteral("update boorus set enabled = 0 where id = ?"));
+        off.addBindValue(id);
+        if (!off.exec())
+            qCWarning(lcApi) << "Could not switch off an overlapping booru:"
+                             << off.lastError().text();
+    }
+
     if (settleDefault(entries)) {
         QString id;
         for (const Entry &e : entries)
@@ -117,7 +133,8 @@ QList<Entry> loadEntries(QSqlDatabase &db)
         QSqlQuery update(db);
         update.prepare(QStringLiteral("update boorus set is_default = (id = ?)"));
         update.addBindValue(id);
-        update.exec();
+        if (!update.exec())
+            qCWarning(lcApi) << "Could not store the default booru:" << update.lastError().text();
     }
     return entries;
 }
@@ -282,8 +299,13 @@ QList<DestinationOptions> BooruRegistry::destinations() const
 
 void BooruRegistry::pushDestinations()
 {
+    // A probe never shares a host with a stored booru, not even one added or loaded after it.
+    if (m_probe && overlapsAny(*m_probe, m_entries))
+        m_probe.reset();
     if (SafeFetcher *fetcher = backend().fetcher())
         fetcher->setDestinations(destinations());
+    else
+        qCWarning(lcApi) << "No fetcher to give the booru destinations to";
 }
 
 void BooruRegistry::publish()
@@ -296,26 +318,55 @@ void BooruRegistry::publish()
         const BooruSecretKeys k = secretKeys(e.profile.id);
         keys << k.userId << k.apiKey << k.validated;
     }
-    SecretStore &secrets = backend().secrets();
-    secrets.preload(keys);
-    QStringList pending;
-    for (const QString &key : std::as_const(keys))
-        if (secrets.pending(key))
-            pending << key;
-    // `usable` may change once the keys are read.
-    if (!pending.isEmpty())
-        secrets.whenLoaded(pending, this, [this] { emit changed(); });
+    backend().secrets().preload(keys);
+    watchPendingKeys();
     emit changed();
 }
 
-void BooruRegistry::setProbe(std::optional<core::BooruProfile> candidate)
+void BooruRegistry::watchPendingKeys()
 {
-    if (candidate && (candidate->id == core::kGelbooru || !roundTrips(*candidate))) {
-        qCWarning(lcApi) << "Ignored a booru candidate that could not be read";
-        candidate.reset();
+    if (m_watchingKeys)
+        return;
+    SecretStore &secrets = backend().secrets();
+    QStringList pending;
+    for (const Entry &e : std::as_const(m_entries)) {
+        if (!e.enabled)
+            continue;
+        const BooruSecretKeys k = secretKeys(e.profile.id);
+        for (const QString &key : {k.userId, k.apiKey})
+            if (secrets.pending(key))
+                pending << key;
+    }
+    if (pending.isEmpty())
+        return;
+    // `usable` may change once the keys are read. Keys preloaded meanwhile are picked up by the
+    // next wait.
+    m_watchingKeys = true;
+    secrets.whenLoaded(pending, this, [this] {
+        m_watchingKeys = false;
+        watchPendingKeys();
+        emit changed();
+    });
+}
+
+void BooruRegistry::credentialsChanged()
+{
+    watchPendingKeys();
+    emit changed();
+}
+
+bool BooruRegistry::setProbe(std::optional<core::BooruProfile> candidate)
+{
+    if (candidate && (candidate->id == core::kGelbooru || !roundTrips(*candidate) ||
+                      overlapsAny(*candidate, m_entries))) {
+        qCWarning(lcApi) << "Refused a booru candidate that could not be read or overlaps a booru";
+        m_probe.reset();
+        pushDestinations();
+        return false;
     }
     m_probe = std::move(candidate);
     pushDestinations();
+    return true;
 }
 
 void BooruRegistry::add(const core::BooruProfile &profile, const QByteArray &iconPng, Reply reply)

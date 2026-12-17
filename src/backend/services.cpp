@@ -20,6 +20,8 @@ namespace panbooru::backend
 
 void installServices(Backend &backend)
 {
+    // The registry pushes destinations to the fetcher once it has loaded (after `start`); the
+    // fetcher is created in SourceService's constructor, so it exists by then.
     backend.addService<BooruRegistry>();
     backend.addService<SourceService>();
     backend.addService<NotesService>();

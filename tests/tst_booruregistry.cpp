@@ -42,6 +42,31 @@ public:
     }
 };
 
+/// A file store whose keys can be held "being read", with the waits for them kept by the test.
+class HeldSecretStore : public FileSecretStore
+{
+public:
+    using FileSecretStore::FileSecretStore;
+    bool holding = false;
+    QList<std::function<void()>> waits;
+    bool readable(const QString &) const override { return !holding; }
+    bool pending(const QString &key) const override
+    {
+        return holding && key.startsWith(QLatin1String("booru."));
+    }
+    void whenLoaded(const QStringList &, QObject *, std::function<void()> done) override
+    {
+        waits.append(std::move(done));
+    }
+    void release()
+    {
+        holding = false;
+        const auto all = std::exchange(waits, {});
+        for (const auto &w : all)
+            w();
+    }
+};
+
 /// A backend over a data dir that outlives it, so a test can reopen the same library.
 struct Library {
     QTemporaryDir dir;
@@ -50,10 +75,10 @@ struct Library {
 
     DataPaths paths() const { return {dir.path() + "/data", dir.path() + "/cache"}; }
     /// Opens the backend without waiting for the registry to load.
-    void openOnly()
+    void openOnly(std::unique_ptr<SecretStore> secrets = nullptr)
     {
         backend.reset();
-        backend = std::make_unique<Backend>(paths());
+        backend = std::make_unique<Backend>(paths(), std::move(secrets));
         auto f = std::make_unique<RecordingFetcher>();
         fetcher = f.get();
         backend->setFetcher(std::move(f));
@@ -61,16 +86,10 @@ struct Library {
         if (!backend->open(&err))
             qFatal("backend open failed: %s", qPrintable(err));
     }
-    void open()
+    void open(std::unique_ptr<SecretStore> secrets = nullptr)
     {
-        openOnly();
-        waitLoaded();
-    }
-    void waitLoaded()
-    {
-        bool loaded = false;
-        registry()->whenLoaded([&loaded] { loaded = true; });
-        QTRY_VERIFY(loaded);
+        openOnly(std::move(secrets));
+        waitForBoorus(*backend);
     }
     BooruRegistry *registry() const { return backend->service<BooruRegistry>(); }
     Result add(const core::BooruProfile &p, const QByteArray &icon = {})
@@ -300,7 +319,7 @@ private slots:
         QVERIFY(lib.add(knownBooru("tbib.org")).ok);
         const auto tbib = DestinationOptions::forProfile(knownBooru("tbib.org"));
         const auto hypno = DestinationOptions::forProfile(knownBooru("hypnohub.net"));
-        lib.registry()->setProbe(knownBooru("hypnohub.net"));
+        QVERIFY(lib.registry()->setProbe(knownBooru("hypnohub.net")));
         QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbib, hypno}));
         QVERIFY(!lib.registry()->profile("hypnohub.net"));
         // Other changes keep the probe.
@@ -308,13 +327,13 @@ private slots:
         auto tbibMedia = tbib;
         tbibMedia.mediaOnly = true;
         QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbibMedia, hypno}));
-        lib.registry()->setProbe(std::nullopt);
+        QVERIFY(lib.registry()->setProbe(std::nullopt));
         QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbibMedia}));
         // An unreadable candidate widens nothing.
         auto bad = knownBooru("hypnohub.net");
         bad.apiHost = "evil.example";
-        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Ignored a booru candidate"));
-        lib.registry()->setProbe(bad);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Refused a booru candidate"));
+        QVERIFY(!lib.registry()->setProbe(bad));
         QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbibMedia}));
         lib.open();
         QCOMPARE(lib.ids(), (QStringList{"gelbooru", "tbib.org"}));
@@ -454,18 +473,125 @@ private slots:
         // Not loaded yet: Gelbooru alone.
         QCOMPARE(lib.ids(), QStringList{"gelbooru"});
         QCOMPARE(lib.fetcher->calls, 0);
-        bool sawLoaded = false;
-        lib.registry()->whenLoaded([&] { sawLoaded = true; });
-        QVERIFY(!sawLoaded);
+        auto loaded = std::make_shared<bool>(false);
+        lib.registry()->whenLoaded([loaded] { *loaded = true; });
+        QVERIFY(!*loaded);
         // Checked against the loaded state, not the one it arrived in.
         QCOMPARE(lib.add(knownBooru("tbib.org")).code, QStringLiteral("CONFLICT"));
-        QVERIFY(sawLoaded);
+        QVERIFY(*loaded);
         QVERIFY(lib.add(knownBooru("safebooru.org")).ok);
         QCOMPARE(lib.ids(), (QStringList{"gelbooru", "tbib.org", "safebooru.org"}));
         // Loaded: runs at once.
         bool now = false;
         lib.registry()->whenLoaded([&] { now = true; });
         QVERIFY(now);
+    }
+
+    void probeNeverSharesAStoredBoorusHosts()
+    {
+        Library lib;
+        lib.open();
+        QVERIFY(lib.add(knownBooru("tbib.org")).ok);
+        QVERIFY(lib.setDefault("tbib.org").ok);
+        QVERIFY(lib.setEnabled("gelbooru", false).ok);
+        const auto before = lib.fetcher->destinations;
+        core::BooruProfile gelbooruSite = knownBooru("tbib.org");
+        gelbooruSite.id = gelbooruSite.siteHost = gelbooruSite.apiHost = "gelbooru.com";
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Refused a booru candidate"));
+        QVERIFY(!lib.registry()->setProbe(gelbooruSite));
+        QCOMPARE(lib.fetcher->destinations, before);
+
+        // A switched-off rule34.xxx and its pasted API host.
+        QVERIFY(lib.add(knownBooru("rule34.xxx")).ok);
+        QVERIFY(lib.setEnabled("rule34.xxx", false).ok);
+        const auto withRule34 = lib.fetcher->destinations;
+        core::BooruProfile api = knownBooru("tbib.org");
+        api.id = api.siteHost = api.apiHost = "api.rule34.xxx";
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Refused a booru candidate"));
+        QVERIFY(!lib.registry()->setProbe(api));
+        QCOMPARE(lib.fetcher->destinations, withRule34);
+
+        // Adding the probed booru clears the probe; removing it leaves nothing allowed.
+        const auto hypno = knownBooru("hypnohub.net");
+        QVERIFY(lib.registry()->setProbe(hypno));
+        QCOMPARE(lib.fetcher->destinations.size(), withRule34.size() + 1);
+        QVERIFY(lib.add(hypno).ok);
+        QCOMPARE(lib.fetcher->destinations,
+                 withRule34 + QList<DestinationOptions>{DestinationOptions::forProfile(hypno)});
+        QVERIFY(lib.remove("hypnohub.net").ok);
+        QCOMPARE(lib.fetcher->destinations, withRule34);
+    }
+
+    void probeSetBeforeLoadIsCheckedAfterIt()
+    {
+        Library lib;
+        lib.open();
+        QVERIFY(lib.add(knownBooru("tbib.org")).ok);
+        lib.openOnly();
+        // Only Gelbooru is known yet: accepted for now.
+        QVERIFY(lib.registry()->setProbe(knownBooru("tbib.org")));
+        waitForBoorus(*lib.backend);
+        const auto tbib = DestinationOptions::forProfile(knownBooru("tbib.org"));
+        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbib}));
+        QVERIFY(lib.setEnabled("tbib.org", false).ok);
+        auto tbibMedia = tbib;
+        tbibMedia.mediaOnly = true;
+        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbibMedia}));
+    }
+
+    void pendingKeysGiveOneChange()
+    {
+        Library lib;
+        lib.open();
+        auto owned = std::make_unique<HeldSecretStore>(lib.dir.path() + "/held.json");
+        HeldSecretStore *store = owned.get();
+        store->holding = true;
+        lib.open(std::move(owned));
+        int changes = 0;
+        connect(lib.registry(), &BooruRegistry::changed, this, [&changes] { ++changes; });
+        QVERIFY(lib.add(knownBooru("rule34.xxx")).ok);
+        QVERIFY(lib.add(knownBooru("tbib.org")).ok);
+        QVERIFY(lib.setEnabled("tbib.org", false).ok);
+        QCOMPARE(changes, 3);
+        QCOMPARE(store->waits.size(), 1);
+        store->release();
+        QCOMPARE(changes, 4);
+        QVERIFY(store->waits.isEmpty());
+    }
+
+    void credentialsChangedRefreshesUsable()
+    {
+        Library lib;
+        lib.open();
+        QVERIFY(lib.add(knownBooru("rule34.xxx")).ok);
+        int changes = 0;
+        connect(lib.registry(), &BooruRegistry::changed, this, [&changes] { ++changes; });
+        const BooruSecretKeys keys = secretKeys("rule34.xxx");
+        QVERIFY(lib.backend->secrets().set(keys.userId, "7"));
+        QVERIFY(lib.backend->secrets().set(keys.apiKey, "k"));
+        lib.registry()->credentialsChanged();
+        QCOMPARE(changes, 1);
+        QVERIFY(lib.registry()->usable("rule34.xxx", false));
+    }
+
+    void overlappingRowsAreSwitchedOff()
+    {
+        Library lib;
+        lib.open();
+        QVERIFY(lib.add(knownBooru("tbib.org")).ok);
+        lib.sql("insert into boorus (id, profile, enabled, is_default, position) values "
+                "('sub.tbib.org', '{\"name\":\"S\",\"siteHost\":\"sub.tbib.org\","
+                "\"orStyle\":\"none\"}', 1, 0, 8)");
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("hosts overlap"));
+        lib.open();
+        QCOMPARE(lib.ids(), (QStringList{"gelbooru", "tbib.org"}));
+        QVERIFY(lib.remove("tbib.org").ok);
+        lib.open();
+        QCOMPARE(lib.ids(), (QStringList{"gelbooru", "sub.tbib.org"}));
+        QVERIFY(!lib.registry()->entries()[1].enabled);
+        auto sub = DestinationOptions::forProfile(*lib.registry()->profile("sub.tbib.org"));
+        sub.mediaOnly = true;
+        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, sub}));
     }
 
     void refusedWhileInMaintenance()
