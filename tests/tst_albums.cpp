@@ -153,6 +153,60 @@ private slots:
         QCOMPARE(svc::openAlbum(svc::be(t), "nope").code, QString("NOT_FOUND"));
     }
 
+    // Album lookups and memberships follow the favorites' rule: a post key names its booru, and
+    // the same file from another booru is the same item.
+    void albumsFollowPostKeys()
+    {
+        TestBackend t;
+        const QString album = createAlbum(t, "Pics");
+        addItem(t, "g5", "5", "cat");
+        addItem(t, "r5", "5", "dog");
+        sql(t, "update saved_items set source = 'rule34.xxx', md5 = ? where id = 'r5'",
+            {QString(32, u'a')});
+        sql(t, "update post_snapshots set source = 'rule34.xxx' where item_id = 'r5'");
+        QVERIFY(svc::addAlbumItem(svc::be(t), album, QJsonObject{{"itemId", "r5"}}).ok);
+
+        QJsonArray members =
+            data(svc::albumLookup(svc::be(t), album, {"5", "rule34.xxx:5", "tbib.org:7"}))
+                .value("members")
+                .toArray();
+        QCOMPARE(members, QJsonArray{"rule34.xxx:5"});
+        QCOMPARE(data(svc::memberships(svc::be(t), QString(), "5"))
+                     .value("memberships")
+                     .toArray()
+                     .size(),
+                 0);
+        QCOMPARE(data(svc::memberships(svc::be(t), QString(), "rule34.xxx:5"))
+                     .value("memberships")
+                     .toArray()
+                     .size(),
+                 1);
+
+        // TBIB's 7 is the same file.
+        t.backend->postHashes().remember("tbib.org:7", QString(32, u'a'));
+        members = data(svc::albumLookup(svc::be(t), album, {"5", "rule34.xxx:5", "tbib.org:7"}))
+                      .value("members")
+                      .toArray();
+        QCOMPARE(members, (QJsonArray{"rule34.xxx:5", "tbib.org:7"}));
+        const QJsonArray memberships = data(svc::memberships(svc::be(t), QString(), "tbib.org:7"))
+                                           .value("memberships")
+                                           .toArray();
+        QCOMPARE(memberships.size(), 1);
+        QCOMPARE(memberships.at(0).toObject().value("itemId").toString(), QString("r5"));
+
+        // Adding it to the album saves no second item.
+        const QJsonObject tbib{{"remoteId", "tbib.org:7"},
+                               {"tags", QJsonArray{"dog"}},
+                               {"width", 10},
+                               {"height", 20},
+                               {"fileUrl", "https://tbib.org/images/1/x.jpg"}};
+        const QString other = createAlbum(t, "More");
+        const Result added = svc::addAlbumItem(svc::be(t), other, tbib);
+        QVERIFY(added.ok);
+        QCOMPARE(data(added).value("itemId").toString(), QString("r5"));
+        QCOMPARE(scalar(t, "select count(*) from saved_items").toInt(), 2);
+    }
+
     void membershipRemovalAndCover()
     {
         TestBackend t;

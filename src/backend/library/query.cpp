@@ -1,6 +1,7 @@
 #include "query.h"
 
 #include "core/querytokens.h"
+#include "store/itemcolumns.h"
 
 #include <QByteArray>
 #include <QLocale>
@@ -129,20 +130,7 @@ bool unsupportedQuery(const QString &query)
 
 QString md5FromFileUrl(const QString &fileUrl)
 {
-    QStringView path(fileUrl);
-    const qsizetype cut = path.indexOf(u'?');
-    if (cut >= 0)
-        path = path.left(cut);
-    QStringView file = path.mid(path.lastIndexOf(u'/') + 1);
-    const qsizetype dot = file.indexOf(u'.');
-    if (dot >= 0)
-        file = file.left(dot);
-    if (file.size() != 32)
-        return {};
-    for (QChar c : file)
-        if (!c.isDigit() && !(c.toLower() >= u'a' && c.toLower() <= u'f'))
-            return {};
-    return file.toString().toLower();
+    return store::md5FromFileUrl(fileUrl);
 }
 
 namespace

@@ -1,13 +1,15 @@
 #include "backend/library/album.h"
 
 #include "backend/library/albumdeps.h"
-#include "backend/library/removal.h"
 #include "backend/library/collectionsql.h"
-#include "backend/library/saved.h"
+#include "backend/library/itemstore.h"
+#include "backend/library/removal.h"
 #include "backend/library/safesql.h"
+#include "backend/library/saved.h"
 
 #include <QDateTime>
 #include <QHash>
+#include <QSet>
 #include <QSqlRecord>
 #include <QUuid>
 
@@ -429,23 +431,30 @@ Result deleteAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, 
     return Result::success(QJsonObject{{"removed", true}});
 }
 
-Result albumMemberships(QSqlDatabase &db, const QString &itemId, const QString &remoteId, bool safe)
+Result albumMemberships(QSqlDatabase &db, const QString &itemIdIn, const library::PostRef &post,
+                        bool safe)
 {
-    if (itemId.isEmpty() && remoteId.isEmpty())
+    if (itemIdIn.isEmpty() && post.key.isEmpty())
         return Result::badRequest(QStringLiteral("Post is invalid"));
-    const QString where = itemId.isEmpty()
-                              ? QStringLiteral("saved_items.source = 'gelbooru' and "
-                                               "saved_items.remote_id = ?")
-                              : QStringLiteral("saved_items.id = ?");
+    const QString visible = safe ? QStringLiteral(" and albums.show_in_safe_mode = 1 and ") +
+                                       library::safeItemSql(QStringLiteral("album_items.item_id"))
+                                 : QString();
+    QString itemId = itemIdIn;
+    if (itemId.isEmpty()) {
+        // The post's own item, else the same file saved from another booru; one in an album.
+        itemId = library::itemsForPosts(
+                     db, {post},
+                     QStringLiteral("exists (select 1 from album_items join albums on albums.id = "
+                                    "album_items.album_id where album_items.item_id = "
+                                    "saved_items.id") +
+                         visible + QLatin1Char(')'))
+                     .value(post.key);
+    }
     QSqlQuery q = exec(db,
                        "select album_items.album_id, album_items.item_id from album_items join "
-                       "saved_items on saved_items.id = album_items.item_id join albums on "
-                       "albums.id = album_items.album_id where " +
-                           where +
-                           (safe ? QStringLiteral(" and albums.show_in_safe_mode = 1 and ") +
-                                       library::safeItemSql(QStringLiteral("album_items.item_id"))
-                                 : QString()),
-                       {itemId.isEmpty() ? remoteId : itemId});
+                       "albums on albums.id = album_items.album_id where album_items.item_id = ?" +
+                           visible,
+                       {itemId});
     QJsonArray memberships;
     while (q.next())
         memberships.append(QJsonObject{{"albumId", q.value(0).toString()},
@@ -453,35 +462,29 @@ Result albumMemberships(QSqlDatabase &db, const QString &itemId, const QString &
     return Result::success(QJsonObject{{"memberships", memberships}});
 }
 
-Result albumLookup(QSqlDatabase &db, const QString &albumId, const QStringList &remoteIdsIn,
+Result albumLookup(QSqlDatabase &db, const QString &albumId, const QList<library::PostRef> &postsIn,
                    bool safe)
 {
     if (albumId.isEmpty())
         return Result::badRequest(QStringLiteral("Album is invalid"));
     if (safe && !albumExists(db, albumId, true))
         return Result::success(QJsonObject{{"members", QJsonArray()}});
-    QStringList remoteIds;
-    for (const QString &id : remoteIdsIn)
-        if (!remoteIds.contains(id) && remoteIds.size() < 500)
-            remoteIds.append(id);
+    QList<library::PostRef> posts;
+    QSet<QString> seen;
+    for (const library::PostRef &post : postsIn)
+        if (!seen.contains(post.key) && posts.size() < 500) {
+            seen.insert(post.key);
+            posts.append(post);
+        }
+    QString within = QStringLiteral("exists (select 1 from album_items where album_items.item_id = "
+                                    "saved_items.id and album_items.album_id = ?)");
+    if (safe)
+        within += QStringLiteral(" and ") + library::safeItemSql(QStringLiteral("saved_items.id"));
+    const QHash<QString, QString> items = library::itemsForPosts(db, posts, within, {albumId});
     QJsonArray members;
-    for (qsizetype start = 0; start < remoteIds.size(); start += 200) {
-        const QStringList chunk = remoteIds.mid(start, 200);
-        QVariantList binds{albumId};
-        for (const QString &id : chunk)
-            binds.append(id);
-        QSqlQuery q = exec(db,
-                           "select saved_items.remote_id from album_items join saved_items on "
-                           "saved_items.id = album_items.item_id where album_items.album_id = ? "
-                           "and saved_items.source = 'gelbooru' and saved_items.remote_id in (" +
-                               placeholders(chunk.size()) + ")" +
-                               (safe ? QStringLiteral(" and ") +
-                                           library::safeItemSql(QStringLiteral("saved_items.id"))
-                                     : QString()),
-                           binds);
-        while (q.next())
-            members.append(q.value(0).toString());
-    }
+    for (const library::PostRef &post : posts)
+        if (items.contains(post.key))
+            members.append(post.key);
     return Result::success(QJsonObject{{"members", members}});
 }
 

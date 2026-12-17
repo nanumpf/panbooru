@@ -23,9 +23,11 @@ QString collectionOrder(const QString &sort, const QString &timeColumn, double s
     const bool integer = std::isfinite(seed) && std::floor(seed) == seed;
     const QString salt = integer ? jsNumberString(seed) : QStringLiteral("0");
     if (sort == QLatin1String("Newest"))
-        return QStringLiteral("cast(saved_items.remote_id as integer) desc, saved_items.id desc");
+        return QStringLiteral("saved_items.posted_at desc, cast(saved_items.remote_id as integer) "
+                              "desc, saved_items.id desc");
     if (sort == QLatin1String("Oldest"))
-        return QStringLiteral("cast(saved_items.remote_id as integer) asc, saved_items.id asc");
+        return QStringLiteral("saved_items.posted_at asc, cast(saved_items.remote_id as integer) "
+                              "asc, saved_items.id asc");
     if (sort == QLatin1String("Highest score"))
         return QStringLiteral("coalesce(cast(json_extract(post_snapshots.snapshot, '$.score') as "
                               "integer), -1) desc, saved_items.id desc");

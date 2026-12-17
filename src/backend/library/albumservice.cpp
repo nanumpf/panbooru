@@ -170,17 +170,17 @@ void AlbumService::albumPage(const QString &id, const QString &query, const QStr
 void AlbumService::albumMemberships(const QString &itemId, const QString &remoteId, Reply reply)
 {
     const bool safe = backend().safeMode();
-    readDb(std::move(reply), [=](QSqlDatabase &db) {
-        return collection::albumMemberships(db, itemId, remoteId, safe);
-    });
+    const library::PostRef post{remoteId, backend().postHashes().md5(remoteId)};
+    readDb(std::move(reply),
+           [=](QSqlDatabase &db) { return collection::albumMemberships(db, itemId, post, safe); });
 }
 
 void AlbumService::albumLookup(const QString &albumId, const QStringList &remoteIds, Reply reply)
 {
     const bool safe = backend().safeMode();
-    readDb(std::move(reply), [=](QSqlDatabase &db) {
-        return collection::albumLookup(db, albumId, remoteIds, safe);
-    });
+    const QList<library::PostRef> posts = library::postRefs(backend().postHashes(), remoteIds);
+    readDb(std::move(reply),
+           [=](QSqlDatabase &db) { return collection::albumLookup(db, albumId, posts, safe); });
 }
 
 void AlbumService::albumSuggestions(const QString &id, const QString &pattern, Reply reply)
@@ -319,7 +319,8 @@ void AlbumService::addAlbumItem(const QString &albumId, const QJsonObject &body,
     if (refuseWrite(reply))
         return;
     // A remote post names its file by an opaque ref; the URL behind it is backend-only.
-    const QJsonObject post = backend().remoteMedia().withFileUrl(body);
+    const QJsonObject post =
+        library::withPostMd5(backend().postHashes(), backend().remoteMedia().withFileUrl(body));
     auto added = std::make_shared<bool>(false);
     const bool safe = backend().safeMode();
     const qint64 at = now();

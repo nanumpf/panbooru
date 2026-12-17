@@ -14,8 +14,8 @@ namespace panbooru::backend::library
 /// the availability check needs. Build it with `savedItemSelect()` + `savedRowFromQuery()`.
 struct SavedRow {
     QString id;
-    QString source;
-    QString remoteId;
+    QString source;        ///< saved_items.source: the booru
+    QString remoteId;      ///< saved_items.remote_id: the booru's bare id
     QJsonObject snapshot;  ///< Parsed post_snapshots.snapshot (empty when it was unreadable).
     qint64 addedAt = -1;   ///< favorites.favorited_at / album_items.added_at; < 0 when not listed.
     QString mediaState;    ///< media_objects.state, empty when the original has no media row.
@@ -57,7 +57,8 @@ private:
 /// searches' local results, collection import previews). Keys, in this order:
 ///
 ///   id            library item id (saved_items.id)
-///   remoteId      the source's own post id (string)
+///   remoteId      the post key (core::PostKey): the bare id on Gelbooru, `<booru>:<id>`
+///                 elsewhere
 ///   rating?       "general" | "sensitive" | "questionable" | "explicit", omitted when unknown
 ///   score?, fileSize?, postedAt?   numbers, omitted when the snapshot lacks them
 ///   addedAt?      when it joined the favorites/album being listed (ms); omitted when not listed

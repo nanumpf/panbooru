@@ -9,6 +9,7 @@
 #include "tagrefresh.h"
 
 #include "core/collectionsort.h"
+#include "core/postkey.h"
 #include "core/safemode.h"
 #include "safesql.h"
 
@@ -93,8 +94,13 @@ SaveRequest parseSaveRequest(const QJsonValue &bodyValue)
     }
     PostMetadata m;
     const QJsonValue remote = body.value(QLatin1String("remoteId"));
-    m.remoteId = remote.isString() ? remote.toString()
-                                   : (remote.isDouble() ? QString::number(remote.toDouble(), 'f', 0) : QString());
+    const core::PostKey key = core::PostKey::parse(
+        remote.isString()
+            ? remote.toString()
+            : (remote.isDouble() ? QString::number(remote.toDouble(), 'f', 0) : QString()));
+    m.source = key.booru;
+    m.remoteId = key.id;
+    m.md5 = body.value(QLatin1String("md5")).toString();
     for (const QJsonValue &tag : body.value(QLatin1String("tags")).toArray())
         if (tag.isString())
             m.tags.append(tag.toString());
@@ -115,6 +121,26 @@ SaveRequest parseSaveRequest(const QJsonValue &bodyValue)
     req.valid = true;
     req.metadata = m;
     return req;
+}
+
+QJsonObject withPostMd5(const PostHashes &hashes, QJsonObject body)
+{
+    const QJsonValue remote = body.value(QLatin1String("remoteId"));
+    const QString key =
+        remote.isDouble() ? QString::number(remote.toDouble(), 'f', 0) : remote.toString();
+    const QString md5 = key.isEmpty() ? QString() : hashes.md5(key);
+    if (!md5.isEmpty())
+        body.insert(QStringLiteral("md5"), md5);
+    return body;
+}
+
+QList<PostRef> postRefs(const PostHashes &hashes, const QStringList &keys)
+{
+    QList<PostRef> refs;
+    refs.reserve(keys.size());
+    for (const QString &key : keys)
+        refs.append({key, hashes.md5(key)});
+    return refs;
 }
 
 bool resolveSaveRequest(QSqlDatabase &db, const SaveRequest &request, PostMetadata *out)
@@ -145,7 +171,8 @@ void ItemService::addFavorite(const QJsonObject &body, Reply reply)
     if (refuseWrite(reply))
         return;
     // A remote post names its file by an opaque ref; the URL behind it is backend-only.
-    const QJsonObject post = backend().remoteMedia().withFileUrl(body);
+    const QJsonObject post =
+        withPostMd5(backend().postHashes(), backend().remoteMedia().withFileUrl(body));
     const SaveRequest save = parseSaveRequest(post);
     if (!save.valid) {
         reply(Result::badRequest(save.error));
@@ -167,7 +194,7 @@ void ItemService::addFavorite(const QJsonObject &body, Reply reply)
                 return;
             }
             out->saved = saveFavorite(db, meta, QDateTime::currentMSecsSinceEpoch());
-            out->remoteId = meta.remoteId;
+            out->remoteId = core::PostKey{meta.source, meta.remoteId}.toString();
         },
         this,
         [this, out, reply] {
@@ -185,38 +212,31 @@ void ItemService::addFavorite(const QJsonObject &body, Reply reply)
 
 void ItemService::lookupFavorites(const QStringList &remoteIds, Reply reply)
 {
-    QStringList ids;
+    QStringList keys;
     QSet<QString> seen;
-    for (const QString &id : remoteIds) {
-        if (!seen.contains(id) && ids.size() < 500) {
-            seen.insert(id);
-            ids.append(id);
+    for (const QString &key : remoteIds) {
+        if (!seen.contains(key) && keys.size() < 500) {
+            seen.insert(key);
+            keys.append(key);
         }
     }
+    const QList<PostRef> posts = postRefs(backend().postHashes(), keys);
     auto out = std::make_shared<QJsonArray>();
     const bool safe = backend().safeMode();
     backend().db().read(
-        [ids, out, safe](QSqlDatabase &db) {
-            const QString safeOnly =
-                safe ? QStringLiteral(" and ") + safeItemSql(QStringLiteral("saved_items.id")) : QString();
-            for (int start = 0; start < ids.size(); start += 200) {
-                const QStringList chunk = ids.mid(start, 200);
-                QSqlQuery q(db);
-                q.prepare(QStringLiteral("select saved_items.remote_id, saved_items.id from favorites "
-                                         "join saved_items on saved_items.id = favorites.item_id "
-                                         "where saved_items.source = 'gelbooru' and "
-                                         "saved_items.remote_id in (%1)%2")
-                              .arg(QStringList(chunk.size(), QStringLiteral("?")).join(u','), safeOnly));
-                for (const QString &id : chunk)
-                    q.addBindValue(id);
-                if (!q.exec())
-                    continue;
-                while (q.next())
-                    out->append(QJsonObject{{QStringLiteral("remoteId"), q.value(0).toString()},
-                                            {QStringLiteral("itemId"), q.value(1).toString()}});
-            }
+        [posts, out, safe](QSqlDatabase &db) {
+            QString within = QStringLiteral(
+                "exists (select 1 from favorites where favorites.item_id = saved_items.id)");
+            if (safe)
+                within += QStringLiteral(" and ") + safeItemSql(QStringLiteral("saved_items.id"));
+            const QHash<QString, QString> items = itemsForPosts(db, posts, within);
+            for (const PostRef &post : posts)
+                if (const auto it = items.constFind(post.key); it != items.constEnd())
+                    out->append(QJsonObject{{QStringLiteral("remoteId"), post.key},
+                                            {QStringLiteral("itemId"), *it}});
         },
-        this, [out, reply] { reply(Result::success(QJsonObject{{QStringLiteral("favorites"), *out}})); });
+        this,
+        [out, reply] { reply(Result::success(QJsonObject{{QStringLiteral("favorites"), *out}})); });
 }
 
 void ItemService::favoriteSuggestions(const QString &pattern, Reply reply)
@@ -255,8 +275,12 @@ void ItemService::removeFavorite(const QString &itemId, Reply reply)
         [itemId, removed, paths, remoteId, safe](QSqlDatabase &db) {
             if (safe && !isSafeItem(db, itemId))
                 return; // not visible here: reads as not a favorite
-            *remoteId = scalar(db, QStringLiteral("select remote_id from saved_items where id = ?"),
-                               {itemId}).toString();
+            QSqlQuery q(db);
+            if (run(db, QStringLiteral("select source, remote_id from saved_items where id = ?"),
+                    {itemId}, &q) &&
+                q.next())
+                *remoteId = core::PostKey{q.value(0).toString(), q.value(1).toString()}.toString();
+            q.finish();
             *removed = removeMemberships(db, {{itemId, QStringLiteral("favorite"), {}}},
                                          QDateTime::currentMSecsSinceEpoch(), paths.get());
         },

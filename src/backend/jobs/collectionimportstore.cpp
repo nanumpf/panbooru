@@ -150,9 +150,8 @@ QString sortTag(const QString &sort, qint64 seed)
 
 bool memberExists(QSqlDatabase &db, const library::PostMetadata &metadata, const ImportRow &row)
 {
-    const QString item = scalar(db, QStringLiteral("select id from saved_items where metadata_hash = ?"),
-                                {library::metadataHash(metadata)})
-                             .toString();
+    // The item the save will use: also one of the same file from another booru.
+    const QString item = library::existingItem(db, metadata);
     if (item.isEmpty())
         return false;
     if (row.destinationKind == QLatin1String("favorite"))

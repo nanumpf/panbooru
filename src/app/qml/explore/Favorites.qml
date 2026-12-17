@@ -13,12 +13,13 @@ import Panbooru
 //   signal changed()
 //
 // A post is identified by `post.remoteId` when present, else `post.id` (remote posts use their
-// Gelbooru id as `id`).
+// post key as `id`: the bare id on Gelbooru, `<booru>:<id>` elsewhere). Several keys can name one
+// item (the same file from several boorus): removing it forgets every one of them.
 QtObject {
     id: root
 
     property int revision: 0
-    property var _items: ({})      // remote id -> library item id
+    property var _items: ({})      // post key -> library item id
     property var _checked: ({})
     signal changed()
 
@@ -34,6 +35,13 @@ QtObject {
     function itemId(post) {
         revision;
         return _items[keyOf(post)] || "";
+    }
+
+    /** Forgets every key that names library item `itemId`. */
+    function _forgetItem(itemId) {
+        for (const key of Object.keys(_items))
+            if (_items[key] === itemId)
+                delete _items[key];
     }
 
     function _bump() {
@@ -81,7 +89,7 @@ QtObject {
             if (on)
                 root._items[remoteId] = itemId;
             else
-                delete root._items[remoteId];
+                root._forgetItem(itemId);
             root._checked[remoteId] = true;
             root._bump();
         }
@@ -107,7 +115,7 @@ QtObject {
             if (existing === undefined) { if (cb) cb("noop"); return; }
             FavoritesController.remove(existing, function (r) {
                 if (!r.ok) { if (cb) cb("failed"); return; }
-                delete root._items[key];
+                root._forgetItem(existing);
                 root._bump();
                 if (cb) cb("remove");
             });

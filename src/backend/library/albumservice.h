@@ -40,9 +40,11 @@ public:
     /// Cover faces of every album map carry `blacklisted` (the current list, whatever the mode).
     void albumPage(const QString &id, const QString &query, const QString &sort,
                    library::SearchBlacklist::Mode blacklist, Reply reply);
-    /// `{memberships: [{albumId, itemId}]}` for one post, by library `itemId` or `remoteId`.
+    /// `{memberships: [{albumId, itemId}]}` for one post, by library `itemId` or `remoteId` (a
+    /// post key).
     void albumMemberships(const QString &itemId, const QString &remoteId, Reply reply);
-    /// `{members: [remoteId]}`: which of `remoteIds` are in album `albumId`.
+    /// `{members: [remoteId]}`: which of `remoteIds` (post keys) are in album `albumId`, also
+    /// when the same file from another booru is.
     void albumLookup(const QString &albumId, const QStringList &remoteIds, Reply reply);
     /// `{suggestions: [{name, count}]}`: tags of the album's posts starting with `pattern`.
     void albumSuggestions(const QString &id, const QString &pattern, Reply reply);

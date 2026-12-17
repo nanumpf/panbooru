@@ -1,5 +1,6 @@
 #include "migrations.h"
 
+#include "itemcolumns.h"
 #include "tagdecode.h"
 
 #include <QCryptographicHash>
@@ -324,6 +325,31 @@ bool decodeTagsStep(QSqlDatabase &db, QString *error)
     return decodeStoredTags(db, error);
 }
 
+// v12: several boorus (docs/superpowers/specs/2026-12-17-multi-booru-design.md). A saved item
+// keeps its file's md5 (one file saved from two boorus is one item) and its upload date (Newest
+// and Oldest: ids are not comparable between boorus). `boorus` holds one profile per booru,
+// Gelbooru first. A saved search and a collection import name their booru. The data step
+// (fillItemColumns, itemcolumns.h) fills md5 and posted_at from what the library knows.
+const char *const kV12 = R"SQL(
+ALTER TABLE saved_items ADD COLUMN md5 text;
+ALTER TABLE saved_items ADD COLUMN posted_at integer;
+CREATE INDEX saved_items_md5 ON saved_items (md5);
+CREATE TABLE boorus (
+	id text primary key,
+	profile text not null,
+	enabled integer not null default 1,
+	is_default integer not null default 0,
+	position integer not null,
+	icon blob
+);
+INSERT INTO boorus (id, profile, enabled, is_default, position) VALUES ('gelbooru', '{}', 1, 1, 0);
+ALTER TABLE saved_searches ADD COLUMN booru text not null default 'gelbooru';
+DROP INDEX saved_searches_applied;
+CREATE UNIQUE INDEX saved_searches_applied
+	ON saved_searches (query, rating, media, sort, posted_from, posted_to, booru);
+ALTER TABLE collection_imports ADD COLUMN booru text not null default 'gelbooru';
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -338,6 +364,7 @@ const QList<Migration> &all()
         {9, QString::fromUtf8(kV9)},
         {10, QString::fromUtf8(kV10)},
         {11, QString(), &decodeTagsStep},
+        {12, QString::fromUtf8(kV12), &fillItemColumns},
     };
     return list;
 }

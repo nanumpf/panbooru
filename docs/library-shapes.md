@@ -8,7 +8,7 @@ QML. Errors come back as `Result::code` (`BAD_REQUEST`, `NOT_FOUND`, `CONFLICT` 
 
 ```
 { id,            // library item id
-  remoteId,      // Gelbooru id, string
+  remoteId,      // post key, string: the bare id on Gelbooru ("123"), "<booru>:<id>" elsewhere
   rating, score, postedAt, addedAt,
   tags,          // ONE space-separated string
   tagList,       // [{name, category}]
@@ -32,8 +32,24 @@ same); galleries convert with `CollectionData.toPost` (tags to array, `mediaRef 
 | `AlbumService::listSavedSearches(q, type)` | `{savedSearches: [saved]}` |
 
 `query` is free text (tag terms); `sort` is one of Date added / Newest / Oldest / Highest score /
-Random. `explanation` is a non-empty string when the query could not be applied (show it instead of
+Random. Newest and Oldest go by upload date, then id (ids of different boorus are not comparable).
+`explanation` is a non-empty string when the query could not be applied (show it instead of
 results).
+
+## Posts by key
+
+Every `remoteId` a call takes or returns is a post key. The database keeps the booru and its bare id
+apart (`saved_items.source`, `remote_id`). A post counts as saved when the item of exactly that post
+is, or else an item of the same file (same md5) from another booru: the oldest one. Saving such a
+post uses that item and adds none.
+
+| Call | Reply |
+|---|---|
+| `ItemService::lookupFavorites(keys)` | `{favorites: [{remoteId, itemId}]}`, `remoteId` as asked |
+| `AlbumService::albumLookup(albumId, keys)` | `{members: [remoteId]}` |
+| `AlbumService::albumMemberships(itemId, key)` | `{memberships: [{albumId, itemId}]}` |
+
+Several keys can name one item: a favorite removed by item id is gone for all of them.
 
 ## Album
 

@@ -1,9 +1,13 @@
 #pragma once
 
+#include "store/itemcolumns.h"
+
+#include <QHash>
 #include <QList>
 #include <QSqlDatabase>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 #include <optional>
 
 namespace panbooru::backend::library
@@ -11,7 +15,8 @@ namespace panbooru::backend::library
 
 /// A post as it is saved: the normalized post plus the file URL the original is fetched from.
 /// `fileUrl`/`previewUrl` are upstream URLs: they are stored in the snapshot and read only by the
-/// backend (original downloads); they never reach QML.
+/// backend (original downloads); they never reach QML. `source` and `remoteId` are the booru and
+/// its bare id (`saved_items.source`, `remote_id`), not a post key.
 struct PostMetadata {
     QString source = QStringLiteral("gelbooru");
     QString remoteId;
@@ -24,7 +29,27 @@ struct PostMetadata {
     std::optional<double> score;
     std::optional<double> fileSize; ///< Original size in bytes.
     std::optional<double> postedAt; ///< Unix milliseconds.
+    /// The file's md5 when the booru said it; else the file name's (store::md5FromFileUrl). Not
+    /// part of the hash or the snapshot.
+    QString md5;
 };
+
+/// A post by key (core::PostKey) and its file's md5 ("" when unknown).
+struct PostRef {
+    QString key;
+    QString md5;
+};
+
+/// Item id per key: the item of exactly that post, else the oldest saved item with that md5. Keys
+/// with neither are left out. Call on the DB thread.
+QHash<QString, QString> itemsForPosts(QSqlDatabase &db, const QList<PostRef> &posts);
+/// The same among the items for which the SQL condition `within` (on `saved_items`, with
+/// `withinBinds` for its placeholders) holds, e.g. only favorites.
+QHash<QString, QString> itemsForPosts(QSqlDatabase &db, const QList<PostRef> &posts,
+                                      const QString &within, const QVariantList &withinBinds = {});
+
+/// Fills md5 and posted_at where null (migration 12, legacy and archive imports).
+using store::fillItemColumns;
 
 /// Result of a save. Same wire shape as the legacy `{itemId, membership, original}`.
 struct SaveResult {
@@ -63,7 +88,12 @@ bool metadataFromItem(QSqlDatabase &db, const QString &itemId, PostMetadata *out
 /// poster comes from the upstream thumbnail only. Call on the DB thread; true when written.
 bool addMissingPreviewUrl(QSqlDatabase &db, const QString &itemId, const QString &previewUrl);
 
-/// Save as favorite: ensures the item (dedupe by metadata hash, enriching an older snapshot),
+/// The item a save of `metadata` would use, "" when it would add one: the item with the same
+/// metadata hash, else (unless the post itself is saved) the oldest item of another booru with the
+/// file's md5. Call on the DB thread.
+QString existingItem(QSqlDatabase &db, const PostMetadata &metadata);
+
+/// Save as favorite: ensures the item (`existingItem`, enriching an older snapshot of the post),
 /// inserts the favorite (ignored when present) and queues the original download job. Runs in its
 /// own transaction. Call on the DB thread.
 SaveResult saveFavorite(QSqlDatabase &db, const PostMetadata &metadata, qint64 now,

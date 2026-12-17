@@ -1,13 +1,18 @@
 #include <QtTest>
 
+#include "backend/jobs/exportservice.h"
 #include "backend/library/itemstore.h"
 #include "backend/library/removal.h"
 #include "backend/source/gelboorunormalize.h"
 #include "backendtestutil.h"
 #include "store/migrations.h"
+#include "store/tagdecode.h"
 #include "svccall.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QSignalSpy>
 #include <QSqlQuery>
 
@@ -24,6 +29,19 @@ QJsonObject post(const QString &remoteId, const QString &file, const QStringList
             {"rating", "general"},
             {"score", 5},
             {"fileUrl", "https://img4.gelbooru.com/images/aa/bb/" + file + "?x=1"}};
+}
+
+const QString kMd5A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const QString kMd5B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// The keys a `lookupFavorites` reply names, each with its item id.
+QHash<QString, QString> favoriteKeys(const Result &r)
+{
+    QHash<QString, QString> out;
+    for (const QJsonValue &v : r.data.toObject().value("favorites").toArray())
+        out.insert(v.toObject().value("remoteId").toString(),
+                   v.toObject().value("itemId").toString());
+    return out;
 }
 } // namespace
 
@@ -238,10 +256,8 @@ private slots:
         QVERIFY(old.ok);
         // The item above is what a library written before 22a26db holds: run its upgrade again.
         tb.backend->db().runBlocking([](QSqlDatabase &db) {
-            QSqlQuery q(db);
-            QVERIFY(q.exec("delete from schema_migrations where version = 11"));
             QString err;
-            QVERIFY2(panbooru::store::migrate(db, &err), qPrintable(err));
+            QVERIFY2(panbooru::store::decodeStoredTags(db, &err), qPrintable(err));
         });
 
         const QJsonObject raw{{"post", QJsonArray{QJsonObject{{"id", 100},
@@ -260,6 +276,268 @@ private slots:
         QVERIFY(again.ok);
         QCOMPARE(scalar(tb, "select count(*) from saved_items where remote_id = '100'").toInt(), 1);
         QCOMPARE(scalar(tb, "select count(*) from jobs").toInt(), 1);
+    }
+
+    // Review focus 3: favoriting `rule34.xxx:5` must not mark Gelbooru's `5`.
+    void sameNumberOnTwoBoorusIsTwoPosts()
+    {
+        TestBackend tb;
+        tb.backend->postHashes().remember("rule34.xxx:5", kMd5A);
+        const Result saved = svc::addFavorite(svc::be(tb), post("rule34.xxx:5", "r5.jpg"));
+        QVERIFY(saved.ok);
+        const QString item = saved.data.toObject().value("itemId").toString();
+
+        QHash<QString, QString> found =
+            favoriteKeys(svc::lookupFavorites(svc::be(tb), {"5", "rule34.xxx:5"}));
+        QCOMPARE(found.keys(), QStringList{"rule34.xxx:5"});
+        QCOMPARE(found.value("rule34.xxx:5"), item);
+        QCOMPARE(scalar(tb, "select md5 from saved_items").toString(), kMd5A);
+
+        // Gelbooru's 5 is another file: another item.
+        tb.backend->postHashes().remember("5", kMd5B);
+        const Result gelbooru = svc::addFavorite(svc::be(tb), post("5", "g5.jpg"));
+        QVERIFY(gelbooru.ok);
+        QVERIFY(gelbooru.data.toObject().value("itemId").toString() != item);
+        found = favoriteKeys(svc::lookupFavorites(svc::be(tb), {"5", "rule34.xxx:5"}));
+        QCOMPARE(found.size(), 2);
+        QCOMPARE(found.value("5"), gelbooru.data.toObject().value("itemId").toString());
+        QCOMPARE(found.value("rule34.xxx:5"), item);
+    }
+
+    void sameFileFromAnotherBooruIsTheSameItem()
+    {
+        TestBackend tb;
+        // Gelbooru names its files by md5.
+        const Result saved = svc::addFavorite(svc::be(tb), post("5", kMd5A + ".jpg"));
+        QVERIFY(saved.ok);
+        const QString item = saved.data.toObject().value("itemId").toString();
+        tb.backend->postHashes().remember("rule34.xxx:9", kMd5A);
+
+        const QHash<QString, QString> found =
+            favoriteKeys(svc::lookupFavorites(svc::be(tb), {"rule34.xxx:9", "rule34.xxx:10"}));
+        QCOMPARE(found.keys(), QStringList{"rule34.xxx:9"});
+        QCOMPARE(found.value("rule34.xxx:9"), item);
+
+        QSignalSpy deltas(tb.backend.get(), &Backend::delta);
+        const Result again = svc::addFavorite(svc::be(tb), post("rule34.xxx:9", "other-name.jpg"));
+        QVERIFY(again.ok);
+        QCOMPARE(again.data.toObject().value("itemId").toString(), item);
+        QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 1);
+        QCOMPARE(scalar(tb, "select count(*) from jobs").toInt(), 1);
+        QCOMPARE(deltas.size(), 1);
+        QCOMPARE(deltas.at(0).at(0).value<LibraryDelta>().remoteId, QString("rule34.xxx:9"));
+
+        // The same booru keeps today's behavior: another post with that file is another item.
+        tb.backend->postHashes().remember("6", kMd5A);
+        const Result sameBooru = svc::addFavorite(svc::be(tb), post("6", "six.jpg"));
+        QVERIFY(sameBooru.ok);
+        QVERIFY(sameBooru.data.toObject().value("itemId").toString() != item);
+    }
+
+    void savedRowsNameTheirBooru()
+    {
+        TestBackend tb;
+        QJsonObject p = post("rule34.xxx:9", "r9.jpg");
+        p.insert("postedAt", 1700000000000.0);
+        QSignalSpy deltas(tb.backend.get(), &Backend::delta);
+        const Result saved = svc::addFavorite(svc::be(tb), p);
+        QVERIFY(saved.ok);
+        const QString item = saved.data.toObject().value("itemId").toString();
+        QCOMPARE(scalar(tb, "select source || ' ' || remote_id from saved_items").toString(),
+                 QString("rule34.xxx 9"));
+        QCOMPARE(scalar(tb, "select source || ' ' || remote_id from post_snapshots").toString(),
+                 QString("rule34.xxx 9"));
+        QCOMPARE(scalar(tb, "select json_extract(snapshot, '$.remoteId') from post_snapshots")
+                     .toString(),
+                 QString("9"));
+        QCOMPARE(scalar(tb, "select posted_at from saved_items").toLongLong(), 1700000000000LL);
+        QCOMPARE(deltas.at(0).at(0).value<LibraryDelta>().remoteId, QString("rule34.xxx:9"));
+
+        const QJsonArray favorites =
+            svc::favoritesPage(svc::be(tb)).data.toObject().value("favorites").toArray();
+        QCOMPARE(favorites.size(), 1);
+        QCOMPARE(favorites.at(0).toObject().value("remoteId").toString(), QString("rule34.xxx:9"));
+        using ById = void (library::ItemService::*)(const QStringList &, Reply);
+        const QJsonArray byId =
+            tb.run(static_cast<ById>(&library::ItemService::itemsById), QStringList{item})
+                .data.toObject()
+                .value("items")
+                .toArray();
+        QCOMPARE(byId.at(0).toObject().value("remoteId").toString(), QString("rule34.xxx:9"));
+
+        deltas.clear();
+        QVERIFY(svc::removeFavorite(svc::be(tb), item).ok);
+        QCOMPARE(deltas.at(0).at(0).value<LibraryDelta>().remoteId, QString("rule34.xxx:9"));
+    }
+
+    // Export by post key: the post's own item, else the same file from another booru.
+    void exportFindsItemsByKey()
+    {
+        TestBackend tb;
+        QVERIFY(svc::addFavorite(svc::be(tb), post("5", kMd5A + ".jpg")).ok);
+        QVERIFY(svc::addFavorite(svc::be(tb), post("rule34.xxx:5", "r5.jpg")).ok);
+        tb.backend->postHashes().remember("tbib.org:7", kMd5A);
+        const auto omitted = [&](const QJsonArray &ids) {
+            QStringList out;
+            bool done = false;
+            tb.backend->service<ExportService>()->run(
+                QJsonObject{{"itemIds", ids}}, tb.dir.path() + "/out.zip", this, [](qint64, qint64) {},
+                [&](const ExportOutcome &o) {
+                    out = o.omitted;
+                    done = true;
+                });
+            if (!QTest::qWaitFor([&] { return done; }, 8000))
+                qFatal("export did not finish");
+            out.sort();
+            return out;
+        };
+        // No originals are stored: each item shows up as its file name.
+        QCOMPARE(omitted({"rule34.xxx:5"}), QStringList{"r5.jpg"});
+        QCOMPARE(omitted({"5"}), QStringList{kMd5A + ".jpg"});
+        QCOMPARE(omitted({"tbib.org:7"}), QStringList{kMd5A + ".jpg"});
+        QCOMPARE(omitted({"tbib.org:8"}), QStringList{"tbib.org:8"});
+    }
+
+    void postHashesKeepValidMd5s()
+    {
+        PostHashes hashes;
+        hashes.remember("1", kMd5A.toUpper());
+        hashes.remember("2", "not-an-md5");
+        hashes.remember("", kMd5B);
+        QCOMPARE(hashes.md5("1"), kMd5A);
+        QCOMPARE(hashes.md5("2"), QString());
+        QCOMPARE(hashes.md5(""), QString());
+        hashes.remember("1", kMd5B); // the newest answer wins
+        QCOMPARE(hashes.md5("1"), kMd5B);
+        for (int i = 0; i < PostHashes::kCapacity; ++i)
+            hashes.remember("x" + QString::number(i), kMd5A);
+        QCOMPARE(hashes.md5("1"), QString()); // the oldest is forgotten first
+        QCOMPARE(hashes.md5("x0"), kMd5A);
+    }
+
+    // R4: a new save gets its upload date, estimated like migration 12 for an undated Gelbooru
+    // post.
+    void newSavesKnowTheirUploadDate()
+    {
+        TestBackend tb;
+        QJsonObject dated = post("10", "a.jpg");
+        dated.insert("postedAt", 1000.0);
+        QVERIFY(svc::addFavorite(svc::be(tb), dated).ok);
+        QVERIFY(svc::addFavorite(svc::be(tb), post("20", "b.jpg")).ok);
+        QVERIFY(svc::addFavorite(svc::be(tb), post("rule34.xxx:30", "c.jpg")).ok);
+        QCOMPARE(
+            scalar(tb, "select posted_at from saved_items where remote_id = '20'").toLongLong(),
+            1000LL);
+        QVERIFY(scalar(tb, "select posted_at from saved_items where remote_id = '30'").isNull());
+        QCOMPARE(scalar(tb, "select count(*) from saved_items where md5 is not null").toInt(), 0);
+    }
+
+    // Ids are not comparable between boorus: Newest goes by upload date.
+    void newestOrdersByUploadDateAcrossBoorus()
+    {
+        TestBackend tb;
+        const auto save = [&](const QString &key, double postedAt) {
+            QJsonObject p = post(key, QString(key).replace(u':', u'_') + ".jpg");
+            p.insert("postedAt", postedAt);
+            QVERIFY(svc::addFavorite(svc::be(tb), p).ok);
+        };
+        save("900", 1000);
+        save("rule34.xxx:5", 3000);
+        save("901", 2000);
+        const auto order = [&](const QString &sort) {
+            QStringList keys;
+            for (const QJsonValue &v : svc::favoritesPage(svc::be(tb), {}, sort)
+                                           .data.toObject()
+                                           .value("favorites")
+                                           .toArray())
+                keys << v.toObject().value("remoteId").toString();
+            return keys;
+        };
+        QCOMPARE(order("Newest"), (QStringList{"rule34.xxx:5", "901", "900"}));
+        QCOMPARE(order("Oldest"), (QStringList{"900", "901", "rule34.xxx:5"}));
+    }
+
+    // A library that already holds one file twice: the shown copy's own item wins, else the oldest.
+    void itemsForPostsPrefersThatPostThenTheOldest()
+    {
+        TestBackend tb;
+        const QString older = svc::addFavorite(svc::be(tb), post("tbib.org:1", "x.jpg"))
+                                  .data.toObject()
+                                  .value("itemId")
+                                  .toString();
+        const QString newer = svc::addFavorite(svc::be(tb), post("rule34.xxx:9", "y.jpg"))
+                                  .data.toObject()
+                                  .value("itemId")
+                                  .toString();
+        QHash<QString, QString> items;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("update saved_items set md5 = '" + kMd5A + "'"));
+            QVERIFY(q.exec("update saved_items set saved_at = 1 where id = '" + older + "'"));
+            items = library::itemsForPosts(db, {{"rule34.xxx:9", kMd5A},
+                                                {"xbooru.com:3", kMd5A},
+                                                {"xbooru.com:4", kMd5B},
+                                                {"tbib.org:1", QString()},
+                                                {"5", QString()}});
+        });
+        QCOMPARE(items.size(), 3);
+        QCOMPARE(items.value("rule34.xxx:9"), newer);
+        QCOMPARE(items.value("xbooru.com:3"), older);
+        QCOMPARE(items.value("tbib.org:1"), older);
+    }
+
+    // Step 7: originals saved before md5 was stored get it from their bytes, at startup and in the
+    // background. A missing file is skipped, not retried in a loop.
+    void originalsWithoutMd5AreHashed()
+    {
+        QTemporaryDir dir;
+        const DataPaths paths{dir.path() + "/data", dir.path() + "/cache"};
+        const QByteArray bytes = "not really a picture";
+        const QString md5 =
+            QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Md5).toHex());
+        {
+            Backend be(paths);
+            QString err;
+            QVERIFY2(be.open(&err), qPrintable(err));
+            QVERIFY(QDir().mkpath(paths.originals()));
+            QFile file(paths.originals() + "/a.jpg");
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(bytes);
+            file.close();
+            for (const QString &id : {"1", "2", "3"})
+                QVERIFY(
+                    runOn(be, &library::ItemService::addFavorite, post(id, "f" + id + ".jpg")).ok);
+            be.db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                QVERIFY(q.exec("insert into media_objects values ('m1', 'h1', 'originals/a.jpg', "
+                               "'image/jpeg', 20, 1, 'ready')"));
+                QVERIFY(
+                    q.exec("insert into media_objects values ('m2', 'h2', 'originals/gone.jpg', "
+                           "'image/jpeg', 20, 1, 'ready')"));
+                QVERIFY(q.exec("update saved_items set media_id = 'm1' where remote_id = '1'"));
+                QVERIFY(q.exec("update saved_items set media_id = 'm2' where remote_id = '2'"));
+            });
+            be.shutdown();
+        }
+        Backend be(paths);
+        QString err;
+        QVERIFY2(be.open(&err), qPrintable(err));
+        const auto md5Of = [&](const QString &remoteId) {
+            QVariant out;
+            be.db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                q.prepare("select md5 from saved_items where remote_id = ?");
+                q.addBindValue(remoteId);
+                if (q.exec() && q.next())
+                    out = q.value(0);
+            });
+            return out;
+        };
+        QTRY_COMPARE(md5Of("1").toString(), md5);
+        QTest::qWait(100);
+        QVERIFY(md5Of("2").isNull()); // its file is gone
+        QVERIFY(md5Of("3").isNull()); // no original yet
+        be.shutdown();
     }
 };
 

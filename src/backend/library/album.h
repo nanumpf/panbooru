@@ -3,6 +3,7 @@
 #include "backend/backend.h"
 #include "backend/library/collectioninput.h"
 #include "backend/library/coverstate.h"
+#include "backend/library/itemstore.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -55,11 +56,13 @@ Result setAlbumShownInSafeMode(QSqlDatabase &db, const DataPaths &paths, const Q
 /// (the legacy server did not hold album deletes either).
 Result deleteAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe);
 
-/// `?remoteId=` or `?itemId=` -> `{memberships: [{albumId, itemId}]}`.
-Result albumMemberships(QSqlDatabase &db, const QString &itemId, const QString &remoteId,
+/// `?remoteId=` or `?itemId=` -> `{memberships: [{albumId, itemId}]}`. A post's memberships are
+/// those of its item in an album (library::itemsForPosts: that post's, else the same file's).
+Result albumMemberships(QSqlDatabase &db, const QString &itemId, const library::PostRef &post,
                         bool safe);
-/// Which of `remoteIds` are in `albumId` -> `{members: [remoteId]}`.
-Result albumLookup(QSqlDatabase &db, const QString &albumId, const QStringList &remoteIds,
+/// Which of `posts` are in `albumId` (by the rule of library::itemsForPosts) ->
+/// `{members: [post key]}`.
+Result albumLookup(QSqlDatabase &db, const QString &albumId, const QList<library::PostRef> &posts,
                    bool safe);
 
 /// Member item ids in membership order (added_at, id). Unfiltered.

@@ -14,8 +14,10 @@ namespace panbooru::backend::library
 
 /// A parsed "save this post" request body. Accepted shapes (all keep the legacy field names):
 ///   {remoteId, tags[], width, height, rating?, score?, fileSize?, postedAt?, mediaRef | fileUrl,
-///    previewUrl?}            a post from exploration. `mediaRef` is the remote ref ("r:...") the
-///                            source service handed out; or send `fileUrl` explicitly (wins).
+///    previewUrl?, md5?}      a post from exploration. `remoteId` is a post key (core::PostKey);
+///                            `md5` is set by the backend (withPostMd5). `mediaRef` is the remote
+///                            ref ("r:...") the source service handed out; or send `fileUrl`
+///                            explicitly (wins).
 ///   {itemId} or {mediaRef: "i:<id>"}   an item already in the library (e.g. add it to an album).
 /// The body is the normalized post snapshot of the source service (SourceService::search);
 /// nothing here talks to the network.
@@ -27,6 +29,12 @@ struct SaveRequest {
 };
 
 SaveRequest parseSaveRequest(const QJsonValue &body);
+
+/// `body` with `md5` set to what `hashes` knows of the post its `remoteId` names (unchanged when
+/// nothing is known).
+QJsonObject withPostMd5(const PostHashes &hashes, QJsonObject body);
+/// `keys` with the md5 `hashes` knows of each.
+QList<PostRef> postRefs(const PostHashes &hashes, const QStringList &keys);
 
 /// On the DB thread: yields the metadata to save (for item requests, read from the stored
 /// snapshot). False when the item is unknown or its snapshot unusable.
@@ -56,8 +64,9 @@ public:
     /// `{itemId, membership: "favorite", original}`. BAD_REQUEST for invalid metadata, an unknown
     /// item, or (safe mode) a post that is not General.
     void addFavorite(const QJsonObject &post, Reply reply);
-    /// `{favorites: [{remoteId, itemId}]}` for the Gelbooru posts among `remoteIds` that are
-    /// favorites (deduplicated, at most 500 looked up).
+    /// `{favorites: [{remoteId, itemId}]}` for the posts among `remoteIds` (post keys) that are
+    /// favorites (deduplicated, at most 500 looked up): the favorite of exactly that post, else
+    /// one of the same file saved from another booru (itemsForPosts).
     void lookupFavorites(const QStringList &remoteIds, Reply reply);
     /// `{suggestions: [{name, count, category}]}`: tags of favorites matching the typed term.
     void favoriteSuggestions(const QString &pattern, Reply reply);

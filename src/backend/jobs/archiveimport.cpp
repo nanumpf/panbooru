@@ -540,6 +540,12 @@ ArchiveImportResult ArchiveImportService::runFolder(const QString &folder, const
         else
             ++result.imported;
     }
+    // Rows the import wrote get their md5 and upload date where they still lack them.
+    backend().db().runBlocking([](QSqlDatabase &db) {
+        library::Transaction tx(db);
+        if (library::fillItemColumns(db))
+            tx.commit();
+    });
     return result;
 }
 
@@ -650,6 +656,12 @@ ArchiveImportResult ArchiveImportService::run(const QString &zipPath, bool dryRu
         else
             ++result.imported;
     }
+    // Rows the import wrote get their md5 and upload date where they still lack them.
+    backend().db().runBlocking([](QSqlDatabase &db) {
+        library::Transaction tx(db);
+        if (library::fillItemColumns(db))
+            tx.commit();
+    });
     return result;
 }
 

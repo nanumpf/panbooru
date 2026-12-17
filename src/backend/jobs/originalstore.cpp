@@ -2,6 +2,7 @@
 
 #include "backend/library/safesql.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -17,7 +18,94 @@
 namespace panbooru::backend
 {
 
-OriginalStore::OriginalStore(Backend &backend) : Service(backend) {}
+OriginalStore::OriginalStore(Backend &backend) : Service(backend)
+{
+    m_hashPool.setMaxThreadCount(1);
+}
+
+OriginalStore::~OriginalStore()
+{
+    stop();
+}
+
+void OriginalStore::start()
+{
+    m_stopping = false;
+    hashNextOriginal({});
+}
+
+void OriginalStore::stop()
+{
+    m_stopping = true;
+    m_hashPool.waitForDone();
+}
+
+void OriginalStore::hashNextOriginal(const QString &afterItemId)
+{
+    if (m_stopping || backend().inMaintenance())
+        return; // the rest waits for the next start
+    struct Next {
+        QString itemId;
+        QString relativePath;
+    };
+    auto next = std::make_shared<Next>();
+    backend().db().read(
+        [afterItemId, next](QSqlDatabase &conn) {
+            QSqlQuery q(conn);
+            q.prepare(QStringLiteral(
+                "select saved_items.id, media_objects.relative_path from saved_items join "
+                "media_objects on media_objects.id = saved_items.media_id where saved_items.md5 is "
+                "null and media_objects.state = 'ready' and saved_items.id > ? order by "
+                "saved_items.id limit 1"));
+            // Not a null string: `id > null` matches nothing.
+            q.addBindValue(afterItemId.isEmpty() ? QStringLiteral("") : afterItemId);
+            if (q.exec() && q.next())
+                *next = {q.value(0).toString(), q.value(1).toString()};
+        },
+        this,
+        [this, next] {
+            if (next->itemId.isEmpty() || m_stopping)
+                return;
+            const QString path = absolutePath(next->relativePath);
+            m_hashPool.start([this, itemId = next->itemId, path] {
+                QString md5;
+                QFile file(path);
+                if (!path.isEmpty() && file.open(QIODevice::ReadOnly)) {
+                    QCryptographicHash hash(QCryptographicHash::Md5);
+                    QByteArray chunk;
+                    bool read = true;
+                    while (read && !m_stopping && !file.atEnd()) {
+                        chunk = file.read(1 << 20);
+                        read = !chunk.isEmpty();
+                        hash.addData(chunk);
+                    }
+                    if (read && file.atEnd() && !m_stopping)
+                        md5 = QString::fromLatin1(hash.result().toHex());
+                }
+                // stop() waits for this worker, so the service is alive while it posts.
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, itemId, md5] {
+                        if (md5.isEmpty() || m_stopping || backend().inMaintenance()) {
+                            hashNextOriginal(itemId);
+                            return;
+                        }
+                        backend().db().run(
+                            [itemId, md5](QSqlDatabase &conn) {
+                                QSqlQuery u(conn);
+                                u.prepare(
+                                    QStringLiteral("update saved_items set md5 = ? where id = "
+                                                   "? and md5 is null"));
+                                u.addBindValue(md5);
+                                u.addBindValue(itemId);
+                                u.exec();
+                            },
+                            this, [this, itemId] { hashNextOriginal(itemId); });
+                    },
+                    Qt::QueuedConnection);
+            });
+        });
+}
 
 QString OriginalStore::relativePathFor(const QString &sha256, const QString &extension)
 {

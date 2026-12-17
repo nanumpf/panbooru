@@ -1,6 +1,7 @@
 #include "importer.h"
 
 #include "store/dbthread.h"
+#include "store/itemcolumns.h"
 #include "store/migrations.h"
 #include "store/tagdecode.h"
 
@@ -363,6 +364,9 @@ bool run(const Options &options, Report *report, QString *error)
                                  .arg(decoded.tagNames)
                                  .arg(decoded.merged);
         }
+        // Migration 12 ran on the empty library too: fill md5 and upload date of the copied items.
+        if (ok)
+            ok = store::fillItemColumns(native.db(), &err);
         if (ok) {
             QSqlQuery q(native.db());
             q.exec(QStringLiteral("pragma foreign_key_check"));

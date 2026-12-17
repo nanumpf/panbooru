@@ -57,7 +57,9 @@ void makeLegacy(const QString &dir, bool dropVideo = false, bool corruptVideo = 
         exec(db, "insert into media_objects values ('m3', null, null, null, null, null, 'pending')");
         for (int i = 1; i <= 3; ++i)
             exec(db,
-                 "insert into saved_items values (?, ?, 1, 100, ?, 'gelbooru', ?, ?, 'kept')",
+                 "insert into saved_items (id, metadata_hash, hash_version, saved_at, snapshot_id, "
+                 "source, remote_id, media_id, retention_state) values (?, ?, 1, 100, ?, "
+                 "'gelbooru', ?, ?, 'kept')",
                  {QString("i%1").arg(i), QString("hash%1").arg(i), QString("s%1").arg(i),
                   QString::number(i), QString("m%1").arg(i)});
         exec(db, "insert into post_snapshots values ('s1', 'i1', '{}', 'gelbooru', '1', 100)");
@@ -199,7 +201,10 @@ private slots:
         m.fileUrl = "https://img4.gelbooru.com/images/aa/bb/77.jpg";
         {
             QSqlDatabase db = store::openConnection(tmp.path() + "/legacy/db/panbooru.sqlite", "legacy-tags");
-            exec(db, "insert into saved_items values ('i77', ?, 1, 100, 's77', 'gelbooru', '77', null, 'kept')",
+            exec(db,
+                 "insert into saved_items (id, metadata_hash, hash_version, saved_at, snapshot_id, "
+                 "source, remote_id, media_id, retention_state) values ('i77', ?, 1, 100, 's77', "
+                 "'gelbooru', '77', null, 'kept')",
                  {backend::library::metadataHash(m)});
             exec(db, "insert into post_snapshots values ('s77', 'i77', ?, 'gelbooru', '77', 100)",
                  {backend::library::snapshotJson(m)});
@@ -226,6 +231,43 @@ private slots:
         // The legacy library was not touched.
         QCOMPARE(nativeCount(tmp.path() + "/legacy/db/panbooru.sqlite",
                              "select count(*) from post_snapshots where snapshot like '%&#039;%'"),
+                 1);
+    }
+    // Schema 12 ran on the empty library: the copied items get their md5 and upload date.
+    void fillsMd5AndUploadDate()
+    {
+        QTemporaryDir tmp;
+        makeLegacy(tmp.path() + "/legacy");
+        const QString md5 = "0123456789abcdef0123456789abcdef";
+        backend::library::PostMetadata m;
+        m.remoteId = "88";
+        m.tags = {"solo"};
+        m.width = 10;
+        m.height = 20;
+        m.fileUrl = "https://img4.gelbooru.com/images/01/23/" + md5 + ".png";
+        m.postedAt = 1234;
+        {
+            QSqlDatabase db =
+                store::openConnection(tmp.path() + "/legacy/db/panbooru.sqlite", "legacy-md5");
+            exec(db,
+                 "insert into saved_items (id, metadata_hash, hash_version, saved_at, snapshot_id, "
+                 "source, remote_id, media_id, retention_state) values ('i88', ?, 1, 100, 's88', "
+                 "'gelbooru', '88', null, 'kept')",
+                 {backend::library::metadataHash(m)});
+            exec(db, "insert into post_snapshots values ('s88', 'i88', ?, 'gelbooru', '88', 100)",
+                 {backend::library::snapshotJson(m)});
+            db.close();
+        }
+        QSqlDatabase::removeDatabase("legacy-md5");
+
+        importer::Options o{tmp.path() + "/legacy", tmp.path() + "/native"};
+        importer::Report r;
+        QString err;
+        QVERIFY2(importer::run(o, &r, &err), qPrintable(err));
+        QVERIFY2(r.ok(), qPrintable(importer::format(o, r)));
+        QCOMPARE(nativeCount(tmp.path() + "/native/library.sqlite",
+                             "select count(*) from saved_items where id = 'i88' and md5 = '" + md5 +
+                                 "' and posted_at = 1234"),
                  1);
     }
     void refusesActiveWriter()

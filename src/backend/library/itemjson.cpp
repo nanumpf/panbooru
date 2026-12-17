@@ -2,6 +2,7 @@
 
 #include "backend/media/mediaref.h"
 #include "core/playable.h"
+#include "core/postkey.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -126,7 +127,7 @@ QJsonObject itemToJson(const SavedRow &row, ItemJsonContext &context)
 
     QJsonObject out;
     out.insert(QStringLiteral("id"), row.id);
-    out.insert(QStringLiteral("remoteId"), row.remoteId);
+    out.insert(QStringLiteral("remoteId"), core::PostKey{row.source, row.remoteId}.toString());
     if (!rating.isEmpty())
         out.insert(QStringLiteral("rating"), rating);
     if (auto score = finiteNumber(snap.value(QLatin1String("score"))))

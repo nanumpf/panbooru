@@ -86,7 +86,7 @@ struct MatchCandidate {
 };
 
 /// The MD5 Gelbooru names its files with: the file URL's last path segment without extension,
-/// lowercase. Empty when that is not 32 hex digits.
+/// lowercase. Empty when that is not 32 hex digits (store::md5FromFileUrl).
 QString md5FromFileUrl(const QString &fileUrl);
 
 struct MatchOutcome {

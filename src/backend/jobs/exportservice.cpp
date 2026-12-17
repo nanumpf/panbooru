@@ -8,6 +8,7 @@
 #include "backend/library/search.h"
 #include "core/collectionsort.h"
 #include "core/posteddate.h"
+#include "core/postkey.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -132,8 +133,10 @@ std::optional<library::SearchSpec> localSearch(const QJsonObject &body, bool saf
 /// `safe`: the request arrived in a safe workspace (docs/SAFE-MODE-PLAN.md). Then only items rated
 /// General are resolved (a whole query through the filter, explicit ids by dropping the others),
 /// an album not marked "Show in safe mode" reads as not found, and manifests name visible albums
-/// only. The resolved rows are fixed here, when the export starts.
-Plan gather(QSqlDatabase &conn, const QJsonObject &body, const QString &root, bool safe)
+/// only. The resolved rows are fixed here, when the export starts. `md5s`: the file md5 the
+/// source service knows of each post key among the ids.
+Plan gather(QSqlDatabase &conn, const QJsonObject &body, const QString &root, bool safe,
+            const QHash<QString, QString> &md5s)
 {
     Plan plan;
     QStringList ids;
@@ -180,14 +183,27 @@ Plan gather(QSqlDatabase &conn, const QJsonObject &body, const QString &root, bo
             found.append(readRow(q));
         if (safe && !found.isEmpty() && !library::isSafeItem(conn, found.first().itemId))
             continue; // an item the safe workspace does not see: left out, not reported
-        if (found.isEmpty()) { // a remote post id: any saved copy, preferring one with bytes
+        if (found.isEmpty()) {
+            // A post key: any saved copy of that post, preferring one with bytes, else the item
+            // of the same file from another booru.
+            const core::PostKey key = core::PostKey::parse(id);
             QSqlQuery r(conn);
-            r.prepare(QString::fromLatin1(kSelect) + QStringLiteral("where si.remote_id = ?"));
-            r.addBindValue(id);
+            r.prepare(QString::fromLatin1(kSelect) +
+                      QStringLiteral("where si.source = ? and si.remote_id = ?"));
+            r.addBindValue(key.booru);
+            r.addBindValue(key.id);
             if (r.exec())
                 while (r.next())
                     found.append(readRow(r));
             r.finish();
+            if (found.isEmpty() && !md5s.value(id).isEmpty()) {
+                const QString item = library::itemsForPosts(conn, {{id, md5s.value(id)}}).value(id);
+                r.prepare(QString::fromLatin1(kSelect) + QStringLiteral("where si.id = ?"));
+                r.addBindValue(item);
+                if (!item.isEmpty() && r.exec() && r.next())
+                    found.append(readRow(r));
+                r.finish();
+            }
             if (safe) {
                 const bool any = !found.isEmpty();
                 found.removeIf([&](const Row &c) { return !library::isSafeItem(conn, c.itemId); });
@@ -303,6 +319,10 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
     // Read when the request arrives: a workspace switch after this cannot widen the selection.
     const bool safe = backend().safeMode();
     auto plan = std::make_shared<Plan>();
+    QHash<QString, QString> md5s;
+    for (const QJsonValue &v : body.value("itemIds").toArray())
+        if (const QString md5 = backend().postHashes().md5(v.toString()); !md5.isEmpty())
+            md5s.insert(v.toString(), md5);
     // The worker posts to this service (stop() joins it before the service goes away) and the
     // posted call checks `context` on this thread: the context may be deleted while the worker
     // runs (a Download at quit).
@@ -318,7 +338,7 @@ void ExportService::run(const QJsonObject &body, const QString &destination, QOb
     };
     auto cancelled = [this, shouldCancel] { return m_cancel || (shouldCancel && shouldCancel()); };
     backend().db().read(
-        [=](QSqlDatabase &conn) { *plan = gather(conn, body, root, safe); }, context,
+        [=](QSqlDatabase &conn) { *plan = gather(conn, body, root, safe, md5s); }, context,
         [=, this] {
             auto finish = [=](ExportOutcome o) { done(o); };
             if (!plan->ok) {

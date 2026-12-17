@@ -1,9 +1,10 @@
 #pragma once
 
-#include "backend/result.h"
-#include "backend/net/safefetcher.h"
 #include "backend/media/remotemedia.h"
+#include "backend/net/safefetcher.h"
+#include "backend/posthashes.h"
 #include "backend/ratingregistry.h"
+#include "backend/result.h"
 #include "backend/secretstore.h"
 #include "core/blacklist.h"
 #include "store/dbthread.h"
@@ -36,15 +37,15 @@ class Backend;
 /// before it, from the same call) so views can patch themselves instead of reloading.
 struct LibraryDelta {
     enum class Kind {
-        FavoriteAdded,    ///< itemId, remoteId
-        FavoriteRemoved,  ///< itemId, remoteId
+        FavoriteAdded,    ///< itemId, remoteId (the post key that was favorited)
+        FavoriteRemoved,  ///< itemId, remoteId (the item's own post key)
         AlbumItemAdded,   ///< albumId, itemId
         AlbumItemRemoved, ///< albumId, itemId
         ItemUpdated,      ///< itemId: its media or metadata changed (an original arrived)
     };
     Kind kind = Kind::ItemUpdated;
     QString itemId;
-    QString remoteId;
+    QString remoteId; ///< A post key (core::PostKey), not a bare id.
     QString albumId;
 };
 
@@ -149,6 +150,8 @@ public:
     void setBlacklist(const QString &workspaceId, const core::BlacklistList &list);
     /// Ratings of remote posts handed out by the source service (for `r:` media and covers).
     RatingRegistry &ratings() { return m_ratings; }
+    /// md5 of the remote posts the source service handed out, by post key.
+    PostHashes &postHashes() { return m_postHashes; }
     /// URLs behind the remote media refs QML holds.
     RemoteMedia &remoteMedia() { return m_remote; }
 
@@ -173,6 +176,7 @@ private:
     QString m_blacklistWorkspace;
     core::BlacklistList m_blacklist;
     RatingRegistry m_ratings;
+    PostHashes m_postHashes;
     RemoteMedia m_remote{m_db};
 };
 

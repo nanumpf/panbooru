@@ -3,6 +3,8 @@
 #include "backend/backend.h"
 
 #include <QSqlDatabase>
+#include <QThreadPool>
+#include <atomic>
 #include <functional>
 
 namespace panbooru::backend
@@ -28,11 +30,19 @@ struct OriginalInfo {
 /// Originals on disk: `originals/ab/cd/<sha256>.<ext>` under the data root, with `media_objects`
 /// rows (`relative_path` is relative to the root). Owns the layout, the atomic promote of a
 /// verified temp file, and the metadata lookup `info` (bytes are read from disk by the app).
+///
+/// At start it fills `saved_items.md5` of items whose original is stored but whose md5 is unknown
+/// (saved before schema 12 under a file name that is not the md5): one file at a time, hashed on
+/// its own worker thread, in item id order. A file that cannot be read is passed over until the
+/// next start.
 class OriginalStore : public Service
 {
     Q_OBJECT
 public:
     explicit OriginalStore(Backend &backend);
+    ~OriginalStore() override;
+    void start() override;
+    void stop() override;
 
     /// `{itemId, original: "ready" | "queued", mime, byteSize, contentHash}`. NOT_FOUND, also for
     /// an item a safe workspace does not see.
@@ -70,6 +80,13 @@ public:
                  std::function<void(const OriginalInfo &)> done);
 
     QString absolutePath(const QString &relativePath) const;
+
+private:
+    /// Hashes the next stored original without md5 whose item id is after `afterItemId`.
+    void hashNextOriginal(const QString &afterItemId);
+
+    QThreadPool m_hashPool; ///< One worker; stop() waits for it.
+    std::atomic_bool m_stopping{false};
 };
 
 } // namespace panbooru::backend

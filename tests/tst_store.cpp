@@ -2,6 +2,7 @@
 #include "backendtestutil.h"
 #include "store/migrations.h"
 
+#include "store/dbthread.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -11,19 +12,82 @@
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QThread>
-#include <atomic>
-#include "store/dbthread.h"
 #include <QtTest>
+#include <atomic>
+#include <optional>
 
 using namespace panbooru;
 
 namespace
 {
+/// Turns a migrated database back into a version-11 one.
+void undoVersion12(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    QVERIFY(q.exec("drop index saved_items_md5"));
+    QVERIFY(q.exec("alter table saved_items drop column md5"));
+    QVERIFY(q.exec("alter table saved_items drop column posted_at"));
+    QVERIFY(q.exec("drop table boorus"));
+    QVERIFY(q.exec("drop index saved_searches_applied"));
+    QVERIFY(q.exec("alter table saved_searches drop column booru"));
+    QVERIFY(q.exec("create unique index saved_searches_applied on saved_searches (query, rating, "
+                   "media, sort, posted_from, posted_to)"));
+    QVERIFY(q.exec("alter table collection_imports drop column booru"));
+    QVERIFY(q.exec("delete from schema_migrations where version = 12"));
+}
+
 /// Version 11 changed only data: forgetting it is enough to run it again.
 void undoVersion11(QSqlDatabase &db)
 {
+    undoVersion12(db);
     QSqlQuery q(db);
     QVERIFY(q.exec("delete from schema_migrations where version = 11"));
+}
+
+/// Runs `sql` with `args`; a failure ends the test run.
+void execOrDie(QSqlDatabase &db, const QString &sql, const QVariantList &args = {})
+{
+    QSqlQuery x(db);
+    x.prepare(sql);
+    for (const QVariant &a : args)
+        x.addBindValue(a);
+    if (!x.exec())
+        qFatal("%s: %s", qPrintable(sql), qPrintable(x.lastError().text()));
+}
+
+/// Saves an item into a version-11 library (no md5 or posted_at columns yet).
+void saveV11Item(QSqlDatabase &db, const QString &id, const QString &source,
+                 const QString &remoteId, const QString &fileUrl, std::optional<double> postedAt)
+{
+    backend::library::PostMetadata m;
+    m.source = source;
+    m.remoteId = remoteId;
+    m.tags = {"solo"};
+    m.width = 800;
+    m.height = 600;
+    m.fileUrl = fileUrl;
+    m.rating = "general";
+    m.postedAt = postedAt;
+    execOrDie(db,
+              "insert into saved_items (id, metadata_hash, hash_version, saved_at, snapshot_id, "
+              "source, remote_id, media_id, retention_state) values (?, ?, 1, 1, ?, ?, ?, null, "
+              "'retained')",
+              {id, backend::library::metadataHash(m), "s-" + id, source, remoteId});
+    execOrDie(db,
+              "insert into post_snapshots (id, item_id, snapshot, source, remote_id, fetched_at) "
+              "values (?, ?, ?, ?, ?, 1)",
+              {"s-" + id, id, backend::library::snapshotJson(m), source, remoteId});
+}
+
+/// `select <column> from saved_items where id = <id>`.
+QVariant itemColumn(QSqlDatabase &db, const QString &column, const QString &id)
+{
+    QSqlQuery q(db);
+    q.prepare("select " + column + " from saved_items where id = ?");
+    q.addBindValue(id);
+    if (!q.exec() || !q.next())
+        return {};
+    return q.value(0);
 }
 
 void undoVersion10(QSqlDatabase &db)
@@ -116,9 +180,7 @@ private slots:
             // A new library has nothing to keep.
             QVERIFY2(store::migrate(db, &err, dir.path()), qPrintable(err));
             QVERIFY(QDir(dir.path()).entryList({"*backup*"}).isEmpty());
-            const int latest = store::latestVersion();
-            QSqlQuery q(db);
-            QVERIFY(q.exec(QString("delete from schema_migrations where version = %1").arg(latest)));
+            undoVersion12(db);
 
             // Without room for the copy, nothing is migrated.
             QVERIFY(!store::migrate(db, &err, dir.filePath("missing")));
@@ -140,7 +202,7 @@ private slots:
     void tagSafetyTables()
     {
         TestBackend tb;
-        QCOMPARE(store::latestVersion(), 11);
+        QCOMPARE(store::latestVersion(), 12);
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
             QSqlQuery q(db);
             QVERIFY(q.exec("insert into tag_safety values ('gelbooru', 'hat', 10, 100, 1)"));
@@ -403,6 +465,114 @@ private slots:
         QVERIFY(duringWrite);
         QVERIFY(writeRefused);
         db.close();
+    }
+
+    // Schema 12: md5 and upload date per item.
+    void v12FillsMd5AndPostedAt()
+    {
+        TestBackend tb;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            undoVersion12(db);
+            const QString md5 = "0123456789abcdef0123456789ABCDEF";
+            saveV11Item(db, "a", "gelbooru", "100",
+                        "https://img4.gelbooru.com/images/01/23/" + md5 + ".jpg", 1700000000000.0);
+            // Not 32 hex digits, and an archive import's placeholder URL: no md5.
+            saveV11Item(db, "b", "gelbooru", "101",
+                        "https://img4.gelbooru.com/images/01/23/sample_" + md5 + ".jpg", 5.0);
+            saveV11Item(db, "c", "tbib.org", md5, "https://import.panbooru.invalid/tbib.org/" + md5,
+                        std::nullopt);
+            QString err;
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            QCOMPARE(itemColumn(db, "md5", "a").toString(), md5.toLower());
+            QCOMPARE(itemColumn(db, "posted_at", "a").toLongLong(), 1700000000000LL);
+            QVERIFY(itemColumn(db, "md5", "b").isNull());
+            QCOMPARE(itemColumn(db, "posted_at", "b").toLongLong(), 5LL);
+            QVERIFY(itemColumn(db, "md5", "c").isNull());
+            QVERIFY(itemColumn(db, "posted_at", "c").isNull());
+
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select id, profile, enabled, is_default, position from boorus"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toString(), QString("gelbooru"));
+            QCOMPARE(q.value(1).toString(), QString("{}"));
+            QCOMPARE(q.value(2).toInt(), 1);
+            QCOMPARE(q.value(3).toInt(), 1);
+            QCOMPARE(q.value(4).toInt(), 0);
+            QVERIFY(!q.next());
+            // Indexed: looking an item up by md5 does not scan the table.
+            QVERIFY(q.exec("explain query plan select id from saved_items where md5 = 'x'"));
+            QVERIFY(q.next());
+            QVERIFY2(q.value(3).toString().contains("saved_items_md5"),
+                     qPrintable(q.value(3).toString()));
+        });
+    }
+
+    void v12EstimatesMissingDates()
+    {
+        TestBackend tb;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            undoVersion12(db);
+            const auto url = [](const QString &id) {
+                return "https://img4.gelbooru.com/images/aa/bb/file" + id + ".jpg";
+            };
+            saveV11Item(db, "i10", "gelbooru", "10", url("10"), 1000.0);
+            saveV11Item(db, "i20", "gelbooru", "20", url("20"), std::nullopt);
+            saveV11Item(db, "i30", "gelbooru", "30", url("30"), 3000.0);
+            // A sampled post is known too: 45 takes the date of sample 40, newer than item 30.
+            execOrDie(db, "insert into posted_id_samples values ('gelbooru', 40, 3500)");
+            execOrDie(db, "insert into posted_id_samples values ('gelbooru', 50, 9000)");
+            saveV11Item(db, "i45", "gelbooru", "45", url("45"), std::nullopt);
+            // Older than anything known, and undated on another booru: unknown.
+            saveV11Item(db, "i5", "gelbooru", "5", url("5"), std::nullopt);
+            saveV11Item(db, "r25", "rule34.xxx", "25", url("r25"), std::nullopt);
+            QString err;
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            QCOMPARE(itemColumn(db, "posted_at", "i10").toLongLong(), 1000LL);
+            QCOMPARE(itemColumn(db, "posted_at", "i20").toLongLong(), 1000LL);
+            QCOMPARE(itemColumn(db, "posted_at", "i30").toLongLong(), 3000LL);
+            QCOMPARE(itemColumn(db, "posted_at", "i45").toLongLong(), 3500LL);
+            QVERIFY(itemColumn(db, "posted_at", "i5").isNull());
+            QVERIFY(itemColumn(db, "posted_at", "r25").isNull());
+        });
+    }
+
+    void v12KeepsSavedSearches()
+    {
+        TestBackend tb;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            undoVersion12(db);
+            const QString insert =
+                "insert into saved_searches (id, name, type, query, rating, media, sort, "
+                "created_at, updated_at%1) values (?, 'n', 'search', 'cat', '[]', '[]', 'Newest', "
+                "1, "
+                "1%2)";
+            execOrDie(db, insert.arg("", ""), {"s1"});
+            execOrDie(db,
+                      "insert into collection_imports (id, operation, destination_kind, "
+                      "source_kind, query, rating, media, sort, random_seed, excluded_ids, "
+                      "page_cursor, added_count, state, created_at, updated_at) values ('c1', "
+                      "'add', 'favorite', 'gelbooru', 'cat', '[]', '[]', 'Newest', 1, '[]', 0, 0, "
+                      "'queued', 1, 1)");
+            QString err;
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select booru from saved_searches where id = 's1'"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toString(), QString("gelbooru"));
+            QVERIFY(q.exec("select booru from collection_imports where id = 'c1'"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toString(), QString("gelbooru"));
+            q.finish();
+            // The same search on another booru is another saved search; twice on one is not.
+            QSqlQuery x(db);
+            x.prepare(insert.arg(", booru", ", ?"));
+            x.addBindValue("s2");
+            x.addBindValue("rule34.xxx");
+            QVERIFY2(x.exec(), qPrintable(x.lastError().text()));
+            x.addBindValue("s3");
+            x.addBindValue("gelbooru");
+            QVERIFY(!x.exec());
+        });
     }
 
     // Schema 9: search downloads (docs/features/search-downloads.md).

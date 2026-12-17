@@ -60,6 +60,33 @@ QString expectedExplanation(const QJsonValue &legacy)
     return legacy.toString().isEmpty() ? QString() : unsupportedExplanation();
 }
 
+/// The TypeScript orders Newest and Oldest by remote id only; here the upload date
+/// (`saved_items.posted_at`) comes first, since ids of different boorus are not comparable. The
+/// vector order stably re-sorted by upload date (unknown last for Newest, first for Oldest) is the
+/// native one: equal dates keep the id order. Other sorts are returned as they are.
+QJsonArray byUploadDate(QJsonArray posts, const QString &sort,
+                        const QHash<QString, QVariant> &postedAt)
+{
+    if (sort != QLatin1String("Newest") && sort != QLatin1String("Oldest"))
+        return posts;
+    const bool newest = sort == QLatin1String("Newest");
+    QList<QJsonValue> list(posts.begin(), posts.end());
+    const auto date = [&](const QJsonValue &v) {
+        return postedAt.value(v.isString() ? v.toString() : v.toObject().value("id").toString());
+    };
+    std::stable_sort(list.begin(), list.end(), [&](const QJsonValue &a, const QJsonValue &b) {
+        const QVariant x = date(a);
+        const QVariant y = date(b);
+        if (x.isNull() || y.isNull())
+            return newest ? !x.isNull() && y.isNull() : x.isNull() && !y.isNull();
+        return newest ? x.toLongLong() > y.toLongLong() : x.toLongLong() < y.toLongLong();
+    });
+    QJsonArray out;
+    for (const QJsonValue &v : list)
+        out.append(v);
+    return out;
+}
+
 QJsonObject stripNative(QJsonObject post)
 {
     post.remove("mediaRef"); // native addition; the legacy payload has no such key
@@ -229,6 +256,14 @@ private slots:
                 QVERIFY(q.exec());
             }
 
+            QHash<QString, QVariant> postedAt; // item id -> saved_items.posted_at
+            {
+                QSqlQuery q(db);
+                QVERIFY(q.exec("select id, posted_at from saved_items"));
+                while (q.next())
+                    postedAt.insert(q.value(0).toString(), q.value(1));
+            }
+
             const QJsonArray searches = lib.value("searches").toArray();
             QVERIFY(searches.size() > 100);
             for (const QJsonValue &v : searches) {
@@ -248,10 +283,13 @@ private slots:
                     actual.append(stripNative(p.toObject()));
                 const QString what = QStringLiteral("%1 sort=%2 q='%3' ratings=%4")
                                          .arg(c.value("scope").toString(), spec.sort, spec.query, spec.ratings.join(','));
-                QVERIFY2(actual == c.value("posts").toArray(),
+                const QJsonArray expected =
+                    byUploadDate(c.value("posts").toArray(), spec.sort, postedAt);
+                QVERIFY2(actual == expected,
                          qPrintable(what + "\nactual:   " +
-                                    QJsonDocument(actual).toJson(QJsonDocument::Compact) + "\nexpected: " +
-                                    QJsonDocument(c.value("posts").toArray()).toJson(QJsonDocument::Compact)));
+                                    QJsonDocument(actual).toJson(QJsonDocument::Compact) +
+                                    "\nexpected: " +
+                                    QJsonDocument(expected).toJson(QJsonDocument::Compact)));
                 QCOMPARE(result.explanation, expectedExplanation(c.value("explanation")));
             }
 
@@ -282,7 +320,8 @@ private slots:
                 QStringList ids;
                 for (const SavedRow &row : searchItems(db, spec).rows)
                     ids.append(row.id);
-                QCOMPARE(ids, vectors::strings(c.value("ids")));
+                QCOMPARE(ids, vectors::strings(
+                                  byUploadDate(c.value("ids").toArray(), spec.sort, postedAt)));
             }
         });
     }

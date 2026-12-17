@@ -1,4 +1,5 @@
 #include "itemstore.h"
+#include "core/postkey.h"
 #include "core/savehash.h"
 
 #include "query.h"
@@ -177,29 +178,92 @@ struct ItemRef {
     QString mediaId;
 };
 
-/// Existing item by hash (enriched) or a new one. Caller owns the transaction.
-bool ensureItem(QSqlDatabase &db, const PostMetadata &m, qint64 now, ItemRef *out)
+/// The md5 to store for `m`: the booru's, else the file name's; "" when neither says.
+QString itemMd5(const PostMetadata &m)
 {
-    const QString hash = metadataHash(m);
+    static const QRegularExpression hex(QStringLiteral("^[0-9a-fA-F]{32}$"));
+    if (hex.match(m.md5).hasMatch())
+        return m.md5.toLower();
+    return store::md5FromFileUrl(m.fileUrl);
+}
+
+/// The upload date to store for `m`: its own, else for a Gelbooru post the library's estimate.
+QVariant itemPostedAt(QSqlDatabase &db, const PostMetadata &m)
+{
+    if (m.postedAt && std::isfinite(*m.postedAt))
+        return qint64(*m.postedAt);
+    if (m.source == core::kGelbooru)
+        if (const auto estimate = store::estimatedPostedAt(db, m.remoteId))
+            return *estimate;
+    return QVariant(QMetaType::fromType<qint64>());
+}
+
+QVariant nullable(const QString &text)
+{
+    return text.isEmpty() ? QVariant(QMetaType::fromType<QString>()) : QVariant(text);
+}
+
+/// The item `metadata` belongs to (see `existingItem`). `sameHash`: found by metadata hash.
+bool findItem(QSqlDatabase &db, const PostMetadata &m, ItemRef *out, bool *sameHash)
+{
     QSqlQuery q(db);
-    if (run(db, QStringLiteral("select id, snapshot_id, media_id from saved_items where metadata_hash = ?"),
-            {hash}, &q) &&
+    *sameHash = true;
+    if (run(db,
+            QStringLiteral(
+                "select id, snapshot_id, media_id from saved_items where metadata_hash = ?"),
+            {metadataHash(m)}, &q) &&
         q.next()) {
         out->id = q.value(0).toString();
         out->snapshotId = q.value(1).toString();
         out->mediaId = q.value(2).toString();
-        q.finish();
-        enrichSnapshot(db, out->id, out->snapshotId, m);
         return true;
     }
+    q.finish();
+    *sameHash = false;
+    // The same file from another booru is the same item; another post of the same booru, or this
+    // post saved under other metadata, is not (as before several boorus).
+    const QString md5 = itemMd5(m);
+    if (md5.isEmpty() ||
+        exists(db, QStringLiteral("select 1 from saved_items where source = ? and remote_id = ?"),
+               {m.source, m.remoteId}))
+        return false;
+    if (run(db,
+            QStringLiteral("select id, snapshot_id, media_id from saved_items where md5 = ? and "
+                           "source <> ? order by saved_at, id limit 1"),
+            {md5, m.source}, &q) &&
+        q.next()) {
+        out->id = q.value(0).toString();
+        out->snapshotId = q.value(1).toString();
+        out->mediaId = q.value(2).toString();
+        return true;
+    }
+    return false;
+}
+
+/// Existing item (enriched when it is this post) or a new one. Caller owns the transaction.
+bool ensureItem(QSqlDatabase &db, const PostMetadata &m, qint64 now, ItemRef *out)
+{
+    bool sameHash = false;
+    if (findItem(db, m, out, &sameHash)) {
+        if (sameHash) {
+            enrichSnapshot(db, out->id, out->snapshotId, m);
+            run(db,
+                QStringLiteral("update saved_items set md5 = coalesce(md5, ?), posted_at = "
+                               "coalesce(posted_at, ?) where id = ?"),
+                {nullable(itemMd5(m)), itemPostedAt(db, m), out->id});
+        }
+        return true;
+    }
+    const QString hash = metadataHash(m);
     out->id = newId();
     out->snapshotId = newId();
     out->mediaId.clear();
     if (!run(db,
              QStringLiteral("insert into saved_items (id, metadata_hash, hash_version, saved_at, "
-                            "snapshot_id, source, remote_id, media_id, retention_state) "
-                            "values (?, ?, ?, ?, ?, ?, ?, null, 'retained')"),
-             {out->id, hash, kHashVersion, now, out->snapshotId, m.source, m.remoteId}))
+                            "snapshot_id, source, remote_id, media_id, retention_state, md5, "
+                            "posted_at) values (?, ?, ?, ?, ?, ?, ?, null, 'retained', ?, ?)"),
+             {out->id, hash, kHashVersion, now, out->snapshotId, m.source, m.remoteId,
+              nullable(itemMd5(m)), itemPostedAt(db, m)}))
         return false;
     return run(db,
                QStringLiteral("insert into post_snapshots (id, item_id, snapshot, source, remote_id, "
@@ -237,6 +301,54 @@ SaveResult failure(const QString &message)
     return r;
 }
 } // namespace
+
+QHash<QString, QString> itemsForPosts(QSqlDatabase &db, const QList<PostRef> &posts)
+{
+    return itemsForPosts(db, posts, QString());
+}
+
+QHash<QString, QString> itemsForPosts(QSqlDatabase &db, const QList<PostRef> &posts,
+                                      const QString &within, const QVariantList &withinBinds)
+{
+    const QString condition =
+        within.isEmpty() ? QString() : QStringLiteral(" and (%1)").arg(within);
+    QSqlQuery exact(db);
+    exact.prepare(QStringLiteral("select id from saved_items where source = ? and remote_id = ?%1 "
+                                 "order by saved_at, id limit 1")
+                      .arg(condition));
+    QSqlQuery sameFile(db);
+    sameFile.prepare(
+        QStringLiteral("select id from saved_items where md5 = ?%1 order by saved_at, id limit 1")
+            .arg(condition));
+    const auto first = [&](QSqlQuery &q, const QVariantList &binds) {
+        for (const QVariant &b : binds + withinBinds)
+            q.addBindValue(b);
+        QString id;
+        if (q.exec() && q.next())
+            id = q.value(0).toString();
+        q.finish();
+        return id;
+    };
+    QHash<QString, QString> out;
+    for (const PostRef &post : posts) {
+        const core::PostKey key = core::PostKey::parse(post.key);
+        if (key.id.isEmpty() || out.contains(post.key))
+            continue;
+        QString id = first(exact, {key.booru, key.id});
+        if (id.isEmpty() && !post.md5.isEmpty())
+            id = first(sameFile, {post.md5.toLower()});
+        if (!id.isEmpty())
+            out.insert(post.key, id);
+    }
+    return out;
+}
+
+QString existingItem(QSqlDatabase &db, const PostMetadata &metadata)
+{
+    ItemRef item;
+    bool sameHash = false;
+    return findItem(db, metadata, &item, &sameHash) ? item.id : QString();
+}
 
 QString canonicalFileUrl(const QString &input)
 {
