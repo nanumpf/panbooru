@@ -90,6 +90,20 @@ private slots:
         bad["name"] = "";
         QVERIFY(!profileFromJson("x.org", bad));
     }
+    // Credentials go to the API host: it must be the site itself or below it.
+    void apiHostBelongsToSite()
+    {
+        const QJsonObject good{{"name", "X"}, {"siteHost", "x.org"}, {"orStyle", "parens"}};
+        QJsonObject json = good;
+        json["apiHost"] = "api.x.org";
+        QCOMPARE(profileFromJson("x.org", json)->apiHost, QString("api.x.org"));
+        json["apiHost"] = "x.org";
+        QVERIFY(profileFromJson("x.org", json));
+        for (const char *host : {"evil.org", "evilx.org", "x.org.evil.com", "apix.org"}) {
+            json["apiHost"] = host;
+            QVERIFY2(!profileFromJson("x.org", json), host);
+        }
+    }
     void addresses()
     {
         QCOMPARE(parseBooruAddress("HTTP://WWW.Rule34.xxx/index.php?page=post").host,

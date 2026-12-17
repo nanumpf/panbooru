@@ -8,6 +8,7 @@
 #include "libraryutil.h"
 #include "fakehttpserver.h"
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -107,6 +108,36 @@ struct FlakySecretStore : SecretStore {
     }
     bool readable(const QString &) const override { return !*unreadable; }
 };
+
+/// A Backend over the real cache whose keychain answers each read after 300 ms; reads of other
+/// boorus' keys fail when `failBooruReads` is set (a denied prompt).
+std::unique_ptr<Backend> slowKeychainBackend(QTemporaryDir &dir, bool failBooruReads)
+{
+    struct SlowStore : FileSecretStore {
+        bool fail;
+        SlowStore(const QString &path, bool f) : FileSecretStore(path), fail(f) {}
+        std::optional<QString> read(const QString &k) const override
+        {
+            QThread::msleep(300);
+            if (fail && k.startsWith(QLatin1String("booru.")))
+                return std::nullopt;
+            return FileSecretStore::get(k);
+        }
+        QString get(const QString &k) const override { return read(k).value_or(QString()); }
+    };
+    const QString path = dir.path() + "/s.json";
+    auto store = makeCachedSecretStore(
+        [path, failBooruReads]() -> std::unique_ptr<SecretStore> {
+            return std::make_unique<SlowStore>(path, failBooruReads);
+        },
+        {gelbooru_keys::userId, gelbooru_keys::apiKey, gelbooru_keys::validated});
+    auto backend = std::make_unique<Backend>(
+        DataPaths{dir.path() + "/data", dir.path() + "/cache"}, std::move(store));
+    QString err;
+    if (!backend->open(&err))
+        qFatal("backend open failed: %s", qPrintable(err));
+    return backend;
+}
 
 struct FlakyBackend {
     QTemporaryDir dir;
@@ -935,6 +966,93 @@ private slots:
         QCOMPARE(acTarget, QByteArray("/autocomplete.php?q=land%20scape%26x"));
         for (const QString &secret : {kUser, kKey, safeUser, safeKey})
             QVERIFY(!acTarget.contains(secret.toUtf8()));
+    }
+
+    void autocompleteIsNotForGelbooru()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return FakeResponse::json(200, booruFixture("rule34.xxx/autocomplete.json"));
+        });
+        attach(tb, server);
+        GelbooruClient client(*tb.backend);
+        const UpstreamResult u =
+            awaitUpstream([&](auto done) { client.requestAutocomplete("land", &client, done); });
+        QVERIFY(!u.ok);
+        QCOMPARE(int(u.reason), int(UpstreamResult::Reason::Invalid));
+        QCOMPARE(server.requests().size(), 0);
+    }
+
+    // A booru's keys are read on the cache's loader thread after its client is built: a request
+    // sent before that waits for the load instead of failing, and only a failed load is a
+    // credentials error.
+    void requestWaitsForPendingKeyLoad_data()
+    {
+        QTest::addColumn<bool>("loadFails");
+        QTest::newRow("loaded") << false;
+        QTest::newRow("load failed") << true;
+    }
+    void requestWaitsForPendingKeyLoad()
+    {
+        QFETCH(bool, loadFails);
+        QTemporaryDir dir;
+        auto backend = slowKeychainBackend(dir, loadFails);
+        const auto safe = knownBooru("safebooru.org");
+        backend->fetcher()->setDestinations({DestinationOptions::forProfile(safe)});
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        qobject_cast<GelbooruFetcher *>(backend->fetcher())
+            ->setTestHostOverride("safebooru.org", QUrl(server.baseUrl()));
+
+        GelbooruClient client(*backend, safe);
+        QVERIFY(!backend->secrets().readable(secretKeys(safe.id).apiKey)); // still loading
+        QElapsedTimer t;
+        t.start();
+        const UpstreamResult u = awaitUpstream([&](auto done) {
+            client.request({{"s", "post"}, {"q", "index"}}, &client, done);
+            QVERIFY(t.elapsed() < 100); // the caller never waits on the keychain
+        });
+        if (loadFails) {
+            QCOMPARE(int(u.reason), int(UpstreamResult::Reason::Credentials));
+            QCOMPARE(server.requests().size(), 0);
+        } else {
+            QVERIFY(u.ok);
+            QCOMPARE(server.requests().size(), 1);
+            QVERIFY(!queryOf(server.requests().first()).hasQueryItem("api_key"));
+        }
+    }
+
+    // A client destroyed while its request waits for the keys: the caller still gets an answer
+    // (on its context), nothing is sent, nothing crashes. A destroyed context gets nothing.
+    void clientDestroyedWhileWaitingForKeys()
+    {
+        QTemporaryDir dir;
+        auto backend = slowKeychainBackend(dir, false);
+        const auto safe = knownBooru("safebooru.org");
+        backend->fetcher()->setDestinations({DestinationOptions::forProfile(safe)});
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        qobject_cast<GelbooruFetcher *>(backend->fetcher())
+            ->setTestHostOverride("safebooru.org", QUrl(server.baseUrl()));
+
+        QObject context;
+        auto *goneContext = new QObject;
+        bool goneCalled = false;
+        auto *client = new GelbooruClient(*backend, safe);
+        client->request({{"s", "post"}, {"q", "index"}}, goneContext,
+                        [&](UpstreamResult) { goneCalled = true; });
+        const UpstreamResult u = awaitUpstream([&](auto done) {
+            client->request({{"s", "post"}, {"q", "index"}}, &context, done);
+            delete client;
+            delete goneContext;
+        });
+        QVERIFY(!u.ok);
+        QCOMPARE(int(u.reason), int(UpstreamResult::Reason::Unavailable));
+        QTest::qWait(50);
+        QVERIFY(!goneCalled);
+        QCOMPARE(server.requests().size(), 0);
     }
 
     // Like Gelbooru's: a stored key that is only half there, or unreadable, sends nothing.

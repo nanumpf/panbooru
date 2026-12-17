@@ -38,6 +38,16 @@ public:
     /// them on its loader thread; until then they are not `readable` and `get` answers "" without
     /// touching the keychain, as for the keys it was built with. Keys already known are skipped.
     virtual void preload(const QStringList &keys) { Q_UNUSED(keys); }
+    /// True while a read of `key` is under way on the loader thread (not yet `readable`, not
+    /// failed either). Only the cached store ever has pending keys.
+    virtual bool pending(const QString &key) const
+    {
+        Q_UNUSED(key);
+        return false;
+    }
+    /// Calls `done` on `context`'s thread once none of `keys` is `pending` (at once when none is;
+    /// never when `context` is gone first). Never reads the keychain on the caller's thread.
+    virtual void whenLoaded(const QStringList &keys, QObject *context, std::function<void()> done);
 
     /// A change of several keys, run as one step: true when it succeeded.
     using Change = std::function<bool(SecretStore &)>;

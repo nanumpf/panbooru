@@ -105,6 +105,9 @@ std::optional<BooruProfile> profileFromJson(const QString &id, const QJsonObject
         if (!address.ok || address.host != host)
             return std::nullopt;
     }
+    // Credentials go to the API host: it is the site itself or one of its subdomains.
+    if (apiHost != siteHost && !apiHost.endsWith(QLatin1Char('.') + siteHost))
+        return std::nullopt;
     BooruProfile p;
     p.id = id;
     p.name = name;

@@ -320,6 +320,12 @@ class CachedSecretStore : public SecretStore
         QSet<QString> failed; ///< Read failed (denied/cancelled prompt): value unknown, not "".
         bool ready = false;
         bool reloading = false;
+        QHash<QString, int> loading; ///< Keys with a read under way (count of loaders).
+        struct Waiter {
+            QStringList keys;
+            std::shared_ptr<QPromise<void>> loaded;
+        };
+        QList<Waiter> waiters; ///< `whenLoaded` calls waiting for `loading` keys.
         QList<Write> writes; ///< Queued for the writer thread.
         bool writing = false; ///< The writer thread is running.
     };
@@ -368,12 +374,25 @@ class CachedSecretStore : public SecretStore
         SecretStore &m_inner;
     };
 
+    static bool anyLoading(const State &st, const QStringList &keys)
+    {
+        for (const QString &key : keys)
+            if (st.loading.contains(key))
+                return true;
+        return false;
+    }
+
     /// The first load (marks the cache ready), a retry of failed reads, or keys added later.
     enum class Load { Initial, Retry, Added };
 
     /// Reads `keys` on a new thread.
     static void load(std::shared_ptr<State> st, QStringList keys, Load kind)
     {
+        {
+            QMutexLocker lock(&st->mutex);
+            for (const QString &key : keys)
+                ++st->loading[key];
+        }
         std::thread([st = std::move(st), keys = std::move(keys), kind] {
             std::shared_ptr<SecretStore> inner;
             bool build = false;
@@ -398,6 +417,7 @@ class CachedSecretStore : public SecretStore
                 st->building = false;
                 st->done.wakeAll();
             }
+            QList<std::shared_ptr<QPromise<void>>> finished;
             QHash<QString, std::optional<QString>> loaded;
             for (const QString &key : keys)
                 loaded.insert(key, inner ? inner->read(key) : std::nullopt);
@@ -417,8 +437,21 @@ class CachedSecretStore : public SecretStore
                     st->ready = true;
                 if (kind == Load::Retry)
                     st->reloading = false;
+                for (const QString &key : keys)
+                    if (--st->loading[key] <= 0)
+                        st->loading.remove(key);
+                for (auto it = st->waiters.begin(); it != st->waiters.end();) {
+                    if (anyLoading(*st, it->keys)) {
+                        ++it;
+                        continue;
+                    }
+                    finished.append(it->loaded);
+                    it = st->waiters.erase(it);
+                }
             }
             st->done.wakeAll();
+            for (const auto &promise : finished)
+                promise->finish();
         }).detach();
     }
 
@@ -533,6 +566,28 @@ public:
             m_s->reloading = true;
         }
         load(m_s, keys, Load::Retry);
+    }
+    bool pending(const QString &key) const override
+    {
+        QMutexLocker lock(&m_s->mutex);
+        return m_s->loading.contains(key);
+    }
+    void whenLoaded(const QStringList &keys, QObject *context, std::function<void()> done) override
+    {
+        if (!context || !done)
+            return;
+        auto loaded = std::make_shared<QPromise<void>>();
+        loaded->start();
+        // A continuation with a context runs on the context's thread and is dropped with it.
+        loaded->future().then(context, [done = std::move(done)] { done(); });
+        {
+            QMutexLocker lock(&m_s->mutex);
+            if (anyLoading(*m_s, keys)) {
+                m_s->waiters.append({keys, loaded});
+                return;
+            }
+        }
+        loaded->finish();
     }
     void preload(const QStringList &keys) override
     {

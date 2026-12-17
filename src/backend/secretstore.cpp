@@ -35,6 +35,12 @@ void SecretStore::apply(Change change, QObject *context, std::function<void(bool
                                   Qt::QueuedConnection);
 }
 
+void SecretStore::whenLoaded(const QStringList &, QObject *context, std::function<void()> done)
+{
+    if (done && context)
+        QMetaObject::invokeMethod(context, std::move(done), Qt::QueuedConnection);
+}
+
 bool FileSecretStore::set(const QString &key, const QString &value)
 {
     QJsonObject o = readAll(m_path);

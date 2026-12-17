@@ -235,6 +235,59 @@ private slots:
         QCOMPARE(posts.first().previewUrl, QUrl("https://tbib.org/thumbnails/1/thumbnail_x.jpg"));
     }
 
+    void onlyHttpsWithoutPortOnOtherBoorus_data()
+    {
+        QTest::addColumn<QString>("url");
+        QTest::newRow("http") << "http://tbib.org/images/1/x.png";
+        QTest::newRow("port") << "https://tbib.org:8443/images/1/x.png";
+        QTest::newRow("protocol-relative") << "//tbib.org/images/1/x.png";
+        QTest::newRow("relative") << "/images/1/x.png";
+        QTest::newRow("ftp") << "ftp://tbib.org/images/1/x.png";
+    }
+    void onlyHttpsWithoutPortOnOtherBoorus()
+    {
+        QFETCH(QString, url);
+        const QJsonObject json{{"post", QJsonArray{QJsonObject{{"id", 1},
+                                                               {"file_url", url},
+                                                               {"sample_url", url},
+                                                               {"preview_url", url}}}}};
+        const auto posts = gelbooru::normalizePosts(json, profile("tbib.org"));
+        QCOMPARE(posts.size(), 1);
+        QVERIFY(posts.first().fileUrl.isEmpty());
+        QVERIFY(posts.first().sampleUrl.isEmpty());
+        QVERIFY(posts.first().previewUrl.isEmpty());
+    }
+
+    void foreignPreviewFallsBackToFile()
+    {
+        const QJsonObject json{
+            {"post", QJsonArray{QJsonObject{
+                         {"id", 1},
+                         {"file_url", "https://tbib.org/images/1/x.png"},
+                         {"preview_url", "https://img3.gelbooru.com/thumbnails/aa/bb/x.jpg"}}}}};
+        const auto posts = gelbooru::normalizePosts(json, profile("tbib.org"));
+        QCOMPARE(posts.first().previewUrl, QUrl("https://tbib.org/images/1/x.png"));
+    }
+
+    // The id becomes part of the post key (`tbib.org:5`): anything but a positive integer is
+    // dropped on other boorus.
+    void badIdsAreDroppedOnOtherBoorus()
+    {
+        QJsonArray raw;
+        for (const QJsonValue &id :
+             {QJsonValue("evil.com:5"), QJsonValue("0"), QJsonValue("-3"), QJsonValue("05"),
+              QJsonValue("+5"), QJsonValue("5 "), QJsonValue(""), QJsonValue(1.5), QJsonValue(),
+              QJsonValue("99999999999999999999"), QJsonValue("12"), QJsonValue(13)})
+            raw.append(QJsonObject{{"id", id}, {"file_url", "https://tbib.org/images/1/x.png"}});
+        const QJsonObject json{{"post", raw}};
+        const auto posts = gelbooru::normalizePosts(json, profile("tbib.org"));
+        QCOMPARE(posts.size(), 2);
+        QCOMPARE(posts.at(0).id, QString("12"));
+        QCOMPARE(posts.at(1).id, QString("13"));
+        // Gelbooru keeps what it always did.
+        QCOMPARE(gelbooru::normalizePosts(json).size(), raw.size());
+    }
+
     void subdomainMediaAndQueriesOnOtherBoorus()
     {
         const QByteArray xml =

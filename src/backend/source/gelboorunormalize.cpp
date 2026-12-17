@@ -58,14 +58,24 @@ QJsonValue number(double d)
     return d == double(qint64(d)) ? QJsonValue(qint64(d)) : QJsonValue(d);
 }
 
-/// A media URL of a booru other than Gelbooru: without its query, and empty unless its host is
-/// the site host or below it.
+/// A media URL of a booru other than Gelbooru: without its query, and empty unless it is https
+/// without a port on the site host or below it.
+/// A post id other boorus may use in a post key: a positive integer in its plain form.
+bool isPlainPositiveId(const QString &id)
+{
+    bool ok = false;
+    const qint64 n = id.toLongLong(&ok);
+    return ok && n > 0 && QString::number(n) == id;
+}
+
 QUrl ownMediaUrl(const QString &text, const core::BooruProfile &profile)
 {
     if (text.isEmpty())
         return {};
     QUrl url(text);
     url.setQuery(QString());
+    if (!url.isValid() || url.scheme() != QLatin1String("https") || url.port() != -1)
+        return {};
     const QString host = url.host();
     const QString site = profile.siteHost;
     if (site.isEmpty() || (host != site && !host.endsWith(QLatin1Char('.') + site)))
@@ -151,10 +161,14 @@ QList<Post> normalizePosts(const QJsonValue &json, const core::BooruProfile &pro
     for (const QJsonObject &p : records(json.toObject().value(QStringLiteral("post")))) {
         Post post;
         post.id = str(p.value(QStringLiteral("id")));
+        if (!gelbooru && !isPlainPositiveId(post.id))
+            continue; // it becomes part of the post key ("tbib.org:5")
         post.md5 = str(p.value(QStringLiteral("md5")));
         post.fileUrl = media(str(p.value(QStringLiteral("file_url"))));
         const QString preview = str(p.value(QStringLiteral("preview_url")));
-        post.previewUrl = preview.isEmpty() ? post.fileUrl : media(preview);
+        post.previewUrl = media(preview);
+        if (post.previewUrl.isEmpty()) // none, or a foreign one: the file stands in
+            post.previewUrl = post.fileUrl;
         const QString sample = str(p.value(QStringLiteral("sample_url")));
         if (const QUrl sampleUrl = media(sample); !sampleUrl.isEmpty() && sampleUrl != post.fileUrl)
             post.sampleUrl = sampleUrl;

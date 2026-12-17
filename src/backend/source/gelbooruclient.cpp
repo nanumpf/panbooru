@@ -8,6 +8,7 @@
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QRegularExpression>
 
 namespace panbooru::backend
@@ -104,9 +105,26 @@ void GelbooruClient::send(const Params &params, Format format, QObject *context,
     if (override) {
         credentials = *override;
     } else {
-        credentials = storedCredentials();
-        const SecretStore &secrets = m_backend.secrets();
+        SecretStore &secrets = m_backend.secrets();
         const BooruSecretKeys keys = secretKeys(m_profile.id);
+        if (secrets.pending(keys.userId) || secrets.pending(keys.apiKey)) {
+            // The keys are still being read on the loader thread (a client built just now):
+            // send once they are in. A client destroyed meanwhile answers Unavailable.
+            QPointer<GelbooruClient> self(this);
+            secrets.whenLoaded(
+                {keys.userId, keys.apiKey}, context ? context : this,
+                [self, params, format, context, done = std::move(done)]() mutable {
+                    if (!self) {
+                        UpstreamResult r;
+                        r.reason = UpstreamResult::Reason::Unavailable;
+                        done(r);
+                        return;
+                    }
+                    self->send(params, format, context, std::move(done), nullptr);
+                });
+            return;
+        }
+        credentials = storedCredentials();
         const bool unknown = !secrets.readable(keys.userId) || !secrets.readable(keys.apiKey);
         const bool partial = credentials.userId.isEmpty() != credentials.apiKey.isEmpty();
         if (unknown || partial) {
@@ -134,6 +152,18 @@ void GelbooruClient::requestAutocomplete(const QString &text, QObject *context,
         UpstreamResult r;
         r.reason = UpstreamResult::Reason::Unavailable;
         done(r);
+        return;
+    }
+    if (m_profile.id == core::kGelbooru) {
+        // Gelbooru has its own tag search; its autocomplete.php is not an allowed destination.
+        QMetaObject::invokeMethod(
+            context ? context : this,
+            [done = std::move(done)] {
+                UpstreamResult r;
+                r.reason = UpstreamResult::Reason::Invalid;
+                done(r);
+            },
+            Qt::QueuedConnection);
         return;
     }
     QUrl url(QStringLiteral("https://") + m_profile.apiHost + QStringLiteral("/autocomplete.php"));

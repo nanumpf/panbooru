@@ -28,8 +28,9 @@ BooruProfile gelbooruProfile(); ///< json, Braces, hasGeneral, needsKey
 const QList<BooruProfile> &knownBoorus();
 
 QJsonObject profileToJson(const BooruProfile &profile);
-/// Nullopt when `id`, the name or a host is empty or not a plain host name, or the OR style is
-/// unknown. Missing `xml` reads as true, a missing `apiHost` as the site host.
+/// Nullopt when `id`, the name or a host is empty or not a plain host name, the API host is
+/// neither the site host nor a subdomain of it, or the OR style is unknown. Missing `xml` reads
+/// as true, a missing `apiHost` as the site host.
 std::optional<BooruProfile> profileFromJson(const QString &id, const QJsonObject &json);
 
 struct BooruAddress {

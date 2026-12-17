@@ -82,7 +82,9 @@ public:
     /// Reason::Auth even with HTTP 200. Calls `done` on `context`'s thread. When the stored pair
     /// is only half there, or the keychain could not be read (pending, denied or cancelled
     /// prompt), nothing is sent and `done` gets Reason::Credentials: a configured account never
-    /// silently falls back to anonymous.
+    /// silently falls back to anonymous. While the keys are still being read
+    /// (`SecretStore::pending`, e.g. right after the client was built) the request waits for them
+    /// without blocking; if the client is destroyed meanwhile, `done` gets Reason::Unavailable.
     void request(const Params &params, QObject *context, std::function<void(UpstreamResult)> done,
                  const Credentials *override = nullptr);
 
@@ -95,7 +97,8 @@ public:
     void requestInBackground(const Params &params, QObject *context,
                              std::function<void(UpstreamResult)> done);
     /// GET https://<apiHost>/autocomplete.php?q=<text>, never with credentials. Success when the
-    /// reply is JSON (`[{label, value}]`). For the boorus other than Gelbooru.
+    /// reply is JSON (`[{label, value}]`). For the boorus other than Gelbooru: on Gelbooru's
+    /// client nothing is sent and `done` gets Reason::Invalid.
     void requestAutocomplete(const QString &text, QObject *context,
                              std::function<void(UpstreamResult)> done);
 
