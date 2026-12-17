@@ -1,4 +1,5 @@
 #include "backend/net/destinationpolicy.h"
+#include "core/booruprofile.h"
 
 #include <QtTest>
 
@@ -8,6 +9,22 @@ class TstDestinationPolicy : public QObject
 {
     Q_OBJECT
     DestinationOptions opts;
+
+    static panbooru::core::BooruProfile profile(const QString &id)
+    {
+        for (const auto &p : panbooru::core::knownBoorus())
+            if (p.id == id)
+                return p;
+        qFatal("unknown booru");
+    }
+    static QList<DestinationOptions> all()
+    {
+        QList<DestinationOptions> out{
+            DestinationOptions::forProfile(panbooru::core::gelbooruProfile())};
+        for (const auto &p : panbooru::core::knownBoorus())
+            out << DestinationOptions::forProfile(p);
+        return out;
+    }
 
 private slots:
     void accepted_data()
@@ -97,6 +114,217 @@ private slots:
         const Verdict v = checkUrl(QUrl(url), FetchKind(kind), opts);
         QVERIFY2(!v.ok, "was accepted");
         QCOMPARE(v.reason, reason);
+    }
+
+    // ---- other boorus ----
+
+    void gelbooruRulesAreUnchanged()
+    {
+        // Gelbooru's profile gives exactly today's options, and they are what `accepted` and
+        // `rejected` above run against.
+        QVERIFY(DestinationOptions::forProfile(panbooru::core::gelbooruProfile()) ==
+                DestinationOptions());
+        const DestinationOptions g;
+        QCOMPARE(g.booru, QString("gelbooru"));
+        QVERIFY(g.mediaDomains.isEmpty());
+        QVERIFY(g.extraApiPaths.isEmpty());
+        QVERIFY(g.iconHost.isEmpty());
+        QVERIFY(!g.numberedMediaDirs);
+        QVERIFY(!g.mediaOnly);
+        // Routed through the default list, every Gelbooru answer is the same as checkUrl's.
+        const QList<DestinationOptions> only{g};
+        const QUrl api("https://gelbooru.com/index.php?page=dapi");
+        QCOMPARE(route(api, FetchKind::Api, only).booru, QString("gelbooru"));
+        QVERIFY(route(api, FetchKind::Api, only).verdict.ok);
+        QCOMPARE(route(QUrl("https://img3.gelbooru.com/images/0a/1b/x.jpg"), FetchKind::Media, only)
+                     .booru,
+                 QString("gelbooru"));
+        // Gelbooru has no numbered directories, no autocomplete.php and no icon.
+        QCOMPARE(checkUrl(QUrl("https://img3.gelbooru.com/images/4449/x.jpg"), FetchKind::Media, g)
+                     .reason,
+                 QString("path"));
+        QCOMPARE(
+            checkUrl(QUrl("https://gelbooru.com/autocomplete.php?q=a"), FetchKind::Api, g).reason,
+            QString("path"));
+        QCOMPARE(checkUrl(QUrl("https://gelbooru.com/favicon.ico"), FetchKind::Icon, g).reason,
+                 QString("host"));
+    }
+
+    void forProfileOfAnotherBooru()
+    {
+        const auto o = DestinationOptions::forProfile(profile("rule34.xxx"));
+        QCOMPARE(o.booru, QString("rule34.xxx"));
+        QCOMPARE(o.apiHosts, QStringList{"api.rule34.xxx"});
+        QCOMPARE(o.apiPath, QString("/index.php"));
+        QCOMPARE(o.extraApiPaths, QStringList{"/autocomplete.php"});
+        QVERIFY(o.mediaHosts.isEmpty());
+        QVERIFY(o.mediaShardSuffixes.isEmpty());
+        QCOMPARE(o.mediaDomains, QStringList{"rule34.xxx"});
+        QCOMPARE(o.iconHost, QString("rule34.xxx"));
+        QVERIFY(o.numberedMediaDirs);
+        QVERIFY(!o.mediaOnly);
+    }
+
+    void otherBooruAccepted_data()
+    {
+        QTest::addColumn<QString>("url");
+        QTest::addColumn<int>("kind");
+        QTest::addColumn<QString>("booru");
+        const int api = int(FetchKind::Api), media = int(FetchKind::Media),
+                  icon = int(FetchKind::Icon);
+        QTest::newRow("tbib numbered")
+            << "https://tbib.org/images/9516/eaefbf.png" << media << "tbib.org";
+        QTest::newRow("xbooru img host")
+            << "https://img.xbooru.com/images/607/a.gif" << media << "xbooru.com";
+        QTest::newRow("hypnohub hex pairs")
+            << "https://hypnohub.net/images/b1/2e/b12e.png" << media << "hypnohub.net";
+        QTest::newRow("rule34 thumbnail")
+            << "https://wimg.rule34.xxx/thumbnails/12/thumbnail_a.jpg" << media << "rule34.xxx";
+        QTest::newRow("rule34 cdn sample")
+            << "https://api-cdn.rule34.xxx/samples/4449/sample_a-b_c.jpg" << media << "rule34.xxx";
+        QTest::newRow("rule34 autocomplete")
+            << "https://api.rule34.xxx/autocomplete.php?q=a" << api << "rule34.xxx";
+        QTest::newRow("rule34 api")
+            << "https://api.rule34.xxx/index.php?page=dapi&s=post" << api << "rule34.xxx";
+        QTest::newRow("tbib api") << "https://tbib.org/index.php?page=dapi" << api << "tbib.org";
+        QTest::newRow("tbib icon") << "https://tbib.org/favicon.ico" << icon << "tbib.org";
+        QTest::newRow("gelbooru api")
+            << "https://gelbooru.com/index.php?page=dapi" << api << "gelbooru";
+        QTest::newRow("gelbooru media")
+            << "https://img3.gelbooru.com/images/0a/1b/x.jpg" << media << "gelbooru";
+    }
+    void otherBooruAccepted()
+    {
+        QFETCH(QString, url);
+        QFETCH(int, kind);
+        QFETCH(QString, booru);
+        const Routed r = route(QUrl(url), FetchKind(kind), all());
+        QVERIFY2(r.verdict.ok, qPrintable(r.verdict.reason));
+        QCOMPARE(r.booru, booru);
+    }
+
+    void otherBooruRejected_data()
+    {
+        QTest::addColumn<QString>("url");
+        QTest::addColumn<int>("kind");
+        QTest::addColumn<QString>("reason");
+        const int api = int(FetchKind::Api), media = int(FetchKind::Media),
+                  icon = int(FetchKind::Icon);
+        QTest::newRow("lookalike prefix")
+            << "https://eviltbib.org/images/1/a.png" << media << "host";
+        QTest::newRow("lookalike suffix")
+            << "https://tbib.org.evil.com/images/1/a.png" << media << "host";
+        QTest::newRow("trailing dot") << "https://tbib.org./images/1/a.png" << media << "host";
+        QTest::newRow("dotdot") << "https://tbib.org/images/1/../2/a.png" << media << "path";
+        QTest::newRow("encoded dotdot")
+            << "https://tbib.org/images/1/%2e%2e/a.png" << media << "path";
+        QTest::newRow("encoded slash") << "https://tbib.org/images/1/a%2Fb.png" << media << "path";
+        QTest::newRow("encoded dotdot upper")
+            << "https://tbib.org/images/1/%2E%2E/a.png" << media << "path";
+        QTest::newRow("encoded dotdot name")
+            << "https://tbib.org/images/1/%2e%2e" << media << "path";
+        QTest::newRow("encoded backslash")
+            << "https://tbib.org/images/1/a%5Cb.png" << media << "path";
+        QTest::newRow("wrong root") << "https://tbib.org/admin/a.png" << media << "path";
+        QTest::newRow("flat images") << "https://tbib.org/images/a.png" << media << "path";
+        QTest::newRow("extra segment") << "https://tbib.org/images/1/2/a.png" << media << "path";
+        QTest::newRow("hex dir not pair")
+            << "https://hypnohub.net/images/b1/a.png" << media << "path";
+        QTest::newRow("upper hex pair")
+            << "https://hypnohub.net/images/B1/2E/a.png" << media << "path";
+        QTest::newRow("empty name") << "https://tbib.org/images/1/" << media << "path";
+        QTest::newRow("media query") << "https://tbib.org/images/1/a.png?x=1" << media << "query";
+        QTest::newRow("http") << "http://tbib.org/images/1/a.png" << media << "scheme";
+        QTest::newRow("port") << "https://tbib.org:8443/images/1/a.png" << media << "port";
+        QTest::newRow("gelbooru autocomplete")
+            << "https://gelbooru.com/autocomplete.php?q=a" << api << "path";
+        QTest::newRow("api on site host")
+            << "https://rule34.xxx/index.php?page=dapi" << api << "host";
+        QTest::newRow("api on media host") << "https://img.xbooru.com/index.php" << api << "host";
+        QTest::newRow("api other path") << "https://tbib.org/other.php" << api << "path";
+        QTest::newRow("autocomplete on site host")
+            << "https://rule34.xxx/autocomplete.php?q=a" << api << "host";
+        QTest::newRow("icon subdomain") << "https://img.xbooru.com/favicon.ico" << icon << "host";
+        QTest::newRow("icon on api host") << "https://api.rule34.xxx/favicon.ico" << icon << "host";
+        QTest::newRow("icon other path") << "https://tbib.org/favicon.png" << icon << "path";
+        QTest::newRow("icon query") << "https://tbib.org/favicon.ico?x" << icon << "query";
+        QTest::newRow("icon http") << "http://tbib.org/favicon.ico" << icon << "scheme";
+        QTest::newRow("icon gelbooru") << "https://gelbooru.com/favicon.ico" << icon << "host";
+        QTest::newRow("media path as icon") << "https://tbib.org/images/1/a.png" << icon << "path";
+        QTest::newRow("icon as media") << "https://tbib.org/favicon.ico" << media << "path";
+        QTest::newRow("api as media") << "https://tbib.org/index.php" << media << "path";
+    }
+    void otherBooruRejected()
+    {
+        QFETCH(QString, url);
+        QFETCH(int, kind);
+        QFETCH(QString, reason);
+        const Routed r = route(QUrl(url), FetchKind(kind), all());
+        QVERIFY2(!r.verdict.ok, "was accepted");
+        QCOMPARE(r.verdict.reason, reason);
+        QVERIFY(r.booru.isEmpty());
+    }
+
+    // QUrl decodes an encoded unreserved character such as %2e while parsing, so the request goes
+    // out with the plain character and the checks see exactly what is sent.
+    void encodedDotIsSentDecoded()
+    {
+        const QUrl url("https://tbib.org/images/1/a%2Epng");
+        QCOMPARE(url.path(QUrl::FullyEncoded), QString("/images/1/a.png"));
+        QVERIFY(route(url, FetchKind::Media, all()).verdict.ok);
+    }
+
+    // No booru may use another booru's hosts.
+    void hostsBelongToOneBooru()
+    {
+        const QList<DestinationOptions> tbibOnly{
+            DestinationOptions::forProfile(profile("tbib.org"))};
+        QCOMPARE(
+            route(QUrl("https://gelbooru.com/index.php"), FetchKind::Api, tbibOnly).verdict.reason,
+            QString("host"));
+        QCOMPARE(
+            route(QUrl("https://img3.gelbooru.com/images/0a/1b/x.jpg"), FetchKind::Media, tbibOnly)
+                .verdict.reason,
+            QString("host"));
+        const QList<DestinationOptions> gelbooruOnly{DestinationOptions()};
+        QCOMPARE(route(QUrl("https://tbib.org/images/1/a.png"), FetchKind::Media, gelbooruOnly)
+                     .verdict.reason,
+                 QString("host"));
+        QCOMPARE(
+            route(QUrl("https://api.rule34.xxx/autocomplete.php?q=a"), FetchKind::Api, gelbooruOnly)
+                .verdict.reason,
+            QString("host"));
+        // Without any destination nothing goes out.
+        QVERIFY(!route(QUrl("https://gelbooru.com/index.php"), FetchKind::Api, {}).verdict.ok);
+    }
+
+    void firstMatchingDestinationWins()
+    {
+        auto a = DestinationOptions::forProfile(profile("tbib.org"));
+        auto b = a;
+        b.booru = "second";
+        QCOMPARE(route(QUrl("https://tbib.org/images/1/a.png"), FetchKind::Media, {a, b}).booru,
+                 QString("tbib.org"));
+        QCOMPARE(route(QUrl("https://tbib.org/images/1/a.png"), FetchKind::Media, {b, a}).booru,
+                 QString("second"));
+    }
+
+    // A switched-off booru whose saved posts still download: media only.
+    void mediaOnlyRefusesApiAndIcon()
+    {
+        auto o = DestinationOptions::forProfile(profile("rule34.xxx"));
+        o.mediaOnly = true;
+        QVERIFY(
+            checkUrl(QUrl("https://api-cdn.rule34.xxx/images/1/a.png"), FetchKind::Media, o).ok);
+        QVERIFY(!checkUrl(QUrl("https://api.rule34.xxx/index.php"), FetchKind::Api, o).ok);
+        QVERIFY(
+            !checkUrl(QUrl("https://api.rule34.xxx/autocomplete.php?q=a"), FetchKind::Api, o).ok);
+        QVERIFY(!checkUrl(QUrl("https://rule34.xxx/favicon.ico"), FetchKind::Icon, o).ok);
+        DestinationOptions g;
+        g.mediaOnly = true;
+        QVERIFY(
+            checkUrl(QUrl("https://img3.gelbooru.com/images/0a/1b/x.jpg"), FetchKind::Media, g).ok);
+        QVERIFY(!checkUrl(QUrl("https://gelbooru.com/index.php"), FetchKind::Api, g).ok);
     }
 
     void addresses_data()

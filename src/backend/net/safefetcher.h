@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QList>
 #include <QObject>
 #include <QString>
 #include <QUrl>
@@ -10,9 +11,12 @@ namespace panbooru::backend
 {
 
 enum class FetchKind {
-    Api,  ///< Gelbooru JSON API (host allow-list: api hosts).
-    Media ///< Media files (host allow-list: media hosts; path pattern; no query).
+    Api,   ///< A booru's API (host allow-list: api hosts; fixed paths).
+    Media, ///< Media files (host allow-list: media hosts; path pattern; no query).
+    Icon   ///< A booru's icon: `https://<siteHost>/favicon.ico` only.
 };
+
+struct DestinationOptions;
 
 struct FetchResult {
     int status = 0;       ///< HTTP status, 0 if no response.
@@ -44,6 +48,13 @@ public:
     virtual void download(const QUrl &url, FetchKind kind, const QString &destFile, QObject *context,
                           Progress progress, Done done,
                           std::function<bool()> shouldCancel = {}) = 0;
+    /// The boorus that may be contacted, one entry each (`DestinationOptions::forProfile`). A URL
+    /// goes to the first entry whose own hosts accept it. Until this is called only Gelbooru is
+    /// allowed; an empty list allows nothing.
+    virtual void setDestinations(const QList<DestinationOptions> &destinations)
+    {
+        Q_UNUSED(destinations);
+    }
 };
 
 } // namespace panbooru::backend

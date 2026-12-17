@@ -1,5 +1,8 @@
 #include "destinationpolicy.h"
 
+#include "core/booruprofile.h"
+#include "core/postkey.h"
+
 #include <QRegularExpression>
 
 namespace panbooru::backend
@@ -21,20 +24,36 @@ bool looksLikeIpLiteral(const QString &host)
     return !parts.isEmpty();
 }
 
+/// `host` is `domain` or a subdomain of it, at a label boundary ("img.x.com" for "x.com", never
+/// "evilx.com"). Empty labels never match.
+bool inDomain(const QString &host, const QString &domain)
+{
+    if (domain.isEmpty() || host.startsWith(QLatin1Char('.')) || host.contains(QLatin1String("..")))
+        return false;
+    return host == domain || host.endsWith(QLatin1Char('.') + domain);
+}
+
 bool mediaHostAllowed(const QString &host, const DestinationOptions &o)
 {
     if (o.mediaHosts.contains(host))
         return true;
+    for (const QString &domain : o.mediaDomains)
+        if (inDomain(host, domain))
+            return true;
     static const QRegularExpression shard(QStringLiteral("^img[0-9]+\\.(.+)$"));
     const auto m = shard.match(host);
     return m.hasMatch() && o.mediaShardSuffixes.contains(m.captured(1));
 }
 
-bool mediaPathOk(const QString &path)
+bool mediaPathOk(const QString &path, bool numberedDirs)
 {
-    static const QRegularExpression pattern(QStringLiteral(
+    static const QRegularExpression gelbooru(QStringLiteral(
         "^/images/[A-Za-z0-9._-]+$|^/(?:images|thumbnails|samples)/[0-9a-f]{2}/[0-9a-f]{2}/"
         "[A-Za-z0-9._-]+$"));
+    static const QRegularExpression numbered(
+        QStringLiteral("^/(?:images|thumbnails|samples)/(?:[0-9]{1,12}|[0-9a-f]{2}/[0-9a-f]{2})/"
+                       "[A-Za-z0-9._-]+$"));
+    const QRegularExpression &pattern = numberedDirs ? numbered : gelbooru;
     return pattern.match(path).hasMatch() && !path.contains(QLatin1String(".."));
 }
 
@@ -89,21 +108,74 @@ Verdict checkUrl(const QUrl &url, FetchKind kind, const DestinationOptions &opti
     const QString host = url.host(QUrl::FullyEncoded);
     if (looksLikeIpLiteral(host) || !QHostAddress(host).isNull())
         return Verdict::reject(QStringLiteral("ip-literal"));
-    if (kind == FetchKind::Media) {
+    switch (kind) {
+    case FetchKind::Media: {
         if (url.hasQuery())
             return Verdict::reject(QStringLiteral("query"));
         if (!mediaHostAllowed(host, options))
             return Verdict::reject(QStringLiteral("host"));
         // Check both the encoded and the decoded path so %2e%2e cannot slip through.
-        if (!mediaPathOk(url.path(QUrl::FullyEncoded)) || !mediaPathOk(url.path()))
+        const bool numbered = options.numberedMediaDirs;
+        if (!mediaPathOk(url.path(QUrl::FullyEncoded), numbered) ||
+            !mediaPathOk(url.path(), numbered))
             return Verdict::reject(QStringLiteral("path"));
-    } else {
+        return Verdict::accept();
+    }
+    case FetchKind::Api: {
         if (!options.apiHosts.contains(host))
             return Verdict::reject(QStringLiteral("host"));
-        if (url.path(QUrl::FullyEncoded) != options.apiPath)
+        if (options.mediaOnly)
+            return Verdict::reject(QStringLiteral("media-only"));
+        const QString path = url.path(QUrl::FullyEncoded);
+        if (path != options.apiPath && !options.extraApiPaths.contains(path))
             return Verdict::reject(QStringLiteral("path"));
+        return Verdict::accept();
     }
-    return Verdict::accept();
+    case FetchKind::Icon:
+        if (url.hasQuery())
+            return Verdict::reject(QStringLiteral("query"));
+        if (options.iconHost.isEmpty() || host != options.iconHost)
+            return Verdict::reject(QStringLiteral("host"));
+        if (options.mediaOnly)
+            return Verdict::reject(QStringLiteral("media-only"));
+        if (url.path(QUrl::FullyEncoded) != QLatin1String("/favicon.ico"))
+            return Verdict::reject(QStringLiteral("path"));
+        return Verdict::accept();
+    }
+    return Verdict::reject(QStringLiteral("invalid-url"));
+}
+
+DestinationOptions DestinationOptions::forProfile(const core::BooruProfile &profile)
+{
+    if (profile.id == core::kGelbooru)
+        return {};
+    DestinationOptions o;
+    o.booru = profile.id;
+    o.apiHosts = {profile.apiHost};
+    o.mediaHosts.clear();
+    o.mediaShardSuffixes.clear();
+    o.mediaDomains = {profile.siteHost};
+    o.extraApiPaths = {QStringLiteral("/autocomplete.php")};
+    o.iconHost = profile.siteHost;
+    o.numberedMediaDirs = true;
+    return o;
+}
+
+Routed route(const QUrl &url, FetchKind kind, const QList<DestinationOptions> &all)
+{
+    Routed out{Verdict::reject(QStringLiteral("host")), {}};
+    bool pastHost = false;
+    for (const DestinationOptions &options : all) {
+        const Verdict v = checkUrl(url, kind, options);
+        if (v.ok)
+            return {v, options.booru};
+        const bool hostOk = v.reason != QLatin1String("host");
+        if (hostOk || !pastHost) {
+            out.verdict = v;
+            pastHost = hostOk;
+        }
+    }
+    return out;
 }
 
 bool isBlockedAddress(const QHostAddress &address)

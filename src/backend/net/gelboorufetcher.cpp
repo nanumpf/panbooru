@@ -1,6 +1,7 @@
 #include "gelboorufetcher.h"
 
 #include "backend/log.h"
+#include "core/postkey.h"
 
 #include <QDateTime>
 #include <QFile>
@@ -116,10 +117,21 @@ void GelbooruFetcher::setBackoff(qint64 baseMs, qint64 capMs)
     m_backoffCapMs = capMs;
 }
 
+void GelbooruFetcher::setDestinations(const QList<DestinationOptions> &destinations)
+{
+    if (thread() == QThread::currentThread()) {
+        m_destinations = destinations;
+        return;
+    }
+    // Requests are routed on the fetcher's thread; queued like them, so every request asked for
+    // after this call sees the new list.
+    QMetaObject::invokeMethod(
+        this, [this, destinations] { m_destinations = destinations; }, Qt::QueuedConnection);
+}
+
 void GelbooruFetcher::setTestHostOverride(const QString &host, const QUrl &target)
 {
-    m_overrideHost = host.toLower();
-    m_overrideTarget = target;
+    m_overrides.insert(host.toLower(), target);
     qWarning() << "GelbooruFetcher: test host override active for" << host;
 }
 
@@ -128,9 +140,9 @@ void GelbooruFetcher::setTestResolver(std::function<QList<QHostAddress>(const QS
     m_resolver = std::move(resolver);
 }
 
-GelbooruFetcher::RateLimit GelbooruFetcher::rateLimit(FetchKind kind) const
+GelbooruFetcher::RateLimit GelbooruFetcher::rateLimit(FetchKind kind, const QString &booru) const
 {
-    const State &s = state(kind);
+    const State s = m_state.value(StateKey(booru, kind));
     RateLimit r;
     r.consecutiveFailures = s.failures;
     const qint64 remaining = s.nextAllowedMs - nowMs();
@@ -139,11 +151,12 @@ GelbooruFetcher::RateLimit GelbooruFetcher::rateLimit(FetchKind kind) const
     return r;
 }
 
-void GelbooruFetcher::recordFailure(FetchKind kind, qint64 retryAfterMs, qint64 sentAtMs)
+void GelbooruFetcher::recordFailure(const Job &job, qint64 retryAfterMs)
 {
-    State &s = state(kind);
+    const FetchKind kind = job.kind;
+    State &s = m_state[StateKey(job.booru, kind)];
     const qint64 now = nowMs();
-    if (s.failures > 0 && sentAtMs <= s.lastFailureMs) {
+    if (s.failures > 0 && job.sentAtMs <= s.lastFailureMs) {
         // Sent before the failure that started this wait: same episode, don't escalate.
         const qint64 until = now + retryAfterMs;
         if (until > s.nextAllowedMs) {
@@ -162,16 +175,19 @@ void GelbooruFetcher::recordFailure(FetchKind kind, qint64 retryAfterMs, qint64 
     Q_EMIT rateLimitChanged(kind);
 }
 
-void GelbooruFetcher::recordSuccess(FetchKind kind, qint64 sentAtMs)
+void GelbooruFetcher::recordSuccess(const Job &job)
 {
-    State &s = state(kind);
+    const auto it = m_state.find(StateKey(job.booru, job.kind));
+    if (it == m_state.end())
+        return;
+    State &s = *it;
     if (s.failures == 0 && s.nextAllowedMs == 0)
         return;
-    if (sentAtMs <= s.lastFailureMs)
+    if (job.sentAtMs <= s.lastFailureMs)
         return; // an older request finishing late says nothing about the server now
     s.failures = 0;
     s.nextAllowedMs = 0;
-    Q_EMIT rateLimitChanged(kind);
+    Q_EMIT rateLimitChanged(job.kind);
 }
 
 void GelbooruFetcher::fetch(const QUrl &url, FetchKind kind, QObject *context, Done done,
@@ -230,14 +246,15 @@ void GelbooruFetcher::begin(std::shared_ptr<Job> job)
         fail(job, QStringLiteral("ABORTED"), QStringLiteral("Cancelled"));
         return;
     }
-    const Verdict verdict = checkUrl(job->url, job->kind, m_options);
-    if (!verdict.ok) {
-        qCDebug(lcApi) << "fetch rejected by policy:" << verdict.reason;
+    const Routed routed = route(job->url, job->kind, m_destinations);
+    if (!routed.verdict.ok) {
+        qCDebug(lcApi) << "fetch rejected by policy:" << routed.verdict.reason;
         fail(job, QStringLiteral("POLICY_REJECTED"),
-             QStringLiteral("Destination rejected (%1)").arg(verdict.reason));
+             QStringLiteral("Destination rejected (%1)").arg(routed.verdict.reason));
         return;
     }
-    const RateLimit limit = rateLimit(job->kind);
+    job->booru = routed.booru;
+    const RateLimit limit = rateLimit(job->kind, job->booru);
     if (limit.limited) {
         FetchResult r;
         r.errorCode = QStringLiteral("RATE_LIMITED");
@@ -249,11 +266,11 @@ void GelbooruFetcher::begin(std::shared_ptr<Job> job)
     }
     job->sentAtMs = nowMs();
     const QString host = job->url.host();
-    if (!m_overrideHost.isEmpty() && host == m_overrideHost) {
+    if (const auto override = m_overrides.constFind(host); override != m_overrides.constEnd()) {
         QUrl target = job->url;
-        target.setScheme(m_overrideTarget.scheme());
-        target.setHost(m_overrideTarget.host());
-        target.setPort(m_overrideTarget.port());
+        target.setScheme(override->scheme());
+        target.setHost(override->host());
+        target.setPort(override->port());
         send(job, target);
         return;
     }
@@ -303,9 +320,9 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
     request.setRawHeader("User-Agent", "Panbooru/0.1");
     request.setRawHeader("Accept", job->kind == FetchKind::Api ? "application/json, */*;q=0.1"
                                                                 : "*/*");
-    // Gelbooru'"'"'s image hosts refuse requests without a gelbooru.com referrer. A fixed Referer is
-    // sent for media only; the URL itself is never echoed.
-    if (job->kind == FetchKind::Media)
+    // Gelbooru's image hosts refuse requests without a gelbooru.com referrer. A fixed Referer is
+    // sent for Gelbooru's media only; the URL itself is never echoed. Other boorus get none.
+    if (job->kind == FetchKind::Media && job->booru == core::kGelbooru)
         request.setRawHeader("Referer", "https://gelbooru.com/");
     // Deliberately no Origin, Cookie or Authorization header.
 
@@ -393,8 +410,8 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
             discardPartial();
             const qint64 retryAfter =
                 parseRetryAfter(reply->rawHeader("Retry-After"));
-            recordFailure(job->kind, retryAfter, job->sentAtMs);
-            r.retryAfterMs = rateLimit(job->kind).retryAfterMs;
+            recordFailure(*job, retryAfter);
+            r.retryAfterMs = rateLimit(job->kind, job->booru).retryAfterMs;
             r.errorCode = QStringLiteral("RATE_LIMITED");
             r.error = QStringLiteral("Upstream busy (HTTP %1)").arg(status);
             finish(job, r);
@@ -432,7 +449,7 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
             }
             file->close();
         }
-        recordSuccess(job->kind, job->sentAtMs);
+        recordSuccess(*job);
         if (job->destFile.isEmpty())
             r.body = *body;
         finish(job, r);

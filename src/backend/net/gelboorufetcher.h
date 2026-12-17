@@ -3,10 +3,12 @@
 #include "backend/net/destinationpolicy.h"
 #include "backend/net/safefetcher.h"
 
+#include <QHash>
 #include <QHostAddress>
 #include <QNetworkAccessManager>
 #include <QPointer>
 #include <functional>
+#include <utility>
 
 namespace panbooru::backend
 {
@@ -15,10 +17,15 @@ namespace panbooru::backend
 /// `checkUrl`, a DNS lookup checked with `checkAddresses`, and then goes out over HTTPS with
 /// redirects refused, a transfer timeout, a size cap, no cookies and no `Origin` header.
 ///
-/// 429 and 5xx put the fetcher into a visible backoff state (per `FetchKind`): further calls fail
-/// immediately with `RATE_LIMITED` and `retryAfterMs` until the wait has passed. It never retries
-/// by itself, so it cannot loop. Requests that were already in flight together count as one
-/// failure, so a burst answered with 429s does not jump straight to the longest wait.
+/// Each URL is routed to the booru whose destinations accept it (`route`); until
+/// `setDestinations` is called that is Gelbooru only. DNS checks, pinning, HTTPS and the redirect
+/// refusal apply to every booru alike.
+///
+/// 429 and 5xx put the fetcher into a visible backoff state (per booru and `FetchKind`; icons have
+/// their own): further calls fail immediately with `RATE_LIMITED` and `retryAfterMs` until the
+/// wait has passed. It never retries by itself, so it cannot loop. Requests that were already in
+/// flight together count as one failure, so a burst answered with 429s does not jump straight to
+/// the longest wait.
 ///
 /// Thread: `fetch`/`download` may be called from any thread; work happens on the thread that owns
 /// the fetcher, callbacks run on `context`'s thread.
@@ -39,8 +46,9 @@ public:
     void download(const QUrl &url, FetchKind kind, const QString &destFile, QObject *context,
                   Progress progress, Done done, std::function<bool()> shouldCancel = {}) override;
 
-    DestinationOptions &options() { return m_options; }
-    RateLimit rateLimit(FetchKind kind) const;
+    /// Takes effect at once on the fetcher's thread, else for every request made after the call.
+    void setDestinations(const QList<DestinationOptions> &destinations) override;
+    RateLimit rateLimit(FetchKind kind, const QString &booru = QStringLiteral("gelbooru")) const;
 
     /// Backoff after the n-th consecutive 429/5xx is `min(cap, base * 2^(n-1))`, or the
     /// server's Retry-After when that is longer.
@@ -51,7 +59,7 @@ public:
     // ---- Test hooks. Production code never calls these. ----
     /// Requests whose URL passed `checkUrl` and whose host is `host` are sent to `target`
     /// (typically http://127.0.0.1:port) instead, skipping DNS. Policy checks still run on the
-    /// original URL.
+    /// original URL. Each call adds or replaces the override for one host.
     void setTestHostOverride(const QString &host, const QUrl &target);
     /// Replaces DNS resolution (synchronous, for deterministic policy tests).
     void setTestResolver(std::function<QList<QHostAddress>(const QString &)> resolver);
@@ -67,12 +75,14 @@ public:
     static constexpr qint64 kMediaConnectionBudget = 16 * 1024 * 1024;
 
 Q_SIGNALS:
+    /// Any booru's state for `kind` changed.
     void rateLimitChanged(panbooru::backend::FetchKind kind);
 
 private:
     struct Job {
         QUrl url;
         FetchKind kind = FetchKind::Api;
+        QString booru; ///< set once the URL was routed
         QPointer<QObject> context;
         bool hasContext = false;
         Done done;
@@ -94,12 +104,11 @@ private:
     void send(std::shared_ptr<Job> job, const QUrl &target, const QString &pinnedHost = {});
     void finish(const std::shared_ptr<Job> &job, FetchResult result);
     void fail(const std::shared_ptr<Job> &job, const QString &code, const QString &message);
-    State &state(FetchKind kind) { return m_state[kind == FetchKind::Api ? 0 : 1]; }
-    const State &state(FetchKind kind) const { return m_state[kind == FetchKind::Api ? 0 : 1]; }
+    using StateKey = std::pair<QString, FetchKind>; ///< booru, kind
     /// `sentAtMs` tells a new failure from the rest of a burst: a request that was already in
     /// flight when the last failure was counted only extends the wait, it does not double it.
-    void recordFailure(FetchKind kind, qint64 retryAfterMs, qint64 sentAtMs);
-    void recordSuccess(FetchKind kind, qint64 sentAtMs);
+    void recordFailure(const Job &job, qint64 retryAfterMs);
+    void recordSuccess(const Job &job);
 
     /// The manager for the next media request: a fresh one once the current one has carried
     /// `m_mediaBudget` bytes (a manager's connections are its own).
@@ -114,13 +123,12 @@ private:
     qint64 m_mediaBytes = 0;                           ///< Received through `m_media`.
     qint64 m_mediaBudget = kMediaConnectionBudget;
     int m_mediaGeneration = 0;
-    DestinationOptions m_options;
-    State m_state[2];
+    QList<DestinationOptions> m_destinations{DestinationOptions()};
+    QHash<StateKey, State> m_state;
     qint64 m_backoffBaseMs = 2000;
     qint64 m_backoffCapMs = 5 * 60 * 1000;
     int m_timeoutMs = 30000;
-    QString m_overrideHost;
-    QUrl m_overrideTarget;
+    QHash<QString, QUrl> m_overrides; ///< test host overrides: host to target
     std::function<QList<QHostAddress>(const QString &)> m_resolver;
 };
 

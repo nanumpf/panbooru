@@ -1,4 +1,5 @@
 #include "backend/net/gelboorufetcher.h"
+#include "core/booruprofile.h"
 #include "fakehttpserver.h"
 
 #include <QEventLoop>
@@ -12,6 +13,23 @@ namespace
 {
 const QUrl kApi(QStringLiteral("https://gelbooru.com/index.php?page=dapi&json=1"));
 const QUrl kMedia(QStringLiteral("https://img3.gelbooru.com/images/0a/1b/x.jpg"));
+const QUrl kTbibApi(QStringLiteral("https://tbib.org/index.php?page=dapi"));
+const QUrl kTbibMedia(QStringLiteral("https://tbib.org/images/9516/eaefbf.png"));
+
+panbooru::core::BooruProfile profile(const QString &id)
+{
+    for (const auto &p : panbooru::core::knownBoorus())
+        if (p.id == id)
+            return p;
+    qFatal("unknown booru");
+}
+
+/// Gelbooru plus TBIB.
+QList<DestinationOptions> twoBoorus()
+{
+    return {DestinationOptions::forProfile(panbooru::core::gelbooruProfile()),
+            DestinationOptions::forProfile(profile("tbib.org"))};
+}
 
 FetchResult run(GelbooruFetcher &f, const QUrl &url, FetchKind kind = FetchKind::Api,
                 qint64 max = 1 << 20)
@@ -411,6 +429,163 @@ private slots:
         loop2.exec();
         QCOMPARE(res.errorCode, QString("ABORTED"));
         QCOMPARE(server.requests().size(), before);
+    }
+
+    // ---- several boorus ----
+
+    void onlyGelbooruUntilDestinationsAreSet()
+    {
+        FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(200, "{}"); });
+        GelbooruFetcher f;
+        f.setTestHostOverride("tbib.org", QUrl(server.baseUrl()));
+        QCOMPARE(run(f, kTbibApi).errorCode, QString("POLICY_REJECTED"));
+        QCOMPARE(run(f, kTbibMedia, FetchKind::Media).errorCode, QString("POLICY_REJECTED"));
+        QCOMPARE(run(f, QUrl("https://tbib.org/favicon.ico"), FetchKind::Icon).errorCode,
+                 QString("POLICY_REJECTED"));
+        QCOMPARE(server.requests().size(), 0);
+
+        f.setDestinations(twoBoorus());
+        QVERIFY(run(f, kTbibApi).ok());
+        QVERIFY(run(f, kTbibMedia, FetchKind::Media).ok());
+        QVERIFY(run(f, QUrl("https://tbib.org/favicon.ico"), FetchKind::Icon).ok());
+        QCOMPARE(server.requests().size(), 3);
+
+        // Taking a booru away refuses it again; no destinations refuse everything.
+        f.setDestinations({DestinationOptions()});
+        QCOMPARE(run(f, kTbibApi).errorCode, QString("POLICY_REJECTED"));
+        f.setDestinations({});
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        QCOMPARE(run(f, kApi).errorCode, QString("POLICY_REJECTED"));
+        QCOMPARE(server.requests().size(), 3);
+    }
+
+    void dnsIsCheckedForEveryBooru()
+    {
+        GelbooruFetcher f;
+        f.setDestinations(twoBoorus());
+        QStringList asked;
+        f.setTestResolver([&](const QString &host) {
+            asked << host;
+            return QList<QHostAddress>{QHostAddress("10.0.0.7")};
+        });
+        const FetchResult r = run(f, kTbibMedia, FetchKind::Media);
+        QCOMPARE(r.errorCode, QString("POLICY_REJECTED"));
+        QVERIFY(r.error.contains("address"));
+        QCOMPARE(run(f, QUrl("https://tbib.org/favicon.ico"), FetchKind::Icon).errorCode,
+                 QString("POLICY_REJECTED"));
+        QCOMPARE(asked, (QStringList{"tbib.org", "tbib.org"}));
+    }
+
+    void redirectsAreRefusedForEveryBooru()
+    {
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse r;
+            r.status = 301;
+            r.add("Location", "https://gelbooru.com/index.php");
+            return r;
+        });
+        GelbooruFetcher f;
+        f.setDestinations(twoBoorus());
+        f.setTestHostOverride("tbib.org", QUrl(server.baseUrl()));
+        const FetchResult r = run(f, kTbibMedia, FetchKind::Media);
+        QCOMPARE(r.errorCode, QString("POLICY_REJECTED"));
+        QVERIFY(r.error.contains("redirect"));
+        QCOMPARE(server.requests().size(), 1);
+    }
+
+    // Overrides for several hosts each send their own host's requests to their own target.
+    void overridesPerHost()
+    {
+        FakeHttpServer gelbooru([](const FakeRequest &) { return FakeResponse::json(200, "g"); });
+        FakeHttpServer tbib([](const FakeRequest &) { return FakeResponse::json(200, "t"); });
+        GelbooruFetcher f;
+        f.setDestinations(twoBoorus());
+        f.setTestHostOverride("gelbooru.com", QUrl(gelbooru.baseUrl()));
+        f.setTestHostOverride("tbib.org", QUrl(tbib.baseUrl()));
+        QCOMPARE(run(f, kApi).body, QByteArray("g"));
+        QCOMPARE(run(f, kTbibApi).body, QByteArray("t"));
+        QCOMPARE(gelbooru.requests().size(), 1);
+        QCOMPARE(tbib.requests().size(), 1);
+        // Policy still runs on the original URL first.
+        QCOMPARE(run(f, QUrl("https://tbib.org/other.php")).errorCode, QString("POLICY_REJECTED"));
+        QCOMPARE(tbib.requests().size(), 1);
+    }
+
+    void backoffIsPerBooru()
+    {
+        FakeHttpServer tbib([](const FakeRequest &) {
+            FakeResponse r;
+            r.status = 429;
+            r.add("Retry-After", "30");
+            return r;
+        });
+        FakeHttpServer gelbooru([](const FakeRequest &) { return FakeResponse::json(200, "{}"); });
+        GelbooruFetcher f;
+        f.setDestinations(twoBoorus());
+        f.setTestHostOverride("tbib.org", QUrl(tbib.baseUrl()));
+        f.setTestHostOverride("gelbooru.com", QUrl(gelbooru.baseUrl()));
+        f.setTestHostOverride("img3.gelbooru.com", QUrl(gelbooru.baseUrl()));
+
+        QCOMPARE(run(f, kTbibApi).errorCode, QString("RATE_LIMITED"));
+        QVERIFY(f.rateLimit(FetchKind::Api, "tbib.org").limited);
+        QVERIFY(!f.rateLimit(FetchKind::Media, "tbib.org").limited);
+        QVERIFY(!f.rateLimit(FetchKind::Api).limited);
+        QVERIFY(!f.rateLimit(FetchKind::Api, "gelbooru").limited);
+
+        // TBIB answers locally while limited; Gelbooru is still called.
+        QCOMPARE(run(f, kTbibApi).errorCode, QString("RATE_LIMITED"));
+        QCOMPARE(tbib.requests().size(), 1);
+        QVERIFY(run(f, kApi).ok());
+        QVERIFY(run(f, kMedia, FetchKind::Media).ok());
+        QCOMPARE(gelbooru.requests().size(), 2);
+
+        // TBIB's media and icon have their own state.
+        QCOMPARE(run(f, kTbibMedia, FetchKind::Media).errorCode, QString("RATE_LIMITED"));
+        QCOMPARE(tbib.requests().size(), 2);
+        QVERIFY(f.rateLimit(FetchKind::Media, "tbib.org").limited);
+        QVERIFY(!f.rateLimit(FetchKind::Icon, "tbib.org").limited);
+        QCOMPARE(run(f, QUrl("https://tbib.org/favicon.ico"), FetchKind::Icon).errorCode,
+                 QString("RATE_LIMITED"));
+        QCOMPARE(tbib.requests().size(), 3);
+        QVERIFY(f.rateLimit(FetchKind::Icon, "tbib.org").limited);
+        QVERIFY(!f.rateLimit(FetchKind::Media).limited);
+    }
+
+    void refererOnlyForGelbooru()
+    {
+        FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(200, "x"); });
+        GelbooruFetcher f;
+        f.setDestinations(twoBoorus());
+        f.setTestHostOverride("img3.gelbooru.com", QUrl(server.baseUrl()));
+        f.setTestHostOverride("tbib.org", QUrl(server.baseUrl()));
+        QVERIFY(run(f, kMedia, FetchKind::Media).ok());
+        QVERIFY(run(f, kTbibMedia, FetchKind::Media).ok());
+        QVERIFY(run(f, kTbibApi).ok());
+        QVERIFY(run(f, QUrl("https://tbib.org/favicon.ico"), FetchKind::Icon).ok());
+        QCOMPARE(server.requests().size(), 4);
+        QCOMPARE(server.requests().at(0).header("referer"), QByteArray("https://gelbooru.com/"));
+        for (int i = 1; i < 4; ++i) {
+            const FakeRequest &req = server.requests().at(i);
+            QVERIFY(!req.has("referer"));
+            QVERIFY(!req.has("origin"));
+            QVERIFY(!req.has("cookie"));
+            QVERIFY(!req.has("authorization"));
+        }
+    }
+
+    void mediaOnlyBooruStillDownloads()
+    {
+        FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(200, "x"); });
+        GelbooruFetcher f;
+        auto off = DestinationOptions::forProfile(profile("tbib.org"));
+        off.mediaOnly = true;
+        f.setDestinations({DestinationOptions(), off});
+        f.setTestHostOverride("tbib.org", QUrl(server.baseUrl()));
+        QVERIFY(run(f, kTbibMedia, FetchKind::Media).ok());
+        QCOMPARE(run(f, kTbibApi).errorCode, QString("POLICY_REJECTED"));
+        QCOMPARE(run(f, QUrl("https://tbib.org/favicon.ico"), FetchKind::Icon).errorCode,
+                 QString("POLICY_REJECTED"));
+        QCOMPARE(server.requests().size(), 1);
     }
 
     void callbackSkippedWhenContextDies()
