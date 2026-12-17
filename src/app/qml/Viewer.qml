@@ -1148,12 +1148,19 @@ FocusScope {
         visible: post !== null && root.slideX > 0
         x: root.slideX - root.swipeSpan
     }
-    StagePreview {
-        id: nextPreview
-        objectName: "swipeNext"
-        post: root.swipeMoving ? root.postAt(root.neighborIndices.next) : null
-        visible: post !== null && root.slideX < 0
-        x: root.slideX + root.swipeSpan
+    // The next post starts just past the area the info panel leaves the stage, so it is clipped
+    // there: otherwise it would show under the open panel as soon as a swipe begins.
+    Item {
+        width: root.width - root.reserved
+        height: root.height
+        clip: root.reserved > 0
+        StagePreview {
+            id: nextPreview
+            objectName: "swipeNext"
+            post: root.swipeMoving ? root.postAt(root.neighborIndices.next) : null
+            visible: post !== null && root.slideX < 0
+            x: root.slideX + root.swipeSpan
+        }
     }
     StagePreview {
         id: heldPreview
