@@ -57,14 +57,14 @@ the General count as `count`. A newer request supersedes an older one as today.
 time, and when it was checked. A stored check is used until the tag's current total differs from
 the stored total by more than 20%, or it is older than 90 days. All SQL on `DbThread`.
 
-**Warm-up.** A background task in `SourceService` walks Gelbooru's tag list by count, highest first, up to 20,000 tags, and checks
-each tag that has no usable stored check, from startup on while the app runs — whatever the
-workspace's safe mode is. About one request per second; it yields to user
-requests, pauses while the fetcher reports rate limiting,
-and stores its progress so it resumes after a restart. When it has finished, it doesn't run again;
-staleness is handled lazily by the 20%/90-day rule.
+**Warm-up.** From startup on, whatever the workspace's safe mode is, a background task in
+`SourceService` walks Gelbooru's tag list by count, highest first, up to 20,000 tags, and checks
+each tag that has no usable stored check. About one request per second; it yields to user requests,
+pauses while the fetcher reports rate limiting and while Gelbooru is switched off or has no complete
+credentials, and stores its progress so it resumes after a restart. When it has finished, it doesn't
+run again; staleness is handled lazily by the 20%/90-day rule.
 It is no job in the jobs table, but since 2026-12-18 it shows in the task bar and its popover
-("Checking tags for safe mode", tags walked of 20,000) while it runs, without controls.
+("Checking tags for safe mode", tags walked of 20,000) while it can run, without controls.
 
 **Network.** All requests through the existing `GelbooruClient`/`SafeFetcher`.
 
@@ -77,8 +77,8 @@ It is no job in the jobs table, but since 2026-12-18 it shows in the task bar an
 
 With a fake Gelbooru: an explicit tag is hidden, a mixed tag is shown with its General count, a
 failed or slow check hides the tag, a stored check is reused, a 20% total change re-checks, a
-non-safe workspace makes no checks, and the warm-up resumes from its stored progress and pauses on
-rate limiting.
+non-safe workspace's suggestions make no checks, and the warm-up runs in any workspace, resumes from
+its stored progress, and pauses on rate limiting and while Gelbooru is switched off.
 
 ## Left to the builder
 

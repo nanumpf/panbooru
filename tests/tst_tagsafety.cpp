@@ -423,6 +423,36 @@ private slots:
         QCOMPARE(list.server.requests().size(), 0);
     }
 
+    // Gelbooru switched off (another booru is the default): the walk waits and leaves the task
+    // bar, then goes on where it was once Gelbooru is on again.
+    void warmupPausesWhileGelbooruIsOff()
+    {
+        TestBackend tb;
+        panbooru::core::BooruProfile other;
+        for (const auto &p : panbooru::core::knownBoorus())
+            if (p.id == "safebooru.org")
+                other = p;
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::add, other, QByteArray()).ok);
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setDefault, QString("safebooru.org")).ok);
+        FakeTagList list;
+        TagSafety &ts = warmUp(tb, list);
+        QTRY_VERIFY(list.requests("s", "post") > 0);
+        QVERIFY(ts.warmupProgress().has_value());
+
+        int announced = 0;
+        connect(&ts, &TagSafety::warmupProgressChanged, this, [&] { ++announced; });
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, QString("gelbooru"), false).ok);
+        QVERIFY(!ts.warmupProgress().has_value());
+        QTRY_VERIFY(announced > 0);
+        QTest::qWait(1500); // long enough to run through the queued tags if it didn't wait
+        QVERIFY(!ts.warmupDone());
+
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, QString("gelbooru"), true).ok);
+        QTRY_VERIFY_WITH_TIMEOUT(ts.warmupDone(), 20000);
+        // The check that was out when Gelbooru went off may have been refused.
+        QVERIFY(scalar(*tb.backend, "select count(*) from tag_safety") >= 199);
+    }
+
     void warmupPausesWhenRateLimited()
     {
         TestBackend tb;

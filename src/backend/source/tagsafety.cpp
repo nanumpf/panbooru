@@ -2,6 +2,7 @@
 
 #include "backend/backend.h"
 #include "backend/net/gelboorufetcher.h"
+#include "backend/source/booruregistry.h"
 #include "backend/source/gelbooruclient.h"
 #include "core/postkey.h"
 #include "core/safemode.h"
@@ -68,6 +69,13 @@ void TagSafety::setWarmupEnabled(bool on)
         scheduleStart();
 }
 
+bool TagSafety::canAsk() const
+{
+    if (auto *registry = m_backend.service<BooruRegistry>(); registry && !registry->usable(m_source, false))
+        return false;
+    return m_client.storedCredentials().isComplete();
+}
+
 void TagSafety::tick()
 {
     if (!m_enabled || m_busy || m_done)
@@ -94,8 +102,8 @@ void TagSafety::tick()
             });
         return;
     }
-    announceProgress(true); // credentials may have come or gone
-    if (!m_client.storedCredentials().isComplete())
+    announceProgress(true); // credentials may have come or gone, Gelbooru been switched on or off
+    if (!canAsk())
         return;
     if (auto *f = qobject_cast<GelbooruFetcher *>(m_backend.fetcher()); f && f->rateLimit(FetchKind::Api).limited)
         return;
@@ -121,7 +129,7 @@ void TagSafety::tick()
 
 std::optional<TagSafety::WarmupProgress> TagSafety::warmupProgress() const
 {
-    if (!m_enabled || !m_loaded || m_done || !m_client.storedCredentials().isComplete())
+    if (!m_enabled || !m_loaded || m_done || !canAsk())
         return std::nullopt;
     const int total = m_maxPages * kPageSize;
     const int checked = m_nextPage * kPageSize - int(m_queue.size());

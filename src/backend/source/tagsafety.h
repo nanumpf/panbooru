@@ -43,9 +43,10 @@ public:
 
     /// Background walk over Gelbooru's most-used tags (up to 200 pages of 100, by count), checking
     /// each tag without a fresh stored check, one request per tick. A tick is skipped without
-    /// complete credentials, while the fetcher reports API rate limiting, or within 2 s of any
-    /// user request to Gelbooru (GelbooruClient::lastForegroundRequestMs). Progress is stored in `tag_safety_warmup` after each page; once the walk
-    /// has finished it never runs again. SourceService turns it on at startup: it runs while the
+    /// complete credentials, while Gelbooru is switched off, while the fetcher reports API rate
+    /// limiting, or within 2 s of any user request to Gelbooru
+    /// (GelbooruClient::lastForegroundRequestMs). Progress is stored in `tag_safety_warmup` after
+    /// each page; once the walk has finished it never runs again. SourceService turns it on at startup: it runs while the
     /// app is running, whatever the workspace's safe mode is.
     /// Gelbooru's only: for another booru this does nothing.
     void setWarmupEnabled(bool on);
@@ -55,8 +56,8 @@ public:
         int checked = 0;
         int total = 0;
     };
-    /// Set while the warm-up is on, has read its stored progress, is not done and Gelbooru's
-    /// credentials are complete (without them it can't move). Changes are announced by
+    /// Set while the warm-up is on, has read its stored progress, is not done, and Gelbooru is
+    /// switched on with complete credentials (it can't move otherwise). Changes are announced by
     /// `warmupProgressChanged`: at once when it starts, stops or finishes, otherwise at most every
     /// 5 s.
     std::optional<WarmupProgress> warmupProgress() const;
@@ -85,6 +86,7 @@ private:
     void sendCheck(const QString &name, qint64 total, bool background);
 
     void scheduleStart();
+    bool canAsk() const; ///< Gelbooru is switched on and its credentials are complete
     void tick();
     void fetchPage();
     void saveProgress();
