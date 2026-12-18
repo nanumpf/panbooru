@@ -104,9 +104,13 @@ void ExploreSearch::setWorkspace(WorkspaceController *workspace)
     if (m_workspace)
         disconnect(m_workspace, nullptr, this, nullptr);
     m_workspace = workspace;
-    if (m_workspace)
+    if (m_workspace) {
         connect(m_workspace, &WorkspaceController::viewBooruChanged, this,
                 &ExploreSearch::viewBooruChanged);
+        // Multi-Booru state changed: what is out was asked for the old state, as with the booru.
+        connect(m_workspace, &WorkspaceController::viewMultiChanged, this,
+                &ExploreSearch::viewBooruChanged);
+    }
     emit workspaceChanged();
 }
 
@@ -586,7 +590,8 @@ QVariantMap ExploreSearch::scopeOf(const QVariantMap &view) const
 
 QVariantMap ExploreSearch::savedPayload(const QVariantMap &view) const
 {
-    return savedSearchPayload(view.value("query").toString(), viewFilters(view));
+    return savedSearchPayload(view.value("query").toString(), viewFilters(view), viewMulti(view),
+                              viewLeftOut(view));
 }
 
 bool ExploreSearch::safeFilterEmpty(const QVariantMap &view, bool safeMode) const

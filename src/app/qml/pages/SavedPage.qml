@@ -139,6 +139,10 @@ Item {
                 return;
             }
             const viewId = Workspace.newView(ex.query, false, ex.booru);
+            if (viewId && ex.multi) {
+                Workspace.setViewLeftOut(viewId, ex.leftOut || []);
+                Workspace.setViewMulti(viewId, true);
+            }
             const applied = { query: ex.query, rating: ex.rating, media: ex.media, sort: ex.sort };
             if (ex.postedFrom) applied.postedFrom = ex.postedFrom;
             if (ex.postedTo) applied.postedTo = ex.postedTo;

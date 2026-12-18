@@ -35,6 +35,10 @@ struct AppliedSearch {
     QString postedTo;
     /// Native: the booru the search runs on (core::PostKey::booru).
     QString booru = core::kGelbooru;
+    /// Native: the search asks every usable booru; `leftOut` (sorted booru ids) are not asked.
+    /// `leftOut` is empty unless `multi`.
+    bool multi = false;
+    QStringList leftOut;
 };
 
 struct AppliedParse {

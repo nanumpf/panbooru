@@ -26,7 +26,11 @@ std::optional<QJsonObject> readSavedSearch(QSqlDatabase &db, const DataPaths &pa
                                            const QString &id, bool safe);
 
 /// Saved searches carry their booru (`booru`, also in `exploration`; rows from before boorus are
-/// Gelbooru's). The same applied query on two boorus is two saved searches.
+/// Gelbooru's). The same applied query on two boorus is two saved searches. They also carry
+/// `multi` and `leftOut` (Multi-Booru; both also in `exploration`): a Multi-Booru search is another
+/// saved search than the single-booru one, and so is one with other boorus left out. They are
+/// stored in the `booru` column (see `booruColumn` in saved.cpp), so no schema change; a
+/// single-booru search is stored exactly as before.
 
 /// The saved search that has exactly this applied query on the same booru, or `null` data.
 Result matchSavedSearch(QSqlDatabase &db, const DataPaths &paths, const AppliedSearch &applied,

@@ -57,7 +57,7 @@ public:
     void refresh(Done done);
 
     /// `body` is an applied search plus `{type, name}`: {query, rating[], media[], sort, postedFrom,
-    /// postedTo, booru, ...} (no booru: Gelbooru). Code CONFLICT means the same search is already
+    /// postedTo, booru, multi, leftOut[], ...} (no booru: Gelbooru; no multi: off). Code CONFLICT means the same search is already
     /// saved (`matchId` names it).
     Q_INVOKABLE void createSaved(const QVariantMap &body, const QJSValue &callback = QJSValue());
     void createSaved(const QVariantMap &body, Done done);

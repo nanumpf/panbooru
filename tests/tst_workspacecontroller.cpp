@@ -316,6 +316,89 @@ private slots:
                  booruOf(workspace, workspace.navigation().views.first().id));
     }
 
+    void multiStateOfAView()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        const QString view = workspace.newView("cat", false, "rule34.xxx");
+        // New views are single-booru.
+        QCOMPARE(workspace.viewById(view).value("multi").toBool(), false);
+        QVERIFY(workspace.viewById(view).value("leftOut").toStringList().isEmpty());
+        QVERIFY(workspace.activeViewMap().contains("multi"));
+
+        workspace.setApplied(view, {{"query", "cat"}, {"sort", "Oldest"}, {"fromId", 5}});
+        workspace.storeViewPosts(view, {QVariantMap{{"id", "rule34.xxx:1"},
+                                                    {"mediaRef", "r:1"},
+                                                    {"width", 1},
+                                                    {"height", 1},
+                                                    {"tags", QStringList{"a"}}}});
+        QCOMPARE(workspace.postCount(view), 1);
+        workspace.showPost("rule34.xxx:1");
+        QSignalSpy multi(&workspace, &WorkspaceController::viewMultiChanged);
+        QSignalSpy posts(&workspace, &WorkspaceController::postsChanged);
+        QSignalSpy booru(&workspace, &WorkspaceController::viewBooruChanged);
+        workspace.setViewMulti(view, true);
+        QCOMPARE(multi.count(), 1);
+        QCOMPARE(multi.first().first().toString(), view);
+        QCOMPARE(posts.count(), 1);
+        QCOMPARE(booru.count(), 0);
+        const QVariantMap after = workspace.viewById(view);
+        QCOMPARE(after.value("multi").toBool(), true);
+        QCOMPARE(after.value("booru").toString(), QString("rule34.xxx"));
+        QCOMPARE(after.value("query").toString(), QString("cat"));
+        QCOMPARE(after.value("applied").toMap().value("sort").toString(), QString("Oldest"));
+        QVERIFY(!after.value("applied").toMap().contains("fromId"));
+        QCOMPARE(after.value("mode").toString(), QString("gallery"));
+        QVERIFY(after.value("postId").isNull());
+        QCOMPARE(workspace.postCount(view), 0);
+        QVERIFY(workspace.resultTagsFor(view).isEmpty());
+        QCOMPARE(workspace.resultPage(view, 0, 20), 0);
+        // The same value again changes nothing.
+        workspace.setViewMulti(view, true);
+        QCOMPARE(multi.count(), 1);
+        QCOMPARE(posts.count(), 1);
+        workspace.setViewMulti("nope", true);
+        QCOMPARE(multi.count(), 1);
+
+        // Left-out boorus: normalized, unknown text dropped, same set changes nothing.
+        workspace.setViewLeftOut(view, {" Safebooru.ORG ", "bad host", "", "safebooru.org"});
+        QCOMPARE(multi.count(), 2);
+        QCOMPARE(workspace.viewById(view).value("leftOut").toStringList(),
+                 QStringList{"safebooru.org"});
+        workspace.setViewLeftOut(view, {"safebooru.org"});
+        QCOMPARE(multi.count(), 2);
+        workspace.setViewLeftOut(view, {"safebooru.org", "gelbooru"});
+        QCOMPARE(workspace.viewById(view).value("leftOut").toStringList(),
+                 (QStringList{"safebooru.org", "gelbooru"}));
+
+        // A branched view copies both; a plain one does not carry them.
+        workspace.chooseView(view);
+        const QString branched = workspace.branchTag("dog");
+        QCOMPARE(workspace.viewById(branched).value("multi").toBool(), true);
+        QCOMPARE(workspace.viewById(branched).value("leftOut").toStringList(),
+                 (QStringList{"safebooru.org", "gelbooru"}));
+        const QString fresh = workspace.newView("x");
+        QCOMPARE(workspace.viewById(fresh).value("multi").toBool(), false);
+        QVERIFY(workspace.viewById(fresh).value("leftOut").toStringList().isEmpty());
+
+        // Closed and reopened, and in the checkpoint.
+        workspace.removeView(branched);
+        QCOMPARE(workspace.reopenClosed().value("id").toString(), branched);
+        QCOMPARE(workspace.viewById(branched).value("multi").toBool(), true);
+        QCOMPARE(workspace.viewById(branched).value("leftOut").toStringList(),
+                 (QStringList{"safebooru.org", "gelbooru"}));
+        workspace.flushCheckpoint();
+        QTRY_VERIFY(storedViews(tb).contains("dog"));
+        QCOMPARE(storedViews(tb).value("dog").value("multi"), QJsonValue(true));
+        QVERIFY(!storedViews(tb).value("x").contains("multi"));
+        QVERIFY(!storedViews(tb).value("x").contains("leftOut"));
+
+        workspace.setViewMulti(view, false);
+        QCOMPARE(workspace.viewById(view).value("multi").toBool(), false);
+        QCOMPARE(multi.count(), 4);
+    }
+
     void postViewsSearchThePostsBooru()
     {
         TestBackend tb;

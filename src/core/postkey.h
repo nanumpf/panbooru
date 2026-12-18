@@ -40,6 +40,10 @@ bool isBooruHost(const QString &booru);
 /// (`isBooruHost`); nullopt for anything else.
 std::optional<QString> normalizedBooru(const QString &text);
 
+/// `texts` as booru ids (`normalizedBooru`), in order and without repeats; empty or unusable
+/// entries are dropped. For the boorus a view or saved search leaves out.
+QStringList normalizedBoorus(const QStringList &texts);
+
 /// The ids of the `keys` (PostKey::parse) that are posts of `booru`, in order and without repeats:
 /// a key of another booru is left out, and a bare id counts only on Gelbooru.
 QStringList idsOnBooru(const QStringList &keys, const QString &booru);

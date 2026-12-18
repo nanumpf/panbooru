@@ -296,6 +296,15 @@ std::optional<AppliedView> appliedFromJson(const QJsonValue &value)
     return applied;
 }
 
+QStringList leftOutFromJson(const QJsonValue &value)
+{
+    QStringList texts;
+    for (const QJsonValue &item : value.toArray())
+        if (item.isString())
+            texts.append(item.toString());
+    return normalizedBoorus(texts);
+}
+
 QJsonObject viewToJson(const ExplorationView &view)
 {
     QJsonObject object{
@@ -319,6 +328,10 @@ QJsonObject viewToJson(const ExplorationView &view)
         object.insert("applied", appliedToJson(*view.applied));
     if (const QString booru = storedBooru(view.booru); !booru.isEmpty())
         object.insert("booru", booru);
+    if (view.multi)
+        object.insert("multi", true);
+    if (!view.leftOut.isEmpty())
+        object.insert("leftOut", QJsonArray::fromStringList(view.leftOut));
     return object;
 }
 
@@ -347,6 +360,8 @@ ExplorationView viewFromJson(const QJsonObject &object)
         view.lastViewedId = lastViewed;
     view.applied = appliedFromJson(object.value("applied"));
     view.booru = storedBooru(object.value("booru").toString());
+    view.multi = object.value("multi").toBool();
+    view.leftOut = leftOutFromJson(object.value("leftOut"));
     return view;
 }
 

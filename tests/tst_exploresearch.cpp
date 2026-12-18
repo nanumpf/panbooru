@@ -362,6 +362,35 @@ private slots:
         QCOMPARE(core::searchScope("a", f).value("source").toString(), QString("gelbooru"));
     }
 
+    void multiStateJoinsPayloadAndScope()
+    {
+        core::SearchFilters f = core::defaultSearchFilters();
+        // Off: the same maps as before Multi-Booru, also with boorus left out.
+        QCOMPARE(core::savedSearchPayload("a", f, false, {"rule34.xxx"}),
+                 core::savedSearchPayload("a", f));
+        QVERIFY(!core::searchScope("a", f, false).contains("multi"));
+        QCOMPARE(core::searchScope("a", f, false), core::searchScope("a", f));
+        // On: `multi` and the boorus left out, the latter only when there are some.
+        QVariantMap payload = core::savedSearchPayload("a", f, true);
+        QCOMPARE(payload.value("multi").toBool(), true);
+        QVERIFY(!payload.contains("leftOut"));
+        payload = core::savedSearchPayload("a", f, true, {"rule34.xxx", "safebooru.org"});
+        QCOMPARE(payload.value("leftOut").toStringList(),
+                 (QStringList{"rule34.xxx", "safebooru.org"}));
+        QCOMPARE(core::searchScope("a", f, true).value("multi").toBool(), true);
+
+        // A view map carries them to ExploreSearch's payload.
+        const QVariantMap view{{"query", "a"}, {"multi", true}, {"leftOut", QStringList{"x.org"}}};
+        QCOMPARE(core::viewMulti(view), true);
+        QCOMPARE(core::viewLeftOut(view), QStringList{"x.org"});
+        QCOMPARE(core::viewMulti({{"query", "a"}}), false);
+        QVERIFY(core::viewLeftOut({{"query", "a"}}).isEmpty());
+        ExploreSearch search;
+        QCOMPARE(search.savedPayload(view).value("multi").toBool(), true);
+        QCOMPARE(search.savedPayload(view).value("leftOut").toStringList(), QStringList{"x.org"});
+        QVERIFY(!search.savedPayload({{"query", "a"}}).contains("multi"));
+    }
+
     void oldViewsAreGelbooru()
     {
         QCOMPARE(core::defaultSearchFilters().booru, QString("gelbooru"));

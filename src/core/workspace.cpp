@@ -177,6 +177,9 @@ std::optional<CheckpointView> viewFrom(const QJsonValue &value)
     view.applied = applied;
     // Native: the view's booru; a missing, unreadable or "gelbooru" one is Gelbooru (empty).
     view.booru = storedBooru(object.value("booru").toString());
+    // Native: Multi-Booru state; missing in checkpoints from before it (off, nothing left out).
+    view.multi = object.value("multi").toBool();
+    view.leftOut = leftOutFromJson(object.value("leftOut"));
     return view;
 }
 
@@ -395,6 +398,8 @@ CheckpointView toCheckpointView(const ExplorationView &view)
     out.lastViewedId = view.lastViewedId;
     out.applied = view.applied;
     out.booru = storedBooru(view.booru);
+    out.multi = view.multi;
+    out.leftOut = view.leftOut;
     return out;
 }
 

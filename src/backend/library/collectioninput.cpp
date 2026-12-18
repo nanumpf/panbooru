@@ -139,9 +139,32 @@ AppliedParse readAppliedSearch(const QJsonValue &body)
         booru = *normalized;
     }
 
+    // Native: Multi-Booru. Boorus left out count only with it; unknown text is dropped.
+    bool multi = false;
+    QStringList leftOut;
+    const QJsonValue multiValue = record.value("multi");
+    if (!multiValue.isUndefined() && !multiValue.isNull()) {
+        if (!multiValue.isBool())
+            return fail(QStringLiteral("Multi-Booru is invalid"));
+        multi = multiValue.toBool();
+    }
+    const QJsonValue leftOutValue = record.value("leftOut");
+    if (!leftOutValue.isUndefined() && !leftOutValue.isNull()) {
+        if (!leftOutValue.isArray())
+            return fail(QStringLiteral("Boorus left out are invalid"));
+        QStringList texts;
+        for (const QJsonValue &item : leftOutValue.toArray())
+            if (item.isString())
+                texts.append(item.toString());
+        if (multi) {
+            leftOut = core::normalizedBoorus(texts);
+            leftOut.sort();
+        }
+    }
+
     AppliedParse out;
     out.ok = true;
-    out.applied = {query, *rating, *media, sort, days[0], days[1], booru};
+    out.applied = {query, *rating, *media, sort, days[0], days[1], booru, multi, leftOut};
     return out;
 }
 

@@ -75,6 +75,12 @@ struct ExplorationView {
     /// Native: the booru the view searches (core::PostKey::booru), kept apart from `applied`.
     /// Empty means Gelbooru. In JSON: `booru`, written only for a booru other than Gelbooru.
     QString booru;
+    /// Native: the view searches every usable booru at once. In JSON: `multi: true`, written only
+    /// when true.
+    bool multi = false;
+    /// Native: booru ids left out of this view's Multi-Booru search (normalized ids, "gelbooru"
+    /// included). Kept while `multi` is off. In JSON: `leftOut`, written only when not empty.
+    QStringList leftOut;
 
     bool operator==(const ExplorationView &) const = default;
 };
@@ -133,6 +139,9 @@ int indexOfView(const NavigationState &state, const QString &id);
 QJsonObject appliedToJson(const AppliedView &applied);
 std::optional<AppliedView> appliedFromJson(const QJsonValue &value);
 QJsonObject viewToJson(const ExplorationView &view);
+/// A JSON array of booru ids as `ExplorationView::leftOut` holds it: normalized, without repeats;
+/// anything that is not a booru id is dropped (also a value that is no array).
+QStringList leftOutFromJson(const QJsonValue &value);
 ExplorationView viewFromJson(const QJsonObject &object);
 QJsonObject navigationToJson(const NavigationState &state);
 

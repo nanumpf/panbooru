@@ -108,6 +108,43 @@ private slots:
     }
 
     // Native: closing the active view selects the most recently used one (Zen), not the first.
+    // Native: the view's Multi-Booru state is written only when set, and old views have none.
+    void multiStateRoundTrips()
+    {
+        resetIds();
+        ExplorationView view;
+        view.id = "v";
+        view.query = "q";
+        const QJsonObject plain = viewToJson(view);
+        QVERIFY(!plain.contains("multi"));
+        QVERIFY(!plain.contains("leftOut"));
+        const ExplorationView old = viewFromJson(plain);
+        QVERIFY(!old.multi);
+        QVERIFY(old.leftOut.isEmpty());
+
+        view.multi = true;
+        view.leftOut = {"rule34.xxx", "safebooru.org"};
+        const QJsonObject json = viewToJson(view);
+        QCOMPARE(json.value("multi"), QJsonValue(true));
+        QCOMPARE(json.value("leftOut").toArray(),
+                 (QJsonArray{"rule34.xxx", "safebooru.org"}));
+        QCOMPARE(viewFromJson(json), view);
+
+        // Left-out boorus are kept without Multi-Booru, and the state is not mistaken.
+        view.multi = false;
+        const QJsonObject kept = viewToJson(view);
+        QVERIFY(!kept.contains("multi"));
+        QCOMPARE(viewFromJson(kept), view);
+
+        // Unreadable values are dropped.
+        const ExplorationView odd = viewFromJson({{"id", "x"},
+                                                  {"multi", "yes"},
+                                                  {"leftOut", QJsonArray{"rule34.xxx", 5, "bad host",
+                                                                         "RULE34.xxx", ""}}});
+        QVERIFY(!odd.multi);
+        QCOMPARE(odd.leftOut, QStringList{"rule34.xxx"});
+    }
+
     void closeActiveSelectsMostRecentlyUsed()
     {
         resetIds();

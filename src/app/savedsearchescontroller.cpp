@@ -26,7 +26,7 @@ QString optionalField(const QVariantMap &body, const char *key)
 
 SavedSearchesModel::SavedSearchesModel(QObject *parent)
     : VariantMapListModel({"id", "name", "type", "bookmarkLabel", "query", "rating", "media", "sort",
-                           "postedFrom", "postedTo", "booru", "createdAt", "updatedAt", "cover"},
+                           "postedFrom", "postedTo", "booru", "multi", "leftOut", "createdAt", "updatedAt", "cover"},
                           parent)
 {
 }
