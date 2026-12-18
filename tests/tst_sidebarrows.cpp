@@ -134,7 +134,15 @@ private slots:
         QCOMPARE(top(views) + 1 - bottom(child("newSearch")), 12.0);
         const qreal label = top(child("albumsLabel")) - (bottom(views) - 1);
         QVERIFY2(qAbs(label - 12.0) <= 1.5, qPrintable(QString::number(label)));
-        QCOMPARE(bar->height() - bottom(dock), 12.0);
+        // 8 px to the left, right (inside the 1 px border) and bottom edges, for rows too.
+        QCOMPARE(bar->height() - bottom(dock), 8.0);
+        QQuickItem *row = nullptr;
+        QMetaObject::invokeMethod(albums, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, 0));
+        QVERIFY(row);
+        for (QQuickItem *item : {child("newSearch"), dock, row}) {
+            QCOMPARE(xIn(item, bar), 8.0);
+            QCOMPARE(bar->width() - 1 - xIn(item, bar) - item->width(), 8.0);
+        }
     }
 
     // The compact drawer is wider (85% of the window, up to 360); a narrow desktop sidebar is the

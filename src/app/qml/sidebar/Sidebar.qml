@@ -25,6 +25,10 @@ Item {
                                               Math.min(8 * albumRowPitch - 2, Math.floor(height * 0.4),
                                                        height - 250 - fixedBelow))
 
+    // The lists reach this far into the right inset, so their scroll bars cover less of the rows,
+    // which end in line with New search and the dock.
+    readonly property int scrollOverhang: 3
+
     width: Prefs.sidebarWidth
     focus: false
 
@@ -211,12 +215,13 @@ Item {
     // ---------- layout ----------
     // Sections sit 12 px apart, measured between what is visible: the logo, New search, row
     // highlights (1 px inside their rows), the Albums label (about 4 px inside its header), the
-    // task bar and the dock, down to the window edge. The margins below make up the difference.
+    // task bar and the dock. The margins below make up the difference. The left, right (inside the
+    // 1 px border) and bottom edges all keep sidebarInset.
     ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: Theme.sidebarInset
-        anchors.rightMargin: 11
-        anchors.bottomMargin: 12
+        anchors.rightMargin: Theme.sidebarInset + 1
+        anchors.bottomMargin: Theme.sidebarInset
         spacing: 0
 
         // Brand on the left; the held workspace as a chip on the right. Clicking the chip closes the
@@ -281,6 +286,7 @@ Item {
             objectName: "viewList"
             WheelScroller { flickable: viewList }
             Layout.fillWidth: true
+            Layout.rightMargin: -root.scrollOverhang
             Layout.fillHeight: true
             Layout.minimumHeight: 85
             clip: true
@@ -328,7 +334,7 @@ Item {
                 required property string booru
                 required property bool progressKnown
                 required property int progressPercent
-                width: ListView.view.width - 4
+                width: ListView.view.width - root.scrollOverhang
                 Component.onCompleted: root.requestCategory(query, booru)
                 onQueryChanged: root.requestCategory(query, booru)
                 onBooruChanged: root.requestCategory(query, booru)
@@ -498,6 +504,7 @@ Item {
         Item {
             id: albumDrawer
             Layout.fillWidth: true
+            Layout.rightMargin: -root.scrollOverhang
             readonly property int fullHeight: albumList.count === 0 ? 0 : 5 + Math.ceil(albumList.fullHeight) + 1
             Layout.preferredHeight: Math.floor(fullHeight * root.albumFold)
             clip: true
@@ -520,7 +527,7 @@ Item {
                     id: albumRow
                     required property var modelData
                     readonly property bool pinned: modelData.kind === "pinned"
-                    width: ListView.view.width - 4
+                    width: ListView.view.width - root.scrollOverhang
                     label: modelData.name
                     readonly property var face: CollectionData.albumFace(modelData)
                     coverSource: CollectionData.faceSource(face)
