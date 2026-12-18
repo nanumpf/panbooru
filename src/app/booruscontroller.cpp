@@ -106,8 +106,14 @@ panbooru::backend::Reply BoorusController::reportFailure()
 void BoorusController::add(const QString &address, const QString &userId, const QString &apiKey)
 {
     auto *setup = service<panbooru::backend::BooruSetup>();
-    if (!setup || m_busy)
+    if (!setup) {
+        emit failed(tr("Boorus can't be added right now"));
         return;
+    }
+    if (m_busy) {
+        emit failed(tr("Another booru is still being added"));
+        return;
+    }
     m_busy = true;
     emit busyChanged();
     const bool keyTyped = !userId.trimmed().isEmpty() || !apiKey.trimmed().isEmpty();

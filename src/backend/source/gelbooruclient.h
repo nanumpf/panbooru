@@ -49,9 +49,15 @@ struct UpstreamResult {
         Credentials, ///< stored credentials partial or unreadable (keychain): nothing was sent
     };
     bool ok = false;
-    QJsonValue json; ///< XML replies arrive converted to Gelbooru's JSON shape (`dapiXmlToJson`).
-    QByteArray raw;  ///< The body of a successful `requestXml`.
+    /// XML replies arrive converted to Gelbooru's JSON shape (`dapiXmlToJson`); for `requestXml`
+    /// only when the body is dapi posts or tags.
+    QJsonValue json;
+    QByteArray raw; ///< The body of a successful `requestXml`.
     Reason reason = Reason::None;
+    /// Reason::Auth because the body itself is an authentication error (a dapi `<error>` or a
+    /// bare JSON string about authentication), whatever the status; false for a 401/403 with
+    /// any other body.
+    bool authReply = false;
     qint64 retryAfterMs = 0;
 };
 
@@ -90,10 +96,11 @@ public:
 
     /// Same as `request` for the endpoints that only answer XML (notes): success when the body
     /// is XML, with the body in `raw`; JSON or anything else is Reason::Invalid. `override` as for
-    /// `request` (the probe of a booru being added).
+    /// `request` (the probe of a booru being added); `maxBytes` > 0 caps the reply below the
+    /// fetcher's default.
     void requestXml(const Params &params, QObject *context,
                     std::function<void(UpstreamResult)> done,
-                    const Credentials *override = nullptr);
+                    const Credentials *override = nullptr, qint64 maxBytes = 0);
 
     /// Same as `request`, for background work (the safe-mode tag warm-up): it doesn't count as a
     /// user request in `lastForegroundRequestMs`.
@@ -119,9 +126,10 @@ public:
 private:
     enum class Format { Json, Xml };
     void send(const Params &params, Format format, QObject *context,
-              std::function<void(UpstreamResult)> done, const Credentials *override);
+              std::function<void(UpstreamResult)> done, const Credentials *override,
+              qint64 maxBytes = 0);
     void fetch(const QUrl &url, Format format, QObject *context,
-               std::function<void(UpstreamResult)> done);
+               std::function<void(UpstreamResult)> done, qint64 maxBytes = 0);
 
     Backend &m_backend;
     core::BooruProfile m_profile;

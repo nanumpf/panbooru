@@ -14,6 +14,8 @@
 
 #include <QBuffer>
 #include <QImage>
+#include <QImageWriter>
+#include <QtEndian>
 #include <QUrlQuery>
 #include <QtTest>
 
@@ -36,6 +38,39 @@ QByteArray pngIcon(int size)
     buffer.open(QIODevice::WriteOnly);
     image.save(&buffer, "PNG");
     return out;
+}
+
+quint32 crc32(const QByteArray &data)
+{
+    quint32 c = 0xffffffffu;
+    for (const char byte : data) {
+        c ^= quint8(byte);
+        for (int k = 0; k < 8; ++k)
+            c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
+/// A valid PNG whose header claims `side` x `side` pixels (its data is for 8 x 8).
+QByteArray pngClaiming(quint32 side)
+{
+    QByteArray png = pngIcon(8);
+    // Signature (8), IHDR length (4), "IHDR" (4), width, height; the CRC covers type and data.
+    qToBigEndian(side, png.data() + 16);
+    qToBigEndian(side, png.data() + 20);
+    qToBigEndian(crc32(png.mid(12, 17)), png.data() + 29);
+    return png;
+}
+
+QByteArray icoIcon(int size)
+{
+    QImage image(size, size, QImage::Format_ARGB32);
+    image.fill(Qt::green);
+    QByteArray out;
+    QBuffer buffer(&out);
+    buffer.open(QIODevice::WriteOnly);
+    QImageWriter writer(&buffer, "ico");
+    return writer.write(image) ? out : QByteArray();
 }
 
 FakeResponse xml(const QByteArray &body)
@@ -73,8 +108,9 @@ struct FakeBooru {
     bool general = true;             ///< `rating:general` has posts
     bool needsKey = false;           ///< answers <error> without kUser/kKey
     QByteArray postsBody;            ///< replaces the 20 posts when set
-    int postsStatus = 200;
+    int postsStatus = 200;           ///< the 20 posts' status, `postsBody` its body
     int postsDelayMs = 0;
+    int countStatus = 200; ///< `tags=sky`
     FakeResponse icon = iconResponse(pngIcon(64));
 
     static FakeResponse iconResponse(const QByteArray &body)
@@ -90,32 +126,39 @@ struct FakeBooru {
     {
         if (request.target.startsWith("/favicon.ico"))
             return icon;
-        const QUrlQuery q(QString::fromLatin1(request.target.mid(request.target.indexOf('?') + 1)));
-        if (needsKey && (q.queryItemValue("user_id") != kUser || q.queryItemValue("api_key") != kKey))
-            return xml("<?xml version=\"1.0\" encoding=\"UTF-8\"?><error>Missing authentication. "
-                       "Go to the site for more information</error>");
+        const QUrlQuery q(
+            QString::fromLatin1(request.target.mid(request.target.indexOf('?') + 1)));
+        // Any key it gets must be the right one; without one it answers only when it needs none.
+        const bool keyed = q.hasQueryItem("api_key");
+        const bool rightKey =
+            q.queryItemValue("user_id") == kUser && q.queryItemValue("api_key") == kKey;
+        if ((keyed && !rightKey) || (needsKey && !keyed))
+            return xml("<?xml version=\"1.0\" encoding=\"UTF-8\"?><error>Missing "
+                       "authentication. Go to the site for more information</error>");
         const QString tags = q.queryItemValue("tags", QUrl::FullyDecoded);
         if (tags.isEmpty()) {
-            if (postsStatus != 200) {
-                FakeResponse r;
-                r.status = postsStatus;
-                return r;
-            }
             FakeResponse r = xml(postsBody.isEmpty()
-                                     ? posts(500, {post(1, "s", "sky cloud"),
-                                                   post(2, "g", "sky tree"), post(3, "q", "tree")})
+                                     ? posts(500, {post(1, "s", "sky cloud"), post(2, "g", "tree"),
+                                                   post(3, "q", "sky tree")})
                                      : postsBody);
+            r.status = postsStatus;
             r.delayMs = postsDelayMs;
             return r;
         }
-        if (tags == "sky")
-            return xml(posts(countA, {post(1, "s", "sky")}));
+        const auto some = [](qint64 count) {
+            return count ? QList<QByteArray>{post(1, "s", "sky")} : QList<QByteArray>{};
+        };
+        if (tags == "sky") {
+            FakeResponse r = xml(posts(countA, some(countA)));
+            r.status = countStatus;
+            return r;
+        }
         if (tags == "tree")
-            return xml(posts(countB, {post(2, "g", "tree")}));
+            return xml(posts(countB, some(countB)));
         if (tags == "( sky ~ tree )")
-            return xml(posts(parens, parens ? QList<QByteArray>{post(1, "s", "sky")} : QList<QByteArray>{}));
+            return xml(posts(parens, some(parens)));
         if (tags == "{sky ~ tree}")
-            return xml(posts(braces, braces ? QList<QByteArray>{post(1, "s", "sky")} : QList<QByteArray>{}));
+            return xml(posts(braces, some(braces)));
         if (tags == "rating:general")
             return xml(general ? posts(9, {post(2, "g", "tree")}) : posts(0));
         return xml(posts(0));
@@ -170,7 +213,8 @@ struct Setup {
                           [&](UpstreamResult u) { out = std::move(u); }, &none);
         QDeadlineTimer deadline(10000);
         while (!out && !deadline.hasExpired())
-            QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 5);
+            QCoreApplication::processEvents(
+                QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 5);
         return out.value_or(UpstreamResult{});
     }
 };
@@ -223,7 +267,8 @@ private slots:
         QVERIFY(s.secret(keys.userId).isEmpty());
         QVERIFY(s.secret(keys.apiKey).isEmpty());
         // posts, sky, tree, ( sky ~ tree ), rating:general, and the icon.
-        QCOMPARE(tagsAsked(s.server), (QStringList{"", "sky", "tree", "( sky ~ tree )", "rating:general"}));
+        QCOMPARE(tagsAsked(s.server),
+                 (QStringList{"", "sky", "tree", "( sky ~ tree )", "rating:general"}));
         QCOMPARE(s.server.requests().size(), 6);
         // The posts were asked for without a key.
         QVERIFY(!s.server.requests().first().target.contains("api_key"));
@@ -238,10 +283,27 @@ private slots:
         const BooruSecretKeys keys = secretKeys("safebooru.org");
         QCOMPARE(s.secret(keys.userId), kUser);
         QCOMPARE(s.secret(keys.apiKey), kKey);
-        QCOMPARE(s.secret(keys.validated), QString("0")); // the site never checked it
-        // The probe asked without the key: the site answers without one.
-        for (const FakeRequest &req : s.server.requests())
-            QVERIFY(!req.target.contains("api_key"));
+        QCOMPARE(s.secret(keys.validated), QString("1")); // the site accepted it
+        // Asked without the key first, then for one post with it.
+        const QList<FakeRequest> &asked = s.server.requests();
+        QVERIFY(!asked.at(0).target.contains("api_key"));
+        QVERIFY(asked.at(1).target.contains("limit=1"));
+        QVERIFY(asked.at(1).target.contains("api_key"));
+        QCOMPARE(tagsAsked(s.server),
+                 (QStringList{"", "", "sky", "tree", "( sky ~ tree )", "rating:general"}));
+    }
+
+    void aRejectedKeyFailsTheAdd()
+    {
+        Setup s({"safebooru.org"});
+        const Result r = s.add("safebooru.org", kUser, "WRONGKEY");
+        QCOMPARE(r.code, QString("SOURCE_AUTH_REQUIRED"));
+        QCOMPARE(r.message, QString("Safebooru rejected the user id and API key"));
+        QVERIFY(!s.entry("safebooru.org"));
+        const BooruSecretKeys keys = secretKeys("safebooru.org");
+        QVERIFY(s.secret(keys.userId).isEmpty());
+        QVERIFY(s.secret(keys.apiKey).isEmpty());
+        QCOMPARE(s.server.requests().size(), 2);
     }
 
     void findsOrStyle_data()
@@ -250,15 +312,21 @@ private slots:
         QTest::addColumn<qint64>("braces");
         QTest::addColumn<int>("style");
         QTest::addColumn<QStringList>("asked");
-        const QStringList both{"", "sky", "tree", "( sky ~ tree )", "{sky ~ tree}", "rating:general"};
+        const QStringList parensOnly{"", "sky", "tree", "( sky ~ tree )", "rating:general"};
+        const QStringList both{"",           "sky",           "tree",
+                               "( sky ~ tree )", "{sky ~ tree}", "rating:general"};
+        const int none = int(core::OrStyle::None);
         QTest::newRow("parens works") << qint64(60) << qint64(0) << int(core::OrStyle::Parens)
-                                      << QStringList{"", "sky", "tree", "( sky ~ tree )", "rating:general"};
-        QTest::newRow("braces works") << qint64(0) << qint64(55) << int(core::OrStyle::Braces) << both;
-        QTest::newRow("neither") << qint64(0) << qint64(0) << int(core::OrStyle::None) << both;
+                                      << parensOnly;
+        QTest::newRow("braces works") << qint64(0) << qint64(55) << int(core::OrStyle::Braces)
+                                      << both;
+        QTest::newRow("neither") << qint64(0) << qint64(0) << none << both;
+        // The site reads only the first tag of the group: exactly the first tag's count.
+        QTest::newRow("only the first tag") << qint64(40) << qint64(40) << none << both;
         // Fewer than the larger tag alone: an AND, not an OR.
-        QTest::newRow("parens below a tag") << qint64(35) << qint64(0) << int(core::OrStyle::None) << both;
+        QTest::newRow("parens below a tag") << qint64(35) << qint64(0) << none << both;
         // More than both together: the site ignored the group.
-        QTest::newRow("parens above the sum") << qint64(500) << qint64(0) << int(core::OrStyle::None) << both;
+        QTest::newRow("parens above the sum") << qint64(500) << qint64(0) << none << both;
     }
     void findsOrStyle()
     {
@@ -282,7 +350,8 @@ private slots:
     void withoutTwoTagsThereIsNoOr()
     {
         Setup s({"mybooru.net"});
-        s.site.postsBody = posts(2, {post(1, "g", "sky"), post(2, "g", "sky")});
+        // The second post has every tag of the first: no tag of the first is missing there.
+        s.site.postsBody = posts(2, {post(1, "g", "sky"), post(2, "g", "sky tree")});
         const Result r = s.add("mybooru.net");
         QVERIFY2(r.ok, qPrintable(r.message));
         QCOMPARE(int(s.entry("mybooru.net")->profile.orStyle), int(core::OrStyle::None));
@@ -402,7 +471,8 @@ private slots:
         QTest::addColumn<QByteArray>("body");
         QTest::newRow("html") << QByteArray("<!DOCTYPE html><html><body>Hello</body></html>");
         QTest::newRow("json") << QByteArray(R"({"@attributes":{"count":1},"post":[{"id":1}]})");
-        QTest::newRow("tags, not posts") << QByteArray("<tags><tag name=\"a\" count=\"1\" type=\"0\"/></tags>");
+        QTest::newRow("tags, not posts")
+            << QByteArray("<tags><tag name=\"a\" count=\"1\" type=\"0\"/></tags>");
         QTest::newRow("no posts") << posts(0);
         QTest::newRow("other error") << QByteArray("<error>Search is down</error>");
         QTest::newRow("text") << QByteArray("hello");
@@ -429,6 +499,17 @@ private slots:
         QTest::newRow("not found") << 404 << QByteArray() << "NOT_A_BOORU";
         QTest::newRow("key") << 200 << QByteArray("<error>Missing authentication.</error>")
                              << "SOURCE_AUTH_REQUIRED";
+        QTest::newRow("key, 401") << 401
+                                  << QByteArray("<error>Missing authentication.</error>")
+                                  << "SOURCE_AUTH_REQUIRED";
+        QTest::newRow("key, bare string") << 200 << QByteArray("\"Missing authentication.\"")
+                                          << "SOURCE_AUTH_REQUIRED";
+        // The probe's replies are capped at 1 MiB.
+        QTest::newRow("reply over 1 MiB") << 200 << posts(1, {QByteArray(1100 * 1024, ' ')})
+                                          << "UPSTREAM_UNAVAILABLE";
+        // A web server's own 403 page is no booru asking for a key.
+        QTest::newRow("html 403") << 403 << QByteArray("<html><body>Forbidden</body></html>")
+                                  << "NOT_A_BOORU";
     }
     void failureRestoresDestinations()
     {
@@ -472,6 +553,12 @@ private slots:
         QTest::newRow("404") << 404 << QByteArray("nope");
         QTest::newRow("not an image") << 200 << QByteArray("<html>not an icon</html>");
         QTest::newRow("too large") << 200 << QByteArray(300 * 1024, 'x');
+        QTest::newRow("svg") << 200
+                             << QByteArray("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" "
+                                           "height=\"16\"><rect width=\"16\" height=\"16\" "
+                                           "fill=\"red\"/></svg>");
+        QTest::newRow("png claiming 30000 px") << 200 << pngClaiming(30000);
+        QTest::newRow("png of 512 px") << 200 << pngIcon(512);
     }
     void missingIconIsFine()
     {
@@ -485,6 +572,90 @@ private slots:
         QVERIFY(s.entry("safebooru.org")->iconPng.isEmpty());
     }
 
+    void keyGoesOnlyToTheApiHost()
+    {
+        TestBackend tb;
+        FakeBooru site;
+        site.needsKey = true;
+        FakeHttpServer api([&](const FakeRequest &r) { return site.answer(r); });
+        FakeHttpServer web([&](const FakeRequest &r) { return site.answer(r); });
+        auto *fetcher = qobject_cast<GelbooruFetcher *>(tb.backend->fetcher());
+        fetcher->setTestHostOverride("api.rule34.xxx", QUrl(api.baseUrl()));
+        fetcher->setTestHostOverride("rule34.xxx", QUrl(web.baseUrl()));
+        const Result r = tb.run(&BooruSetup::add, QString("rule34.xxx"), kUser, kKey);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QVERIFY(api.requests().size() >= 2);
+        for (const FakeRequest &req : api.requests())
+            QVERIFY(req.target.startsWith("/index.php?"));
+        QVERIFY(api.requests().at(1).target.contains("api_key"));
+        // The site host got the favicon request alone, without the key.
+        QCOMPARE(web.requests().size(), 1);
+        QCOMPARE(web.requests().first().target, QByteArray("/favicon.ico"));
+        QVERIFY(!web.requests().first().target.contains(kKey.toUtf8()));
+        QVERIFY(!web.requests().first().target.contains(kUser.toUtf8()));
+    }
+
+    void rateLimitMidProbeStoresNothing()
+    {
+        Setup s({"safebooru.org"});
+        s.site.countStatus = 429;
+        const Result r = s.add("safebooru.org", kUser, kKey);
+        QCOMPARE(r.code, QString("RATE_LIMITED"));
+        QVERIFY(!s.entry("safebooru.org"));
+        const BooruSecretKeys keys = secretKeys("safebooru.org");
+        QVERIFY(s.secret(keys.userId).isEmpty());
+        QVERIFY(s.secret(keys.apiKey).isEmpty());
+        QVERIFY(!s.askDirectly(knownBooru("safebooru.org")).ok);
+    }
+
+    void stopWhileTheAddIsQueued()
+    {
+        Setup s({"mybooru.net"});
+        auto *setup = s.tb.svc<BooruSetup>();
+        bool stopped = false;
+        // The registry announces the new booru just before it answers the add: stop there.
+        connect(s.registry(), &BooruRegistry::changed, this, [&] {
+            if (!stopped && setup->busy() && s.entry("mybooru.net")) {
+                stopped = true;
+                setup->stop();
+            }
+        });
+        std::optional<Result> answer;
+        setup->add("mybooru.net", {}, {}, Reply([&](const Result &r) { answer = r; }));
+        QTRY_VERIFY(answer.has_value());
+        QVERIFY(stopped);
+        QVERIFY(!answer->ok);
+        // Told it failed, so it is taken out again.
+        QTRY_VERIFY(!s.entry("mybooru.net"));
+        disconnect(s.registry(), nullptr, this, nullptr);
+    }
+
+    void refusesAnSvgQtCouldDecode()
+    {
+        const QByteArray svg("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" "
+                             "height=\"16\"><rect width=\"16\" height=\"16\" fill=\"red\"/></svg>");
+        if (QImage::fromData(svg).isNull())
+            QSKIP("no SVG image plugin: nothing to refuse");
+        Setup s({"safebooru.org"});
+        s.site.icon = FakeBooru::iconResponse(svg);
+        QVERIFY(s.add("safebooru.org").ok);
+        QVERIFY(s.entry("safebooru.org")->iconPng.isEmpty());
+    }
+
+    void decodesAnIco()
+    {
+        const QByteArray ico = icoIcon(48);
+        if (ico.isEmpty())
+            QSKIP("no ICO writer in this Qt");
+        Setup s({"safebooru.org"});
+        s.site.icon = FakeBooru::iconResponse(ico);
+        QVERIFY(s.add("safebooru.org").ok);
+        QImage icon;
+        QVERIFY(icon.loadFromData(s.entry("safebooru.org")->iconPng, "PNG"));
+        QCOMPARE(icon.size(), QSize(32, 32));
+        QCOMPARE(icon.pixelColor(16, 16), QColor(Qt::green));
+    }
+
     void oneProbeAtATime()
     {
         Setup s({"safebooru.org", "mybooru.net"});
@@ -495,7 +666,8 @@ private slots:
         QCOMPARE(second.code, QString("CONFLICT"));
         QDeadlineTimer deadline(10000);
         while (!first && !deadline.hasExpired())
-            QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 5);
+            QCoreApplication::processEvents(
+                QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 5);
         QVERIFY(first && first->ok);
         QVERIFY(s.add("mybooru.net").ok);
     }
@@ -560,7 +732,8 @@ private slots:
         QVERIFY2(r.message.startsWith("Rule34.xxx"), qPrintable(r.message));
         QCOMPARE(s.secret(secretKeys("rule34.xxx").apiKey), kKey);
         // The stored one checks out.
-        r = s.tb.run(&SourceService::validateSettingsOn, QString("rule34.xxx"), QString(), QString());
+        r = s.tb.run(&SourceService::validateSettingsOn, QString("rule34.xxx"), QString(),
+                     QString());
         QVERIFY2(r.ok, qPrintable(r.message));
         QVERIFY(changed.count() >= 1);
         // Cleared: no longer usable, since it needs a key.
@@ -570,8 +743,9 @@ private slots:
         QVERIFY(!s.registry()->usable("rule34.xxx", false));
         // Gelbooru's keys were never touched.
         QVERIFY(s.secret(gelbooru_keys::apiKey).isEmpty());
-        QCOMPARE(s.tb.run(&SourceService::validateSettingsOn, QString("nowhere.net"), kUser, kKey).code,
-                 QString("NOT_FOUND"));
+        QCOMPARE(
+            s.tb.run(&SourceService::validateSettingsOn, QString("nowhere.net"), kUser, kKey).code,
+            QString("NOT_FOUND"));
     }
 };
 

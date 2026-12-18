@@ -187,6 +187,11 @@ private slots:
         QSignalSpy busy(&c, &BoorusController::busyChanged);
         c.add("https://rule34.xxx/", {}, {});
         QVERIFY(c.busy());
+        // A second add while the first runs is refused at once.
+        c.add("https://safebooru.org/", {}, {});
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(failed.takeFirst().first().toString(),
+                 QString("Another booru is still being added"));
         QTRY_COMPARE(keyRequired.count(), 1);
         QCOMPARE(failed.count(), 0);
         QVERIFY(!c.busy());
@@ -197,6 +202,16 @@ private slots:
         QCOMPARE(keyRequired.count(), 1);
         QVERIFY(!failed.first().first().toString().contains("WRONGKEY"));
         QVERIFY(!ids(c.boorus()).contains("rule34.xxx"));
+    }
+
+    void addWithoutBackendFails()
+    {
+        BoorusController c(static_cast<QObject *>(nullptr));
+        QSignalSpy failed(&c, &BoorusController::failed);
+        c.add("safebooru.org", {}, {});
+        QCOMPARE(failed.count(), 1);
+        QVERIFY(!failed.first().first().toString().isEmpty());
+        QVERIFY(!c.busy());
     }
 
     void followsSafeMode()
@@ -255,12 +270,13 @@ private slots:
                 .toJson();
         for (const QString &secret : {kUser, kKey})
             QVERIFY2(!all.contains(secret.toUtf8()), "a credential reached QML");
-        for (const char *leak : {"api.rule34.xxx", "https:", "http:", "favicon", "userId", "apiKey"})
+        for (const char *leak :
+             {"api.rule34.xxx", "https:", "http:", "favicon", "userId", "apiKey"})
             QVERIFY2(!all.contains(leak), leak);
         // Only the documented fields.
         QCOMPARE(QStringList(byId(c.boorus(), "rule34.xxx").keys()),
-                 (QStringList{"configured", "enabled", "icon", "id", "isDefault", "name", "needsKey",
-                              "removable"}));
+                 (QStringList{"configured", "enabled", "icon", "id", "isDefault", "name",
+                              "needsKey", "removable"}));
         QCOMPARE(QStringList(c.entry("rule34.xxx").keys()), (QStringList{"icon", "id", "name"}));
     }
 };

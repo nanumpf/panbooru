@@ -32,8 +32,8 @@ class SourceService;
 ///
 /// `icon` is a `data:image/png;base64,...` URL or "". `add` emits `added(id)`, or `keyRequired()`
 /// when the site wants a key and none was typed (the form then shows the key fields), or
-/// `failed(message)`. The other actions emit `failed(message)` when refused; success shows in the
-/// lists.
+/// `failed(message)` (also at once while busy or without a backend). The other actions emit
+/// `failed(message)` when refused; success shows in the lists.
 class BoorusController : public QObject, public panbooru::app::BackendClient
 {
     Q_OBJECT

@@ -2,6 +2,7 @@
 
 #include "backend/backend.h"
 #include "backend/source/gelbooruclient.h"
+#include "backend/source/gelboorunormalize.h"
 #include "core/booruprofile.h"
 
 #include <QPointer>
@@ -16,20 +17,25 @@ class BooruRegistry;
 /// Adds a booru by the address the user typed. The site is tried first (the probe), and only a
 /// site that answered like a Gelbooru-engine booru is stored, with its credentials when given.
 ///
-/// The probe, at most eight requests, each with the fetcher's normal timeouts: 20 posts without a
-/// key (again with the typed key when the site wants one); then two different tags from two of
-/// those posts, each counted alone, and `( a ~ b )`, then `{a ~ b}`: an OR style counts only when
-/// the OR's count is at least the larger tag's, at most the sum of both and above zero;
-/// `rating:general` with `limit=1` (`hasGeneral` when the post it returns is General); the
-/// favicon (at most 256 KiB, decoded with QImage, stored as a 32 px PNG; any failure: no icon).
-/// A known site keeps its table name and API host; the measured `orStyle`, `hasGeneral` and
-/// `needsKey` replace the table's. What isn't proven counts as unsupported. While it runs the
-/// candidate is BooruRegistry's probe, the only way the fetcher may reach it; the probe is
+/// The probe, at most eight requests, each with the fetcher's normal timeouts and replies capped
+/// at 1 MiB: 20 posts without a key. A site that answers an authentication error is asked again
+/// with the typed key (`needsKey`); one that answers without a key but got a typed one is asked
+/// for one post with it, so a key is always tested before it is stored. A 401 or 403 that is not
+/// such an error, and anything but a `<posts>` reply with posts, is NOT_A_BOORU. Then a tag a
+/// from one post that a second post lacks and a tag b from the second that the first lacks, each
+/// counted alone, and `( a ~ b )`, then `{a ~ b}`: an OR style counts only when the OR's count is
+/// above the larger tag's and at most both together (no such pair: no OR); `rating:general` with
+/// `limit=1` (`hasGeneral` when the post it returns is General); the favicon (at most 256 KiB;
+/// only ICO, PNG, GIF, BMP or JPEG frames of at most 256 px, decoded on a pool thread and stored
+/// as a 32 px PNG; any failure: no icon). A known site keeps its table name and API host; the
+/// measured `orStyle`, `hasGeneral` and `needsKey` replace the table's. What isn't proven counts
+/// as unsupported. A rate limit or an unreachable site at any step fails the add. While it runs
+/// the candidate is BooruRegistry's probe, the only way the fetcher may reach it; the probe is
 /// cleared on every outcome, on `stop` and on destruction.
 ///
 /// Typed credentials never reach the secret store before the booru is added: they are written
-/// (`secretKeys`, `validated` "1" when the site checked them, else "0") once
-/// BooruRegistry::add succeeded; if that write fails the booru is removed again.
+/// (`secretKeys`, `validated` "1") once BooruRegistry::add succeeded; if that write fails the
+/// booru is removed again. A booru whose add comes back after `stop` is removed again too.
 class BooruSetup : public Service
 {
     Q_OBJECT
@@ -49,6 +55,11 @@ public:
 private:
     struct Run;
     void probe();
+    /// The reply to the typed key: true when the site answered with posts. Otherwise the run
+    /// ends (rejected, not a booru, or the upstream failure). `measureNext`: go on with its posts.
+    bool checkKey(const UpstreamResult &u, bool measureNext);
+    /// The OR and General tests, from the posts of the first reply.
+    void measure(const QList<gelbooru::Post> &posts);
     void countTags();
     void tryOr(int attempt);
     void tryGeneral();
