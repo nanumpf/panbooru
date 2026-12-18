@@ -70,9 +70,9 @@ struct Routed {
     QString booru; ///< the accepting options' booru; empty when rejected
 };
 
-/// The first options in `all` that accept `url`, so a URL only ever goes to the booru that owns
-/// its host. When none does: the rejection of the last options that got past the host check
-/// (the more telling reason), else the last rejection; `host` when `all` is empty.
+/// The verdict of the first options in `all` that get past the host check (accept or reject), so
+/// a URL only ever goes to the booru that owns its host and a later booru never accepts what
+/// that one refuses (wrong path, media only). `host` when none does or `all` is empty.
 Routed route(const QUrl &url, FetchKind kind, const QList<DestinationOptions> &all);
 
 /// True for loopback, private, link-local, CGNAT, documentation, multicast, reserved and

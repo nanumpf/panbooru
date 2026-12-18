@@ -889,6 +889,39 @@ private slots:
         QCOMPARE(fake->requests.first().queryItemValue("api_key"), QStringLiteral("k"));
     }
 
+    // A booru removed while its posts download fails the download as soon as a post fails,
+    // without spending every post's attempts first.
+    void removedMidDownloadFails()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.host = "safebooru.org";
+        up.total = 5;
+        FakeFetcher *fake = install(*b, up);
+        // The media host is refused once the booru is gone (here: from the start).
+        fake->mediaResult = [](const QUrl &) {
+            backend::FetchResult r;
+            r.error = QStringLiteral("refused");
+            r.errorCode = QStringLiteral("NETWORK");
+            return std::optional<backend::FetchResult>(r);
+        };
+        service(*b)->setRetryDelayMs(500);
+        const QString folder = m_out.path() + "/removed";
+        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"}}));
+        QTRY_VERIFY_WITH_TIMEOUT(!fake->downloads.isEmpty(), 10000);
+        QVERIFY(runOn(*b, &backend::BooruRegistry::remove, QString("safebooru.org")).ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("failed"), 3000);
+        QCOMPARE(viewOf(*b, id).value("error").toString(),
+                 QStringLiteral("safebooru.org was removed"));
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 0);
+        for (int post = 1000; post < 1005; ++post)
+            QVERIFY(fake->downloadsOf(QString::number(post) + ".jpg") <= 2);
+        for (const QUrl &url : fake->urls)
+            QCOMPARE(url.host(), QStringLiteral("safebooru.org"));
+    }
+
     void unsupportedQueryIsRefused()
     {
         jobstest::DataDir data;
@@ -1078,6 +1111,43 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
         QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 1);
         QCOMPARE(fake->downloadsOf("1002.jpg"), 6);
+    }
+
+    // On another booru a skipped post fetched again by id is checked like the walk's replies: one
+    // the search no longer asks for (its rating changed) counts as gone.
+    void retrySkippedChecksAnotherBoorusReply()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.host = "safebooru.org";
+        up.total = 5;
+        FakeFetcher *fake = install(*b, up);
+        fake->mediaHandler = [](const QUrl &url) {
+            const int id = idOf(url);
+            return id == 1002 ? std::optional<QByteArray>()
+                              : std::optional<QByteArray>(jobstest::mediaBytes(id));
+        };
+        service(*b)->setRetryDelayMs(10);
+        const QString id =
+            create(*b, request(m_out.path() + "/rerated",
+                               {{"booru", "safebooru.org"}, {"rating", QJsonArray{"General"}}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(fake->downloadsOf("1002.jpg"), 6);
+        fake->mediaHandler = [](const QUrl &url) {
+            return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
+        };
+        up.questionable.insert(1002);
+        QVERIFY(runOn(*b, &SearchDownloadService::retrySkipped, id).ok);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            jobstest::scalar(*b, "select error from search_download_files where post_id = 1002")
+                    .toString() == QStringLiteral("Deleted on Safebooru"),
+            10000);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 1);
+        QCOMPARE(fake->downloadsOf("1002.jpg"), 6);
+        QVERIFY(!QFile::exists(m_out.path() + "/rerated/1002.jpg"));
     }
 
     void rateLimitIsWaitedOut()

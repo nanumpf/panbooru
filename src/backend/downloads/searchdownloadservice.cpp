@@ -812,7 +812,13 @@ void SearchDownloadService::lookupRetry(std::shared_ptr<Run> run, QList<qint64> 
             }
             run->apiAttempts = 0;
             ids.removeFirst();
-            const QList<DownloadPost> posts = downloadPosts(u.json, run->profile);
+            // On another booru the post must still be what the search asked for (its index can
+            // lag); one that is not counts as gone.
+            const QList<DownloadPost> posts =
+                run->booru == core::kGelbooru
+                    ? downloadPosts(u.json, run->profile)
+                    : downloadPosts(boorusearch::requestedPosts(
+                          run->check, gelbooru::normalizePosts(u.json, run->profile)));
             if (!posts.isEmpty()) {
                 found.append(posts.first());
                 lookupRetry(run, ids, found);
@@ -1304,6 +1310,14 @@ void SearchDownloadService::postFailed(std::shared_ptr<Run> run, std::shared_ptr
     }
     if (m_pending != Pending::None) {
         release(run, slot);
+        return;
+    }
+    // A booru removed or switched off meanwhile: the download ends now, not after every post's
+    // attempts.
+    auto *source = backend().service<SourceService>();
+    if (const QString reason = source ? source->unusableReason(run->booru) : QString();
+        !reason.isEmpty()) {
+        failRow(run, reason);
         return;
     }
     if (chargeAttempt)

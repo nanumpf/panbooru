@@ -171,6 +171,31 @@ private slots:
         QVERIFY(!route(QUrl("https://gelbooru.com/index.php"), FetchKind::Icon, list).verdict.ok);
     }
 
+    // The first destination that owns the URL's host decides: when it refuses (switched off to
+    // media only, wrong path), a later destination never accepts in its place.
+    void hostOwnerDecides()
+    {
+        DestinationOptions off = DestinationOptions::forProfile(profile("tbib.org"));
+        off.mediaOnly = true;
+        const DestinationOptions on = DestinationOptions::forProfile(profile("tbib.org"));
+        const QUrl api("https://tbib.org/index.php?page=dapi");
+        QVERIFY(route(api, FetchKind::Api, {on}).verdict.ok);
+        Routed r = route(api, FetchKind::Api, {off, on});
+        QVERIFY(!r.verdict.ok);
+        QCOMPARE(r.verdict.reason, QString("media-only"));
+        QCOMPARE(r.booru, QString());
+
+        DestinationOptions narrow = on;
+        narrow.extraApiPaths.clear();
+        const QUrl autocomplete("https://tbib.org/autocomplete.php?q=a");
+        r = route(autocomplete, FetchKind::Api, {narrow, on});
+        QCOMPARE(r.verdict.reason, QString("path"));
+        // A destination that doesn't own the host is passed over.
+        QVERIFY(route(autocomplete, FetchKind::Api,
+                      {DestinationOptions::forProfile(profile("xbooru.com")), on})
+                    .verdict.ok);
+    }
+
     void forProfileOfAnotherBooru()
     {
         const auto o = DestinationOptions::forProfile(profile("rule34.xxx"));

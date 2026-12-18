@@ -167,19 +167,16 @@ DestinationOptions DestinationOptions::forProfile(const core::BooruProfile &prof
 
 Routed route(const QUrl &url, FetchKind kind, const QList<DestinationOptions> &all)
 {
-    Routed out{Verdict::reject(QStringLiteral("host")), {}};
-    bool pastHost = false;
+    // The first destination that gets past the host check decides, accepting or refusing: a
+    // later one never accepts what the host's owner refuses (wrong path, media only).
     for (const DestinationOptions &options : all) {
         const Verdict v = checkUrl(url, kind, options);
         if (v.ok)
             return {v, options.booru};
-        const bool hostOk = v.reason != QLatin1String("host");
-        if (hostOk || !pastHost) {
-            out.verdict = v;
-            pastHost = hostOk;
-        }
+        if (v.reason != QLatin1String("host"))
+            return {v, {}};
     }
-    return out;
+    return {Verdict::reject(QStringLiteral("host")), {}};
 }
 
 bool isBlockedAddress(const QHostAddress &address)
