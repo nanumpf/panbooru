@@ -435,7 +435,7 @@ Item {
                 const category = r.categories[token];
                 if (category && results.loneTag(Workspace.activeView.query || "") === token)
                     page.tagCategory = category;
-            });
+            }, Workspace.activeView.booru);
         }
     }
 
@@ -486,7 +486,7 @@ Item {
             SourceController.cancel(suggestToken);
             return;
         }
-        suggestToken = SourceController.suggest(term);
+        suggestToken = SourceController.suggest(term, Workspace.activeView.booru);
     }
 
     // ---- progress and tile actions ----
@@ -686,7 +686,7 @@ Item {
 
         categoryLookup: (names, done) => SourceController.tagCategories(names, function (r) {
             done(r && r.ok ? r.categories : {});
-        })
+        }, Workspace.activeView.booru)
         onQueryEdited: (value, term) => { suggestTimer.value = term; suggestTimer.restart(); }
         onSearch: (query, filters) => page.runSearch(query, filters)
         onFocusReleased: page.forceActiveFocus()

@@ -11,6 +11,7 @@
 #include "core/downloadquery.h"
 #include "core/embedxmp.h"
 #include "core/posteddate.h"
+#include "core/postkey.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -189,6 +190,14 @@ void SearchDownloadService::freeze(const QJsonObject &request,
     const QString source = request.value(QStringLiteral("source")).toString();
     if (source != QLatin1String("gelbooru") && source != QLatin1String("saved-search")) {
         done(Result::badRequest(QStringLiteral("Only Gelbooru searches can be downloaded")), {});
+        return;
+    }
+    // Until search downloads run on other boorus: refused, never run on Gelbooru instead.
+    if (const QString booru = request.value(QStringLiteral("booru")).toString();
+        !booru.isEmpty() && booru != core::kGelbooru) {
+        done(Result::badRequest(
+                 QStringLiteral("Downloading a whole search is not supported for this booru yet")),
+             {});
         return;
     }
     const QString query = request.value(QStringLiteral("query")).toString();

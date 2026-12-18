@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "core/posteddate.h" // isCivilDate
+#include "core/postkey.h"
 
 namespace panbooru::core
 {
@@ -168,6 +169,9 @@ std::optional<CheckpointView> viewFrom(const QJsonValue &value)
     if (const QString lastViewed = object.value("lastViewedId").toString(); !lastViewed.isEmpty())
         view.lastViewedId = lastViewed;
     view.applied = applied;
+    // Native: the view's booru; a missing, unreadable or "gelbooru" one is Gelbooru (empty).
+    if (const QString booru = object.value("booru").toString(); booru != kGelbooru)
+        view.booru = booru;
     return view;
 }
 
@@ -381,6 +385,8 @@ CheckpointView toCheckpointView(const ExplorationView &view)
         out.total = view.total;
     out.lastViewedId = view.lastViewedId;
     out.applied = view.applied;
+    if (view.booru != kGelbooru)
+        out.booru = view.booru;
     return out;
 }
 

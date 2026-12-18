@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/blacklist.h"
+#include "core/postkey.h"
 
 #include <QSet>
 #include <QString>
@@ -31,7 +32,11 @@ const QStringList &exploreMediaChoices();
 const QStringList &exploreSortChoices();
 
 /// The filters of one search. `fromId` / `toId` are the posted days resolved to post ids; they are
-/// kept only while `postedFrom` / `postedTo` stay the same.
+/// kept only while `postedFrom` / `postedTo` and `booru` stay the same.
+///
+/// `booru` (native, not in the TypeScript original) is the booru the search runs on
+/// (core::PostKey::booru). It belongs to the view, not to its applied search: `viewFilters` reads
+/// it from the view's `booru` (empty: Gelbooru), and `appliedMap` does not store it.
 struct SearchFilters {
     QStringList rating;
     QStringList media;
@@ -41,6 +46,7 @@ struct SearchFilters {
     QString postedTo;
     std::optional<qint64> fromId;
     std::optional<qint64> toId;
+    QString booru = kGelbooru;
 
     bool dated() const { return !postedFrom.isEmpty() || !postedTo.isEmpty(); }
     bool resolved() const { return fromId.has_value() || toId.has_value(); }
@@ -50,13 +56,19 @@ struct SearchFilters {
 /// Every rating and media kind, newest first, no dates.
 SearchFilters defaultSearchFilters();
 /// From the QML filters object (`{rating, media, sort, seed, postedFrom, postedTo, fromId?,
-/// toId?}`); missing keys take the defaults of `SearchFilters`.
+/// toId?, booru}`); missing keys take the defaults of `SearchFilters` (an empty booru too).
 SearchFilters filtersFromMap(const QVariantMap &map);
 /// The QML filters object; `fromId` / `toId` only when set.
 QVariantMap filtersToMap(const SearchFilters &filters);
+/// The view's booru: its `booru`, "gelbooru" when empty or missing (views from before boorus).
+QString viewBooru(const QVariantMap &view);
 /// The filters a view's results were fetched with: its `applied` map when that belongs to the
-/// view's current query, the defaults otherwise. `view` is a `Workspace` view map.
+/// view's current query, the defaults otherwise; either way on the view's booru (`viewBooru`).
+/// `view` is a `Workspace` view map.
 SearchFilters viewFilters(const QVariantMap &view);
+/// `filters` moved to `booru`: on another booru the resolved ids (`fromId`, `toId`) go, as they
+/// are post ids of the old one; everything else stays (the posted days too).
+SearchFilters filtersOnBooru(const SearchFilters &filters, const QString &booru);
 
 /// The `applied` map stored per view (`Workspace.setApplied`): seed only for Random, dates and ids
 /// only when set. `blacklist` and `blacklistOff` (docs/features/tag-blacklist.md) are the list the
@@ -74,9 +86,11 @@ QString upstreamQuery(const QString &query, const SearchFilters &filters);
 QString loneTag(const QString &query);
 /// A safe workspace intersects the rating filter with General; a filter without General is empty.
 bool safeFilterEmpty(const SearchFilters &filters, bool safeMode);
-/// Saved-search body for the applied query: only the filters that differ from the defaults.
+/// Saved-search body for the applied query: only the filters that differ from the defaults (a
+/// `booru` only when it isn't Gelbooru).
 QVariantMap savedSearchPayload(const QString &query, const SearchFilters &filters);
-/// The gallery's selection scope for the view's results.
+/// The gallery's selection scope for the view's results; `source` is the selection's kind
+/// ("gelbooru": a remote search), `booru` the booru it runs on.
 QVariantMap searchScope(const QString &query, const SearchFilters &filters);
 /// Ratings to restrict the search to; empty when every rating is selected.
 QStringList ratingRestriction(const SearchFilters &filters);
@@ -121,10 +135,12 @@ BlacklistIndicator blacklistIndicator(const ViewBlacklist &view, const QString &
                                       bool safe);
 
 /// The filters of a search the user ran from the search row. An unknown sort falls back to
-/// Newest; Random takes `randomSeed`. Ids already resolved for the same days are kept.
+/// Newest; Random takes `randomSeed`. Ids already resolved for the same days are kept. The
+/// booru is `previous`'s (the view's).
 SearchFilters submittedFilters(const QVariantMap &requested, const SearchFilters &previous,
                                double randomSeed);
-/// Filters for a tag action: defaults, or the previous filters when the tag is appended.
+/// Filters for a tag action: defaults, or the previous filters when the tag is appended. The
+/// booru stays `previous`'s either way.
 SearchFilters tagActionFilters(const SearchFilters &previous, bool keep);
 
 /// One page merged into the loaded results.

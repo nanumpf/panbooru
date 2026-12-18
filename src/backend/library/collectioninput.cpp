@@ -128,9 +128,19 @@ AppliedParse readAppliedSearch(const QJsonValue &body)
     if (core::rangeInverted(days[0], days[1]))
         return fail(QStringLiteral("Posted dates are invalid"));
 
+    // Native (not in collections.ts): the booru.
+    QString booru = core::kGelbooru;
+    const QJsonValue booruValue = record.value("booru");
+    if (!booruValue.isUndefined() && !booruValue.isNull()) {
+        if (!booruValue.isString())
+            return fail(QStringLiteral("Booru is invalid"));
+        if (const QString text = booruValue.toString().trimmed(); !text.isEmpty())
+            booru = text;
+    }
+
     AppliedParse out;
     out.ok = true;
-    out.applied = {query, *rating, *media, sort, days[0], days[1]};
+    out.applied = {query, *rating, *media, sort, days[0], days[1], booru};
     return out;
 }
 

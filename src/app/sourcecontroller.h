@@ -3,6 +3,7 @@
 #include "backend/library/albumservice.h"
 #include "backend/source/sourceservice.h"
 #include "backendaccess.h"
+#include "core/postkey.h"
 
 #include <QJSValue>
 #include <QObject>
@@ -18,29 +19,36 @@
 
 class QJsonObject;
 
-/// Typed face of the Gelbooru source routes (search, autocomplete, date bounds, tags, post by id,
+/// Typed face of the source routes (search, autocomplete, date bounds, tags, post by key,
 /// rate-limit status) plus the saved-search probe the explore page needs for its bookmark button.
 /// Singleton `SourceController`. Everything is asynchronous; nothing blocks the GUI thread.
+///
+/// The calls a view makes take its booru (core::PostKey::booru) as a trailing argument; without
+/// it they ask Gelbooru. A booru that can't be asked answers BOORU_UNAVAILABLE, a query it can't
+/// run BOORU_UNSUPPORTED (SourceService); neither is retried.
 ///
 /// Requests return an integer token and answer with a signal carrying that token. A caller that
 /// started a newer request ignores replies whose token is older, or calls `cancel(token)` which
 /// guarantees the signal for that token is never emitted. `suggest` and `matchSaved` supersede
 /// themselves: only the latest call ever answers.
 ///
-///   search(query, page, ratings)        -> token; searchFinished(token, ok, posts, total, message)
+///   search(query, page, ratings, booru) -> token; searchFinished(token, ok, posts, total, message,
+///                                          code)
 ///       `ratings`: array of rating names ("General", ...) to restrict to, or undefined for all.
 ///       Transient failures (Gelbooru unreachable or unreadable) are retried twice (600 ms, 1500 ms) before
 ///       `ok` is false. Posts are the backend post objects (id, tags, width, height, rating, ...).
-///   countPosts(query, ratings)          -> token; countFinished(token, ok, total)
+///       `code` is the backend's error code ("" when ok).
+///   countPosts(query, ratings, booru)   -> token; countFinished(token, ok, total)
 ///       Gelbooru's total for the search without any blacklist terms (one post fetched, no
 ///       retries). Explore compares it with its page's total ("Blacklist on, 312 hidden").
-///   suggest(value)                      -> token; suggestionsReady(token, suggestions)
+///   suggest(value, booru)               -> token; suggestionsReady(token, suggestions)
 ///       Completes the last whitespace-separated token of `value` (leading "-" ignored, at least 2
 ///       characters, otherwise an empty list is emitted at once). Suggestions: {name, category, count}.
-///   dateBounds(from, to)                -> token; dateBoundsFinished(token, ok, bounds)
+///   dateBounds(from, to, booru)         -> token; dateBoundsFinished(token, ok, bounds, code)
 ///       `bounds` holds `fromId` / `toId` (numbers) when resolved.
-///   lookupTags(names)                   -> token; tagsFinished(token, ok, tags)  ({name, category, count})
-///   tagCategories(names, callback)      callback({ok, code, categories: {name: category}, tags,
+///   lookupTags(names, booru)            -> token; tagsFinished(token, ok, tags)
+///       ({name, category, count})
+///   tagCategories(names, callback, booru) callback({ok, code, categories: {name: category}, tags,
 ///                                       data: {tags}}) on the GUI thread; returns the token.
 ///   post(id)                            -> token; postFinished(token, ok, code, post)
 ///   cancel(token)
@@ -73,17 +81,24 @@ public:
     int retryAfterMs() const { return m_retryAfterMs; }
     int consecutiveFailures() const { return m_failures; }
 
-    Q_INVOKABLE int search(const QString &query, int page, const QVariant &ratings = QVariant());
+    Q_INVOKABLE int search(const QString &query, int page, const QVariant &ratings = QVariant(),
+                           const QString &booru = panbooru::core::kGelbooru);
     /// The search with a fixed tag blacklist (Explore passes its view's list, empty for a view
     /// searched without it). `search` above sends the current list
     /// (docs/features/tag-blacklist.md).
     int search(const QString &query, int page, const QVariant &ratings,
-               const panbooru::core::BlacklistList &blacklist);
-    int countPosts(const QString &query, const QVariant &ratings = QVariant());
-    Q_INVOKABLE int suggest(const QString &value);
-    Q_INVOKABLE int dateBounds(const QString &from, const QString &to);
-    Q_INVOKABLE int lookupTags(const QStringList &names);
-    Q_INVOKABLE int tagCategories(const QStringList &names, const QJSValue &callback);
+               const panbooru::core::BlacklistList &blacklist,
+               const QString &booru = panbooru::core::kGelbooru);
+    int countPosts(const QString &query, const QVariant &ratings = QVariant(),
+                   const QString &booru = panbooru::core::kGelbooru);
+    Q_INVOKABLE int suggest(const QString &value,
+                            const QString &booru = panbooru::core::kGelbooru);
+    Q_INVOKABLE int dateBounds(const QString &from, const QString &to,
+                               const QString &booru = panbooru::core::kGelbooru);
+    Q_INVOKABLE int lookupTags(const QStringList &names,
+                               const QString &booru = panbooru::core::kGelbooru);
+    Q_INVOKABLE int tagCategories(const QStringList &names, const QJSValue &callback,
+                                  const QString &booru = panbooru::core::kGelbooru);
     Q_INVOKABLE int post(const QString &id);
     Q_INVOKABLE void cancel(int token);
     Q_INVOKABLE void refreshStatus();
@@ -94,10 +109,10 @@ public:
 
 signals:
     void searchFinished(int token, bool ok, const QVariantList &posts, double total,
-                        const QString &message);
+                        const QString &message, const QString &code);
     void countFinished(int token, bool ok, double total);
     void suggestionsReady(int token, const QVariantList &suggestions);
-    void dateBoundsFinished(int token, bool ok, const QVariantMap &bounds);
+    void dateBoundsFinished(int token, bool ok, const QVariantMap &bounds, const QString &code);
     void tagsFinished(int token, bool ok, const QVariantList &tags);
     void postFinished(int token, bool ok, const QString &code, const QVariantMap &post);
     void rateLimitChanged();
@@ -114,6 +129,7 @@ private:
     int begin();
     bool finish(int token) { return m_active.remove(token); }
     struct SearchArgs {
+        QString booru;
         QString query;
         QStringList ratings;
         qint64 page = 0;

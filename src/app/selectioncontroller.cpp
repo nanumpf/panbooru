@@ -24,6 +24,8 @@ SelectionQuery queryFrom(const QVariantMap &map)
     query.seed = map.value("seed").toDouble();
     query.postedFrom = map.value("postedFrom").toString();
     query.postedTo = map.value("postedTo").toString();
+    if (const QString booru = map.value("booru").toString(); !booru.isEmpty())
+        query.booru = booru;
     return query;
 }
 
@@ -37,7 +39,8 @@ QVariantMap queryToMap(const SelectionQuery &query)
             {"sort", query.sort},
             {"seed", query.seed},
             {"postedFrom", query.postedFrom},
-            {"postedTo", query.postedTo}};
+            {"postedTo", query.postedTo},
+            {"booru", query.booru}};
 }
 
 DragPost dragFrom(const QVariantMap &map)

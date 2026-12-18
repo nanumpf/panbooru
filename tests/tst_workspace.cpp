@@ -217,6 +217,58 @@ private slots:
         QVERIFY(!plain.contains("blacklistOff"));
     }
 
+    // Native-only field: a view's booru survives a save and restore (closed views too). A
+    // Gelbooru view is written without it, so older checkpoints and vectors stay as they were.
+    void booruSurvivesTheCheckpoint()
+    {
+        ExplorationView other;
+        other.id = "o";
+        other.query = "cat";
+        other.booru = "rule34.xxx";
+        ExplorationView plain;
+        plain.id = "p";
+        plain.query = "dog";
+        ExplorationView named = plain;
+        named.id = "n";
+        named.booru = "gelbooru";
+
+        WorkspaceCheckpoint saved =
+            sanitizeCheckpoint(checkpointFromViews({other, plain, named}, "o"));
+        QCOMPARE(saved.views.at(0).booru, QString("rule34.xxx"));
+        QVERIFY(saved.views.at(1).booru.isEmpty());
+        QVERIFY(saved.views.at(2).booru.isEmpty());
+        ClosedCheckpoint closed;
+        closed.view = toCheckpointView(other);
+        saved.closed.append(closed);
+
+        const QJsonObject json = jsonOf(saved);
+        const QJsonArray views = json.value("views").toArray();
+        QCOMPARE(views.at(0).toObject().value("booru").toString(), QString("rule34.xxx"));
+        QVERIFY(!views.at(1).toObject().contains("booru"));
+        QVERIFY(!views.at(2).toObject().contains("booru"));
+        QCOMPARE(json.value("closed").toArray().at(0).toObject().value("view").toObject()
+                     .value("booru").toString(),
+                 QString("rule34.xxx"));
+
+        const auto read = readCheckpoint(json);
+        QVERIFY(read);
+        const QList<ExplorationView> restored = explorationViews(read->views);
+        QCOMPARE(restored.at(0).booru, QString("rule34.xxx"));
+        QVERIFY(restored.at(1).booru.isEmpty());
+        QCOMPARE(read->closed.at(0).view.booru, QString("rule34.xxx"));
+        QCOMPARE(viewFromJson(viewToJson(other)).booru, QString("rule34.xxx"));
+
+        // An unreadable booru is dropped: the view is Gelbooru's.
+        const auto odd = sanitizeCheckpoint(
+            {{"views", QJsonArray{QJsonObject{{"id", "x"}, {"query", "a"}, {"booru", 5}}}}});
+        QVERIFY(odd.views.at(0).booru.isEmpty());
+
+        // A new view of a navigation state is on the booru it is given.
+        const NavigationState next = newView(createNavigation(), "a", false, "rule34.xxx");
+        QCOMPARE(activeView(next).booru, QString("rule34.xxx"));
+        QCOMPARE(activeView(appendTag(next, "b")).booru, QString("rule34.xxx"));
+    }
+
     void checkpointKeepsNoNavigationHistoryOrViewerState()
     {
         const auto saved = sanitizeCheckpoint(

@@ -34,6 +34,14 @@
 /// - `posts`: the loaded posts of the active view, in order
 /// - `loading` (first page), `paging` (a later page), `exhausted` (the last page arrived)
 /// - `error`: the first page failed (posts empty); `batchError`: a later page failed
+/// - `errorCode`: the backend's code for `error` ("" when fine). BOORU_UNAVAILABLE (the view's
+///   booru is off, removed, or unusable in this workspace) and BOORU_UNSUPPORTED (the query can't
+///   be written for it) are not retried: the view keeps its booru until the user changes it or
+///   retries
+///
+/// Booru: every request for a view goes to that view's booru (`Workspace` view `booru`, read with
+/// core::viewFilters), whatever booru the `filters` handed in name. The posted-day window lookups
+/// and the hidden counts are kept per booru.
 /// - `resolvingDates`, `resolvingFrom`, `resolvingTo`: posted days are being resolved to ids
 /// - `settledKey`: `"<viewId>:<query>"` of the last search whose first page arrived
 /// - `total`: how many posts the active view's search matches upstream (after the blacklist),
@@ -84,6 +92,7 @@ class ExploreSearch : public QObject
     Q_PROPERTY(bool paging READ paging NOTIFY stateChanged)
     Q_PROPERTY(bool exhausted READ exhausted NOTIFY stateChanged)
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
+    Q_PROPERTY(QString errorCode READ errorCode NOTIFY stateChanged)
     Q_PROPERTY(QString batchError READ batchError NOTIFY stateChanged)
     Q_PROPERTY(bool resolvingDates READ resolvingDates NOTIFY stateChanged)
     Q_PROPERTY(QString resolvingFrom READ resolvingFrom NOTIFY stateChanged)
@@ -108,6 +117,7 @@ public:
     bool paging() const { return m_paging; }
     bool exhausted() const { return m_exhausted; }
     QString error() const { return m_error; }
+    QString errorCode() const { return m_errorCode; }
     QString batchError() const { return m_batchError; }
     bool resolvingDates() const { return m_resolvingDates; }
     QString resolvingFrom() const { return m_resolvingFrom; }
@@ -150,8 +160,11 @@ signals:
 
 private:
     using Filters = panbooru::core::SearchFilters;
-    using PageHandler = std::function<void(bool ok, const QVariantList &posts, double total)>;
-    using WindowHandler = std::function<void(bool ok, const Filters &window)>;
+    using PageHandler = std::function<void(bool ok, const QVariantList &posts, double total,
+                                           const QString &code)>;
+    /// `code`: the backend's error code when the lookup failed.
+    using WindowHandler =
+        std::function<void(bool ok, const Filters &window, const QString &code)>;
     struct WindowEntry;
 
     void fetchPage(const QString &tags, int page, const Filters &filters,
@@ -161,18 +174,21 @@ private:
                      const QVariantMap &applied);
     bool safeMode() const;
     void resolveWindow(const Filters &filters, WindowHandler handler);
-    void onSearchFinished(int token, bool ok, const QVariantList &posts, double total);
-    void onDateBoundsFinished(int token, bool ok, const QVariantMap &bounds);
+    void onSearchFinished(int token, bool ok, const QVariantList &posts, double total,
+                          const QString &code);
+    void onDateBoundsFinished(int token, bool ok, const QVariantMap &bounds, const QString &code);
     void countHidden(const QString &viewId, const QString &tags, const Filters &filters,
                      const panbooru::core::BlacklistList &sent, double pageTotal);
     void onCountFinished(int token, bool ok, double totalWithout);
     /// A search starts in `viewId`: its old number goes and its pending count is cancelled, so
     /// neither can label the new search.
     void forgetHidden(const QString &viewId);
-    static QString hiddenKey(const QString &viewId, const QString &tags)
+    static QString hiddenKey(const QString &viewId, const QString &booru, const QString &tags)
     {
-        return viewId + QLatin1Char('\n') + tags;
+        return viewId + QLatin1Char('\n') + booru + QLatin1Char('\n') + tags;
     }
+    /// The booru of `viewId` as the workspace holds it; `fallback` when there is no such view.
+    QString booruOf(const QString &viewId, const QString &fallback) const;
     void cancelSearches();
     void setPosts(const QVariantList &posts);
     void changed() { emit stateChanged(); }
@@ -187,6 +203,7 @@ private:
     bool m_paging = false;
     bool m_exhausted = false;
     QString m_error;
+    QString m_errorCode;
     QString m_batchError;
     bool m_resolvingDates = false;
     QString m_resolvingFrom;

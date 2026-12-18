@@ -194,6 +194,26 @@ private slots:
         QCOMPARE(job.value("postId").toString(), QString("5150"));
     }
 
+    // The task popover's post of an item from another booru is its post key.
+    void failedOriginalOfAnotherBooruNamesItsKey()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/gone2.png";
+        const QString item = env.seedItem(url, {}, false, "5151");
+        env.backend->db().runBlocking([&](QSqlDatabase &c) {
+            QSqlQuery q(c);
+            q.prepare("update saved_items set source = 'safebooru.org' where id = ?");
+            q.addBindValue(item);
+            QVERIFY(q.exec());
+        });
+        env.enqueue(item, url);
+        env.svc<JobService>()->kick();
+        QVERIFY(waitFor([&] { return env.jobState(item) == "failed"; }));
+        const QJsonObject job =
+            svc::jobs(*env.backend).data.toObject().value("jobs").toArray().at(0).toObject();
+        QCOMPARE(job.value("postId").toString(), QString("safebooru.org:5151"));
+    }
+
     void resumesAfterRestartAndCrash()
     {
         const QString dir = newDir();

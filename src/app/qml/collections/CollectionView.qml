@@ -306,7 +306,8 @@ FocusScope {
 
     function viewerTag(tag, mode, anchor) {
         if (mode === "branch") {
-            const id = Workspace.branchTag(tag);
+            // Not a view's tag: the new view searches the default booru.
+            const id = Workspace.newView(tag, true);
             if (id)
                 Toasts.show(qsTr("Opened in background"), { id: "opened-in-background",
                     anchorItem: anchor || null,

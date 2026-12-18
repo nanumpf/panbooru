@@ -212,10 +212,13 @@ QtObject {
     function allFailedJobs(action) { jobs.actOnFailed(action); }
     function failedGroupAction(ids, action) { jobs.actOn(ids, action); }
     function clearRecent() { imports.clearFinished(); }
-    /** A failed original's post, in a new exploration view searching for its id. */
+    /** A failed original's post (its key: `123`, `rule34.xxx:123`), in a new exploration view
+     *  searching for its id on its booru. */
     function openPost(postId) {
         if (!postId) return;
-        Workspace.newView("id:" + postId, false);
+        const split = postId.lastIndexOf(":");
+        Workspace.newView("id:" + postId.slice(split + 1), false,
+                          split > 0 ? postId.slice(0, split) : "gelbooru");
         Shell.go("explore");
     }
     /** Where a finished import put its posts: the album, or Favorites. */

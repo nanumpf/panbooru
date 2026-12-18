@@ -3,8 +3,10 @@
 #include "appcontext.h"
 
 #include "apibridge.h"
+#include "backend/source/booruregistry.h"
 #include "backendaccess.h"
 #include "core/numberformat.h"
+#include "core/postkey.h"
 #include "core/progress.h"
 #include "core/safemode.h"
 
@@ -27,6 +29,17 @@ namespace
 
 const QString kGoneNotice = QStringLiteral("That workspace no longer exists.");
 
+/// A view's booru as stored: empty for Gelbooru.
+QString storedBooru(const QString &booru)
+{
+    return booru == kGelbooru ? QString() : booru;
+}
+
+QString shownBooru(const QString &booru)
+{
+    return booru.isEmpty() ? kGelbooru : booru;
+}
+
 QStringList viewIds(const NavigationState &state)
 {
     QStringList ids;
@@ -45,6 +58,7 @@ struct RowSignature {
     std::optional<qint64> furthest;
     qsizetype postCount;
     bool active;
+    QString booru;
     bool operator==(const RowSignature &) const = default;
 };
 
@@ -53,7 +67,8 @@ RowSignature signatureOf(const ExplorationView &view, const QString &activeId)
     return {view.query,        view.applied ? view.applied->sort : QStringLiteral("Newest"),
             view.mode,         view.postId,
             view.total,        view.furthest,
-            view.posts.size(), view.id == activeId};
+            view.posts.size(), view.id == activeId,
+            view.booru};
 }
 
 qint64 nowMs()
@@ -85,7 +100,8 @@ QHash<int, QByteArray> WorkspaceViewsModel::roleNames() const
             {ProgressPercentRole, "progressPercent"},
             {ProgressKnownRole, "progressKnown"},
             {ProgressTitleRole, "progressTitle"},
-            {ScrollRole, "scroll"}};
+            {ScrollRole, "scroll"},
+            {BooruRole, "booru"}};
 }
 
 QVariant WorkspaceViewsModel::data(const QModelIndex &index, int role) const
@@ -135,6 +151,8 @@ QVariant WorkspaceViewsModel::data(const QModelIndex &index, int role) const
     }
     case ScrollRole:
         return view.scroll;
+    case BooruRole:
+        return shownBooru(view.booru);
     }
     return {};
 }
@@ -701,6 +719,8 @@ void WorkspaceController::showWorkspace(const std::optional<WorkspaceCheckpoint>
     const int side = m_nav.side;
     m_nav = empty ? createNavigation()
                   : restoreNavigation(explorationViews(checkpoint->views), checkpoint->activeId);
+    if (empty)
+        placeNewViews({});
     m_nav.side = side;
     m_applyingShared = false;
     emitState();
@@ -758,6 +778,7 @@ QVariantMap WorkspaceController::viewMap(const ExplorationView &view) const
     map.insert("position", double(positionOf(view)));
     map.insert("applied",
                view.applied ? QVariant(appliedToJson(*view.applied).toVariantMap()) : QVariant());
+    map.insert("booru", shownBooru(view.booru));
     return map;
 }
 
@@ -769,15 +790,31 @@ QVariantMap WorkspaceController::viewById(const QString &id) const
 
 // --- navigation actions ------------------------------------------------------------------------
 
-void WorkspaceController::startSearch()
+QString WorkspaceController::defaultBooru() const
 {
-    apply(panbooru::core::newView(m_nav, QString()));
+    const auto *registry =
+        m_backend ? m_backend->service<panbooru::backend::BooruRegistry>() : nullptr;
+    return registry ? storedBooru(registry->defaultBooru(m_safeMode)) : QString();
 }
 
-QString WorkspaceController::newView(const QString &query, bool background)
+void WorkspaceController::placeNewViews(const QStringList &before)
+{
+    const QString booru = defaultBooru();
+    for (ExplorationView &view : m_nav.views)
+        if (!before.contains(view.id))
+            view.booru = booru;
+}
+
+void WorkspaceController::startSearch()
+{
+    newView(QString());
+}
+
+QString WorkspaceController::newView(const QString &query, bool background, const QString &booru)
 {
     const QStringList before = viewIds(m_nav);
-    apply(panbooru::core::newView(m_nav, query, background));
+    apply(panbooru::core::newView(m_nav, query, background,
+                                  storedBooru(booru.isEmpty() ? defaultBooru() : booru)));
     for (const ExplorationView &view : m_nav.views)
         if (!before.contains(view.id))
             return view.id;
@@ -786,7 +823,7 @@ QString WorkspaceController::newView(const QString &query, bool background)
 
 QString WorkspaceController::branchTag(const QString &tag)
 {
-    return newView(tag, true);
+    return newView(tag, true, shownBooru(activeView(m_nav).booru));
 }
 
 void WorkspaceController::chooseView(const QString &id)
@@ -817,7 +854,10 @@ void WorkspaceController::removeView(const QString &id)
     entry.kind = ClosedCheckpoint::Kind::View;
     entry.view = toCheckpointView(m_nav.views.at(index));
     pushClosed(entry);
-    apply(closeView(m_nav, id));
+    const QStringList before = viewIds(m_nav);
+    m_nav = closeView(m_nav, id);
+    placeNewViews(before); // closing the last view opens a blank one
+    persist();
 }
 
 void WorkspaceController::pushClosed(const ClosedCheckpoint &entry)
@@ -887,6 +927,37 @@ void WorkspaceController::setApplied(const QString &viewId, const QVariantMap &a
         return;
     updateView(viewId, [&](ExplorationView &view) { view.applied = parsed; });
     persist();
+}
+
+void WorkspaceController::setViewBooru(const QString &viewId, const QString &booru)
+{
+    const int index = indexOfView(m_nav, viewId);
+    const QString next = storedBooru(booru);
+    if (index < 0 || booru.isEmpty() || m_nav.views.at(index).booru == next)
+        return;
+    updateView(viewId, [&](ExplorationView &view) {
+        view.booru = next;
+        // Post ids of the old booru go; the query, its filters and posted days stay.
+        if (view.applied) {
+            view.applied->fromId.reset();
+            view.applied->toId.reset();
+        }
+        view.posts = QJsonArray();
+        view.mode = ViewMode::Gallery;
+        view.postId.reset();
+        view.scroll = 0;
+        view.scrollAnchor.reset();
+        view.furthest.reset();
+        view.total.reset();
+        view.lastViewedId.reset();
+    });
+    m_resultPages.remove(viewId);
+    m_filledResults.remove(viewId);
+    m_resultTags.remove(viewId);
+    if (m_heldBack && m_heldBack->viewId == viewId)
+        m_heldBack.reset();
+    persist();
+    emit postsChanged(viewId);
 }
 
 // --- progress ----------------------------------------------------------------------------------

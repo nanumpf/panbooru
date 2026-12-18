@@ -108,8 +108,8 @@ Item {
         });
     }
 
-    function saveSearch(query) {
-        SavedSearchesController.createSaved({ query: query, type: "search", name: viewTitle(query) },
+    function saveSearch(query, booru) {
+        SavedSearchesController.createSaved({ query: query, booru: booru, type: "search", name: viewTitle(query) },
                                        function (r) {
             if (r.ok) {
                 Library.refreshSavedSearches();
@@ -366,9 +366,9 @@ Item {
                     { id: "branch", label: qsTr("Duplicate in new view"), icon: "plus" },
                     { id: "close", label: qsTr("Close view"), icon: "x", shortcut: Shortcuts.label("close"), separator: true }
                 ], function (action) {
-                    if (action === "save") root.saveSearch(viewRow.query);
+                    if (action === "save") root.saveSearch(viewRow.query, viewRow.booru);
                     else if (action === "download") root.downloadAll(viewRow.id);
-                    else if (action === "branch") Workspace.newView(viewRow.query, true);
+                    else if (action === "branch") Workspace.newView(viewRow.query, true, viewRow.booru);
                     else if (action === "close") Shell.closeView(viewRow.id);
                 })
             }

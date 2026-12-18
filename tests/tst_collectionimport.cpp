@@ -188,6 +188,25 @@ private slots:
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 0);
     }
 
+    // Until whole-search imports run on other boorus, one that names another booru is refused
+    // rather than run on Gelbooru.
+    void otherBoorusAreRefusedForNow()
+    {
+        DataDir data;
+        auto backend = data.open();
+        for (const char *source : {"gelbooru", "saved-search"}) {
+            QJsonObject body = importBody("favorite", source, "cat");
+            body.insert("booru", "rule34.xxx");
+            const Result r = svc::createImport(*backend, body);
+            QCOMPARE(r.code, QString("BAD_REQUEST"));
+            QVERIFY2(r.message.contains("not supported for this booru yet"), qPrintable(r.message));
+        }
+        QCOMPARE(scalar(*backend, "select count(*) from collection_imports").toInt(), 0);
+        QJsonObject named = importBody("favorite", "gelbooru", "cat");
+        named.insert("booru", "gelbooru");
+        QVERIFY(svc::createImport(*backend, named).ok);
+    }
+
     void validationAndNotFound()
     {
         DataDir data;

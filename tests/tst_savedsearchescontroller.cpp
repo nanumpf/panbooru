@@ -54,6 +54,59 @@ private slots:
         QCOMPARE(await([&](auto cb) { saved.open(id, cb); }).code, QString("NOT_FOUND"));
     }
 
+    void sameSearchOnTwoBoorus()
+    {
+        TestBackend tb;
+        SavedSearchesController saved(tb.backend.get());
+        const Result gelbooru = await([&](auto cb) { saved.createSaved({{"query", "sky"}}, cb); });
+        QVERIFY(gelbooru.ok);
+        const QVariantMap other{{"query", "sky"}, {"booru", "rule34.xxx"}};
+        const Result rule34 = await([&](auto cb) { saved.createSaved(other, cb); });
+        QVERIFY2(rule34.ok, qPrintable(rule34.message));
+        const QString gelbooruId = gelbooru.data.toObject().value("id").toString();
+        const QString rule34Id = rule34.data.toObject().value("id").toString();
+        QVERIFY(gelbooruId != rule34Id);
+        QCOMPARE(gelbooru.data.toObject().value("booru").toString(), QString("gelbooru"));
+        QCOMPARE(rule34.data.toObject().value("booru").toString(), QString("rule34.xxx"));
+        QCOMPARE(await([&](auto cb) { saved.createSaved(other, cb); }).code, QString("CONFLICT"));
+
+        const auto matchId = [&](const QVariantMap &applied) {
+            const Result r = await([&](auto cb) { saved.match(applied, cb); });
+            return r.ok ? r.data.toObject().value("id").toString() : QStringLiteral("error");
+        };
+        QCOMPARE(matchId({{"query", "sky"}}), gelbooruId);
+        QCOMPARE(matchId({{"query", "sky"}, {"booru", "gelbooru"}}), gelbooruId);
+        QCOMPARE(matchId({{"query", "sky"}, {"booru", "rule34.xxx"}}), rule34Id);
+        QCOMPARE(matchId({{"query", "sky"}, {"booru", "safebooru.org"}}), QString());
+
+        QTRY_COMPARE(saved.savedSearches().size(), 2);
+        QStringList boorus;
+        for (int row = 0; row < saved.model()->rowCount(); ++row)
+            boorus << saved.model()->get(row).value("booru").toString();
+        boorus.sort();
+        QCOMPARE(boorus, (QStringList{"gelbooru", "rule34.xxx"}));
+        QVERIFY(!await([&](auto cb) { saved.createSaved({{"query", "x"}, {"booru", 5}}, cb); }).ok);
+    }
+
+    void openingKeepsTheBooru()
+    {
+        TestBackend tb;
+        SavedSearchesController saved(tb.backend.get());
+        const Result rule34 = await([&](auto cb) {
+            saved.createSaved({{"query", "sky"}, {"booru", "rule34.xxx"}}, cb);
+        });
+        const Result gelbooru = await([&](auto cb) { saved.createSaved({{"query", "sky"}}, cb); });
+        const auto exploration = [&](const Result &created) {
+            const QString id = created.data.toObject().value("id").toString();
+            return await([&](auto cb) { saved.open(id, cb); })
+                .data.toObject()
+                .value("exploration")
+                .toObject();
+        };
+        QCOMPARE(exploration(rule34).value("booru").toString(), QString("rule34.xxx"));
+        QCOMPARE(exploration(gelbooru).value("booru").toString(), QString("gelbooru"));
+    }
+
     void invalidInput()
     {
         TestBackend tb;

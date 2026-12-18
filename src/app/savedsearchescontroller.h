@@ -14,6 +14,7 @@ class AlbumService;
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "core/postkey.h"
 #include "libraryutil.h"
 
 /// Rows of the saved-search list; roles mirror `AlbumService::listSavedSearches`.
@@ -56,7 +57,8 @@ public:
     void refresh(Done done);
 
     /// `body` is an applied search plus `{type, name}`: {query, rating[], media[], sort, postedFrom,
-    /// postedTo, ...}. Code CONFLICT means the same search is already saved (`matchId` names it).
+    /// postedTo, booru, ...} (no booru: Gelbooru). Code CONFLICT means the same search is already
+    /// saved (`matchId` names it).
     Q_INVOKABLE void createSaved(const QVariantMap &body, const QJSValue &callback = QJSValue());
     void createSaved(const QVariantMap &body, Done done);
     /// `body`: {name, type}.
@@ -79,12 +81,14 @@ public:
     Q_INVOKABLE void loadPage(const QJSValue &callback = QJSValue());
     void loadPage(Done done);
 
-    /// Samples the first results of a saved query for its cover fan (`posts` of a source search)
-    /// as `[{itemId, src, available, tags}]`. `callback(picks)`.
+    /// Samples the first results of a saved query for its cover fan (`posts` of a source search
+    /// on `booru`) as `[{itemId, src, available, tags}]`. `callback(picks)`.
     Q_INVOKABLE void loadPreview(const QString &query, const QStringList &ratings,
-                                 const QJSValue &callback);
+                                 const QJSValue &callback,
+                                 const QString &booru = panbooru::core::kGelbooru);
     void loadPreview(const QString &query, const QStringList &ratings,
-                     std::function<void(const QVariantList &)> done);
+                     std::function<void(const QVariantList &)> done,
+                     const QString &booru = panbooru::core::kGelbooru);
 
 signals:
     void savedSearchesChanged();

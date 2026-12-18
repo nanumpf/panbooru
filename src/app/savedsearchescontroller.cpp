@@ -26,7 +26,7 @@ QString optionalField(const QVariantMap &body, const char *key)
 
 SavedSearchesModel::SavedSearchesModel(QObject *parent)
     : VariantMapListModel({"id", "name", "type", "bookmarkLabel", "query", "rating", "media", "sort",
-                           "postedFrom", "postedTo", "createdAt", "updatedAt", "cover"},
+                           "postedFrom", "postedTo", "booru", "createdAt", "updatedAt", "cover"},
                           parent)
 {
 }
@@ -175,7 +175,8 @@ void SavedSearchesController::loadPage(const QJSValue &callback)
 }
 
 void SavedSearchesController::loadPreview(const QString &query, const QStringList &ratings,
-                                          std::function<void(const QVariantList &)> done)
+                                          std::function<void(const QVariantList &)> done,
+                                          const QString &booru)
 {
     QStringList lower;
     for (const QString &rating : ratings)
@@ -183,7 +184,8 @@ void SavedSearchesController::loadPreview(const QString &query, const QStringLis
     auto *source = service<backend::SourceService>();
     if (!source)
         return;
-    source->search(query, lower, 0, replyOn(this, [done = std::move(done)](const Result &r) {
+    source->searchOn(booru, query, lower, 0, std::nullopt,
+                     replyOn(this, [done = std::move(done)](const Result &r) {
                  QVariantList picks;
                  if (r.ok) {
                      QStringList seen;
@@ -208,11 +210,14 @@ void SavedSearchesController::loadPreview(const QString &query, const QStringLis
 }
 
 void SavedSearchesController::loadPreview(const QString &query, const QStringList &ratings,
-                                          const QJSValue &callback)
+                                          const QJSValue &callback, const QString &booru)
 {
-    loadPreview(query, ratings, [this, callback](const QVariantList &picks) {
-        library::callJs(this, callback, {QVariant(picks)});
-    });
+    loadPreview(
+        query, ratings,
+        [this, callback](const QVariantList &picks) {
+            library::callJs(this, callback, {QVariant(picks)});
+        },
+        booru);
 }
 
 backend::AlbumService *SavedSearchesController::albumService() const

@@ -1,4 +1,6 @@
+#include "backend/source/booruregistry.h"
 #include "backendtestutil.h"
+#include "core/booruprofile.h"
 #include "workspacecontroller.h"
 
 #include <QJsonArray>
@@ -51,6 +53,38 @@ class TstWorkspaceController : public QObject
             out.insert(view.toObject().value("query").toString(), ids);
         }
         return out;
+    }
+
+    /// The stored checkpoint's views, by view query.
+    static QMap<QString, QJsonObject> storedViews(TestBackend &tb)
+    {
+        QString text;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.exec("select checkpoint from workspaces");
+            if (q.next())
+                text = q.value(0).toString();
+        });
+        QMap<QString, QJsonObject> out;
+        for (const QJsonValue &view :
+             QJsonDocument::fromJson(text.toUtf8()).object().value("views").toArray())
+            out.insert(view.toObject().value("query").toString(), view.toObject());
+        return out;
+    }
+
+    static bool addBooru(TestBackend &tb, const QString &id)
+    {
+        for (const auto &profile : panbooru::core::knownBoorus())
+            if (profile.id == id)
+                return runOn(*tb.backend, &panbooru::backend::BooruRegistry::add, profile,
+                             QByteArray())
+                    .ok;
+        return false;
+    }
+
+    static QString booruOf(const WorkspaceController &workspace, const QString &viewId)
+    {
+        return workspace.viewById(viewId).value("booru").toString();
     }
 
     static bool open(WorkspaceController &workspace)
@@ -186,6 +220,70 @@ private slots:
         for (int row = 0; row < model->rowCount(); ++row)
             QCOMPARE(model->index(row, 0).data(WorkspaceViewsModel::QueryRole).toString(),
                      workspace.navigation().views.at(row).query);
+    }
+
+    void newViewsUseTheDefaultBooru()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        const QString gelbooru = workspace.newView("a");
+        QCOMPARE(booruOf(workspace, gelbooru), QString("gelbooru"));
+        QCOMPARE(workspace.views()->index(0, 0).data(WorkspaceViewsModel::BooruRole).toString(),
+                 QString("gelbooru"));
+
+        QVERIFY(addBooru(tb, "safebooru.org"));
+        QVERIFY(runOn(*tb.backend, &panbooru::backend::BooruRegistry::setDefault,
+                      QString("safebooru.org"))
+                    .ok);
+        const QString safe = workspace.newView("b");
+        QCOMPARE(booruOf(workspace, safe), QString("safebooru.org"));
+        QCOMPARE(workspace.activeViewMap().value("booru").toString(), QString("safebooru.org"));
+        workspace.startSearch();
+        QCOMPARE(workspace.activeViewMap().value("booru").toString(), QString("safebooru.org"));
+        // A booru given wins over the default.
+        const QString named = workspace.newView("c", false, "gelbooru");
+        QCOMPARE(booruOf(workspace, named), QString("gelbooru"));
+        QCOMPARE(booruOf(workspace, gelbooru), QString("gelbooru")); // others keep theirs
+
+        // Closing the last view opens a blank one on the default booru.
+        while (workspace.viewCount() > 1)
+            workspace.removeView(workspace.activeId());
+        workspace.removeView(workspace.activeId());
+        QCOMPARE(workspace.viewCount(), 1);
+        QCOMPARE(workspace.activeViewMap().value("booru").toString(), QString("safebooru.org"));
+
+        // Restored views keep theirs; the checkpoint names only the other booru.
+        workspace.newView("d", false, "gelbooru");
+        workspace.newView("e");
+        workspace.flushCheckpoint();
+        QTRY_VERIFY(storedViews(tb).contains("e"));
+        QCOMPARE(storedViews(tb).value("e").value("booru").toString(), QString("safebooru.org"));
+        QVERIFY(!storedViews(tb).value("d").contains("booru"));
+    }
+
+    void branchedViewsInheritTheBooru()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        const QString source = workspace.newView("cat", false, "rule34.xxx");
+        const QString branched = workspace.branchTag("dog");
+        QVERIFY(!branched.isEmpty());
+        QCOMPARE(booruOf(workspace, branched), QString("rule34.xxx"));
+        // Tag actions in place keep the view's booru.
+        workspace.appendTag("sky");
+        QCOMPARE(booruOf(workspace, source), QString("rule34.xxx"));
+        // Closed and reopened, a view is still on its booru.
+        workspace.removeView(branched);
+        QCOMPARE(workspace.reopenClosed().value("id").toString(), branched);
+        QCOMPARE(booruOf(workspace, branched), QString("rule34.xxx"));
+        // A view of the other booru branches onto its own.
+        workspace.setViewBooru(branched, "gelbooru");
+        workspace.chooseView(branched);
+        QCOMPARE(booruOf(workspace, workspace.branchTag("rain")), QString("gelbooru"));
+        QCOMPARE(workspace.views()->index(0, 0).data(WorkspaceViewsModel::BooruRole).toString(),
+                 booruOf(workspace, workspace.navigation().views.first().id));
     }
 
     // Bug hunt F10: leaving a workspace must not hand the Explore page (which searches whenever

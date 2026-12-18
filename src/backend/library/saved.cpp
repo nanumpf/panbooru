@@ -14,7 +14,7 @@ namespace
 const char *const kSelect =
     "select id, name, type, query, rating, media, sort, posted_from, posted_to, created_at, "
     "updated_at, cover_saved, cover_primary, cover_support_1, cover_support_2, cover_support_3, "
-    "cover_auto_stopped, cover_unsafe from saved_searches";
+    "cover_auto_stopped, cover_unsafe, booru from saved_searches";
 
 /// Empty strings must bind as '' (a null QString binds as SQL NULL).
 QString text(const QString &value)
@@ -70,6 +70,8 @@ QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q
     const CoverContext context = buildCoverContext(db, paths, stored, {});
     const QString postedFrom = q.value(7).toString();
     const QString postedTo = q.value(8).toString();
+    const QString storedBooru = q.value(18).toString();
+    const QString booru = storedBooru.isEmpty() ? core::kGelbooru : storedBooru;
     return {{"id", q.value(0).toString()},
             {"name", q.value(1).toString()},
             {"type", type},
@@ -80,6 +82,7 @@ QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q
             {"sort", sort},
             {"postedFrom", postedFrom},
             {"postedTo", postedTo},
+            {"booru", booru},
             {"createdAt", double(q.value(9).toLongLong())},
             {"updatedAt", double(q.value(10).toLongLong())},
             {"cover", presentCover(cover, QStringLiteral("applied-query"), {}, context)},
@@ -93,7 +96,8 @@ QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q
                                         {"media", toArray(media)},
                                         {"sort", sort},
                                         {"postedFrom", postedFrom},
-                                        {"postedTo", postedTo}}}};
+                                        {"postedTo", postedTo},
+                                        {"booru", booru}}}};
 }
 
 QSqlQuery findApplied(QSqlDatabase &db, const AppliedSearch &applied)
@@ -101,9 +105,10 @@ QSqlQuery findApplied(QSqlDatabase &db, const AppliedSearch &applied)
     QSqlQuery q = exec(db,
                        QString::fromLatin1(kSelect) +
                            " where query = ? and rating = ? and media = ? and sort = ? and "
-                           "posted_from = ? and posted_to = ?",
+                           "posted_from = ? and posted_to = ? and booru = ?",
                        {text(applied.query), jsonList(applied.rating), jsonList(applied.media),
-                        applied.sort, text(applied.postedFrom), text(applied.postedTo)});
+                        applied.sort, text(applied.postedFrom), text(applied.postedTo),
+                        applied.booru});
     return q;
 }
 
@@ -181,12 +186,13 @@ Result createSavedSearch(QSqlDatabase &db, const DataPaths &paths, const Applied
     const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QSqlQuery insert(db);
     insert.prepare("insert into saved_searches (id, name, type, query, rating, media, sort, "
-                   "posted_from, posted_to, cover_saved, created_at, updated_at) values (?, ?, ?, "
-                   "?, ?, ?, ?, ?, ?, 0, ?, ?)");
+                   "posted_from, posted_to, booru, cover_saved, created_at, updated_at) values (?, "
+                   "?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)");
     for (const QVariant &v :
          QVariantList{id, name, type.isEmpty() ? QStringLiteral("search") : type,
                       text(applied.query), jsonList(applied.rating), jsonList(applied.media),
-                      applied.sort, text(applied.postedFrom), text(applied.postedTo), now, now})
+                      applied.sort, text(applied.postedFrom), text(applied.postedTo),
+                      applied.booru, now, now})
         insert.addBindValue(v);
     if (!insert.exec()) {
         qWarning("saved search insert failed: %s", qPrintable(insert.lastError().text()));

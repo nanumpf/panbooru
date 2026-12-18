@@ -1,12 +1,15 @@
 #include "backend/net/gelboorufetcher.h"
+#include "backend/source/booruregistry.h"
 #include "backendaccess.h"
 #include "backendtestutil.h"
+#include "core/booruprofile.h"
 #include "core/exploresearch.h"
 #include "exploresearch.h"
 #include "fakehttpserver.h"
 #include "sourcecontroller.h"
 #include "workspacecontroller.h"
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -63,6 +66,29 @@ int pidOf(const FakeRequest &request)
 QVariantMap filters(const core::SearchFilters &f = core::defaultSearchFilters())
 {
     return core::filtersToMap(f);
+}
+
+QByteArray booruFixture(const QString &path)
+{
+    QFile f(QFileInfo(QStringLiteral(__FILE__)).absolutePath() + "/fixtures/boorus/" + path);
+    if (!f.open(QIODevice::ReadOnly))
+        qFatal("missing fixture %s", qPrintable(path));
+    return f.readAll();
+}
+
+/// Adds the known booru `id` and points its API host at `server`.
+bool addBooru(TestBackend &tb, FakeHttpServer &server, const QString &id)
+{
+    for (const auto &profile : core::knownBoorus()) {
+        if (profile.id != id)
+            continue;
+        if (!runOn(*tb.backend, &BooruRegistry::add, profile, QByteArray()).ok)
+            return false;
+        qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
+            ->setTestHostOverride(profile.apiHost, QUrl(server.baseUrl()));
+        return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -283,6 +309,201 @@ private slots:
         t = s;
         t.loaded = 0;
         QCOMPARE(core::decideMore(t), core::MoreDecision::Skip);
+    }
+
+
+    // ---- the view's booru ----
+
+    void booruComesFromTheView()
+    {
+        const QVariantMap bare{{"query", "a"}, {"booru", "rule34.xxx"}, {"applied", QVariant()}};
+        QCOMPARE(core::viewFilters(bare).booru, QString("rule34.xxx"));
+        // The applied map knows no booru: the view's counts, also when the search matches.
+        core::SearchFilters f = core::defaultSearchFilters();
+        f.sort = "Oldest";
+        const QVariantMap applied{
+            {"query", "a"}, {"booru", "rule34.xxx"}, {"applied", core::appliedMap("a", f)}};
+        QCOMPARE(core::viewFilters(applied).booru, QString("rule34.xxx"));
+        QCOMPARE(core::viewFilters(applied).sort, QString("Oldest"));
+
+        f.booru = "rule34.xxx";
+        QCOMPARE(core::filtersToMap(f).value("booru").toString(), QString("rule34.xxx"));
+        QCOMPARE(core::filtersFromMap(core::filtersToMap(f)), f);
+        QCOMPARE(core::savedSearchPayload("a", f).value("booru").toString(), QString("rule34.xxx"));
+        QCOMPARE(core::searchScope("a", f).value("booru").toString(), QString("rule34.xxx"));
+        QCOMPARE(core::searchScope("a", f).value("source").toString(), QString("gelbooru"));
+    }
+
+    void oldViewsAreGelbooru()
+    {
+        QCOMPARE(core::defaultSearchFilters().booru, QString("gelbooru"));
+        QCOMPARE(core::filtersFromMap({}).booru, QString("gelbooru"));
+        QCOMPARE(core::filtersFromMap({{"booru", ""}}).booru, QString("gelbooru"));
+        QCOMPARE(core::viewFilters({{"query", "a"}}).booru, QString("gelbooru"));
+        QCOMPARE(core::viewFilters({{"query", "a"}, {"booru", ""}}).booru, QString("gelbooru"));
+        const core::SearchFilters f = core::defaultSearchFilters();
+        QCOMPARE(core::viewFilters({{"query", "a"}, {"applied", core::appliedMap("a", f)}}), f);
+        // A Gelbooru search's saved-search body is what it was before boorus.
+        QCOMPARE(core::savedSearchPayload("a", f), (QVariantMap{{"query", "a"}}));
+        QCOMPARE(core::searchScope("a", f).value("booru").toString(), QString("gelbooru"));
+    }
+
+    void tagActionsKeepTheBooru()
+    {
+        core::SearchFilters prev = core::defaultSearchFilters();
+        prev.booru = "rule34.xxx";
+        prev.sort = "Oldest";
+        prev.rating = {"Explicit"};
+        core::SearchFilters expected = core::defaultSearchFilters();
+        expected.booru = "rule34.xxx";
+        QCOMPARE(core::tagActionFilters(prev, false), expected);
+        QCOMPARE(core::tagActionFilters(prev, true), prev);
+        const QVariantMap requested{{"rating", QStringList{"General"}}, {"sort", "Newest"}};
+        QCOMPARE(core::submittedFilters(requested, prev, 1).booru, QString("rule34.xxx"));
+    }
+
+    void changingBooruDropsPostIds()
+    {
+        core::SearchFilters f = core::defaultSearchFilters();
+        f.sort = "Random";
+        f.seed = 4;
+        f.rating = {"General"};
+        f.media = {"Videos"};
+        f.postedFrom = "2024-05-01";
+        f.postedTo = "2024-05-03";
+        f.fromId = 100;
+        f.toId = 200;
+        const core::SearchFilters moved = core::filtersOnBooru(f, "safebooru.org");
+        core::SearchFilters expected = f;
+        expected.booru = "safebooru.org";
+        expected.fromId.reset();
+        expected.toId.reset();
+        QCOMPARE(moved, expected);
+        QCOMPARE(core::filtersOnBooru(f, "gelbooru"), f); // the same booru keeps its ids
+
+        // The workspace: query, filters and days stay; ids, posts and paging of the old booru go.
+        Fixture fx([](const FakeRequest &r) {
+            return FakeResponse::json(200, gelbooruPage(pidOf(r), 30));
+        });
+        QVERIFY(fx.openWorkspace());
+        const QString view = fx.workspace.activeId();
+        fx.workspace.replaceTag("cat");
+        fx.search.restart(view, "cat", filters());
+        QVERIFY(fx.waitIdle());
+        fx.workspace.setApplied(view, core::appliedMap("cat", f));
+        fx.workspace.showPost(fx.search.posts().first().toMap().value("id").toString());
+        QVERIFY(fx.workspace.postCount(view) > 0);
+        QVERIFY(!fx.workspace.resultTagsFor(view).isEmpty());
+
+        QSignalSpy posts(&fx.workspace, &WorkspaceController::postsChanged);
+        fx.workspace.setViewBooru(view, "safebooru.org");
+        const QVariantMap after = fx.workspace.viewById(view);
+        QCOMPARE(after.value("booru").toString(), QString("safebooru.org"));
+        QCOMPARE(after.value("query").toString(), QString("cat"));
+        QCOMPARE(after.value("mode").toString(), QString("gallery"));
+        QVERIFY(after.value("postId").isNull());
+        QCOMPARE(core::viewFilters(after), expected);
+        QCOMPARE(fx.workspace.postCount(view), 0);
+        QCOMPARE(posts.count(), 1);
+        QVERIFY(fx.workspace.resultTagsFor(view).isEmpty());
+        QVERIFY(!fx.workspace.resultsFilled(view));
+        QCOMPARE(fx.workspace.resultPage(view, 0, core::explorePageSize), 0);
+        QCOMPARE(after.value("total").toDouble(), 0.0);
+
+        // The same booru again changes nothing.
+        fx.workspace.storeViewPosts(view, {QVariantMap{{"id", "safebooru.org:1"},
+                                                       {"mediaRef", "r:1"},
+                                                       {"width", 1},
+                                                       {"height", 1},
+                                                       {"tags", QStringList{"a"}}}});
+        fx.workspace.setViewBooru(view, "safebooru.org");
+        QCOMPARE(fx.workspace.postCount(view), 1);
+        // Gelbooru is stored as no booru and shows as "gelbooru".
+        fx.workspace.setViewBooru(view, "gelbooru");
+        QCOMPARE(fx.workspace.viewById(view).value("booru").toString(), QString("gelbooru"));
+        QVERIFY(fx.workspace.navigation().views.first().booru.isEmpty());
+    }
+
+    void dateWindowsArePerBooru()
+    {
+        // Gelbooru's lookup never answers; a view on another booru must not wait for it.
+        Fixture fx([](const FakeRequest &) {
+            FakeResponse r;
+            r.hang = true;
+            return r;
+        });
+        QVERIFY(fx.openWorkspace());
+        core::SearchFilters f = core::defaultSearchFilters();
+        f.postedFrom = "2024-05-01";
+        f.postedTo = "2024-05-02";
+        fx.search.restart(fx.workspace.activeId(), "cat", filters(f));
+        QVERIFY(fx.search.resolvingDates());
+        const QString other = fx.workspace.newView("cat", false, "safebooru.org");
+        fx.search.restart(other, "cat", filters(f));
+        QVERIFY(fx.waitIdle(3000));
+        QVERIFY(!fx.search.resolvingDates());
+        QCOMPARE(fx.search.errorCode(), QString("BOORU_UNAVAILABLE"));
+        QVERIFY(!fx.workspace.viewById(other).value("applied").toMap().contains("fromId"));
+    }
+
+    void unavailableBooruSaysSo()
+    {
+        Fixture fx([](const FakeRequest &r) {
+            return FakeResponse::json(200, gelbooruPage(pidOf(r), 5));
+        });
+        QVERIFY(fx.openWorkspace());
+        const QString gelbooru = fx.workspace.activeId();
+        QSignalSpy finished(&fx.source, &SourceController::searchFinished);
+        const QString view = fx.workspace.newView("cat", false, "safebooru.org");
+        QElapsedTimer timer;
+        timer.start();
+        fx.search.restart(view, "cat", filters());
+        QVERIFY(fx.waitIdle());
+        QVERIFY2(timer.elapsed() < 2000, "a booru error is not retried");
+        QCOMPARE(fx.search.errorCode(), QString("BOORU_UNAVAILABLE"));
+        QVERIFY(!fx.search.error().isEmpty());
+        QVERIFY(fx.search.posts().isEmpty());
+        QTest::qWait(700); // past the first retry delay
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(fx.server.requests().size(), 0);
+        QCOMPARE(fx.search.errorCode(), QString("BOORU_UNAVAILABLE"));
+        // The view keeps its booru, and nothing pages after the failure.
+        QCOMPARE(fx.workspace.viewById(view).value("booru").toString(), QString("safebooru.org"));
+        fx.search.loadMore();
+        QVERIFY(!fx.search.paging());
+
+        // A search on a booru that answers clears the code.
+        fx.workspace.chooseView(gelbooru);
+        fx.search.restart(gelbooru, "cat", filters());
+        QCOMPARE(fx.search.errorCode(), QString());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.errorCode(), QString());
+        QCOMPARE(fx.search.posts().size(), 5);
+    }
+
+    void searchesGoToTheViewsBooru()
+    {
+        Fixture fx([](const FakeRequest &r) {
+            if (r.target.contains("json=1"))
+                return FakeResponse::json(200, gelbooruPage(pidOf(r), 5));
+            FakeResponse xml;
+            xml.add("Content-Type", "text/xml");
+            xml.body = booruFixture("safebooru.org/posts.xml");
+            return xml;
+        });
+        QVERIFY(addBooru(fx.tb, fx.server, "safebooru.org"));
+        QVERIFY(fx.openWorkspace());
+        const QString view = fx.workspace.newView("sky", false, "safebooru.org");
+        // The filters QML hands in name Gelbooru (the defaults): the view's booru wins.
+        fx.search.restart(view, "sky", filters());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.error(), QString());
+        QVERIFY(!fx.search.posts().isEmpty());
+        for (const QVariant &post : fx.search.posts())
+            QVERIFY(post.toMap().value("id").toString().startsWith("safebooru.org:"));
+        QCOMPARE(fx.server.requests().size(), 1);
+        QVERIFY(!fx.server.requests().first().target.contains("json=1"));
+        QCOMPARE(fx.workspace.viewById(view).value("booru").toString(), QString("safebooru.org"));
     }
 
     // ---- controller ----

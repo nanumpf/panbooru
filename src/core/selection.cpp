@@ -258,6 +258,8 @@ QJsonObject selectionQueryBody(const SelectionQuery &query, const QStringList &e
         body.insert("timeZone", timeZone);
     if (query.sort == QLatin1String("Random"))
         body.insert("seed", query.seed);
+    if (!query.booru.isEmpty() && query.booru != kGelbooru)
+        body.insert("booru", query.booru);
     return body;
 }
 

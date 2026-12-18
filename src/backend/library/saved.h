@@ -25,7 +25,10 @@ QJsonArray listSavedSearches(QSqlDatabase &db, const DataPaths &paths, const QSt
 std::optional<QJsonObject> readSavedSearch(QSqlDatabase &db, const DataPaths &paths,
                                            const QString &id, bool safe);
 
-/// The saved search that has exactly this applied query, or `null` data.
+/// Saved searches carry their booru (`booru`, also in `exploration`; rows from before boorus are
+/// Gelbooru's). The same applied query on two boorus is two saved searches.
+
+/// The saved search that has exactly this applied query on the same booru, or `null` data.
 Result matchSavedSearch(QSqlDatabase &db, const DataPaths &paths, const AppliedSearch &applied,
                         bool safe);
 

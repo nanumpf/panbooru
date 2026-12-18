@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/postkey.h"
+
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
@@ -33,6 +35,9 @@ struct SelectionQuery {
     /// Local calendar days; the server resolves them again for the import or export.
     QString postedFrom;
     QString postedTo;
+    /// Native: the booru a remote search runs on (core::PostKey::booru). In request bodies only
+    /// when it isn't Gelbooru.
+    QString booru = kGelbooru;
 
     bool operator==(const SelectionQuery &) const = default;
 };

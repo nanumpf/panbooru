@@ -5,6 +5,7 @@
 #include "backend/jobs/originalstore.h"
 #include "backend/library/safesql.h"
 #include "backend/net/safefetcher.h"
+#include "core/postkey.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -547,7 +548,7 @@ void JobService::snapshot(std::function<void(const QList<JobInfo> &, const Trans
             QSqlQuery q(conn);
             q.exec(QStringLiteral(
                 "select jobs.id, jobs.item_id, jobs.state, jobs.progress, jobs.error, jobs.next_attempt_at, "
-                "case when saved_items.source = 'gelbooru' then saved_items.remote_id end "
+                "saved_items.source, saved_items.remote_id "
                 "from jobs left join saved_items on saved_items.id = jobs.item_id "
                 "where jobs.kind = 'original' "
                 "and jobs.state not in ('done', 'succeeded', 'dismissed', 'cancelled') "
@@ -559,7 +560,12 @@ void JobService::snapshot(std::function<void(const QList<JobInfo> &, const Trans
                 j.state = q.value(2).toString();
                 j.progress = q.value(3).toDouble() / 100.0;
                 j.error = q.value(4).toString();
-                j.postId = q.value(6).toString();
+                // The post's key (`5150` on Gelbooru, `safebooru.org:5150` elsewhere); none for
+                // a source that is no booru (a foreign archive's).
+                const core::PostKey post{q.value(6).toString(), q.value(7).toString()};
+                if (!post.booru.isEmpty() && !post.id.isEmpty()
+                    && !core::postPageUrl(post).isEmpty())
+                    j.postId = post.toString();
                 if (j.state == QLatin1String("queued") && !q.value(5).isNull())
                     j.state = QStringLiteral("retry");
                 rows->append(j);

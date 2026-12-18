@@ -5,6 +5,7 @@
 #include "sourcecontroller.h"
 
 #include <QFile>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QSignalSpy>
 #include <QtTest>
@@ -103,6 +104,52 @@ private slots:
         QCOMPARE(spy.size(), 1);
         QCOMPARE(spy.at(0).at(0).toInt(), latest);
         QVERIFY(!spy.at(0).at(1).toList().isEmpty());
+    }
+
+    void booruErrorsAreNotRetried()
+    {
+        TestBackend tb;
+        FakeHttpServer server(
+            [](const FakeRequest &) { return FakeResponse::json(200, fixture("posts.json")); });
+        attach(tb, server);
+        SourceController c(tb.backend.get());
+        QSignalSpy search(&c, &SourceController::searchFinished);
+        QElapsedTimer timer;
+        timer.start();
+        const int token = c.search("a", 0, QVariant(), "safebooru.org"); // never added
+        QVERIFY(search.wait(5000));
+        QVERIFY2(timer.elapsed() < 2000, "BOORU_UNAVAILABLE is not retried");
+        QCOMPARE(search.at(0).at(0).toInt(), token);
+        QVERIFY(!search.at(0).at(1).toBool());
+        QCOMPARE(search.at(0).at(5).toString(), QString("BOORU_UNAVAILABLE"));
+
+        QSignalSpy count(&c, &SourceController::countFinished);
+        c.countPosts("a", QVariant(), "safebooru.org");
+        QVERIFY(count.wait(5000));
+        QVERIFY(!count.at(0).at(1).toBool());
+
+        QSignalSpy bounds(&c, &SourceController::dateBoundsFinished);
+        c.dateBounds("2024-05-01", "2024-05-02", "safebooru.org");
+        QVERIFY(bounds.wait(5000));
+        QVERIFY(!bounds.at(0).at(1).toBool());
+        QCOMPARE(bounds.at(0).at(3).toString(), QString("BOORU_UNAVAILABLE"));
+
+        QSignalSpy tags(&c, &SourceController::tagsFinished);
+        c.lookupTags({"sky"}, "safebooru.org");
+        QVERIFY(tags.wait(5000));
+        QVERIFY(!tags.at(0).at(1).toBool());
+
+        QSignalSpy suggestions(&c, &SourceController::suggestionsReady);
+        c.suggest("sky", "safebooru.org");
+        QVERIFY(!suggestions.wait(300)); // a failed lookup suggests nothing
+        QVERIFY(server.requests().isEmpty());
+
+        // The same calls without a booru stay Gelbooru's.
+        c.search("a", 0);
+        QVERIFY(search.wait(5000));
+        QVERIFY(search.at(1).at(1).toBool());
+        QCOMPARE(search.at(1).at(5).toString(), QString());
+        QCOMPARE(server.requests().size(), 1);
     }
 
     void postById()

@@ -8,6 +8,7 @@
 #include "backend/source/sourceservice.h"
 #include "jobservice.h"
 #include "core/posteddate.h"
+#include "core/postkey.h"
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -577,6 +578,13 @@ void CollectionImportService::create(const QJsonObject &draft, Reply reply)
 {
     if (refuseWrite(reply))
         return;
+    // Until whole-search imports run on other boorus: refused, never run on Gelbooru instead.
+    if (const QString booru = draft.value(QStringLiteral("booru")).toString();
+        !booru.isEmpty() && booru != core::kGelbooru) {
+        reply(Result::badRequest(
+            QStringLiteral("Importing a whole search is not supported for this booru yet")));
+        return;
+    }
     const bool safe = backend().safeMode();
     // Gelbooru searches leave the blacklist out upstream; the list is fixed as the import is
     // queued (docs/features/tag-blacklist.md).

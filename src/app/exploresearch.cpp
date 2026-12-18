@@ -12,11 +12,13 @@
 
 using namespace panbooru::core;
 
-/// One shared posted-window lookup. `done` with no `result` never stays in the cache.
+/// One shared posted-window lookup on one booru. `done` with no `result` never stays in the
+/// cache.
 struct ExploreSearch::WindowEntry {
     QString key;
     bool done = false;
     std::optional<SearchFilters> result; // only fromId / toId are meaningful
+    QString code;                        // the backend's code when the lookup failed
     QList<WindowHandler> waiters;
 };
 
@@ -27,9 +29,10 @@ qint64 nowMs()
     return QDateTime::currentMSecsSinceEpoch();
 }
 
+/// The same days on two boorus are two lookups: their post ids are unrelated.
 QString windowKey(const SearchFilters &f)
 {
-    return lookupKey(f.postedFrom, f.postedTo, clientTimeZone());
+    return f.booru + QLatin1Char('\n') + lookupKey(f.postedFrom, f.postedTo, clientTimeZone());
 }
 } // namespace
 
@@ -59,8 +62,9 @@ void ExploreSearch::setSource(SourceController *source)
     m_counts.clear(); // tokens of the old source
     if (m_source) {
         connect(m_source, &SourceController::searchFinished, this,
-                [this](int token, bool ok, const QVariantList &posts, double total, const QString &) {
-                    onSearchFinished(token, ok, posts, total);
+                [this](int token, bool ok, const QVariantList &posts, double total,
+                       const QString &, const QString &code) {
+                    onSearchFinished(token, ok, posts, total, code);
                 });
         connect(m_source, &SourceController::dateBoundsFinished, this,
                 &ExploreSearch::onDateBoundsFinished);
@@ -108,8 +112,8 @@ void ExploreSearch::fetchPage(const QString &tags, int page, const Filters &filt
     if (!m_source)
         return;
     const QStringList ratings = ratingRestriction(filters);
-    const int token =
-        m_source->search(tags, page, ratings.isEmpty() ? QVariant() : QVariant(ratings), blacklist);
+    const QVariant restriction = ratings.isEmpty() ? QVariant() : QVariant(ratings);
+    const int token = m_source->search(tags, page, restriction, blacklist, filters.booru);
     m_searches.insert(token, std::move(handler));
 }
 
@@ -125,14 +129,21 @@ bool ExploreSearch::safeMode() const
     return backend && backend->safeMode();
 }
 
-void ExploreSearch::onSearchFinished(int token, bool ok, const QVariantList &posts, double total)
+QString ExploreSearch::booruOf(const QString &viewId, const QString &fallback) const
+{
+    const QVariantMap view = m_workspace ? m_workspace->viewById(viewId) : QVariantMap();
+    return view.isEmpty() ? fallback : viewBooru(view);
+}
+
+void ExploreSearch::onSearchFinished(int token, bool ok, const QVariantList &posts, double total,
+                                     const QString &code)
 {
     const auto it = m_searches.find(token);
     if (it == m_searches.end())
         return;
     const PageHandler handler = std::move(it.value());
     m_searches.erase(it);
-    handler(ok, posts, total);
+    handler(ok, posts, total, code);
 }
 
 void ExploreSearch::cancelSearches()
@@ -153,14 +164,14 @@ void ExploreSearch::cancel()
 void ExploreSearch::resolveWindow(const Filters &f, WindowHandler handler)
 {
     if (!f.dated()) {
-        handler(true, Filters{});
+        handler(true, Filters{}, QString());
         return;
     }
     if (f.resolved()) {
         Filters window;
         window.fromId = f.fromId;
         window.toId = f.toId;
-        handler(true, window);
+        handler(true, window, QString());
         return;
     }
     const QString key = windowKey(f);
@@ -169,19 +180,20 @@ void ExploreSearch::resolveWindow(const Filters &f, WindowHandler handler)
         entry = std::make_shared<WindowEntry>();
         entry->key = key;
         m_windows.insert(key, entry);
-        m_bounds.insert(m_source->dateBounds(f.postedFrom, f.postedTo), entry);
+        m_bounds.insert(m_source->dateBounds(f.postedFrom, f.postedTo, f.booru), entry);
     }
     if (!entry) {
-        handler(false, Filters{});
+        handler(false, Filters{}, QString());
         return;
     }
     if (entry->done)
-        handler(entry->result.has_value(), entry->result.value_or(Filters{}));
+        handler(entry->result.has_value(), entry->result.value_or(Filters{}), entry->code);
     else
         entry->waiters.append(std::move(handler));
 }
 
-void ExploreSearch::onDateBoundsFinished(int token, bool ok, const QVariantMap &bounds)
+void ExploreSearch::onDateBoundsFinished(int token, bool ok, const QVariantMap &bounds,
+                                         const QString &code)
 {
     const std::shared_ptr<WindowEntry> entry = m_bounds.take(token);
     if (!entry)
@@ -196,12 +208,14 @@ void ExploreSearch::onDateBoundsFinished(int token, bool ok, const QVariantMap &
         if (to.isValid() && !to.isNull())
             window.toId = qint64(to.toDouble());
         entry->result = window;
-    } else if (m_windows.value(entry->key) == entry) {
-        m_windows.remove(entry->key);
+    } else {
+        entry->code = code;
+        if (m_windows.value(entry->key) == entry)
+            m_windows.remove(entry->key);
     }
     const QList<WindowHandler> waiters = std::exchange(entry->waiters, {});
     for (const WindowHandler &waiter : waiters)
-        waiter(entry->result.has_value(), entry->result.value_or(Filters{}));
+        waiter(entry->result.has_value(), entry->result.value_or(Filters{}), entry->code);
 }
 
 void ExploreSearch::stageDates(const QString &from, const QString &to)
@@ -211,7 +225,10 @@ void ExploreSearch::stageDates(const QString &from, const QString &to)
     Filters f;
     f.postedFrom = from;
     f.postedTo = to;
-    resolveWindow(f, [](bool, const Filters &) {});
+    // Staged in the search row of the active view: on its booru.
+    if (m_workspace)
+        f.booru = viewBooru(m_workspace->activeViewMap());
+    resolveWindow(f, [](bool, const Filters &, const QString &) {});
 }
 
 // ---- searching ------------------------------------------------------------------------------
@@ -245,6 +262,7 @@ void ExploreSearch::restartWith(const QString &viewId, const QString &query,
         m_workspace->resetProgress(viewId);
     }
     m_error.clear();
+    m_errorCode.clear();
     m_batchError.clear();
     m_exhausted = false;
     changed();
@@ -255,7 +273,9 @@ void ExploreSearch::restartWith(const QString &viewId, const QString &query,
 
 void ExploreSearch::load(const QString &viewId, const QString &query, const QVariantMap &filters)
 {
-    const Filters f = filtersFromMap(filters);
+    Filters f = filtersFromMap(filters);
+    // The view's booru, whatever the filters say (a view never changes its booru on its own).
+    f.booru = booruOf(viewId, f.booru);
     // The view's fixed blacklist. A view with no applied search for this query (a new or
     // branched view) is searched for the first time: it takes the current list now.
     ViewBlacklist blacklist;
@@ -275,6 +295,7 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
     m_loading = true;
     m_total = -1;
     m_error.clear();
+    m_errorCode.clear();
     m_batchError.clear();
     m_exhausted = false;
     m_resolvingDates = f.dated() && !f.resolved();
@@ -283,13 +304,14 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
     changed();
 
     const QPointer<ExploreSearch> self(this);
-    resolveWindow(f, [self, this, id, viewId, query, f, blacklist](bool resolved,
-                                                                   const Filters &window) {
+    resolveWindow(f, [self, this, id, viewId, query, f, blacklist](
+                         bool resolved, const Filters &window, const QString &code) {
         if (!self || id != m_requestId)
             return;
         m_resolvingDates = false;
         if (!resolved) {
             m_error = tr("Posted dates could not be resolved");
+            m_errorCode = code;
             m_loading = false;
             changed();
             return;
@@ -309,13 +331,14 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
             m_workspace->rememberResultsFilled(viewId, false);
         }
         fetchPage(tags, 0, full, blacklist.sent(),
-                  [this, id, viewId, query, tags, full, blacklist](bool ok, const QVariantList &list,
-                                                                  double total) {
+                  [this, id, viewId, query, tags, full, blacklist](
+                      bool ok, const QVariantList &list, double total, const QString &code) {
                       if (id != m_requestId)
                           return;
                       m_loading = false;
                       if (!ok) {
                           m_error = tr("Search failed");
+                          m_errorCode = code;
                           changed();
                           return;
                       }
@@ -350,6 +373,7 @@ bool ExploreSearch::adopt(const QString &viewId)
     m_paging = false;
     m_loading = false;
     m_error.clear();
+    m_errorCode.clear();
     m_batchError.clear();
     const QVariantList stored = m_workspace ? m_workspace->postsFor(viewId) : QVariantList();
     m_ids.clear();
@@ -386,7 +410,9 @@ void ExploreSearch::loadMore()
     m_batchError.clear();
     changed();
     const BlacklistList blacklist = viewBlacklist(view).sent();
-    fetchPage(tags, page, f, blacklist, [this, id, viewId, page](bool ok, const QVariantList &list, double total) {
+    fetchPage(tags, page, f, blacklist,
+              [this, id, viewId, page](bool ok, const QVariantList &list, double total,
+                                       const QString &) {
         if (id != m_requestId)
             return;
         m_paging = false;
@@ -500,7 +526,7 @@ QVariantMap ExploreSearch::blacklistIndicator(const QVariantMap &view) const
     const BlacklistIndicator indicator = panbooru::core::blacklistIndicator(
         viewBlacklist(view), tags, ratingRestriction(f), currentBlacklist(), safeMode());
     const int hidden = indicator.state == QLatin1String("on")
-                           ? m_hidden.value(hiddenKey(viewId, tags), -1)
+                           ? m_hidden.value(hiddenKey(viewId, f.booru, tags), -1)
                            : -1;
     return {{"state", indicator.state},
             {"leftOut", indicator.leftOut},
@@ -511,20 +537,21 @@ QVariantMap ExploreSearch::blacklistIndicator(const QVariantMap &view) const
 void ExploreSearch::countHidden(const QString &viewId, const QString &tags, const Filters &filters,
                                 const BlacklistList &sent, double pageTotal)
 {
-    const QString key = hiddenKey(viewId, tags);
+    const QString key = hiddenKey(viewId, filters.booru, tags);
     m_hidden.remove(key); // a new search counts again
     if (!m_source || pageTotal <= 0)
         return; // no total to compare with
     const QStringList ratings = ratingRestriction(filters);
     if (panbooru::core::searchBlacklistTerms(tags, ratings, sent, safeMode()).terms.isEmpty())
         return; // nothing was left out
-    const int token = m_source->countPosts(tags, ratings.isEmpty() ? QVariant() : QVariant(ratings));
+    const int token = m_source->countPosts(
+        tags, ratings.isEmpty() ? QVariant() : QVariant(ratings), filters.booru);
     m_counts.insert(token, {key, pageTotal});
 }
 
 void ExploreSearch::forgetHidden(const QString &viewId)
 {
-    const QString prefix = hiddenKey(viewId, QString());
+    const QString prefix = viewId + QLatin1Char('\n');
     bool changedAny = false;
     for (auto it = m_hidden.begin(); it != m_hidden.end();) {
         if (it.key().startsWith(prefix)) {

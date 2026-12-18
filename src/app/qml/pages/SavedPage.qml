@@ -69,7 +69,7 @@ Item {
 
     // Covers derived from the applied query sample the first results of the saved query.
     function loadPreviews() {
-        const key = searches.map(s => s.id + ":" + s.query + ":" + s.updatedAt).join("\n");
+        const key = searches.map(s => s.id + ":" + s.booru + ":" + s.query + ":" + s.updatedAt).join("\n");
         if (key === previewKey)
             return;
         previewKey = key;
@@ -81,7 +81,7 @@ Item {
                 const next = Object.assign({}, page.previews);
                 next[id] = picks;
                 page.previews = next;
-            });
+            }, s.booru);
         }
     }
 
@@ -138,7 +138,7 @@ Item {
                 Toasts.show(r.message || qsTr("Saved search could not be opened"), { tone: "info" });
                 return;
             }
-            const viewId = Workspace.newView(ex.query, false);
+            const viewId = Workspace.newView(ex.query, false, ex.booru);
             const applied = { query: ex.query, rating: ex.rating, media: ex.media, sort: ex.sort };
             if (ex.postedFrom) applied.postedFrom = ex.postedFrom;
             if (ex.postedTo) applied.postedTo = ex.postedTo;
@@ -177,7 +177,7 @@ Item {
                 return;
             }
             const body = { operation: "add", destination: "album", albumId: r.data.id, source: "saved-search",
-                           query: s.query, rating: s.rating, media: s.media, sort: s.sort,
+                           booru: s.booru, query: s.query, rating: s.rating, media: s.media, sort: s.sort,
                            postedFrom: s.postedFrom, postedTo: s.postedTo,
                            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" };
             AlbumsController.importInto(body, function (ir) {
@@ -193,7 +193,7 @@ Item {
     function downloadSearch(id) {
         const s = searchById(id);
         if (!s) return;
-        const body = { source: "saved-search", query: s.query, rating: s.rating, media: s.media,
+        const body = { source: "saved-search", booru: s.booru, query: s.query, rating: s.rating, media: s.media,
                        postedFrom: s.postedFrom, postedTo: s.postedTo,
                        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" };
         downloadSheet.openWith(body, s.name || s.query, page.previews[id] || []);

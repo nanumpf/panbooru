@@ -671,6 +671,25 @@ private slots:
         QCOMPARE(r.message, QStringLiteral("Unknown token {nope}"));
     }
 
+    // Until search downloads run on other boorus, one that names another booru is refused rather
+    // than run on Gelbooru.
+    void otherBoorusAreRefusedForNow()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        install(*b, up);
+        const QJsonObject other{{"booru", "rule34.xxx"}};
+        for (const auto method : {&SearchDownloadService::create, &SearchDownloadService::preview}) {
+            const Result r = runOn(*b, method, request(m_out.path() + "/other", other));
+            QCOMPARE(r.code, QStringLiteral("BAD_REQUEST"));
+            QVERIFY2(r.message.contains("not supported for this booru yet"), qPrintable(r.message));
+        }
+        QVERIFY(runOn(*b, &SearchDownloadService::preview,
+                      request(m_out.path() + "/gel", {{"booru", "gelbooru"}}))
+                    .ok);
+    }
+
     void previewCounts()
     {
         jobstest::DataDir data;

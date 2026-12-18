@@ -72,6 +72,9 @@ struct ExplorationView {
     /// Native (not in navigation.ts): the post last opened in the viewer, in either direction.
     std::optional<QString> lastViewedId;
     std::optional<AppliedView> applied;
+    /// Native: the booru the view searches (core::PostKey::booru), kept apart from `applied`.
+    /// Empty means Gelbooru. In JSON: `booru`, written only for a booru other than Gelbooru.
+    QString booru;
 
     bool operator==(const ExplorationView &) const = default;
 };
@@ -105,8 +108,9 @@ QString newViewId();
 AppliedView cloneApplied(const AppliedView &applied);
 
 NavigationState createNavigation();
+/// The new view searches `booru` (native; empty or "gelbooru": Gelbooru).
 NavigationState newView(const NavigationState &state, const QString &query,
-                        bool background = false);
+                        bool background = false, const QString &booru = {});
 /// Closing the active view selects the most recently active remaining view; when none is known,
 /// the view after it, else the one before (native; navigation.ts selected the first view).
 NavigationState closeView(const NavigationState &state, const QString &id);

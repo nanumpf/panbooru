@@ -91,6 +91,8 @@ SearchFilters filtersFromMap(const QVariantMap &map)
     f.postedTo = map.value("postedTo").toString();
     f.fromId = optionalId(map, "fromId");
     f.toId = optionalId(map, "toId");
+    if (const QString booru = map.value("booru").toString(); !booru.isEmpty())
+        f.booru = booru;
     return f;
 }
 
@@ -106,20 +108,39 @@ QVariantMap filtersToMap(const SearchFilters &f)
         m.insert("fromId", double(*f.fromId));
     if (f.toId)
         m.insert("toId", double(*f.toId));
+    m.insert("booru", f.booru);
     return m;
+}
+
+QString viewBooru(const QVariantMap &view)
+{
+    const QString booru = view.value("booru").toString();
+    return booru.isEmpty() ? kGelbooru : booru;
 }
 
 SearchFilters viewFilters(const QVariantMap &view)
 {
+    SearchFilters f = defaultSearchFilters();
     const QVariant applied = view.value("applied");
-    if (!applied.isValid() || applied.isNull())
-        return defaultSearchFilters();
     const QVariantMap a = applied.toMap();
-    if (!a.contains("query") || a.value("query").toString() != view.value("query").toString())
-        return defaultSearchFilters();
-    SearchFilters f = filtersFromMap(a);
-    if (f.seed != f.seed) // NaN
-        f.seed = 0;
+    if (applied.isValid() && !applied.isNull() && a.contains("query")
+        && a.value("query").toString() == view.value("query").toString()) {
+        f = filtersFromMap(a);
+        if (f.seed != f.seed) // NaN
+            f.seed = 0;
+    }
+    f.booru = viewBooru(view);
+    return f;
+}
+
+SearchFilters filtersOnBooru(const SearchFilters &filters, const QString &booru)
+{
+    SearchFilters f = filters;
+    f.booru = booru.isEmpty() ? kGelbooru : booru;
+    if (f.booru != filters.booru) {
+        f.fromId.reset();
+        f.toId.reset();
+    }
     return f;
 }
 
@@ -221,6 +242,8 @@ QVariantMap savedSearchPayload(const QString &query, const SearchFilters &f)
         out.insert("postedFrom", f.postedFrom);
     if (!f.postedTo.isEmpty())
         out.insert("postedTo", f.postedTo);
+    if (f.booru != kGelbooru)
+        out.insert("booru", f.booru);
     return out;
 }
 
@@ -232,7 +255,8 @@ QVariantMap searchScope(const QString &query, const SearchFilters &f)
                       {"rating", variantList(f.rating)},
                       {"media", variantList(f.media)},
                       {"sort", f.sort},
-                      {"seed", f.seed}};
+                      {"seed", f.seed},
+                      {"booru", f.booru}};
     if (!f.postedFrom.isEmpty())
         scope.insert("postedFrom", f.postedFrom);
     if (!f.postedTo.isEmpty())
@@ -310,6 +334,7 @@ SearchFilters submittedFilters(const QVariantMap &requested, const SearchFilters
     next.seed = next.sort == QLatin1String("Random") ? randomSeed : 0;
     next.postedFrom = requested.value("postedFrom").toString();
     next.postedTo = requested.value("postedTo").toString();
+    next.booru = previous.booru;
     if (previous.postedFrom == next.postedFrom && previous.postedTo == next.postedTo) {
         next.fromId = previous.fromId;
         next.toId = previous.toId;
@@ -319,7 +344,11 @@ SearchFilters submittedFilters(const QVariantMap &requested, const SearchFilters
 
 SearchFilters tagActionFilters(const SearchFilters &previous, bool keep)
 {
-    return keep ? previous : defaultSearchFilters();
+    if (keep)
+        return previous;
+    SearchFilters f = defaultSearchFilters();
+    f.booru = previous.booru;
+    return f;
 }
 
 PageMerge mergePage(const QVariantList &incoming, QSet<QString> &seen, int pageSize)

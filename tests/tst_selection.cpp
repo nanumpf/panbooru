@@ -158,6 +158,32 @@ private slots:
         QCOMPARE(store.label("one"), QString("All"));
     }
 
+    // Native: a whole query names its booru when it isn't Gelbooru, so the backend can refuse
+    // what it can't run there; a Gelbooru body is what it was.
+    void wholeQueryNamesItsBooru()
+    {
+        SelectionController selection;
+        const QVariantMap scope{{"source", "gelbooru"}, {"query", "cat"}, {"rating", QStringList{}},
+                                {"media", QStringList{}}, {"sort", "Newest"}, {"booru", "rule34.xxx"}};
+        selection.selectLoaded("k", {"a"}, scope);
+        QCOMPARE(selection.selectionQuery("k").toMap().value("booru").toString(),
+                 QString("rule34.xxx"));
+        const QVariantMap body =
+            selection.importRequest("k", {{"operation", "add"}, {"destination", "favorite"}}).toMap();
+        QCOMPARE(body.value("booru").toString(), QString("rule34.xxx"));
+        QCOMPARE(selection.exportRequest("k", {}).toMap().value("booru").toString(),
+                 QString("rule34.xxx"));
+
+        QVariantMap gelbooru = scope;
+        gelbooru.insert("booru", "gelbooru");
+        selection.selectLoaded("g", {"a"}, gelbooru);
+        QVERIFY(!selection.exportRequest("g", {}).toMap().contains("booru"));
+        gelbooru.remove("booru");
+        selection.selectLoaded("h", {"a"}, gelbooru);
+        QVERIFY(!selection.exportRequest("h", {}).toMap().contains("booru"));
+        QCOMPARE(selection.selectionQuery("h").toMap().value("booru").toString(), QString("gelbooru"));
+    }
+
     void queryIsCopied()
     {
         SelectionStore store;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/postkey.h"
+
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QString>
@@ -31,6 +33,8 @@ struct AppliedSearch {
     QString sort;
     QString postedFrom; ///< `YYYY-MM-DD`, empty means open.
     QString postedTo;
+    /// Native: the booru the search runs on (core::PostKey::booru).
+    QString booru = core::kGelbooru;
 };
 
 struct AppliedParse {
@@ -40,7 +44,8 @@ struct AppliedParse {
 };
 
 /// Validates and normalizes a request body into an applied search (choices in canonical order,
-/// "all selected" collapsed to the full list).
+/// "all selected" collapsed to the full list). Native: `booru` (a string; missing, null or empty
+/// means Gelbooru) names the booru.
 AppliedParse readAppliedSearch(const QJsonValue &body);
 
 /// A stored JSON list column; anything unreadable means "all choices".
