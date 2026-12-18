@@ -136,6 +136,9 @@ private:
 /// - `storePosts(posts)` replaces the active view's posts; `storeViewPosts(viewId, posts)` fills a
 ///   view that is still empty; `appendPosts(posts)` adds unseen ids to the active view;
 ///   `rememberPostFileSize(postId, bytes)`
+/// - For a Multi-Booru feed, which belongs to one view whichever is active (C++ only):
+///   `appendViewPosts(viewId, posts)`, `updateViewPosts(viewId, posts)` (replaces the stored post
+///   with the same id in place; unknown ids are ignored), `clearViewPosts(viewId)`
 /// - Result paging, session only: `resultPage(viewId, loadedCount, pageSize)`,
 ///   `rememberResultPage`, `resultsFilled`, `rememberResultsFilled`, `resultTagsFor`,
 ///   `rememberResultTags`
@@ -262,6 +265,9 @@ public:
     Q_INVOKABLE void storePosts(const QVariantList &posts);
     Q_INVOKABLE void storeViewPosts(const QString &viewId, const QVariantList &posts);
     Q_INVOKABLE void appendPosts(const QVariantList &posts);
+    void appendViewPosts(const QString &viewId, const QVariantList &posts);
+    void updateViewPosts(const QString &viewId, const QVariantList &posts);
+    void clearViewPosts(const QString &viewId);
     Q_INVOKABLE void rememberPostFileSize(const QString &postId, double fileSize);
     Q_INVOKABLE int resultPage(const QString &viewId, int loadedCount, int pageSize) const;
     Q_INVOKABLE void rememberResultPage(const QString &viewId, int page);

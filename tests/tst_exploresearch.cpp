@@ -7,6 +7,7 @@
 #include "core/exploresearch.h"
 #include "exploresearch.h"
 #include "fakehttpserver.h"
+#include "fakesite.h"
 #include "sourcecontroller.h"
 #include "workspacecontroller.h"
 
@@ -160,6 +161,60 @@ class TstExploreSearch : public QObject
             return QTest::qWaitFor([&] { return !search.loading() && !search.paging(); }, ms);
         }
     };
+
+    /// Two keyless sites besides Gelbooru (which answers `total` posts of its own) and a
+    /// Multi-Booru view for "cat".
+    struct MultiFixture : Fixture {
+        FakeSite s{"safebooru.org"};
+        FakeSite t{"tbib.org"};
+        QString view;
+
+        explicit MultiFixture(int total = 0)
+            : Fixture([total](const FakeRequest &r) {
+                  return FakeResponse::json(200, gelbooruPage(pidOf(r), total));
+              })
+        {
+            qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())->setBackoff(1, 1);
+        }
+
+        bool open()
+        {
+            if (!s.join(tb) || !t.join(tb) || !openWorkspace())
+                return false;
+            view = workspace.activeId();
+            workspace.replaceTag("cat");
+            workspace.setViewMulti(view, true);
+            return true;
+        }
+        void start(const core::SearchFilters &f = core::defaultSearchFilters())
+        {
+            search.restart(view, "cat", filters(f));
+        }
+        QString state(const QString &booru) const
+        {
+            for (const QVariant &state : search.booruStates())
+                if (state.toMap().value("id").toString() == booru)
+                    return state.toMap().value("state").toString();
+            return {};
+        }
+        bool waitState(const QString &booru, const QString &wanted)
+        {
+            return QTest::qWaitFor([&] { return state(booru) == wanted; }, 20'000);
+        }
+        bool waitPosts(int count)
+        {
+            return QTest::qWaitFor(
+                [&] { return search.posts().size() == count && !search.paging(); }, 20'000);
+        }
+    };
+
+    static QStringList idsOf(const QVariantList &posts)
+    {
+        QStringList out;
+        for (const QVariant &post : posts)
+            out.append(post.toMap().value("id").toString());
+        return out;
+    }
 
 private slots:
     void initTestCase()
@@ -937,6 +992,381 @@ private slots:
         const QVariantMap applied = fx.workspace.activeViewMap().value("applied").toMap();
         QCOMPARE(applied.value("sort").toString(), QString("Oldest"));
         QCOMPARE(applied.value("query").toString(), QString("cat"));
+    }
+
+    // ---- Multi-Booru views ----
+
+    void multiViewGoesThroughItsFeed()
+    {
+        MultiFixture fx(5);
+        fx.s.fill(30, 1000, 100, "s");
+        fx.t.status = 403;
+        QVERIFY(fx.open());
+        QVERIFY(fx.search.booruStates().isEmpty());
+        fx.start();
+        QVERIFY(fx.search.loading());
+        QVERIFY(fx.waitPosts(20));
+        QVERIFY(!fx.search.loading());
+        QVERIFY(!fx.search.exhausted());
+        QCOMPARE(fx.search.settledKey(), fx.view + ":cat");
+        QVERIFY(fx.waitState("tbib.org", "failed"));
+        // One failing booru is no error of the search; the default booru comes first.
+        QCOMPARE(fx.search.error(), QString());
+        QCOMPARE(fx.search.errorCode(), QString());
+        QStringList boorus;
+        for (const QVariant &state : fx.search.booruStates())
+            boorus.append(state.toMap().value("id").toString());
+        QCOMPARE(boorus, (QStringList{"gelbooru", "safebooru.org", "tbib.org"}));
+
+        fx.search.loadMore();
+        QVERIFY(QTest::qWaitFor([&] { return fx.search.exhausted(); }, 20'000));
+        QCOMPARE(fx.search.posts().size(), 35);
+        QVERIFY(!fx.search.paging());
+        QCOMPARE(idsOf(fx.workspace.postsFor(fx.view)), idsOf(fx.search.posts()));
+        QCOMPARE(fx.search.indexOf(fx.search.posts().at(30).toMap().value("id").toString()), 30);
+        // No total, and nothing is asked to count what the blacklist hid.
+        QCOMPARE(fx.search.total(), -1.0);
+        QCOMPARE(fx.workspace.activeViewMap().value("total").toDouble(), 0.0);
+        for (const FakeRequest &r : fx.server.requests())
+            QCOMPARE(FakeSite::queryOf(r).queryItemValue("limit"), QString("20"));
+
+        // Retry brings the failed booru's posts below.
+        fx.t.status = 200;
+        fx.t.posts = {{2000, "late", 5000}};
+        const QStringList before = idsOf(fx.search.posts());
+        fx.search.retryBooru("tbib.org");
+        QVERIFY(fx.waitPosts(36));
+        QCOMPARE(idsOf(fx.search.posts()), before + QStringList{fx.t.key(2000)});
+        QCOMPARE(fx.workspace.postCount(fx.view), 36);
+    }
+
+    // Other boorus are there, but the view asks only its own, as before.
+    void singleViewIgnoresOtherBoorus()
+    {
+        MultiFixture fx(45);
+        QVERIFY(fx.open());
+        fx.workspace.setViewMulti(fx.view, false);
+        fx.start();
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.posts().size(), 20);
+        QCOMPARE(fx.search.total(), 45.0);
+        fx.search.loadMore();
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.posts().size(), 40);
+        QVERIFY(fx.search.booruStates().isEmpty());
+        QList<int> pids;
+        for (const FakeRequest &r : fx.server.requests())
+            pids.append(pidOf(r));
+        QCOMPARE(pids, (QList<int>{0, 1}));
+        QCOMPARE(fx.s.server.requests().size() + fx.t.server.requests().size(), 0);
+    }
+
+    void switchingViewsKeepsTheFeed()
+    {
+        MultiFixture fx;
+        fx.s.fill(100, 1000, 1000, "s");
+        fx.t.fill(100, 2000, 1001, "t");
+        QVERIFY(fx.open());
+        fx.start();
+        QVERIFY(fx.waitPosts(20));
+        const QStringList first = idsOf(fx.search.posts());
+
+        const QString other = fx.workspace.newView("dog");
+        QVERIFY(!fx.search.adopt(other));
+        QVERIFY(fx.search.booruStates().isEmpty());
+        fx.workspace.chooseView(fx.view);
+        fx.search.loadMore(); // not adopted yet: the list shown is the other view's
+        QVERIFY(fx.search.adopt(fx.view));
+        QCOMPARE(idsOf(fx.search.posts()), first);
+        QCOMPARE(fx.search.booruStates().size(), 3);
+        QVERIFY(!fx.search.loading());
+        fx.search.loadMore();
+        QVERIFY(fx.waitPosts(40));
+        QCOMPARE(idsOf(fx.search.posts()).first(20), first);
+        QCOMPARE(fx.s.pids().count(0), 1);
+        QCOMPARE(fx.t.pids().count(0), 1);
+        QCOMPARE(fx.workspace.postCount(other), 0);
+    }
+
+    // Posts that arrive while another view is active go to the feed's own view.
+    void backgroundFeedStaysInItsView()
+    {
+        MultiFixture fx(5);
+        fx.s.fill(3, 1000, 1000, "s");
+        fx.s.hold = true;
+        QVERIFY(fx.open());
+        fx.workspace.setViewLeftOut(fx.view, {"gelbooru", "tbib.org"});
+        fx.start();
+        QVERIFY(QTest::qWaitFor([&] { return fx.s.server.held() == 1; }, 20'000));
+
+        // Back before anything arrived: still the same search.
+        const QString other = fx.workspace.newView("dog");
+        QVERIFY(!fx.search.adopt(other));
+        fx.workspace.chooseView(fx.view);
+        QVERIFY(fx.search.adopt(fx.view));
+        QVERIFY(fx.search.loading());
+
+        fx.workspace.chooseView(other);
+        QVERIFY(!fx.search.adopt(other));
+        fx.search.load(other, "dog", filters());
+        QVERIFY(fx.waitIdle());
+        const QStringList shown = idsOf(fx.search.posts());
+        QCOMPARE(shown.size(), 5);
+        QSignalSpy posts(&fx.search, &ExploreSearch::postsChanged);
+        fx.s.server.release();
+        QVERIFY(QTest::qWaitFor([&] { return fx.workspace.postCount(fx.view) == 3; }, 20'000));
+        QCOMPARE(posts.count(), 0);
+        QCOMPARE(idsOf(fx.search.posts()), shown);
+        QCOMPARE(idsOf(fx.workspace.postsFor(other)), shown);
+        QCOMPARE(fx.search.total(), 5.0);
+
+        fx.workspace.chooseView(fx.view);
+        QVERIFY(fx.search.adopt(fx.view));
+        QCOMPARE(fx.search.posts().size(), 3);
+        QVERIFY(fx.search.exhausted());
+        QCOMPARE(fx.search.settledKey(), fx.view + ":cat");
+        QCOMPARE(fx.s.server.requests().size(), 1);
+    }
+
+    void changingTheBoorusEndsTheFeed()
+    {
+        MultiFixture fx;
+        fx.s.fill(3, 1000, 1000, "s");
+        fx.t.fill(3, 2000, 1000, "t");
+        fx.t.hold = true;
+        QVERIFY(fx.open());
+        fx.start();
+        QVERIFY(QTest::qWaitFor([&] { return fx.search.posts().size() == 3; }, 20'000));
+        QVERIFY(fx.search.paging());
+        QVERIFY(QTest::qWaitFor([&] { return fx.t.server.held() == 1; }, 20'000));
+        fx.workspace.setViewLeftOut(fx.view, {"tbib.org"});
+        QVERIFY(fx.search.posts().isEmpty());
+        QVERIFY(!fx.search.paging());
+        QVERIFY(fx.search.booruStates().isEmpty());
+        fx.t.server.release();
+        QTest::qWait(300);
+        QCOMPARE(fx.workspace.postCount(fx.view), 0);
+        QVERIFY(fx.search.posts().isEmpty());
+
+        fx.start();
+        QVERIFY(QTest::qWaitFor([&] { return fx.search.exhausted(); }, 20'000));
+        QCOMPARE(fx.search.booruStates().size(), 2);
+        QCOMPARE(fx.search.posts().size(), 3);
+        QCOMPARE(fx.t.server.requests().size(), 1);
+    }
+
+    void aFeedEndsWithItsSearch_data()
+    {
+        QTest::addColumn<QString>("how");
+        for (const char *how : {"query", "close", "restart", "cancel", "workspace", "multi off"})
+            QTest::newRow(how) << QString(how);
+    }
+    void aFeedEndsWithItsSearch()
+    {
+        QFETCH(QString, how);
+        MultiFixture fx;
+        fx.s.fill(3, 1000, 1000, "s");
+        fx.s.hold = true;
+        QVERIFY(fx.open());
+        fx.workspace.setViewLeftOut(fx.view, {"gelbooru", "tbib.org"});
+        fx.start();
+        QVERIFY(QTest::qWaitFor([&] { return fx.s.server.held() == 1; }, 20'000));
+        fx.s.hold = false;
+        fx.s.posts.clear(); // what a new search finds
+        if (how == "query") {
+            fx.workspace.replaceTag("dog");
+        } else if (how == "close") {
+            fx.workspace.removeView(fx.view);
+            fx.workspace.reopenClosed(); // the same view id
+            QCOMPARE(fx.workspace.activeId(), fx.view);
+        } else if (how == "restart") {
+            fx.start();
+        } else if (how == "cancel") {
+            fx.search.cancel();
+        } else if (how == "workspace") {
+            const QString id = fx.workspace.currentId();
+            fx.workspace.switchWorkspace();
+            QTRY_COMPARE(fx.workspace.phase(), QString("picker"));
+            fx.workspace.openWorkspace(id);
+            QTRY_COMPARE(fx.workspace.phase(), QString("ready"));
+            QVERIFY(!fx.workspace.viewById(fx.view).isEmpty());
+        } else {
+            fx.workspace.setViewMulti(fx.view, false);
+        }
+        if (how != "restart") {
+            QVERIFY(fx.search.booruStates().isEmpty());
+            QVERIFY(!fx.search.loading());
+        }
+        fx.s.server.release();
+        QTest::qWait(300);
+        QCOMPARE(fx.workspace.postCount(fx.view), 0);
+        QVERIFY(fx.search.posts().isEmpty());
+    }
+
+    // After an app start the view has its posts and no feed.
+    void restoredViewContinues()
+    {
+        MultiFixture fx;
+        fx.s.fill(60, 1000, 1000, "s");
+        fx.t.fill(60, 2000, 1001, "t");
+        QVERIFY(fx.open());
+        fx.start();
+        QVERIFY(fx.waitPosts(20));
+        fx.search.loadMore();
+        QVERIFY(fx.waitPosts(40));
+        const QStringList before = idsOf(fx.search.posts());
+        const QString id = fx.workspace.currentId();
+        fx.workspace.switchWorkspace();
+        QTRY_COMPARE(fx.workspace.phase(), QString("picker"));
+        fx.workspace.openWorkspace(id);
+        QTRY_COMPARE(fx.workspace.phase(), QString("ready"));
+        QCOMPARE(fx.workspace.activeId(), fx.view);
+
+        ExploreSearch search; // the page of the new session
+        search.setSource(&fx.source);
+        search.setWorkspace(&fx.workspace);
+        search.setReady(true);
+        QVERIFY(search.adopt(fx.view));
+        QCOMPARE(idsOf(search.posts()), before);
+        QVERIFY(!search.exhausted());
+        QVERIFY(search.booruStates().isEmpty());
+        const auto requests = fx.s.server.requests().size();
+        search.loadMore();
+        QVERIFY(!search.loading());
+        QVERIFY(search.paging());
+        QVERIFY(QTest::qWaitFor([&] { return !search.paging(); }, 20'000));
+        QCOMPARE(search.posts().size(), 60);
+        while (!search.exhausted()) {
+            search.loadMore();
+            QVERIFY(QTest::qWaitFor([&] { return !search.paging(); }, 20'000));
+        }
+        const QStringList all = idsOf(search.posts());
+        QCOMPARE(all.first(40), before);
+        QCOMPARE(all.size(), 120);
+        QCOMPARE(QSet<QString>(all.cbegin(), all.cend()).size(), 120);
+        QCOMPARE(idsOf(fx.workspace.postsFor(fx.view)), all);
+        QVERIFY(!fx.s.pids().mid(requests).contains(0));
+    }
+
+    void allBoorusFailing()
+    {
+        MultiFixture fx;
+        fx.s.fill(3, 1000, 1000, "s");
+        fx.s.status = fx.t.status = 403;
+        QVERIFY(fx.open());
+        fx.workspace.setViewLeftOut(fx.view, {"gelbooru"});
+        fx.start();
+        QVERIFY(QTest::qWaitFor([&] { return !fx.search.error().isEmpty(); }, 20'000));
+        QCOMPARE(fx.search.error(), QString("No booru answered"));
+        QCOMPARE(fx.search.errorCode(), QString("SOURCE_AUTH_REQUIRED"));
+        QVERIFY(!fx.search.loading());
+        fx.s.status = 200;
+        fx.search.retry();
+        QVERIFY(fx.search.loading());
+        QCOMPARE(fx.search.error(), QString());
+        QVERIFY(QTest::qWaitFor([&] { return fx.search.posts().size() == 3; }, 20'000));
+        QVERIFY(fx.waitState("tbib.org", "failed"));
+        QCOMPARE(fx.search.error(), QString());
+
+        // A single booru says itself what is wrong.
+        fx.s.status = 403;
+        fx.workspace.setViewLeftOut(fx.view, {"gelbooru", "tbib.org"});
+        fx.start();
+        QVERIFY(QTest::qWaitFor([&] { return !fx.search.error().isEmpty(); }, 20'000));
+        QCOMPARE(fx.search.error(), QString("Safebooru rejected the request"));
+    }
+
+    // Every booru fails below posts that are shown: the list stays, Retry goes on from there.
+    void allBoorusFailingLater()
+    {
+        MultiFixture fx;
+        fx.s.fill(30, 1000, 1000, "s");
+        fx.s.status = 403;
+        fx.s.failFromPage = 1;
+        QVERIFY(fx.open());
+        fx.workspace.setViewLeftOut(fx.view, {"gelbooru", "tbib.org"});
+        fx.start();
+        QVERIFY(QTest::qWaitFor([&] { return !fx.search.batchError().isEmpty(); }, 20'000));
+        QCOMPARE(fx.search.error(), QString());
+        QCOMPARE(fx.search.posts().size(), 20);
+        fx.s.status = 200;
+        fx.search.retry();
+        QCOMPARE(fx.search.batchError(), QString());
+        QVERIFY(QTest::qWaitFor([&] { return fx.search.exhausted(); }, 20'000));
+        QCOMPARE(fx.search.posts().size(), 30);
+        QCOMPARE(fx.s.pids(), (QList<int>{0, 1, 1}));
+    }
+
+    // No booru takes part: the view says so and searches once one is usable.
+    void noBooruTakesPart()
+    {
+        MultiFixture fx(3);
+        fx.s.fill(3, 1000, 1000, "s");
+        QVERIFY(fx.s.join(fx.tb));
+        QVERIFY(runOn(*fx.tb.backend, &BooruRegistry::setEnabled, fx.s.id, false).ok);
+        QVERIFY(fx.openWorkspace());
+        fx.view = fx.workspace.activeId();
+        fx.workspace.replaceTag("cat");
+        fx.workspace.setViewMulti(fx.view, true);
+        fx.workspace.setViewLeftOut(fx.view, {"gelbooru"});
+        fx.start();
+        QCOMPARE(fx.search.errorCode(), QString("BOORU_UNAVAILABLE"));
+        QVERIFY(!fx.search.error().isEmpty());
+        QVERIFY(!fx.search.loading());
+        QVERIFY(runOn(*fx.tb.backend, &BooruRegistry::setEnabled, fx.s.id, true).ok);
+        QVERIFY(QTest::qWaitFor([&] { return fx.search.posts().size() == 3; }, 20'000));
+        QCOMPARE(fx.search.errorCode(), QString());
+        QCOMPARE(fx.server.requests().size(), 0);
+    }
+
+    void safeWorkspaceAsksGelbooruAlone()
+    {
+        MultiFixture fx(25);
+        QVERIFY(fx.s.join(fx.tb));
+        fx.workspace.createWorkspace("Safe", true);
+        QTRY_COMPARE(fx.workspace.phase(), QString("ready"));
+        fx.search.setReady(true);
+        fx.view = fx.workspace.activeId();
+        fx.workspace.replaceTag("cat");
+        fx.workspace.setViewMulti(fx.view, true);
+        fx.start();
+        QVERIFY(QTest::qWaitFor([&] { return !fx.search.loading(); }, 20'000));
+        QCOMPARE(fx.search.error(), QString());
+        QCOMPARE(fx.search.booruStates().size(), 1);
+        QCOMPARE(fx.search.booruStates().first().toMap().value("id").toString(),
+                 QString("gelbooru"));
+        QVERIFY(!fx.server.requests().isEmpty());
+        QCOMPARE(fx.s.server.requests().size(), 0);
+    }
+
+    // The posted days become a window of post ids on each booru; none is stored on the view.
+    void datedMultiSearch()
+    {
+        MultiFixture fx;
+        for (int day = 20; day > 0; --day) {
+            fx.s.posts.append({1000 + day, "s" + QString::number(day), day * 24 * 60});
+            fx.t.posts.append({7000 + day, "t" + QString::number(day), day * 24 * 60});
+        }
+        QVERIFY(fx.open());
+        fx.workspace.setViewLeftOut(fx.view, {"gelbooru"});
+        core::SearchFilters f = core::defaultSearchFilters();
+        f.postedFrom = "2026-01-14";
+        fx.start(f);
+        QVERIFY(QTest::qWaitFor([&] { return fx.search.exhausted(); }, 20'000));
+        QCOMPARE(fx.search.error(), QString());
+        const auto window = [](const FakeSite &site) {
+            for (const FakeRequest &r : site.server.requests())
+                if (const QString tags = FakeSite::tagsOf(r); tags.startsWith("cat id:>="))
+                    return tags.mid(9).toInt();
+            return 0;
+        };
+        const int from = window(fx.s);
+        QVERIFY2(from > 1000 && from < 1020, qPrintable(QString::number(from)));
+        QCOMPARE(window(fx.t), from + 6000);
+        QCOMPARE(fx.search.posts().size(), 2 * (1020 - from + 1));
+        const QVariantMap applied = fx.workspace.activeViewMap().value("applied").toMap();
+        QCOMPARE(applied.value("postedFrom").toString(), QString("2026-01-14"));
+        QVERIFY(!applied.contains("fromId"));
     }
 };
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/exploresearch.h"
+#include "multifeed.h"
 #include "sourcecontroller.h"
 #include "workspacecontroller.h"
 
@@ -50,11 +51,25 @@
 /// - `total`: how many posts the active view's search matches upstream (after the blacklist),
 ///   -1 while unknown (loading, or Gelbooru gave no count). Restored by `adopt`.
 ///
+/// Multi-Booru: a view with `multi` set is searched by a MultiFeed instead, one per view, which
+/// asks every usable booru (the default first, then in Settings order; Gelbooru alone in a safe
+/// workspace) except the view's `leftOut`. `searchesMany` is the one place that decides which way
+/// a view goes; the properties and methods here mean the same for both. A feed lives until its
+/// view closes or changes its query, boorus, safe mode or workspace, or is searched again; while
+/// another view is active it goes on with the posts already asked for, into its own view. A view
+/// restored without a feed gets one on its first `loadMore`, which continues its stored posts.
+/// For such a view `total` is -1 and no hidden count is asked; `error` means that every booru
+/// failed (`batchError` when posts are shown), a single failing booru only shows in
+/// - `booruStates`: MultiFeed::booruStates of the shown view; empty for a single-booru view and
+///   while the view has no feed
+/// - `retryBooru(booru)`: asks a failed booru of the shown view again
+///
 /// Methods:
 /// - `restart(viewId, query, filters)`: a new search in the active view: clears the results and
 ///   progress, records `filters` as applied, loads the first page
 /// - `load(viewId, query, filters)`: first page only (the list is replaced when it arrives)
 /// - `adopt(viewId)`: shows a view's stored results (view switch); returns false when it has none
+///   and needs a search (a Multi-Booru feed still waiting for its first posts needs none)
 /// - `loadMore()`, `retry()`: next page / retry what failed, for the active view
 /// - `retryUnavailable()`: `retry()` while the error is BOORU_UNAVAILABLE (the view's booru picked
 ///   again in the menu); nothing otherwise
@@ -104,6 +119,8 @@ class ExploreSearch : public QObject
     Q_PROPERTY(QString resolvingTo READ resolvingTo NOTIFY stateChanged)
     Q_PROPERTY(QString settledKey READ settledKey NOTIFY stateChanged)
     Q_PROPERTY(double total READ total NOTIFY stateChanged)
+    /// [] for a single-booru view.
+    Q_PROPERTY(QVariantList booruStates READ booruStates NOTIFY booruStatesChanged)
     Q_PROPERTY(int blacklistRevision READ blacklistRevision NOTIFY blacklistChanged)
 
 public:
@@ -129,6 +146,7 @@ public:
     QString resolvingTo() const { return m_resolvingTo; }
     QString settledKey() const { return m_settledKey; }
     double total() const { return m_total; }
+    QVariantList booruStates() const;
     int blacklistRevision() const { return m_blacklistRevision; }
 
     Q_INVOKABLE void restart(const QString &viewId, const QString &query, const QVariantMap &filters);
@@ -137,6 +155,7 @@ public:
     Q_INVOKABLE void loadMore();
     Q_INVOKABLE void retryUnavailable();
     Q_INVOKABLE void retry();
+    Q_INVOKABLE void retryBooru(const QString &booru);
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void stageDates(const QString &from, const QString &to);
     Q_INVOKABLE int indexOf(const QString &postId) const;
@@ -163,6 +182,7 @@ signals:
     void postsChanged();
     void stateChanged();
     void blacklistChanged();
+    void booruStatesChanged();
 
 private:
     using Filters = panbooru::core::SearchFilters;
@@ -204,6 +224,31 @@ private:
     /// The booru of `viewId` as the workspace holds it; `fallback` when there is no such view.
     QString booruOf(const QString &viewId, const QString &fallback) const;
     void cancelSearches();
+    /// The list, errors and progress of the shown view are empty again and nothing is out for it.
+    void clearShown();
+
+    // Multi-Booru views
+    /// The view's results come from a MultiFeed.
+    bool searchesMany(const QString &viewId) const;
+    /// The boorus a Multi-Booru search of the view asks, best first.
+    QStringList participants(const QString &viewId) const;
+    MultiFeed *feedOf(const QString &viewId) const;
+    /// `load` for a Multi-Booru view.
+    void loadFeed(const QString &viewId, const QString &query, const Filters &filters,
+                  const panbooru::core::BlacklistList &blacklist);
+    /// `loadMore` for the shown Multi-Booru view.
+    void loadMoreFeed();
+    /// A new feed of the view, continuing `shown`; null when no booru takes part.
+    MultiFeed *startFeed(const QString &viewId, const QString &query, const Filters &filters,
+                         const panbooru::core::BlacklistList &blacklist, const QVariantList &shown);
+    void addFeedPosts(const QString &viewId, const QVariantList &posts);
+    void updateFeedPosts(const QString &viewId, const QVariantList &posts);
+    /// Takes over the state of the shown view's feed.
+    void showFeed();
+    /// Ends the view's feed: nothing of it arrives any more.
+    void dropFeed(const QString &viewId);
+    /// Ends the feeds whose view is gone or is another search by now.
+    void dropStaleFeeds();
     /// `Workspace.setViewBooru`: drops the view's hidden counts and, when it is the view shown,
     /// everything in flight for it and the posts of the old booru.
     void viewBooruChanged(const QString &viewId);
@@ -235,6 +280,14 @@ private:
     QMetaObject::Connection m_backendConnection;
     QMetaObject::Connection m_registryConnection;
     bool m_retryWhenUsable = false; ///< set by a BOORU_UNAVAILABLE failure
+
+    struct Feed {
+        MultiFeed *feed = nullptr; ///< owned
+        QString workspaceId;
+        bool safe = false;
+        QString query; ///< the view's query when it started
+    };
+    QHash<QString, Feed> m_feeds; ///< by view id
 
     int m_requestId = 0;
     qint64 m_lastPageAt = 0;

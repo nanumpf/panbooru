@@ -1246,9 +1246,13 @@ void WorkspaceController::storeViewPosts(const QString &viewId, const QVariantLi
 
 void WorkspaceController::appendPosts(const QVariantList &posts)
 {
-    const QString id = m_nav.activeId;
+    appendViewPosts(QString(m_nav.activeId), posts); // a copy: the active view may change
+}
+
+void WorkspaceController::appendViewPosts(const QString &viewId, const QVariantList &posts)
+{
     bool changed = false;
-    updateView(id, [&](ExplorationView &view) {
+    updateView(viewId, [&](ExplorationView &view) {
         QSet<QString> seen;
         for (const QJsonValue &post : view.posts)
             seen.insert(post.toObject().value("id").toString());
@@ -1264,7 +1268,46 @@ void WorkspaceController::appendPosts(const QVariantList &posts)
     });
     persist();
     if (changed)
-        emit postsChanged(id);
+        emit postsChanged(viewId);
+}
+
+void WorkspaceController::updateViewPosts(const QString &viewId, const QVariantList &posts)
+{
+    QHash<QString, QJsonObject> byId;
+    for (const QVariant &post : posts) {
+        const QJsonObject object = postToJson(post);
+        if (visible(object))
+            byId.insert(object.value("id").toString(), object);
+    }
+    bool changed = false;
+    updateView(viewId, [&](ExplorationView &view) {
+        for (qsizetype i = 0; i < view.posts.size() && !byId.isEmpty(); ++i) {
+            const QJsonObject before = view.posts.at(i).toObject();
+            const auto it = byId.find(before.value("id").toString());
+            if (it == byId.end())
+                continue;
+            // The same file: a size learned by `rememberPostFileSize` still holds.
+            if (before.contains("fileSize") && !it->contains("fileSize"))
+                it->insert("fileSize", before.value("fileSize"));
+            view.posts.replace(i, *it);
+            byId.erase(it);
+            changed = true;
+        }
+    });
+    if (!changed)
+        return;
+    persist();
+    emit postsChanged(viewId);
+}
+
+void WorkspaceController::clearViewPosts(const QString &viewId)
+{
+    const int index = indexOfView(m_nav, viewId);
+    if (index < 0 || m_nav.views.at(index).posts.isEmpty())
+        return;
+    updateView(viewId, [](ExplorationView &view) { view.posts = QJsonArray(); });
+    persist();
+    emit postsChanged(viewId);
 }
 
 void WorkspaceController::rememberPostFileSize(const QString &postId, double fileSize)

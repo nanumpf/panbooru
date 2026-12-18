@@ -115,6 +115,41 @@ private slots:
         QCOMPARE(stored(tb).value("cat").last(), QString("39"));
     }
 
+    // A Multi-Booru feed writes to its own view, whichever is active.
+    void viewPostsAreWrittenById()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        const QString feed = workspace.newView("cat");
+        workspace.storePosts(posts(0, 3));
+        workspace.rememberPostFileSize("1", 77);
+        const QString active = workspace.newView("sky");
+        workspace.storePosts(posts(0, 2));
+        const QVariantList before = workspace.postsFor(active);
+        QSignalSpy changed(&workspace, &WorkspaceController::postsChanged);
+
+        workspace.appendViewPosts(feed, posts(2, 2)); // "2" is there already
+        QCOMPARE(workspace.postCount(feed), 4);
+        QVariantMap better = posts(1, 1).first().toMap();
+        better.insert("actId", "safebooru.org:9");
+        QVariantMap unknown = better;
+        unknown.insert("id", "99");
+        workspace.updateViewPosts(feed, {better, unknown});
+        QCOMPARE(workspace.postCount(feed), 4);
+        QCOMPARE(workspace.postAt(feed, 1).value("id").toString(), QString("1"));
+        QCOMPARE(workspace.postAt(feed, 1).value("actId").toString(), QString("safebooru.org:9"));
+        QCOMPARE(workspace.postAt(feed, 1).value("fileSize").toDouble(), 77.0);
+        workspace.updateViewPosts(feed, {unknown});
+        workspace.clearViewPosts(feed);
+        QCOMPARE(workspace.postCount(feed), 0);
+        workspace.clearViewPosts(feed);
+        QCOMPARE(workspace.postsFor(active), before);
+        QCOMPARE(changed.count(), 3);
+        for (const auto &args : changed)
+            QCOMPARE(args.first().toString(), feed);
+    }
+
     void changesDuringAWriteAreWrittenNext()
     {
         TestBackend tb;
