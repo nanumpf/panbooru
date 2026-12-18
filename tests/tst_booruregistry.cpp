@@ -409,11 +409,11 @@ private slots:
         QCOMPARE(lib.ids(), (QStringList{"gelbooru", "tbib.org"}));
         const auto tbib = DestinationOptions::forProfile(knownBooru("tbib.org"));
         QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbib}));
-        // A readable profile replaces an unreadable row of the same id.
+        // An unreadable row keeps its id.
         core::BooruProfile broken = knownBooru("tbib.org");
         broken.id = broken.siteHost = broken.apiHost = "broken.org";
-        QVERIFY(lib.add(broken).ok);
-        QCOMPARE(lib.ids(), (QStringList{"gelbooru", "tbib.org", "broken.org"}));
+        QCOMPARE(lib.add(broken).code, QStringLiteral("CONFLICT"));
+        QCOMPARE(lib.ids(), (QStringList{"gelbooru", "tbib.org"}));
     }
 
     void oddDefaultsLeaveExactlyOne()
@@ -515,6 +515,8 @@ private slots:
         const auto hypno = knownBooru("hypnohub.net");
         QVERIFY(lib.registry()->setProbe(hypno));
         QCOMPARE(lib.fetcher->destinations.size(), withRule34.size() + 1);
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression("Probe dropped: overlaps a stored booru"));
         QVERIFY(lib.add(hypno).ok);
         QCOMPARE(lib.fetcher->destinations,
                  withRule34 + QList<DestinationOptions>{DestinationOptions::forProfile(hypno)});
@@ -522,21 +524,64 @@ private slots:
         QCOMPARE(lib.fetcher->destinations, withRule34);
     }
 
-    void probeSetBeforeLoadIsCheckedAfterIt()
+    void probeBeforeLoadIsRefused()
     {
         Library lib;
         lib.open();
         QVERIFY(lib.add(knownBooru("tbib.org")).ok);
-        lib.openOnly();
-        // Only Gelbooru is known yet: accepted for now.
-        QVERIFY(lib.registry()->setProbe(knownBooru("tbib.org")));
-        waitForBoorus(*lib.backend);
-        const auto tbib = DestinationOptions::forProfile(knownBooru("tbib.org"));
-        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbib}));
         QVERIFY(lib.setEnabled("tbib.org", false).ok);
+        lib.openOnly();
+        const auto tbib = DestinationOptions::forProfile(knownBooru("tbib.org"));
+        const auto hypno = DestinationOptions::forProfile(knownBooru("hypnohub.net"));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("before the boorus were loaded"));
+        QVERIFY(!lib.registry()->setProbe(knownBooru("tbib.org")));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("before the boorus were loaded"));
+        QVERIFY(!lib.registry()->setProbe(knownBooru("hypnohub.net")));
+        QVERIFY(!lib.fetcher->destinations.contains(tbib));
+        QVERIFY(!lib.fetcher->destinations.contains(hypno));
+        QVERIFY(lib.registry()->setProbe(std::nullopt)); // clearing is always allowed
+        waitForBoorus(*lib.backend);
         auto tbibMedia = tbib;
         tbibMedia.mediaOnly = true;
         QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbibMedia}));
+        // Once loaded, a probe is checked and published.
+        QVERIFY(lib.registry()->setProbe(knownBooru("hypnohub.net")));
+        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbibMedia, hypno}));
+    }
+
+    void skippedRowsKeepTheirIdsAndHosts()
+    {
+        Library lib;
+        lib.open();
+        // sub.tbib.org comes first, so tbib.org is skipped for overlapping it; broken.org can't be
+        // read.
+        lib.sql("insert into boorus (id, profile, enabled, is_default, position) values "
+                "('sub.tbib.org', '{\"name\":\"S\",\"siteHost\":\"sub.tbib.org\","
+                "\"orStyle\":\"none\"}', 1, 0, 1), "
+                "('tbib.org', '{\"name\":\"T\",\"siteHost\":\"tbib.org\","
+                "\"orStyle\":\"none\"}', 1, 0, 2), "
+                "('broken.org', 'not json', 1, 0, 3)");
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("hosts overlap"));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("could not be read"));
+        lib.open();
+        QCOMPARE(lib.ids(), (QStringList{"gelbooru", "sub.tbib.org"}));
+        const auto with = [](const QString &host) {
+            core::BooruProfile p = knownBooru("tbib.org");
+            p.id = p.siteHost = p.apiHost = host;
+            return p;
+        };
+        QCOMPARE(lib.add(with("tbib.org")).code, QStringLiteral("CONFLICT"));
+        QCOMPARE(lib.add(with("broken.org")).code, QStringLiteral("CONFLICT"));
+        QCOMPARE(lib.add(with("sub.broken.org")).code, QStringLiteral("CONFLICT"));
+        // Overlaps the skipped tbib.org row, not sub.tbib.org.
+        QCOMPARE(lib.add(with("other.tbib.org")).code, QStringLiteral("CONFLICT"));
+        const auto before = lib.fetcher->destinations;
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Refused a booru candidate"));
+        QVERIFY(!lib.registry()->setProbe(with("other.tbib.org")));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Refused a booru candidate"));
+        QVERIFY(!lib.registry()->setProbe(with("broken.org")));
+        QCOMPARE(lib.fetcher->destinations, before);
+        QCOMPARE(lib.ids(), (QStringList{"gelbooru", "sub.tbib.org"}));
     }
 
     void pendingKeysGiveOneChange()

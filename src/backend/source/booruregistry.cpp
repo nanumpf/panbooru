@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <algorithm>
 #include <memory>
 
 namespace panbooru::backend
@@ -25,13 +26,20 @@ bool hostsOverlap(const QString &a, const QString &b)
 
 /// True when a site or API host of `profile` equals, contains or is contained in one of an
 /// entry's hosts at a label boundary.
+bool overlapsHosts(const core::BooruProfile &profile, const QStringList &hosts)
+{
+    for (const QString &mine : {profile.siteHost, profile.apiHost})
+        for (const QString &theirs : hosts)
+            if (hostsOverlap(mine, theirs))
+                return true;
+    return false;
+}
+
 bool overlapsAny(const core::BooruProfile &profile, const QList<Entry> &entries)
 {
     for (const Entry &e : entries)
-        for (const QString &mine : {profile.siteHost, profile.apiHost})
-            for (const QString &theirs : {e.profile.siteHost, e.profile.apiHost})
-                if (hostsOverlap(mine, theirs))
-                    return true;
+        if (overlapsHosts(profile, {e.profile.siteHost, e.profile.apiHost}))
+            return true;
     return false;
 }
 
@@ -70,9 +78,14 @@ bool settleDefault(QList<Entry> &entries)
     return true;
 }
 
+struct Loaded {
+    QList<Entry> entries;
+    QList<std::pair<QString, QStringList>> hidden; ///< id and hosts of each skipped row
+};
+
 /// DB thread. Reads every row, Gelbooru first then by position; puts back a missing Gelbooru
 /// row and stores a settled default.
-QList<Entry> loadEntries(QSqlDatabase &db)
+Loaded loadEntries(QSqlDatabase &db)
 {
     QSqlQuery insert(db);
     if (!insert.exec(QStringLiteral(
@@ -81,6 +94,7 @@ QList<Entry> loadEntries(QSqlDatabase &db)
         qCWarning(lcApi) << "Could not put back Gelbooru's booru row:" << insert.lastError().text();
 
     QList<Entry> entries;
+    QList<std::pair<QString, QStringList>> hidden;
     QStringList overlapping;
     QSqlQuery q(db);
     if (!q.exec(QStringLiteral("select id, profile, enabled, is_default, icon from boorus "
@@ -99,6 +113,7 @@ QList<Entry> loadEntries(QSqlDatabase &db)
                 doc.isObject() ? core::profileFromJson(id, doc.object()) : std::nullopt;
             if (!profile) {
                 qCWarning(lcApi) << "Skipped a stored booru that could not be read";
+                hidden.append({id, {id}}); // the id of a booru other than Gelbooru is its host
                 continue;
             }
             if (overlapsAny(*profile, entries)) {
@@ -106,6 +121,7 @@ QList<Entry> loadEntries(QSqlDatabase &db)
                 qCWarning(lcApi) << "Skipped a stored booru whose hosts overlap another booru";
                 if (e.enabled)
                     overlapping << id;
+                hidden.append({id, {profile->siteHost, profile->apiHost}});
                 continue;
             }
             e.profile = *profile;
@@ -136,7 +152,7 @@ QList<Entry> loadEntries(QSqlDatabase &db)
         if (!update.exec())
             qCWarning(lcApi) << "Could not store the default booru:" << update.lastError().text();
     }
-    return entries;
+    return {entries, hidden};
 }
 
 /// Runs `work` on the DB thread, then `done(ok)` on `context`'s thread.
@@ -212,10 +228,13 @@ void BooruRegistry::runNext()
 
 void BooruRegistry::load(std::function<void()> next)
 {
-    auto loaded = std::make_shared<QList<Entry>>();
+    auto loaded = std::make_shared<Loaded>();
     backend().db().run([loaded](QSqlDatabase &db) { *loaded = loadEntries(db); }, this,
                        [this, loaded, next = std::move(next)] {
-                           m_entries = *loaded;
+                           m_entries = loaded->entries;
+                           m_hidden.clear();
+                           for (const auto &[id, hosts] : std::as_const(loaded->hidden))
+                               m_hidden.append({id, hosts});
                            m_loaded = true;
                            publish();
                            next();
@@ -299,9 +318,11 @@ QList<DestinationOptions> BooruRegistry::destinations() const
 
 void BooruRegistry::pushDestinations()
 {
-    // A probe never shares a host with a stored booru, not even one added or loaded after it.
-    if (m_probe && overlapsAny(*m_probe, m_entries))
+    // A probe never shares a host with a stored booru, not even one added after it.
+    if (m_probe && hostsTaken(*m_probe)) {
+        qCWarning(lcApi) << "Probe dropped: overlaps a stored booru";
         m_probe.reset();
+    }
     if (SafeFetcher *fetcher = backend().fetcher())
         fetcher->setDestinations(destinations());
     else
@@ -355,10 +376,25 @@ void BooruRegistry::credentialsChanged()
     emit changed();
 }
 
+bool BooruRegistry::hostsTaken(const core::BooruProfile &profile) const
+{
+    if (overlapsAny(profile, m_entries))
+        return true;
+    for (const Hidden &h : m_hidden)
+        if (overlapsHosts(profile, h.hosts))
+            return true;
+    return false;
+}
+
 bool BooruRegistry::setProbe(std::optional<core::BooruProfile> candidate)
 {
-    if (candidate && (candidate->id == core::kGelbooru || !roundTrips(*candidate) ||
-                      overlapsAny(*candidate, m_entries))) {
+    // Before the load only Gelbooru is known: nothing to check a candidate against.
+    if (candidate && !m_loaded) {
+        qCWarning(lcApi) << "Refused a booru candidate before the boorus were loaded";
+        return false;
+    }
+    if (candidate &&
+        (candidate->id == core::kGelbooru || !roundTrips(*candidate) || hostsTaken(*candidate))) {
         qCWarning(lcApi) << "Refused a booru candidate that could not be read or overlaps a booru";
         m_probe.reset();
         pushDestinations();
@@ -374,7 +410,9 @@ void BooruRegistry::add(const core::BooruProfile &profile, const QByteArray &ico
     enqueue([this, profile, iconPng, reply](std::function<void()> next) {
         if (refuseWrite(reply))
             return next();
-        if (profile.id == core::kGelbooru || find(profile.id)) {
+        const bool hidden = std::any_of(m_hidden.cbegin(), m_hidden.cend(),
+                                        [&](const Hidden &h) { return h.id == profile.id; });
+        if (profile.id == core::kGelbooru || find(profile.id) || hidden) {
             reply(conflict(QStringLiteral("This booru is already added")));
             return next();
         }
@@ -382,7 +420,7 @@ void BooruRegistry::add(const core::BooruProfile &profile, const QByteArray &ico
             reply(Result::badRequest(QStringLiteral("This booru can't be added")));
             return next();
         }
-        if (overlapsAny(profile, m_entries)) {
+        if (hostsTaken(profile)) {
             reply(conflict(QStringLiteral("This site belongs to a booru already added")));
             return next();
         }
@@ -391,13 +429,12 @@ void BooruRegistry::add(const core::BooruProfile &profile, const QByteArray &ico
         runWrite(
             backend(), this,
             [id = profile.id, json, iconPng](QSqlDatabase &db) {
-                // A row of this id that was skipped when loading is replaced.
                 return exec(db,
-                            QStringLiteral("insert or replace into boorus "
+                            QStringLiteral("insert into boorus "
                                            "(id, profile, enabled, is_default, position, icon) "
                                            "values (?, ?, 1, 0, (select coalesce(max(position), 0) "
-                                           "+ 1 from boorus where id != ?), ?)"),
-                            {id, QString::fromUtf8(json), id, iconPng});
+                                           "+ 1 from boorus), ?)"),
+                            {id, QString::fromUtf8(json), iconPng});
             },
             [this, profile, iconPng, reply, next](bool ok) {
                 if (!ok) {

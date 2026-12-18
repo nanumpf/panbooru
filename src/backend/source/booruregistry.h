@@ -51,10 +51,11 @@ public:
     QString defaultBooru(bool safe) const;
 
     /// Adds an enabled booru after the others: `{id}`. CONFLICT for Gelbooru's id, an id already
-    /// added, or a site or API host that equals, contains or is contained in (at a label boundary)
-    /// a host of an added booru (Gelbooru included). BAD_REQUEST for a profile that does not
-    /// survive core::profileToJson / core::profileFromJson unchanged. `iconPng` is stored as given.
-    /// A stored row of the same id that was skipped when loading is replaced.
+    /// added or still stored in a row skipped at load, or a site or API host that equals,
+    /// contains or is contained in (at a label boundary) a host of an added booru (Gelbooru
+    /// included) or of a row skipped at load (its id for an unreadable row). BAD_REQUEST for a
+    /// profile that does not survive core::profileToJson / core::profileFromJson unchanged.
+    /// `iconPng` is stored as given.
     void add(const core::BooruProfile &profile, const QByteArray &iconPng, Reply reply);
     /// Deletes the booru's row and its three secrets (`secretKeys`); saved posts stay. CONFLICT
     /// for Gelbooru and for the default, NOT_FOUND for an unknown id.
@@ -67,11 +68,12 @@ public:
     void whenLoaded(std::function<void()> fn);
 
     /// A site being tried before it is added: its destinations go after the stored boorus until
-    /// cleared with nullopt. Stores nothing. False (and no probe) for a candidate with Gelbooru's
-    /// id, one that `add` would refuse as BAD_REQUEST, or one whose hosts overlap a stored booru's
-    /// (as for `add`, switched-off boorus included). The overlap is checked again whenever the
-    /// destinations are computed: a probe that overlaps a booru loaded or added later (the probed
-    /// booru itself included) is dropped.
+    /// cleared with nullopt (always allowed). Stores nothing. False (and no probe) before the
+    /// first load has finished (callers wait with `whenLoaded`), for a candidate with Gelbooru's
+    /// id, one that `add` would refuse as BAD_REQUEST, or one whose hosts overlap a stored
+    /// booru's (as for `add`: switched-off boorus and rows skipped at load included). The overlap
+    /// is checked again whenever the destinations are computed: a probe that overlaps a booru
+    /// added later (the probed booru itself included) is dropped.
     bool setProbe(std::optional<core::BooruProfile> candidate);
     /// A booru's credentials were saved or cleared: emits `changed`, as `usable` may differ.
     void credentialsChanged();
@@ -94,7 +96,16 @@ private:
     const Entry *find(const QString &id) const;
     Entry *find(const QString &id);
 
+    /// True when a host of `profile` overlaps one of a booru or of a row skipped at load.
+    bool hostsTaken(const core::BooruProfile &profile) const;
+
     QList<Entry> m_entries;
+    /// Rows skipped at load that still sit in the table: their ids and hosts stay taken.
+    struct Hidden {
+        QString id;
+        QStringList hosts;
+    };
+    QList<Hidden> m_hidden;
     std::optional<core::BooruProfile> m_probe;
     bool m_started = false;
     bool m_loaded = false;
