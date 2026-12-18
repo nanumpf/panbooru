@@ -40,8 +40,10 @@
 ///   retries
 ///
 /// Booru: every request for a view goes to that view's booru (`Workspace` view `booru`, read with
-/// core::viewFilters), whatever booru the `filters` handed in name. The posted-day window lookups
-/// and the hidden counts are kept per booru.
+/// core::viewFilters), whatever booru the `filters` handed in name (their resolved ids are then
+/// dropped, core::filtersOnBooru). The posted-day window lookups and the hidden counts are kept
+/// per booru. When the shown view's booru changes (`Workspace.setViewBooru`), every request out
+/// for it is dropped and the list empties; the caller starts the new search.
 /// - `resolvingDates`, `resolvingFrom`, `resolvingTo`: posted days are being resolved to ids
 /// - `settledKey`: `"<viewId>:<query>"` of the last search whose first page arrived
 /// - `total`: how many posts the active view's search matches upstream (after the blacklist),
@@ -190,6 +192,9 @@ private:
     /// The booru of `viewId` as the workspace holds it; `fallback` when there is no such view.
     QString booruOf(const QString &viewId, const QString &fallback) const;
     void cancelSearches();
+    /// `Workspace.setViewBooru`: drops the view's hidden counts and, when it is the view shown,
+    /// everything in flight for it and the posts of the old booru.
+    void viewBooruChanged(const QString &viewId);
     void setPosts(const QVariantList &posts);
     void changed() { emit stateChanged(); }
 
@@ -197,6 +202,7 @@ private:
     QPointer<WorkspaceController> m_workspace;
     bool m_ready = false;
 
+    QString m_viewId; ///< the view last loaded or adopted
     QVariantList m_posts;
     QSet<QString> m_ids;
     bool m_loading = false;

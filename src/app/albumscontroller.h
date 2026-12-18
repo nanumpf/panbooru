@@ -112,6 +112,13 @@ public:
     /// (`CollectionImportService::create` with a body built by `Selection.importRequest`).
     Q_INVOKABLE void importInto(const QVariantMap &body, const QJSValue &callback = QJSValue());
     void importInto(const QVariantMap &body, Done done);
+    /// Creates the album `name` and imports `body` (an import request without `albumId`) into
+    /// it. A request the import service refuses up front (`CollectionImportService::refusal`)
+    /// creates no album; when the import is refused once the album exists, the album is removed
+    /// again. The reply is the import's (or the album's, when it could not be created).
+    Q_INVOKABLE void importIntoNewAlbum(const QString &name, const QVariantMap &body,
+                                        const QJSValue &callback = QJSValue());
+    void importIntoNewAlbum(const QString &name, const QVariantMap &body, Done done);
 
     /// Page data of the albums grid: `data` is `{albums, albumSidebar, albumPosts}` (`albumPosts`:
     /// album id -> library posts for the cover editor). Also refreshes the removal id.

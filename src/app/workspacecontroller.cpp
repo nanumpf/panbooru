@@ -29,17 +29,6 @@ namespace
 
 const QString kGoneNotice = QStringLiteral("That workspace no longer exists.");
 
-/// A view's booru as stored: empty for Gelbooru.
-QString storedBooru(const QString &booru)
-{
-    return booru == kGelbooru ? QString() : booru;
-}
-
-QString shownBooru(const QString &booru)
-{
-    return booru.isEmpty() ? kGelbooru : booru;
-}
-
 QStringList viewIds(const NavigationState &state)
 {
     QStringList ids;
@@ -152,7 +141,7 @@ QVariant WorkspaceViewsModel::data(const QModelIndex &index, int role) const
     case ScrollRole:
         return view.scroll;
     case BooruRole:
-        return shownBooru(view.booru);
+        return booruOrGelbooru(view.booru);
     }
     return {};
 }
@@ -778,7 +767,7 @@ QVariantMap WorkspaceController::viewMap(const ExplorationView &view) const
     map.insert("position", double(positionOf(view)));
     map.insert("applied",
                view.applied ? QVariant(appliedToJson(*view.applied).toVariantMap()) : QVariant());
-    map.insert("booru", shownBooru(view.booru));
+    map.insert("booru", booruOrGelbooru(view.booru));
     return map;
 }
 
@@ -821,9 +810,17 @@ QString WorkspaceController::newView(const QString &query, bool background, cons
     return {};
 }
 
+QString WorkspaceController::newPostView(const QString &postKey, bool background)
+{
+    const PostKey post = PostKey::parse(postKey);
+    if (post.id.isEmpty())
+        return {};
+    return newView(QStringLiteral("id:") + post.id, background, booruOrGelbooru(post.booru));
+}
+
 QString WorkspaceController::branchTag(const QString &tag)
 {
-    return newView(tag, true, shownBooru(activeView(m_nav).booru));
+    return newView(tag, true, booruOrGelbooru(activeView(m_nav).booru));
 }
 
 void WorkspaceController::chooseView(const QString &id)
@@ -957,6 +954,7 @@ void WorkspaceController::setViewBooru(const QString &viewId, const QString &boo
     if (m_heldBack && m_heldBack->viewId == viewId)
         m_heldBack.reset();
     persist();
+    emit viewBooruChanged(viewId);
     emit postsChanged(viewId);
 }
 

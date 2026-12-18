@@ -193,8 +193,8 @@ void SearchDownloadService::freeze(const QJsonObject &request,
         return;
     }
     // Until search downloads run on other boorus: refused, never run on Gelbooru instead.
-    if (const QString booru = request.value(QStringLiteral("booru")).toString();
-        !booru.isEmpty() && booru != core::kGelbooru) {
+    if (core::booruOrGelbooru(request.value(QStringLiteral("booru")).toString())
+        != core::kGelbooru) {
         done(Result::badRequest(
                  QStringLiteral("Downloading a whole search is not supported for this booru yet")),
              {});

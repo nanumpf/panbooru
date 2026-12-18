@@ -58,12 +58,6 @@ void SourceController::cancel(int token)
 
 namespace
 {
-/// An empty booru (a view map without one) is Gelbooru.
-QString booruOr(const QString &booru)
-{
-    return booru.isEmpty() ? panbooru::core::kGelbooru : booru;
-}
-
 QStringList lowerRatings(const QVariant &ratings)
 {
     QStringList out;
@@ -78,7 +72,10 @@ int SourceController::search(const QString &query, int page, const QVariant &rat
                              const QString &booru)
 {
     const int token = begin();
-    sendSearch(token, SearchArgs{booruOr(booru), query, lowerRatings(ratings), page, {}}, 0);
+    sendSearch(token,
+               SearchArgs{panbooru::core::booruOrGelbooru(booru), query, lowerRatings(ratings),
+                          page, {}},
+               0);
     return token;
 }
 
@@ -86,7 +83,10 @@ int SourceController::search(const QString &query, int page, const QVariant &rat
                              const panbooru::core::BlacklistList &blacklist, const QString &booru)
 {
     const int token = begin();
-    sendSearch(token, SearchArgs{booruOr(booru), query, lowerRatings(ratings), page, blacklist}, 0);
+    sendSearch(token,
+               SearchArgs{panbooru::core::booruOrGelbooru(booru), query, lowerRatings(ratings),
+                          page, blacklist},
+               0);
     return token;
 }
 
@@ -94,7 +94,7 @@ int SourceController::countPosts(const QString &query, const QVariant &ratings,
                                  const QString &booru)
 {
     const int token = begin();
-    source()->countOn(booruOr(booru), query, lowerRatings(ratings),
+    source()->countOn(panbooru::core::booruOrGelbooru(booru), query, lowerRatings(ratings),
                       panbooru::app::replyOn(this, [this, token](const Result &r) {
                         if (!finish(token))
                             return;
@@ -157,7 +157,7 @@ int SourceController::suggest(const QString &value, const QString &booru)
         });
         return token;
     }
-    source()->autocompleteOn(booruOr(booru), last,
+    source()->autocompleteOn(panbooru::core::booruOrGelbooru(booru), last,
                              panbooru::app::replyOn(this, [this, token](const Result &r) {
         if (!finish(token) || token != m_suggestToken || !r.ok)
             return;
@@ -175,7 +175,7 @@ int SourceController::dateBounds(const QString &from, const QString &to, const Q
         QJsonDocument::fromJson(
             panbooru::core::dateBoundsRequestBody(from, to, panbooru::core::clientTimeZone()))
             .object();
-    source()->dateBoundsOn(booruOr(booru), body.value("from").toString(),
+    source()->dateBoundsOn(panbooru::core::booruOrGelbooru(booru), body.value("from").toString(),
                            body.value("to").toString(),
                          body.value("timeZone").toString(),
                          panbooru::app::replyOn(this, [this, token](const Result &r) {
@@ -198,7 +198,7 @@ int SourceController::dateBounds(const QString &from, const QString &to, const Q
 int SourceController::lookupTags(const QStringList &names, const QString &booru)
 {
     const int token = begin();
-    source()->tagsOn(booruOr(booru), names,
+    source()->tagsOn(panbooru::core::booruOrGelbooru(booru), names,
                      panbooru::app::replyOn(this, [this, token](const Result &r) {
         if (!finish(token))
             return;
@@ -212,7 +212,7 @@ int SourceController::tagCategories(const QStringList &names, const QJSValue &ca
 {
     const int token = begin();
     QJSValue cb = callback;
-    source()->tagsOn(booruOr(booru), names, panbooru::app::replyOn(this,
+    source()->tagsOn(panbooru::core::booruOrGelbooru(booru), names, panbooru::app::replyOn(this,
         [this, token, cb](const Result &r) mutable {
             if (!finish(token) || !cb.isCallable())
                 return;

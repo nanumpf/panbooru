@@ -283,6 +283,39 @@ void AlbumsController::importInto(const QVariantMap &body, const QJSValue &callb
     importInto(body, library::jsDone(this, callback));
 }
 
+void AlbumsController::importIntoNewAlbum(const QString &name, const QVariantMap &body, Done done)
+{
+    QJsonObject request = QJsonObject::fromVariantMap(body);
+    if (auto refused = backend::CollectionImportService::refusal(request)) {
+        QMetaObject::invokeMethod(
+            this, [done, r = *refused] { done(r); }, Qt::QueuedConnection);
+        return;
+    }
+    createAlbum(name, [this, request, done](const Result &created) mutable {
+        auto *imports = service<backend::CollectionImportService>();
+        if (!created.ok || !imports) {
+            done(created.ok ? Result::internal(QStringLiteral("Imports are not available"))
+                            : created);
+            return;
+        }
+        const QString albumId = created.data.toObject().value("id").toString();
+        request.insert(QStringLiteral("albumId"), albumId);
+        imports->create(request, replyOn(this, [this, albumId, done](const Result &r) {
+                            if (r.ok) {
+                                done(r);
+                                return;
+                            }
+                            remove(albumId, [done, r](const Result &) { done(r); });
+                        }));
+    });
+}
+
+void AlbumsController::importIntoNewAlbum(const QString &name, const QVariantMap &body,
+                                          const QJSValue &callback)
+{
+    importIntoNewAlbum(name, body, library::jsDone(this, callback));
+}
+
 void AlbumsController::loadPage(Done done)
 {
     albumService()->albumsPage(replyOn(this, [this, done = std::move(done)](const Result &r) {

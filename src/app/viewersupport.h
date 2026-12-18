@@ -4,6 +4,7 @@
 
 class ApiBridge;
 
+#include <QHash>
 #include <QJSValue>
 #include <QObject>
 #include <QQmlEngine>
@@ -13,11 +14,15 @@ class ApiBridge;
 
 #include "core/tagmeta.h"
 
-/// Viewer helpers that need C++: the shared tag-metadata cache (POST /api/source/gelbooru/tags),
-/// per-view panel preferences and an on-disk size probe.
+/// Viewer helpers that need C++: the shared tag-metadata cache (SourceService::tagsOn, one cache
+/// per booru), per-view panel preferences and an on-disk size probe.
 ///
-///   ViewerSupport.tagMeta(names)      -> {name: {category, count}} for cached names
-///   ViewerSupport.ensureTags(names)   fetches missing names; `tagsChanged()` fires when rows land
+///   ViewerSupport.tagMeta(names, postKey)    -> {name: {category, count}} for cached names
+///   ViewerSupport.ensureTags(names, postKey) fetches missing names; `tagsChanged()` fires when
+///                                            rows land
+///       `postKey`: the post's key (`remoteId` of a library post, else its `id`); its booru is
+///       asked. Without one, or for a source that is no booru (a foreign archive's), Gelbooru.
+///       `count` is null when the booru doesn't know it.
 ///   ViewerSupport.panelOpen(viewKey) / setPanelOpen(viewKey, open)   (default closed)
 ///   ViewerSupport.panelWidth(viewKey) / setPanelWidth(viewKey, px)   (default 310)
 ///   ViewerSupport.notes(post, cb)     cb(notes) for the post's Gelbooru notes, [] on failure
@@ -39,8 +44,8 @@ public:
     /// The engine's backend (AppContext).
     static ViewerSupport *create(QQmlEngine *engine, QJSEngine *);
 
-    Q_INVOKABLE QVariantMap tagMeta(const QStringList &names) const;
-    Q_INVOKABLE void ensureTags(const QStringList &names);
+    Q_INVOKABLE QVariantMap tagMeta(const QStringList &names, const QString &postKey = {}) const;
+    Q_INVOKABLE void ensureTags(const QStringList &names, const QString &postKey = {});
     /// The system asks for reduced motion (reducedmotion.h): the open/close flight is skipped.
     Q_INVOKABLE bool reducedMotion() const;
     Q_INVOKABLE bool panelOpen(const QString &viewKey) const;
@@ -69,7 +74,9 @@ protected:
     void backendChanged() override;
 
 private:
-    panbooru::core::TagMetaCache m_cache;
+    /// The booru whose tags a post shows (see `ensureTags`).
+    static QString tagBooru(const QString &postKey);
+    QHash<QString, panbooru::core::TagMetaCache> m_caches; ///< by booru
     ApiBridge *m_bridge = nullptr; ///< For resolving files; set by create.
     QSet<QString> m_fetched; ///< Media refs `warm` already fetched (video/animated originals).
 };

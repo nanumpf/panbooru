@@ -574,15 +574,22 @@ Result importNotFound()
 
 // Safe mode (docs/SAFE-MODE-PLAN.md), read when a call arrives: imports whose source or
 // destination album is hidden do not exist for it. What an import adds is never filtered.
+std::optional<Result> CollectionImportService::refusal(const QJsonObject &draft)
+{
+    // Until whole-search imports run on other boorus: refused, never run on Gelbooru instead.
+    if (core::booruOrGelbooru(draft.value(QStringLiteral("booru")).toString())
+        != core::kGelbooru)
+        return Result::badRequest(
+            QStringLiteral("Importing a whole search is not supported for this booru yet"));
+    return std::nullopt;
+}
+
 void CollectionImportService::create(const QJsonObject &draft, Reply reply)
 {
     if (refuseWrite(reply))
         return;
-    // Until whole-search imports run on other boorus: refused, never run on Gelbooru instead.
-    if (const QString booru = draft.value(QStringLiteral("booru")).toString();
-        !booru.isEmpty() && booru != core::kGelbooru) {
-        reply(Result::badRequest(
-            QStringLiteral("Importing a whole search is not supported for this booru yet")));
+    if (auto refused = refusal(draft)) {
+        reply(*refused);
         return;
     }
     const bool safe = backend().safeMode();

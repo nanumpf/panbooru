@@ -216,9 +216,7 @@ QtObject {
      *  searching for its id on its booru. */
     function openPost(postId) {
         if (!postId) return;
-        const split = postId.lastIndexOf(":");
-        Workspace.newView("id:" + postId.slice(split + 1), false,
-                          split > 0 ? postId.slice(0, split) : "gelbooru");
+        Workspace.newPostView(postId, false);
         Shell.go("explore");
     }
     /** Where a finished import put its posts: the album, or Favorites. */

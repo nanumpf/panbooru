@@ -132,10 +132,11 @@ AppliedParse readAppliedSearch(const QJsonValue &body)
     QString booru = core::kGelbooru;
     const QJsonValue booruValue = record.value("booru");
     if (!booruValue.isUndefined() && !booruValue.isNull()) {
-        if (!booruValue.isString())
+        const auto normalized =
+            booruValue.isString() ? core::normalizedBooru(booruValue.toString()) : std::nullopt;
+        if (!normalized)
             return fail(QStringLiteral("Booru is invalid"));
-        if (const QString text = booruValue.toString().trimmed(); !text.isEmpty())
-            booru = text;
+        booru = *normalized;
     }
 
     AppliedParse out;

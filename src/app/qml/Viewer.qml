@@ -429,8 +429,8 @@ FocusScope {
         const plan = MediaLogic.neighborWarmPlan(nearby, current.id, direction, library);
         const dpr = root.Window.window ? root.Window.window.devicePixelRatio : Screen.devicePixelRatio;
         for (const entry of plan) {
-            ViewerSupport.ensureTags(entry.tags);
             const at = posts.findIndex(p => p && p.id === entry.postId);
+            ViewerSupport.ensureTags(entry.tags, at < 0 ? entry.postId : tagKey(posts[at]));
             if (at < 0)
                 continue;
             const post = posts[at];
@@ -445,13 +445,15 @@ FocusScope {
                 ViewerSupport.notes(post, function () {});
         }
     }
+    /** The post key whose booru knows the post's tags: a library post's `remoteId`, else `id`. */
+    function tagKey(post) { return (post && (post.remoteId || post.id)) || ""; }
     function refreshTags() {
         if (!current) {
             tagGroups = [];
             return;
         }
-        ViewerSupport.ensureTags(current.tags);
-        tagGroups = MediaLogic.groupTags(current.tags, ViewerSupport.tagMeta(current.tags));
+        ViewerSupport.ensureTags(current.tags, tagKey(current));
+        tagGroups = MediaLogic.groupTags(current.tags, ViewerSupport.tagMeta(current.tags, tagKey(current)));
     }
     Connections {
         target: ViewerSupport

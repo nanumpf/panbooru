@@ -21,13 +21,26 @@ QString PostKey::toString() const
     return booru == kGelbooru || booru.isEmpty() ? id : booru + u':' + id;
 }
 
-QString postPageUrl(const PostKey &post)
+bool isBooruHost(const QString &booru)
 {
     static const QRegularExpression hostName(QStringLiteral("^(?=.*\\.)[a-z0-9.-]+$"));
+    return hostName.match(booru).hasMatch();
+}
+
+std::optional<QString> normalizedBooru(const QString &text)
+{
+    const QString booru = booruOrGelbooru(text.trimmed().toLower());
+    if (booru == kGelbooru || isBooruHost(booru))
+        return booru;
+    return std::nullopt;
+}
+
+QString postPageUrl(const PostKey &post)
+{
     const QString host = post.booru.isEmpty() || post.booru == kGelbooru
                              ? QStringLiteral("gelbooru.com")
                              : post.booru;
-    if (host != QLatin1String("gelbooru.com") && !hostName.match(host).hasMatch())
+    if (host != QLatin1String("gelbooru.com") && !isBooruHost(host))
         return {};
     return QStringLiteral("https://") + host +
            QStringLiteral("/index.php?page=post&s=view&id=") +

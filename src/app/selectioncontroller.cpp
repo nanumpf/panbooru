@@ -24,8 +24,7 @@ SelectionQuery queryFrom(const QVariantMap &map)
     query.seed = map.value("seed").toDouble();
     query.postedFrom = map.value("postedFrom").toString();
     query.postedTo = map.value("postedTo").toString();
-    if (const QString booru = map.value("booru").toString(); !booru.isEmpty())
-        query.booru = booru;
+    query.booru = booruOrGelbooru(map.value("booru").toString());
     return query;
 }
 

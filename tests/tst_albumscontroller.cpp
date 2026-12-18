@@ -56,6 +56,37 @@ private slots:
         QCOMPARE(await([&](auto cb) { albums.remove(id, cb); }).code, QString("NOT_FOUND"));
     }
 
+    // A refused import leaves no album behind: refused up front, nothing is created; refused
+    // once the album exists, the album goes again.
+    void refusedImportCreatesNoAlbum()
+    {
+        TestBackend tb;
+        AlbumsController albums(tb.backend.get());
+        const QVariantMap other{{"operation", "add"}, {"destination", "album"},
+                                {"source", "saved-search"}, {"booru", "rule34.xxx"},
+                                {"query", "sky"}};
+        const Result refused = await([&](auto cb) { albums.importIntoNewAlbum("Sky", other, cb); });
+        QCOMPARE(refused.code, QString("BAD_REQUEST"));
+        QVERIFY2(refused.message.contains("not supported for this booru yet"),
+                 qPrintable(refused.message));
+
+        QVariantMap bogus = other;
+        bogus.remove("booru");
+        bogus.insert("source", "bogus");
+        QCOMPARE(await([&](auto cb) { albums.importIntoNewAlbum("Sky", bogus, cb); }).code,
+                 QString("BAD_REQUEST"));
+        QVERIFY(await([&](auto cb) { albums.refresh(cb); }).ok);
+        QVERIFY(albums.albums().isEmpty());
+
+        QVariantMap local = bogus;
+        local.insert("source", "favorites");
+        const Result started =
+            await([&](auto cb) { albums.importIntoNewAlbum("Faves", local, cb); });
+        QVERIFY2(started.ok, qPrintable(started.message));
+        QTRY_COMPARE(albums.albums().size(), 1);
+        QCOMPARE(albumName(albums.albums().first()), QString("Faves"));
+    }
+
     void itemsAndDrops()
     {
         TestBackend tb;

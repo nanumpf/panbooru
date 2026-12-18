@@ -2,6 +2,8 @@
 
 #include <QString>
 
+#include <optional>
+
 namespace panbooru::core
 {
 
@@ -19,6 +21,23 @@ struct PostKey {
     QString toString() const;
     bool operator==(const PostKey &) const = default;
 };
+
+/// A booru id as views, saved searches and requests use it: "gelbooru" for an empty one (data from
+/// before boorus).
+inline QString booruOrGelbooru(const QString &booru)
+{
+    return booru.isEmpty() ? kGelbooru : booru;
+}
+/// A booru id as views and checkpoints store it: empty for Gelbooru.
+inline QString storedBooru(const QString &booru)
+{
+    return booru == kGelbooru ? QString() : booru;
+}
+/// A plain lower-case host name with a dot ("rule34.xxx"): no scheme, port, path or user.
+bool isBooruHost(const QString &booru);
+/// `text` trimmed and lower-cased: "gelbooru" when empty, else "gelbooru" or a host name
+/// (`isBooruHost`); nullopt for anything else.
+std::optional<QString> normalizedBooru(const QString &text);
 
 /// `https://gelbooru.com/...` or `https://<booru>/index.php?page=post&s=view&id=<id>`; "" when the
 /// booru is neither "gelbooru" nor a host name (a foreign source from an imported archive).

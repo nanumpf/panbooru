@@ -145,8 +145,9 @@ private:
 ///
 /// ## Signals
 /// `phaseChanged`, `workspacesChanged`, `viewsChanged` (any open-view change), `activeViewChanged`
-/// (the active view's map changed), `postsChanged(viewId)`, `notice(message)` (transient text for
-/// a toast), `progressMoved`, `closedAlbumReopened(albumId)`, `workspaceEntered`, `workspaceLeft`.
+/// (the active view's map changed), `postsChanged(viewId)`, `viewBooruChanged(viewId)`,
+/// `notice(message)` (transient text for a toast), `progressMoved`, `closedAlbumReopened(albumId)`,
+/// `workspaceEntered`, `workspaceLeft`.
 class WorkspaceController : public QObject
 {
     Q_OBJECT
@@ -213,6 +214,9 @@ public:
     Q_INVOKABLE void startSearch();
     Q_INVOKABLE QString newView(const QString &query, bool background = false,
                                 const QString &booru = {});
+    /// A new view searching for one post (`id:<id>`) on its booru; `postKey` is a
+    /// core::PostKey text (`123`, `rule34.xxx:123`). Returns the view id, "" for an empty key.
+    Q_INVOKABLE QString newPostView(const QString &postKey, bool background = false);
     Q_INVOKABLE void chooseView(const QString &id);
     Q_INVOKABLE void removeView(const QString &id);
     Q_INVOKABLE void moveView(const QString &id, int to);
@@ -278,6 +282,8 @@ signals:
     void historyChanged();
     void closedChanged();
     void postsChanged(const QString &viewId);
+    /// `setViewBooru` moved the view to another booru.
+    void viewBooruChanged(const QString &viewId);
     void notice(const QString &message);
     void progressMoved(const QString &viewId, int from, int to);
     void closedAlbumReopened(const QString &albumId);

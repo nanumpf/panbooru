@@ -86,8 +86,37 @@ void ExploreSearch::setWorkspace(WorkspaceController *workspace)
 {
     if (m_workspace == workspace)
         return;
+    if (m_workspace)
+        disconnect(m_workspace, nullptr, this, nullptr);
     m_workspace = workspace;
+    if (m_workspace)
+        connect(m_workspace, &WorkspaceController::viewBooruChanged, this,
+                &ExploreSearch::viewBooruChanged);
     emit workspaceChanged();
+}
+
+void ExploreSearch::viewBooruChanged(const QString &viewId)
+{
+    forgetHidden(viewId);
+    if (viewId != m_viewId && (!m_workspace || viewId != m_workspace->activeId()))
+        return;
+    // Whatever is out was asked of the old booru: its replies must not land in the view.
+    ++m_requestId;
+    cancelSearches();
+    m_gapTimer.stop();
+    m_ids.clear();
+    setPosts({});
+    m_loading = false;
+    m_paging = false;
+    m_exhausted = false;
+    m_resolvingDates = false;
+    m_resolvingFrom.clear();
+    m_resolvingTo.clear();
+    m_total = -1;
+    m_error.clear();
+    m_errorCode.clear();
+    m_batchError.clear();
+    changed();
 }
 
 void ExploreSearch::setReady(bool ready)
@@ -236,8 +265,10 @@ void ExploreSearch::stageDates(const QString &from, const QString &to)
 void ExploreSearch::restart(const QString &viewId, const QString &query, const QVariantMap &filters)
 {
     // A new search: it takes the current blacklist and keeps it (docs/features/tag-blacklist.md).
+    const Filters requested = filtersFromMap(filters);
     restartWith(viewId, query, filters,
-                appliedMap(query, filtersFromMap(filters), currentBlacklist()));
+                appliedMap(query, filtersOnBooru(requested, booruOf(viewId, requested.booru)),
+                           currentBlacklist()));
 }
 
 void ExploreSearch::toggleBlacklist(const QString &viewId)
@@ -273,9 +304,11 @@ void ExploreSearch::restartWith(const QString &viewId, const QString &query,
 
 void ExploreSearch::load(const QString &viewId, const QString &query, const QVariantMap &filters)
 {
-    Filters f = filtersFromMap(filters);
-    // The view's booru, whatever the filters say (a view never changes its booru on its own).
-    f.booru = booruOf(viewId, f.booru);
+    // On the view's booru, whatever the filters say (a view never changes its booru on its own);
+    // ids the filters resolved on another booru go.
+    const Filters requested = filtersFromMap(filters);
+    const Filters f = filtersOnBooru(requested, booruOf(viewId, requested.booru));
+    m_viewId = viewId;
     // The view's fixed blacklist. A view with no applied search for this query (a new or
     // branched view) is searched for the first time: it takes the current list now.
     ViewBlacklist blacklist;
@@ -370,6 +403,7 @@ bool ExploreSearch::adopt(const QString &viewId)
 {
     ++m_requestId;
     cancelSearches();
+    m_viewId = viewId;
     m_paging = false;
     m_loading = false;
     m_error.clear();

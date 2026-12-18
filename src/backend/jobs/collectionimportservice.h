@@ -50,6 +50,9 @@ public:
     /// A Gelbooru or saved-search import stores the held workspace's current tag blacklist
     /// (`Backend::blacklist()`) and sends it with every page, also after a restart.
     void create(const QJsonObject &request, Reply reply);
+    /// The BAD_REQUEST `create` answers for `request` before it looks at the library, or nullopt.
+    /// Lets a caller check a request before it creates what the import needs (an album).
+    static std::optional<Result> refusal(const QJsonObject &request);
     /// Imports the Gelbooru favorites list of `userId` into Favorites. BAD_REQUEST without saved
     /// credentials or for a non-numeric id, CONFLICT when one is already running.
     void importGelbooruFavorites(const QString &userId, Reply reply);

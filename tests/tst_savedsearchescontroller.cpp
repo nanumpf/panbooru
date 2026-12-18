@@ -88,6 +88,34 @@ private slots:
         QVERIFY(!await([&](auto cb) { saved.createSaved({{"query", "x"}, {"booru", 5}}, cb); }).ok);
     }
 
+    void booruIsNormalized()
+    {
+        TestBackend tb;
+        SavedSearchesController saved(tb.backend.get());
+        const Result mixed = await([&](auto cb) {
+            saved.createSaved({{"query", "sky"}, {"booru", " Rule34.XXX "}}, cb);
+        });
+        QVERIFY2(mixed.ok, qPrintable(mixed.message));
+        QCOMPARE(mixed.data.toObject().value("booru").toString(), QString("rule34.xxx"));
+        QCOMPARE(await([&](auto cb) {
+                     saved.createSaved({{"query", "sky"}, {"booru", "rule34.xxx"}}, cb);
+                 }).code,
+                 QString("CONFLICT"));
+        QCOMPARE(await([&](auto cb) {
+                     saved.createSaved({{"query", "sky"}, {"booru", "GELBOORU"}}, cb);
+                 }).data.toObject().value("booru").toString(),
+                 QString("gelbooru"));
+        for (const QString &odd : {QString("https://rule34.xxx"), QString("rule34.xxx:443"),
+                                   QString("rule34.xxx/index.php"), QString("localhost"),
+                                   QString("user@rule34.xxx")}) {
+            const Result r = await([&](auto cb) {
+                saved.createSaved({{"query", "sky"}, {"booru", odd}}, cb);
+            });
+            QCOMPARE(r.code, QString("BAD_REQUEST"));
+            QCOMPARE(r.message, QString("Booru is invalid"));
+        }
+    }
+
     void openingKeepsTheBooru()
     {
         TestBackend tb;

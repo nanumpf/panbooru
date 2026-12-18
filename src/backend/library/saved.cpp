@@ -70,8 +70,7 @@ QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q
     const CoverContext context = buildCoverContext(db, paths, stored, {});
     const QString postedFrom = q.value(7).toString();
     const QString postedTo = q.value(8).toString();
-    const QString storedBooru = q.value(18).toString();
-    const QString booru = storedBooru.isEmpty() ? core::kGelbooru : storedBooru;
+    const QString booru = core::booruOrGelbooru(q.value(18).toString());
     return {{"id", q.value(0).toString()},
             {"name", q.value(1).toString()},
             {"type", type},

@@ -286,6 +286,20 @@ private slots:
                  booruOf(workspace, workspace.navigation().views.first().id));
     }
 
+    void postViewsSearchThePostsBooru()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        const QString other = workspace.newPostView("rule34.xxx:5150");
+        QCOMPARE(workspace.viewById(other).value("query").toString(), QString("id:5150"));
+        QCOMPARE(booruOf(workspace, other), QString("rule34.xxx"));
+        const QString gelbooru = workspace.newPostView("5150");
+        QCOMPARE(workspace.viewById(gelbooru).value("query").toString(), QString("id:5150"));
+        QCOMPARE(booruOf(workspace, gelbooru), QString("gelbooru"));
+        QVERIFY(workspace.newPostView("").isEmpty());
+    }
+
     // Bug hunt F10: leaving a workspace must not hand the Explore page (which searches whenever
     // the active view changes while the phase is "ready") a fresh blank view to search.
     void leavingDoesNotAnnounceABlankViewWhileReady()

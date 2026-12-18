@@ -44,8 +44,9 @@ struct AppliedParse {
 };
 
 /// Validates and normalizes a request body into an applied search (choices in canonical order,
-/// "all selected" collapsed to the full list). Native: `booru` (a string; missing, null or empty
-/// means Gelbooru) names the booru.
+/// "all selected" collapsed to the full list). Native: `booru` names the booru (missing, null or
+/// empty: Gelbooru), lower-cased; one that is neither "gelbooru" nor a plain host name
+/// (core::normalizedBooru) is invalid.
 AppliedParse readAppliedSearch(const QJsonValue &body);
 
 /// A stored JSON list column; anything unreadable means "all choices".

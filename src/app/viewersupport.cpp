@@ -7,6 +7,7 @@
 #include "backend/media/derivativeservice.h"
 #include "backend/notes/notesservice.h"
 #include "backend/source/sourceservice.h"
+#include "core/postkey.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -35,32 +36,45 @@ QString key(const QString &viewKey, const char *name)
 }
 } // namespace
 
-QVariantMap ViewerSupport::tagMeta(const QStringList &names) const
+QString ViewerSupport::tagBooru(const QString &postKey)
+{
+    const QString booru = panbooru::core::PostKey::parse(postKey).booru;
+    return panbooru::core::isBooruHost(booru) ? booru : panbooru::core::kGelbooru;
+}
+
+QVariantMap ViewerSupport::tagMeta(const QStringList &names, const QString &postKey) const
 {
     QVariantMap out;
-    const auto known = m_cache.read(names);
-    for (auto it = known.cbegin(); it != known.cend(); ++it)
-        out.insert(it.key(), QVariantMap{{"category", it->category}, {"count", it->count}});
+    const auto cache = m_caches.constFind(tagBooru(postKey));
+    if (cache == m_caches.constEnd())
+        return out;
+    const auto known = cache->read(names);
+    for (auto it = known.cbegin(); it != known.cend(); ++it) {
+        const QVariant count = std::isfinite(it->count) ? QVariant(it->count) : QVariant();
+        out.insert(it.key(), QVariantMap{{"category", it->category}, {"count", count}});
+    }
     return out;
 }
 
-void ViewerSupport::ensureTags(const QStringList &names)
+void ViewerSupport::ensureTags(const QStringList &names, const QString &postKey)
 {
     auto *source = service<panbooru::backend::SourceService>();
     if (!source)
         return;
-    const auto batches = m_cache.planFetch(names);
+    const QString booru = tagBooru(postKey);
+    const auto batches = m_caches[booru].planFetch(names);
     for (const QStringList &batch : batches) {
         QPointer<ViewerSupport> self(this);
-        source->tags(
-            batch, [self, batch](const panbooru::backend::Result &r) {
+        source->tagsOn(
+            booru, batch, [self, booru, batch](const panbooru::backend::Result &r) {
                 // Replies may come from any thread; the cache is touched on the GUI thread only.
                 if (!self)
                     return;
-                QMetaObject::invokeMethod(self.data(), [self, batch, r]() {
+                QMetaObject::invokeMethod(self.data(), [self, booru, batch, r]() {
                     if (!self)
                         return;
-                    self->m_cache.finishBatch(batch);
+                    TagMetaCache &cache = self->m_caches[booru];
+                    cache.finishBatch(batch);
                     // A failed lookup announces nothing: the viewer would ask again at once and
                     // loop. The next post or reopen retries.
                     if (!r.ok)
@@ -70,16 +84,18 @@ void ViewerSupport::ensureTags(const QStringList &names)
                     const auto tags = r.data.toObject().value("tags").toArray();
                     for (const auto &t : tags) {
                         const auto o = t.toObject();
+                        // A count the booru doesn't know is null (or -1): no number.
+                        const double count = o.value("count").toDouble(-1);
                         rows.push_back({o.value("name").toString(), o.value("category").toString(),
-                                        o.value("count").toDouble()});
+                                        count >= 0 ? count : std::nan("")});
                         returned.insert(rows.last().name);
                     }
-                    // Names Gelbooru does not know (or knows under another spelling) are cached
+                    // Names the booru does not know (or knows under another spelling) are cached
                     // as unknown, shown like an uncategorized tag, and not fetched again.
                     for (const QString &name : batch)
                         if (!returned.contains(name))
                             rows.push_back({name, QString(), std::nan("")});
-                    self->m_cache.write(rows);
+                    cache.write(rows);
                     emit self->tagsChanged();
                 });
             });

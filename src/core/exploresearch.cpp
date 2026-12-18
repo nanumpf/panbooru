@@ -91,8 +91,7 @@ SearchFilters filtersFromMap(const QVariantMap &map)
     f.postedTo = map.value("postedTo").toString();
     f.fromId = optionalId(map, "fromId");
     f.toId = optionalId(map, "toId");
-    if (const QString booru = map.value("booru").toString(); !booru.isEmpty())
-        f.booru = booru;
+    f.booru = booruOrGelbooru(map.value("booru").toString());
     return f;
 }
 
@@ -114,8 +113,7 @@ QVariantMap filtersToMap(const SearchFilters &f)
 
 QString viewBooru(const QVariantMap &view)
 {
-    const QString booru = view.value("booru").toString();
-    return booru.isEmpty() ? kGelbooru : booru;
+    return booruOrGelbooru(view.value("booru").toString());
 }
 
 SearchFilters viewFilters(const QVariantMap &view)
@@ -136,7 +134,7 @@ SearchFilters viewFilters(const QVariantMap &view)
 SearchFilters filtersOnBooru(const SearchFilters &filters, const QString &booru)
 {
     SearchFilters f = filters;
-    f.booru = booru.isEmpty() ? kGelbooru : booru;
+    f.booru = booruOrGelbooru(booru);
     if (f.booru != filters.booru) {
         f.fromId.reset();
         f.toId.reset();

@@ -481,6 +481,65 @@ private slots:
         QCOMPARE(fx.search.posts().size(), 5);
     }
 
+    void changingBooruDropsRepliesInFlight()
+    {
+        Fixture fx([](const FakeRequest &r) {
+            FakeResponse page = FakeResponse::json(200, gelbooruPage(pidOf(r), 60));
+            if (r.target.contains("slow") || pidOf(r) > 0)
+                page.delayMs = 400;
+            return page;
+        });
+        QVERIFY(fx.openWorkspace());
+        const QString view = fx.workspace.activeId();
+        // The first page is out when the booru changes.
+        fx.workspace.replaceTag("slow");
+        fx.search.restart(view, "slow", filters());
+        QVERIFY(fx.search.loading());
+        fx.workspace.setViewBooru(view, "safebooru.org");
+        QVERIFY(!fx.search.loading());
+        QTest::qWait(700);
+        QCOMPARE(fx.workspace.postCount(view), 0);
+        QVERIFY(fx.search.posts().isEmpty());
+
+        // A later page is out when the booru changes.
+        fx.workspace.setViewBooru(view, "gelbooru");
+        fx.workspace.replaceTag("cat");
+        fx.search.restart(view, "cat", filters());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.posts().size(), 20);
+        QTest::qWait(300);
+        fx.search.loadMore();
+        QVERIFY(fx.search.paging());
+        fx.workspace.setViewBooru(view, "safebooru.org");
+        QVERIFY(!fx.search.paging());
+        QVERIFY(fx.search.posts().isEmpty());
+        QTest::qWait(700);
+        QCOMPARE(fx.workspace.postCount(view), 0);
+        QVERIFY(fx.search.posts().isEmpty());
+    }
+
+    void filtersFromAnotherBooruLoseTheirIds()
+    {
+        Fixture fx([](const FakeRequest &r) {
+            return FakeResponse::json(200, gelbooruPage(pidOf(r), 5));
+        });
+        QVERIFY(fx.openWorkspace());
+        const QString view = fx.workspace.newView("cat", false, "safebooru.org");
+        core::SearchFilters f = core::defaultSearchFilters(); // names Gelbooru
+        f.postedFrom = "2024-05-01";
+        f.fromId = 100;
+        f.toId = 200;
+        fx.search.restart(view, "cat", filters(f));
+        QVERIFY(fx.waitIdle());
+        // Gelbooru's ids are not this booru's: the days are looked up on it again.
+        QCOMPARE(fx.search.error(), QString("Posted dates could not be resolved"));
+        QCOMPARE(fx.search.errorCode(), QString("BOORU_UNAVAILABLE"));
+        const QVariantMap applied = fx.workspace.viewById(view).value("applied").toMap();
+        QCOMPARE(applied.value("postedFrom").toString(), QString("2024-05-01"));
+        QVERIFY(!applied.contains("fromId"));
+        QVERIFY(!applied.contains("toId"));
+    }
+
     void searchesGoToTheViewsBooru()
     {
         Fixture fx([](const FakeRequest &r) {

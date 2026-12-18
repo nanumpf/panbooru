@@ -126,8 +126,7 @@ NavigationState newView(const NavigationState &state, const QString &query, bool
                         const QString &booru)
 {
     ExplorationView created = makeView(query);
-    if (booru != kGelbooru)
-        created.booru = booru;
+    created.booru = storedBooru(booru);
     if (background) {
         NavigationState next = state;
         const int index = indexOfView(state, state.activeId);
@@ -318,8 +317,8 @@ QJsonObject viewToJson(const ExplorationView &view)
         object.insert("lastViewedId", *view.lastViewedId);
     if (view.applied)
         object.insert("applied", appliedToJson(*view.applied));
-    if (!view.booru.isEmpty() && view.booru != kGelbooru)
-        object.insert("booru", view.booru);
+    if (const QString booru = storedBooru(view.booru); !booru.isEmpty())
+        object.insert("booru", booru);
     return object;
 }
 
@@ -347,8 +346,7 @@ ExplorationView viewFromJson(const QJsonObject &object)
     if (const QString lastViewed = object.value("lastViewedId").toString(); !lastViewed.isEmpty())
         view.lastViewedId = lastViewed;
     view.applied = appliedFromJson(object.value("applied"));
-    if (const QString booru = object.value("booru").toString(); booru != kGelbooru)
-        view.booru = booru;
+    view.booru = storedBooru(object.value("booru").toString());
     return view;
 }
 

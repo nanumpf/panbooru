@@ -171,21 +171,16 @@ Item {
     function createAlbumFrom(sourceId, name) {
         const s = searchById(sourceId);
         if (!s) return;
-        AlbumsController.createAlbum(name, function (r) {
-            if (!r.ok || !r.data || !r.data.id) {
-                Toasts.show(r.message || qsTr("Album could not be created"), { tone: "info" });
-                return;
-            }
-            const body = { operation: "add", destination: "album", albumId: r.data.id, source: "saved-search",
-                           booru: s.booru, query: s.query, rating: s.rating, media: s.media, sort: s.sort,
-                           postedFrom: s.postedFrom, postedTo: s.postedTo,
-                           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" };
-            AlbumsController.importInto(body, function (ir) {
-                Library.refreshAlbums();
-                Library.refreshJobs();
-                if (!ir.ok)
-                    Toasts.show(ir.message || qsTr("Import could not be started"), { tone: "info" });
-            });
+        // A refused import leaves no album behind (AlbumsController.importIntoNewAlbum).
+        const body = { operation: "add", destination: "album", source: "saved-search",
+                       booru: s.booru, query: s.query, rating: s.rating, media: s.media, sort: s.sort,
+                       postedFrom: s.postedFrom, postedTo: s.postedTo,
+                       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" };
+        AlbumsController.importIntoNewAlbum(name, body, function (ir) {
+            Library.refreshAlbums();
+            Library.refreshJobs();
+            if (!ir.ok)
+                Toasts.show(ir.message || qsTr("Import could not be started"), { tone: "info" });
         });
     }
 
