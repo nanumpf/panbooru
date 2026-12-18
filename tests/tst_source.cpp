@@ -1803,19 +1803,122 @@ private slots:
         QCOMPARE(tagsSent(server.requests().last()), QString("sky rating:general"));
     }
 
-    void tagLookupNeedsAUsableBooru()
+    // A booru that can't be asked still serves its cache to the backend (file-name templates,
+    // the library tag refresh); only the QML-facing `tagsOn` says it is unavailable.
+    void unusableBoorusServeTheirCache()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) { return xmlResponse(xmlTags({})); });
+        attach(tb, server);
+        addBooru(tb, server, "safebooru.org");
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("insert into source_tags (source, name, category, count, fetched_at) "
+                           "values ('gelbooru', 'a', 'artist', 5, 1), "
+                           "('safebooru.org', 'b', 'character', 7, 1), "
+                           "('safebooru.org', 'gone', '', 0, 1)"));
+        });
+        auto *source = tb.svc<SourceService>();
+        const auto lookup = [&](const QString &booru, const QStringList &names) {
+            std::optional<SourceService::TagsResult> out;
+            source->lookupTagsOn(booru, names, nullptr,
+                                 [&](SourceService::TagsResult r) { out = r; });
+            if (!QTest::qWaitFor([&] { return out.has_value(); }, 5000))
+                qFatal("lookup never answered");
+            QStringList rows;
+            for (const gelbooru::Tag &t : out->tags)
+                rows << QStringLiteral("%1 %2 %3").arg(t.name, t.category).arg(t.count);
+            return std::make_pair(*out, rows);
+        };
+        const auto rows = [&]() {
+            int n = 0;
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                if (q.exec("select count(*) from source_tags") && q.next())
+                    n = q.value(0).toInt();
+            });
+            return n;
+        };
+        const auto run = [&](auto method, auto... args) { return tb.run(method, args...); };
+        QVERIFY(run(&BooruRegistry::setDefault, QString("safebooru.org")).ok);
+        QVERIFY(run(&BooruRegistry::setEnabled, QString("gelbooru"), false).ok);
+
+        // Gelbooru switched off: its stale row, the rest unknown, nothing asked or stored.
+        auto [gel, gelRows] = lookup("gelbooru", {"a", "z"});
+        QVERIFY(gel.ok);
+        QVERIFY(gel.unavailable);
+        QCOMPARE(gelRows, (QStringList{"a artist 5", "z unknown -1"}));
+        QCOMPARE(run(&SourceService::tagsOn, QString("gelbooru"), QStringList{"a"}).code,
+                 QString("BOORU_UNAVAILABLE"));
+
+        // Another booru switched off: its rows, Gelbooru's category, unknown; a cached miss
+        // stays out.
+        QVERIFY(run(&BooruRegistry::setEnabled, QString("gelbooru"), true).ok);
+        QVERIFY(run(&BooruRegistry::setDefault, QString("gelbooru")).ok);
+        QVERIFY(run(&BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
+        auto [other, otherRows] = lookup("safebooru.org", {"b", "a", "gone", "z"});
+        QVERIFY(other.ok);
+        QVERIFY(other.unavailable);
+        QCOMPARE(otherRows, (QStringList{"b character 7", "a artist -1", "z unknown -1"}));
+        QCOMPARE(run(&SourceService::tagsOn, QString("safebooru.org"), QStringList{"b"}).code,
+                 QString("BOORU_UNAVAILABLE"));
+
+        QCOMPARE(server.requests().size(), 0);
+        QCOMPARE(rows(), 3);
+    }
+
+    // Without a fetcher a request answers at once, inside the lookup's own loop: the caller
+    // still gets exactly one answer.
+    void synchronousAnswersFinishOnce()
     {
         TestBackend tb;
         FakeHttpServer server([](const FakeRequest &) { return xmlResponse(xmlTags({})); });
         addBooru(tb, server, "safebooru.org");
-        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
-        std::optional<SourceService::TagsResult> out;
-        tb.svc<SourceService>()->lookupTagsOn("safebooru.org", {"a"}, nullptr,
-                                              [&](SourceService::TagsResult r) { out = r; });
-        QTRY_VERIFY(out.has_value());
-        QVERIFY(out->unavailable);
-        QVERIFY(!out->ok);
-        QCOMPARE(server.requests().size(), 0);
+        tb.backend->setFetcher(nullptr);
+        int answers = 0;
+        Result last;
+        tb.svc<SourceService>()->tagsOn("safebooru.org", {"a", "b"}, Reply([&](const Result &r) {
+            ++answers;
+            last = r;
+        }));
+        QTRY_COMPARE(answers, 1);
+        QTest::qWait(100);
+        QCOMPARE(answers, 1);
+        QCOMPARE(last.code, QString("UPSTREAM_UNAVAILABLE"));
+    }
+
+    // A wanted name queued behind one whose callers are all gone still goes out and answers.
+    void wantedLookupsPassGoneOnes()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &req) {
+            const QString name = queryOf(req).queryItemValue("name");
+            FakeResponse r = xmlResponse(xmlTags({{name, 4, 3}}));
+            r.delayMs = name.startsWith('h') ? 300 : 0;
+            return r;
+        });
+        addBooru(tb, server, "safebooru.org");
+        auto *source = tb.svc<SourceService>();
+        bool busyDone = false;
+        source->tagsOn("safebooru.org", {"h0", "h1", "h2", "h3"},
+                       Reply([&](const Result &) { busyDone = true; }));
+        auto *caller = new QObject;
+        source->lookupTagsOn("safebooru.org", {"dead"}, caller, [](SourceService::TagsResult) {});
+        QTest::qWait(50);
+        std::optional<Result> wanted;
+        source->tagsOn("safebooru.org", {"wanted"}, Reply([&](const Result &r) { wanted = r; }));
+        QTest::qWait(50); // "dead" then "wanted" wait behind the four out
+        QCOMPARE(server.requests().size(), 4);
+        delete caller;
+        QTRY_VERIFY(busyDone && wanted);
+        const QJsonArray tags = wanted->data.toObject().value("tags").toArray();
+        QCOMPARE(tags.size(), 1);
+        QCOMPARE(tags.first().toObject().value("name").toString(), QString("wanted"));
+        QStringList asked;
+        for (const FakeRequest &req : server.requests())
+            asked << queryOf(req).queryItemValue("name");
+        QVERIFY(asked.contains("wanted"));
+        QVERIFY(!asked.contains("dead"));
     }
 
     void droppedBooruStillAnswers()

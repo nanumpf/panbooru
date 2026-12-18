@@ -120,13 +120,17 @@ public:
         bool ok = false;
         QList<gelbooru::Tag> tags; ///< `count` -1: unknown (see `tagsOn`)
         UpstreamResult upstream;
-        bool unavailable = false; ///< the booru isn't usable (BOORU_UNAVAILABLE): nothing was asked
+        /// The booru isn't usable: nothing was asked or stored, `tags` are what the cache holds
+        /// (stale rows too; Gelbooru's category for another booru), the rest category "unknown"
+        /// with an unknown count.
+        bool unavailable = false;
     };
     void lookupTags(const QStringList &names, QObject *context, std::function<void(TagsResult)> done);
     /// `lookupTags` on `booru`, as `tagsOn` describes. On another booru a lookup of a name already
     /// queued or out joins it; a queued one whose callers are all gone is not sent. At most 100
     /// names per call and 400 waiting per booru are asked; the others come back with category
-    /// "unknown" and an unknown count, and nothing is stored for them.
+    /// "unknown" and an unknown count, and nothing is stored for them. A booru that isn't usable
+    /// is not asked: see TagsResult::unavailable.
     void lookupTagsOn(const QString &booru, const QStringList &names, QObject *context,
                       std::function<void(TagsResult)> done);
 

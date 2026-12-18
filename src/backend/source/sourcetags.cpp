@@ -120,12 +120,9 @@ QJsonObject SourceService::tagJson(const gelbooru::Tag &t)
 void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QObject *context,
                                  std::function<void(TagsResult)> done)
 {
-    if (!usable(id)) {
-        TagsResult r;
-        r.unavailable = true;
-        done(r);
-        return;
-    }
+    // A booru that can't be asked (off, removed, no key, not in a safe workspace) still serves its
+    // cache: file-name templates and the library tag refresh keep their categories.
+    const bool canAsk = usable(id);
     QStringList unique;
     for (const QString &n : names)
         if (!n.isEmpty() && !unique.contains(n))
@@ -163,9 +160,31 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
                                                          q.value(4).toLongLong()});
         },
         context ? context : this,
-        [this, id, unique, cached, gelbooruCached, context, done = std::move(done)]() mutable {
+        [this, id, canAsk, unique, cached, gelbooruCached, context,
+         done = std::move(done)]() mutable {
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
             const bool gelbooru = id == core::kGelbooru;
+            if (!canAsk) {
+                // Whatever is cached, stale or not; the rest unknown. Nothing is asked or stored.
+                TagsResult r;
+                r.ok = true;
+                r.unavailable = true;
+                for (const QString &n : unique) {
+                    const auto it = cached->constFind(n);
+                    const auto g = gelbooruCached->constFind(n);
+                    if (it != cached->constEnd()) {
+                        if (!it->category.isEmpty()) // a cached miss: no such tag
+                            r.tags.push_back({n, it->category, it->count});
+                    } else if (!gelbooru && g != gelbooruCached->constEnd() &&
+                               !g->category.isEmpty()) {
+                        r.tags.push_back({n, g->category, -1});
+                    } else {
+                        r.tags.push_back({n, QStringLiteral("unknown"), -1});
+                    }
+                }
+                done(r);
+                return;
+            }
             QStringList refresh;
             QHash<QString, gelbooru::Tag> reused; // categories taken from Gelbooru's cache
             for (const QString &n : unique) {
@@ -207,12 +226,16 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
                 QSet<QString> capped;
                 UpstreamResult failure;
                 bool failed = false;
+                bool finished = false; ///< answers can arrive synchronously (no fetcher)
             };
             auto round = std::make_shared<Round>();
             round->fresh = reused;
             const std::shared_ptr<Booru> b = booru(id);
             auto finished = std::make_shared<std::function<void()>>();
             *finished = [this, id, round, present, done, context]() {
+                if (round->finished)
+                    return;
+                round->finished = true;
                 TagsResult r;
                 r.tags = present(round->fresh, round->capped);
                 r.ok = !round->failed || !r.tags.isEmpty();
@@ -306,7 +329,7 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
                     --round->pending;
                 }
             }
-            if (round->pending == 0) // every name was over a cap
+            if (round->pending == 0) // every name was over a cap, or answered at once
                 (*finished)();
         });
 }
@@ -318,6 +341,10 @@ void SourceService::tags(const QStringList &names, Reply reply)
 
 void SourceService::tagsOn(const QString &id, const QStringList &names, Reply reply)
 {
+    if (!usable(id)) {
+        reply(unavailable(id));
+        return;
+    }
     lookupTagsOn(id, names, this, [this, id, reply, name = booruName(id)](TagsResult r) {
         if (r.unavailable) {
             reply(unavailable(id));
