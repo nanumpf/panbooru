@@ -102,6 +102,12 @@ private slots:
         const Result missing = await([&](auto cb) { collection.load("", "Date added", cb); });
         QVERIFY(!missing.ok);
         QCOMPARE(missing.code, QString("NOT_FOUND"));
+        // An id that was never set is no album, not any album.
+        CollectionController unset(tb.backend.get());
+        unset.setKind("album");
+        const Result none = await([&](auto cb) { unset.load("", "Date added", cb); });
+        QVERIFY(!none.ok);
+        QCOMPARE(none.code, QString("NOT_FOUND"));
     }
 };
 

@@ -55,3 +55,6 @@ if(APPLE)
     # AVFoundation reports through the main dispatch queue, which the offscreen platform never runs.
     set_tests_properties(videoplayback PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
 endif()
+
+# Loads the real Panbooru QML module (opening an album from the Albums page).
+target_link_libraries(tst_albumpage PRIVATE panbooru_appplugin Qt6::Quick)

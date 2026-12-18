@@ -246,6 +246,8 @@ QJsonObject listAlbumCollection(QSqlDatabase &db, const DataPaths &paths, bool s
 std::optional<QJsonObject> readAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id,
                                      bool safe, const core::BlacklistList &blacklist)
 {
+    if (id.isEmpty())
+        return std::nullopt; // loadAlbums would read every album
     const QJsonArray albums = loadAlbums(db, paths, id, safe, blacklist);
     if (albums.isEmpty())
         return std::nullopt;

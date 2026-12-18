@@ -57,6 +57,9 @@ FocusScope {
         kind: view.kind
         albumId: view.albumId
         blacklistMode: Prefs.blacklistCollectionsMode
+        // Not the view's own onAlbumIdChanged: that can run before this binding has updated, and
+        // the load would then ask for the previous (or no) album.
+        onAlbumIdChanged: view.showAlbum()
         onContentChanged: view.reload()
         // Patched in place, no reload: removed rows go, updated rows (an original arrived) swap.
         onPostsRemoved: ids => view.dropLocal(ids)
@@ -149,7 +152,17 @@ FocusScope {
     }
     onRouteChanged: applyRoute(false)
 
-    onAlbumIdChanged: if (isAlbum && albumId) { items = []; posts = []; album = null; revealed = ({}); applyRoute(true); }
+    /** Another album: start over with its posts. */
+    function showAlbum() {
+        if (!isAlbum || !albumId)
+            return;
+        items = [];
+        posts = [];
+        album = null;
+        revealed = ({});
+        applyRoute(true);
+    }
+
     function reveal(id) {
         const next = Object.assign({}, revealed);
         next[id] = true;
