@@ -14,7 +14,7 @@ namespace
 const char *const kSelect =
     "select id, name, type, query, rating, media, sort, posted_from, posted_to, created_at, "
     "updated_at, cover_saved, cover_primary, cover_support_1, cover_support_2, cover_support_3, "
-    "cover_auto_stopped, cover_unsafe, booru from saved_searches";
+    "cover_auto_stopped, cover_unsafe, booru, multi, left_out from saved_searches";
 
 /// Empty strings must bind as '' (a null QString binds as SQL NULL).
 QString text(const QString &value)
@@ -48,44 +48,14 @@ CoverColumns readCover(const QSqlQuery &q)
     return cover;
 }
 
-/// The `booru` column. A saved search has no column of its own for Multi-Booru, so it rides on
-/// this one: a single-booru search stores the booru id alone, as before; a Multi-Booru one adds
-/// `|multi` and, when boorus are left out, `|left=<id>,<id>` (sorted). Host names never hold `|`,
-/// and the unique index and duplicate detection see the whole text.
-QString booruColumn(const AppliedSearch &applied)
+/// The `left_out` column: sorted, comma-separated; empty without Multi-Booru.
+QString leftOutColumn(const AppliedSearch &applied)
 {
     if (!applied.multi)
-        return applied.booru;
-    QString out = applied.booru + QLatin1String("|multi");
-    if (!applied.leftOut.isEmpty()) {
-        QStringList left = applied.leftOut;
-        left.sort();
-        out += QLatin1String("|left=") + left.join(QLatin1Char(','));
-    }
-    return out;
-}
-
-struct BooruColumn {
-    QString booru;
-    bool multi = false;
-    QStringList leftOut;
-};
-
-BooruColumn readBooruColumn(const QString &stored)
-{
-    const QStringList parts = stored.split(QLatin1Char('|'));
-    BooruColumn out;
-    out.booru = core::booruOrGelbooru(parts.value(0));
-    for (qsizetype i = 1; i < parts.size(); ++i) {
-        if (parts.at(i) == QLatin1String("multi"))
-            out.multi = true;
-        else if (parts.at(i).startsWith(QLatin1String("left=")))
-            out.leftOut = core::normalizedBoorus(
-                parts.at(i).mid(5).split(QLatin1Char(','), Qt::SkipEmptyParts));
-    }
-    if (!out.multi)
-        out.leftOut.clear();
-    return out;
+        return QString(QLatin1String(""));
+    QStringList left = applied.leftOut;
+    left.sort();
+    return text(left.join(QLatin1Char(',')));
 }
 
 QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q, bool safe)
@@ -110,8 +80,12 @@ QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q
     const CoverContext context = buildCoverContext(db, paths, stored, {});
     const QString postedFrom = q.value(7).toString();
     const QString postedTo = q.value(8).toString();
-    const BooruColumn column = readBooruColumn(q.value(18).toString());
-    const QString booru = column.booru;
+    const QString booru = core::booruOrGelbooru(q.value(18).toString());
+    const bool multi = q.value(19).toInt() == 1;
+    const QStringList leftOut =
+        multi ? core::normalizedBoorus(q.value(20).toString().split(QLatin1Char(','),
+                                                                     Qt::SkipEmptyParts))
+              : QStringList();
     return {{"id", q.value(0).toString()},
             {"name", q.value(1).toString()},
             {"type", type},
@@ -123,8 +97,8 @@ QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q
             {"postedFrom", postedFrom},
             {"postedTo", postedTo},
             {"booru", booru},
-            {"multi", column.multi},
-            {"leftOut", toArray(column.leftOut)},
+            {"multi", multi},
+            {"leftOut", toArray(leftOut)},
             {"createdAt", double(q.value(9).toLongLong())},
             {"updatedAt", double(q.value(10).toLongLong())},
             {"cover", presentCover(cover, QStringLiteral("applied-query"), {}, context)},
@@ -140,8 +114,8 @@ QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q
                                         {"postedFrom", postedFrom},
                                         {"postedTo", postedTo},
                                         {"booru", booru},
-                                        {"multi", column.multi},
-                                        {"leftOut", toArray(column.leftOut)}}}};
+                                        {"multi", multi},
+                                        {"leftOut", toArray(leftOut)}}}};
 }
 
 QSqlQuery findApplied(QSqlDatabase &db, const AppliedSearch &applied)
@@ -149,10 +123,11 @@ QSqlQuery findApplied(QSqlDatabase &db, const AppliedSearch &applied)
     QSqlQuery q = exec(db,
                        QString::fromLatin1(kSelect) +
                            " where query = ? and rating = ? and media = ? and sort = ? and "
-                           "posted_from = ? and posted_to = ? and booru = ?",
+                           "posted_from = ? and posted_to = ? and booru = ? and multi = ? and "
+                           "left_out = ?",
                        {text(applied.query), jsonList(applied.rating), jsonList(applied.media),
                         applied.sort, text(applied.postedFrom), text(applied.postedTo),
-                        booruColumn(applied)});
+                        applied.booru, applied.multi ? 1 : 0, leftOutColumn(applied)});
     return q;
 }
 
@@ -230,13 +205,13 @@ Result createSavedSearch(QSqlDatabase &db, const DataPaths &paths, const Applied
     const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QSqlQuery insert(db);
     insert.prepare("insert into saved_searches (id, name, type, query, rating, media, sort, "
-                   "posted_from, posted_to, booru, cover_saved, created_at, updated_at) values (?, "
-                   "?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)");
+                   "posted_from, posted_to, booru, multi, left_out, cover_saved, created_at, "
+                   "updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)");
     for (const QVariant &v :
          QVariantList{id, name, type.isEmpty() ? QStringLiteral("search") : type,
                       text(applied.query), jsonList(applied.rating), jsonList(applied.media),
                       applied.sort, text(applied.postedFrom), text(applied.postedTo),
-                      booruColumn(applied), now, now})
+                      applied.booru, applied.multi ? 1 : 0, leftOutColumn(applied), now, now})
         insert.addBindValue(v);
     if (!insert.exec()) {
         qWarning("saved search insert failed: %s", qPrintable(insert.lastError().text()));

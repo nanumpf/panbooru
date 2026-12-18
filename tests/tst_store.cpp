@@ -20,9 +20,22 @@ using namespace panbooru;
 
 namespace
 {
+/// Turns a migrated database back into a version-13 one.
+void undoVersion14(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    QVERIFY(q.exec("drop index saved_searches_applied"));
+    QVERIFY(q.exec("alter table saved_searches drop column multi"));
+    QVERIFY(q.exec("alter table saved_searches drop column left_out"));
+    QVERIFY(q.exec("create unique index saved_searches_applied on saved_searches (query, rating, "
+                   "media, sort, posted_from, posted_to, booru)"));
+    QVERIFY(q.exec("delete from schema_migrations where version = 14"));
+}
+
 /// Version 13 changed only data: forgetting it is enough to run it again.
 void undoVersion13(QSqlDatabase &db)
 {
+    undoVersion14(db);
     QSqlQuery q(db);
     QVERIFY(q.exec("delete from schema_migrations where version = 13"));
 }
@@ -188,7 +201,7 @@ private slots:
             // A new library has nothing to keep.
             QVERIFY2(store::migrate(db, &err, dir.path()), qPrintable(err));
             QVERIFY(QDir(dir.path()).entryList({"*backup*"}).isEmpty());
-            undoVersion13(db);
+            undoVersion14(db);
 
             // Without room for the copy, nothing is migrated.
             QVERIFY(!store::migrate(db, &err, dir.filePath("missing")));
@@ -207,10 +220,47 @@ private slots:
         QSqlDatabase::removeDatabase("backup-check");
     }
 
+    // Schema 14: saved searches gain `multi` and `left_out`; rows keep their content and identity.
+    void v14AddsMultiBooruToSavedSearches()
+    {
+        TestBackend tb;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            undoVersion14(db);
+            QSqlQuery q(db);
+            QVERIFY(q.exec("insert into saved_searches (id, name, type, query, rating, media, sort, "
+                           "posted_from, posted_to, booru, cover_saved, created_at, updated_at) "
+                           "values ('s1', 'Sky', 'search', 'sky', '[]', '[]', 'Newest', '', '', "
+                           "'rule34.xxx', 0, 1, 2)"));
+            QString err;
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            QVERIFY(q.exec("select name, query, booru, multi, left_out, created_at "
+                           "from saved_searches where id = 's1'"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toString(), QString("Sky"));
+            QCOMPARE(q.value(1).toString(), QString("sky"));
+            QCOMPARE(q.value(2).toString(), QString("rule34.xxx"));
+            QCOMPARE(q.value(3).toInt(), 0);
+            QCOMPARE(q.value(4).toString(), QString());
+            QCOMPARE(q.value(5).toInt(), 1);
+            q.finish();
+            // The index has both columns: the same search with Multi-Booru is another row, and
+            // the same one twice is refused.
+            const QString insert = "insert into saved_searches (id, name, type, query, rating, "
+                                   "media, sort, posted_from, posted_to, booru, multi, left_out, "
+                                   "cover_saved, created_at, updated_at) values ('%1', 'n', "
+                                   "'search', 'sky', '[]', '[]', 'Newest', '', '', 'rule34.xxx', "
+                                   "%2, '%3', 0, 1, 2)";
+            QVERIFY(q.exec(insert.arg("s2", "1", "")));
+            QVERIFY(q.exec(insert.arg("s3", "1", "a.org")));
+            QVERIFY(!q.exec(insert.arg("s4", "1", "a.org")));
+            QVERIFY(!q.exec(insert.arg("s5", "0", "")));
+        });
+    }
+
     void tagSafetyTables()
     {
         TestBackend tb;
-        QCOMPARE(store::latestVersion(), 13);
+        QCOMPARE(store::latestVersion(), 14);
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
             QSqlQuery q(db);
             QVERIFY(q.exec("insert into tag_safety values ('gelbooru', 'hat', 10, 100, 1)"));

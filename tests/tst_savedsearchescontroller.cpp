@@ -199,15 +199,16 @@ private slots:
             multis += saved.model()->get(row).value("multi").toBool() ? 1 : 0;
         QCOMPARE(multis, 2);
 
-        // A saved search made before Multi-Booru keeps its stored form.
-        QString booruColumn;
+        // The booru column holds the booru alone; Multi-Booru has its own columns.
+        QStringList rows;
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
             QSqlQuery q(db);
-            q.exec(QString("select booru from saved_searches where id = '%1'").arg(singleId));
-            if (q.next())
-                booruColumn = q.value(0).toString();
+            q.exec("select booru, multi, left_out from saved_searches order by multi, left_out");
+            while (q.next())
+                rows << q.value(0).toString() + "/" + q.value(1).toString() + "/" +
+                            q.value(2).toString();
         });
-        QCOMPARE(booruColumn, QString("gelbooru"));
+        QCOMPARE(rows, (QStringList{"gelbooru/0/", "gelbooru/1/", "gelbooru/1/rule34.xxx,safebooru.org"}));
         QVERIFY(!await([&](auto cb) { saved.createSaved({{"query", "x"}, {"multi", "yes"}}, cb); }).ok);
     }
 
