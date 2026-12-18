@@ -3,9 +3,11 @@
 #include "backend/jobs/jobservice.h"
 #include "backend/jobs/originalstore.h"
 #include "backend/source/booruregistry.h"
+#include "backend/source/gelbooruclient.h"
 #include "backendtestutil.h"
 #include "core/downloadmanifest.h"
 #include "core/embedxmp.h"
+#include "heldsecretstore.h"
 #include "jobsfakes.h"
 #include "svccall.h"
 
@@ -847,6 +849,44 @@ private slots:
         QVERIFY2(postTags(*fake).last().contains("id:<1050"), qPrintable(postTags(*fake).last()));
         for (const QUrl &url : fake->urls)
             QCOMPARE(url.host(), QStringLiteral("safebooru.org"));
+    }
+
+    // At launch a booru's keys are read after the downloads resume: a recovered download on a
+    // booru that needs them waits for them instead of failing.
+    void recoveredDownloadWaitsForPendingKeys()
+    {
+        jobstest::DataDir data;
+        Upstream up;
+        up.host = "rule34.xxx";
+        up.total = 30;
+        const QString folder = m_out.path() + "/pending-keys";
+        const backend::BooruSecretKeys keys = backend::secretKeys("rule34.xxx");
+        QString id;
+        {
+            auto b = data.open();
+            addBooru(*b, "rule34.xxx");
+            QVERIFY(b->secrets().set(keys.userId, "7"));
+            QVERIFY(b->secrets().set(keys.apiKey, "k"));
+            FakeFetcher *fake = install(*b, up);
+            fake->hold = true;
+            id = create(*b, request(folder, {{"booru", "rule34.xxx"}}));
+            QTRY_COMPARE(fake->pending.size(), 1);
+            QCOMPARE(stateOf(*b, id), QStringLiteral("running"));
+        }
+        auto held = std::make_unique<HeldSecretStore>(data.paths().root + "/secrets.json");
+        HeldSecretStore *store = held.get();
+        store->holding = true;
+        auto b = std::make_unique<Backend>(data.paths(), std::move(held));
+        QString err;
+        QVERIFY2(b->open(&err), qPrintable(err));
+        FakeFetcher *fake = install(*b, up);
+        QTest::qWait(150);
+        QVERIFY(fake->requests.isEmpty());
+        QCOMPARE(stateOf(*b, id), QStringLiteral("running"));
+        store->release();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(mediaFiles(folder).size(), 30);
+        QCOMPARE(fake->requests.first().queryItemValue("api_key"), QStringLiteral("k"));
     }
 
     void unsupportedQueryIsRefused()

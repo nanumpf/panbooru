@@ -287,10 +287,14 @@ bool BooruRegistry::usable(const QString &id, bool safe) const
     // Gelbooru searches without a key today; that stays.
     if (id == core::kGelbooru || !e->profile.needsKey)
         return true;
+    // A key still being read is not missing: requests wait for it (GelbooruClient). Only one
+    // read and absent, or whose read failed, is.
     const BooruSecretKeys keys = secretKeys(id);
     SecretStore &secrets = backend().secrets();
-    return secrets.readable(keys.userId) && secrets.readable(keys.apiKey) &&
-           !secrets.get(keys.userId).isEmpty() && !secrets.get(keys.apiKey).isEmpty();
+    const auto there = [&secrets](const QString &key) {
+        return secrets.pending(key) || (secrets.readable(key) && !secrets.get(key).isEmpty());
+    };
+    return there(keys.userId) && there(keys.apiKey);
 }
 
 QString BooruRegistry::defaultBooru(bool safe) const

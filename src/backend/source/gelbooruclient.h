@@ -9,6 +9,7 @@
 #include <QPair>
 #include <QString>
 #include <QUrl>
+#include <chrono>
 #include <functional>
 
 namespace panbooru::backend
@@ -90,7 +91,8 @@ public:
     /// prompt), nothing is sent and `done` gets Reason::Credentials: a configured account never
     /// silently falls back to anonymous. While the keys are still being read
     /// (`SecretStore::pending`, e.g. right after the client was built) the request waits for them
-    /// without blocking; if the client is destroyed meanwhile, `done` gets Reason::Unavailable.
+    /// without blocking, at most `keyWaitCap` (then Reason::Credentials); if the client is
+    /// destroyed meanwhile, `done` gets Reason::Unavailable.
     void request(const Params &params, QObject *context, std::function<void(UpstreamResult)> done,
                  const Credentials *override = nullptr);
 
@@ -111,6 +113,10 @@ public:
     /// client nothing is sent and `done` gets Reason::Invalid.
     void requestAutocomplete(const QString &text, QObject *context,
                              std::function<void(UpstreamResult)> done);
+
+    /// How long a request waits for keys still being read; 30 s unless a test sets it.
+    std::chrono::milliseconds keyWaitCap() const { return m_keyWaitCap; }
+    void setKeyWaitCap(std::chrono::milliseconds cap) { m_keyWaitCap = cap; }
 
     /// When a request other than a background one was last sent (ms since epoch, 0 = never).
     qint64 lastForegroundRequestMs() const { return m_lastForegroundMs; }
@@ -134,6 +140,7 @@ private:
     Backend &m_backend;
     core::BooruProfile m_profile;
     qint64 m_lastForegroundMs = 0;
+    std::chrono::milliseconds m_keyWaitCap{30000};
 };
 
 } // namespace panbooru::backend

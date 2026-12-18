@@ -5,6 +5,7 @@
 #include "backend/source/booruregistry.h"
 #include "backend/source/gelbooruclient.h"
 #include "backendtestutil.h"
+#include "heldsecretstore.h"
 #include "core/booruprofile.h"
 #include "svccall.h"
 
@@ -39,31 +40,6 @@ public:
     {
         destinations = list;
         ++calls;
-    }
-};
-
-/// A file store whose keys can be held "being read", with the waits for them kept by the test.
-class HeldSecretStore : public FileSecretStore
-{
-public:
-    using FileSecretStore::FileSecretStore;
-    bool holding = false;
-    QList<std::function<void()>> waits;
-    bool readable(const QString &) const override { return !holding; }
-    bool pending(const QString &key) const override
-    {
-        return holding && key.startsWith(QLatin1String("booru."));
-    }
-    void whenLoaded(const QStringList &, QObject *, std::function<void()> done) override
-    {
-        waits.append(std::move(done));
-    }
-    void release()
-    {
-        holding = false;
-        const auto all = std::exchange(waits, {});
-        for (const auto &w : all)
-            w();
     }
 };
 
@@ -607,6 +583,39 @@ private slots:
         store->release();
         QCOMPARE(changes, 4);
         QVERIFY(store->waits.isEmpty());
+    }
+
+    // Keys still being read at launch are not missing: the booru stays usable and the default,
+    // so views, searches and recovered jobs on it go ahead and wait for the keys. Only keys read
+    // and absent, or a failed read, make it unusable.
+    void pendingKeysAreNotMissing()
+    {
+        Library lib;
+        lib.open();
+        QVERIFY(lib.add(knownBooru("rule34.xxx")).ok);
+        const BooruSecretKeys keys = secretKeys("rule34.xxx");
+        QVERIFY(lib.backend->secrets().set(keys.userId, "7"));
+        QVERIFY(lib.backend->secrets().set(keys.apiKey, "k"));
+        QVERIFY(lib.setDefault("rule34.xxx").ok);
+
+        auto owned = std::make_unique<HeldSecretStore>(lib.paths().root + "/secrets.json");
+        HeldSecretStore *store = owned.get();
+        store->holding = true;
+        lib.open(std::move(owned));
+        QVERIFY(store->pending(keys.apiKey));
+        QVERIFY(lib.registry()->usable("rule34.xxx", false));
+        QCOMPARE(lib.registry()->defaultBooru(false), QStringLiteral("rule34.xxx"));
+        store->release();
+        QVERIFY(lib.registry()->usable("rule34.xxx", false));
+        QCOMPARE(lib.registry()->defaultBooru(false), QStringLiteral("rule34.xxx"));
+
+        store->failing = true;
+        QVERIFY(!lib.registry()->usable("rule34.xxx", false));
+        QCOMPARE(lib.registry()->defaultBooru(false), QStringLiteral("gelbooru"));
+        store->failing = false;
+        QVERIFY(store->remove(keys.apiKey));
+        QVERIFY(!lib.registry()->usable("rule34.xxx", false));
+        QCOMPARE(lib.registry()->defaultBooru(false), QStringLiteral("gelbooru"));
     }
 
     void credentialsChangedRefreshesUsable()

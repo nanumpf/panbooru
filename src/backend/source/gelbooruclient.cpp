@@ -10,6 +10,8 @@
 #include <QJsonDocument>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QTimer>
+#include <utility>
 
 namespace panbooru::backend
 {
@@ -110,20 +112,34 @@ void GelbooruClient::send(const Params &params, Format format, QObject *context,
         SecretStore &secrets = m_backend.secrets();
         const BooruSecretKeys keys = secretKeys(m_profile.id);
         if (secrets.pending(keys.userId) || secrets.pending(keys.apiKey)) {
-            // The keys are still being read on the loader thread (a client built just now):
-            // send once they are in. A client destroyed meanwhile answers Unavailable.
+            // The keys are still being read on the loader thread (a client built just now, or
+            // the app just started): send once they are in, or answer Credentials after
+            // `keyWaitCap` (an unanswered keychain prompt). A client destroyed meanwhile answers
+            // Unavailable.
             QPointer<GelbooruClient> self(this);
-            secrets.whenLoaded(
-                {keys.userId, keys.apiKey}, context ? context : this,
-                [self, params, format, context, maxBytes, done = std::move(done)]() mutable {
-                    if (!self) {
-                        UpstreamResult r;
-                        r.reason = UpstreamResult::Reason::Unavailable;
-                        done(r);
-                        return;
-                    }
-                    self->send(params, format, context, std::move(done), nullptr, maxBytes);
-                });
+            auto answered = std::make_shared<bool>(false);
+            auto callback = std::make_shared<std::function<void(UpstreamResult)>>(std::move(done));
+            QObject *target = context ? context : this;
+            secrets.whenLoaded({keys.userId, keys.apiKey}, target,
+                               [self, params, format, context, maxBytes, answered, callback] {
+                                   if (std::exchange(*answered, true))
+                                       return;
+                                   if (!self) {
+                                       UpstreamResult r;
+                                       r.reason = UpstreamResult::Reason::Unavailable;
+                                       (*callback)(r);
+                                       return;
+                                   }
+                                   self->send(params, format, context, std::move(*callback),
+                                              nullptr, maxBytes);
+                               });
+            QTimer::singleShot(m_keyWaitCap, target, [answered, callback] {
+                if (std::exchange(*answered, true))
+                    return;
+                UpstreamResult r;
+                r.reason = UpstreamResult::Reason::Credentials;
+                (*callback)(r);
+            });
             return;
         }
         credentials = storedCredentials();

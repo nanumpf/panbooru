@@ -1,7 +1,9 @@
 #include "backend/jobs/collectionimportservice.h"
 #include "backend/source/booruregistry.h"
+#include "backend/source/gelbooruclient.h"
 #include "svccall.h"
 #include "jobsfakes.h"
+#include "heldsecretstore.h"
 
 #include <QtTest>
 
@@ -314,6 +316,44 @@ private slots:
         QCOMPARE(fake->pids(), (QList<int>{0, 1, 2}));
         QCOMPARE(fake->urls.last().host(), QString("safebooru.org"));
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 45);
+    }
+
+    // At launch a booru's keys are read after the imports resume: a recovered import on a booru
+    // that needs them waits for them instead of failing.
+    void recoveredImportWaitsForPendingKeys()
+    {
+        DataDir data;
+        const BooruSecretKeys keys = secretKeys("rule34.xxx");
+        const auto pages = [](const QUrlQuery &q) -> std::optional<QByteArray> {
+            return booruPostsPage("rule34.xxx", q.queryItemValue("pid").toInt(), 25);
+        };
+        QString id;
+        {
+            auto backend = data.open();
+            addBooru(*backend, "rule34.xxx");
+            QVERIFY(backend->secrets().set(keys.userId, "7"));
+            QVERIFY(backend->secrets().set(keys.apiKey, "k"));
+            FakeFetcher *fake = install(*backend, pages);
+            fake->hold = true;
+            QJsonObject body = importBody("favorite", "gelbooru", "cat");
+            body.insert("booru", "rule34.xxx");
+            id = create(*backend, body);
+            QTRY_COMPARE(fake->pending.size(), 1);
+        }
+        auto held = std::make_unique<HeldSecretStore>(data.paths().root + "/secrets.json");
+        HeldSecretStore *store = held.get();
+        store->holding = true;
+        auto backend = std::make_unique<Backend>(data.paths(), std::move(held));
+        QString err;
+        QVERIFY2(backend->open(&err), qPrintable(err));
+        FakeFetcher *fake = install(*backend, pages);
+        QTest::qWait(150);
+        QVERIFY(fake->requests.isEmpty());
+        QVERIFY(stateOf(*backend, id) != QString("failed"));
+        store->release();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 25);
+        QCOMPARE(fake->requests.first().queryItemValue("api_key"), QString("k"));
     }
 
     void removedMidImportFails()

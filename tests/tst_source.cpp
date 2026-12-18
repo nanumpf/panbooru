@@ -9,6 +9,7 @@
 #include "core/booruquery.h"
 #include "libraryutil.h"
 #include "fakehttpserver.h"
+#include "heldsecretstore.h"
 
 #include <QElapsedTimer>
 #include <QFile>
@@ -1085,6 +1086,84 @@ private slots:
             QCOMPARE(server.requests().size(), 1);
             QVERIFY(!queryOf(server.requests().first()).hasQueryItem("api_key"));
         }
+    }
+
+    // A request waits for keys being read at most the client's cap (30 s by default), then
+    // answers Credentials without sending; the keys arriving later change nothing.
+    void keyWaitIsCapped()
+    {
+        QTemporaryDir dir;
+        auto backend = slowKeychainBackend(dir, false);
+        const auto safe = knownBooru("safebooru.org");
+        backend->fetcher()->setDestinations({DestinationOptions::forProfile(safe)});
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        qobject_cast<GelbooruFetcher *>(backend->fetcher())
+            ->setTestHostOverride("safebooru.org", QUrl(server.baseUrl()));
+
+        GelbooruClient client(*backend, safe);
+        QCOMPARE(client.keyWaitCap(), std::chrono::milliseconds(30000));
+        client.setKeyWaitCap(std::chrono::milliseconds(20));
+        int answers = 0;
+        const UpstreamResult u = awaitUpstream([&](auto done) {
+            client.request({{"s", "post"}, {"q", "index"}}, &client,
+                           [&answers, done](UpstreamResult r) {
+                               ++answers;
+                               done(r);
+                           });
+        });
+        QCOMPARE(int(u.reason), int(UpstreamResult::Reason::Credentials));
+        QTRY_VERIFY(backend->secrets().readable(secretKeys(safe.id).apiKey));
+        QTest::qWait(50);
+        QCOMPARE(answers, 1);
+        QCOMPARE(server.requests().size(), 0);
+    }
+
+    // At launch another booru's keys are read after the registry's load: a search on a booru
+    // that needs them goes ahead and waits for them, it is not BOORU_UNAVAILABLE.
+    void searchDuringKeyLoadWaitsForTheKeys()
+    {
+        QTemporaryDir dir;
+        const DataPaths paths{dir.path() + "/data", dir.path() + "/cache"};
+        const QString secretsFile = dir.path() + "/held.json";
+        const auto rule34 = knownBooru("rule34.xxx");
+        const auto open = [&](bool holding, HeldSecretStore **out) {
+            auto store = std::make_unique<HeldSecretStore>(secretsFile);
+            store->holding = holding;
+            *out = store.get();
+            auto backend = std::make_unique<Backend>(paths, std::move(store));
+            QString err;
+            if (!backend->open(&err))
+                qFatal("backend open failed: %s", qPrintable(err));
+            waitForBoorus(*backend);
+            return backend;
+        };
+        HeldSecretStore *store = nullptr;
+        {
+            auto backend = open(false, &store);
+            QVERIFY(runOn(*backend, &BooruRegistry::add, rule34, QByteArray()).ok);
+            QVERIFY(store->set(secretKeys(rule34.id).userId, kUser));
+            QVERIFY(store->set(secretKeys(rule34.id).apiKey, kKey));
+        }
+        auto backend = open(true, &store);
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("rule34.xxx/posts.xml"));
+        });
+        qobject_cast<GelbooruFetcher *>(backend->fetcher())
+            ->setTestHostOverride(rule34.apiHost, QUrl(server.baseUrl()));
+        std::optional<Result> result;
+        backend->service<SourceService>()->searchOn(
+            rule34.id, "a", {}, 0, panbooru::core::BlacklistList(),
+            Reply([&result](const Result &r) { result = r; }));
+        QTest::qWait(50);
+        QVERIFY(!result);
+        QCOMPARE(server.requests().size(), 0);
+        store->release();
+        QTRY_VERIFY(result);
+        QVERIFY2(result->ok, qPrintable(result->message));
+        QCOMPARE(server.requests().size(), 1);
+        QCOMPARE(queryOf(server.requests().first()).queryItemValue("api_key"), kKey);
     }
 
     // A client destroyed while its request waits for the keys: the caller still gets an answer
