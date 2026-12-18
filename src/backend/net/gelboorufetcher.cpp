@@ -3,6 +3,8 @@
 #include "backend/log.h"
 #include "core/postkey.h"
 
+#include <QTimer>
+#include <utility>
 #include <QDateTime>
 #include <QFile>
 #include <QHostInfo>
@@ -249,6 +251,23 @@ void GelbooruFetcher::recordSuccess(const Job &job)
     Q_EMIT rateLimitChanged(job.kind);
 }
 
+bool GelbooruFetcher::paced(const Job &job) const
+{
+    return job.kind == FetchKind::Api && job.booru != core::kGelbooru &&
+           (m_paceOverridden || !m_overrides.contains(job.url.host()));
+}
+
+qint64 GelbooruFetcher::takeApiSlot(const QString &booru)
+{
+    // Turns are `m_apiPaceMs` apart; an idle booru has saved up `m_apiBurst` of them.
+    const qint64 now = nowMs();
+    qint64 &next = m_apiNextTurnMs[booru];
+    next = qMax(next, now);
+    const qint64 wait = qMax<qint64>(0, next - now - (m_apiBurst - 1) * m_apiPaceMs);
+    next += m_apiPaceMs;
+    return wait;
+}
+
 void GelbooruFetcher::fetch(const QUrl &url, FetchKind kind, QObject *context, Done done,
                             qint64 maxBytes)
 {
@@ -352,6 +371,13 @@ void GelbooruFetcher::begin(std::shared_ptr<Job> job)
         finish(job, r);
         return;
     }
+    if (paced(*job) && !std::exchange(job->hasSlot, true)) {
+        if (const qint64 wait = takeApiSlot(job->booru); wait > 0) {
+            QTimer::singleShot(wait, this, [this, job] { begin(job); });
+            return;
+        }
+    }
+    job->hasSlot = false; // asking again takes a new turn
     job->sentAtMs = nowMs();
     const QString host = job->url.host();
     if (const auto override = m_overrides.constFind(host); override != m_overrides.constEnd()) {
@@ -551,6 +577,12 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
             r.errorCode = QStringLiteral("POLICY_REJECTED");
             r.error = QStringLiteral("Destination rejected (redirect)");
             finish(job, r);
+            return;
+        }
+        if (status == 404 && paced(*job) && job->busyRetries < kBusyRetries) {
+            // How these sites say "too many requests" (see `kApiPaceMs`).
+            ++job->busyRetries;
+            QTimer::singleShot(m_busyRetryMs, this, [this, job] { begin(job); });
             return;
         }
         if (status == 429 || (status >= 500 && status < 600)) {

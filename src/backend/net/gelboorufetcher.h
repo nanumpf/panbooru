@@ -70,6 +70,15 @@ public:
     /// Replaces DNS resolution (synchronous, for deterministic policy tests).
     void setTestResolver(std::function<QList<QHostAddress>(const QString &)> resolver);
     void setTestMediaConnectionBudget(qint64 bytes) { m_mediaBudget = bytes; }
+    /// Paces API requests to overridden hosts too (they are sent at once otherwise), with these
+    /// values: see `kApiPaceMs`.
+    void setTestApiPacing(qint64 paceMs, int burst, qint64 busyRetryMs)
+    {
+        m_paceOverridden = true;
+        m_apiPaceMs = paceMs;
+        m_apiBurst = burst;
+        m_busyRetryMs = busyRetryMs;
+    }
     /// How many times media moved to a fresh manager.
     int testMediaGeneration() const { return m_mediaGeneration; }
     /// Media managers alive: current ones, successors opened ahead and retired ones with
@@ -82,6 +91,16 @@ public:
     /// image hosts serve a connection at several MB/s for its first 20 to 40 MB and at about
     /// 0.6 MB/s after that, so a long download on one connection crawls.
     static constexpr qint64 kMediaConnectionBudget = 16 * 1024 * 1024;
+
+    /// API requests to a booru other than Gelbooru are spaced: `kApiBurst` may go at once, then
+    /// one every `kApiPaceMs`. xbooru.com answers more than about 17 at once, or 5 a second
+    /// after that, with a plain 404 (measured 18 December 2026); its sister sites are assumed
+    /// to do the same. Such a 404 is asked again up to `kBusyRetries` times, `kBusyRetryMs`
+    /// apart, before it is reported.
+    static constexpr qint64 kApiPaceMs = 250;
+    static constexpr int kApiBurst = 8;
+    static constexpr int kBusyRetries = 2;
+    static constexpr qint64 kBusyRetryMs = 1000;
 
 Q_SIGNALS:
     /// Any booru's state for `kind` changed.
@@ -106,6 +125,8 @@ private:
         QPointer<QNetworkReply> reply;
         std::atomic_bool aborted = false;
         qint64 sentAtMs = 0; ///< When the request passed the rate-limit check.
+        bool hasSlot = false; ///< waited for its turn (`takeApiSlot`)
+        int busyRetries = 0;  ///< times a 404 was asked again
     };
     struct State {
         qint64 nextAllowedMs = 0;
@@ -124,6 +145,10 @@ private:
     /// flight when the last failure was counted only extends the wait, it does not double it.
     void recordFailure(const Job &job, qint64 retryAfterMs);
     void recordSuccess(const Job &job);
+    /// True for an API request to a booru other than Gelbooru (once routed).
+    bool paced(const Job &job) const;
+    /// Takes `booru`'s next API turn; how long the request has to wait for it.
+    qint64 takeApiSlot(const QString &booru);
 
     /// The manager for the next media request (a manager's connections are its own). `ranged`:
     /// a request for a part of a video. Video data fills a connection, and an answer on the same
@@ -165,6 +190,11 @@ private:
     qint64 m_backoffCapMs = 5 * 60 * 1000;
     int m_timeoutMs = 30000;
     QHash<QString, QUrl> m_overrides; ///< test host overrides: host to target
+    QHash<QString, qint64> m_apiNextTurnMs; ///< per booru: when the turn after the last taken is
+    qint64 m_apiPaceMs = kApiPaceMs;
+    int m_apiBurst = kApiBurst;
+    qint64 m_busyRetryMs = kBusyRetryMs;
+    bool m_paceOverridden = false;
     std::function<QList<QHostAddress>(const QString &)> m_resolver;
 };
 

@@ -188,6 +188,55 @@ private slots:
         QCOMPARE(run(f, kApi).errorCode, QString("NETWORK"));
     }
 
+    /// Other boorus' API requests are spaced; Gelbooru's and media are not.
+    void otherBoorusApiIsPaced()
+    {
+        FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(200, "{}"); });
+        GelbooruFetcher f;
+        f.setDestinations(twoBoorus());
+        f.setTestHostOverride("tbib.org", QUrl(server.baseUrl()));
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        f.setTestApiPacing(100, 2, 50); // two at once, then one every 100 ms
+        const auto timeFor = [&](const QUrl &url, FetchKind kind, int count) {
+            QElapsedTimer timer;
+            timer.start();
+            int done = 0;
+            for (int i = 0; i < count; ++i)
+                f.fetch(url, kind, this, [&](const FetchResult &r) { done += r.ok() ? 1 : 0; });
+            if (!QTest::qWaitFor([&] { return done == count; }, 5000))
+                return qint64(-1);
+            return timer.elapsed();
+        };
+        // The third to fifth wait 100, 200 and 300 ms.
+        const qint64 paced = timeFor(kTbibApi, FetchKind::Api, 5);
+        QVERIFY2(paced >= 280 && paced < 2000, qPrintable(QString::number(paced)));
+        const qint64 gelbooru = timeFor(kApi, FetchKind::Api, 5);
+        QVERIFY2(gelbooru >= 0 && gelbooru < 250, qPrintable(QString::number(gelbooru)));
+        const qint64 media = timeFor(kTbibMedia, FetchKind::Media, 5);
+        QVERIFY2(media >= 0 && media < 250, qPrintable(QString::number(media)));
+    }
+
+    /// xbooru.com answers too many requests with a 404: asked again, twice at most.
+    void otherBoorus404IsAskedAgain()
+    {
+        int failing = 1;
+        FakeHttpServer server([&](const FakeRequest &) {
+            return failing-- > 0 ? FakeResponse::json(404, "nope") : FakeResponse::json(200, "{}");
+        });
+        GelbooruFetcher f;
+        f.setDestinations(twoBoorus());
+        f.setTestHostOverride("tbib.org", QUrl(server.baseUrl()));
+        f.setTestApiPacing(1, 8, 20);
+        QVERIFY(run(f, kTbibApi).ok());
+        QCOMPARE(server.requests().size(), 2);
+
+        failing = 100;
+        const FetchResult r = run(f, kTbibApi);
+        QCOMPARE(r.errorCode, QString("HTTP_404"));
+        QCOMPARE(server.requests().size(), 2 + 1 + GelbooruFetcher::kBusyRetries);
+        QVERIFY(!f.rateLimit(FetchKind::Api, "tbib.org").limited);
+    }
+
     void httpErrorKeepsStatus()
     {
         FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(404, "{}"); });

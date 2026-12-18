@@ -148,7 +148,9 @@ Found on 18 December 2026: the XML reply writes a General post's rating as `q`, 
 Questionable; only the JSON reply names it (`general`). A booru measured to do this
 (`BooruProfile::jsonRatings`) has each page that holds a `q` post asked a second time as JSON, and
 the `q` ratings are taken from there. If that second answer fails, the page fails. Xbooru also
-answers bursts of requests (about a dozen in a second) with HTTP 404.
+answers more than about 17 requests at once, or 5 a second after that, with HTTP 404. API requests
+to boorus other than Gelbooru are therefore spaced (8 at once, then one every 250 ms), and such a
+404 is asked again twice, a second apart.
 
 So each booru has a small **profile**: API host, media hosts, response format (XML for these, JSON
 for Gelbooru), OR style or none, ratings, and whether a key is required.
