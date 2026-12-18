@@ -24,8 +24,9 @@ class SourceService;
 ///   boorus        [{id, name, icon, enabled, isDefault, needsKey, configured, removable}], in
 ///                 Settings order (Gelbooru first). `removable` is false for Gelbooru and the
 ///                 default.
-///   usable        [{id, name, icon}]: the boorus a search may use in the held workspace (its safe
-///                 mode decides whether General is required).
+///   usable        [{id, name, icon}]: the boorus a search may use in the held workspace (a safe
+///                 one: Gelbooru only).
+///   gelbooruOnly  the held workspace is safe, so it searches Gelbooru only.
 ///   defaultBooru  the default when usable, else the first usable booru; "" when none is.
 ///   busy          an `add` from here is running.
 ///   entry(id)     {id, name, icon}, also for a booru switched off; {} when unknown.
@@ -43,6 +44,7 @@ class BoorusController : public QObject, public panbooru::app::BackendClient
     Q_PROPERTY(QVariantList boorus READ boorus NOTIFY boorusChanged)
     Q_PROPERTY(QVariantList usable READ usable NOTIFY boorusChanged)
     Q_PROPERTY(QString defaultBooru READ defaultBooru NOTIFY boorusChanged)
+    Q_PROPERTY(bool gelbooruOnly READ gelbooruOnly NOTIFY boorusChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
 
 public:
@@ -55,6 +57,7 @@ public:
     QVariantList boorus() const { return m_boorus; }
     QVariantList usable() const { return m_usable; }
     QString defaultBooru() const { return m_default; }
+    bool gelbooruOnly() const { return m_gelbooruOnly; }
     bool busy() const { return m_busy; }
 
     Q_INVOKABLE void add(const QString &address, const QString &userId, const QString &apiKey);
@@ -85,6 +88,7 @@ private:
     QVariantList m_boorus;
     QVariantList m_usable;
     QString m_default;
+    bool m_gelbooruOnly = false;
     QHash<QString, QVariantMap> m_entries; ///< {id, name, icon} by id
     bool m_busy = false;
     QList<QMetaObject::Connection> m_connections;

@@ -158,7 +158,7 @@ public:
     QString booruName(const QString &booru) const;
     /// Why `booru` can't be asked, as a sentence naming it: "<name> is switched off", "<id> was
     /// removed" (also for one never added), "<name> needs its user id and API key", and with
-    /// `safe` "<name> can't be used in a safe workspace" (no General rating). Empty when it can
+    /// `safe` "Safe workspaces search Gelbooru only" (any other booru). Empty when it can
     /// be asked (BooruRegistry::usable).
     QString unusableReason(const QString &booru, bool safe = false) const;
     /// The error result for an upstream failure (also used by NotesService), naming the booru.
@@ -206,6 +206,8 @@ private:
     /// Drops the boorus that are gone or switched off.
     void boorusChanged();
     bool usable(const QString &booru) const;
+    /// BOORU_UNAVAILABLE: "<name> isn't available"; in a safe workspace, for any booru but
+    /// Gelbooru, "Safe workspaces search Gelbooru only".
     Result unavailable(const QString &booru) const;
     /// Asks the booru for tag `name` (`name=`), now or once fewer than 4 are out, or joins a
     /// lookup of that name already queued or out. False when the booru's queue is full.

@@ -92,8 +92,11 @@ credentials, a default choice, and **Add booru**.
   booru can't be switched off or removed until another is chosen.
 - A view or saved search whose booru is off, removed or not usable in a safe workspace keeps its
   booru and shows the normal empty state with the reason and a way to pick another. It never falls
-  back on its own. In a safe workspace where the default isn't usable, new searches use the first
-  usable booru in Settings order.
+  back on its own.
+- **A safe workspace searches Gelbooru only** (owner's decision, 18 December, for now): no other
+  booru is asked there, whatever ratings it has. Its new searches use Gelbooru, a view on another
+  booru says "Safe workspaces search Gelbooru only" with a "Search Gelbooru" button, and Settings'
+  Boorus section says so at the top.
 
 ## The feed
 
@@ -153,8 +156,8 @@ for Gelbooru), OR style or none, ratings, and whether a key is required.
 - **Unsupported syntax** marks the booru as failed for that search. An OR group is never flattened.
 - **Ratings:** sites without Gelbooru's four ratings have `safe`, which can contain what Gelbooru
   calls Sensitive. `safe` therefore counts as **Sensitive**, and only `general` as General (owner's
-  decision). A safe workspace thus shows only posts marked `general`; boorus without that rating are
-  not usable in it.
+  decision). A safe workspace would thus show only posts marked `general`; for now it searches
+  Gelbooru only (see above). `hasGeneral` and `jsonRatings` are still measured.
 - **Blacklist:** its terms are translated like other tags. A blacklisted tag that a booru doesn't
   have needs no term there. The rating and blacklist are also checked against the returned posts,
   under both the typed and the translated name.

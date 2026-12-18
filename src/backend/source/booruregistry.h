@@ -48,7 +48,8 @@ public:
     QList<Entry> entries() const;
     std::optional<core::BooruProfile> profile(const QString &id) const;
     /// Enabled; with `needsKey` both the user id and API key are stored and readable, or still
-    /// being read (`SecretStore::pending`: requests wait for them); with `safe` `hasGeneral`.
+    /// being read (`SecretStore::pending`: requests wait for them). With `safe` only Gelbooru:
+    /// a safe workspace searches no other booru.
     /// Gelbooru keeps its rule: searchable without a key. `changed` fires once pending keys are in.
     bool usable(const QString &id, bool safe) const;
     /// The default when it is usable, else the first usable booru; empty when none is.

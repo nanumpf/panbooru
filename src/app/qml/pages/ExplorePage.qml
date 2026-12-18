@@ -665,7 +665,8 @@ Item {
     DownloadSheet { id: downloadSheet }
 
     // The view's booru can't search (switched off, removed, unusable here) or can't run this
-    // search: the normal empty state says so, with a way to pick another booru.
+    // search: the normal empty state says so, with a way to pick another booru. A safe workspace
+    // searches Gelbooru only: a view on another booru says that, with a way back to Gelbooru.
     readonly property bool booruProblem: results.errorCode === "BOORU_UNAVAILABLE"
                                          || results.errorCode === "BOORU_UNSUPPORTED"
     /// The view's booru by name; a booru that no longer exists at all by its stored id.
@@ -674,13 +675,16 @@ Item {
         const entry = (BoorusController.boorus, BoorusController.entry(id));
         return entry && entry.name ? entry.name : id;
     }
+    readonly property bool booruUnavailable: page.ready && results.errorCode === "BOORU_UNAVAILABLE"
+                                             && !results.loading && !page.viewerCovers
+    readonly property bool gelbooruOnlyHere: BoorusController.gelbooruOnly
+                                             && (Workspace.activeView.booru || "") !== "gelbooru"
 
     // Two states, so neither changes its button while hidden (a Row resized while its layout is
     // hidden keeps its old size, and then takes no clicks).
     EmptyState {
         objectName: "booruUnavailable"
-        visible: page.ready && results.errorCode === "BOORU_UNAVAILABLE" && !results.loading
-                 && !page.viewerCovers
+        visible: page.booruUnavailable && !page.gelbooruOnlyHere
         anchors.horizontalCenter: parent.horizontalCenter
         y: gallery.headerHeight + 80
         width: Math.min(parent.width - 48, 360)
@@ -688,6 +692,19 @@ Item {
         PbButton {
             text: qsTr("Choose a booru")
             onClicked: search.openBooruMenu()
+        }
+    }
+    EmptyState {
+        objectName: "booruSafeOnly"
+        visible: page.booruUnavailable && page.gelbooruOnlyHere
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: gallery.headerHeight + 80
+        width: Math.min(parent.width - 48, 360)
+        title: qsTr("Safe workspaces search Gelbooru only")
+        description: qsTr("This search is set to %1.").arg(page.booruName)
+        PbButton {
+            text: qsTr("Search Gelbooru")
+            onClicked: page.pickBooru("gelbooru")
         }
     }
     EmptyState {

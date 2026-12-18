@@ -225,7 +225,8 @@ private slots:
         QSignalSpy changed(&c, &BoorusController::boorusChanged);
         tb.backend->setSafeMode(true);
         QVERIFY(changed.count() > 0);
-        QCOMPARE(ids(c.usable()), (QStringList{"gelbooru", "safebooru.org"}));
+        QCOMPARE(ids(c.usable()), (QStringList{"gelbooru"})); // a safe workspace: Gelbooru only
+        QVERIFY(c.gelbooruOnly());
         QVERIFY(ids(c.boorus()).contains("xbooru.com"));
         // A default that isn't usable in the safe workspace gives way to the first usable one.
         tb.backend->setSafeMode(false);
@@ -235,6 +236,7 @@ private slots:
         QCOMPARE(c.defaultBooru(), QString("gelbooru"));
         tb.backend->setSafeMode(false);
         QCOMPARE(ids(c.usable()), (QStringList{"gelbooru", "safebooru.org", "xbooru.com"}));
+        QVERIFY(!c.gelbooruOnly());
     }
 
     void neverExposesCredentials()

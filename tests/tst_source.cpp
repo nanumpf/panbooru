@@ -1350,25 +1350,22 @@ private slots:
         QCOMPARE(queryOf(server.requests().first()).queryItemValue("id"), QString("42"));
     }
 
-    void safeWorkspaceDropsSafeRated()
+    // A safe workspace searches Gelbooru only: no request goes to another booru, even one with
+    // General posts.
+    void safeWorkspaceSearchesGelbooruOnly()
     {
         TestBackend tb;
         FakeHttpServer server([](const FakeRequest &) {
             return xmlResponse(xmlPosts(
-                2, {xmlPost("safebooru.org", 1, "s", "sky", "00000000000000000000000000000001"),
-                    xmlPost("safebooru.org", 2, "general", "sky", "00000000000000000000000000000002")}));
+                1, {xmlPost("safebooru.org", 2, "general", "sky", "00000000000000000000000000000002")}));
         });
         addBooru(tb, server, "safebooru.org");
+        QVERIFY(searchOn(tb, "safebooru.org", "sky").ok);
+        QCOMPARE(server.requests().size(), 1);
         tb.backend->setSafeMode(true);
-        const Result r = searchOn(tb, "safebooru.org", "sky rating:explicit");
-        QVERIFY2(r.ok, qPrintable(r.message));
-        QCOMPARE(postIds(r), QStringList{"safebooru.org:2"});
-        QCOMPARE(r.data.toObject().value("total").toInteger(), 2); // the site's count
-        QCOMPARE(tagsSent(server.requests().first()), QString("sky rating:general"));
-
-        // A booru without General isn't usable in a safe workspace.
-        addBooru(tb, server, "xbooru.com");
-        QCOMPARE(searchOn(tb, "xbooru.com", "sky").code, QString("BOORU_UNAVAILABLE"));
+        const Result refused = searchOn(tb, "safebooru.org", "sky");
+        QCOMPARE(refused.code, QString("BOORU_UNAVAILABLE"));
+        QCOMPARE(refused.message, QString("Safe workspaces search Gelbooru only"));
         QCOMPARE(server.requests().size(), 1);
     }
 
@@ -1377,33 +1374,51 @@ private slots:
     void safeWorkspaceDropsPostsWithAnUnsafeCopy()
     {
         TestBackend tb;
-        FakeHttpServer server([](const FakeRequest &) {
-            return xmlResponse(xmlPosts(
-                2, {xmlPost("safebooru.org", 1, "g", "sky", "00000000000000000000000000000001"),
-                    xmlPost("safebooru.org", 2, "g", "sky", "00000000000000000000000000000002")}));
+        FakeHttpServer server([](const FakeRequest &r) {
+            if (queryOf(r).queryItemValue("s") != "post")
+                return FakeResponse::json(200, R"({"@attributes":{"count":0}})");
+            const QJsonObject sample = QJsonDocument::fromJson(fixture("posts.json"))
+                                           .object()
+                                           .value("post")
+                                           .toArray()
+                                           .first()
+                                           .toObject();
+            QJsonArray posts;
+            for (int id : {1, 2}) {
+                QJsonObject p = sample;
+                p.insert("id", id);
+                p.insert("md5", QStringLiteral("%1").arg(id, 32, 10, QLatin1Char('0')));
+                p.insert("rating", "general");
+                posts.append(p);
+            }
+            return FakeResponse::json(
+                200, QJsonDocument(QJsonObject{{"@attributes", QJsonObject{{"count", 2}}},
+                                               {"post", posts}})
+                         .toJson(QJsonDocument::Compact));
         });
+        attach(tb, server);
         addBooru(tb, server, "safebooru.org");
         tb.backend->db().runBlocking([](QSqlDatabase &db) {
             QSqlQuery q(db);
             QVERIFY(q.exec("insert into saved_items (id, metadata_hash, hash_version, saved_at, "
                            "snapshot_id, source, remote_id, retention_state, md5) values "
-                           "('risky','h1',1,0,'snap-risky','gelbooru','91','kept',"
+                           "('risky','h1',1,0,'snap-risky','safebooru.org','91','kept',"
                            "'00000000000000000000000000000001'), "
-                           "('fine','h2',1,0,'snap-fine','gelbooru','92','kept',"
+                           "('fine','h2',1,0,'snap-fine','safebooru.org','92','kept',"
                            "'00000000000000000000000000000002')"));
             QVERIFY(q.exec("insert into post_snapshots (id, item_id, snapshot, source, remote_id, "
                            "fetched_at) values "
-                           "('snap-risky','risky','{\"rating\":\"questionable\"}','gelbooru',"
+                           "('snap-risky','risky','{\"rating\":\"questionable\"}','safebooru.org',"
                            "'91',0), "
-                           "('snap-fine','fine','{\"rating\":\"general\"}','gelbooru','92',0)"));
+                           "('snap-fine','fine','{\"rating\":\"general\"}','safebooru.org','92',0)"));
         });
-        Result r = searchOn(tb, "safebooru.org", "sky");
-        QCOMPARE(postIds(r), (QStringList{"safebooru.org:1", "safebooru.org:2"}));
+        Result r = searchOn(tb, "gelbooru", "sky");
+        QCOMPARE(postIds(r), (QStringList{"1", "2"}));
 
         tb.backend->setSafeMode(true);
-        r = searchOn(tb, "safebooru.org", "sky");
+        r = searchOn(tb, "gelbooru", "sky");
         QVERIFY2(r.ok, qPrintable(r.message));
-        QCOMPARE(postIds(r), QStringList{"safebooru.org:2"});
+        QCOMPARE(postIds(r), QStringList{"2"});
         QCOMPARE(r.data.toObject().value("posts").toArray().first().toObject().value("mediaRef")
                      .toString(),
                  QString("i:fine"));

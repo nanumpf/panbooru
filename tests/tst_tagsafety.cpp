@@ -469,9 +469,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(list.pageRequests(0) > 0, 5000);
     }
 
-    // Another booru's suggestions are judged by that booru's own General counts, stored under
-    // its id; it never runs the warm-up.
-    void otherBoorusJudgeTheirOwnTags()
+    // A safe workspace searches Gelbooru only: another booru's suggestions aren't asked for, and
+    // it never runs the warm-up.
+    void otherBoorusAreNotAskedWhenSafe()
     {
         TestBackend tb;
         panbooru::core::BooruProfile profile;
@@ -498,13 +498,9 @@ private slots:
             ->setTestHostOverride("safebooru.org", QUrl(server.baseUrl()));
         tb.backend->setSafeMode(true);
         const auto r = tb.run(&SourceService::autocompleteOn, QString("safebooru.org"), QString("land"));
-        QVERIFY2(r.ok, qPrintable(r.message));
-        const QJsonArray s = r.data.toObject().value("suggestions").toArray();
-        QCOMPARE(names(s), QStringList{"landscape"});
-        QCOMPARE(s.first().toObject().value("count").toInteger(), 4000);
-        QCOMPARE(storedRows(*tb.backend, "landscape", "safebooru.org"), 1);
-        QCOMPARE(storedRows(*tb.backend, "landscape_background", "safebooru.org"), 1);
-        QCOMPARE(storedRows(*tb.backend, "landscape"), 0);
+        QCOMPARE(r.code, QString("BOORU_UNAVAILABLE"));
+        QCOMPARE(server.requests().size(), 0);
+        QCOMPARE(storedRows(*tb.backend, "landscape", "safebooru.org"), 0);
 
         GelbooruClient client(*tb.backend, profile);
         TagSafety ts(*tb.backend, client);

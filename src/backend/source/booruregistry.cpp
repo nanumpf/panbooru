@@ -282,7 +282,7 @@ std::optional<core::BooruProfile> BooruRegistry::profile(const QString &id) cons
 bool BooruRegistry::usable(const QString &id, bool safe) const
 {
     const Entry *e = find(id);
-    if (!e || !e->enabled || (safe && !e->profile.hasGeneral))
+    if (!e || !e->enabled || (safe && id != core::kGelbooru))
         return false;
     // Gelbooru searches without a key today; that stays.
     if (id == core::kGelbooru || !e->profile.needsKey)

@@ -238,15 +238,17 @@ private slots:
         QVERIFY(lib.registry()->usable("tbib.org", false));
     }
 
-    void safeWorkspaceNeedsGeneral()
+    void safeWorkspaceSearchesGelbooruOnly()
     {
         Library lib;
         lib.open();
-        QVERIFY(lib.add(knownBooru("xbooru.com")).ok);
-        QVERIFY(lib.setDefault("xbooru.com").ok);
-        QVERIFY(lib.registry()->usable("xbooru.com", false));
-        QVERIFY(!lib.registry()->usable("xbooru.com", true));
-        QCOMPARE(lib.registry()->defaultBooru(false), QStringLiteral("xbooru.com"));
+        // safebooru.org has General posts; a safe workspace still doesn't search it.
+        QVERIFY(lib.add(knownBooru("safebooru.org")).ok);
+        QVERIFY(lib.setDefault("safebooru.org").ok);
+        QVERIFY(lib.registry()->usable("safebooru.org", false));
+        QVERIFY(!lib.registry()->usable("safebooru.org", true));
+        QVERIFY(lib.registry()->usable("gelbooru", true));
+        QCOMPARE(lib.registry()->defaultBooru(false), QStringLiteral("safebooru.org"));
         QCOMPARE(lib.registry()->defaultBooru(true), QStringLiteral("gelbooru"));
         // Nothing usable in a safe workspace: no booru.
         QVERIFY(lib.setEnabled("gelbooru", false).ok);

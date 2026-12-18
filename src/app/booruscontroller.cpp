@@ -51,9 +51,11 @@ void BoorusController::refresh()
     QVariantList boorus, usable;
     QHash<QString, QVariantMap> entries;
     QString defaultBooru;
+    bool gelbooruOnly = false;
     if (BooruRegistry *r = registry()) {
         panbooru::backend::SecretStore &secrets = appBackend()->secrets();
         const bool safe = appBackend()->safeMode();
+        gelbooruOnly = safe;
         for (const BooruRegistry::Entry &e : r->entries()) {
             const QString &id = e.profile.id;
             const QString icon = BooruIconProvider::urlFor(id, e.iconPng);
@@ -79,11 +81,13 @@ void BoorusController::refresh()
         defaultBooru = r->defaultBooru(safe);
     }
     m_entries = entries;
-    if (boorus == m_boorus && usable == m_usable && defaultBooru == m_default)
+    if (boorus == m_boorus && usable == m_usable && defaultBooru == m_default &&
+        gelbooruOnly == m_gelbooruOnly)
         return;
     m_boorus = boorus;
     m_usable = usable;
     m_default = defaultBooru;
+    m_gelbooruOnly = gelbooruOnly;
     emit boorusChanged();
 }
 

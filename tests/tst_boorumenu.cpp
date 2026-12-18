@@ -676,6 +676,35 @@ private slots:
         QVERIFY(!unavailable->isVisible());
         QCOMPARE(visibleTexts(unsupported), QStringList{"TBIB can't run this search"});
 
+        // A safe workspace searches Gelbooru only: it says so, with a way back to Gelbooru.
+        auto *safeOnly = root->findChild<QQuickItem *>("booruSafeOnly");
+        QVERIFY(safeOnly);
+        QVERIFY(!safeOnly->isVisible());
+        const qsizetype tbibAsked = m_tbib.requests().size();
+        m_backend->setSafeMode(true);
+        QVERIFY(QMetaObject::invokeMethod(page, "runSearch", Q_ARG(QVariant, "cat"),
+                                          Q_ARG(QVariant, filters)));
+        QTRY_VERIFY(safeOnly->isVisible());
+        QVERIFY(!unavailable->isVisible());
+        QCOMPARE(m_tbib.requests().size(), tbibAsked);
+        QCOMPARE(visibleTexts(safeOnly),
+                 (QStringList{"Safe workspaces search Gelbooru only", "This search is set to TBIB.",
+                              "Search Gelbooru"}));
+        QQuickItem *toGelbooru = nullptr;
+        collect(safeOnly, [&](QQuickItem *i) {
+            if (i->inherits("QQuickAbstractButton"))
+                toGelbooru = i;
+        });
+        QVERIFY(toGelbooru);
+        QTest::mouseClick(qobject_cast<QQuickWindow *>(root), Qt::LeftButton, {},
+                          toGelbooru->mapToScene({toGelbooru->width() / 2, toGelbooru->height() / 2})
+                              .toPoint());
+        QTRY_COMPARE(booru(), QString("gelbooru"));
+        QTRY_VERIFY(!safeOnly->isVisible());
+        m_backend->setSafeMode(false);
+        QVERIFY(QMetaObject::invokeMethod(row, "booruPicked", Q_ARG(QString, "tbib.org")));
+        QCOMPARE(booru(), QString("tbib.org"));
+
         // Switched off: not available, with a way to pick another.
         QVERIFY(runOn(*m_backend, &BooruRegistry::setEnabled, QString("tbib.org"), false).ok);
         QVERIFY(QMetaObject::invokeMethod(page, "runSearch", Q_ARG(QVariant, "cat"),

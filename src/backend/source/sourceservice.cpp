@@ -189,6 +189,14 @@ QString SourceService::booruName(const QString &id) const
     return entry ? entry->profile.name : id;
 }
 
+namespace
+{
+QString gelbooruOnlyWhenSafe()
+{
+    return QStringLiteral("Safe workspaces search Gelbooru only");
+}
+} // namespace
+
 QString SourceService::unusableReason(const QString &id, bool safe) const
 {
     auto *registry = backend().service<BooruRegistry>();
@@ -202,13 +210,15 @@ QString SourceService::unusableReason(const QString &id, bool safe) const
     const QString name = entry->profile.name;
     if (!entry->enabled)
         return name + QStringLiteral(" is switched off");
-    if (safe && !entry->profile.hasGeneral)
-        return name + QStringLiteral(" can't be used in a safe workspace");
+    if (safe && id != core::kGelbooru)
+        return gelbooruOnlyWhenSafe();
     return name + QStringLiteral(" needs its user id and API key");
 }
 
 Result SourceService::unavailable(const QString &id) const
 {
+    if (backend().safeMode() && id != core::kGelbooru)
+        return Result::error("BOORU_UNAVAILABLE", gelbooruOnlyWhenSafe());
     return Result::error("BOORU_UNAVAILABLE", booruName(id) + QStringLiteral(" isn't available"));
 }
 

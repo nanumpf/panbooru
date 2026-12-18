@@ -8,7 +8,8 @@ import Panbooru
 // for the default), and a disclosure with its credentials (Gelbooru's, with "Import favorites",
 // and those of a booru that needs a key; the same fields as ever, a stored key is never shown)
 // and Remove (not for Gelbooru or the default). Below, "Add booru": an address; the key fields
-// appear only once the site asked for a key.
+// appear only once the site asked for a key. A safe workspace says first that it searches
+// Gelbooru only.
 ColumnLayout {
     id: section
 
@@ -61,6 +62,18 @@ ColumnLayout {
                 Toasts.show(message, { tone: "info" });
             }
         }
+    }
+
+    Text {
+        textFormat: Text.PlainText
+        objectName: "gelbooruOnlyNote"
+        visible: BoorusController.gelbooruOnly
+        Layout.fillWidth: true
+        Layout.bottomMargin: 8
+        text: qsTr("%1 is a safe workspace, so it searches Gelbooru only.").arg(Workspace.currentName)
+        color: Theme.textMuted
+        font.pixelSize: Theme.fontSize
+        wrapMode: Text.Wrap
     }
 
     Repeater {
