@@ -96,7 +96,9 @@ class TestStreamServer : public QObject
         openForWrite(f);
         f.write(all.left(have));
         f.close();
-        return std::make_shared<StreamSource>(path, all.size(), QStringLiteral("video/mp4"));
+        auto source = std::make_shared<StreamSource>(path, all.size(), QStringLiteral("video/mp4"));
+        source->addRange(0, have);
+        return source;
     }
 
 private slots:
@@ -187,6 +189,7 @@ private slots:
             QVERIFY(f.open(QIODevice::Append));
             f.write(all.mid(1000, 100 * 1024));
         }
+        source->addRange(1000, 100 * 1024);
         // ...then the rest, under the final name.
         QFile::rename(part, env.dir + "/v.mp4");
         {
@@ -252,7 +255,7 @@ private slots:
         DerivativeService::Request join{ref, Recipe::None, 0, {}, [&](const QUrl &u) { joined = u; }};
         const quint64 id2 = svc->request(join, &context, [](const DerivativeService::Result &) {});
         QTRY_COMPARE(joined, streamed);
-        QCOMPARE(env.fetcher->downloads, 1);
+        QCOMPARE(env.fetcher->rangeOffsets, QList<qint64>{0});
 
         QTcpSocket s;
         QVERIFY(connectTo(s, streamed));
@@ -271,6 +274,67 @@ private slots:
         QTcpSocket again;
         QVERIFY(connectTo(again, streamed));
         QCOMPARE(request(again, streamed).status, 404);
+    }
+
+    // Bytes on disk behind a gap are served, the gap is waited for, and the source learns where.
+    void servesWhatIsThereAndReportsTheWait()
+    {
+        Env env(newDir());
+        auto *server = env.svc<MediaStreamServer>();
+        const QByteArray all = pattern(5000);
+        const QString path = env.dir + "/v.part";
+        auto source = std::make_shared<StreamSource>(path, all.size(), QStringLiteral("video/mp4"));
+        {
+            QFile f(path);
+            openForWrite(f);
+            f.write(QByteArray(4000, '\0')); // a hole
+            f.write(all.mid(4000));
+        }
+        source->addRange(4000, 1000);
+        const QUrl url = server->publish(source, "mp4");
+        QTcpSocket tail;
+        QVERIFY(connectTo(tail, url));
+        QCOMPARE(request(tail, url, "GET", "Range: bytes=4000-\r\n").body, all.mid(4000));
+        QVERIFY(source->demands().isEmpty());
+        QTcpSocket middle;
+        QVERIFY(connectTo(middle, url));
+        QVERIFY(request(middle, url, "GET", "Range: bytes=2000-\r\n", 200).body.isEmpty());
+        QCOMPARE(source->demands(), QList<qint64>{2000});
+        middle.abort();
+        QTRY_VERIFY(source->demands().isEmpty());
+    }
+
+    // Coming back to a video that was left half way carries on where it stopped.
+    void leavingAVideoKeepsItsBytes()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/back.mp4";
+        const QByteArray bytes = pattern(400 * 1024);
+        env.fetcher->files[url] = bytes;
+        env.fetcher->stall.insert(url);
+        auto *svc = env.svc<DerivativeService>();
+        const QString ref = env.backend->remoteMedia().remember(QUrl(url));
+        QObject context;
+        qint64 have = 0;
+        DerivativeService::Request req;
+        req.ref = ref;
+        req.progress = [&](qint64 got, qint64) { have = got; };
+        const quint64 id = svc->request(req, &context, [](const DerivativeService::Result &) {});
+        QTRY_COMPARE(have, bytes.size() / 2);
+        svc->cancel(id);
+        env.fetcher->stall.clear();
+        env.fetcher->rangeOffsets.clear();
+
+        QUrl streamed;
+        DerivativeService::Result result;
+        DerivativeService::Request again{ref, Recipe::None, 0, {}, [&](const QUrl &u) { streamed = u; }};
+        svc->request(again, &context, [&](const DerivativeService::Result &r) { result = r; });
+        QTRY_VERIFY(result.ok);
+        QVERIFY(streamed.isValid());
+        QCOMPARE(env.fetcher->rangeOffsets, QList<qint64>{bytes.size() / 2});
+        QFile f(result.path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), bytes);
     }
 
     void cachedFilesAreNotStreamed()

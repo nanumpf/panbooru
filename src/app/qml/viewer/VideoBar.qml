@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls.Basic
-import QtMultimedia
 import Panbooru
 
 // Bottom playback bar: play/pause, seek timeline, elapsed/total time, mute and volume.
@@ -57,7 +56,7 @@ ViewerGlass {
             Accessible.name: qsTr("Timeline")
             // Follow playback unless the user is scrubbing.
             Binding on value { when: !seek.pressed; value: root.player.position }
-            onMoved: root.player.position = value
+            onMoved: root.player.seek(value)
         }
         Text {
             textFormat: Text.PlainText

@@ -3,6 +3,7 @@
 #include "backend/backend.h"
 #include "backend/media/derivativerender.h"
 #include "backend/media/mediaref.h"
+#include "backend/media/rangedownload.h"
 #include "backend/media/streamserver.h"
 
 #include <QCache>
@@ -35,7 +36,7 @@ public:
         Recipe recipe = Recipe::None;
         int priority = 0;            ///< higher runs first
         std::function<void(qint64, qint64)> progress; ///< raw remote downloads only
-        /// Raw remote downloads only: runs at most once, before `done`, with a loopback URL
+        /// Raw remote videos only: runs at most once, before `done`, with a loopback URL
         /// (`MediaStreamServer`) that serves the file while it is still downloading, as soon as
         /// the first bytes are on disk. Not called when the file is already local.
         std::function<void(const QUrl &)> stream;
@@ -92,7 +93,11 @@ private:
         QString ext;
         QUrl url; ///< published on first demand
     };
-    void openStream(const QString &key, const QString &part, qint64 total, const QString &ext);
+    /// Downloads a remote video in ranges (`RangeDownload`), offered for playback meanwhile.
+    void downloadVideo(const QString &key, const QUrl &url, const QString &file);
+    /// Nobody waits for the flight's video any more: stop the network but keep what is there for
+    /// a while, so coming back to the video carries on.
+    void parkVideo(const QString &key);
     /// Hands the flight's stream URL to each of `ids` that asked for one (once per waiter).
     void offerStream(const QString &key, const QList<quint64> &ids);
     void begin(quint64 id, const Request &req);
@@ -115,6 +120,13 @@ private:
     QHash<QString, std::shared_ptr<std::atomic_bool>> m_abort;
     QHash<QString, std::function<void(qint64, qint64)>> m_progress;
     QHash<QString, Stream> m_streams;         ///< flight key -> stream of its raw download
+    struct Video {
+        QString file; ///< final path in the cache
+        RangeDownload *download = nullptr;
+    };
+    QHash<QString, Video> m_videos;           ///< flight key -> running video download
+    QList<Video> m_parked;                    ///< paused video downloads, the oldest first
+    static constexpr int kMaxParked = 6;
     QCache<QString, Result> m_hits;           ///< ref|recipe -> last good result
     QThreadPool m_pool;
     quint64 m_next = 0;

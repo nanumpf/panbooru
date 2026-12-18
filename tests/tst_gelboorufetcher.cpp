@@ -372,7 +372,41 @@ private slots:
         QVERIFY(download("b").ok()); // 140 KB through the first manager: it retires
         QVERIFY(download("c").ok());
         QCOMPARE(f.testMediaGeneration(), 1);
-        QTRY_COMPARE(f.testMediaManagers(), 1);
+        // The one in use and its successor, which is opened ahead with a request for one byte
+        // once half the budget is used up.
+        QTRY_COMPARE(f.testMediaManagers(), 2);
+        const auto warmUps = [&] {
+            return std::count_if(server.requests().cbegin(), server.requests().cend(),
+                                 [](const FakeRequest &r) { return r.header("range") == "bytes=0-0"; });
+        };
+        QTRY_COMPARE(warmUps(), 2);
+    }
+
+    // Video data fills a connection, and a skip must not wait behind it: parts of videos have a
+    // second connection, opened before it is needed.
+    void partsOfVideosHaveASecondConnection()
+    {
+        FakeHttpServer server([&](const FakeRequest &request) {
+            FakeResponse r;
+            r.hang = request.header("range") != "bytes=0-0";
+            r.status = 206;
+            r.add("Content-Range", "bytes 0-0/1000");
+            r.body = "x";
+            return r;
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("img3.gelbooru.com", QUrl(server.baseUrl()));
+        QObject context;
+        QList<std::function<void()>> aborts;
+        for (int i = 0; i < 3; ++i)
+            aborts.append(f.fetchRange(kMedia, FetchKind::Media, 100 * (i + 1), 10, 60000, &context, [](const auto &) {},
+                                       [](const FetchResult &) {}));
+        QTRY_COMPARE(server.requests().size(), 4); // and one for a single byte: the second connection
+        QCOMPARE(f.testMediaManagers(), 2);
+        QCOMPARE(f.testRangedRequests(), (QList<int>{2, 1}));
+        for (const auto &abort : aborts)
+            abort();
+        QTRY_COMPARE(f.testRangedRequests(), (QList<int>{0, 0}));
     }
 
     // The destination is opened on the first data; a successful empty body still leaves a file.

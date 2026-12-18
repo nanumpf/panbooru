@@ -48,3 +48,10 @@ target_link_libraries(tst_viewerflight PRIVATE panbooru_appplugin Qt6::Quick)
 
 # Loads the real Panbooru QML module (Downloads singleton lifetime across engines).
 target_link_libraries(tst_downloadssingleton PRIVATE panbooru_appplugin Qt6::Quick)
+
+# Loads the real Panbooru QML module (the viewer's video surface).
+target_link_libraries(tst_videoplayback PRIVATE panbooru_appplugin Qt6::Quick)
+if(APPLE)
+    # AVFoundation reports through the main dispatch queue, which the offscreen platform never runs.
+    set_tests_properties(videoplayback PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
+endif()

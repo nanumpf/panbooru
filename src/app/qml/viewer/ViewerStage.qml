@@ -46,7 +46,7 @@ Item {
     readonly property string mediaBase: post ? MediaLogic.mediaBaseFor(post, library) : ""
     readonly property string thumbUrl: post && mediaBase ? Api.image(MediaLogic.thumbPath(post, library)) : ""
     readonly property bool failed: videoPlayable ? videoSurface.failed : (fg.status === Image.Error || (animated && (anim.status === Image.Error || _animatedFailed)))
-    readonly property bool loading: !unsupported && !failed && !ready
+    readonly property bool loading: !unsupported && !failed && (videoPlayable ? videoSurface.waiting : !ready)
     readonly property bool ready: videoPlayable ? videoSurface.ready
         : animated ? anim.status === Image.Ready
         : fg.status === Image.Ready
@@ -82,6 +82,10 @@ Item {
         return base + (base.indexOf("?") >= 0 ? "&" : "?") + "recipe=" + recipe;
     }
     function retry() {
+        if (videoPlayable) {
+            videoSurface.retry();
+            return;
+        }
         _retrying = true;
         _animatedFailed = false;
         fetchAnimated();

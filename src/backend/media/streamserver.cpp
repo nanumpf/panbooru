@@ -1,5 +1,7 @@
 #include "streamserver.h"
 
+#include "backend/log.h"
+
 #include <QFile>
 #include <QHash>
 #include <QHostAddress>
@@ -9,6 +11,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
+#include <algorithm>
 #include <optional>
 
 namespace panbooru::backend
@@ -31,6 +34,62 @@ StreamSource::State StreamSource::state() const
     return m_state;
 }
 
+void StreamSource::addRange(qint64 first, qint64 length)
+{
+    QMutexLocker lock(&m_mutex);
+    m_ranges.add(first, length);
+}
+
+void StreamSource::addRanges(const ByteRanges &ranges)
+{
+    QMutexLocker lock(&m_mutex);
+    for (qint64 pos = 0; pos < m_total;) {
+        const qint64 n = ranges.available(pos);
+        m_ranges.add(pos, n);
+        pos = n > 0 ? pos + n : ranges.nextStart(pos, m_total);
+    }
+}
+
+qint64 StreamSource::available(qint64 pos) const
+{
+    QMutexLocker lock(&m_mutex);
+    return m_state == State::Done ? qMax<qint64>(0, m_total - pos) : m_ranges.available(pos);
+}
+
+void StreamSource::setDemand(const void *who, qint64 pos)
+{
+    QMutexLocker lock(&m_mutex);
+    Demand &d = m_demands[who];
+    if (d.seq != 0 && d.pos == pos)
+        return;
+    d = {pos, ++m_demandSeq};
+    if (m_onDemand)
+        m_onDemand();
+}
+
+void StreamSource::clearDemand(const void *who)
+{
+    QMutexLocker lock(&m_mutex);
+    m_demands.remove(who);
+}
+
+QList<qint64> StreamSource::demands() const
+{
+    QMutexLocker lock(&m_mutex);
+    QList<Demand> all = m_demands.values();
+    std::sort(all.begin(), all.end(), [](const Demand &a, const Demand &b) { return a.seq > b.seq; });
+    QList<qint64> out;
+    for (const Demand &d : std::as_const(all))
+        out.append(d.pos);
+    return out;
+}
+
+void StreamSource::onDemand(std::function<void()> callback)
+{
+    QMutexLocker lock(&m_mutex);
+    m_onDemand = std::move(callback);
+}
+
 void StreamSource::finish(const QString &finalPath)
 {
     QMutexLocker lock(&m_mutex);
@@ -50,8 +109,8 @@ constexpr qint64 kChunk = 256 * 1024;          ///< read from disk per step
 constexpr qint64 kHighWater = 1024 * 1024;     ///< socket buffer before waiting for bytesWritten
 constexpr int kMaxHeaderBytes = 16 * 1024;
 constexpr int kMaxBufferedBytes = 4 * kMaxHeaderBytes; ///< requests queued behind a response
-constexpr int kMaxConnections = 32;
-constexpr int kWaitPollMs = 20;                ///< recheck a file that has not grown far enough
+constexpr int kMaxConnections = 64;  ///< a player opens several per file and seek
+constexpr int kWaitPollMs = 20;                ///< recheck for bytes a response waits for
 
 struct ByteRange {
     qint64 first = 0;
@@ -109,7 +168,7 @@ public:
         qint64 pos = 0;
         qint64 end = -1;  ///< last byte to send
         bool closeAfter = false;
-        bool waiting = false; ///< the file has not reached `pos` yet
+        bool waiting = false; ///< the byte at `pos` is not on disk yet
     };
 
     QMutex mutex; ///< guards `sources` and `order` (publish runs on other threads)
@@ -170,6 +229,8 @@ private:
     {
         if (!m_conns.remove(c->socket))
             return;
+        if (c->source)
+            c->source->clearDemand(c);
         c->socket->disconnect(this);
         c->socket->abort();
         c->socket->deleteLater();
@@ -280,6 +341,7 @@ private:
                 }
                 continue;
             }
+            qCDebug(lcMedia, "player asks for %lld..%lld of %lld", first, last, total);
             c->source = src;
             c->pos = first;
             c->end = last;
@@ -301,19 +363,23 @@ private:
                 return;
             }
             QByteArray chunk;
-            QFile f(c->source->path());
-            if (f.open(QIODevice::ReadOnly) && f.seek(c->pos))
-                chunk = f.read(qMin(kChunk, c->end + 1 - c->pos));
+            if (const qint64 there = c->source->available(c->pos); there > 0) {
+                QFile f(c->source->path());
+                if (f.open(QIODevice::ReadOnly) && f.seek(c->pos))
+                    chunk = f.read(qMin(qMin(kChunk, there), c->end + 1 - c->pos));
+            }
             if (chunk.isEmpty()) {
                 if (state == StreamSource::State::Done && c->source->state() == StreamSource::State::Done) {
                     drop(c); // finished but shorter than announced (or pruned): cut off
                     return;
                 }
                 c->waiting = true;
+                c->source->setDemand(c, c->pos);
                 if (!m_poll->isActive())
                     m_poll->start();
                 return;
             }
+            c->source->clearDemand(c);
             c->socket->write(chunk);
             c->pos += chunk.size();
         }

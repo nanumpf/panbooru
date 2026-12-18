@@ -52,6 +52,12 @@ public:
     int cancelPollMs = 10;   ///< how often a stalled download looks at its cancel flag
     int fetches = 0;
     int downloads = 0;
+    // fetchRange: `rangeBytes` every `rangeTickMs`; offsets asked for, in order.
+    int rangeBytes = 64 * 1024;
+    int rangeTickMs = 1;
+    QList<qint64> rangeOffsets;
+    int failRanges = 0;       ///< this many requests break (NETWORK) after their first piece
+    bool ignoreRanges = false; ///< answers with the whole file, or NO_RANGES past the start
 
     void fetch(const QUrl &url, FetchKind, QObject *context, Done done, qint64) override
     {
@@ -76,6 +82,58 @@ public:
             r.body = files.value(key);
         }
         QTimer::singleShot(0, context, [done, r] { done(r); });
+    }
+
+    std::function<void()> fetchRange(const QUrl &url, FetchKind, qint64 offset, qint64 length, int,
+                                     QObject *context, OnChunk onChunk, Done done) override
+    {
+        rangeOffsets.append(offset);
+        const QString key = url.toString();
+        auto finish = [context, done](const QString &code, int httpStatus) {
+            FetchResult r;
+            r.status = httpStatus;
+            r.errorCode = code;
+            r.error = code;
+            QTimer::singleShot(0, context, [done, r] { done(r); });
+        };
+        if (rejected.contains(key) || status.contains(key) || !files.contains(key)) {
+            const int code = status.value(key, 404);
+            rejected.contains(key) ? finish(QStringLiteral("POLICY_REJECTED"), 0)
+                                   : finish(QStringLiteral("HTTP_%1").arg(code), code);
+            return [] {};
+        }
+        if (ignoreRanges && offset > 0) {
+            finish(QStringLiteral("NO_RANGES"), 0);
+            return [] {};
+        }
+        const QByteArray all = files.value(key);
+        qint64 end = ignoreRanges ? all.size() : qMin(offset + length, qint64(all.size()));
+        const bool stalls = stallAll || stall.contains(key);
+        if (stalls)
+            end = qMin(end, qint64(all.size() / 2));
+        const bool breaks = failRanges > 0 && failRanges-- > 0;
+        auto pos = std::make_shared<qint64>(offset);
+        QPointer<QTimer> timer = new QTimer(context);
+        QObject::connect(timer, &QTimer::timeout, timer, [=, this] {
+            const QByteArray bytes = all.mid(*pos, qMin<qint64>(rangeBytes, end - *pos));
+            const qint64 at = *pos;
+            *pos += bytes.size();
+            const bool last = *pos >= end || breaks;
+            if (last) {
+                timer->stop();
+                if (!stalls) {
+                    timer->deleteLater();
+                    finish(breaks ? QStringLiteral("NETWORK") : QString(), breaks ? 0 : 206);
+                }
+            }
+            if (!bytes.isEmpty())
+                onChunk({at, all.size(), bytes});
+        });
+        timer->start(rangeTickMs);
+        return [timer] {
+            if (timer)
+                timer->deleteLater(), timer->stop();
+        };
     }
 
     void download(const QUrl &url, FetchKind, const QString &destFile, QObject *context,
