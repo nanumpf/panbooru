@@ -36,6 +36,13 @@ class BooruRegistry;
 /// Typed credentials never reach the secret store before the booru is added: they are written
 /// (`secretKeys`, `validated` "1") once BooruRegistry::add succeeded; if that write fails the
 /// booru is removed again. A booru whose add comes back after `stop` is removed again too.
+/// A favicon as a 32 px PNG, or empty. Only ICO, PNG, GIF, BMP and JPEG, told apart by their
+/// content, are decoded, with the format pinned, and a frame only when its real size, read
+/// first, is at most 256 px a side: for an ICO each entry is checked from its own data (an
+/// embedded PNG's IHDR, a bitmap's header), never from the directory. Bounded and thread-safe;
+/// BooruSetup runs it on a pool thread.
+QByteArray booruIconPng(const QByteArray &body);
+
 class BooruSetup : public Service
 {
     Q_OBJECT

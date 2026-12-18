@@ -73,6 +73,34 @@ QByteArray icoIcon(int size)
     return writer.write(image) ? out : QByteArray();
 }
 
+/// An ICO with one entry holding `data`, its directory saying 32 x 32; `offset` overrides where
+/// the entry says its data is.
+QByteArray icoHolding(const QByteArray &data, std::optional<quint32> offset = std::nullopt)
+{
+    QByteArray out(22, '\0');
+    qToLittleEndian<quint16>(1, out.data() + 2); // type: icon
+    qToLittleEndian<quint16>(1, out.data() + 4); // one entry
+    out[6] = 32;                                   // width
+    out[7] = 32;                                   // height
+    qToLittleEndian<quint16>(1, out.data() + 10);  // planes
+    qToLittleEndian<quint16>(32, out.data() + 12); // bits per pixel
+    qToLittleEndian<quint32>(quint32(data.size()), out.data() + 14);
+    qToLittleEndian<quint32>(offset.value_or(22), out.data() + 18);
+    return out + data;
+}
+
+/// A real PNG of `side` x `side` pixels, small on the wire (one bit per pixel, one colour).
+QByteArray hugePng(int side)
+{
+    QImage image(side, side, QImage::Format_Mono);
+    image.fill(0);
+    QByteArray out;
+    QBuffer buffer(&out);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return out;
+}
+
 FakeResponse xml(const QByteArray &body)
 {
     FakeResponse r;
@@ -654,6 +682,45 @@ private slots:
         QVERIFY(icon.loadFromData(s.entry("safebooru.org")->iconPng, "PNG"));
         QCOMPARE(icon.size(), QSize(32, 32));
         QCOMPARE(icon.pixelColor(16, 16), QColor(Qt::green));
+    }
+
+    void icoEntriesAreCheckedByTheirOwnData()
+    {
+        // A directory that says 32 x 32 around a 6000 px PNG: never decoded.
+        const QByteArray big = hugePng(6000);
+        QVERIFY(big.size() < 256 * 1024);
+        QVERIFY(booruIconPng(icoHolding(big)).isEmpty());
+        // A small PNG inside an ICO works.
+        QImage small;
+        QVERIFY(small.loadFromData(booruIconPng(icoHolding(pngIcon(48))), "PNG"));
+        QCOMPARE(small.size(), QSize(32, 32));
+        // Truncated, or pointing outside the data: no icon, no crash.
+        const QByteArray whole = icoHolding(pngIcon(48));
+        for (const qsizetype cut : {qsizetype(3), qsizetype(10), qsizetype(30), whole.size() - 1})
+            QVERIFY(booruIconPng(whole.left(cut)).isEmpty());
+        QVERIFY(booruIconPng(icoHolding(pngIcon(48), 1000000)).isEmpty());
+        QVERIFY(booruIconPng(icoHolding(pngIcon(48), 0xfffffff0u)).isEmpty());
+        QVERIFY(booruIconPng(icoHolding(pngIcon(48), 2)).isEmpty()); // inside the directory
+        // A PNG entry whose IHDR claims more than 256 px.
+        QVERIFY(booruIconPng(icoHolding(pngClaiming(30000))).isEmpty());
+    }
+
+    void icoWithLargePngGivesNoIcon()
+    {
+        Setup s({"safebooru.org"});
+        s.site.icon = FakeBooru::iconResponse(icoHolding(hugePng(6000)));
+        QVERIFY(s.add("safebooru.org").ok);
+        QVERIFY(s.entry("safebooru.org")->iconPng.isEmpty());
+    }
+
+    void icoWithSmallPngWorks()
+    {
+        Setup s({"safebooru.org"});
+        s.site.icon = FakeBooru::iconResponse(icoHolding(pngIcon(48)));
+        QVERIFY(s.add("safebooru.org").ok);
+        QImage icon;
+        QVERIFY(icon.loadFromData(s.entry("safebooru.org")->iconPng, "PNG"));
+        QCOMPARE(icon.size(), QSize(32, 32));
     }
 
     void oneProbeAtATime()

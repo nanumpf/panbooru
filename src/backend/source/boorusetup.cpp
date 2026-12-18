@@ -12,9 +12,11 @@
 #include <QImage>
 #include <QImageReader>
 #include <QJsonArray>
-#include <QPointer>
 #include <QRegularExpression>
+#include <QFuture>
+#include <QPromise>
 #include <QThreadPool>
+#include <QtEndian>
 #include <algorithm>
 
 namespace panbooru::backend
@@ -115,36 +117,130 @@ std::optional<std::pair<QString, QString>> twoTags(const QList<gelbooru::Post> &
     return std::nullopt;
 }
 
-/// The favicon as a 32 px PNG: the largest frame that decodes, scaled; empty when nothing does.
-/// Runs on a pool thread. Only ICO, PNG, GIF, BMP and JPEG, told apart by their content, are
-/// decoded, with the format pinned; a frame is read only when its size, read first, is at most
-/// 256 px a side.
-QByteArray iconPng(QByteArray body)
+const QByteArray &pngSignature()
 {
-    QBuffer in(&body);
-    if (!in.open(QIODevice::ReadOnly))
+    static const QByteArray signature("\x89PNG\r\n\x1a\n", 8);
+    return signature;
+}
+
+quint16 le16(const QByteArray &d, qsizetype at)
+{
+    return qFromLittleEndian<quint16>(d.constData() + at);
+}
+
+quint32 le32(const QByteArray &d, qsizetype at)
+{
+    return qFromLittleEndian<quint32>(d.constData() + at);
+}
+
+bool sideFits(qint64 side)
+{
+    return side >= 1 && side <= kMaxIconSide;
+}
+
+/// Reads the reader's current frame only when its size, read first, is at most 256 px a side.
+QImage readFrame(QImageReader &reader)
+{
+    const QSize size = reader.size();
+    if (!size.isValid() || !sideFits(size.width()) || !sideFits(size.height()))
         return {};
-    static const QList<QByteArray> allowed{"ico", "png", "gif", "bmp", "jpeg", "jpg"};
-    const QByteArray format = QImageReader::imageFormat(&in).toLower();
-    if (!allowed.contains(format) || !in.seek(0))
+    const QImage image = reader.read();
+    if (image.isNull() || !sideFits(image.width()) || !sideFits(image.height()))
+        return {};
+    return image;
+}
+
+QImage larger(const QImage &a, const QImage &b)
+{
+    if (b.isNull())
+        return a;
+    if (a.isNull() || qint64(b.width()) * b.height() > qint64(a.width()) * a.height())
+        return b;
+    return a;
+}
+
+/// The largest frame of `data` in `format` (pinned) that `readFrame` reads; the first
+/// `maxFrames` are looked at, or only `only` when it is set.
+QImage decodePinned(QByteArray data, const QByteArray &format, int maxFrames,
+                    std::optional<int> only = std::nullopt)
+{
+    QBuffer in(&data);
+    if (!in.open(QIODevice::ReadOnly))
         return {};
     QImageReader reader(&in, format);
     reader.setDecideFormatFromContent(false);
     reader.setAutoDetectImageFormat(false);
+    if (only)
+        return reader.jumpToImage(*only) ? readFrame(reader) : QImage();
     QImage best;
     const int count = std::max(1, reader.imageCount());
-    for (int i = 0; i < count && i < kMaxIconFrames; ++i) {
+    for (int i = 0; i < count && i < maxFrames; ++i) {
         if (i > 0 && !reader.jumpToImage(i))
             break;
-        const QSize size = reader.size();
-        if (!size.isValid() || size.width() > kMaxIconSide || size.height() > kMaxIconSide)
-            continue;
-        const QImage image = reader.read();
-        if (image.isNull() || image.width() > kMaxIconSide || image.height() > kMaxIconSide)
-            continue;
-        if (best.isNull() || image.width() * image.height() > best.width() * best.height())
-            best = image;
+        best = larger(best, readFrame(reader));
     }
+    return best;
+}
+
+/// An ICO read entry by entry from its own directory, since an entry's directory size says
+/// nothing about the PNG it may hold. A PNG entry is decoded as PNG from its own bytes, and only
+/// when its IHDR says 1 to 256 px a side; a bitmap entry goes through the ICO reader when its
+/// BITMAPINFOHEADER says so (height counts the mask too). Entries outside the data, a bad header
+/// or more than 16 entries: skipped or no image.
+QImage decodeIco(const QByteArray &body)
+{
+    constexpr qsizetype kHeader = 6, kEntry = 16;
+    if (body.size() < kHeader || le16(body, 0) != 0 || le16(body, 2) != 1)
+        return {};
+    const int count = le16(body, 4);
+    const qsizetype directoryEnd = kHeader + kEntry * count;
+    if (count < 1 || count > kMaxIconFrames || body.size() < directoryEnd)
+        return {};
+    QImage best;
+    for (int i = 0; i < count; ++i) {
+        const qsizetype entry = kHeader + kEntry * i;
+        const quint64 size = le32(body, entry + 8);
+        const quint64 offset = le32(body, entry + 12);
+        if (size == 0 || offset < quint64(directoryEnd) || offset + size > quint64(body.size()))
+            continue;
+        const QByteArray data = body.mid(qsizetype(offset), qsizetype(size));
+        if (data.startsWith(pngSignature())) {
+            // Signature (8), IHDR length (4), "IHDR" (4), then width and height, big-endian.
+            if (data.size() < 24 || data.mid(12, 4) != "IHDR")
+                continue;
+            const qint64 width = qFromBigEndian<quint32>(data.constData() + 16);
+            const qint64 height = qFromBigEndian<quint32>(data.constData() + 20);
+            if (!sideFits(width) || !sideFits(height))
+                continue;
+            best = larger(best, decodePinned(data, "png", 1));
+            continue;
+        }
+        if (data.size() < 40 || le32(data, 0) < 40)
+            continue;
+        const qint64 width = qint32(le32(data, 4));
+        const qint64 height = qint32(le32(data, 8));
+        if (!sideFits(width) || height < 2 || height > 2 * kMaxIconSide)
+            continue;
+        best = larger(best, decodePinned(body, "ico", 1, i));
+    }
+    return best;
+}
+
+} // namespace
+
+QByteArray booruIconPng(const QByteArray &body)
+{
+    QByteArray copy = body;
+    QBuffer in(&copy);
+    if (!in.open(QIODevice::ReadOnly))
+        return {};
+    static const QList<QByteArray> allowed{"ico", "png", "gif", "bmp", "jpeg", "jpg"};
+    const QByteArray format = QImageReader::imageFormat(&in).toLower();
+    in.close();
+    if (!allowed.contains(format))
+        return {};
+    const QImage best =
+        format == "ico" ? decodeIco(body) : decodePinned(body, format, kMaxIconFrames);
     if (best.isNull())
         return {};
     const QImage scaled =
@@ -155,8 +251,6 @@ QByteArray iconPng(QByteArray body)
         return {};
     return out;
 }
-
-} // namespace
 
 struct BooruSetup::Run {
     Reply reply;
@@ -406,19 +500,18 @@ void BooruSetup::fetchIcon()
                 qCDebug(lcApi) << "No icon for the booru being added:" << r.errorCode;
                 return store({});
             }
-            // Decoded off the GUI thread; a result for a run that ended meanwhile is dropped.
-            QPointer<BooruSetup> self(this);
-            QThreadPool::globalInstance()->start([self, generation, body = r.body] {
-                const QByteArray png = iconPng(body);
-                if (!self)
-                    return;
-                QMetaObject::invokeMethod(
-                    self.data(),
-                    [self, generation, png] {
-                        if (self && self->m_run && generation == self->m_generation)
-                            self->store(png);
-                    },
-                    Qt::QueuedConnection);
+            // Decoded off the GUI thread. The continuation runs on this object's thread, and not
+            // at all once it is gone; a result for a run that ended meanwhile is dropped.
+            auto promise = std::make_shared<QPromise<QByteArray>>();
+            QFuture<QByteArray> future = promise->future();
+            promise->start();
+            QThreadPool::globalInstance()->start([promise, body = r.body] {
+                promise->addResult(booruIconPng(body));
+                promise->finish();
+            });
+            future.then(this, [this, generation](const QByteArray &png) {
+                if (m_run && generation == m_generation)
+                    store(png);
             });
         },
         kMaxIconBytes);
