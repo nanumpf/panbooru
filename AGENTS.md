@@ -154,8 +154,8 @@ Install with `adb install -r compose/app/build/outputs/apk/debug/app-debug.apk` 
 - Ported logic must match the TypeScript behavior: add a vector case before changing a ported function.
 - Posts are addressed by a post key (`core::PostKey`) everywhere outside `src/backend/source/`: the bare id on
   Gelbooru, `<booru>:<id>` on any other booru. QML never parses or builds keys; it passes them through.
-- The network allow-list is per booru and owned by `BooruRegistry`. It grows only through `BooruSetup`'s
-  probe; never call `SafeFetcher::setDestinations` anywhere else.
+- The network allow-list is per booru and owned by `BooruRegistry`: only `BooruRegistry` calls
+  `SafeFetcher::setDestinations`, and only `BooruSetup` adds boorus or sets a probe.
 - Credentials stay with their booru (`booru.<id>.*` keychain keys, Gelbooru's names unchanged) and go only to
   that booru's API host.
 - Booru icons reach QML only through the `image://booru/<id>` provider. The offline network guard stays
