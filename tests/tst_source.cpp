@@ -6,6 +6,7 @@
 #include "backendtestutil.h"
 #include "core/blacklist.h"
 #include "core/booruprofile.h"
+#include "core/booruquery.h"
 #include "libraryutil.h"
 #include "fakehttpserver.h"
 
@@ -1566,6 +1567,255 @@ private slots:
         UpstreamResult u;
         u.reason = UpstreamResult::Reason::Unavailable;
         QCOMPARE(SourceService::failureFor(u).message, QString("Gelbooru could not be reached"));
+    }
+
+    // An item matched only by md5 (another booru's post of the same file) never takes this
+    // page's preview URL into its snapshot; the item of exactly this post still does.
+    void previewBackfillOnlyForThePostsOwnItem()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        addBooru(tb, server, "safebooru.org");
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("insert into saved_items (id, metadata_hash, hash_version, saved_at, "
+                           "snapshot_id, source, remote_id, retention_state, md5) values "
+                           "('other','h1',1,0,'snap-other','gelbooru','99','kept',"
+                           "'44b684d3e13469bfcaefe087bf43983c'), "
+                           "('own','h2',1,0,'snap-own','safebooru.org','7000093','kept',"
+                           "'8e575b77892425359b42c23566568baa')"));
+            QVERIFY(q.exec("insert into post_snapshots (id, item_id, snapshot, source, remote_id, "
+                           "fetched_at) values "
+                           "('snap-other','other','{\"remoteId\":\"99\"}','gelbooru','99',0), "
+                           "('snap-own','own','{\"remoteId\":\"7000093\"}','safebooru.org',"
+                           "'7000093',0)"));
+        });
+        const auto snapshot = [&](const QString &id) {
+            QString out;
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                q.prepare("select snapshot from post_snapshots where id = ?");
+                q.addBindValue(id);
+                if (q.exec() && q.next())
+                    out = q.value(0).toString();
+            });
+            return out;
+        };
+        const Result r = searchOn(tb, "safebooru.org", "");
+        const QJsonArray posts = r.data.toObject().value("posts").toArray();
+        QCOMPARE(posts.at(0).toObject().value("mediaRef").toString(), QString("i:other"));
+        QCOMPARE(posts.at(1).toObject().value("mediaRef").toString(), QString("i:own"));
+        QTRY_VERIFY(snapshot("snap-own").contains("previewUrl"));
+        QCOMPARE(snapshot("snap-other"), QString("{\"remoteId\":\"99\"}"));
+    }
+
+    void tagLookupsAreShared()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse r = xmlResponse(xmlTags({{"b", 4, 12}}));
+            r.delayMs = 200;
+            return r;
+        });
+        addBooru(tb, server, "safebooru.org");
+        auto *source = tb.svc<SourceService>();
+        QList<Result> results;
+        for (int i = 0; i < 2; ++i)
+            source->tagsOn("safebooru.org", {"b"}, Reply([&](const Result &r) { results << r; }));
+        QTRY_COMPARE(results.size(), 2);
+        for (const Result &r : results)
+            QCOMPARE(r.data.toObject().value("tags").toArray().size(), 1);
+        QCOMPARE(server.requests().size(), 1);
+    }
+
+    void goneCallersAskNothing()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse r = xmlResponse(xmlTags({}));
+            r.delayMs = 300;
+            return r;
+        });
+        addBooru(tb, server, "safebooru.org");
+        auto *source = tb.svc<SourceService>();
+        bool busyDone = false;
+        source->tagsOn("safebooru.org", {"h0", "h1", "h2", "h3"},
+                       Reply([&](const Result &) { busyDone = true; }));
+        auto *caller = new QObject;
+        bool called = false;
+        source->lookupTagsOn("safebooru.org", {"x"}, caller,
+                             [&](SourceService::TagsResult) { called = true; });
+        QTest::qWait(100); // "x" waits behind the four out
+        QCOMPARE(server.requests().size(), 4);
+        delete caller;
+        QTRY_VERIFY(busyDone);
+        QTest::qWait(100);
+        QCOMPARE(server.requests().size(), 4);
+        QVERIFY(!called);
+    }
+
+    void tagLookupsAreCapped()
+    {
+        const auto unknownTags = [](const Result &r) {
+            int n = 0;
+            for (const QJsonValue &t : r.data.toObject().value("tags").toArray())
+                if (t.toObject().value("category") == "unknown" && t.toObject().value("count").isNull())
+                    ++n;
+            return n;
+        };
+        const auto rows = [](TestBackend &tb) {
+            int n = 0;
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                if (q.exec("select count(*) from source_tags where source = 'safebooru.org'") && q.next())
+                    n = q.value(0).toInt();
+            });
+            return n;
+        };
+        const auto namesFrom = [](const QString &prefix, int from, int n) {
+            QStringList out;
+            for (int i = from; i < from + n; ++i)
+                out << prefix + QString::number(i);
+            return out;
+        };
+        {
+            // 100 names per call: the others are unknown and not stored.
+            TestBackend tb;
+            FakeHttpServer server([](const FakeRequest &) { return xmlResponse(xmlTags({})); });
+            addBooru(tb, server, "safebooru.org");
+            const Result r = tb.run(&SourceService::tagsOn, QString("safebooru.org"), namesFrom("n", 0, 105));
+            QVERIFY2(r.ok, qPrintable(r.message));
+            QCOMPARE(server.requests().size(), 100);
+            QCOMPARE(unknownTags(r), 5);
+            QCOMPARE(rows(tb), 100); // the misses asked for
+            // Asked again, the five go out.
+            tb.run(&SourceService::tagsOn, QString("safebooru.org"), namesFrom("n", 0, 105));
+            QCOMPARE(server.requests().size(), 105);
+        }
+        {
+            // 400 waiting per booru.
+            TestBackend tb;
+            FakeHttpServer server([](const FakeRequest &) {
+                FakeResponse r;
+                r.hang = true;
+                return r;
+            });
+            addBooru(tb, server, "safebooru.org");
+            auto *source = tb.svc<SourceService>();
+            for (int i = 0; i < 4; ++i)
+                source->tagsOn("safebooru.org", namesFrom("q", i * 100, 100), Reply([](const Result &) {}));
+            source->tagsOn("safebooru.org", namesFrom("r", 0, 4), Reply([](const Result &) {}));
+            QTest::qWait(200);
+            QCOMPARE(server.requests().size(), 4); // 4 out, 400 waiting
+            const Result r = tb.run(&SourceService::tagsOn, QString("safebooru.org"), namesFrom("s", 0, 3));
+            QVERIFY2(r.ok, qPrintable(r.message));
+            QCOMPARE(unknownTags(r), 3);
+            QCOMPARE(rows(tb), 0);
+            QCOMPARE(server.requests().size(), 4);
+        }
+    }
+
+    void droppedBooruDrainsItsWork()
+    {
+        TestBackend tb;
+        const qint64 base = QDateTime(QDate(2026, 1, 1), QTime(0, 0), QTimeZone::UTC).toMSecsSinceEpoch();
+        FakeHttpServer server([&](const FakeRequest &req) {
+            FakeResponse r;
+            if (queryOf(req).queryItemValue("s") == "tag") {
+                r = xmlResponse(xmlTags({}));
+            } else {
+                const QDateTime t = QDateTime::fromMSecsSinceEpoch(base + qint64(60000) * 90000, QTimeZone::UTC);
+                const QString at = QLocale::c().toString(t, "ddd MMM d HH:mm:ss") + " +0000 " +
+                                   QString::number(t.date().year());
+                r = xmlResponse(QStringLiteral("<posts count=\"60000\"><post id=\"60000\" tags=\"x\" "
+                                               "created_at=\"%1\"/></posts>").arg(at).toUtf8());
+            }
+            r.delayMs = 300;
+            return r;
+        });
+        addBooru(tb, server, "safebooru.org");
+        auto *source = tb.svc<SourceService>();
+        QStringList names;
+        for (int i = 0; i < 10; ++i)
+            names << QStringLiteral("t%1").arg(i);
+        std::optional<Result> tags, dates;
+        source->tagsOn("safebooru.org", names, Reply([&](const Result &r) { tags = r; }));
+        source->dateBoundsOn("safebooru.org", "2026-01-10", {}, "UTC",
+                             Reply([&](const Result &r) { dates = r; }));
+        QTRY_COMPARE(server.requests().size(), 5); // 4 tag lookups and the walk's first step
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
+        QTRY_VERIFY(tags && dates);
+        QCOMPARE(dates->code, QString("BOORU_UNAVAILABLE"));
+        QTest::qWait(100);
+        QCOMPARE(server.requests().size(), 5); // nothing queued went out
+    }
+
+    void clientNeedsTheRequiredKey()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) { return xmlResponse("<notes/>"); });
+        addBooru(tb, server, "rule34.xxx");
+        auto *source = tb.svc<SourceService>();
+        QVERIFY(!source->clientFor("rule34.xxx"));
+        const auto notes = svc::notes(svc::be(tb), QJsonObject{{"id", "rule34.xxx:5"}, {"hasNotes", true}});
+        QVERIFY2(notes.ok, qPrintable(notes.message));
+        QVERIFY(notes.data.toObject().value("notes").toArray().isEmpty());
+        QCOMPARE(server.requests().size(), 0);
+        QVERIFY(tb.backend->secrets().set(secretKeys("rule34.xxx").userId, "7"));
+        QVERIFY(tb.backend->secrets().set(secretKeys("rule34.xxx").apiKey, "KEY7"));
+        QVERIFY(source->clientFor("rule34.xxx"));
+    }
+
+    void dateWalkTagsAreTranslated()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse("<posts count=\"0\"></posts>");
+        });
+        addBooru(tb, server, "safebooru.org");
+        const auto r = tb.run(&SourceService::dateBoundsOn, QString("safebooru.org"),
+                              QString("2026-01-10"), QString(), QString("UTC"));
+        QVERIFY(!server.requests().isEmpty());
+        const auto profile = knownBooru("safebooru.org");
+        for (const FakeRequest &req : server.requests()) {
+            const QString sent = tagsSent(req);
+            QCOMPARE(panbooru::core::translateQuery(sent, profile), std::optional<QString>(sent));
+        }
+        Q_UNUSED(r);
+    }
+
+    void ratingsAreNormalized()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(xmlPosts(
+                2, {xmlPost("safebooru.org", 1, "s", "sky", "00000000000000000000000000000001"),
+                    xmlPost("safebooru.org", 2, "general", "sky", "00000000000000000000000000000002")}));
+        });
+        addBooru(tb, server, "safebooru.org");
+        const Result r = searchOn(tb, "safebooru.org", "sky", {"General"});
+        QCOMPARE(postIds(r), QStringList{"safebooru.org:2"});
+        QCOMPARE(tagsSent(server.requests().last()), QString("sky rating:general"));
+        QVERIFY(tb.run(&SourceService::countOn, QString("safebooru.org"), QString("sky"),
+                       QStringList{"General"}).ok);
+        QCOMPARE(tagsSent(server.requests().last()), QString("sky rating:general"));
+    }
+
+    void tagLookupNeedsAUsableBooru()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) { return xmlResponse(xmlTags({})); });
+        addBooru(tb, server, "safebooru.org");
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
+        std::optional<SourceService::TagsResult> out;
+        tb.svc<SourceService>()->lookupTagsOn("safebooru.org", {"a"}, nullptr,
+                                              [&](SourceService::TagsResult r) { out = r; });
+        QTRY_VERIFY(out.has_value());
+        QVERIFY(out->unavailable);
+        QVERIFY(!out->ok);
+        QCOMPARE(server.requests().size(), 0);
     }
 
     void droppedBooruStillAnswers()

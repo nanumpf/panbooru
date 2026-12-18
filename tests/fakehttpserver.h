@@ -7,6 +7,7 @@
 #include <QList>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTimer>
 #include <functional>
 
 struct FakeRequest {
@@ -23,6 +24,7 @@ struct FakeResponse {
     QList<QPair<QByteArray, QByteArray>> headers;
     QByteArray body;
     bool hang = false; ///< never answer (timeout tests)
+    int delayMs = 0;   ///< answer this much later (requests in flight for a while)
     bool closeWithoutAnswer = false;
     qint64 declaredLength = -1; ///< overrides Content-Length (truncation tests)
 
@@ -118,8 +120,14 @@ private:
         out += "Connection: close\r\n\r\n";
         if (request.method != "HEAD")
             out += response.body;
-        socket->write(out);
-        socket->disconnectFromHost();
+        const auto send = [socket, out] {
+            socket->write(out);
+            socket->disconnectFromHost();
+        };
+        if (response.delayMs > 0)
+            QTimer::singleShot(response.delayMs, socket, send);
+        else
+            send();
     }
 
     Handler m_handler;

@@ -7,6 +7,7 @@
 #include "backend/source/tagsafety.h"
 
 #include <QHash>
+#include <QPointer>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -119,15 +120,21 @@ public:
         bool ok = false;
         QList<gelbooru::Tag> tags; ///< `count` -1: unknown (see `tagsOn`)
         UpstreamResult upstream;
+        bool unavailable = false; ///< the booru isn't usable (BOORU_UNAVAILABLE): nothing was asked
     };
     void lookupTags(const QStringList &names, QObject *context, std::function<void(TagsResult)> done);
+    /// `lookupTags` on `booru`, as `tagsOn` describes. On another booru a lookup of a name already
+    /// queued or out joins it; a queued one whose callers are all gone is not sent. At most 100
+    /// names per call and 400 waiting per booru are asked; the others come back with category
+    /// "unknown" and an unknown count, and nothing is stored for them.
     void lookupTagsOn(const QString &booru, const QStringList &names, QObject *context,
                       std::function<void(TagsResult)> done);
 
     /// Gelbooru's client and TagSafety (always there, also while Gelbooru is switched off).
     GelbooruClient &client() { return m_client; }
     TagSafety &tagSafety() { return m_tagSafety; }
-    /// The booru's client; null when it is not registered or switched off.
+    /// The booru's client; null when it can't be asked at all (not registered, switched off, or
+    /// its required key missing).
     GelbooruClient *clientFor(const QString &booru);
     /// The error result for an upstream failure (also used by NotesService), naming the booru.
     static Result failureFor(const UpstreamResult &upstream,
@@ -142,14 +149,20 @@ private:
 
     /// One booru's client, its TagSafety and its queue of single-tag lookups. Callbacks hold it
     /// by shared_ptr, so a dropped booru lives until its last request has answered.
+    struct TagWaiter {
+        QPointer<QObject> context; ///< gone: not called back
+        std::function<void(UpstreamResult)> done;
+    };
     struct Booru {
         GelbooruClient *client = nullptr;
         TagSafety *tagSafety = nullptr;
         std::unique_ptr<GelbooruClient> ownClient; ///< empty for Gelbooru (`m_client`)
         std::unique_ptr<TagSafety> ownTagSafety;
-        int tagRequests = 0;
-        /// Waiting lookups; given the booru when they run (no capture: no ownership cycle).
-        std::deque<std::function<void(const std::shared_ptr<Booru> &)>> tagQueue;
+        /// Dropped (gone, off, key missing): queued work answers Unavailable, walks stop.
+        bool dropped = false;
+        int tagRequests = 0;                         ///< single-tag lookups out
+        QHash<QString, QList<TagWaiter>> tagLookups; ///< by name, queued or out
+        std::deque<QString> tagQueue;                ///< names waiting to be sent
     };
     /// One booru's date walk state: resolved instants (ids never move once assigned) and the
     /// newest post. Kept for the whole session.
@@ -159,17 +172,24 @@ private:
         qint64 newestAt = 0;
     };
 
-    /// The booru's state when it is registered and switched on, else null.
+    /// The booru's state when it can be asked (`requestable`), else null.
     std::shared_ptr<Booru> booru(const QString &id);
+    /// BooruRegistry::usable without the safe-workspace rule.
+    bool requestable(const QString &id) const;
+    /// Marks `booru` dropped and answers its queued tag lookups with Reason::Unavailable.
+    static void drop(const std::shared_ptr<Booru> &booru);
     /// Drops the boorus that are gone or switched off.
     void boorusChanged();
     bool usable(const QString &booru) const;
     QString booruName(const QString &booru) const;
     Result unavailable(const QString &booru) const;
-    /// Runs `send` (one single-tag request) now, or once fewer than 4 are out on the booru.
-    static void queueTagRequest(const std::shared_ptr<Booru> &booru,
-                                std::function<void(const std::shared_ptr<Booru> &)> send);
-    static void tagRequestDone(const std::shared_ptr<Booru> &booru);
+    /// Asks the booru for tag `name` (`name=`), now or once fewer than 4 are out, or joins a
+    /// lookup of that name already queued or out. False when the booru's queue is full.
+    bool lookupTag(const std::shared_ptr<Booru> &booru, const QString &name, QObject *context,
+                   std::function<void(UpstreamResult)> done);
+    void sendTagLookup(const std::shared_ptr<Booru> &booru, const QString &name);
+    static void finishTagLookup(const std::shared_ptr<Booru> &booru, const QString &name,
+                                const UpstreamResult &upstream);
     /// `tags`/`autocomplete` reply JSON; a negative count is null.
     static QJsonObject tagJson(const gelbooru::Tag &tag);
 
