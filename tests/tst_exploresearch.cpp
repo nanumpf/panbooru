@@ -1088,6 +1088,42 @@ private slots:
         QCOMPARE(fx.workspace.postCount(other), 0);
     }
 
+    // A page the single view put off for the page gap is not asked of the view shown next, nor
+    // after `cancel`.
+    void putOffPageStaysWithItsView_data()
+    {
+        QTest::addColumn<bool>("cancel");
+        QTest::newRow("adopt") << false;
+        QTest::newRow("cancel") << true;
+    }
+    void putOffPageStaysWithItsView()
+    {
+        QFETCH(bool, cancel);
+        MultiFixture fx(100);
+        QVERIFY(fx.open());
+        fx.start();
+        QVERIFY(fx.waitPosts(20));
+        const QString single = fx.workspace.newView("dog");
+        QVERIFY(!fx.search.adopt(single));
+        fx.search.load(single, "dog", filters());
+        QVERIFY(fx.waitIdle());
+        fx.search.loadMore();
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.posts().size(), 40);
+        fx.search.loadMore(); // too soon: put off
+        QVERIFY(!fx.search.paging());
+        if (cancel) {
+            fx.search.cancel();
+        } else {
+            fx.workspace.chooseView(fx.view);
+            QVERIFY(fx.search.adopt(fx.view));
+        }
+        QTest::qWait(int(3 * core::explorePageGapMs));
+        QCOMPARE(fx.workspace.postCount(fx.view), 20);
+        QCOMPARE(fx.workspace.postCount(single), 40);
+        QVERIFY(!fx.search.paging());
+    }
+
     // Posts that arrive while another view is active go to the feed's own view.
     void backgroundFeedStaysInItsView()
     {
@@ -1319,8 +1355,15 @@ private slots:
         QCOMPARE(fx.server.requests().size(), 0);
     }
 
+    void safeWorkspaceAsksGelbooruAlone_data()
+    {
+        QTest::addColumn<QStringList>("leftOut");
+        QTest::newRow("nothing left out") << QStringList();
+        QTest::newRow("Gelbooru left out") << QStringList{"gelbooru"};
+    }
     void safeWorkspaceAsksGelbooruAlone()
     {
+        QFETCH(QStringList, leftOut);
         MultiFixture fx(25);
         QVERIFY(fx.s.join(fx.tb));
         fx.workspace.createWorkspace("Safe", true);
@@ -1329,6 +1372,7 @@ private slots:
         fx.view = fx.workspace.activeId();
         fx.workspace.replaceTag("cat");
         fx.workspace.setViewMulti(fx.view, true);
+        fx.workspace.setViewLeftOut(fx.view, leftOut);
         fx.start();
         QVERIFY(QTest::qWaitFor([&] { return !fx.search.loading(); }, 20'000));
         QCOMPARE(fx.search.error(), QString());

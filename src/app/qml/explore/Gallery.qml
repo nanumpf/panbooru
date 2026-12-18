@@ -139,6 +139,8 @@ Item {
             if (anchor)
                 restoreAnchor(anchor);
         }
+        if (loading && n > _appliedCount)
+            _checkWhenLoaded = true;
         _appliedCount = n;
         _appliedFirst = n > 0 ? list[0].id : "";
         _appliedLast = n > 0 ? list[n - 1].id : "";
@@ -247,6 +249,20 @@ Item {
         const remaining = list.contentHeight - (list.contentY + list.height);
         if (remaining < preloadDistance)
             loadMore();
+    }
+
+    /// Posts came while `loading` held the check back. Their height need not change (they can fit
+    /// into the unfinished last row), so the end of the loading checks again, once they are laid
+    /// out. A load that brought no posts is not followed by another.
+    property bool _checkWhenLoaded: false
+    onLoadingChanged: if (!loading && _checkWhenLoaded) Qt.callLater(_checkLoaded)
+
+    function _checkLoaded() {
+        if (loading)
+            return;
+        _checkWhenLoaded = false;
+        list.forceLayout();
+        _checkPreload();
     }
 
     // ---- selection ----

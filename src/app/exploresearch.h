@@ -52,8 +52,8 @@
 ///   -1 while unknown (loading, or Gelbooru gave no count). Restored by `adopt`.
 ///
 /// Multi-Booru: a view with `multi` set is searched by a MultiFeed instead, one per view, which
-/// asks every usable booru (the default first, then in Settings order; Gelbooru alone in a safe
-/// workspace) except the view's `leftOut`. `searchesMany` is the one place that decides which way
+/// asks every usable booru (the default first, then in Settings order) except the view's
+/// `leftOut`; in a safe workspace Gelbooru alone, also when it is left out. `searchesMany` is the one place that decides which way
 /// a view goes; the properties and methods here mean the same for both. A feed lives until its
 /// view closes or changes its query, boorus, safe mode or workspace, or is searched again; while
 /// another view is active it goes on with the posts already asked for, into its own view. A view

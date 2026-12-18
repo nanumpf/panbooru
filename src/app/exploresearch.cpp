@@ -227,6 +227,7 @@ void ExploreSearch::cancel()
 {
     ++m_requestId;
     cancelSearches();
+    m_gapTimer.stop();
     m_emptyTimer.stop();
     dropFeed(m_viewId);
 }
@@ -466,6 +467,7 @@ bool ExploreSearch::adopt(const QString &viewId)
 {
     ++m_requestId;
     cancelSearches();
+    m_gapTimer.stop(); // a page put off for the view shown before
     m_emptyTimer.stop();
     m_emptyPages = 0;
     m_viewId = viewId;
@@ -628,8 +630,10 @@ QStringList ExploreSearch::participants(const QString &viewId) const
             boorus.append(entry.profile.id);
     boorus.removeDuplicates();
     boorus.removeAll(QString()); // no default: none is usable
-    for (const QString &leftOut : viewLeftOut(m_workspace->viewById(viewId)))
-        boorus.removeAll(leftOut);
+    // Safe workspaces search Gelbooru alone, whatever the view leaves out elsewhere.
+    if (!safe)
+        for (const QString &leftOut : viewLeftOut(m_workspace->viewById(viewId)))
+            boorus.removeAll(leftOut);
     return boorus;
 }
 
