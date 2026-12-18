@@ -1,0 +1,579 @@
+// Adding a booru by its address (backend/source/boorusetup.h): the probe, what it measures, what
+// it refuses, and that the fetcher's destinations and the secret store are left as they were
+// whenever it fails. Every site is a local fake server; nothing goes to the network.
+
+#include "backend/net/destinationpolicy.h"
+#include "backend/net/gelboorufetcher.h"
+#include "backend/source/booruregistry.h"
+#include "backend/source/boorusetup.h"
+#include "backend/source/gelbooruclient.h"
+#include "backend/source/sourceservice.h"
+#include "backendtestutil.h"
+#include "core/booruprofile.h"
+#include "fakehttpserver.h"
+
+#include <QBuffer>
+#include <QImage>
+#include <QUrlQuery>
+#include <QtTest>
+
+using namespace panbooru;
+using namespace panbooru::backend;
+
+namespace
+{
+
+// Placeholder values only; never real credentials.
+const QString kUser = QStringLiteral("uid5151");
+const QString kKey = QStringLiteral("KEYPROBE0a1b2c3d");
+
+QByteArray pngIcon(int size)
+{
+    QImage image(size, size, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    QByteArray out;
+    QBuffer buffer(&out);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return out;
+}
+
+FakeResponse xml(const QByteArray &body)
+{
+    FakeResponse r;
+    r.status = 200;
+    r.add("Content-Type", "text/xml");
+    r.body = body;
+    return r;
+}
+
+QByteArray post(qint64 id, const QString &rating, const QString &tags)
+{
+    return QStringLiteral("<post id=\"%1\" rating=\"%2\" tags=\" %3 \" md5=\"%4\" "
+                          "file_url=\"https://x/images/1/a.jpg\" width=\"10\" height=\"10\"/>")
+        .arg(id)
+        .arg(rating, tags, QString::number(id).repeated(32).left(32))
+        .toUtf8();
+}
+
+QByteArray posts(qint64 count, const QList<QByteArray> &items = {})
+{
+    QByteArray out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><posts count=\"" +
+                     QByteArray::number(count) + "\" offset=\"0\">";
+    for (const QByteArray &p : items)
+        out += p;
+    return out + "</posts>";
+}
+
+/// A Gelbooru-engine site. Its answers follow the fields; every request is kept.
+struct FakeBooru {
+    qint64 countA = 40, countB = 30; ///< `tags=sky`, `tags=tree`
+    qint64 parens = 60;              ///< `( sky ~ tree )`
+    qint64 braces = 0;               ///< `{sky ~ tree}`
+    bool general = true;             ///< `rating:general` has posts
+    bool needsKey = false;           ///< answers <error> without kUser/kKey
+    QByteArray postsBody;            ///< replaces the 20 posts when set
+    int postsStatus = 200;
+    int postsDelayMs = 0;
+    FakeResponse icon = iconResponse(pngIcon(64));
+
+    static FakeResponse iconResponse(const QByteArray &body)
+    {
+        FakeResponse r;
+        r.status = 200;
+        r.add("Content-Type", "image/x-icon");
+        r.body = body;
+        return r;
+    }
+
+    FakeResponse answer(const FakeRequest &request) const
+    {
+        if (request.target.startsWith("/favicon.ico"))
+            return icon;
+        const QUrlQuery q(QString::fromLatin1(request.target.mid(request.target.indexOf('?') + 1)));
+        if (needsKey && (q.queryItemValue("user_id") != kUser || q.queryItemValue("api_key") != kKey))
+            return xml("<?xml version=\"1.0\" encoding=\"UTF-8\"?><error>Missing authentication. "
+                       "Go to the site for more information</error>");
+        const QString tags = q.queryItemValue("tags", QUrl::FullyDecoded);
+        if (tags.isEmpty()) {
+            if (postsStatus != 200) {
+                FakeResponse r;
+                r.status = postsStatus;
+                return r;
+            }
+            FakeResponse r = xml(postsBody.isEmpty()
+                                     ? posts(500, {post(1, "s", "sky cloud"),
+                                                   post(2, "g", "sky tree"), post(3, "q", "tree")})
+                                     : postsBody);
+            r.delayMs = postsDelayMs;
+            return r;
+        }
+        if (tags == "sky")
+            return xml(posts(countA, {post(1, "s", "sky")}));
+        if (tags == "tree")
+            return xml(posts(countB, {post(2, "g", "tree")}));
+        if (tags == "( sky ~ tree )")
+            return xml(posts(parens, parens ? QList<QByteArray>{post(1, "s", "sky")} : QList<QByteArray>{}));
+        if (tags == "{sky ~ tree}")
+            return xml(posts(braces, braces ? QList<QByteArray>{post(1, "s", "sky")} : QList<QByteArray>{}));
+        if (tags == "rating:general")
+            return xml(general ? posts(9, {post(2, "g", "tree")}) : posts(0));
+        return xml(posts(0));
+    }
+};
+
+QStringList tagsAsked(const FakeHttpServer &server)
+{
+    QStringList out;
+    for (const FakeRequest &r : server.requests()) {
+        const QUrlQuery q(QString::fromLatin1(r.target.mid(r.target.indexOf('?') + 1)));
+        if (r.target.startsWith("/index.php"))
+            out << q.queryItemValue("tags", QUrl::FullyDecoded);
+    }
+    return out;
+}
+
+/// A backend whose fetcher sends `hosts` to one fake site.
+struct Setup {
+    TestBackend tb;
+    FakeBooru site;
+    FakeHttpServer server{[this](const FakeRequest &r) { return site.answer(r); }};
+
+    explicit Setup(const QStringList &hosts)
+    {
+        auto *fetcher = qobject_cast<GelbooruFetcher *>(tb.backend->fetcher());
+        fetcher->setBackoff(1, 1); // a 5xx doesn't hold up the next probe
+        for (const QString &host : hosts)
+            fetcher->setTestHostOverride(host, QUrl(server.baseUrl()));
+    }
+    Result add(const QString &address, const QString &userId = {}, const QString &apiKey = {})
+    {
+        return tb.run(&BooruSetup::add, address, userId, apiKey);
+    }
+    BooruRegistry *registry() const { return tb.svc<BooruRegistry>(); }
+    std::optional<BooruRegistry::Entry> entry(const QString &id) const
+    {
+        for (const BooruRegistry::Entry &e : registry()->entries())
+            if (e.profile.id == id)
+                return e;
+        return std::nullopt;
+    }
+    QString secret(const QString &key) const { return tb.backend->secrets().get(key); }
+    /// Asks `profile`'s API host for posts directly: refused by the fetcher unless the host is
+    /// among its destinations.
+    UpstreamResult askDirectly(const core::BooruProfile &profile)
+    {
+        GelbooruClient client(*tb.backend, profile);
+        std::optional<UpstreamResult> out;
+        const Credentials none;
+        client.requestXml({{"s", "post"}, {"q", "index"}}, &client,
+                          [&](UpstreamResult u) { out = std::move(u); }, &none);
+        QDeadlineTimer deadline(10000);
+        while (!out && !deadline.hasExpired())
+            QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 5);
+        return out.value_or(UpstreamResult{});
+    }
+};
+
+core::BooruProfile knownBooru(const QString &id)
+{
+    for (const core::BooruProfile &p : core::knownBoorus())
+        if (p.id == id)
+            return p;
+    qFatal("unknown booru %s", qPrintable(id));
+}
+
+core::BooruProfile unknownProfile(const QString &host)
+{
+    core::BooruProfile p;
+    p.id = p.name = p.siteHost = p.apiHost = host;
+    return p;
+}
+
+} // namespace
+
+class TstBooruSetup : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void addsKnownSiteWithoutKey()
+    {
+        Setup s({"safebooru.org"});
+        const Result r = s.add("HTTP://WWW.Safebooru.org/index.php?page=post&s=list");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(r.data.toObject().value("id").toString(), QString("safebooru.org"));
+        const auto e = s.entry("safebooru.org");
+        QVERIFY(e);
+        QCOMPARE(e->profile.name, QString("Safebooru")); // from the table of known sites
+        QCOMPARE(e->profile.apiHost, QString("safebooru.org"));
+        QVERIFY(e->profile.xml);
+        QCOMPARE(int(e->profile.orStyle), int(core::OrStyle::Parens));
+        QVERIFY(e->profile.hasGeneral);
+        QVERIFY(!e->profile.needsKey);
+        QVERIFY(e->enabled);
+        QVERIFY(!e->isDefault);
+        // The icon: a 32 px PNG made from the favicon, never the download itself.
+        QImage icon;
+        QVERIFY(icon.loadFromData(e->iconPng, "PNG"));
+        QCOMPARE(icon.size(), QSize(32, 32));
+        QVERIFY(e->iconPng != pngIcon(64));
+        // Nothing typed, nothing stored.
+        const BooruSecretKeys keys = secretKeys("safebooru.org");
+        QVERIFY(s.secret(keys.userId).isEmpty());
+        QVERIFY(s.secret(keys.apiKey).isEmpty());
+        // posts, sky, tree, ( sky ~ tree ), rating:general, and the icon.
+        QCOMPARE(tagsAsked(s.server), (QStringList{"", "sky", "tree", "( sky ~ tree )", "rating:general"}));
+        QCOMPARE(s.server.requests().size(), 6);
+        // The posts were asked for without a key.
+        QVERIFY(!s.server.requests().first().target.contains("api_key"));
+    }
+
+    void aKeyGivenToAnOpenSiteIsStored()
+    {
+        Setup s({"safebooru.org"});
+        const Result r = s.add("safebooru.org", kUser, kKey);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QVERIFY(!s.entry("safebooru.org")->profile.needsKey);
+        const BooruSecretKeys keys = secretKeys("safebooru.org");
+        QCOMPARE(s.secret(keys.userId), kUser);
+        QCOMPARE(s.secret(keys.apiKey), kKey);
+        QCOMPARE(s.secret(keys.validated), QString("0")); // the site never checked it
+        // The probe asked without the key: the site answers without one.
+        for (const FakeRequest &req : s.server.requests())
+            QVERIFY(!req.target.contains("api_key"));
+    }
+
+    void findsOrStyle_data()
+    {
+        QTest::addColumn<qint64>("parens");
+        QTest::addColumn<qint64>("braces");
+        QTest::addColumn<int>("style");
+        QTest::addColumn<QStringList>("asked");
+        const QStringList both{"", "sky", "tree", "( sky ~ tree )", "{sky ~ tree}", "rating:general"};
+        QTest::newRow("parens works") << qint64(60) << qint64(0) << int(core::OrStyle::Parens)
+                                      << QStringList{"", "sky", "tree", "( sky ~ tree )", "rating:general"};
+        QTest::newRow("braces works") << qint64(0) << qint64(55) << int(core::OrStyle::Braces) << both;
+        QTest::newRow("neither") << qint64(0) << qint64(0) << int(core::OrStyle::None) << both;
+        // Fewer than the larger tag alone: an AND, not an OR.
+        QTest::newRow("parens below a tag") << qint64(35) << qint64(0) << int(core::OrStyle::None) << both;
+        // More than both together: the site ignored the group.
+        QTest::newRow("parens above the sum") << qint64(500) << qint64(0) << int(core::OrStyle::None) << both;
+    }
+    void findsOrStyle()
+    {
+        QFETCH(qint64, parens);
+        QFETCH(qint64, braces);
+        QFETCH(int, style);
+        QFETCH(QStringList, asked);
+        Setup s({"mybooru.net"});
+        s.site.parens = parens;
+        s.site.braces = braces;
+        const Result r = s.add("https://mybooru.net/");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        const auto e = s.entry("mybooru.net");
+        QVERIFY(e);
+        QCOMPARE(e->profile.name, QString("mybooru.net"));
+        QCOMPARE(e->profile.apiHost, QString("mybooru.net"));
+        QCOMPARE(int(e->profile.orStyle), style);
+        QCOMPARE(tagsAsked(s.server), asked);
+    }
+
+    void withoutTwoTagsThereIsNoOr()
+    {
+        Setup s({"mybooru.net"});
+        s.site.postsBody = posts(2, {post(1, "g", "sky"), post(2, "g", "sky")});
+        const Result r = s.add("mybooru.net");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(int(s.entry("mybooru.net")->profile.orStyle), int(core::OrStyle::None));
+        QCOMPARE(tagsAsked(s.server), (QStringList{"", "rating:general"}));
+    }
+
+    void findsGeneral_data()
+    {
+        QTest::addColumn<bool>("general");
+        QTest::newRow("has general") << true;
+        QTest::newRow("no general") << false;
+    }
+    void findsGeneral()
+    {
+        QFETCH(bool, general);
+        // The table says HypnoHub has no General; what the site answers wins.
+        Setup s({"hypnohub.net"});
+        s.site.general = general;
+        const Result r = s.add("hypnohub.net");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(s.entry("hypnohub.net")->profile.hasGeneral, general);
+        QCOMPARE(s.entry("hypnohub.net")->profile.name, QString("HypnoHub"));
+    }
+
+    void asksForKey_data()
+    {
+        QTest::addColumn<QString>("userId");
+        QTest::addColumn<QString>("apiKey");
+        QTest::newRow("no key") << QString() << QString();
+        QTest::newRow("wrong key") << kUser << QString("WRONGKEY");
+    }
+    void asksForKey()
+    {
+        QFETCH(QString, userId);
+        QFETCH(QString, apiKey);
+        Setup s({"api.rule34.xxx", "rule34.xxx"});
+        s.site.needsKey = true;
+        const Result r = s.add("https://rule34.xxx/index.php?page=post", userId, apiKey);
+        QCOMPARE(r.code, QString("SOURCE_AUTH_REQUIRED"));
+        QVERIFY(apiKey.isEmpty() || !r.message.contains(apiKey));
+        QVERIFY2(r.message.startsWith("Rule34.xxx"), qPrintable(r.message));
+        QVERIFY(!s.entry("rule34.xxx"));
+        const BooruSecretKeys keys = secretKeys("rule34.xxx");
+        QVERIFY(s.secret(keys.userId).isEmpty());
+        QVERIFY(s.secret(keys.apiKey).isEmpty());
+        QVERIFY(s.secret(keys.validated).isEmpty());
+        // Only the posts were asked for (once without and, with a key typed, once with it).
+        QCOMPARE(s.server.requests().size(), apiKey.isEmpty() ? 1 : 2);
+        // The candidate is out of the fetcher's destinations again.
+        QVERIFY(!s.askDirectly(knownBooru("rule34.xxx")).ok);
+        QCOMPARE(s.server.requests().size(), apiKey.isEmpty() ? 1 : 2);
+    }
+
+    void addsWithKey()
+    {
+        Setup s({"api.rule34.xxx", "rule34.xxx"});
+        s.site.needsKey = true;
+        const Result r = s.add("rule34.xxx", kUser + " ", " " + kKey);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        const auto e = s.entry("rule34.xxx");
+        QVERIFY(e);
+        QVERIFY(e->profile.needsKey);
+        QCOMPARE(e->profile.apiHost, QString("api.rule34.xxx"));
+        QCOMPARE(int(e->profile.orStyle), int(core::OrStyle::Parens));
+        const BooruSecretKeys keys = secretKeys("rule34.xxx");
+        QCOMPARE(s.secret(keys.userId), kUser);
+        QCOMPARE(s.secret(keys.apiKey), kKey);
+        QCOMPARE(s.secret(keys.validated), QString("1"));
+        QVERIFY(s.registry()->usable("rule34.xxx", false));
+    }
+
+    void refusesDuplicates()
+    {
+        Setup s({"safebooru.org"});
+        QCOMPARE(s.add("www.gelbooru.com").code, QString("CONFLICT"));
+        QCOMPARE(s.add("https://api.gelbooru.com/").code, QString("CONFLICT"));
+        QCOMPARE(s.server.requests().size(), 0);
+        QVERIFY(s.add("https://safebooru.org/x").ok);
+        const qsizetype asked = s.server.requests().size();
+        const Result again = s.add("https://safebooru.org/x");
+        QCOMPARE(again.code, QString("CONFLICT"));
+        QVERIFY(!again.message.isEmpty());
+        QCOMPARE(s.add("img.safebooru.org").code, QString("CONFLICT"));
+        QCOMPARE(s.server.requests().size(), asked);
+        QCOMPARE(s.registry()->entries().size(), 2);
+    }
+
+    void refusesBadAddresses_data()
+    {
+        QTest::addColumn<QString>("address");
+        QTest::newRow("empty") << QString();
+        QTest::newRow("port") << QString("https://safebooru.org:8443/");
+        QTest::newRow("ip") << QString("http://192.168.1.4/");
+        QTest::newRow("no dot") << QString("localhost");
+        QTest::newRow("other scheme") << QString("ftp://safebooru.org/");
+    }
+    void refusesBadAddresses()
+    {
+        QFETCH(QString, address);
+        Setup s({"safebooru.org"});
+        const Result r = s.add(address);
+        QCOMPARE(r.code, QString("BAD_REQUEST"));
+        QVERIFY(!r.message.isEmpty());
+        QCOMPARE(s.server.requests().size(), 0);
+    }
+
+    void refusesHalfAKey()
+    {
+        Setup s({"safebooru.org"});
+        QCOMPARE(s.add("safebooru.org", kUser, QString()).code, QString("BAD_REQUEST"));
+        QCOMPARE(s.add("safebooru.org", QString(), kKey).code, QString("BAD_REQUEST"));
+        QCOMPARE(s.server.requests().size(), 0);
+    }
+
+    void refusesOrdinaryWebsite_data()
+    {
+        QTest::addColumn<QByteArray>("body");
+        QTest::newRow("html") << QByteArray("<!DOCTYPE html><html><body>Hello</body></html>");
+        QTest::newRow("json") << QByteArray(R"({"@attributes":{"count":1},"post":[{"id":1}]})");
+        QTest::newRow("tags, not posts") << QByteArray("<tags><tag name=\"a\" count=\"1\" type=\"0\"/></tags>");
+        QTest::newRow("no posts") << posts(0);
+        QTest::newRow("other error") << QByteArray("<error>Search is down</error>");
+        QTest::newRow("text") << QByteArray("hello");
+    }
+    void refusesOrdinaryWebsite()
+    {
+        QFETCH(QByteArray, body);
+        Setup s({"example.org"});
+        s.site.postsBody = body;
+        const Result r = s.add("example.org");
+        QCOMPARE(r.code, QString("NOT_A_BOORU"));
+        QVERIFY(!r.message.isEmpty());
+        QVERIFY(!s.entry("example.org"));
+        QCOMPARE(s.server.requests().size(), 1);
+    }
+
+    void failureRestoresDestinations_data()
+    {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<QString>("code");
+        QTest::newRow("not a booru") << 200 << QByteArray("<html></html>") << "NOT_A_BOORU";
+        QTest::newRow("server error") << 500 << QByteArray() << "RATE_LIMITED";
+        QTest::newRow("not found") << 404 << QByteArray() << "NOT_A_BOORU";
+        QTest::newRow("key") << 200 << QByteArray("<error>Missing authentication.</error>")
+                             << "SOURCE_AUTH_REQUIRED";
+    }
+    void failureRestoresDestinations()
+    {
+        QFETCH(int, status);
+        QFETCH(QByteArray, body);
+        QFETCH(QString, code);
+        Setup s({"mybooru.net"});
+        s.site.postsStatus = status;
+        s.site.postsBody = body;
+        const Result r = s.add("mybooru.net");
+        QCOMPARE(r.code, code);
+        // The probe reached the site, and once it failed the site is out of reach again.
+        QCOMPARE(s.server.requests().size(), 1);
+        const UpstreamResult direct = s.askDirectly(unknownProfile("mybooru.net"));
+        QVERIFY(!direct.ok);
+        QCOMPARE(s.server.requests().size(), 1);
+        // A later probe of the same site is not refused as busy or overlapping.
+        s.site.postsStatus = 200;
+        s.site.postsBody.clear();
+        QTest::qWait(20); // past the 1 ms backoff after a 5xx
+        const Result again = s.add("mybooru.net");
+        QVERIFY2(again.ok, qPrintable(again.code));
+    }
+
+    void successLeavesOnlyTheAddedBooru()
+    {
+        Setup s({"mybooru.net"});
+        QVERIFY(s.add("mybooru.net").ok);
+        const qsizetype asked = s.server.requests().size();
+        // Reachable now as the stored booru.
+        QVERIFY(s.askDirectly(unknownProfile("mybooru.net")).ok);
+        QCOMPARE(s.server.requests().size(), asked + 1);
+        QVERIFY(s.registry()->setProbe(unknownProfile("other.net")));
+        QVERIFY(s.registry()->setProbe(std::nullopt));
+    }
+
+    void missingIconIsFine_data()
+    {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<QByteArray>("body");
+        QTest::newRow("404") << 404 << QByteArray("nope");
+        QTest::newRow("not an image") << 200 << QByteArray("<html>not an icon</html>");
+        QTest::newRow("too large") << 200 << QByteArray(300 * 1024, 'x');
+    }
+    void missingIconIsFine()
+    {
+        QFETCH(int, status);
+        QFETCH(QByteArray, body);
+        Setup s({"safebooru.org"});
+        s.site.icon = FakeBooru::iconResponse(body);
+        s.site.icon.status = status;
+        const Result r = s.add("safebooru.org");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QVERIFY(s.entry("safebooru.org")->iconPng.isEmpty());
+    }
+
+    void oneProbeAtATime()
+    {
+        Setup s({"safebooru.org", "mybooru.net"});
+        auto *setup = s.tb.svc<BooruSetup>();
+        std::optional<Result> first;
+        setup->add("safebooru.org", {}, {}, Reply([&](const Result &r) { first = r; }));
+        const Result second = s.add("mybooru.net");
+        QCOMPARE(second.code, QString("CONFLICT"));
+        QDeadlineTimer deadline(10000);
+        while (!first && !deadline.hasExpired())
+            QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 5);
+        QVERIFY(first && first->ok);
+        QVERIFY(s.add("mybooru.net").ok);
+    }
+
+    void stopClearsTheProbe()
+    {
+        Setup s({"mybooru.net"});
+        s.site.postsDelayMs = 300;
+        std::optional<Result> answer;
+        auto *setup = s.tb.svc<BooruSetup>();
+        setup->add("mybooru.net", {}, {}, Reply([&](const Result &r) { answer = r; }));
+        QTRY_COMPARE(s.server.requests().size(), 1); // the probe is out
+        QVERIFY(setup->busy());
+        setup->stop();
+        QVERIFY(answer && !answer->ok);
+        QVERIFY(!setup->busy());
+        // Out of reach again; the late reply changes nothing.
+        QVERIFY(!s.askDirectly(unknownProfile("mybooru.net")).ok);
+        QTest::qWait(400); // the posts arrive
+        QVERIFY(!s.entry("mybooru.net"));
+        QCOMPARE(s.server.requests().size(), 1);
+    }
+
+    void keyThatCannotBeStoredUndoesTheAdd()
+    {
+        // A store that refuses this booru's keys.
+        struct RefusingStore : FileSecretStore {
+            using FileSecretStore::FileSecretStore;
+            bool set(const QString &k, const QString &v) override
+            {
+                return !k.startsWith(QLatin1String("booru.")) && FileSecretStore::set(k, v);
+            }
+        };
+        QTemporaryDir dir;
+        Backend backend(DataPaths{dir.path() + "/data", dir.path() + "/cache"},
+                        std::make_unique<RefusingStore>(dir.path() + "/s.json"));
+        QString err;
+        QVERIFY2(backend.open(&err), qPrintable(err));
+        waitForBoorus(backend);
+        FakeBooru site;
+        FakeHttpServer server([&](const FakeRequest &r) { return site.answer(r); });
+        qobject_cast<GelbooruFetcher *>(backend.fetcher())
+            ->setTestHostOverride("safebooru.org", QUrl(server.baseUrl()));
+        const Result r = runOn(backend, &BooruSetup::add, QString("safebooru.org"), kUser, kKey);
+        QCOMPARE(r.code, QString("SECRET_UNAVAILABLE"));
+        QVERIFY(!r.message.contains(kKey));
+        const auto entries = backend.service<BooruRegistry>()->entries();
+        QCOMPARE(entries.size(), 1);
+        QCOMPARE(entries.first().profile.id, QString("gelbooru"));
+    }
+
+    void validatesAnotherBoorusKey()
+    {
+        Setup s({"api.rule34.xxx", "rule34.xxx"});
+        s.site.needsKey = true;
+        QVERIFY(s.add("rule34.xxx", kUser, kKey).ok);
+        QSignalSpy changed(s.registry(), &BooruRegistry::changed);
+        // A wrong key is refused and the stored one stays.
+        Result r = s.tb.run(&SourceService::validateSettingsOn, QString("rule34.xxx"), kUser,
+                            QString("WRONGKEY"));
+        QCOMPARE(r.code, QString("SOURCE_AUTH_REQUIRED"));
+        QVERIFY2(r.message.startsWith("Rule34.xxx"), qPrintable(r.message));
+        QCOMPARE(s.secret(secretKeys("rule34.xxx").apiKey), kKey);
+        // The stored one checks out.
+        r = s.tb.run(&SourceService::validateSettingsOn, QString("rule34.xxx"), QString(), QString());
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QVERIFY(changed.count() >= 1);
+        // Cleared: no longer usable, since it needs a key.
+        r = s.tb.run(&SourceService::clearSettingsOn, QString("rule34.xxx"));
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QVERIFY(s.secret(secretKeys("rule34.xxx").apiKey).isEmpty());
+        QVERIFY(!s.registry()->usable("rule34.xxx", false));
+        // Gelbooru's keys were never touched.
+        QVERIFY(s.secret(gelbooru_keys::apiKey).isEmpty());
+        QCOMPARE(s.tb.run(&SourceService::validateSettingsOn, QString("nowhere.net"), kUser, kKey).code,
+                 QString("NOT_FOUND"));
+    }
+};
+
+QTEST_GUILESS_MAIN(TstBooruSetup)
+#include "tst_boorusetup.moc"

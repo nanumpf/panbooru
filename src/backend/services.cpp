@@ -9,6 +9,7 @@
 #include "media/mediaservices.h"
 #include "notes/notesservice.h"
 #include "source/booruregistry.h"
+#include "source/boorusetup.h"
 #include "source/sourceservice.h"
 #include "workspaces/workspaceservice.h"
 
@@ -24,6 +25,7 @@ void installServices(Backend &backend)
     // fetcher is created in SourceService's constructor, so it exists by then.
     backend.addService<BooruRegistry>();
     backend.addService<SourceService>();
+    backend.addService<BooruSetup>();
     backend.addService<NotesService>();
     backend.addService<library::ItemService>();
     backend.addService<AlbumService>();

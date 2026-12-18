@@ -19,7 +19,7 @@ namespace panbooru::backend
 class GelbooruFetcher;
 
 /// The boorus as a source: search, tags, autocomplete, date bounds, post by key, rate-limit status
-/// and Gelbooru's credential settings (docs/NATIVE-PLAN.md sections 6, N3, N4). The `...On`
+/// and the boorus' credential settings (docs/NATIVE-PLAN.md sections 6, N3, N4). The `...On`
 /// methods take a booru id (core::PostKey::booru); the others are Gelbooru's and forward with
 /// "gelbooru". One GelbooruClient and one TagSafety per booru, created on demand and dropped when
 /// BooruRegistry::changed says the booru is gone or switched off (a request already out still
@@ -105,6 +105,14 @@ public:
     /// the stored ones. SOURCE_AUTH_REQUIRED when rejected.
     void validateSettings(const QString &userId, const QString &apiKey, Reply reply);
     void clearSettings(Reply reply);
+    /// `validateSettings` for any registered booru (switched off too: it then can't be reached),
+    /// asking it for one post with only these credentials and storing them under
+    /// `secretKeys(booru)`. Data as `settings`, for that booru. NOT_FOUND for an unknown booru.
+    /// Calls BooruRegistry::credentialsChanged once the keys are written.
+    void validateSettingsOn(const QString &booru, const QString &userId, const QString &apiKey,
+                            Reply reply);
+    /// `clearSettings` for any registered booru; calls BooruRegistry::credentialsChanged.
+    void clearSettingsOn(const QString &booru, Reply reply);
 
     struct PostResult {
         enum class Status { Ok, NotFound, Failed } status = Status::Failed;
@@ -203,7 +211,8 @@ private:
     /// (docs/SAFE-MODE-PLAN.md).
     void annotate(const QString &booru, const QList<gelbooru::Post> &posts,
                   std::function<void(QJsonArray)> done);
-    QJsonObject settingsJson() const;
+    /// `{configured, validated, userId?, unavailable?}` of `booru`'s stored credentials.
+    QJsonObject settingsJson(const QString &booru) const;
 
     GelbooruClient m_client;
     TagSafety m_tagSafety;

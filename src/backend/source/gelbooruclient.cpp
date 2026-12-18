@@ -85,10 +85,11 @@ void GelbooruClient::requestInBackground(const Params &params, QObject *context,
 }
 
 void GelbooruClient::requestXml(const Params &params, QObject *context,
-                                std::function<void(UpstreamResult)> done)
+                                std::function<void(UpstreamResult)> done,
+                                const Credentials *override)
 {
     m_lastForegroundMs = QDateTime::currentMSecsSinceEpoch();
-    send(params, Format::Xml, context, std::move(done), nullptr);
+    send(params, Format::Xml, context, std::move(done), override);
 }
 
 void GelbooruClient::send(const Params &params, Format format, QObject *context,

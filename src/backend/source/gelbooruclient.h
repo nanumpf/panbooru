@@ -89,8 +89,11 @@ public:
                  const Credentials *override = nullptr);
 
     /// Same as `request` for the endpoints that only answer XML (notes): success when the body
-    /// is XML, with the body in `raw`; JSON or anything else is Reason::Invalid.
-    void requestXml(const Params &params, QObject *context, std::function<void(UpstreamResult)> done);
+    /// is XML, with the body in `raw`; JSON or anything else is Reason::Invalid. `override` as for
+    /// `request` (the probe of a booru being added).
+    void requestXml(const Params &params, QObject *context,
+                    std::function<void(UpstreamResult)> done,
+                    const Credentials *override = nullptr);
 
     /// Same as `request`, for background work (the safe-mode tag warm-up): it doesn't count as a
     /// user request in `lastForegroundRequestMs`.
