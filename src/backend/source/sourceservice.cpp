@@ -7,6 +7,7 @@
 #include "backend/library/itemstore.h"
 #include "backend/posthashes.h"
 #include "backend/source/booruregistry.h"
+#include "backend/source/boorusearch.h"
 #include "backend/source/datewalk.h"
 #include "core/blacklist.h"
 #include "core/booruquery.h"
@@ -30,15 +31,6 @@ namespace panbooru::backend
 
 namespace
 {
-
-constexpr qint64 kTagTtlMs = 24 * 60 * 60 * 1000;
-constexpr int kTagChunk = 100;
-constexpr int kMaxTagRequests = 4; ///< single-tag lookups out at once per booru
-constexpr int kMaxTagNamesPerCall = 100; ///< single-tag lookups one call may start
-constexpr int kMaxQueuedTags = 400;      ///< single-tag lookups waiting per booru
-constexpr int kMaxSuggestions = 10;
-constexpr int kMaxCredentialUserId = 64;
-constexpr int kMaxCredentialApiKey = 256;
 
 QString placeholders(int n)
 {
@@ -70,22 +62,6 @@ std::optional<BooruRegistry::Entry> entryOf(Backend &backend, const QString &id)
                 return e;
     return std::nullopt;
 }
-
-/// Answers `reply` with `fallback`, queued on `context`, when it is destroyed unanswered (the
-/// TagSafety of a dropped booru never calls back).
-struct GuardedReply {
-    Reply reply;
-    QPointer<QObject> context;
-    Result fallback;
-    bool answered = false;
-    ~GuardedReply()
-    {
-        if (!answered && context)
-            QMetaObject::invokeMethod(
-                context, [reply = reply, fallback = fallback] { reply(fallback); },
-                Qt::QueuedConnection);
-    }
-};
 
 } // namespace
 
@@ -349,88 +325,10 @@ void SourceService::search(const QString &query, const QStringList &ratings, qin
     searchWith(query, ratings, page, std::nullopt, std::move(reply));
 }
 
-namespace
-{
-/// The tags a search sends before blacklist terms: the safe-mode rewrite and the rating filter.
-/// Empty optional when a safe workspace's rating filter leaves nothing to search.
-std::optional<QString> searchTags(const QString &query, const QStringList &ratings, bool safe)
-{
-    QString effectiveQuery = query;
-    QStringList effectiveRatings = ratings;
-    if (safe) {
-        // Safe workspace: the view's rating filter intersected with General, and no rating terms
-        // of the query's own (docs/SAFE-MODE-PLAN.md section 5).
-        effectiveQuery = core::stripRatingTerms(query);
-        effectiveRatings = core::safeRatings(ratings);
-        if (effectiveRatings.isEmpty())
-            return std::nullopt;
-    }
-    const QString ratingText = gelbooru::compileRatingTags(effectiveRatings);
-    return ratingText.isEmpty() ? effectiveQuery
-                                : (effectiveQuery + QLatin1Char(' ') + ratingText).trimmed();
-}
-
-/// `ratings` in their long lower-case form (`General`, `g` -> `general`), unknown ones left out.
-QStringList normalizedRatings(const QStringList &ratings)
-{
-    QStringList out;
-    for (const QString &r : ratings)
-        if (const QString n = core::normalizeRating(r); !n.isEmpty() && !out.contains(n))
-            out << n;
-    return out;
-}
-
-/// A search on a booru other than Gelbooru: what it sends and what is checked in its reply.
-struct BooruSearch {
-    enum class Kind { Search, Nothing, Unsupported } kind = Kind::Search;
-    QString tags;
-    QSet<QString> ratings; ///< the ratings a post may have; empty: any
-    core::BlacklistList excluded; ///< the blacklist terms meant to exclude posts
-};
-
-BooruSearch booruSearch(const QString &query, const QStringList &requestedRatings,
-                        const core::BlacklistList &blacklist, bool safe,
-                        const core::BooruProfile &profile)
-{
-    BooruSearch out;
-    const QStringList ratings = normalizedRatings(requestedRatings);
-    const std::optional<QString> base = searchTags(query, ratings, safe);
-    if (!base) {
-        out.kind = BooruSearch::Kind::Nothing;
-        return out;
-    }
-    const std::optional<QString> translated = core::translateQuery(*base, profile);
-    if (!translated) {
-        out.kind = BooruSearch::Kind::Unsupported;
-        return out;
-    }
-    QStringList terms{*translated};
-    for (const QString &term : core::searchBlacklistTerms(query, ratings, blacklist, safe).terms) {
-        static const QString ratingPrefix = QStringLiteral("-rating:");
-        if (term.startsWith(ratingPrefix))
-            out.excluded.ratings << term.mid(ratingPrefix.size());
-        else
-            out.excluded.tags << term.mid(1);
-        // A term the booru can't read is only checked here.
-        if (const std::optional<QString> t = core::translateQuery(term, profile))
-            terms << *t;
-    }
-    out.tags = terms.join(QLatin1Char(' ')).trimmed();
-
-    static const QStringList all{"general", "sensitive", "questionable", "explicit"};
-    for (const QString &r : safe ? core::safeRatings(ratings) : ratings)
-        if (all.contains(r))
-            out.ratings.insert(r);
-    if (out.ratings.size() == all.size())
-        out.ratings.clear();
-    return out;
-}
-} // namespace
-
 std::optional<QString> SourceService::frozenSearchTags(const QString &query, const QStringList &ratings,
                                                       const core::BlacklistList &blacklist, bool safe)
 {
-    const std::optional<QString> base = searchTags(query, ratings, safe);
+    const std::optional<QString> base = boorusearch::searchTags(query, ratings, safe);
     if (!base)
         return std::nullopt;
     // The blacklist goes upstream after the safe-mode rewrite (the rewrite is repeated inside
@@ -488,12 +386,13 @@ void SourceService::searchOn(const QString &id, const QString &query, const QStr
     }
 
     const core::BooruProfile profile = b->client->profile();
-    const BooruSearch plan = booruSearch(query, ratings, list, safe, profile);
-    if (plan.kind == BooruSearch::Kind::Nothing) {
+    const boorusearch::BooruSearch plan =
+        boorusearch::booruSearch(query, ratings, list, safe, profile);
+    if (plan.kind == boorusearch::BooruSearch::Kind::Nothing) {
         reply(Result::success(QJsonObject{{"posts", QJsonArray()}, {"total", 0}}));
         return;
     }
-    if (plan.kind == BooruSearch::Kind::Unsupported) {
+    if (plan.kind == boorusearch::BooruSearch::Kind::Unsupported) {
         reply(Result::error("BOORU_UNSUPPORTED",
                             profile.name + QStringLiteral(" can't run this search")));
         return;
@@ -504,19 +403,8 @@ void SourceService::searchOn(const QString &id, const QString &query, const QStr
             return;
         }
         // The site's index can lag behind its posts: check what the query asked for again.
-        const core::BlacklistMatcher matcher(plan.excluded);
-        QList<gelbooru::Post> kept;
-        for (const gelbooru::Post &p : gelbooru::normalizePosts(u.json, profile)) {
-            const QString rating = p.json.value(QStringLiteral("rating")).toString();
-            if (!plan.ratings.isEmpty() && !plan.ratings.contains(rating))
-                continue;
-            QStringList tags;
-            for (const QJsonValue &t : p.json.value(QStringLiteral("tags")).toArray())
-                tags << t.toString();
-            if (!matcher.isEmpty() && !matcher.match(tags, rating).isEmpty())
-                continue;
-            kept.append(p);
-        }
+        const QList<gelbooru::Post> kept =
+            boorusearch::requestedPosts(plan, gelbooru::normalizePosts(u.json, profile));
         const auto total = gelbooru::totalCount(u.json);
         annotate(profile.id, kept, [reply, total](QJsonArray posts) {
             QJsonObject data{{"posts", posts}};
@@ -542,8 +430,10 @@ void SourceService::countOn(const QString &id, const QString &query, const QStri
     }
     const core::BooruProfile &profile = b->client->profile();
     std::optional<QString> tags =
-        searchTags(query, id == core::kGelbooru ? ratings : normalizedRatings(ratings),
-                   backend().safeMode());
+        boorusearch::searchTags(query,
+                                id == core::kGelbooru ? ratings
+                                                      : boorusearch::normalizedRatings(ratings),
+                                backend().safeMode());
     if (!tags) {
         reply(Result::success(QJsonObject{{"total", 0}}));
         return;
@@ -632,401 +522,6 @@ void SourceService::postById(const QString &id, Reply reply)
             }
             reply(Result::success(QJsonObject{{"post", posts.first()}}));
         });
-    });
-}
-
-void SourceService::lookupTags(const QStringList &names, QObject *context,
-                               std::function<void(TagsResult)> done)
-{
-    lookupTagsOn(core::kGelbooru, names, context, std::move(done));
-}
-
-bool SourceService::lookupTag(const std::shared_ptr<Booru> &b, const QString &name,
-                              QObject *context, std::function<void(UpstreamResult)> done)
-{
-    const auto it = b->tagLookups.find(name);
-    if (it != b->tagLookups.end()) {
-        it->append({context, std::move(done)});
-        return true;
-    }
-    const bool now = b->tagRequests < kMaxTagRequests;
-    if (!now && b->tagQueue.size() >= size_t(kMaxQueuedTags))
-        return false;
-    b->tagLookups.insert(name, {TagWaiter{context, std::move(done)}});
-    if (now)
-        sendTagLookup(b, name);
-    else
-        b->tagQueue.push_back(name);
-    return true;
-}
-
-void SourceService::sendTagLookup(const std::shared_ptr<Booru> &b, const QString &name)
-{
-    ++b->tagRequests;
-    // Sent on this service, whatever the callers' contexts: the queue must always move on.
-    b->client->request({{"s", "tag"}, {"q", "index"}, {"name", name}}, this,
-                       [this, b, name](UpstreamResult u) {
-                           --b->tagRequests;
-                           finishTagLookup(b, name, u);
-                           while (b->tagRequests < kMaxTagRequests && !b->tagQueue.empty()) {
-                               const QString next = b->tagQueue.front();
-                               b->tagQueue.pop_front();
-                               const QList<TagWaiter> &waiters = b->tagLookups[next];
-                               const bool wanted =
-                                   std::any_of(waiters.cbegin(), waiters.cend(),
-                                               [](const TagWaiter &w) { return !w.context.isNull(); });
-                               if (!wanted) // every caller is gone: nothing to ask
-                                   b->tagLookups.remove(next);
-                               else
-                                   sendTagLookup(b, next);
-                           }
-                       });
-}
-
-void SourceService::finishTagLookup(const std::shared_ptr<Booru> &b, const QString &name,
-                                    const UpstreamResult &u)
-{
-    for (const TagWaiter &w : b->tagLookups.take(name))
-        if (w.context)
-            w.done(u);
-}
-
-QJsonObject SourceService::tagJson(const gelbooru::Tag &t)
-{
-    return QJsonObject{{"name", t.name},
-                       {"category", t.category},
-                       {"count", t.count < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(t.count)}};
-}
-
-void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QObject *context,
-                                 std::function<void(TagsResult)> done)
-{
-    if (!usable(id)) {
-        TagsResult r;
-        r.unavailable = true;
-        done(r);
-        return;
-    }
-    QStringList unique;
-    for (const QString &n : names)
-        if (!n.isEmpty() && !unique.contains(n))
-            unique << n;
-    if (unique.size() > 500)
-        unique = unique.mid(0, 500);
-    if (unique.isEmpty()) {
-        TagsResult r;
-        r.ok = true;
-        done(r);
-        return;
-    }
-    struct Cached {
-        QString category; ///< "" for a cached miss
-        qint64 count = 0; ///< -1: unknown
-        qint64 fetchedAt = 0;
-    };
-    // This booru's rows, and Gelbooru's for the categories another booru may reuse.
-    auto cached = std::make_shared<QHash<QString, Cached>>();
-    auto gelbooruCached = std::make_shared<QHash<QString, Cached>>();
-    backend().db().read(
-        [id, unique, cached, gelbooruCached](QSqlDatabase &db) {
-            QSqlQuery q(db);
-            q.prepare(QStringLiteral("select source, name, category, count, fetched_at from "
-                                     "source_tags where source in (?, 'gelbooru') and name in (") +
-                      placeholders(int(unique.size())) + QLatin1Char(')'));
-            q.addBindValue(id);
-            for (const QString &n : unique)
-                q.addBindValue(n);
-            if (q.exec())
-                while (q.next())
-                    (q.value(0).toString() == id ? cached : gelbooruCached)
-                        ->insert(q.value(1).toString(), {q.value(2).toString(),
-                                                         q.value(3).toLongLong(),
-                                                         q.value(4).toLongLong()});
-        },
-        context ? context : this,
-        [this, id, unique, cached, gelbooruCached, context, done = std::move(done)]() mutable {
-            const qint64 now = QDateTime::currentMSecsSinceEpoch();
-            const bool gelbooru = id == core::kGelbooru;
-            QStringList refresh;
-            QHash<QString, gelbooru::Tag> reused; // categories taken from Gelbooru's cache
-            for (const QString &n : unique) {
-                const auto it = cached->constFind(n);
-                if (it != cached->constEnd() && now - it->fetchedAt <= kTagTtlMs)
-                    continue;
-                if (const auto g = gelbooruCached->constFind(n);
-                    !gelbooru && g != gelbooruCached->constEnd() && !g->category.isEmpty())
-                    reused.insert(n, {n, g->category, -1});
-                else
-                    refresh << n;
-            }
-            // `capped`: names over a lookup cap, unknown (and not stored) unless cached.
-            auto present = [unique, cached](const QHash<QString, gelbooru::Tag> &fresh,
-                                            const QSet<QString> &capped) {
-                QList<gelbooru::Tag> out;
-                for (const QString &n : unique) {
-                    if (fresh.contains(n)) {
-                        if (!fresh.value(n).category.isEmpty())
-                            out.append(fresh.value(n));
-                    } else if (cached->contains(n) && !cached->value(n).category.isEmpty()) {
-                        out.push_back({n, cached->value(n).category, cached->value(n).count});
-                    } else if (capped.contains(n)) {
-                        out.push_back({n, QStringLiteral("unknown"), -1});
-                    }
-                }
-                return out;
-            };
-            if (refresh.isEmpty() && reused.isEmpty()) {
-                TagsResult r;
-                r.ok = true;
-                r.tags = present({}, {});
-                done(r);
-                return;
-            }
-            struct Round {
-                int pending = 0;
-                QHash<QString, gelbooru::Tag> fresh; ///< `category` "" for a miss
-                QSet<QString> capped;
-                UpstreamResult failure;
-                bool failed = false;
-            };
-            auto round = std::make_shared<Round>();
-            round->fresh = reused;
-            const std::shared_ptr<Booru> b = booru(id);
-            auto finished = std::make_shared<std::function<void()>>();
-            *finished = [this, id, round, present, done, context]() {
-                TagsResult r;
-                r.tags = present(round->fresh, round->capped);
-                r.ok = !round->failed || !r.tags.isEmpty();
-                r.upstream = round->failure;
-                if (round->fresh.isEmpty()) {
-                    done(r);
-                    return;
-                }
-                const QList<gelbooru::Tag> toStore = round->fresh.values();
-                backend().db().run(
-                    [id, toStore](QSqlDatabase &db) {
-                        const qint64 at = QDateTime::currentMSecsSinceEpoch();
-                        db.transaction();
-                        QSqlQuery q(db);
-                        q.prepare(QStringLiteral(
-                            "insert into source_tags (source, name, category, count, fetched_at) "
-                            "values (?, ?, ?, ?, ?) on conflict (source, name) do update "
-                            "set category = excluded.category, count = excluded.count, "
-                            "fetched_at = excluded.fetched_at"));
-                        for (const gelbooru::Tag &t : toStore) {
-                            q.addBindValue(id);
-                            q.addBindValue(t.name);
-                            q.addBindValue(t.category);
-                            q.addBindValue(t.count);
-                            q.addBindValue(at);
-                            q.exec();
-                        }
-                        db.commit();
-                    },
-                    context ? context : this, [r, done] { done(r); });
-            };
-            const auto failed = [round](const UpstreamResult &u) {
-                if (!round->failed) {
-                    round->failed = true;
-                    round->failure = u;
-                }
-            };
-            if (refresh.isEmpty() || !b) {
-                if (!refresh.isEmpty()) {
-                    UpstreamResult u;
-                    u.reason = UpstreamResult::Reason::Unavailable;
-                    failed(u);
-                }
-                (*finished)();
-                return;
-            }
-            if (gelbooru) {
-                const qsizetype chunks = (refresh.size() + kTagChunk - 1) / kTagChunk;
-                round->pending = int(chunks);
-                for (qsizetype i = 0; i < refresh.size(); i += kTagChunk) {
-                    const QString joined = refresh.mid(i, kTagChunk).join(QLatin1Char(' '));
-                    b->client->request({{"s", "tag"}, {"q", "index"}, {"names", joined}},
-                                       context ? context : this,
-                                       [round, finished, failed](UpstreamResult u) {
-                                           if (u.ok) {
-                                               for (const gelbooru::Tag &t :
-                                                    gelbooru::normalizeTags(u.json))
-                                                   if (!t.name.isEmpty())
-                                                       round->fresh.insert(t.name, t);
-                                           } else {
-                                               failed(u);
-                                           }
-                                           if (--round->pending == 0)
-                                               (*finished)();
-                                       });
-                }
-                return;
-            }
-            // The other boorus ignore `names=`: one `name=` each, filtered to the tag asked for,
-            // shared with other callers asking for the same name.
-            QObject *ctx = context ? context : this;
-            round->pending = int(refresh.size());
-            for (qsizetype i = 0; i < refresh.size(); ++i) {
-                const QString &name = refresh.at(i);
-                const auto answer = [name, round, finished, failed](UpstreamResult u) {
-                    if (u.ok) {
-                        // A miss unless found; "" rather than null: the column is not null.
-                        gelbooru::Tag found{name, QStringLiteral(""), 0};
-                        for (const gelbooru::Tag &t : gelbooru::normalizeTags(u.json))
-                            if (t.name == name && !t.category.isEmpty())
-                                found = t;
-                        round->fresh.insert(name, found);
-                    } else {
-                        failed(u);
-                    }
-                    if (--round->pending == 0)
-                        (*finished)();
-                };
-                if (i >= kMaxTagNamesPerCall || !lookupTag(b, name, ctx, answer)) {
-                    round->capped.insert(name);
-                    --round->pending;
-                }
-            }
-            if (round->pending == 0) // every name was over a cap
-                (*finished)();
-        });
-}
-
-void SourceService::tags(const QStringList &names, Reply reply)
-{
-    tagsOn(core::kGelbooru, names, std::move(reply));
-}
-
-void SourceService::tagsOn(const QString &id, const QStringList &names, Reply reply)
-{
-    lookupTagsOn(id, names, this, [this, id, reply, name = booruName(id)](TagsResult r) {
-        if (r.unavailable) {
-            reply(unavailable(id));
-            return;
-        }
-        if (!r.ok) {
-            reply(failureFor(r.upstream, name));
-            return;
-        }
-        QJsonArray tags;
-        for (const gelbooru::Tag &t : r.tags)
-            tags.append(tagJson(t));
-        reply(Result::success(QJsonObject{{"tags", tags}}));
-    });
-}
-
-void SourceService::autocomplete(const QString &pattern, Reply reply)
-{
-    autocompleteOn(core::kGelbooru, pattern, std::move(reply));
-}
-
-namespace
-{
-/// `autocomplete.php` labels ("hatsune_miku (115182)") as tags with the category "unknown".
-QList<gelbooru::Tag> labelTags(const QJsonValue &json)
-{
-    static const QRegularExpression label(QStringLiteral("^(.*) \\((\\d+)\\)$"));
-    QList<gelbooru::Tag> out;
-    for (const QJsonValue &v : json.toArray()) {
-        const QJsonObject o = v.toObject();
-        const QRegularExpressionMatch m = label.match(o.value(QStringLiteral("label")).toString());
-        QString name = o.value(QStringLiteral("value")).toString();
-        if (name.isEmpty() && m.hasMatch())
-            name = m.captured(1);
-        name = gelbooru::decodeEntities(name.trimmed());
-        if (name.isEmpty())
-            continue;
-        const qint64 count = m.hasMatch() ? m.captured(2).toLongLong() : 0;
-        out.push_back({name, QStringLiteral("unknown"), count});
-        if (out.size() == kMaxSuggestions)
-            break;
-    }
-    return out;
-}
-} // namespace
-
-void SourceService::autocompleteOn(const QString &id, const QString &pattern, Reply reply)
-{
-    const std::shared_ptr<Booru> b = booru(id);
-    if (!b || !usable(id)) {
-        reply(unavailable(id));
-        return;
-    }
-    // In a safe workspace the suggestions go through the booru's TagSafety. A dropped booru's
-    // TagSafety never answers: the guard does.
-    auto send = [this, b, reply](const QList<gelbooru::Tag> &tags) {
-        auto answer = [reply](const QList<gelbooru::Tag> &shown) {
-            QJsonArray out;
-            for (const gelbooru::Tag &t : shown)
-                out.append(tagJson(t));
-            reply(Result::success(QJsonObject{{"suggestions", out}}));
-        };
-        if (!backend().safeMode()) {
-            answer(tags);
-            return;
-        }
-        auto guard = std::make_shared<GuardedReply>();
-        guard->reply = reply;
-        guard->context = this;
-        guard->fallback = Result::success(QJsonObject{{"suggestions", QJsonArray()}});
-        b->tagSafety->filter(tags, this, [guard, answer](const QList<gelbooru::Tag> &shown) {
-            guard->answered = true;
-            answer(shown);
-        });
-    };
-    if (id == core::kGelbooru) {
-        b->client->request({{"s", "tag"},
-                            {"q", "index"},
-                            {"name_pattern", gelbooru::tagPrefix(pattern)},
-                            {"orderby", "count"},
-                            {"limit", "10"}},
-                           this, [reply, send](UpstreamResult u) {
-                               if (!u.ok) {
-                                   reply(failureFor(u));
-                                   return;
-                               }
-                               send(gelbooru::normalizeTags(u.json));
-                           });
-        return;
-    }
-    const QString name = b->client->profile().name;
-    b->client->requestAutocomplete(pattern, this, [this, id, reply, send, name](UpstreamResult u) {
-        if (!u.ok) {
-            reply(failureFor(u, name));
-            return;
-        }
-        const QList<gelbooru::Tag> tags = labelTags(u.json);
-        if (tags.isEmpty()) {
-            send(tags);
-            return;
-        }
-        // Categories from the cache: this booru's, else Gelbooru's.
-        auto categories = std::make_shared<QHash<QString, QString>>();
-        QStringList names;
-        for (const gelbooru::Tag &t : tags)
-            names << t.name;
-        backend().db().read(
-            [id, names, categories](QSqlDatabase &db) {
-                for (const QString &source : {id, core::kGelbooru}) {
-                    QSqlQuery q(db);
-                    q.prepare(QStringLiteral("select name, category from source_tags where "
-                                             "source = ? and category <> '' and name in (") +
-                              placeholders(int(names.size())) + QLatin1Char(')'));
-                    q.addBindValue(source);
-                    for (const QString &n : names)
-                        q.addBindValue(n);
-                    if (q.exec())
-                        while (q.next())
-                            if (!categories->contains(q.value(0).toString()))
-                                categories->insert(q.value(0).toString(), q.value(1).toString());
-                }
-            },
-            this, [tags, categories, send] {
-                QList<gelbooru::Tag> out = tags;
-                for (gelbooru::Tag &t : out)
-                    t.category = categories->value(t.name, t.category);
-                send(out);
-            });
     });
 }
 
@@ -1213,174 +708,6 @@ void SourceService::status(Reply reply)
                                               {"retryAfterMs", double(media.retryAfterMs)}}}};
     }
     reply(Result::success(o));
-}
-
-// ---- settings ---------------------------------------------------------------------------
-
-namespace
-{
-bool credentialsReadable(SecretStore &s)
-{
-    return s.readable(gelbooru_keys::userId) && s.readable(gelbooru_keys::apiKey);
-}
-} // namespace
-
-QJsonObject SourceService::settingsJson() const
-{
-    if (!credentialsReadable(backend().secrets()))
-        return QJsonObject{{"configured", false}, {"validated", false}, {"unavailable", true}};
-    const Credentials c = m_client.storedCredentials();
-    if (!c.isComplete())
-        return QJsonObject{{"configured", false}, {"validated", false}};
-    const bool validated = backend().secrets().get(gelbooru_keys::validated) == QLatin1String("1");
-    return QJsonObject{{"configured", true}, {"validated", validated}, {"userId", c.userId}};
-}
-
-void SourceService::settings(Reply reply)
-{
-    // Opening Settings retries a keychain read that was denied or cancelled (it may prompt).
-    backend().secrets().retryUnreadable();
-    reply(Result::success(settingsJson()));
-}
-
-namespace
-{
-bool credentialsValid(const QString &userId, const QString &apiKey)
-{
-    return !userId.isEmpty() && !apiKey.isEmpty() && userId.size() <= kMaxCredentialUserId &&
-           apiKey.size() <= kMaxCredentialApiKey;
-}
-} // namespace
-
-namespace
-{
-/// Writes both values or neither: a failed second write restores the first, so the source never
-/// pairs a new user id with an old key (or the reverse).
-bool replaceCredentials(SecretStore &s, const Credentials &next)
-{
-    const Credentials previous{s.get(gelbooru_keys::userId), s.get(gelbooru_keys::apiKey)};
-    if (!s.set(gelbooru_keys::userId, next.userId))
-        return false;
-    if (s.set(gelbooru_keys::apiKey, next.apiKey))
-        return true;
-    if (previous.userId.isEmpty())
-        s.remove(gelbooru_keys::userId);
-    else
-        s.set(gelbooru_keys::userId, previous.userId);
-    return false;
-}
-} // namespace
-
-void SourceService::saveSettings(const QString &rawUserId, const QString &rawApiKey, Reply reply)
-{
-    const QString userId = rawUserId.trimmed();
-    const QString apiKey = rawApiKey.trimmed();
-    if (!credentialsValid(userId, apiKey)) {
-        reply(Result::badRequest(QStringLiteral("Credentials are invalid")));
-        return;
-    }
-    // Unvalidated store (tests, tools). The app UI only uses validateSettings.
-    backend().secrets().apply(
-        [next = Credentials{userId, apiKey}](SecretStore &s) {
-            return replaceCredentials(s, next) && s.set(gelbooru_keys::validated, QStringLiteral("0"));
-        },
-        this, [this, reply](bool ok) {
-            if (!ok)
-                reply(Result::error("SECRET_UNAVAILABLE", "Credentials could not be stored"));
-            else
-                reply(Result::success(settingsJson()));
-        });
-}
-
-void SourceService::clearSettings(Reply reply)
-{
-    backend().secrets().apply(
-        [](SecretStore &s) {
-            const bool user = s.remove(gelbooru_keys::userId);
-            const bool key = s.remove(gelbooru_keys::apiKey);
-            const bool validated = s.remove(gelbooru_keys::validated);
-            return user && key && validated;
-        },
-        this, [this, reply](bool ok) {
-            if (!ok)
-                reply(Result::error("SECRET_UNAVAILABLE", "Credentials could not be removed"));
-            else
-                reply(Result::success(settingsJson()));
-        });
-}
-
-void SourceService::validateSettings(const QString &rawUserId, const QString &rawApiKey, Reply reply)
-{
-    QString userId = rawUserId.trimmed();
-    QString apiKey = rawApiKey.trimmed();
-    const bool explicitCredentials = !userId.isEmpty() || !apiKey.isEmpty();
-    if (explicitCredentials) {
-        if (!credentialsValid(userId, apiKey)) {
-            reply(Result::badRequest(QStringLiteral("Credentials are invalid")));
-            return;
-        }
-    } else {
-        if (!credentialsReadable(backend().secrets())) {
-            backend().secrets().retryUnreadable();
-            reply(Result::error("SECRET_UNAVAILABLE",
-                                  "The saved credentials could not be read from the keychain"));
-            return;
-        }
-        const Credentials stored = m_client.storedCredentials();
-        if (!stored.isComplete()) {
-            reply(Result::badRequest(QStringLiteral("No credentials are saved")));
-            return;
-        }
-        userId = stored.userId;
-        apiKey = stored.apiKey;
-    }
-    const Credentials probe{userId, apiKey};
-    m_client.request({{"s", "post"}, {"q", "index"}, {"limit", "1"}}, this,
-                     [this, reply, probe, explicitCredentials](UpstreamResult u) {
-                         // A 200 with a JSON `success: false` body is how the API says "bad key".
-                         bool rejected = u.reason == UpstreamResult::Reason::Auth ||
-                                         u.reason == UpstreamResult::Reason::Invalid;
-                         if (u.ok && u.json.isObject()) {
-                             const QJsonObject o = u.json.toObject();
-                             rejected = o.value("success").isBool() && !o.value("success").toBool();
-                         }
-                         // The keychain writes run off this (the GUI) thread; the reply
-                         // follows once they finished.
-                         SecretStore &secrets = backend().secrets();
-                         if (u.ok && !rejected) {
-                             secrets.apply(
-                                 [probe, explicitCredentials](SecretStore &s) {
-                                     if (explicitCredentials && !replaceCredentials(s, probe))
-                                         return false;
-                                     s.set(gelbooru_keys::validated, QStringLiteral("1"));
-                                     return true;
-                                 },
-                                 this, [this, reply](bool stored) {
-                                     if (!stored)
-                                         reply(Result::error("SECRET_UNAVAILABLE",
-                                                             "Credentials could not be stored. The "
-                                                             "saved ones are still in use"));
-                                     else
-                                         reply(Result::success(settingsJson()));
-                                 });
-                             return;
-                         }
-                         const Result failure =
-                             rejected ? Result::error("SOURCE_AUTH_REQUIRED",
-                                                      "Gelbooru rejected the credentials")
-                                      : failureFor(u);
-                         if (explicitCredentials) {
-                             reply(failure);
-                             return;
-                         }
-                         secrets.apply(
-                             [](SecretStore &s) {
-                                 s.set(gelbooru_keys::validated, QStringLiteral("0"));
-                                 return true;
-                             },
-                             this, [reply, failure](bool) { reply(failure); });
-                     },
-                     &probe);
 }
 
 } // namespace panbooru::backend
