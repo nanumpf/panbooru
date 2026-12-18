@@ -132,6 +132,12 @@ private slots:
         QCOMPARE(logic.step(posts, "a", 1), 1);
         QCOMPARE(logic.afterRemoval(posts, "b").value("nextId").toString(), QString("a"));
         QCOMPARE(logic.downloadName(posts.at(1).toMap()), QString("9"));
+        // A drag-out names the file by the bare id, also for another booru's post.
+        QCOMPARE(logic.shareName(QVariantMap{{"id", "safebooru.org:12"}}), QString("12"));
+        QCOMPARE(logic.shareName(QVariantMap{{"id", "i1"}, {"remoteId", "rule34.xxx:5"},
+                                             {"mediaType", "image/png"}}),
+                 QString("5"));
+        QCOMPARE(logic.shareName(posts.at(1).toMap()), QString("9"));
     }
 };
 

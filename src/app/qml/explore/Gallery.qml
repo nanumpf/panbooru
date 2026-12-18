@@ -305,7 +305,7 @@ Item {
             const p = _postById(id);
             if (p)
                 out.push({ path: _downloadPath(p).replace("?download=1", ""),
-                           name: String(p.remoteId || p.id) });
+                           name: ViewerLogic.shareName(p) });
         }
         return out;
     }

@@ -131,12 +131,13 @@ void SourceController::sendSearch(int token, const SearchArgs &args, int attempt
             finish(token);
             if (!r.ok) {
                 refreshStatus();
-                emit searchFinished(token, false, {}, 0, r.message, r.code);
+                emit searchFinished(token, false, {}, 0, r.message, r.code, -1);
                 return;
             }
             const QJsonObject data = r.data.toObject();
             emit searchFinished(token, true, data.value("posts").toArray().toVariantList(),
-                                data.value("total").toDouble(0), QString(), QString());
+                                data.value("total").toDouble(0), QString(), QString(),
+                                data.value("fetched").toInt(-1));
         }));
 }
 

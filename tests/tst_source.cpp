@@ -1372,6 +1372,43 @@ private slots:
         QCOMPARE(server.requests().size(), 1);
     }
 
+    // In a safe workspace a post whose file is saved from another booru under a rating other
+    // than General is left out (the media layer would refuse that item); a General copy is used.
+    void safeWorkspaceDropsPostsWithAnUnsafeCopy()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(xmlPosts(
+                2, {xmlPost("safebooru.org", 1, "g", "sky", "00000000000000000000000000000001"),
+                    xmlPost("safebooru.org", 2, "g", "sky", "00000000000000000000000000000002")}));
+        });
+        addBooru(tb, server, "safebooru.org");
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("insert into saved_items (id, metadata_hash, hash_version, saved_at, "
+                           "snapshot_id, source, remote_id, retention_state, md5) values "
+                           "('risky','h1',1,0,'snap-risky','gelbooru','91','kept',"
+                           "'00000000000000000000000000000001'), "
+                           "('fine','h2',1,0,'snap-fine','gelbooru','92','kept',"
+                           "'00000000000000000000000000000002')"));
+            QVERIFY(q.exec("insert into post_snapshots (id, item_id, snapshot, source, remote_id, "
+                           "fetched_at) values "
+                           "('snap-risky','risky','{\"rating\":\"questionable\"}','gelbooru',"
+                           "'91',0), "
+                           "('snap-fine','fine','{\"rating\":\"general\"}','gelbooru','92',0)"));
+        });
+        Result r = searchOn(tb, "safebooru.org", "sky");
+        QCOMPARE(postIds(r), (QStringList{"safebooru.org:1", "safebooru.org:2"}));
+
+        tb.backend->setSafeMode(true);
+        r = searchOn(tb, "safebooru.org", "sky");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(postIds(r), QStringList{"safebooru.org:2"});
+        QCOMPARE(r.data.toObject().value("posts").toArray().first().toObject().value("mediaRef")
+                     .toString(),
+                 QString("i:fine"));
+    }
+
     void ratingsAreCheckedLocally()
     {
         TestBackend tb;

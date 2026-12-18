@@ -58,7 +58,9 @@ public:
     /// rating filter, blacklist terms) go through core::translateQuery; a blacklist term it can't
     /// write is left out of the request. Since such a site's index can lag, the reply's posts are
     /// then also checked here: a post outside the rating filter (in a safe workspace: not General)
-    /// or with a blacklisted tag sent (or left out) is dropped. `total` stays the site's count.
+    /// or with a blacklisted tag sent (or left out) is dropped. `total` stays the site's count;
+    /// `fetched` is the number of posts the site's page held before any was dropped (paging ends
+    /// on a page shorter than 20 of those, not of the posts kept). Gelbooru's reply has none.
     void searchOn(const QString &booru, const QString &query, const QStringList &ratings,
                   qint64 page, const std::optional<core::BlacklistList> &blacklist, Reply reply);
     /// The `tags` a search sends: the safe-mode rewrite and rating filter, then the `-term`s of
@@ -215,7 +217,8 @@ private:
 
     /// Post JSON array with `id` set to the post key and `mediaRef` (and preview/sample refs)
     /// filled in. Remembers every post's md5 in `Backend::postHashes()` and rating in
-    /// `Backend::ratings()` and, in a safe workspace, drops posts that are not General
+    /// `Backend::ratings()` and, in a safe workspace, drops posts that are not General, and those
+    /// whose file is saved from another booru under a rating other than General
     /// (docs/SAFE-MODE-PLAN.md).
     void annotate(const QString &booru, const QList<gelbooru::Post> &posts,
                   std::function<void(QJsonArray)> done);

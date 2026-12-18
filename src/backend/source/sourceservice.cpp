@@ -5,6 +5,7 @@
 #include "backend/net/gelboorufetcher.h"
 #include "backend/notes/notesservice.h"
 #include "backend/library/itemstore.h"
+#include "backend/library/safesql.h"
 #include "backend/posthashes.h"
 #include "backend/source/booruregistry.h"
 #include "backend/source/boorusearch.h"
@@ -243,13 +244,17 @@ void SourceService::annotate(const QString &booru, const QList<gelbooru::Post> &
     // Keys whose item is that very post (not the same file from another booru): only those take
     // this page's preview URL into their snapshot.
     auto ownItem = std::make_shared<QSet<QString>>();
+    // In a safe workspace: keys whose file is saved from another booru under a rating other than
+    // General. The media layer would refuse that item, and a post any copy of which fails safe
+    // mode is left out.
+    auto unsafeCopy = std::make_shared<QSet<QString>>();
     const bool safe = backend().safeMode();
     Backend *be = &backend();
     RatingRegistry *ratings = &backend().ratings();
     RemoteMedia *remote = &backend().remoteMedia();
     NotesService *notes = backend().service<NotesService>(); // Thread-safe; lives with Backend.
-    auto finish = [posts, keys, saved, noPreview, ownItem, safe, ratings, remote, notes, be,
-                   done = std::move(done)] {
+    auto finish = [posts, keys, saved, noPreview, ownItem, unsafeCopy, safe, ratings, remote,
+                   notes, be, done = std::move(done)] {
         QJsonArray out;
         QList<std::pair<QString, QString>> backfill; // item id, preview URL
         for (qsizetype i = 0; i < posts.size(); ++i) {
@@ -265,7 +270,7 @@ void SourceService::annotate(const QString &booru, const QList<gelbooru::Post> &
                 if (!url.isEmpty())
                     ratings->rememberRef(remote->remember(url), rating);
             // Backstop to the rewritten query: a safe workspace never receives other posts.
-            if (safe && !core::isSafeRating(rating))
+            if (safe && (!core::isSafeRating(rating) || unsafeCopy->contains(key)))
                 continue;
             QString ref;
             const auto it = saved->constFind(key);
@@ -305,7 +310,7 @@ void SourceService::annotate(const QString &booru, const QList<gelbooru::Post> &
         return;
     }
     backend().db().read(
-        [refs, saved, noPreview, ownItem](QSqlDatabase &db) {
+        [refs, saved, noPreview, ownItem, unsafeCopy, safe](QSqlDatabase &db) {
             // That post's item, else the same file saved from another booru.
             *saved = library::itemsForPosts(db, refs);
             if (saved->isEmpty())
@@ -333,6 +338,12 @@ void SourceService::annotate(const QString &booru, const QList<gelbooru::Post> &
             for (auto it = saved->cbegin(); it != saved->cend(); ++it)
                 if (keyOfItem.value(*it) == it.key())
                     ownItem->insert(it.key());
+            if (!safe)
+                return;
+            const QSet<QString> safeItems = library::safeItemIds(db, items);
+            for (auto it = saved->cbegin(); it != saved->cend(); ++it)
+                if (!ownItem->contains(it.key()) && !safeItems.contains(*it))
+                    unsafeCopy->insert(it.key());
         },
         this, finish);
 }
@@ -421,11 +432,12 @@ void SourceService::searchOn(const QString &id, const QString &query, const QStr
             return;
         }
         // The site's index can lag behind its posts: check what the query asked for again.
-        const QList<gelbooru::Post> kept =
-            boorusearch::requestedPosts(plan, gelbooru::normalizePosts(u.json, profile));
+        const QList<gelbooru::Post> page = gelbooru::normalizePosts(u.json, profile);
+        const QList<gelbooru::Post> kept = boorusearch::requestedPosts(plan, page);
         const auto total = gelbooru::totalCount(u.json);
-        annotate(profile.id, kept, [reply, total](QJsonArray posts) {
-            QJsonObject data{{"posts", posts}};
+        const qsizetype fetched = page.size();
+        annotate(profile.id, kept, [reply, total, fetched](QJsonArray posts) {
+            QJsonObject data{{"posts", posts}, {"fetched", qint64(fetched)}};
             if (total)
                 data.insert(QStringLiteral("total"), *total);
             reply(Result::success(data));

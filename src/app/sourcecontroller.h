@@ -33,11 +33,12 @@ class QJsonObject;
 /// themselves: only the latest call ever answers.
 ///
 ///   search(query, page, ratings, booru) -> token; searchFinished(token, ok, posts, total, message,
-///                                          code)
+///                                          code, fetched)
 ///       `ratings`: array of rating names ("General", ...) to restrict to, or undefined for all.
 ///       Transient failures (Gelbooru unreachable or unreadable) are retried twice (600 ms, 1500 ms) before
 ///       `ok` is false. Posts are the backend post objects (id, tags, width, height, rating, ...).
-///       `code` is the backend's error code ("" when ok).
+///       `code` is the backend's error code ("" when ok). `fetched`: the posts the booru's page
+///       held before the local reply check dropped any (another booru); -1 when it does not say.
 ///   countPosts(query, ratings, booru)   -> token; countFinished(token, ok, total)
 ///       Gelbooru's total for the search without any blacklist terms (one post fetched, no
 ///       retries). Explore compares it with its page's total ("Blacklist on, 312 hidden").
@@ -109,7 +110,7 @@ public:
 
 signals:
     void searchFinished(int token, bool ok, const QVariantList &posts, double total,
-                        const QString &message, const QString &code);
+                        const QString &message, const QString &code, int fetched);
     void countFinished(int token, bool ok, double total);
     void suggestionsReady(int token, const QVariantList &suggestions);
     void dateBoundsFinished(int token, bool ok, const QVariantMap &bounds, const QString &code);

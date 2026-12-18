@@ -20,6 +20,8 @@
 ///   wantsMore(index, count)         -> bool: ask the host to load more posts
 ///   afterRemoval(posts, removedId)  -> {nextId, direction}
 ///   downloadName(post), externalUrl(post)
+///   shareName(post)                 -> the name a dragged-out file gets: `downloadName` without
+///                                   the extension (the booru's bare id, never a post key)
 ///   copyLink(post)                  -> puts externalUrl(post) on the clipboard; false when there
 ///                                   is no clipboard (no GUI application)
 ///   noteText(body)                  -> Gelbooru note body as Qt StyledText: keeps b i u s br,
@@ -55,6 +57,7 @@ public:
     Q_INVOKABLE bool wantsMore(int index, int count) const;
     Q_INVOKABLE QVariantMap afterRemoval(const QVariantList &posts, const QString &removedId) const;
     Q_INVOKABLE QString downloadName(const QVariantMap &post) const;
+    Q_INVOKABLE QString shareName(const QVariantMap &post) const;
     Q_INVOKABLE QString externalUrl(const QVariantMap &post) const;
     Q_INVOKABLE bool copyLink(const QVariantMap &post) const;
 

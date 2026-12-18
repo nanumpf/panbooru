@@ -86,6 +86,12 @@ QString ViewerLogic::downloadName(const QVariantMap &post) const
                               post.value(QStringLiteral("mediaType")).toString());
 }
 
+QString ViewerLogic::shareName(const QVariantMap &post) const
+{
+    return viewerDownloadName(post.value(QStringLiteral("remoteId")).toString(),
+                              post.value(QStringLiteral("id")).toString(), QString());
+}
+
 QString ViewerLogic::externalUrl(const QVariantMap &post) const
 {
     return viewerExternalUrl(post.value(QStringLiteral("remoteId")).toString(),

@@ -1,6 +1,7 @@
 #include "exploresearch.h"
 
 #include "core/posteddate.h"
+#include "backend/source/booruregistry.h"
 #include "core/postedwindow.h"
 #include "sourcecontroller.h"
 #include "workspacecontroller.h"
@@ -41,6 +42,13 @@ ExploreSearch::ExploreSearch(QObject *parent) : QObject(parent)
     m_gapTimer.setSingleShot(true);
     m_gapTimer.setInterval(int(explorePageGapMs));
     connect(&m_gapTimer, &QTimer::timeout, this, &ExploreSearch::loadMore);
+    m_emptyTimer.setSingleShot(true);
+    m_emptyTimer.setInterval(int(explorePageGapMs));
+    connect(&m_emptyTimer, &QTimer::timeout, this, [this] {
+        if (m_ready && !m_loading && !m_paging && m_error.isEmpty() && m_batchError.isEmpty() &&
+            !m_exhausted)
+            fetchMore();
+    });
 }
 
 ExploreSearch::~ExploreSearch()
@@ -56,6 +64,7 @@ void ExploreSearch::setSource(SourceController *source)
     if (m_source)
         disconnect(m_source, nullptr, this, nullptr);
     disconnect(m_backendConnection);
+    disconnect(m_registryConnection);
     m_source = source;
     m_bounds.clear();
     m_windows.clear();
@@ -63,21 +72,27 @@ void ExploreSearch::setSource(SourceController *source)
     if (m_source) {
         connect(m_source, &SourceController::searchFinished, this,
                 [this](int token, bool ok, const QVariantList &posts, double total,
-                       const QString &, const QString &code) {
-                    onSearchFinished(token, ok, posts, total, code);
+                       const QString &, const QString &code, int fetched) {
+                    onSearchFinished(token, ok, posts, total, code, fetched);
                 });
         connect(m_source, &SourceController::dateBoundsFinished, this,
                 &ExploreSearch::onDateBoundsFinished);
         connect(m_source, &SourceController::countFinished, this,
                 &ExploreSearch::onCountFinished);
-        if (panbooru::backend::Backend *backend = m_source->appBackend())
+        if (panbooru::backend::Backend *backend = m_source->appBackend()) {
             m_backendConnection = connect(
                 backend, &panbooru::backend::Backend::changed, this, [this](const QString &kind) {
+                    if (kind == QLatin1String("safeMode"))
+                        boorusChanged();
                     if (kind != QLatin1String("blacklist") && kind != QLatin1String("safeMode"))
                         return;
                     ++m_blacklistRevision;
                     emit blacklistChanged();
                 });
+            if (auto *registry = backend->service<panbooru::backend::BooruRegistry>())
+                m_registryConnection = connect(registry, &panbooru::backend::BooruRegistry::changed,
+                                               this, &ExploreSearch::boorusChanged);
+        }
     }
     emit sourceChanged();
 }
@@ -104,6 +119,8 @@ void ExploreSearch::viewBooruChanged(const QString &viewId)
     ++m_requestId;
     cancelSearches();
     m_gapTimer.stop();
+    m_emptyTimer.stop();
+    m_emptyPages = 0;
     m_ids.clear();
     setPosts({});
     m_loading = false;
@@ -165,14 +182,14 @@ QString ExploreSearch::booruOf(const QString &viewId, const QString &fallback) c
 }
 
 void ExploreSearch::onSearchFinished(int token, bool ok, const QVariantList &posts, double total,
-                                     const QString &code)
+                                     const QString &code, int fetched)
 {
     const auto it = m_searches.find(token);
     if (it == m_searches.end())
         return;
     const PageHandler handler = std::move(it.value());
     m_searches.erase(it);
-    handler(ok, posts, total, code);
+    handler(ok, posts, total, code, fetched < 0 ? int(posts.size()) : fetched);
 }
 
 void ExploreSearch::cancelSearches()
@@ -188,6 +205,7 @@ void ExploreSearch::cancel()
 {
     ++m_requestId;
     cancelSearches();
+    m_emptyTimer.stop();
 }
 
 void ExploreSearch::resolveWindow(const Filters &f, WindowHandler handler)
@@ -324,6 +342,8 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
     }
     forgetHidden(viewId);
     const int id = ++m_requestId;
+    m_emptyTimer.stop();
+    m_emptyPages = 0;
     m_paging = false;
     m_loading = true;
     m_total = -1;
@@ -345,6 +365,7 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
         if (!resolved) {
             m_error = tr("Posted dates could not be resolved");
             m_errorCode = code;
+            m_retryWhenUsable = code == QLatin1String("BOORU_UNAVAILABLE");
             m_loading = false;
             changed();
             return;
@@ -365,13 +386,15 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
         }
         fetchPage(tags, 0, full, blacklist.sent(),
                   [this, id, viewId, query, tags, full, blacklist](
-                      bool ok, const QVariantList &list, double total, const QString &code) {
+                      bool ok, const QVariantList &list, double total, const QString &code,
+                      int fetched) {
                       if (id != m_requestId)
                           return;
                       m_loading = false;
                       if (!ok) {
                           m_error = tr("Search failed");
                           m_errorCode = code;
+                          m_retryWhenUsable = code == QLatin1String("BOORU_UNAVAILABLE");
                           changed();
                           return;
                       }
@@ -387,7 +410,8 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
                       if (m_workspace)
                           m_workspace->storePosts(list);
                       setPosts(list);
-                      const bool filled = list.size() < explorePageSize;
+                      // Short by the booru's page, not by what the reply check kept.
+                      const bool filled = fetched < explorePageSize;
                       m_exhausted = filled;
                       if (m_workspace) {
                           m_workspace->rememberResultsFilled(viewId, filled);
@@ -395,6 +419,8 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
                       }
                       m_settledKey = viewId + QLatin1Char(':') + query;
                       changed();
+                      if (list.isEmpty() && !filled)
+                          followEmptyPage();
                   });
     });
 }
@@ -403,6 +429,8 @@ bool ExploreSearch::adopt(const QString &viewId)
 {
     ++m_requestId;
     cancelSearches();
+    m_emptyTimer.stop();
+    m_emptyPages = 0;
     m_viewId = viewId;
     m_paging = false;
     m_loading = false;
@@ -432,6 +460,13 @@ void ExploreSearch::loadMore()
         m_gapTimer.start();
         return;
     }
+    fetchMore();
+}
+
+void ExploreSearch::fetchMore()
+{
+    if (!m_workspace)
+        return;
     const int id = m_requestId;
     const QString viewId = m_workspace->activeId();
     const QVariantMap view = m_workspace->activeViewMap();
@@ -446,7 +481,7 @@ void ExploreSearch::loadMore()
     const BlacklistList blacklist = viewBlacklist(view).sent();
     fetchPage(tags, page, f, blacklist,
               [this, id, viewId, page](bool ok, const QVariantList &list, double total,
-                                       const QString &) {
+                                       const QString &, int fetched) {
         if (id != m_requestId)
             return;
         m_paging = false;
@@ -460,7 +495,9 @@ void ExploreSearch::loadMore()
             m_workspace->rememberTotal(viewId, total);
         if (total > 0)
             m_total = total;
-        const PageMerge merge = mergePage(list, m_ids);
+        PageMerge merge = mergePage(list, m_ids);
+        // Short by the booru's page, not by what the reply check kept.
+        merge.filled = fetched < explorePageSize;
         m_exhausted = merge.filled;
         if (m_workspace) {
             m_workspace->rememberResultsFilled(viewId, merge.filled);
@@ -468,12 +505,40 @@ void ExploreSearch::loadMore()
                 m_workspace->rememberResultPage(viewId, page + 1);
         }
         if (!merge.fresh.isEmpty()) {
+            m_emptyPages = 0;
             if (m_workspace)
                 m_workspace->appendPosts(merge.fresh);
             setPosts(m_posts + merge.fresh);
         }
         changed();
+        if (list.isEmpty() && !merge.filled)
+            followEmptyPage();
     });
+}
+
+void ExploreSearch::followEmptyPage()
+{
+    if (++m_emptyPages <= kMaxEmptyPages)
+        m_emptyTimer.start();
+}
+
+void ExploreSearch::boorusChanged()
+{
+    if (!m_retryWhenUsable || m_errorCode != QLatin1String("BOORU_UNAVAILABLE") || m_loading ||
+        !m_workspace || !m_source || m_workspace->activeId() != m_viewId)
+        return;
+    panbooru::backend::Backend *backend = m_source->appBackend();
+    auto *registry = backend ? backend->service<panbooru::backend::BooruRegistry>() : nullptr;
+    if (!registry || !registry->usable(booruOf(m_viewId, {}), backend->safeMode()))
+        return;
+    m_retryWhenUsable = false; // one attempt each time the booru becomes usable
+    retry();
+}
+
+void ExploreSearch::retryUnavailable()
+{
+    if (m_errorCode == QLatin1String("BOORU_UNAVAILABLE") && !m_loading)
+        retry();
 }
 
 void ExploreSearch::retry()

@@ -206,11 +206,16 @@ Item {
         refreshSaved();
     }
 
-    /// Moves the active view to another booru and searches the typed text there at once.
+    /// Moves the active view to another booru and searches the typed text there at once. The
+    /// view's own booru picked again while it was unavailable searches it again.
     function pickBooru(id) {
         const v = Workspace.activeView;
-        if (!v.id || id === "" || id === v.booru)
+        if (!v.id || id === "")
             return;
+        if (id === v.booru) {
+            results.retryUnavailable();
+            return;
+        }
         Workspace.setViewBooru(v.id, id);
         search.submit();
     }

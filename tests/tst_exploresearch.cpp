@@ -1,5 +1,6 @@
 #include "backend/net/gelboorufetcher.h"
 #include "backend/source/booruregistry.h"
+#include "backend/source/gelbooruclient.h"
 #include "backendaccess.h"
 #include "backendtestutil.h"
 #include "core/booruprofile.h"
@@ -22,6 +23,7 @@
 #include <QtTest>
 
 #include <atomic>
+#include <functional>
 
 using namespace panbooru::backend;
 namespace core = panbooru::core;
@@ -89,6 +91,32 @@ bool addBooru(TestBackend &tb, FakeHttpServer &server, const QString &id)
         return true;
     }
     return false;
+}
+
+/// Page `pid` of an XML search on `host` over `total` posts with ids total, total-1, ...; the
+/// posts at the indexes `questionable` says are rated "q", the others "g".
+FakeResponse booruPage(const QString &host, int pid, int total,
+                       const std::function<bool(int index)> &questionable)
+{
+    QByteArray body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><posts count=\"" +
+                      QByteArray::number(total) + "\" offset=\"0\">";
+    for (int i = pid * core::explorePageSize;
+         i < std::min(total, (pid + 1) * core::explorePageSize); ++i) {
+        const int id = 1'000 + total - i;
+        const QString md5 = QStringLiteral("%1").arg(id, 32, 10, QLatin1Char('0'));
+        body += QStringLiteral("<post id=\"%1\" rating=\"%2\" tags=\"cat\" md5=\"%3\" "
+                               "file_url=\"https://%4/images/1/%3.jpg\" "
+                               "preview_url=\"https://%4/thumbnails/1/thumbnail_%3.jpg\" "
+                               "width=\"10\" height=\"10\" "
+                               "created_at=\"Thu Dec 17 20:26:08 +0100 2026\"/>")
+                    .arg(id)
+                    .arg(questionable(i) ? "q" : "g", md5, host)
+                    .toUtf8();
+    }
+    FakeResponse r;
+    r.add("Content-Type", "text/xml");
+    r.body = body + "</posts>";
+    return r;
 }
 
 } // namespace
@@ -481,6 +509,79 @@ private slots:
         QCOMPARE(fx.search.posts().size(), 5);
     }
 
+    // A view whose booru was unavailable searches again, once, when the booru becomes usable.
+    void unavailableViewSearchesWhenItsBooruReturns()
+    {
+        Fixture fx([](const FakeRequest &r) {
+            return booruPage("safebooru.org", pidOf(r), 5, [](int) { return false; });
+        });
+        QVERIFY(addBooru(fx.tb, fx.server, "safebooru.org"));
+        QVERIFY(runOn(*fx.tb.backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false)
+                    .ok);
+        QVERIFY(fx.openWorkspace());
+        QSignalSpy finished(&fx.source, &SourceController::searchFinished);
+        const QString view = fx.workspace.newView("cat", false, "safebooru.org");
+        fx.search.restart(view, "cat", filters());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.errorCode(), QString("BOORU_UNAVAILABLE"));
+        // Another change while it is still off: nothing.
+        QVERIFY(runOn(*fx.tb.backend, &BooruRegistry::setIcon, QString("gelbooru"),
+                      QByteArray("\x89PNG", 4))
+                    .ok);
+        QTest::qWait(100);
+        QCOMPARE(finished.count(), 1);
+
+        QVERIFY(runOn(*fx.tb.backend, &BooruRegistry::setEnabled, QString("safebooru.org"), true)
+                    .ok);
+        QVERIFY(QTest::qWaitFor([&] { return finished.count() == 2; }, 3000));
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.errorCode(), QString());
+        QCOMPARE(fx.search.posts().size(), 5);
+        QCOMPARE(fx.server.requests().size(), 1);
+        // Later changes don't search again.
+        QVERIFY(runOn(*fx.tb.backend, &BooruRegistry::setIcon, QString("safebooru.org"),
+                      QByteArray("\x89PNG", 4))
+                    .ok);
+        QTest::qWait(100);
+        QCOMPARE(finished.count(), 2);
+        QCOMPARE(fx.server.requests().size(), 1);
+    }
+
+    // Picking the view's own booru again in the menu (`retryUnavailable`) searches again while the
+    // view is unavailable, and does nothing otherwise.
+    void retryUnavailableSearchesAgain()
+    {
+        Fixture fx([](const FakeRequest &r) {
+            return booruPage("rule34.xxx", pidOf(r), 5, [](int) { return false; });
+        });
+        QVERIFY(addBooru(fx.tb, fx.server, "rule34.xxx"));
+        QVERIFY(fx.openWorkspace());
+        QSignalSpy finished(&fx.source, &SourceController::searchFinished);
+        const QString view = fx.workspace.newView("cat", false, "rule34.xxx");
+        fx.search.restart(view, "cat", filters());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.errorCode(), QString("BOORU_UNAVAILABLE")); // no key stored
+
+        // The keys appear without the registry saying so; the menu pick tries again.
+        const BooruSecretKeys keys = secretKeys("rule34.xxx");
+        QVERIFY(fx.tb.backend->secrets().set(keys.userId, "7"));
+        QVERIFY(fx.tb.backend->secrets().set(keys.apiKey, "k"));
+        QTest::qWait(100);
+        QCOMPARE(finished.count(), 1);
+        fx.search.retryUnavailable();
+        QVERIFY(fx.search.loading());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.errorCode(), QString());
+        QCOMPARE(fx.search.posts().size(), 5);
+        QCOMPARE(fx.server.requests().size(), 1);
+
+        fx.search.retryUnavailable();
+        QVERIFY(!fx.search.loading());
+        QTest::qWait(100);
+        QCOMPARE(finished.count(), 2);
+        QCOMPARE(fx.server.requests().size(), 1);
+    }
+
     void changingBooruDropsRepliesInFlight()
     {
         Fixture fx([](const FakeRequest &r) {
@@ -563,6 +664,80 @@ private slots:
         QCOMPARE(fx.server.requests().size(), 1);
         QVERIFY(!fx.server.requests().first().target.contains("json=1"));
         QCOMPARE(fx.workspace.viewById(view).value("booru").toString(), QString("safebooru.org"));
+    }
+
+    // Another booru's reply check drops what the search did not ask for: the booru's page still
+    // held 20, so it is not the end; a short page of the booru's is.
+    void droppedPostsDoNotEndTheFeed()
+    {
+        constexpr int total = 45; // the booru's pages: 20, 20, 5
+        Fixture fx([](const FakeRequest &r) {
+            return booruPage("safebooru.org", pidOf(r), total, [](int i) { return i % 20 == 3; });
+        });
+        QVERIFY(addBooru(fx.tb, fx.server, "safebooru.org"));
+        QVERIFY(fx.openWorkspace());
+        const QString view = fx.workspace.newView("cat", false, "safebooru.org");
+        core::SearchFilters f = core::defaultSearchFilters();
+        f.rating = {"General"};
+        fx.search.restart(view, "cat", filters(f));
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.error(), QString());
+        QCOMPARE(fx.search.posts().size(), 19);
+        QVERIFY(!fx.search.exhausted());
+        QVERIFY(!fx.workspace.resultsFilled(view));
+
+        QTest::qWait(300);
+        fx.search.loadMore();
+        QVERIFY(fx.search.paging());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.posts().size(), 38);
+        QVERIFY(!fx.search.exhausted());
+
+        QTest::qWait(300);
+        fx.search.loadMore();
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.posts().size(), 42);
+        QVERIFY(fx.search.exhausted());
+        QVERIFY(fx.workspace.resultsFilled(view));
+        QList<int> pids;
+        for (const FakeRequest &r : fx.server.requests())
+            pids.append(pidOf(r));
+        QCOMPARE(pids, (QList<int>{0, 1, 2}));
+    }
+
+    // A page whose every post the reply check dropped asks for the next one by itself (after the
+    // page gap), the first page too; at most ten such pages in a row.
+    void pageOfDroppedPostsLoadsTheNext()
+    {
+        constexpr int total = 45;
+        Fixture fx([](const FakeRequest &r) {
+            return booruPage("safebooru.org", pidOf(r), total, [](int i) { return i < 40; });
+        });
+        QVERIFY(addBooru(fx.tb, fx.server, "safebooru.org"));
+        QVERIFY(fx.openWorkspace());
+        const QString view = fx.workspace.newView("cat", false, "safebooru.org");
+        core::SearchFilters f = core::defaultSearchFilters();
+        f.rating = {"General"};
+        fx.search.restart(view, "cat", filters(f));
+        QVERIFY(QTest::qWaitFor([&] { return fx.search.exhausted(); }, 5000));
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.posts().size(), 5);
+        QCOMPARE(fx.search.error(), QString());
+        QCOMPARE(fx.server.requests().size(), 3);
+
+        // A booru that keeps answering full pages of dropped posts is not walked to its end.
+        Fixture endless([](const FakeRequest &r) {
+            return booruPage("safebooru.org", pidOf(r), 10'000, [](int) { return true; });
+        });
+        QVERIFY(addBooru(endless.tb, endless.server, "safebooru.org"));
+        QVERIFY(endless.openWorkspace());
+        const QString other = endless.workspace.newView("cat", false, "safebooru.org");
+        endless.search.restart(other, "cat", filters(f));
+        QVERIFY(QTest::qWaitFor([&] { return endless.server.requests().size() == 11; }, 10000));
+        QTest::qWait(600);
+        QCOMPARE(endless.server.requests().size(), 11);
+        QVERIFY(endless.search.posts().isEmpty());
+        QVERIFY(!endless.search.exhausted());
     }
 
     // ---- controller ----

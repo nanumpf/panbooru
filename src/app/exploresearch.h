@@ -37,7 +37,8 @@
 /// - `errorCode`: the backend's code for `error` ("" when fine). BOORU_UNAVAILABLE (the view's
 ///   booru is off, removed, or unusable in this workspace) and BOORU_UNSUPPORTED (the query can't
 ///   be written for it) are not retried: the view keeps its booru until the user changes it or
-///   retries
+///   retries. A view whose search failed with BOORU_UNAVAILABLE searches again once when its
+///   booru becomes usable (BooruRegistry::usable in this workspace), and on `retryUnavailable`
 ///
 /// Booru: every request for a view goes to that view's booru (`Workspace` view `booru`, read with
 /// core::viewFilters), whatever booru the `filters` handed in name (their resolved ids are then
@@ -55,6 +56,8 @@
 /// - `load(viewId, query, filters)`: first page only (the list is replaced when it arrives)
 /// - `adopt(viewId)`: shows a view's stored results (view switch); returns false when it has none
 /// - `loadMore()`, `retry()`: next page / retry what failed, for the active view
+/// - `retryUnavailable()`: `retry()` while the error is BOORU_UNAVAILABLE (the view's booru picked
+///   again in the menu); nothing otherwise
 /// - `cancel()`: drops every outstanding request
 /// - `stageDates(from, to)`: starts resolving a staged posted range ahead of the search
 /// - `indexOf(postId)`, `contains(postId)`
@@ -132,6 +135,7 @@ public:
     Q_INVOKABLE void load(const QString &viewId, const QString &query, const QVariantMap &filters);
     Q_INVOKABLE bool adopt(const QString &viewId);
     Q_INVOKABLE void loadMore();
+    Q_INVOKABLE void retryUnavailable();
     Q_INVOKABLE void retry();
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void stageDates(const QString &from, const QString &to);
@@ -162,8 +166,10 @@ signals:
 
 private:
     using Filters = panbooru::core::SearchFilters;
+    /// `fetched`: the posts the booru's page held before the reply check dropped any (the page
+    /// size paging goes by); `posts.size()` when the booru does not say (Gelbooru).
     using PageHandler = std::function<void(bool ok, const QVariantList &posts, double total,
-                                           const QString &code)>;
+                                           const QString &code, int fetched)>;
     /// `code`: the backend's error code when the lookup failed.
     using WindowHandler =
         std::function<void(bool ok, const Filters &window, const QString &code)>;
@@ -177,7 +183,13 @@ private:
     bool safeMode() const;
     void resolveWindow(const Filters &filters, WindowHandler handler);
     void onSearchFinished(int token, bool ok, const QVariantList &posts, double total,
-                          const QString &code);
+                          const QString &code, int fetched);
+    /// The next page of the active view, without loadMore's checks (an empty view included).
+    void fetchMore();
+    /// A page whose every post the reply check dropped is not the end: the next one is asked for
+    /// after the page gap, at most kMaxEmptyPages times in a row.
+    void followEmptyPage();
+    static constexpr int kMaxEmptyPages = 10;
     void onDateBoundsFinished(int token, bool ok, const QVariantMap &bounds, const QString &code);
     void countHidden(const QString &viewId, const QString &tags, const Filters &filters,
                      const panbooru::core::BlacklistList &sent, double pageTotal);
@@ -195,6 +207,9 @@ private:
     /// `Workspace.setViewBooru`: drops the view's hidden counts and, when it is the view shown,
     /// everything in flight for it and the posts of the old booru.
     void viewBooruChanged(const QString &viewId);
+    /// The boorus or safe mode changed: a BOORU_UNAVAILABLE view whose booru is now usable
+    /// searches again (once per `m_retryWhenUsable`).
+    void boorusChanged();
     void setPosts(const QVariantList &posts);
     void changed() { emit stateChanged(); }
 
@@ -218,10 +233,14 @@ private:
     double m_total = -1;
     int m_blacklistRevision = 0;
     QMetaObject::Connection m_backendConnection;
+    QMetaObject::Connection m_registryConnection;
+    bool m_retryWhenUsable = false; ///< set by a BOORU_UNAVAILABLE failure
 
     int m_requestId = 0;
     qint64 m_lastPageAt = 0;
     QTimer m_gapTimer;
+    QTimer m_emptyTimer; ///< followEmptyPage
+    int m_emptyPages = 0;
     QHash<int, PageHandler> m_searches;               // SourceController.search token -> handler
     QHash<int, std::shared_ptr<WindowEntry>> m_bounds; // SourceController.dateBounds token -> entry
     QHash<QString, std::shared_ptr<WindowEntry>> m_windows; // windowKey -> lookup
