@@ -408,6 +408,11 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
         // The URL names the checked address; HTTP and TLS still talk to the real host.
         request.setRawHeader("Host", pinnedHost.toUtf8());
         request.setPeerVerifyName(pinnedHost);
+        // HTTP/2 takes `:authority` from the URL, which names the address here. Cloudflare
+        // answers that with 403 for other boorus (safebooru.org); Gelbooru accepts it and keeps
+        // HTTP/2. HTTP/1.1 sends the Host header above.
+        if (job->booru != core::kGelbooru)
+            request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     }
     request.setRawHeader("User-Agent", "Panbooru/0.1");
     request.setRawHeader("Accept", job->kind == FetchKind::Api ? "application/json, */*;q=0.1"
