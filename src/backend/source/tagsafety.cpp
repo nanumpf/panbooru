@@ -7,6 +7,7 @@
 #include "core/safemode.h"
 
 #include <QDateTime>
+#include <QJsonArray>
 #include <QPointer>
 #include <QSqlQuery>
 #include <QTimer>
@@ -214,7 +215,16 @@ void TagSafety::sendCheck(const QString &name, qint64 total, bool background)
                         {"pid", "0"}};
     auto onReply = [this, name, total](UpstreamResult u) {
         --m_inFlight;
-        const qint64 general = u.ok ? gelbooru::totalCount(u.json).value_or(0) : -1;
+        qint64 general = u.ok ? gelbooru::totalCount(u.json).value_or(0) : -1;
+        // The booru searches an aliased tag as its target (Gelbooru: yuri_sex finds yuri's posts),
+        // so the count is the target's. The post the check got then lacks the tag: none of the
+        // tag's own posts were counted.
+        if (general > 0) {
+            const QList<gelbooru::Post> posts = gelbooru::normalizePosts(u.json, m_client.profile());
+            if (!posts.isEmpty() &&
+                !posts.first().json.value(QStringLiteral("tags")).toArray().contains(name))
+                general = 0;
+        }
         if (general >= 0)
             m_backend.db().run([source = m_source, name, general, total](QSqlDatabase &db) {
                 QSqlQuery q(db);

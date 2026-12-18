@@ -40,6 +40,9 @@ request, no posts needed; use `limit=0` if Gelbooru returns the count with it, o
 - hidden when the General count is 0, or when General / total < 10%;
 - otherwise shown. A small tag with some General posts stays: its name already appears on that
   post in a safe workspace.
+- hidden when the post the check got doesn't carry the tag: the booru searched an alias as its
+  target (Gelbooru: `yuri_sex` finds `yuri`'s posts), so the count isn't the tag's (added
+  2026-12-18, schema 13 forgets the checks stored before).
 
 The rule is a pure function in `src/core` (native behaviour, no TypeScript original) with unit
 tests.

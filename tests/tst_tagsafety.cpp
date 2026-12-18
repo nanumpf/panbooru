@@ -65,10 +65,23 @@ QStringList names(const QJsonArray &suggestions)
     return out;
 }
 
+/// A count reply that also carries one post with `tags`, as a `limit=1` check gets it.
+FakeResponse countResponseWithPost(qint64 n, const QString &tags)
+{
+    const QJsonObject post{{"id", 1}, {"tags", tags}, {"rating", "general"}, {"width", 1}, {"height", 1},
+                           {"file_url", "https://img3.gelbooru.com/images/aa/bb/x.jpg"}};
+    return FakeResponse::json(
+        200, QJsonDocument(QJsonObject{{"@attributes", QJsonObject{{"limit", 1}, {"offset", 0}, {"count", n}}},
+                                       {"post", QJsonArray{post}}})
+                 .toJson(QJsonDocument::Compact));
+}
+
 /// Gelbooru with the autocomplete fixture (hat 1737201, hatsune_miku 156281, hat_only 942783)
-/// and General counts from `general`; a name missing there answers 500.
+/// and General counts from `general`; a name missing there answers 500. A name in `firstPost`
+/// also answers with one post carrying those tags.
 struct FakeGelbooru {
     QHash<QString, qint64> general;
+    QHash<QString, QString> firstPost;
     QSet<QString> hang;
     QByteArray autocomplete = fixture("autocomplete.json");
     FakeHttpServer server{[this](const FakeRequest &r) {
@@ -80,6 +93,8 @@ struct FakeGelbooru {
             h.hang = true;
             return h;
         }
+        if (general.contains(tag) && firstPost.contains(tag))
+            return countResponseWithPost(general.value(tag), firstPost.value(tag));
         if (general.contains(tag))
             return countResponse(general.value(tag));
         return FakeResponse::json(500, "{}");
@@ -208,6 +223,21 @@ private slots:
         QCOMPARE(s.at(0).toObject().value("count").toInteger(), 500000);
         QCOMPARE(s.at(1).toObject().value("count").toInteger(), 100000);
         QCOMPARE(s.at(1).toObject().value("category").toString(), QString("character"));
+    }
+
+    // Gelbooru searches an aliased tag as its target (yuri_sex finds yuri's posts), so the
+    // General count would be the target's. A check whose post lacks the tag hides the tag.
+    void aliasedTagHidden()
+    {
+        TestBackend tb;
+        FakeGelbooru g;
+        g.general = {{"hat", 500000}, {"hatsune_miku", 100000}, {"hat_only", 900000}};
+        g.firstPost = {{"hat", "1girl hat solo"}, {"hat_only", "1girl hat solo"}};
+        setUp(tb, g);
+        const QJsonArray s = suggest(tb);
+        QCOMPARE(names(s), QStringList({"hat", "hatsune_miku"}));
+        QCOMPARE(storedRows(*tb.backend, "hat_only"), 1);
+        QCOMPARE(scalar(*tb.backend, "select general_count from tag_safety where name = 'hat_only'"), 0);
     }
 
     void notSafeSendsNoChecks()

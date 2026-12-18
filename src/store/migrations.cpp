@@ -350,6 +350,14 @@ CREATE UNIQUE INDEX saved_searches_applied
 ALTER TABLE collection_imports ADD COLUMN booru text not null default 'gelbooru';
 )SQL";
 
+// v13: safe-mode tag checks forgotten. Checks before this version counted an aliased tag's
+// target (on Gelbooru `yuri_sex` searches as `yuri`), so a mostly explicit alias could pass. The
+// checks now hide such a tag; every tag is checked again and the warm-up starts over.
+const char *const kV13 = R"SQL(
+DELETE FROM tag_safety;
+DELETE FROM tag_safety_warmup;
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -365,6 +373,7 @@ const QList<Migration> &all()
         {10, QString::fromUtf8(kV10)},
         {11, QString(), &decodeTagsStep},
         {12, QString::fromUtf8(kV12), &fillItemColumns},
+        {13, QString::fromUtf8(kV13)},
     };
     return list;
 }

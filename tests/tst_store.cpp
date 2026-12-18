@@ -20,9 +20,17 @@ using namespace panbooru;
 
 namespace
 {
+/// Version 13 changed only data: forgetting it is enough to run it again.
+void undoVersion13(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    QVERIFY(q.exec("delete from schema_migrations where version = 13"));
+}
+
 /// Turns a migrated database back into a version-11 one.
 void undoVersion12(QSqlDatabase &db)
 {
+    undoVersion13(db);
     QSqlQuery q(db);
     QVERIFY(q.exec("drop index saved_items_md5"));
     QVERIFY(q.exec("alter table saved_items drop column md5"));
@@ -180,7 +188,7 @@ private slots:
             // A new library has nothing to keep.
             QVERIFY2(store::migrate(db, &err, dir.path()), qPrintable(err));
             QVERIFY(QDir(dir.path()).entryList({"*backup*"}).isEmpty());
-            undoVersion12(db);
+            undoVersion13(db);
 
             // Without room for the copy, nothing is migrated.
             QVERIFY(!store::migrate(db, &err, dir.filePath("missing")));
@@ -202,7 +210,7 @@ private slots:
     void tagSafetyTables()
     {
         TestBackend tb;
-        QCOMPARE(store::latestVersion(), 12);
+        QCOMPARE(store::latestVersion(), 13);
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
             QSqlQuery q(db);
             QVERIFY(q.exec("insert into tag_safety values ('gelbooru', 'hat', 10, 100, 1)"));
@@ -210,6 +218,25 @@ private slots:
             QVERIFY(q.exec("select done from tag_safety_warmup"));
             QVERIFY(q.next());
             QCOMPARE(q.value(0).toInt(), 0);
+        });
+    }
+
+    // Schema 13: checks stored before aliases were caught are forgotten, and the warm-up restarts.
+    void v13ForgetsTagChecks()
+    {
+        TestBackend tb;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            undoVersion13(db);
+            QSqlQuery q(db);
+            QVERIFY(q.exec("insert into tag_safety values ('gelbooru', 'yuri_sex', 75934, 197854, 1)"));
+            QVERIFY(q.exec("insert into tag_safety_warmup values ('gelbooru', 200, 1)"));
+            QString err;
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            for (const char *table : {"tag_safety", "tag_safety_warmup"}) {
+                QVERIFY(q.exec(QStringLiteral("select count(*) from ") + QLatin1String(table)));
+                QVERIFY(q.next());
+                QCOMPARE(q.value(0).toInt(), 0);
+            }
         });
     }
     void lookupIndexesComeWithVersion5()
@@ -421,7 +448,8 @@ private slots:
             QCOMPARE(value("select group_concat(name, ' ') from (select name from source_tags order by name)").toString(),
                      QString("a&b girls'_frontline"));
             QCOMPARE(value("select count from source_tags where name = 'girls''_frontline'").toInt(), 2);
-            QCOMPARE(value("select name from tag_safety").toString(), QString("a&b"));
+            // Version 13 forgets the tag checks, decoded or not.
+            QCOMPARE(value("select count(*) from tag_safety").toInt(), 0);
             QVERIFY(value("select metadata from favorite_import_entries").toString().contains(
                 "\"tags\":[\"girls'_frontline\",\"solo\"]"));
 

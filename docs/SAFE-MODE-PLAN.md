@@ -166,7 +166,9 @@ changes stored covers.
   General count (the post count of `<tag> rating:general`) stands in for one: a tag with no
   General posts, or with fewer than 10% of its total, isn't suggested, and a suggestion shows its
   General count. A tag whose check failed or took longer than 1.5 s, and a name Gelbooru would read
-  as query syntax (`-_-`, `~`, `*`), is left out. Checks are stored in `tag_safety` and reused until
+  as query syntax (`-_-`, `~`, `*`), is left out. So is an alias: Gelbooru searches it as its
+  target (`yuri_sex` finds `yuri`'s posts), which the check sees when the post it got lacks the tag.
+  Checks are stored in `tag_safety` and reused until
   the tag's total changes by more than 20% or the check is 90 days old. While a safe workspace is
   open, a background walk checks Gelbooru's 20,000 most-used tags at about one request a second, so
   most suggestions need no extra request
