@@ -209,6 +209,9 @@ Item {
     DownloadSheet { id: downloadSheet }
 
     // ---------- layout ----------
+    // Sections sit 12 px apart, measured between what is visible: the logo, New search, row
+    // highlights (1 px inside their rows), the Albums label (about 4 px inside its header), the
+    // task bar and the dock, down to the window edge. The margins below make up the difference.
     ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: Theme.sidebarInset
@@ -265,15 +268,17 @@ Item {
 
         // New search
         NewSearchButton {
+            objectName: "newSearch"
             Layout.fillWidth: true
             Layout.preferredHeight: height
-            Layout.bottomMargin: 16
+            Layout.bottomMargin: 11
             onActivated: Shell.newSearch()
         }
 
         // Exploration views
         ListView {
             id: viewList
+            objectName: "viewList"
             WheelScroller { flickable: viewList }
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -416,7 +421,7 @@ Item {
             id: albumHeader
             Layout.fillWidth: true
             Layout.preferredHeight: 22
-            Layout.topMargin: 14
+            Layout.topMargin: 8
             readonly property bool folded: Prefs.albumsFolded
             readonly property bool lit: headerHover.hovered || visualFocus
             activeFocusOnTab: true
@@ -444,6 +449,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 5
                 Text {
+                    objectName: "albumsLabel"
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Albums")
                     color: albumHeader.lit ? "#a5a9b4" : "#6e7482"
@@ -492,11 +498,12 @@ Item {
         Item {
             id: albumDrawer
             Layout.fillWidth: true
-            readonly property int fullHeight: albumList.count === 0 ? 0 : 5 + Math.ceil(albumList.fullHeight) + 2
+            readonly property int fullHeight: albumList.count === 0 ? 0 : 5 + Math.ceil(albumList.fullHeight) + 1
             Layout.preferredHeight: Math.floor(fullHeight * root.albumFold)
             clip: true
             ListView {
                 id: albumList
+                objectName: "albumList"
                 WheelScroller { flickable: albumList }
                 width: parent.width
                 y: 5
@@ -577,6 +584,7 @@ Item {
         // Fixed destinations: a dock of equal-width icon buttons on a raised surface.
         Rectangle {
             id: dock
+            objectName: "dock"
             Layout.fillWidth: true
             Layout.topMargin: 10
             Layout.preferredHeight: height

@@ -10,6 +10,8 @@
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
+#include <QQuickWindow>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 
 #include <functional>
@@ -101,6 +103,38 @@ private slots:
         // Even padding inside the row's highlight (inset 1 px top and bottom): 8 on every side.
         QCOMPARE(xIn(icon, row), 8.0);
         QCOMPARE(icon->mapToItem(row, QPointF(0, 0)).y() - 1, 8.0);
+    }
+
+    // The sidebar's sections are 12 px apart between their visible edges (row highlights are 1 px
+    // inside their rows; the Albums label's box depends on the font, hence its tolerance).
+    void sectionGapsAreEven()
+    {
+        auto *bar = make("import Panbooru\nSidebar { width: 246; height: 800 }");
+        QQuickWindow window;   // layouts only follow later size changes inside a shown window
+        window.resize(246, 800);
+        bar->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto detach = qScopeGuard([bar] { bar->setParentItem(nullptr); });
+        const auto child = [bar](const char *name) {
+            auto *item = bar->findChild<QQuickItem *>(name);
+            if (!item)
+                qFatal("no %s", name);
+            return item;
+        };
+        const auto top = [bar](QQuickItem *item) { return item->mapToItem(bar, QPointF(0, 0)).y(); };
+        const auto bottom = [top](QQuickItem *item) { return top(item) + item->height(); };
+        auto *albums = child("albumList");
+        albums->setProperty("model", QVariantList{QVariantMap{{"id", "a"}, {"name", "A"}, {"kind", "pinned"}}});
+        auto *views = child("viewList");
+        auto *dock = child("dock");
+        QTRY_COMPARE(albums->height(), 33.0);
+        QTRY_COMPARE(top(dock) - (bottom(albums) - 1), 12.0);
+        QCOMPARE(top(child("newSearch")), 48.0);   // the 24 px logo is centred in the 48 above
+        QCOMPARE(top(views) + 1 - bottom(child("newSearch")), 12.0);
+        const qreal label = top(child("albumsLabel")) - (bottom(views) - 1);
+        QVERIFY2(qAbs(label - 12.0) <= 1.5, qPrintable(QString::number(label)));
+        QCOMPARE(bar->height() - bottom(dock), 12.0);
     }
 
     // The compact drawer is wider (85% of the window, up to 360); a narrow desktop sidebar is the
