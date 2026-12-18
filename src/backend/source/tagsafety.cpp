@@ -36,6 +36,22 @@ void TagSafety::setWarmupTimingForTesting(int initialDelayMs, int intervalMs, in
     m_initialDelayMs = initialDelayMs;
     m_timer.setInterval(intervalMs);
     m_maxPages = maxPages;
+    if (m_enabled && !m_done) {
+        ++m_generation; // a start scheduled with the old delay does nothing
+        m_timer.stop();
+        scheduleStart();
+    }
+}
+
+void TagSafety::scheduleStart()
+{
+    const int generation = m_generation;
+    QTimer::singleShot(m_initialDelayMs, this, [this, generation] {
+        if (generation != m_generation || !m_enabled || m_done)
+            return;
+        m_timer.start();
+        tick();
+    });
 }
 
 void TagSafety::setWarmupEnabled(bool on)
@@ -45,17 +61,11 @@ void TagSafety::setWarmupEnabled(bool on)
     if (on == m_enabled)
         return;
     m_enabled = on;
-    const int generation = ++m_generation;
+    ++m_generation;
     m_timer.stop();
     announceProgress(false);
-    if (!on || m_done)
-        return;
-    QTimer::singleShot(m_initialDelayMs, this, [this, generation] {
-        if (generation != m_generation || !m_enabled || m_done)
-            return;
-        m_timer.start();
-        tick();
-    });
+    if (on && !m_done)
+        scheduleStart();
 }
 
 void TagSafety::tick()

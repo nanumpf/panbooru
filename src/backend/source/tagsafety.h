@@ -45,7 +45,8 @@ public:
     /// each tag without a fresh stored check, one request per tick. A tick is skipped without
     /// complete credentials, while the fetcher reports API rate limiting, or within 2 s of any
     /// user request to Gelbooru (GelbooruClient::lastForegroundRequestMs). Progress is stored in `tag_safety_warmup` after each page; once the walk
-    /// has finished it never runs again. SourceService turns it on while the workspace is safe.
+    /// has finished it never runs again. SourceService turns it on at startup: it runs while the
+    /// app is running, whatever the workspace's safe mode is.
     /// Gelbooru's only: for another booru this does nothing.
     void setWarmupEnabled(bool on);
     bool warmupDone() const { return m_done; }
@@ -59,7 +60,8 @@ public:
     /// `warmupProgressChanged`: at once when it starts, stops or finishes, otherwise at most every
     /// 5 s.
     std::optional<WarmupProgress> warmupProgress() const;
-    /// Defaults: 10000 ms before the first tick, 1000 ms between ticks, 200 pages.
+    /// Defaults: 10000 ms before the first tick, 1000 ms between ticks, 200 pages. A start
+    /// already scheduled with the old delay begins at the new one.
     void setWarmupTimingForTesting(int initialDelayMs, int intervalMs, int maxPages);
 
     void setCheckTimeoutForTesting(int ms) { m_timeoutMs = ms; }
@@ -82,6 +84,7 @@ private:
                bool background = false);
     void sendCheck(const QString &name, qint64 total, bool background);
 
+    void scheduleStart();
     void tick();
     void fetchPage();
     void saveProgress();

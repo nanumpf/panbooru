@@ -207,7 +207,6 @@ class TstTagSafety : public QObject
             svc::saveSettings(svc::be(tb), QJsonObject{{"userId", "u1"}, {"apiKey", "k1"}});
         TagSafety &ts = tb.svc<SourceService>()->tagSafety();
         ts.setWarmupTimingForTesting(0, 10, 2);
-        tb.backend->setSafeMode(true);
         return ts;
     }
 
@@ -401,17 +400,18 @@ private slots:
         QCOMPARE(scalar(*tb.backend, "select count(*) from tag_safety"), 100);
     }
 
-    void warmupStopsWhenNotSafe()
+    // The warm-up runs while the app is running, whatever the workspace's safe mode is: it keeps
+    // going when an unsafe workspace is open.
+    void warmupRunsWhenNotSafe()
     {
         TestBackend tb;
         FakeTagList list;
-        warmUp(tb, list);
+        TagSafety &ts = warmUp(tb, list);
+        tb.backend->setSafeMode(true);
         QTRY_VERIFY(list.requests("s", "post") > 0);
         tb.backend->setSafeMode(false);
-        QTest::qWait(100); // let a request already out come back
-        const qsizetype sent = list.server.requests().size();
-        QTest::qWait(200);
-        QCOMPARE(list.server.requests().size(), sent);
+        QTRY_VERIFY_WITH_TIMEOUT(ts.warmupDone(), 20000);
+        QCOMPARE(scalar(*tb.backend, "select count(*) from tag_safety"), 200);
     }
 
     void warmupNeedsCredentials()
@@ -461,9 +461,8 @@ private slots:
         f->setTestHostOverride("gelbooru.com", QUrl(list.server.baseUrl()));
         svc::saveSettings(svc::be(tb), QJsonObject{{"userId", "u1"}, {"apiKey", "k1"}});
         TagSafety &ts = tb.svc<SourceService>()->tagSafety();
-        ts.setWarmupTimingForTesting(0, 10, 2);
         QVERIFY(tb.run(&SourceService::count, QString("cat"), QStringList()).ok); // a user request
-        tb.backend->setSafeMode(true);
+        ts.setWarmupTimingForTesting(0, 10, 2); // the warm-up starts only after it
         QTest::qWait(1000);
         QCOMPARE(list.pageRequests(0), 0);
         QTRY_VERIFY_WITH_TIMEOUT(list.pageRequests(0) > 0, 5000);

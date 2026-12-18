@@ -73,12 +73,8 @@ SourceService::SourceService(Backend &backend)
 {
     m_gelbooru->client = &m_client;
     m_gelbooru->tagSafety = &m_tagSafety;
-    // The tag warm-up runs while the held workspace is safe (`changed` may come from the DB thread).
-    connect(&backend, &Backend::changed, this, [this](const QString &kind) {
-        if (kind == QLatin1String("safeMode"))
-            m_tagSafety.setWarmupEnabled(this->backend().safeMode());
-    });
-    m_tagSafety.setWarmupEnabled(backend.safeMode());
+    // The tag warm-up runs from startup on, whatever the workspace's safe mode is.
+    m_tagSafety.setWarmupEnabled(true);
     if (!backend.fetcher())
         backend.setFetcher(std::make_unique<GelbooruFetcher>());
     if (auto *registry = backend.service<BooruRegistry>())
