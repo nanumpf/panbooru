@@ -1,13 +1,14 @@
 # Search downloads
 
-Download every post of a Gelbooru search or a saved search into a plain folder on disk, in the
+Download every post of a search or a saved search, on Gelbooru or another booru, into a plain folder on disk, in the
 Downloads folder or anywhere you choose. The files go only there. Nothing is added to the library:
 no items, no favorites, no album, no stored originals. The work runs as a durable task in the task
 bar, can be paused, and continues after a crash or restart. A manifest in the folder carries
 Panbooru metadata, so another Panbooru can import the folder.
 
 Status: implemented (13 December 2026, [plan](../superpowers/plans/2026-12-13-search-downloads.md)).
-What changed while building it is under [Built](#built) at the end.
+What changed while building it is under [Built](#built) at the end. Since December 2026 a download
+belongs to one booru (see [Other boorus](#other-boorus)).
 
 ## What the owner asked for
 
@@ -53,7 +54,7 @@ never wanted there. This feature closes that gap.
 | Albums page tool row | `Import download…` before `Create album` | Folder picker, then the import sheet |
 
 With a hand-picked selection, `Download originals` keeps its current behavior: one ZIP to
-Downloads, from `ExportService`. Only a whole-query selection of a Gelbooru view opens the sheet.
+Downloads, from `ExportService`. Only a whole-query selection of a view on a booru opens the sheet.
 The command palette is not built yet; when it is, it gets `Download all results…` for an
 exploration view or a saved search.
 
@@ -100,7 +101,7 @@ that reveals the folder. The finished card stays in the task popover with `Show`
 - **Other posts** are fetched through the backend's media path (`SafeFetcher` with
   `FetchKind::Media`, destination policy, rate-limit backoff). QML never sees the upstream URL.
   One file at a time.
-- The bytes are checked against the post's md5 from Gelbooru; sha256 is computed for the manifest.
+- The bytes are checked against the post's md5 from its booru; sha256 is computed for the manifest.
   A mismatch counts as a failed attempt.
 - **Pause** stops after the current file. Pause, a crash, sleep or quit all resume the same way
   (see Resuming).
@@ -112,6 +113,24 @@ that reveals the folder. The finished card stays in the task popover with `Show`
   downloaded` and offers `Retry skipped`. `Disk full`, `Folder can't be written
   to` and `Folder is not available` (an unplugged drive) stop the task as a failed card; `Retry`
   continues from where it stopped. A rate limit is waited out, not counted as an attempt.
+
+### Other boorus
+
+A download belongs to the booru of the view or saved search it started from, and keeps it for its
+whole life. It never falls back to another booru.
+
+- Every batch, tag lookup, file record, sidecar and manifest entry is that booru's. The sidecar's
+  `source` and the manifest's per-post source name it, and the post page URL is that booru's.
+- On another booru the query is translated to its syntax, as in interactive search. Each reply is
+  checked locally against the ratings and the blacklist, since the site may not apply them.
+- Other boorus' tag categories are asked per post, one tag at a time with caps. Tags over the caps
+  stay uncategorized in the sidecars and the manifest.
+- A post whose file is already in the library, from any booru with the same md5, is copied from the
+  original store instead of fetched.
+- If the booru is switched off, removed, or its key is missing or rejected while the task runs, the
+  task fails with a message that names the booru. Nothing else stops. `Retry` continues where it
+  stopped once the booru is usable again. A removed booru stays failed until it is added again.
+- A safe workspace cannot start a download on a booru that has no General rating (rule34.xxx).
 
 ### Paging
 

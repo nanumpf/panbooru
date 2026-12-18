@@ -1,6 +1,6 @@
 # Panbooru
 
-Native desktop app (Qt 6, C++20, QML) that owns the library itself: SQLite store, Gelbooru source, media, jobs
+Native desktop app (Qt 6, C++20, QML) that owns the library itself: SQLite store, Gelbooru and other Gelbooru-engine boorus as sources, media, jobs
 and workspaces run in-process. There is no Node server, no HTTP between UI and backend, no accounts and
 no cookies. Plan and decisions: `docs/NATIVE-PLAN.md`.
 
@@ -9,10 +9,11 @@ native services, but it is never modified, never built or run from here, and nev
 
 ## Layout
 
-- `src/core/` — pure logic ported from TypeScript, QtCore only. No QtGui/QtQuick includes.
+- `src/core/` — pure logic ported from TypeScript, QtCore only, plus the booru logic written here (`postkey`,
+  `booruprofile`, `booruquery`). No QtGui/QtQuick includes.
 - `src/store/` — SQLite connection, versioned migrations, `DbThread`.
-- `src/backend/` — in-process services (`Backend` facade, source, library, media, jobs,
-  workspaces, secret store, redacting logger). No QtQuick.
+- `src/backend/` — in-process services (`Backend` facade, source (one client per booru, `BooruRegistry`,
+  `BooruSetup`), library, media, jobs, workspaces, secret store, redacting logger). No QtQuick.
 - `src/app/` — `panbooru_app` (controllers, models, the `Panbooru` QML module; tests link it) and the
   executable (`main.cpp` only). `src/app/userscripts/` holds browser userscripts the app ships and
   copies from Settings (the E shortcut's Gelbooru tag editor).
@@ -151,4 +152,17 @@ Install with `adb install -r compose/app/build/outputs/apk/debug/app-debug.apk` 
 - QML never sees upstream URLs or API keys; media and API calls go through the backend only, no direct
   third-party URLs.
 - Ported logic must match the TypeScript behavior: add a vector case before changing a ported function.
+- Posts are addressed by a post key (`core::PostKey`) everywhere outside `src/backend/source/`: the bare id on
+  Gelbooru, `<booru>:<id>` on any other booru. QML never parses or builds keys; it passes them through.
+- The network allow-list is per booru and owned by `BooruRegistry`. It grows only through `BooruSetup`'s
+  probe; never call `SafeFetcher::setDestinations` anywhere else.
+- Credentials stay with their booru (`booru.<id>.*` keychain keys, Gelbooru's names unchanged) and go only to
+  that booru's API host.
+- Booru icons reach QML only through the `image://booru/<id>` provider. The offline network guard stays
+  closed to `data:` URLs.
+- An md5 match counts as the same saved file only between different boorus, never within one.
+- A view, saved search, import or download keeps the booru it was created with and never falls back to
+  another. A booru that is off or removed fails it with a message.
+- Replies of other boorus are always checked locally for rating and blacklist, since their servers may not
+  apply them.
 - Formatting: `.clang-format` for C++; tabs in JSON/YAML/JS per `.editorconfig`.

@@ -146,6 +146,26 @@ Rules carried over:
 - Validate button: probes with the credentials and stores `validated`.
 - Tag, autocomplete and date-bound results are cached in `source_tags` and `posted_id_samples`, as today.
 
+Other boorus (design: [multi-booru](superpowers/specs/2026-12-17-multi-booru-design.md)):
+
+- Gelbooru-engine sites can be added in Settings. `BooruRegistry` stores one `BooruProfile` per booru and
+  is the only owner of the network allow-list: each booru has its own API host, media hosts and icon host,
+  and a URL goes only to the booru that owns its host. The list grows only through `BooruSetup`, which
+  probes a typed address (at most eight requests) before anything is stored. A switched-off booru keeps
+  media-only destinations so saved posts still download; a removed one gets none.
+- `SourceService` keeps one `GelbooruClient` per booru and translates Gelbooru query syntax to the booru's
+  (`core::translateQuery`). XML replies are converted to the JSON shape the one normalizer reads. The
+  replies of other boorus are checked locally for rating and blacklist.
+- Posts are addressed by a post key outside `src/backend/source/`: `123` on Gelbooru, `rule34.xxx:123`
+  elsewhere. The library stores the booru with each saved post; an md5 match links the same file only
+  between different boorus.
+- Credentials are stored per booru (`booru.<id>.*`; Gelbooru's keys keep their names) and sent only to that
+  booru's API host. A reply of HTTP 200 that carries an authentication error is rejected credentials, not
+  an empty result.
+- Icons are fetched once at add time (later for boorus that never had a try), stored as 32 px PNG and shown
+  through `image://booru/<id>`.
+- Part 2 is not built: the merged Multi-Booru feed, its toggle, failed-booru marks and tag matching.
+
 ---
 
 ## 7. Jobs

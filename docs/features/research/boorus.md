@@ -1,6 +1,6 @@
 # Booru sources: research for additional adapters
 
-Research date: 2026-12-01. Panbooru today reads from Gelbooru only (read-only: search, tags,
+Research date: 2026-12-01. Panbooru read from Gelbooru only when this was written; since December 2026 it also reads Gelbooru-engine boorus (section 1.1; read-only: search, tags,
 autocomplete, posts, favorites import). This note lists other image boorus that could become
 sources, grouped by engine, with API facts, size, restrictions and a recommendation.
 
@@ -52,6 +52,41 @@ they return one, otherwise from the newest post id (an upper bound, since ids in
 
 Skipped on purpose: sites focused on sexualised depictions of minors (e.g. Lolibooru,
 allthefallen); they are a legal liability for any client that ships a default source list.
+
+### 1.1 Checked on 17 December 2026 (for the booru support in Panbooru)
+
+These facts come from live requests while building support for Gelbooru-engine boorus. They
+replace the earlier probes where they differ.
+
+- `safebooru.org`, `tbib.org`, `xbooru.com` and `hypnohub.net` answer without a key. `rule34.xxx`
+  needs one. Its API host is `api.rule34.xxx`, but `https://api.rule34.xxx/autocomplete.php?q=`
+  answers without one.
+- XML posts carry `created_at`, `md5` and `<posts count="N">`. JSON lacks `created_at` and the
+  count. Empty numbers come as `score=""`.
+- The tag API honors `name=` and **ignores `names=` and `orderby`, returning unrelated tags**.
+  `autocomplete.php?q=` returns `[{"label":"hatsune_miku (115182)","value":"hatsune_miku"}]`,
+  without categories.
+- OR is written `( a ~ b )`. TBIB returns 0 for every OR form. `rating:general` exists on
+  safebooru.org and tbib.org, not on xbooru.com or hypnohub.net.
+- Media directories are numbers on most sites (`/images/4449/<file>`) and two hex pairs on
+  hypnohub.net (`/images/b1/2e/<file>`). TBIB's file names are not the md5. xbooru.com serves from
+  `img.xbooru.com` too.
+- A missing key answers `<error>Missing authentication. ...</error>` (XML) or a bare JSON string,
+  with HTTP 200.
+- All of them serve `/favicon.ico` as `image/x-icon`.
+- `rule34.xxx`, checked with a key: XML has the same attributes as the others (`created_at`,
+  `md5`, `count`). `( a ~ b )` works (an exact union) and `{a ~ b}` returns 0. `-tag`, wildcards,
+  `id:<n`, `sort:id`, `sort:score`, `id=`, `name=` and notes work. A wrong key gives the same
+  `<error>` as a missing one. Media comes from `api-cdn.rule34.xxx` and `api-cdn-mp4.rule34.xxx`,
+  in numbered directories, with or without a Referer. About a sixth of the file names are not the
+  md5.
+- `rule34.xxx` rates posts only questionable or explicit: `rating:safe`, `rating:general` and
+  `rating:sensitive` all return 0. Its search index lags behind the posts: excluding questionable
+  and explicit returned 31 posts whose own rating is `q`. Panbooru therefore checks ratings on the
+  reply, and rule34.xxx is not available in safe workspaces.
+- `sort:random:<n>` repeated its order on every site, except once on rule34.xxx, where two
+  identical requests differed. Plain `sort:random` usually differs. Panbooru always sends the seed
+  and drops posts by key instead of relying on the order.
 
 ---
 
