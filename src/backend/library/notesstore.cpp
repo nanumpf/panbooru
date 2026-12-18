@@ -1,8 +1,10 @@
 #include "notesstore.h"
 
 #include "sqlutil.h"
+#include "core/postkey.h"
 
 #include <QJsonDocument>
+#include <QSqlQuery>
 
 namespace panbooru::backend::library
 {
@@ -28,14 +30,14 @@ bool storeNotes(QSqlDatabase &db, const QString &itemId, const QJsonArray &notes
                {itemId, text, now});
 }
 
-QString remoteIdOfItem(QSqlDatabase &db, const QString &itemId)
+QString postKeyOfItem(QSqlDatabase &db, const QString &itemId)
 {
-    // Notes come from Gelbooru: an item of another source has no Gelbooru post id.
-    return scalar(db,
-                  QStringLiteral("select remote_id from saved_items where id = ? and source = "
-                                 "'gelbooru'"),
-                  {itemId})
-        .toString();
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("select source, remote_id from saved_items where id = ?"));
+    q.addBindValue(itemId);
+    if (!q.exec() || !q.next())
+        return {};
+    return core::PostKey{q.value(0).toString(), q.value(1).toString()}.toString();
 }
 
 } // namespace panbooru::backend::library

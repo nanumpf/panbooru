@@ -2,6 +2,7 @@
 // count (docs/superpowers/specs/2026-12-13-safe-mode-tag-suggestions-design.md).
 
 #include "backend/net/gelboorufetcher.h"
+#include "backend/source/booruregistry.h"
 #include "backend/source/sourceservice.h"
 #include "backend/source/tagsafety.h"
 #include "backendtestutil.h"
@@ -93,12 +94,13 @@ struct FakeGelbooru {
     }
 };
 
-qint64 storedRows(Backend &b, const QString &name)
+qint64 storedRows(Backend &b, const QString &name, const QString &source = "gelbooru")
 {
     qint64 n = -1;
     b.db().runBlocking([&](QSqlDatabase &db) {
         QSqlQuery q(db);
-        q.prepare("select count(*) from tag_safety where source = 'gelbooru' and name = ?");
+        q.prepare("select count(*) from tag_safety where source = ? and name = ?");
+        q.addBindValue(source);
         q.addBindValue(name);
         if (q.exec() && q.next())
             n = q.value(0).toLongLong();
@@ -412,6 +414,53 @@ private slots:
         QTest::qWait(1000);
         QCOMPARE(list.pageRequests(0), 0);
         QTRY_VERIFY_WITH_TIMEOUT(list.pageRequests(0) > 0, 5000);
+    }
+
+    // Another booru's suggestions are judged by that booru's own General counts, stored under
+    // its id; it never runs the warm-up.
+    void otherBoorusJudgeTheirOwnTags()
+    {
+        TestBackend tb;
+        panbooru::core::BooruProfile profile;
+        for (const auto &p : panbooru::core::knownBoorus())
+            if (p.id == "safebooru.org")
+                profile = p;
+        const QHash<QString, qint64> general{{"landscape", 4000}, {"landscape_background", 1}};
+        FakeHttpServer server([&](const FakeRequest &r) {
+            if (r.target.startsWith("/autocomplete.php")) {
+                QFile f(QFileInfo(QStringLiteral(__FILE__)).absolutePath() +
+                        "/fixtures/boorus/rule34.xxx/autocomplete.json");
+                if (!f.open(QIODevice::ReadOnly))
+                    qFatal("missing fixture");
+                return FakeResponse::json(200, f.readAll());
+            }
+            FakeResponse x;
+            x.headers = {{"Content-Type", "text/xml"}};
+            x.body = "<posts count=\"" + QByteArray::number(general.value(checkedTag(r))) +
+                     "\" offset=\"0\"></posts>";
+            return x;
+        });
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::add, profile, QByteArray()).ok);
+        qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
+            ->setTestHostOverride("safebooru.org", QUrl(server.baseUrl()));
+        tb.backend->setSafeMode(true);
+        const auto r = tb.run(&SourceService::autocompleteOn, QString("safebooru.org"), QString("land"));
+        QVERIFY2(r.ok, qPrintable(r.message));
+        const QJsonArray s = r.data.toObject().value("suggestions").toArray();
+        QCOMPARE(names(s), QStringList{"landscape"});
+        QCOMPARE(s.first().toObject().value("count").toInteger(), 4000);
+        QCOMPARE(storedRows(*tb.backend, "landscape", "safebooru.org"), 1);
+        QCOMPARE(storedRows(*tb.backend, "landscape_background", "safebooru.org"), 1);
+        QCOMPARE(storedRows(*tb.backend, "landscape"), 0);
+
+        GelbooruClient client(*tb.backend, profile);
+        TagSafety ts(*tb.backend, client);
+        ts.setWarmupTimingForTesting(0, 10, 2);
+        const qsizetype before = server.requests().size();
+        ts.setWarmupEnabled(true);
+        QTest::qWait(200);
+        QCOMPARE(server.requests().size(), before);
+        QCOMPARE(scalar(*tb.backend, "select count(*) from tag_safety_warmup"), 0);
     }
 };
 

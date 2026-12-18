@@ -6,6 +6,7 @@
 #include "backend/media/mediaref.h"
 #include "backend/source/gelboorunotes.h"
 #include "backend/source/sourceservice.h"
+#include "core/postkey.h"
 
 #include <QDateTime>
 #include <memory>
@@ -21,7 +22,7 @@ Result notesResult(const QJsonArray &notes)
 }
 } // namespace
 
-NotesService::NotesService(Backend &backend) : Service(backend), m_client(backend, this)
+NotesService::NotesService(Backend &backend) : Service(backend)
 {
     connect(&backend, &Backend::delta, this, [this](const LibraryDelta &d) {
         if (d.kind == LibraryDelta::Kind::FavoriteAdded || d.kind == LibraryDelta::Kind::AlbumItemAdded)
@@ -42,6 +43,12 @@ void NotesService::rememberHasNotes(const QString &remoteId, bool hasNotes)
         }
     }
     m_hasNotes.insert(remoteId, hasNotes);
+}
+
+GelbooruClient *NotesService::clientFor(const QString &postKey) const
+{
+    auto *source = backend().service<SourceService>();
+    return source ? source->clientFor(core::PostKey::parse(postKey).booru) : nullptr;
 }
 
 std::optional<bool> NotesService::knownHasNotes(const QString &remoteId) const
@@ -79,7 +86,7 @@ void NotesService::notes(const QJsonObject &post, Reply reply)
     }
     if (!hasNotes)
         hasNotes = knownHasNotes(remoteId);
-    if (hasNotes == false) {
+    if (hasNotes == false || !clientFor(remoteId)) {
         reply(notesResult({}));
         return;
     }
@@ -89,7 +96,7 @@ void NotesService::notes(const QJsonObject &post, Reply reply)
     }
     fetch(remoteId, [this, remoteId, reply](const Fetched &f) {
         if (!f.ok) {
-            reply(SourceService::failureFor(f.upstream));
+            reply(SourceService::failureFor(f.upstream, f.booruName));
             return;
         }
         m_cache.insert(remoteId, f.notes);
@@ -113,7 +120,7 @@ void NotesService::savedNotes(const QString &itemId, std::optional<bool> hasNote
                 return;
             }
             row->stored = library::storedNotes(db, itemId);
-            row->remoteId = library::remoteIdOfItem(db, itemId);
+            row->remoteId = library::postKeyOfItem(db, itemId);
         },
         this,
         [this, itemId, hasNotes, row, reply] {
@@ -129,6 +136,11 @@ void NotesService::savedNotes(const QString &itemId, std::optional<bool> hasNote
                 reply(Result::notFound());
                 return;
             }
+            if (!clientFor(row->remoteId)) {
+                // Its booru is gone or off: no notes for now, and none stored.
+                reply(notesResult({}));
+                return;
+            }
             const std::optional<bool> known = hasNotes ? hasNotes : knownHasNotes(row->remoteId);
             if (known == false) {
                 store(itemId, {});
@@ -137,7 +149,7 @@ void NotesService::savedNotes(const QString &itemId, std::optional<bool> hasNote
             }
             fetch(row->remoteId, [this, itemId, reply](const Fetched &f) {
                 if (!f.ok) {
-                    reply(SourceService::failureFor(f.upstream));
+                    reply(SourceService::failureFor(f.upstream, f.booruName));
                     return;
                 }
                 store(itemId, f.notes);
@@ -156,11 +168,11 @@ void NotesService::capture(const QString &itemId)
     backend().db().run(
         [itemId, row](QSqlDatabase &db) {
             row->stored = library::storedNotes(db, itemId).has_value();
-            row->remoteId = library::remoteIdOfItem(db, itemId);
+            row->remoteId = library::postKeyOfItem(db, itemId);
         },
         this,
         [this, itemId, row] {
-            if (row->stored || row->remoteId.isEmpty())
+            if (row->stored || row->remoteId.isEmpty() || !clientFor(row->remoteId))
                 return;
             const std::optional<bool> known = knownHasNotes(row->remoteId);
             if (!known) // Unknown (an import, an old save): the first view asks.
@@ -180,19 +192,27 @@ void NotesService::capture(const QString &itemId)
 
 void NotesService::fetch(const QString &remoteId, FetchDone done)
 {
+    GelbooruClient *client = clientFor(remoteId);
+    if (!client) {
+        Fetched f;
+        f.upstream.reason = UpstreamResult::Reason::Unavailable;
+        done(f);
+        return;
+    }
     auto it = m_pending.find(remoteId);
     if (it != m_pending.end()) {
         it->append(std::move(done));
         return;
     }
     m_pending.insert(remoteId, {std::move(done)});
-    m_client.requestXml(
+    client->requestXml(
         {{QStringLiteral("s"), QStringLiteral("note")},
          {QStringLiteral("q"), QStringLiteral("index")},
-         {QStringLiteral("post_id"), remoteId}},
-        this, [this, remoteId](UpstreamResult upstream) {
+         {QStringLiteral("post_id"), core::PostKey::parse(remoteId).id}},
+        this, [this, remoteId, name = client->profile().name](UpstreamResult upstream) {
             Fetched f;
             f.upstream = upstream;
+            f.booruName = name;
             if (upstream.ok) {
                 if (const auto parsed = gelbooru::parseNotesXml(upstream.raw)) {
                     f.ok = true;

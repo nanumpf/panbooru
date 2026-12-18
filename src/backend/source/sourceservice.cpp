@@ -5,8 +5,13 @@
 #include "backend/net/gelboorufetcher.h"
 #include "backend/notes/notesservice.h"
 #include "backend/library/itemstore.h"
+#include "backend/posthashes.h"
+#include "backend/source/booruregistry.h"
 #include "backend/source/datewalk.h"
+#include "core/blacklist.h"
+#include "core/booruquery.h"
 #include "core/exploresearch.h"
+#include "core/postkey.h"
 #include "core/posteddate.h"
 #include "core/safemode.h"
 
@@ -14,6 +19,7 @@
 #include <algorithm>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QSet>
 #include <QSqlQuery>
 #include <QRegularExpression>
@@ -27,6 +33,8 @@ namespace
 
 constexpr qint64 kTagTtlMs = 24 * 60 * 60 * 1000;
 constexpr int kTagChunk = 100;
+constexpr int kMaxTagRequests = 4; ///< single-tag lookups out at once per booru
+constexpr int kMaxSuggestions = 10;
 constexpr int kMaxCredentialUserId = 64;
 constexpr int kMaxCredentialApiKey = 256;
 
@@ -38,10 +46,10 @@ QString placeholders(int n)
     return p.join(QLatin1Char(','));
 }
 
-QList<DatePost> parseDatePosts(const QJsonValue &json)
+QList<DatePost> parseDatePosts(const QJsonValue &json, const core::BooruProfile &profile)
 {
     QList<DatePost> out;
-    for (const gelbooru::Post &p : gelbooru::normalizePosts(json)) {
+    for (const gelbooru::Post &p : gelbooru::normalizePosts(json, profile)) {
         bool ok = false;
         const qint64 id = p.id.toLongLong(&ok);
         const QJsonValue at = p.json.value(QStringLiteral("postedAt"));
@@ -52,11 +60,39 @@ QList<DatePost> parseDatePosts(const QJsonValue &json)
     return out;
 }
 
+std::optional<BooruRegistry::Entry> entryOf(Backend &backend, const QString &id)
+{
+    if (auto *registry = backend.service<BooruRegistry>())
+        for (const BooruRegistry::Entry &e : registry->entries())
+            if (e.profile.id == id)
+                return e;
+    return std::nullopt;
+}
+
+/// Answers `reply` with `fallback`, queued on `context`, when it is destroyed unanswered (the
+/// TagSafety of a dropped booru never calls back).
+struct GuardedReply {
+    Reply reply;
+    QPointer<QObject> context;
+    Result fallback;
+    bool answered = false;
+    ~GuardedReply()
+    {
+        if (!answered && context)
+            QMetaObject::invokeMethod(
+                context, [reply = reply, fallback = fallback] { reply(fallback); },
+                Qt::QueuedConnection);
+    }
+};
+
 } // namespace
 
 SourceService::SourceService(Backend &backend)
-    : Service(backend), m_client(backend, this), m_tagSafety(backend, m_client, this)
+    : Service(backend), m_client(backend, this), m_tagSafety(backend, m_client, this),
+      m_gelbooru(std::make_shared<Booru>())
 {
+    m_gelbooru->client = &m_client;
+    m_gelbooru->tagSafety = &m_tagSafety;
     // The tag warm-up runs while the held workspace is safe (`changed` may come from the DB thread).
     connect(&backend, &Backend::changed, this, [this](const QString &kind) {
         if (kind == QLatin1String("safeMode"))
@@ -65,6 +101,8 @@ SourceService::SourceService(Backend &backend)
     m_tagSafety.setWarmupEnabled(backend.safeMode());
     if (!backend.fetcher())
         backend.setFetcher(std::make_unique<GelbooruFetcher>());
+    if (auto *registry = backend.service<BooruRegistry>())
+        connect(registry, &BooruRegistry::changed, this, &SourceService::boorusChanged);
 }
 
 GelbooruFetcher *SourceService::gelbooruFetcher() const
@@ -72,37 +110,109 @@ GelbooruFetcher *SourceService::gelbooruFetcher() const
     return qobject_cast<GelbooruFetcher *>(backend().fetcher());
 }
 
-Result SourceService::failureFor(const UpstreamResult &u)
+// ---- boorus -------------------------------------------------------------------------------
+
+std::shared_ptr<SourceService::Booru> SourceService::booru(const QString &id)
+{
+    const std::optional<BooruRegistry::Entry> entry = entryOf(backend(), id);
+    if (id == core::kGelbooru) {
+        // Without a registry (or before it loaded) Gelbooru is on.
+        return entry && !entry->enabled ? nullptr : m_gelbooru;
+    }
+    if (!entry || !entry->enabled)
+        return nullptr;
+    const auto it = m_boorus.constFind(id);
+    if (it != m_boorus.constEnd() && (*it)->client->profile() == entry->profile)
+        return *it;
+    auto b = std::make_shared<Booru>();
+    b->ownClient = std::make_unique<GelbooruClient>(backend(), entry->profile);
+    b->ownTagSafety = std::make_unique<TagSafety>(backend(), *b->ownClient);
+    b->client = b->ownClient.get();
+    b->tagSafety = b->ownTagSafety.get();
+    m_boorus.insert(id, b);
+    return b;
+}
+
+void SourceService::boorusChanged()
+{
+    for (auto it = m_boorus.begin(); it != m_boorus.end();) {
+        const std::optional<BooruRegistry::Entry> entry = entryOf(backend(), it.key());
+        if (!entry || !entry->enabled || entry->profile != (*it)->client->profile())
+            it = m_boorus.erase(it); // requests still out keep it alive until they answer
+        else
+            ++it;
+    }
+}
+
+GelbooruClient *SourceService::clientFor(const QString &id)
+{
+    const std::shared_ptr<Booru> b = booru(id);
+    return b ? b->client : nullptr;
+}
+
+bool SourceService::usable(const QString &id) const
+{
+    const bool safe = backend().safeMode();
+    if (auto *registry = backend().service<BooruRegistry>())
+        return registry->usable(id, safe);
+    return id == core::kGelbooru;
+}
+
+QString SourceService::booruName(const QString &id) const
+{
+    if (id == core::kGelbooru)
+        return core::gelbooruProfile().name;
+    const std::optional<BooruRegistry::Entry> entry = entryOf(backend(), id);
+    return entry ? entry->profile.name : id;
+}
+
+Result SourceService::unavailable(const QString &id) const
+{
+    return Result::error("BOORU_UNAVAILABLE", booruName(id) + QStringLiteral(" isn't available"));
+}
+
+Result SourceService::failureFor(const UpstreamResult &u, const QString &name)
 {
     using Reason = UpstreamResult::Reason;
     switch (u.reason) {
     case Reason::Auth:
-        return Result::error("SOURCE_AUTH_REQUIRED", "Gelbooru rejected the request");
+        return Result::error("SOURCE_AUTH_REQUIRED",
+                             name + QStringLiteral(" rejected the request"));
     case Reason::RateLimited: {
-        Result r = Result::error("RATE_LIMITED",
-                                   "Gelbooru is rate limiting requests. Try again shortly.", true);
+        Result r = Result::error(
+            "RATE_LIMITED", name + QStringLiteral(" is rate limiting requests. Try again shortly."),
+            true);
         r.extra.insert(QStringLiteral("retryAfterMs"), double(u.retryAfterMs));
         return r;
     }
     case Reason::Unavailable:
-        return Result::error("UPSTREAM_UNAVAILABLE", "Gelbooru could not be reached", true);
+        return Result::error("UPSTREAM_UNAVAILABLE", name + QStringLiteral(" could not be reached"),
+                             true);
     case Reason::Credentials:
         return Result::error("SOURCE_AUTH_REQUIRED",
-                               "The saved Gelbooru credentials could not be read. Open Settings to "
-                               "allow keychain access or validate them again.");
+                             QStringLiteral("The saved %1 credentials could not be read. Open "
+                                            "Settings to allow keychain access or validate them "
+                                            "again.")
+                                 .arg(name));
     default:
-        return Result::error("UPSTREAM_INVALID", "Gelbooru returned an unreadable response");
+        return Result::error("UPSTREAM_INVALID",
+                             name + QStringLiteral(" returned an unreadable response"));
     }
 }
 
-void SourceService::annotate(const QList<gelbooru::Post> &posts,
+void SourceService::annotate(const QString &booru, const QList<gelbooru::Post> &posts,
                              std::function<void(QJsonArray)> done)
 {
-    QStringList ids;
-    for (const auto &p : posts)
-        if (!p.id.isEmpty() && !p.fileUrl.isEmpty())
-            ids << p.id;
-    auto saved = std::make_shared<QHash<QString, QString>>();
+    QList<library::PostRef> refs;
+    QStringList keys; // by post
+    for (const auto &p : posts) {
+        const QString key = core::PostKey{booru, p.id}.toString();
+        keys << key;
+        backend().postHashes().remember(key, p.md5);
+        if (!key.isEmpty() && !p.fileUrl.isEmpty())
+            refs.append({key, p.md5});
+    }
+    auto saved = std::make_shared<QHash<QString, QString>>(); // post key -> item id
     // Saved items whose snapshot has no preview URL (saved before it was recorded).
     auto noPreview = std::make_shared<QSet<QString>>();
     const bool safe = backend().safeMode();
@@ -110,16 +220,19 @@ void SourceService::annotate(const QList<gelbooru::Post> &posts,
     RatingRegistry *ratings = &backend().ratings();
     RemoteMedia *remote = &backend().remoteMedia();
     NotesService *notes = backend().service<NotesService>(); // Thread-safe; lives with Backend.
-    auto finish = [posts, saved, noPreview, safe, ratings, remote, notes, be,
+    auto finish = [posts, keys, saved, noPreview, safe, ratings, remote, notes, be,
                    done = std::move(done)] {
         QJsonArray out;
         QList<std::pair<QString, QString>> backfill; // item id, preview URL
-        for (const gelbooru::Post &p : posts) {
+        for (qsizetype i = 0; i < posts.size(); ++i) {
+            const gelbooru::Post &p = posts.at(i);
+            const QString &key = keys.at(i);
             QJsonObject o = p.json;
+            o.insert(QStringLiteral("id"), key);
             const QString rating = o.value(QStringLiteral("rating")).toString();
-            ratings->rememberPost(p.id, rating);
+            ratings->rememberPost(key, rating);
             if (notes && o.value(QStringLiteral("hasNotes")).isBool())
-                notes->rememberHasNotes(p.id, o.value(QStringLiteral("hasNotes")).toBool());
+                notes->rememberHasNotes(key, o.value(QStringLiteral("hasNotes")).toBool());
             for (const QUrl &url : {p.fileUrl, p.previewUrl, p.sampleUrl})
                 if (!url.isEmpty())
                     ratings->rememberRef(remote->remember(url), rating);
@@ -127,7 +240,7 @@ void SourceService::annotate(const QList<gelbooru::Post> &posts,
             if (safe && !core::isSafeRating(rating))
                 continue;
             QString ref;
-            const auto it = saved->constFind(p.id);
+            const auto it = saved->constFind(key);
             if (it != saved->constEnd()) {
                 ref = MediaRef::item(*it);
                 o.insert(QStringLiteral("mediaRef"), ref);
@@ -158,27 +271,30 @@ void SourceService::annotate(const QList<gelbooru::Post> &posts,
             });
         done(out);
     };
-    if (ids.isEmpty()) {
+    if (refs.isEmpty()) {
         finish();
         return;
     }
     backend().db().read(
-        [ids, saved, noPreview](QSqlDatabase &db) {
+        [refs, saved, noPreview](QSqlDatabase &db) {
+            // That post's item, else the same file saved from another booru.
+            *saved = library::itemsForPosts(db, refs);
+            if (saved->isEmpty())
+                return;
+            const QStringList items(saved->cbegin(), saved->cend());
             QSqlQuery q(db);
-            q.prepare(QStringLiteral("select si.remote_id, si.id, ps.snapshot from saved_items si "
-                                     "left join post_snapshots ps on ps.id = si.snapshot_id where "
-                                     "si.source = 'gelbooru' and si.remote_id in (") +
-                      placeholders(int(ids.size())) + QLatin1Char(')'));
-            for (const QString &id : ids)
+            q.prepare(QStringLiteral("select si.id, ps.snapshot from saved_items si left join "
+                                     "post_snapshots ps on ps.id = si.snapshot_id where "
+                                     "si.id in (") +
+                      placeholders(int(items.size())) + QLatin1Char(')'));
+            for (const QString &id : items)
                 q.addBindValue(id);
             if (q.exec())
                 while (q.next()) {
-                    const QString itemId = q.value(1).toString();
-                    saved->insert(q.value(0).toString(), itemId);
                     const QJsonObject snap =
-                        QJsonDocument::fromJson(q.value(2).toString().toUtf8()).object();
+                        QJsonDocument::fromJson(q.value(1).toString().toUtf8()).object();
                     if (!snap.isEmpty() && !snap.contains(QLatin1String("previewUrl")))
-                        noPreview->insert(itemId);
+                        noPreview->insert(q.value(0).toString());
                 }
         },
         this, finish);
@@ -210,6 +326,51 @@ std::optional<QString> searchTags(const QString &query, const QStringList &ratin
     return ratingText.isEmpty() ? effectiveQuery
                                 : (effectiveQuery + QLatin1Char(' ') + ratingText).trimmed();
 }
+
+/// A search on a booru other than Gelbooru: what it sends and what is checked in its reply.
+struct BooruSearch {
+    enum class Kind { Search, Nothing, Unsupported } kind = Kind::Search;
+    QString tags;
+    QSet<QString> ratings; ///< the ratings a post may have; empty: any
+    core::BlacklistList excluded; ///< the blacklist terms meant to exclude posts
+};
+
+BooruSearch booruSearch(const QString &query, const QStringList &ratings,
+                        const core::BlacklistList &blacklist, bool safe,
+                        const core::BooruProfile &profile)
+{
+    BooruSearch out;
+    const std::optional<QString> base = searchTags(query, ratings, safe);
+    if (!base) {
+        out.kind = BooruSearch::Kind::Nothing;
+        return out;
+    }
+    const std::optional<QString> translated = core::translateQuery(*base, profile);
+    if (!translated) {
+        out.kind = BooruSearch::Kind::Unsupported;
+        return out;
+    }
+    QStringList terms{*translated};
+    for (const QString &term : core::searchBlacklistTerms(query, ratings, blacklist, safe).terms) {
+        static const QString ratingPrefix = QStringLiteral("-rating:");
+        if (term.startsWith(ratingPrefix))
+            out.excluded.ratings << term.mid(ratingPrefix.size());
+        else
+            out.excluded.tags << term.mid(1);
+        // A term the booru can't read is only checked here.
+        if (const std::optional<QString> t = core::translateQuery(term, profile))
+            terms << *t;
+    }
+    out.tags = terms.join(QLatin1Char(' ')).trimmed();
+
+    static const QStringList all{"general", "sensitive", "questionable", "explicit"};
+    for (const QString &r : safe ? core::safeRatings(ratings) : ratings)
+        if (all.contains(r))
+            out.ratings.insert(r);
+    if (out.ratings.size() == all.size())
+        out.ratings.clear();
+    return out;
+}
 } // namespace
 
 std::optional<QString> SourceService::frozenSearchTags(const QString &query, const QStringList &ratings,
@@ -226,97 +387,189 @@ std::optional<QString> SourceService::frozenSearchTags(const QString &query, con
     return (*base + QLatin1Char(' ') + excluded.terms.join(QLatin1Char(' '))).trimmed();
 }
 
-void SourceService::searchWith(const QString &query, const QStringList &ratings, qint64 pageArg,
+void SourceService::searchWith(const QString &query, const QStringList &ratings, qint64 page,
                                const std::optional<core::BlacklistList> &blacklist, Reply reply)
 {
+    searchOn(core::kGelbooru, query, ratings, page, blacklist, std::move(reply));
+}
+
+void SourceService::searchOn(const QString &id, const QString &query, const QStringList &ratings,
+                             qint64 pageArg, const std::optional<core::BlacklistList> &blacklist,
+                             Reply reply)
+{
+    const std::shared_ptr<Booru> b = booru(id);
+    if (!b || !usable(id)) {
+        reply(unavailable(id));
+        return;
+    }
     const qint64 page = qMax<qint64>(0, pageArg);
-    const std::optional<QString> frozen = frozenSearchTags(
-        query, ratings, blacklist ? *blacklist : backend().blacklist(), backend().safeMode());
-    if (!frozen) {
+    const bool safe = backend().safeMode();
+    const core::BlacklistList list = blacklist ? *blacklist : backend().blacklist();
+    const auto params = [page](const QString &tags) {
+        return Params{{"s", "post"}, {"q", "index"}, {"tags", tags}, {"limit", "20"},
+                      {"pid", QString::number(page)}};
+    };
+
+    if (id == core::kGelbooru) {
+        const std::optional<QString> frozen = frozenSearchTags(query, ratings, list, safe);
+        if (!frozen) {
+            reply(Result::success(QJsonObject{{"posts", QJsonArray()}, {"total", 0}}));
+            return;
+        }
+        b->client->request(params(*frozen), this, [this, reply](UpstreamResult u) {
+            if (!u.ok) {
+                reply(failureFor(u));
+                return;
+            }
+            const auto total = gelbooru::totalCount(u.json);
+            annotate(core::kGelbooru, gelbooru::normalizePosts(u.json),
+                     [reply, total](QJsonArray posts) {
+                         QJsonObject data{{"posts", posts}};
+                         if (total)
+                             data.insert(QStringLiteral("total"), *total);
+                         reply(Result::success(data));
+                     });
+        });
+        return;
+    }
+
+    const core::BooruProfile profile = b->client->profile();
+    const BooruSearch plan = booruSearch(query, ratings, list, safe, profile);
+    if (plan.kind == BooruSearch::Kind::Nothing) {
         reply(Result::success(QJsonObject{{"posts", QJsonArray()}, {"total", 0}}));
         return;
     }
-    const QString tags = *frozen;
-
-    m_client.request({{"s", "post"}, {"q", "index"}, {"tags", tags}, {"limit", "20"},
-                      {"pid", QString::number(page)}},
-                     this, [this, reply](UpstreamResult u) {
-                         if (!u.ok) {
-                             reply(failureFor(u));
-                             return;
-                         }
-                         const auto total = gelbooru::totalCount(u.json);
-                         annotate(gelbooru::normalizePosts(u.json), [reply, total](QJsonArray posts) {
-                             QJsonObject data{{"posts", posts}};
-                             if (total)
-                                 data.insert(QStringLiteral("total"), *total);
-                             reply(Result::success(data));
-                         });
-                     });
+    if (plan.kind == BooruSearch::Kind::Unsupported) {
+        reply(Result::error("BOORU_UNSUPPORTED",
+                            profile.name + QStringLiteral(" can't run this search")));
+        return;
+    }
+    b->client->request(params(plan.tags), this, [this, plan, profile, reply](UpstreamResult u) {
+        if (!u.ok) {
+            reply(failureFor(u, profile.name));
+            return;
+        }
+        // The site's index can lag behind its posts: check what the query asked for again.
+        const core::BlacklistMatcher matcher(plan.excluded);
+        QList<gelbooru::Post> kept;
+        for (const gelbooru::Post &p : gelbooru::normalizePosts(u.json, profile)) {
+            const QString rating = p.json.value(QStringLiteral("rating")).toString();
+            if (!plan.ratings.isEmpty() && !plan.ratings.contains(rating))
+                continue;
+            QStringList tags;
+            for (const QJsonValue &t : p.json.value(QStringLiteral("tags")).toArray())
+                tags << t.toString();
+            if (!matcher.isEmpty() && !matcher.match(tags, rating).isEmpty())
+                continue;
+            kept.append(p);
+        }
+        const auto total = gelbooru::totalCount(u.json);
+        annotate(profile.id, kept, [reply, total](QJsonArray posts) {
+            QJsonObject data{{"posts", posts}};
+            if (total)
+                data.insert(QStringLiteral("total"), *total);
+            reply(Result::success(data));
+        });
+    });
 }
 
 void SourceService::count(const QString &query, const QStringList &ratings, Reply reply)
 {
-    const std::optional<QString> tags = searchTags(query, ratings, backend().safeMode());
+    countOn(core::kGelbooru, query, ratings, std::move(reply));
+}
+
+void SourceService::countOn(const QString &id, const QString &query, const QStringList &ratings,
+                            Reply reply)
+{
+    const std::shared_ptr<Booru> b = booru(id);
+    if (!b || !usable(id)) {
+        reply(unavailable(id));
+        return;
+    }
+    const core::BooruProfile &profile = b->client->profile();
+    std::optional<QString> tags = searchTags(query, ratings, backend().safeMode());
     if (!tags) {
         reply(Result::success(QJsonObject{{"total", 0}}));
         return;
     }
-    m_client.request({{"s", "post"}, {"q", "index"}, {"tags", *tags}, {"limit", "1"}, {"pid", "0"}},
-                     this, [reply](UpstreamResult u) {
-                         if (!u.ok) {
-                             reply(failureFor(u));
-                             return;
-                         }
-                         reply(Result::success(QJsonObject{
-                             {"total", double(gelbooru::totalCount(u.json).value_or(0))}}));
-                     });
+    if (id != core::kGelbooru) {
+        tags = core::translateQuery(*tags, profile);
+        if (!tags) {
+            reply(Result::error("BOORU_UNSUPPORTED",
+                                profile.name + QStringLiteral(" can't run this search")));
+            return;
+        }
+    }
+    b->client->request({{"s", "post"}, {"q", "index"}, {"tags", *tags}, {"limit", "1"},
+                        {"pid", "0"}},
+                       this, [reply, name = profile.name](UpstreamResult u) {
+                           if (!u.ok) {
+                               reply(failureFor(u, name));
+                               return;
+                           }
+                           reply(Result::success(QJsonObject{
+                               {"total", double(gelbooru::totalCount(u.json).value_or(0))}}));
+                       });
 }
 
 void SourceService::fetchPost(const QString &id, QObject *context,
                               std::function<void(PostResult)> done)
 {
     static const QRegularExpression digits(QStringLiteral("^\\d+$"));
-    if (!digits.match(id).hasMatch()) {
+    const core::PostKey key = core::PostKey::parse(id);
+    if (!digits.match(key.id).hasMatch()) {
         PostResult r;
         r.status = PostResult::Status::NotFound;
         done(r);
         return;
     }
-    m_client.request({{"s", "post"}, {"q", "index"}, {"id", id}}, context,
-                     [done = std::move(done)](UpstreamResult u) {
-                         PostResult r;
-                         r.upstream = u;
-                         if (u.ok) {
-                             const auto posts = gelbooru::normalizePosts(u.json);
-                             if (posts.isEmpty()) {
-                                 r.status = PostResult::Status::NotFound;
-                             } else {
-                                 r.status = PostResult::Status::Ok;
-                                 r.post = posts.first();
-                             }
-                         }
-                         done(r);
-                     });
+    const std::shared_ptr<Booru> b = booru(key.booru);
+    if (!b) {
+        PostResult r;
+        r.upstream.reason = UpstreamResult::Reason::Unavailable;
+        done(r);
+        return;
+    }
+    b->client->request({{"s", "post"}, {"q", "index"}, {"id", key.id}}, context,
+                       [b, done = std::move(done)](UpstreamResult u) {
+                           PostResult r;
+                           r.upstream = u;
+                           if (u.ok) {
+                               const auto posts =
+                                   gelbooru::normalizePosts(u.json, b->client->profile());
+                               if (posts.isEmpty()) {
+                                   r.status = PostResult::Status::NotFound;
+                               } else {
+                                   r.status = PostResult::Status::Ok;
+                                   r.post = posts.first();
+                               }
+                           }
+                           done(r);
+                       });
 }
 
 void SourceService::postById(const QString &id, Reply reply)
 {
     static const QRegularExpression digits(QStringLiteral("^\\d+$"));
-    if (!digits.match(id).hasMatch()) {
+    const core::PostKey key = core::PostKey::parse(id);
+    if (!digits.match(key.id).hasMatch()) {
         reply(Result::badRequest(QStringLiteral("Post id is invalid")));
         return;
     }
-    fetchPost(id, this, [this, reply](PostResult r) {
+    if (!usable(key.booru)) {
+        reply(unavailable(key.booru));
+        return;
+    }
+    fetchPost(id, this, [this, key, reply](PostResult r) {
         if (r.status == PostResult::Status::NotFound) {
             reply(Result::notFound(QStringLiteral("Post was not found")));
             return;
         }
         if (r.status == PostResult::Status::Failed) {
-            reply(failureFor(r.upstream));
+            reply(failureFor(r.upstream, booruName(key.booru)));
             return;
         }
-        annotate({r.post}, [reply](QJsonArray posts) {
+        annotate(key.booru, {r.post}, [reply](QJsonArray posts) {
             if (posts.isEmpty()) { // not General, in a safe workspace
                 reply(Result::notFound(QStringLiteral("Post was not found")));
                 return;
@@ -328,6 +581,41 @@ void SourceService::postById(const QString &id, Reply reply)
 
 void SourceService::lookupTags(const QStringList &names, QObject *context,
                                std::function<void(TagsResult)> done)
+{
+    lookupTagsOn(core::kGelbooru, names, context, std::move(done));
+}
+
+void SourceService::queueTagRequest(const std::shared_ptr<Booru> &b,
+                                    std::function<void(const std::shared_ptr<Booru> &)> send)
+{
+    if (b->tagRequests < kMaxTagRequests) {
+        ++b->tagRequests;
+        send(b);
+    } else {
+        b->tagQueue.push_back(std::move(send));
+    }
+}
+
+void SourceService::tagRequestDone(const std::shared_ptr<Booru> &b)
+{
+    --b->tagRequests;
+    while (b->tagRequests < kMaxTagRequests && !b->tagQueue.empty()) {
+        const auto next = std::move(b->tagQueue.front());
+        b->tagQueue.pop_front();
+        ++b->tagRequests;
+        next(b);
+    }
+}
+
+QJsonObject SourceService::tagJson(const gelbooru::Tag &t)
+{
+    return QJsonObject{{"name", t.name},
+                       {"category", t.category},
+                       {"count", t.count < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(t.count)}};
+}
+
+void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QObject *context,
+                                 std::function<void(TagsResult)> done)
 {
     QStringList unique;
     for (const QString &n : names)
@@ -342,45 +630,58 @@ void SourceService::lookupTags(const QStringList &names, QObject *context,
         return;
     }
     struct Cached {
-        QString category;
-        qint64 count = 0;
+        QString category; ///< "" for a cached miss
+        qint64 count = 0; ///< -1: unknown
         qint64 fetchedAt = 0;
     };
+    // This booru's rows, and Gelbooru's for the categories another booru may reuse.
     auto cached = std::make_shared<QHash<QString, Cached>>();
+    auto gelbooruCached = std::make_shared<QHash<QString, Cached>>();
     backend().db().read(
-        [unique, cached](QSqlDatabase &db) {
+        [id, unique, cached, gelbooruCached](QSqlDatabase &db) {
             QSqlQuery q(db);
-            q.prepare(QStringLiteral("select name, category, count, fetched_at from source_tags "
-                                     "where source = 'gelbooru' and name in (") +
+            q.prepare(QStringLiteral("select source, name, category, count, fetched_at from "
+                                     "source_tags where source in (?, 'gelbooru') and name in (") +
                       placeholders(int(unique.size())) + QLatin1Char(')'));
+            q.addBindValue(id);
             for (const QString &n : unique)
                 q.addBindValue(n);
             if (q.exec())
                 while (q.next())
-                    cached->insert(q.value(0).toString(), {q.value(1).toString(),
-                                                           q.value(2).toLongLong(),
-                                                           q.value(3).toLongLong()});
+                    (q.value(0).toString() == id ? cached : gelbooruCached)
+                        ->insert(q.value(1).toString(), {q.value(2).toString(),
+                                                         q.value(3).toLongLong(),
+                                                         q.value(4).toLongLong()});
         },
         context ? context : this,
-        [this, unique, cached, context, done = std::move(done)]() mutable {
+        [this, id, unique, cached, gelbooruCached, context, done = std::move(done)]() mutable {
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            const bool gelbooru = id == core::kGelbooru;
             QStringList refresh;
+            QHash<QString, gelbooru::Tag> reused; // categories taken from Gelbooru's cache
             for (const QString &n : unique) {
                 const auto it = cached->constFind(n);
-                if (it == cached->constEnd() || now - it->fetchedAt > kTagTtlMs)
+                if (it != cached->constEnd() && now - it->fetchedAt <= kTagTtlMs)
+                    continue;
+                if (const auto g = gelbooruCached->constFind(n);
+                    !gelbooru && g != gelbooruCached->constEnd() && !g->category.isEmpty())
+                    reused.insert(n, {n, g->category, -1});
+                else
                     refresh << n;
             }
             auto present = [unique, cached](const QHash<QString, gelbooru::Tag> &fresh) {
                 QList<gelbooru::Tag> out;
                 for (const QString &n : unique) {
-                    if (fresh.contains(n))
-                        out.append(fresh.value(n));
-                    else if (cached->contains(n))
+                    if (fresh.contains(n)) {
+                        if (!fresh.value(n).category.isEmpty())
+                            out.append(fresh.value(n));
+                    } else if (cached->contains(n) && !cached->value(n).category.isEmpty()) {
                         out.push_back({n, cached->value(n).category, cached->value(n).count});
+                    }
                 }
                 return out;
             };
-            if (refresh.isEmpty()) {
+            if (refresh.isEmpty() && reused.isEmpty()) {
                 TagsResult r;
                 r.ok = true;
                 r.tags = present({});
@@ -389,15 +690,15 @@ void SourceService::lookupTags(const QStringList &names, QObject *context,
             }
             struct Round {
                 int pending = 0;
-                QHash<QString, gelbooru::Tag> fresh;
+                QHash<QString, gelbooru::Tag> fresh; ///< `category` "" for a miss
                 UpstreamResult failure;
                 bool failed = false;
             };
             auto round = std::make_shared<Round>();
-            const qsizetype chunks = (refresh.size() + kTagChunk - 1) / kTagChunk;
-            round->pending = int(chunks);
+            round->fresh = reused;
+            const std::shared_ptr<Booru> b = booru(id);
             auto finished = std::make_shared<std::function<void()>>();
-            *finished = [this, round, present, done, context]() {
+            *finished = [this, id, round, present, done, context]() {
                 TagsResult r;
                 r.tags = present(round->fresh);
                 r.ok = !round->failed || !r.tags.isEmpty();
@@ -408,16 +709,17 @@ void SourceService::lookupTags(const QStringList &names, QObject *context,
                 }
                 const QList<gelbooru::Tag> toStore = round->fresh.values();
                 backend().db().run(
-                    [toStore](QSqlDatabase &db) {
+                    [id, toStore](QSqlDatabase &db) {
                         const qint64 at = QDateTime::currentMSecsSinceEpoch();
                         db.transaction();
                         QSqlQuery q(db);
                         q.prepare(QStringLiteral(
                             "insert into source_tags (source, name, category, count, fetched_at) "
-                            "values ('gelbooru', ?, ?, ?, ?) on conflict (source, name) do update "
+                            "values (?, ?, ?, ?, ?) on conflict (source, name) do update "
                             "set category = excluded.category, count = excluded.count, "
                             "fetched_at = excluded.fetched_at"));
                         for (const gelbooru::Tag &t : toStore) {
+                            q.addBindValue(id);
                             q.addBindValue(t.name);
                             q.addBindValue(t.category);
                             q.addBindValue(t.count);
@@ -428,67 +730,216 @@ void SourceService::lookupTags(const QStringList &names, QObject *context,
                     },
                     context ? context : this, [r, done] { done(r); });
             };
-            for (qsizetype i = 0; i < refresh.size(); i += kTagChunk) {
-                const QString joined = refresh.mid(i, kTagChunk).join(QLatin1Char(' '));
-                m_client.request({{"s", "tag"}, {"q", "index"}, {"names", joined}},
-                                 context ? context : this,
-                                 [round, finished](UpstreamResult u) {
-                                     if (u.ok) {
-                                         for (const gelbooru::Tag &t : gelbooru::normalizeTags(u.json))
-                                             if (!t.name.isEmpty())
-                                                 round->fresh.insert(t.name, t);
-                                     } else if (!round->failed) {
-                                         round->failed = true;
-                                         round->failure = u;
-                                     }
-                                     if (--round->pending == 0)
-                                         (*finished)();
-                                 });
+            const auto failed = [round](const UpstreamResult &u) {
+                if (!round->failed) {
+                    round->failed = true;
+                    round->failure = u;
+                }
+            };
+            if (refresh.isEmpty() || !b) {
+                if (!refresh.isEmpty()) {
+                    UpstreamResult u;
+                    u.reason = UpstreamResult::Reason::Unavailable;
+                    failed(u);
+                }
+                (*finished)();
+                return;
             }
+            if (gelbooru) {
+                const qsizetype chunks = (refresh.size() + kTagChunk - 1) / kTagChunk;
+                round->pending = int(chunks);
+                for (qsizetype i = 0; i < refresh.size(); i += kTagChunk) {
+                    const QString joined = refresh.mid(i, kTagChunk).join(QLatin1Char(' '));
+                    b->client->request({{"s", "tag"}, {"q", "index"}, {"names", joined}},
+                                       context ? context : this,
+                                       [round, finished, failed](UpstreamResult u) {
+                                           if (u.ok) {
+                                               for (const gelbooru::Tag &t :
+                                                    gelbooru::normalizeTags(u.json))
+                                                   if (!t.name.isEmpty())
+                                                       round->fresh.insert(t.name, t);
+                                           } else {
+                                               failed(u);
+                                           }
+                                           if (--round->pending == 0)
+                                               (*finished)();
+                                       });
+                }
+                return;
+            }
+            // The other boorus ignore `names=`: one `name=` each, filtered to the tag asked for.
+            // Sent on this service, whatever the caller's context: the queue must always move on.
+            round->pending = int(refresh.size());
+            for (const QString &name : refresh)
+                queueTagRequest(b, [this, name, round, finished, failed](
+                                       const std::shared_ptr<Booru> &state) {
+                    state->client->request(
+                        {{"s", "tag"}, {"q", "index"}, {"name", name}}, this,
+                        [state, name, round, finished, failed](UpstreamResult u) {
+                            tagRequestDone(state);
+                            if (u.ok) {
+                                // A miss unless found; "" rather than null: the column is not null.
+                                gelbooru::Tag found{name, QStringLiteral(""), 0};
+                                for (const gelbooru::Tag &t : gelbooru::normalizeTags(u.json))
+                                    if (t.name == name && !t.category.isEmpty())
+                                        found = t;
+                                round->fresh.insert(name, found);
+                            } else {
+                                failed(u);
+                            }
+                            if (--round->pending == 0)
+                                (*finished)();
+                        });
+                });
         });
 }
 
 void SourceService::tags(const QStringList &names, Reply reply)
 {
-    lookupTags(names, this, [reply](TagsResult r) {
+    tagsOn(core::kGelbooru, names, std::move(reply));
+}
+
+void SourceService::tagsOn(const QString &id, const QStringList &names, Reply reply)
+{
+    if (!usable(id)) {
+        reply(unavailable(id));
+        return;
+    }
+    lookupTagsOn(id, names, this, [reply, name = booruName(id)](TagsResult r) {
         if (!r.ok) {
-            reply(failureFor(r.upstream));
+            reply(failureFor(r.upstream, name));
             return;
         }
         QJsonArray tags;
         for (const gelbooru::Tag &t : r.tags)
-            tags.append(QJsonObject{{"name", t.name}, {"category", t.category}, {"count", t.count}});
+            tags.append(tagJson(t));
         reply(Result::success(QJsonObject{{"tags", tags}}));
     });
 }
 
 void SourceService::autocomplete(const QString &pattern, Reply reply)
 {
-    m_client.request({{"s", "tag"}, {"q", "index"}, {"name_pattern", gelbooru::tagPrefix(pattern)},
-                      {"orderby", "count"}, {"limit", "10"}},
-                     this, [this, reply](UpstreamResult u) {
-                         if (!u.ok) {
-                             reply(failureFor(u));
-                             return;
-                         }
-                         auto send = [reply](const QList<gelbooru::Tag> &tags) {
-                             QJsonArray out;
-                             for (const gelbooru::Tag &t : tags)
-                                 out.append(QJsonObject{{"name", t.name},
-                                                        {"category", t.category},
-                                                        {"count", t.count}});
-                             reply(Result::success(QJsonObject{{"suggestions", out}}));
-                         };
-                         const QList<gelbooru::Tag> tags = gelbooru::normalizeTags(u.json);
-                         if (backend().safeMode())
-                             m_tagSafety.filter(tags, this, send);
-                         else
-                             send(tags);
-                     });
+    autocompleteOn(core::kGelbooru, pattern, std::move(reply));
+}
+
+namespace
+{
+/// `autocomplete.php` labels ("hatsune_miku (115182)") as tags with the category "unknown".
+QList<gelbooru::Tag> labelTags(const QJsonValue &json)
+{
+    static const QRegularExpression label(QStringLiteral("^(.*) \\((\\d+)\\)$"));
+    QList<gelbooru::Tag> out;
+    for (const QJsonValue &v : json.toArray()) {
+        const QJsonObject o = v.toObject();
+        const QRegularExpressionMatch m = label.match(o.value(QStringLiteral("label")).toString());
+        QString name = o.value(QStringLiteral("value")).toString();
+        if (name.isEmpty() && m.hasMatch())
+            name = m.captured(1);
+        name = gelbooru::decodeEntities(name.trimmed());
+        if (name.isEmpty())
+            continue;
+        const qint64 count = m.hasMatch() ? m.captured(2).toLongLong() : 0;
+        out.push_back({name, QStringLiteral("unknown"), count});
+        if (out.size() == kMaxSuggestions)
+            break;
+    }
+    return out;
+}
+} // namespace
+
+void SourceService::autocompleteOn(const QString &id, const QString &pattern, Reply reply)
+{
+    const std::shared_ptr<Booru> b = booru(id);
+    if (!b || !usable(id)) {
+        reply(unavailable(id));
+        return;
+    }
+    // In a safe workspace the suggestions go through the booru's TagSafety. A dropped booru's
+    // TagSafety never answers: the guard does.
+    auto send = [this, b, reply](const QList<gelbooru::Tag> &tags) {
+        auto answer = [reply](const QList<gelbooru::Tag> &shown) {
+            QJsonArray out;
+            for (const gelbooru::Tag &t : shown)
+                out.append(tagJson(t));
+            reply(Result::success(QJsonObject{{"suggestions", out}}));
+        };
+        if (!backend().safeMode()) {
+            answer(tags);
+            return;
+        }
+        auto guard = std::make_shared<GuardedReply>();
+        guard->reply = reply;
+        guard->context = this;
+        guard->fallback = Result::success(QJsonObject{{"suggestions", QJsonArray()}});
+        b->tagSafety->filter(tags, this, [guard, answer](const QList<gelbooru::Tag> &shown) {
+            guard->answered = true;
+            answer(shown);
+        });
+    };
+    if (id == core::kGelbooru) {
+        b->client->request({{"s", "tag"},
+                            {"q", "index"},
+                            {"name_pattern", gelbooru::tagPrefix(pattern)},
+                            {"orderby", "count"},
+                            {"limit", "10"}},
+                           this, [reply, send](UpstreamResult u) {
+                               if (!u.ok) {
+                                   reply(failureFor(u));
+                                   return;
+                               }
+                               send(gelbooru::normalizeTags(u.json));
+                           });
+        return;
+    }
+    const QString name = b->client->profile().name;
+    b->client->requestAutocomplete(pattern, this, [this, id, reply, send, name](UpstreamResult u) {
+        if (!u.ok) {
+            reply(failureFor(u, name));
+            return;
+        }
+        const QList<gelbooru::Tag> tags = labelTags(u.json);
+        if (tags.isEmpty()) {
+            send(tags);
+            return;
+        }
+        // Categories from the cache: this booru's, else Gelbooru's.
+        auto categories = std::make_shared<QHash<QString, QString>>();
+        QStringList names;
+        for (const gelbooru::Tag &t : tags)
+            names << t.name;
+        backend().db().read(
+            [id, names, categories](QSqlDatabase &db) {
+                for (const QString &source : {id, core::kGelbooru}) {
+                    QSqlQuery q(db);
+                    q.prepare(QStringLiteral("select name, category from source_tags where "
+                                             "source = ? and category <> '' and name in (") +
+                              placeholders(int(names.size())) + QLatin1Char(')'));
+                    q.addBindValue(source);
+                    for (const QString &n : names)
+                        q.addBindValue(n);
+                    if (q.exec())
+                        while (q.next())
+                            if (!categories->contains(q.value(0).toString()))
+                                categories->insert(q.value(0).toString(), q.value(1).toString());
+                }
+            },
+            this, [tags, categories, send] {
+                QList<gelbooru::Tag> out = tags;
+                for (gelbooru::Tag &t : out)
+                    t.category = categories->value(t.name, t.category);
+                send(out);
+            });
+    });
 }
 
 void SourceService::dateBounds(const QString &from, const QString &to, const QString &timeZone,
                                Reply reply)
+{
+    dateBoundsOn(core::kGelbooru, from, to, timeZone, std::move(reply));
+}
+
+void SourceService::dateBoundsOn(const QString &id, const QString &from, const QString &to,
+                                 const QString &timeZone, Reply reply)
 {
     const QString tz = core::validTimeZone(timeZone);
     if ((!from.isEmpty() && !core::isCivilDate(from)) || (!to.isEmpty() && !core::isCivilDate(to)) ||
@@ -496,60 +947,75 @@ void SourceService::dateBounds(const QString &from, const QString &to, const QSt
         reply(Result::badRequest(QStringLiteral("Posted dates are invalid or out of order")));
         return;
     }
+    const std::shared_ptr<Booru> b = booru(id);
+    if (!b || !usable(id)) {
+        reply(unavailable(id));
+        return;
+    }
     if (from.isEmpty() && to.isEmpty()) {
         reply(Result::success(QJsonObject()));
         return;
     }
 
+    std::shared_ptr<Dates> &dates = m_dates[id];
+    if (!dates)
+        dates = std::make_shared<Dates>();
+    const core::BooruProfile profile = b->client->profile();
     auto failure = std::make_shared<UpstreamResult>();
     DateWalkDeps deps;
-    deps.resolved = &m_resolved;
-    deps.newest = &m_newest;
-    deps.newestAt = &m_newestAt;
-    deps.fetchPosts = [this, failure](std::optional<qint64> minId, int limit,
-                                      std::function<void(bool, QList<DatePost>)> cb) {
+    deps.resolved = &dates->resolved;
+    deps.newest = &dates->newest;
+    deps.newestAt = &dates->newestAt;
+    deps.fetchPosts = [this, b, profile, failure](
+                          std::optional<qint64> minId, int limit,
+                          std::function<void(bool, QList<DatePost>)> cb) {
+        // Kept as typed by core::translateQuery on every booru.
         const QString tags = minId ? QStringLiteral("id:>=%1 sort:id:asc").arg(*minId)
                                    : QStringLiteral("sort:id:desc");
-        m_client.request({{"s", "post"}, {"q", "index"}, {"tags", tags},
-                          {"limit", QString::number(limit)}},
-                         this, [failure, cb = std::move(cb)](UpstreamResult u) {
-                             if (!u.ok && failure->reason == UpstreamResult::Reason::None)
-                                 *failure = u;
-                             cb(u.ok, u.ok ? parseDatePosts(u.json) : QList<DatePost>());
-                         });
+        b->client->request({{"s", "post"}, {"q", "index"}, {"tags", tags},
+                            {"limit", QString::number(limit)}},
+                           this, [failure, profile, cb = std::move(cb)](UpstreamResult u) {
+                               if (!u.ok && failure->reason == UpstreamResult::Reason::None)
+                                   *failure = u;
+                               cb(u.ok, u.ok ? parseDatePosts(u.json, profile) : QList<DatePost>());
+                           });
     };
-    deps.loadSamples = [this](qint64 instant,
-                              std::function<void(std::optional<DatePost>, std::optional<DatePost>)> cb) {
+    deps.loadSamples = [this, id](
+                           qint64 instant,
+                           std::function<void(std::optional<DatePost>, std::optional<DatePost>)> cb) {
         auto before = std::make_shared<std::optional<DatePost>>();
         auto after = std::make_shared<std::optional<DatePost>>();
         // Stays on the writer: it must see samples `putSamples` queued just before, or the date
         // search asks upstream again.
         backend().db().run(
-            [instant, before, after](QSqlDatabase &db) {
+            [id, instant, before, after](QSqlDatabase &db) {
                 QSqlQuery q(db);
                 q.prepare(QStringLiteral(
-                    "select id, posted_at from posted_id_samples where source = 'gelbooru' and "
+                    "select id, posted_at from posted_id_samples where source = ? and "
                     "posted_at < ? order by posted_at desc, id desc limit 1"));
+                q.addBindValue(id);
                 q.addBindValue(instant);
                 if (q.exec() && q.next())
                     *before = DatePost{q.value(0).toLongLong(), q.value(1).toLongLong()};
                 QSqlQuery q2(db);
                 q2.prepare(QStringLiteral(
-                    "select id, posted_at from posted_id_samples where source = 'gelbooru' and "
+                    "select id, posted_at from posted_id_samples where source = ? and "
                     "posted_at >= ? order by posted_at asc, id asc limit 1"));
+                q2.addBindValue(id);
                 q2.addBindValue(instant);
                 if (q2.exec() && q2.next())
                     *after = DatePost{q2.value(0).toLongLong(), q2.value(1).toLongLong()};
             },
             this, [before, after, cb = std::move(cb)] { cb(*before, *after); });
     };
-    deps.putSamples = [this](const QList<DatePost> &posts) {
-        backend().db().run([posts](QSqlDatabase &db) {
+    deps.putSamples = [this, id](const QList<DatePost> &posts) {
+        backend().db().run([id, posts](QSqlDatabase &db) {
             db.transaction();
             QSqlQuery q(db);
             q.prepare(QStringLiteral("insert or ignore into posted_id_samples (source, id, "
-                                     "posted_at) values ('gelbooru', ?, ?)"));
+                                     "posted_at) values (?, ?, ?)"));
             for (const DatePost &p : posts) {
+                q.addBindValue(id);
                 q.addBindValue(p.id);
                 q.addBindValue(p.postedAt);
                 q.exec();
@@ -565,7 +1031,7 @@ void SourceService::dateBounds(const QString &from, const QString &to, const QSt
     };
     auto pending = std::make_shared<Pending>();
     pending->remaining = (from.isEmpty() ? 0 : 1) + (to.isEmpty() ? 0 : 1);
-    auto complete = [pending, failure, reply, hasFrom = !from.isEmpty(),
+    auto complete = [pending, failure, reply, name = profile.name, hasFrom = !from.isEmpty(),
                      hasTo = !to.isEmpty()]() {
         if (--pending->remaining > 0)
             return;
@@ -576,7 +1042,7 @@ void SourceService::dateBounds(const QString &from, const QString &to, const QSt
         if (bad(pending->from) || bad(pending->to)) {
             if (failure->reason == UpstreamResult::Reason::RateLimited ||
                 failure->reason == UpstreamResult::Reason::Unavailable)
-                reply(failureFor(*failure));
+                reply(failureFor(*failure, name));
             else
                 reply(Result::error("UPSTREAM_INVALID",
                                       "The posted date could not be resolved. Try again."));

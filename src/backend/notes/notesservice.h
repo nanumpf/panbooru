@@ -14,8 +14,10 @@
 namespace panbooru::backend
 {
 
-/// Gelbooru notes (translations) for the viewer
-/// (docs/superpowers/specs/2026-12-13-post-notes-design.md).
+/// Post notes (translations) for the viewer
+/// (docs/superpowers/specs/2026-12-13-post-notes-design.md), asked from the post's booru
+/// (SourceService::clientFor). A post whose booru has no client (not registered, switched off)
+/// has no notes; nothing is asked or stored for it.
 ///
 /// Saved items keep the first notes answer in `post_notes` and never ask again; remote posts are
 /// cached in memory for the session. A post known to have no notes (`has_notes` false) is never
@@ -28,14 +30,16 @@ public:
     explicit NotesService(Backend &backend);
 
     /// `{notes: [{id, x, y, width, height, body}]}` for a QML post map: a saved item when its
-    /// `mediaRef` is an item ref, else the remote post `id`; `hasNotes` (bool) when known.
+    /// `mediaRef` is an item ref, else the remote post `id` (a post key); `hasNotes` (bool) when
+    /// known.
     /// Upstream failures come back as SourceService::failureFor does. In a safe workspace a post
     /// that is not General (or a remote post it was never shown) is NOT_FOUND.
     void notes(const QJsonObject &post, Reply reply);
 
-    /// What a search said about the post's notes. Thread-safe; bounded (oldest forgotten first).
-    void rememberHasNotes(const QString &remoteId, bool hasNotes);
-    std::optional<bool> knownHasNotes(const QString &remoteId) const;
+    /// What a search said about the post's notes, by post key. Thread-safe; bounded (oldest
+    /// forgotten first).
+    void rememberHasNotes(const QString &postKey, bool hasNotes);
+    std::optional<bool> knownHasNotes(const QString &postKey) const;
 
     static constexpr int kCapacity = 50'000;
 
@@ -44,17 +48,20 @@ private:
         bool ok = false;
         QJsonArray notes;
         UpstreamResult upstream;
+        QString booruName; ///< for SourceService::failureFor
     };
     using FetchDone = std::function<void(const Fetched &)>;
 
-    /// One upstream request per remote id at a time; later callers join it.
-    void fetch(const QString &remoteId, FetchDone done);
+    /// The client of the post's booru; null when it has none.
+    GelbooruClient *clientFor(const QString &postKey) const;
+    /// One upstream request per post key at a time; later callers join it. Call only with a
+    /// client for the key's booru (Reason::Unavailable otherwise).
+    void fetch(const QString &postKey, FetchDone done);
     void savedNotes(const QString &itemId, std::optional<bool> hasNotes, Reply reply);
     void store(const QString &itemId, const QJsonArray &notes);
     void capture(const QString &itemId);
 
-    GelbooruClient m_client;
-    QHash<QString, QJsonArray> m_cache; ///< Remote posts, by remote id.
+    QHash<QString, QJsonArray> m_cache; ///< Remote posts, by post key.
     QHash<QString, QList<FetchDone>> m_pending;
 
     mutable QMutex m_mutex;

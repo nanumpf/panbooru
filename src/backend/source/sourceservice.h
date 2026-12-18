@@ -7,7 +7,9 @@
 #include "backend/source/tagsafety.h"
 
 #include <QHash>
+#include <deque>
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace panbooru::backend
@@ -15,16 +17,25 @@ namespace panbooru::backend
 
 class GelbooruFetcher;
 
-/// Gelbooru source: search, tags, autocomplete, date bounds, post by id, rate-limit status and the
-/// credential settings (docs/NATIVE-PLAN.md sections 6, N3, N4).
+/// The boorus as a source: search, tags, autocomplete, date bounds, post by key, rate-limit status
+/// and Gelbooru's credential settings (docs/NATIVE-PLAN.md sections 6, N3, N4). The `...On`
+/// methods take a booru id (core::PostKey::booru); the others are Gelbooru's and forward with
+/// "gelbooru". One GelbooruClient and one TagSafety per booru, created on demand and dropped when
+/// BooruRegistry::changed says the booru is gone or switched off (a request already out still
+/// answers its caller).
 ///
 /// Upstream failures come back as SOURCE_AUTH_REQUIRED, RATE_LIMITED (with `retryAfterMs` in
-/// `extra`), UPSTREAM_UNAVAILABLE (retryable) or UPSTREAM_INVALID.
+/// `extra`), UPSTREAM_UNAVAILABLE (retryable) or UPSTREAM_INVALID, their messages naming the
+/// booru. A booru that is not BooruRegistry::usable (off, removed, without its key, or without
+/// General in a safe workspace) answers BOORU_UNAVAILABLE, and a query core::translateQuery can't
+/// write for it BOORU_UNSUPPORTED; neither sends a request.
 ///
-/// Posts get `mediaRef` = MediaRef::item(itemId) when `(gelbooru, id)` is already a saved item,
-/// otherwise MediaRef::remote(fileUrl) (an opaque hash; the URL stays in Backend::remoteMedia()). They also carry `previewRef` and `sampleRef` (remote refs
-/// for the upstream thumbnail and mid-size sample, absent when the post has none) so the media
-/// service can pick the cheapest source per recipe.
+/// Posts carry their key as `id` (core::PostKey) and get `mediaRef` = MediaRef::item(itemId) when
+/// the post, or the same file from another booru, is already a saved item
+/// (library::itemsForPosts), otherwise MediaRef::remote(fileUrl) (an opaque hash; the URL stays in
+/// Backend::remoteMedia()). They also carry `previewRef` and `sampleRef` (remote refs for the
+/// upstream thumbnail and mid-size sample, absent when the post has none) so the media service can
+/// pick the cheapest source per recipe. Every post's md5 goes to Backend::postHashes().
 class SourceService : public Service
 {
     Q_OBJECT
@@ -42,6 +53,13 @@ public:
     void search(const QString &query, const QStringList &ratings, qint64 page, Reply reply);
     void searchWith(const QString &query, const QStringList &ratings, qint64 page,
                     const std::optional<core::BlacklistList> &blacklist, Reply reply);
+    /// `searchWith` on `booru`. On a booru other than Gelbooru the sent tags (safe-mode rewrite,
+    /// rating filter, blacklist terms) go through core::translateQuery; a blacklist term it can't
+    /// write is left out of the request. Since such a site's index can lag, the reply's posts are
+    /// then also checked here: a post outside the rating filter (in a safe workspace: not General)
+    /// or with a blacklisted tag sent (or left out) is dropped. `total` stays the site's count.
+    void searchOn(const QString &booru, const QString &query, const QStringList &ratings,
+                  qint64 page, const std::optional<core::BlacklistList> &blacklist, Reply reply);
     /// The `tags` a search sends: the safe-mode rewrite and rating filter, then the `-term`s of
     /// `blacklist`. Empty optional when a safe workspace's rating filter leaves nothing to search.
     static std::optional<QString> frozenSearchTags(const QString &query, const QStringList &ratings,
@@ -50,17 +68,32 @@ public:
     /// filter), from one request for a single post; 0 when Gelbooru gives no total. Explore
     /// subtracts its page's total to show how many posts the blacklist hid.
     void count(const QString &query, const QStringList &ratings, Reply reply);
+    void countOn(const QString &booru, const QString &query, const QStringList &ratings,
+                 Reply reply);
     /// `{fromId?, toId?}` for local `YYYY-MM-DD` days in `timeZone` (either may be empty).
     /// BAD_REQUEST for invalid or inverted dates.
     void dateBounds(const QString &from, const QString &to, const QString &timeZone, Reply reply);
-    /// `{post}`. BAD_REQUEST for a non-numeric id, NOT_FOUND (also for a hidden post in safe mode).
+    /// `dateBounds` on `booru`, from that booru's own id samples and walk state.
+    void dateBoundsOn(const QString &booru, const QString &from, const QString &to,
+                      const QString &timeZone, Reply reply);
+    /// `{post}` for a post key. BAD_REQUEST for a non-numeric id, NOT_FOUND (also for a hidden
+    /// post in safe mode).
     void postById(const QString &id, Reply reply);
     /// `{tags: [{name, category, count}]}`.
     void tags(const QStringList &names, Reply reply);
+    /// `tags` on `booru`. Another booru is asked one `name=` per tag (at most 4 at once per
+    /// booru), each reply filtered to the tag asked for. A tag whose category Gelbooru's cache
+    /// knows takes it from there without a request; its `count` on this booru is then unknown:
+    /// `null` (stored as -1). Misses are cached too (category "").
+    void tagsOn(const QString &booru, const QStringList &names, Reply reply);
     /// `{suggestions: [{name, category, count}]}` for the last typed term. In a safe workspace the
     /// suggestions go through TagSafety::filter: mostly explicit tags are left out and `count` is
     /// the tag's General count.
     void autocomplete(const QString &pattern, Reply reply);
+    /// `autocomplete` on `booru`. Another booru's `autocomplete.php` labels ("name (count)") give
+    /// name and count; the category comes from the cached tags of that booru, else Gelbooru's,
+    /// else it is "unknown".
+    void autocompleteOn(const QString &booru, const QString &pattern, Reply reply);
     /// Rate-limit state: `{limited, retryAfterMs, consecutiveFailures, api, media}`.
     void status(Reply reply);
     /// `{configured, validated, userId?, unavailable?}`. Retries an unreadable keychain.
@@ -77,21 +110,28 @@ public:
         gelbooru::Post post; ///< Includes the upstream URLs (backend-internal).
         UpstreamResult upstream;
     };
-    /// Typed access for other services (e.g. saving a post): fetches one post by id.
+    /// Typed access for other services (e.g. saving a post): fetches one post by key. Failed
+    /// with Reason::Unavailable when its booru has no client (`clientFor`).
     void fetchPost(const QString &id, QObject *context, std::function<void(PostResult)> done);
 
     /// Tag metadata for `names`, from the `source_tags` cache (24 h) or upstream.
     struct TagsResult {
         bool ok = false;
-        QList<gelbooru::Tag> tags;
+        QList<gelbooru::Tag> tags; ///< `count` -1: unknown (see `tagsOn`)
         UpstreamResult upstream;
     };
     void lookupTags(const QStringList &names, QObject *context, std::function<void(TagsResult)> done);
+    void lookupTagsOn(const QString &booru, const QStringList &names, QObject *context,
+                      std::function<void(TagsResult)> done);
 
+    /// Gelbooru's client and TagSafety (always there, also while Gelbooru is switched off).
     GelbooruClient &client() { return m_client; }
     TagSafety &tagSafety() { return m_tagSafety; }
-    /// The error result for an upstream failure (also used by NotesService).
-    static Result failureFor(const UpstreamResult &upstream);
+    /// The booru's client; null when it is not registered or switched off.
+    GelbooruClient *clientFor(const QString &booru);
+    /// The error result for an upstream failure (also used by NotesService), naming the booru.
+    static Result failureFor(const UpstreamResult &upstream,
+                             const QString &booruName = QStringLiteral("Gelbooru"));
     GelbooruFetcher *gelbooruFetcher() const;
 
 private:
@@ -100,17 +140,52 @@ private:
         std::optional<qint64> toId;
     };
 
-    /// Post JSON array with `mediaRef` (and preview/sample refs) filled in.
-    /// Adds media refs, remembers every post's rating in `Backend::ratings()` and, in a safe
-    /// workspace, drops posts that are not General (docs/SAFE-MODE-PLAN.md).
-    void annotate(const QList<gelbooru::Post> &posts, std::function<void(QJsonArray)> done);
+    /// One booru's client, its TagSafety and its queue of single-tag lookups. Callbacks hold it
+    /// by shared_ptr, so a dropped booru lives until its last request has answered.
+    struct Booru {
+        GelbooruClient *client = nullptr;
+        TagSafety *tagSafety = nullptr;
+        std::unique_ptr<GelbooruClient> ownClient; ///< empty for Gelbooru (`m_client`)
+        std::unique_ptr<TagSafety> ownTagSafety;
+        int tagRequests = 0;
+        /// Waiting lookups; given the booru when they run (no capture: no ownership cycle).
+        std::deque<std::function<void(const std::shared_ptr<Booru> &)>> tagQueue;
+    };
+    /// One booru's date walk state: resolved instants (ids never move once assigned) and the
+    /// newest post. Kept for the whole session.
+    struct Dates {
+        QHash<qint64, qint64> resolved;
+        std::optional<DatePost> newest;
+        qint64 newestAt = 0;
+    };
+
+    /// The booru's state when it is registered and switched on, else null.
+    std::shared_ptr<Booru> booru(const QString &id);
+    /// Drops the boorus that are gone or switched off.
+    void boorusChanged();
+    bool usable(const QString &booru) const;
+    QString booruName(const QString &booru) const;
+    Result unavailable(const QString &booru) const;
+    /// Runs `send` (one single-tag request) now, or once fewer than 4 are out on the booru.
+    static void queueTagRequest(const std::shared_ptr<Booru> &booru,
+                                std::function<void(const std::shared_ptr<Booru> &)> send);
+    static void tagRequestDone(const std::shared_ptr<Booru> &booru);
+    /// `tags`/`autocomplete` reply JSON; a negative count is null.
+    static QJsonObject tagJson(const gelbooru::Tag &tag);
+
+    /// Post JSON array with `id` set to the post key and `mediaRef` (and preview/sample refs)
+    /// filled in. Remembers every post's md5 in `Backend::postHashes()` and rating in
+    /// `Backend::ratings()` and, in a safe workspace, drops posts that are not General
+    /// (docs/SAFE-MODE-PLAN.md).
+    void annotate(const QString &booru, const QList<gelbooru::Post> &posts,
+                  std::function<void(QJsonArray)> done);
     QJsonObject settingsJson() const;
 
     GelbooruClient m_client;
     TagSafety m_tagSafety;
-    QHash<qint64, qint64> m_resolved; ///< Resolved instants: ids never move once assigned.
-    std::optional<DatePost> m_newest;
-    qint64 m_newestAt = 0;
+    std::shared_ptr<Booru> m_gelbooru;
+    QHash<QString, std::shared_ptr<Booru>> m_boorus; ///< the others, by id
+    QHash<QString, std::shared_ptr<Dates>> m_dates;  ///< by booru id
 };
 
 } // namespace panbooru::backend

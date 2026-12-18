@@ -3,6 +3,7 @@
 #include "backend/backend.h"
 #include "backend/net/gelboorufetcher.h"
 #include "backend/source/gelbooruclient.h"
+#include "core/postkey.h"
 #include "core/safemode.h"
 
 #include <QDateTime>
@@ -15,7 +16,7 @@ namespace panbooru::backend
 {
 
 TagSafety::TagSafety(Backend &backend, GelbooruClient &client, QObject *parent)
-    : QObject(parent), m_backend(backend), m_client(client)
+    : QObject(parent), m_backend(backend), m_client(client), m_source(client.profile().id)
 {
     m_timer.setInterval(1000);
     connect(&m_timer, &QTimer::timeout, this, &TagSafety::tick);
@@ -37,6 +38,8 @@ void TagSafety::setWarmupTimingForTesting(int initialDelayMs, int intervalMs, in
 
 void TagSafety::setWarmupEnabled(bool on)
 {
+    if (m_source != core::kGelbooru)
+        return;
     if (on == m_enabled)
         return;
     m_enabled = on;
@@ -168,14 +171,15 @@ void TagSafety::readStored(const QStringList &names,
 {
     auto rows = std::make_shared<QHash<QString, Stored>>();
     m_backend.db().read(
-        [names, rows](QSqlDatabase &db) {
+        [names, rows, source = m_source](QSqlDatabase &db) {
             QStringList marks;
             for (qsizetype i = 0; i < names.size(); ++i)
                 marks << QStringLiteral("?");
             QSqlQuery q(db);
             q.prepare(QStringLiteral("select name, general_count, total, checked_at from tag_safety "
-                                     "where source = 'gelbooru' and name in (") +
+                                     "where source = ? and name in (") +
                       marks.join(QLatin1Char(',')) + QLatin1Char(')'));
+            q.addBindValue(source);
             for (const QString &n : names)
                 q.addBindValue(n);
             if (q.exec())
@@ -212,13 +216,14 @@ void TagSafety::sendCheck(const QString &name, qint64 total, bool background)
         --m_inFlight;
         const qint64 general = u.ok ? gelbooru::totalCount(u.json).value_or(0) : -1;
         if (general >= 0)
-            m_backend.db().run([name, general, total](QSqlDatabase &db) {
+            m_backend.db().run([source = m_source, name, general, total](QSqlDatabase &db) {
                 QSqlQuery q(db);
                 q.prepare(QStringLiteral(
                     "insert into tag_safety (source, name, general_count, total, checked_at) "
-                    "values ('gelbooru', ?, ?, ?, ?) on conflict (source, name) do update set "
+                    "values (?, ?, ?, ?, ?) on conflict (source, name) do update set "
                     "general_count = excluded.general_count, total = excluded.total, "
                     "checked_at = excluded.checked_at"));
+                q.addBindValue(source);
                 q.addBindValue(name);
                 q.addBindValue(general);
                 q.addBindValue(total);

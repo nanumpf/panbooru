@@ -2,6 +2,8 @@
 #include "backend/source/gelbooruclient.h"
 #include "backend/source/gelboorunormalize.h"
 #include "backend/source/gelboorunotes.h"
+#include "backend/source/booruregistry.h"
+#include "core/booruprofile.h"
 #include "backend/library/notesstore.h"
 #include "backend/notes/notesservice.h"
 #include "backend/library/itemstore.h"
@@ -169,8 +171,8 @@ private slots:
             QVERIFY(!library::storedNotes(db, "unknown").has_value());
             QVERIFY(library::storeNotes(db, item, notes, 1000));
             QCOMPARE(library::storedNotes(db, item), std::optional<QJsonArray>(notes));
-            QCOMPARE(library::remoteIdOfItem(db, item), QString("15465356"));
-            QCOMPARE(library::remoteIdOfItem(db, "unknown"), QString());
+            QCOMPARE(library::postKeyOfItem(db, item), QString("15465356"));
+            QCOMPARE(library::postKeyOfItem(db, "unknown"), QString());
         });
         const QString other = makeItem(tb, "2", "b.png");
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
@@ -392,12 +394,68 @@ private slots:
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
             QSqlQuery q(db);
             QVERIFY(q.exec("update saved_items set source = 'danbooru' where id = '" + item + "'"));
-            QCOMPARE(library::remoteIdOfItem(db, item), QString());
+            QCOMPARE(library::postKeyOfItem(db, item), QString("danbooru:15465356"));
         });
         const QJsonObject post{{"id", item}, {"remoteId", "15465356"}, {"mediaRef", "i:" + item}};
         QVERIFY(notesOf(svc::notes(svc::be(tb), post)).isEmpty());
         QCOMPARE(up.noteRequests, 0);
         QVERIFY(!stored(tb, item).has_value());
+    }
+    // Another booru's posts ask that booru, by their own id; a post of a booru that is gone or
+    // switched off has no notes and asks nothing.
+    void otherBoorusAskTheirOwnSite()
+    {
+        TestBackend tb;
+        Upstream gel;
+        connect(tb, gel);
+        Upstream safe;
+        panbooru::core::BooruProfile profile;
+        for (const auto &p : panbooru::core::knownBoorus())
+            if (p.id == "safebooru.org")
+                profile = p;
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::add, profile, QByteArray()).ok);
+        qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
+            ->setTestHostOverride("safebooru.org", QUrl(safe.server->baseUrl()));
+
+        const QJsonObject post{{"id", "safebooru.org:15465356"}, {"hasNotes", true}};
+        const auto r = svc::notes(svc::be(tb), post);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(notesOf(r).size(), 2);
+        QCOMPARE(safe.noteRequests, 1);
+        QCOMPARE(gel.noteRequests, 0);
+        QCOMPARE(queryOf(safe.server->requests().first()).queryItemValue("post_id"),
+                 QString("15465356"));
+        QVERIFY(!queryOf(safe.server->requests().first()).hasQueryItem("api_key"));
+
+        // A saved item of that booru asks it too.
+        const QString item = makeItem(tb, "15465356", "s.png");
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("update saved_items set source = 'safebooru.org' where id = '" + item + "'"));
+        });
+        const QJsonObject saved{{"id", item}, {"mediaRef", "i:" + item}, {"hasNotes", true}};
+        QCOMPARE(notesOf(svc::notes(svc::be(tb), saved)).size(), 2);
+        QCOMPARE(safe.noteRequests, 2);
+        QCOMPARE(stored(tb, item)->size(), 2);
+
+        // Switched off: no notes, no request, nothing stored.
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
+        const QString offItem = makeItem(tb, "777", "t.png");
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("update saved_items set source = 'safebooru.org' where id = '" + offItem + "'"));
+        });
+        for (const QJsonObject &p :
+             {QJsonObject{{"id", "safebooru.org:5"}, {"hasNotes", true}},
+              QJsonObject{{"id", "tbib.org:5"}, {"hasNotes", true}},
+              QJsonObject{{"id", offItem}, {"mediaRef", "i:" + offItem}, {"hasNotes", true}}}) {
+            const auto off = svc::notes(svc::be(tb), p);
+            QVERIFY2(off.ok, qPrintable(off.message));
+            QVERIFY(notesOf(off).isEmpty());
+        }
+        QCOMPARE(safe.noteRequests, 2);
+        QCOMPARE(gel.noteRequests, 0);
+        QVERIFY(!stored(tb, offItem).has_value());
     }
 };
 

@@ -65,6 +65,14 @@ const QHash<QString, QString> kNotSwept{
     {"SourceService::count", "returns a total only, no posts; applies the same safe-mode "
                              "rating rewrite as search (tst_blacklistupstream)"},
     {"SourceService::dateBounds", "returns post ids only"},
+    {"SourceService::searchOn", "SourceService::searchWith on a chosen booru; another booru's "
+                                "safe-mode filtering is covered by tst_source "
+                                "(safeWorkspaceDropsSafeRated)"},
+    {"SourceService::countOn", "SourceService::count on a chosen booru: a total only"},
+    {"SourceService::dateBoundsOn", "returns post ids only"},
+    {"SourceService::tagsOn", "tag metadata only, no posts"},
+    {"SourceService::autocompleteOn", "tag names only, no posts; safe-mode filtering is "
+                                      "covered by tst_tagsafety"},
     {"SourceService::tags", "tag metadata only, no posts"},
     {"SourceService::autocomplete", "tag names only, no posts"},
     {"SourceService::saveSettings", "write"},

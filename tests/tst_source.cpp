@@ -4,6 +4,7 @@
 #include "backend/net/destinationpolicy.h"
 #include "backend/source/gelbooruclient.h"
 #include "backendtestutil.h"
+#include "core/blacklist.h"
 #include "core/booruprofile.h"
 #include "libraryutil.h"
 #include "fakehttpserver.h"
@@ -57,6 +58,40 @@ FakeResponse xmlResponse(const QByteArray &body)
     r.add("Content-Type", "text/xml");
     r.body = body;
     return r;
+}
+
+/// One post of a Gelbooru-engine XML reply on `host`, its file named after `md5`.
+QByteArray xmlPost(const QString &host, qint64 id, const QString &rating, const QString &tags,
+                   const QString &md5)
+{
+    return QStringLiteral("<post id=\"%1\" rating=\"%2\" tags=\"%3\" md5=\"%4\" "
+                          "file_url=\"https://%5/images/1/%4.jpg\" "
+                          "preview_url=\"https://%5/thumbnails/1/thumbnail_%4.jpg\" "
+                          "width=\"10\" height=\"10\" created_at=\"Thu Dec 17 20:26:08 +0100 2026\"/>")
+        .arg(id)
+        .arg(rating, tags, md5, host)
+        .toUtf8();
+}
+
+QByteArray xmlPosts(qint64 count, const QList<QByteArray> &posts)
+{
+    QByteArray out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><posts count=\"" +
+                     QByteArray::number(count) + "\" offset=\"0\">";
+    for (const QByteArray &p : posts)
+        out += p;
+    return out + "</posts>";
+}
+
+QByteArray xmlTags(const QList<std::tuple<QString, int, qint64>> &tags)
+{
+    QByteArray out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><tags type=\"array\">";
+    for (const auto &[name, type, count] : tags)
+        out += QStringLiteral("<tag type=\"%1\" count=\"%2\" name=\"%3\" ambiguous=\"false\" id=\"1\"/>")
+                   .arg(type)
+                   .arg(count)
+                   .arg(name)
+                   .toUtf8();
+    return out + "</tags>";
 }
 
 /// Sends one request through `client` and waits for its result.
@@ -188,6 +223,33 @@ class TstSource : public QObject
     {
         const auto r = svc::saveSettings(svc::be(tb), QJsonObject{{"userId", kUser}, {"apiKey", kKey}});
         QVERIFY2(r.ok, qPrintable(r.message));
+    }
+    /// Adds the known booru `id` through the registry and points its API host at `server`.
+    static void addBooru(TestBackend &tb, FakeHttpServer &server, const QString &id)
+    {
+        const auto profile = knownBooru(id);
+        const Result r = runOn(*tb.backend, &BooruRegistry::add, profile, QByteArray());
+        QVERIFY2(r.ok, qPrintable(r.message));
+        qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
+            ->setTestHostOverride(profile.apiHost, QUrl(server.baseUrl()));
+    }
+    static Result searchOn(TestBackend &tb, const QString &booru, const QString &query,
+                           const QStringList &ratings = {},
+                           const std::optional<panbooru::core::BlacklistList> &blacklist =
+                               panbooru::core::BlacklistList())
+    {
+        return tb.run(&SourceService::searchOn, booru, query, ratings, qint64(0), blacklist);
+    }
+    static QStringList postIds(const Result &r)
+    {
+        QStringList out;
+        for (const QJsonValue &p : r.data.toObject().value("posts").toArray())
+            out << p.toObject().value("id").toString();
+        return out;
+    }
+    static QString tagsSent(const FakeRequest &r)
+    {
+        return queryOf(r).queryItemValue("tags", QUrl::FullyDecoded);
     }
 
 private slots:
@@ -1089,6 +1151,446 @@ private slots:
         const auto posts = panbooru::backend::gelbooru::normalizePosts(json);
         QCOMPARE(posts.size(), 1);
         QCOMPARE(posts.first().json.value("tags").toArray().first().toString(), QString("girls'_frontline"));
+    }
+
+    // ---- other boorus ----------------------------------------------------------------------
+
+    void searchesAnotherBooru()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        addBooru(tb, server, "safebooru.org");
+        const Result r = searchOn(tb, "safebooru.org", "{a ~ b}");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        const QJsonObject data = r.data.toObject();
+        QCOMPARE(data.value("total").toInteger(), 3852884);
+        QCOMPARE(postIds(r).size(), 3);
+        QCOMPARE(postIds(r).first(), QString("safebooru.org:7000100"));
+        const QJsonObject first = data.value("posts").toArray().first().toObject();
+        QCOMPARE(first.value("rating").toString(), QString("sensitive"));
+        QVERIFY(first.value("mediaRef").toString().startsWith("r:"));
+        QVERIFY(first.value("previewRef").toString().startsWith("r:"));
+        QCOMPARE(tb.backend->postHashes().md5("safebooru.org:7000100"),
+                 QString("44b684d3e13469bfcaefe087bf43983c"));
+        // QML never sees upstream URLs.
+        QVERIFY(!QJsonDocument(data).toJson().contains("safebooru.org/"));
+
+        QCOMPARE(server.requests().size(), 1);
+        const FakeRequest &req = server.requests().first();
+        QCOMPARE(tagsSent(req), QString("( a ~ b )"));
+        QVERIFY(!queryOf(req).hasQueryItem("json"));
+        QCOMPARE(queryOf(req).queryItemValue("limit"), QString("20"));
+        QVERIFY(!queryOf(req).hasQueryItem("api_key"));
+    }
+
+    void gelbooruPostsRememberTheirMd5()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return FakeResponse::json(200, fixture("posts.json"));
+        });
+        attach(tb, server);
+        const auto r = searchOn(tb, "gelbooru", "video");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(postIds(r).first(), QString("15358368")); // Gelbooru's keys stay bare ids
+        QVERIFY(!tb.backend->postHashes().md5("15358368").isEmpty());
+        QCOMPARE(QUrl::fromPercentEncoding(queryOf(server.requests().first()).queryItemValue("tags").toUtf8()),
+                 QString("video"));
+    }
+
+    void unsupportedSendsNothing()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("tbib.org/posts.xml"));
+        });
+        addBooru(tb, server, "tbib.org");
+        QCOMPARE(searchOn(tb, "tbib.org", "{a ~ b}").code, QString("BOORU_UNSUPPORTED"));
+        QCOMPARE(tb.run(&SourceService::countOn, QString("tbib.org"), QString("{a ~ b}"),
+                        QStringList()).code,
+                 QString("BOORU_UNSUPPORTED"));
+        QCOMPARE(server.requests().size(), 0);
+        QVERIFY(searchOn(tb, "tbib.org", "a b").ok);
+        QCOMPARE(server.requests().size(), 1);
+    }
+
+    void switchedOffSendsNothing()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        addBooru(tb, server, "safebooru.org");
+        addBooru(tb, server, "rule34.xxx");
+        auto *source = tb.svc<SourceService>();
+        QVERIFY(source->clientFor("safebooru.org"));
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
+        QVERIFY(!source->clientFor("safebooru.org"));
+        QVERIFY(!source->clientFor("nowhere.example"));
+        for (const QString &booru : {"safebooru.org", "nowhere.example", "rule34.xxx"}) {
+            // Off, never added, and needing a key that isn't stored.
+            const Result r = searchOn(tb, booru, "a");
+            QCOMPARE(r.code, QString("BOORU_UNAVAILABLE"));
+            QVERIFY(!r.retryable);
+            QCOMPARE(tb.run(&SourceService::countOn, booru, QString("a"), QStringList()).code,
+                     QString("BOORU_UNAVAILABLE"));
+            QCOMPARE(tb.run(&SourceService::tagsOn, booru, QStringList{"a"}).code,
+                     QString("BOORU_UNAVAILABLE"));
+            QCOMPARE(tb.run(&SourceService::autocompleteOn, booru, QString("a")).code,
+                     QString("BOORU_UNAVAILABLE"));
+            QCOMPARE(tb.run(&SourceService::dateBoundsOn, booru, QString("2026-01-01"), QString(),
+                            QString("UTC"))
+                         .code,
+                     QString("BOORU_UNAVAILABLE"));
+            QCOMPARE(svc::post(svc::be(tb), booru + ":5").code, QString("BOORU_UNAVAILABLE"));
+        }
+        QCOMPARE(svc::post(svc::be(tb), "safebooru.org:abc").code, QString("BAD_REQUEST"));
+        QCOMPARE(server.requests().size(), 0);
+
+        // Switched on again, it works.
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, QString("safebooru.org"), true).ok);
+        QVERIFY(searchOn(tb, "safebooru.org", "a").ok);
+        QCOMPARE(server.requests().size(), 1);
+    }
+
+    void postByKey()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(xmlPosts(1, {xmlPost("safebooru.org", 42, "g", "sky",
+                                                    "0123456789abcdef0123456789abcdef")}));
+        });
+        addBooru(tb, server, "safebooru.org");
+        const Result r = svc::post(svc::be(tb), "safebooru.org:42");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(r.data.toObject().value("post").toObject().value("id").toString(),
+                 QString("safebooru.org:42"));
+        QCOMPARE(queryOf(server.requests().first()).queryItemValue("id"), QString("42"));
+    }
+
+    void safeWorkspaceDropsSafeRated()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(xmlPosts(
+                2, {xmlPost("safebooru.org", 1, "s", "sky", "00000000000000000000000000000001"),
+                    xmlPost("safebooru.org", 2, "general", "sky", "00000000000000000000000000000002")}));
+        });
+        addBooru(tb, server, "safebooru.org");
+        tb.backend->setSafeMode(true);
+        const Result r = searchOn(tb, "safebooru.org", "sky rating:explicit");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(postIds(r), QStringList{"safebooru.org:2"});
+        QCOMPARE(r.data.toObject().value("total").toInteger(), 2); // the site's count
+        QCOMPARE(tagsSent(server.requests().first()), QString("sky rating:general"));
+
+        // A booru without General isn't usable in a safe workspace.
+        addBooru(tb, server, "xbooru.com");
+        QCOMPARE(searchOn(tb, "xbooru.com", "sky").code, QString("BOORU_UNAVAILABLE"));
+        QCOMPARE(server.requests().size(), 1);
+    }
+
+    void ratingsAreCheckedLocally()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("rule34.xxx/posts.xml"));
+        });
+        addBooru(tb, server, "rule34.xxx");
+        QVERIFY(tb.backend->secrets().set(secretKeys("rule34.xxx").userId, "7"));
+        QVERIFY(tb.backend->secrets().set(secretKeys("rule34.xxx").apiKey, "KEY7"));
+        // The site's index lags: it returns questionable and explicit posts for a query that
+        // excludes them.
+        Result r = searchOn(tb, "rule34.xxx", "cloud", {"sensitive"});
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(postIds(r), QStringList());
+        QCOMPARE(r.data.toObject().value("total").toInteger(), 9182736);
+        const QString sent = tagsSent(server.requests().last());
+        QVERIFY2(sent.contains("-rating:questionable") && sent.contains("-rating:explicit"),
+                 qPrintable(sent));
+        QVERIFY(!sent.contains("rating:sensitive"));
+
+        r = searchOn(tb, "rule34.xxx", "cloud", {"questionable"});
+        QCOMPARE(postIds(r).size(), 2);
+        for (const QJsonValue &p : r.data.toObject().value("posts").toArray())
+            QCOMPARE(p.toObject().value("rating").toString(), QString("questionable"));
+        // No restriction: everything the site sent.
+        QCOMPARE(postIds(searchOn(tb, "rule34.xxx", "cloud")).size(), 3);
+    }
+
+    void blacklistIsCheckedLocally()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(xmlPosts(
+                3, {xmlPost("safebooru.org", 1, "s", "sky flower", "00000000000000000000000000000001"),
+                    xmlPost("safebooru.org", 2, "s", "sky {odd", "00000000000000000000000000000002"),
+                    xmlPost("safebooru.org", 3, "s", "sky tree", "00000000000000000000000000000003")}));
+        });
+        addBooru(tb, server, "safebooru.org");
+        const panbooru::core::BlacklistList list{{"flower", "{odd"}, {}};
+        Result r = searchOn(tb, "safebooru.org", "sky", {}, list);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(postIds(r), QStringList{"safebooru.org:3"});
+        // `{odd` can't be written for this booru: it is only checked here.
+        QCOMPARE(tagsSent(server.requests().last()), QString("sky -flower"));
+
+        // A query asking for a blacklisted tag wins, as on Gelbooru: it is neither sent nor
+        // checked here.
+        r = searchOn(tb, "safebooru.org", "flower", {}, list);
+        QCOMPARE(postIds(r), (QStringList{"safebooru.org:1", "safebooru.org:3"}));
+        QCOMPARE(tagsSent(server.requests().last()), QString("flower"));
+    }
+
+    void savedElsewhereUsesItemRef()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        addBooru(tb, server, "safebooru.org");
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("insert into saved_items (id, metadata_hash, hash_version, saved_at, "
+                           "snapshot_id, source, remote_id, retention_state, md5) values "
+                           "('item-1','h',1,0,'snap','gelbooru','99','kept',"
+                           "'44b684d3e13469bfcaefe087bf43983c')"));
+        });
+        const Result r = searchOn(tb, "safebooru.org", "");
+        const QJsonArray posts = r.data.toObject().value("posts").toArray();
+        QCOMPARE(posts.at(0).toObject().value("id").toString(), QString("safebooru.org:7000100"));
+        QCOMPARE(posts.at(0).toObject().value("mediaRef").toString(), QString("i:item-1"));
+        QVERIFY(posts.at(1).toObject().value("mediaRef").toString().startsWith("r:"));
+    }
+
+    void tagsAskOneByOne()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &req) {
+            const QString name = queryOf(req).queryItemValue("name", QUrl::FullyDecoded);
+            // These sites answer a confusing lookup with unrelated tags.
+            QList<std::tuple<QString, int, qint64>> tags{{"unrelated", 0, 99}};
+            if (name == "b")
+                tags.append({"b", 4, 12});
+            return xmlResponse(xmlTags(tags));
+        });
+        addBooru(tb, server, "safebooru.org");
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("insert into source_tags (source, name, category, count, fetched_at) values "
+                      "('gelbooru', 'a', 'artist', 5, ?)");
+            q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+            QVERIFY(q.exec());
+        });
+        Result r = tb.run(&SourceService::tagsOn, QString("safebooru.org"), QStringList{"a", "b", "c"});
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QJsonArray tags = r.data.toObject().value("tags").toArray();
+        QCOMPARE(tags.size(), 2);
+        QCOMPARE(tags.at(0).toObject().value("name").toString(), QString("a"));
+        QCOMPARE(tags.at(0).toObject().value("category").toString(), QString("artist"));
+        QVERIFY(tags.at(0).toObject().value("count").isNull()); // unknown on this booru
+        QCOMPARE(tags.at(1).toObject().value("name").toString(), QString("b"));
+        QCOMPARE(tags.at(1).toObject().value("category").toString(), QString("character"));
+        QCOMPARE(tags.at(1).toObject().value("count").toInteger(), 12);
+
+        QStringList asked;
+        for (const FakeRequest &req : server.requests()) {
+            QVERIFY(!queryOf(req).hasQueryItem("names"));
+            asked << queryOf(req).queryItemValue("name");
+        }
+        asked.sort();
+        QCOMPARE(asked, (QStringList{"b", "c"}));
+
+        QHash<QString, QPair<QString, qint64>> rows;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select name, category, count from source_tags where source = "
+                           "'safebooru.org'"));
+            while (q.next())
+                rows.insert(q.value(0).toString(), {q.value(1).toString(), q.value(2).toLongLong()});
+        });
+        QCOMPARE(rows.size(), 3); // a, b and the miss c; nothing for "unrelated"
+        QCOMPARE(rows.value("a"), (QPair<QString, qint64>("artist", -1)));
+        QCOMPARE(rows.value("b"), (QPair<QString, qint64>("character", 12)));
+
+        // All cached, misses too: no request.
+        r = tb.run(&SourceService::tagsOn, QString("safebooru.org"), QStringList{"a", "b", "c"});
+        QCOMPARE(r.data.toObject().value("tags").toArray().size(), 2);
+        QCOMPARE(server.requests().size(), 2);
+    }
+
+    void tagLookupsAreCappedPerBooru()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse r;
+            r.hang = true;
+            return r;
+        });
+        addBooru(tb, server, "safebooru.org");
+        QStringList names;
+        for (int i = 0; i < 10; ++i)
+            names << QStringLiteral("t%1").arg(i);
+        tb.svc<SourceService>()->tagsOn("safebooru.org", names, Reply([](const Result &) {}));
+        QTest::qWait(300);
+        QCOMPARE(server.requests().size(), 4);
+    }
+
+    void autocompleteFallsBackToLabels()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return FakeResponse::json(200, booruFixture("rule34.xxx/autocomplete.json"));
+        });
+        addBooru(tb, server, "safebooru.org");
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("insert into source_tags (source, name, category, count, fetched_at) "
+                           "values ('safebooru.org', 'landscape', 'general', 1, 1), "
+                           "('gelbooru', 'landscape', 'copyright', 1, 1), "
+                           "('gelbooru', 'landscape_format', 'metadata', 1, 1)"));
+        });
+        const Result r = tb.run(&SourceService::autocompleteOn, QString("safebooru.org"),
+                                QString("land"));
+        QVERIFY2(r.ok, qPrintable(r.message));
+        const QJsonArray s = r.data.toObject().value("suggestions").toArray();
+        QCOMPARE(s.size(), 3);
+        const auto row = [&](int i) {
+            const QJsonObject o = s.at(i).toObject();
+            return std::make_tuple(o.value("name").toString(), o.value("category").toString(),
+                                   o.value("count").toInteger());
+        };
+        QCOMPARE(row(0), std::make_tuple(QString("landscape"), QString("general"), qint64(4429)));
+        QCOMPARE(row(1), std::make_tuple(QString("landscape_format"), QString("metadata"), qint64(291)));
+        QCOMPARE(row(2), std::make_tuple(QString("landscape_background"), QString("unknown"), qint64(256)));
+        QCOMPARE(server.requests().first().target, QByteArray("/autocomplete.php?q=land"));
+    }
+
+    void dateBoundsKeepBoorusApart()
+    {
+        // Two synthetic universes: on Gelbooru id n was created at base + n * 40 s, on
+        // safebooru.org at base + n * 90 s (ids 1..60000 on both).
+        const qint64 base = QDateTime(QDate(2026, 1, 1), QTime(0, 0), QTimeZone::UTC).toMSecsSinceEpoch();
+        const qint64 maxId = 60000;
+        const auto createdAt = [&](qint64 id, qint64 step) {
+            const QDateTime t = QDateTime::fromMSecsSinceEpoch(base + id * step, QTimeZone::UTC);
+            return QLocale::c().toString(t, "ddd MMM d HH:mm:ss") + " +0000 " +
+                   QString::number(t.date().year());
+        };
+        const auto ids = [&](const FakeRequest &req) {
+            const QUrlQuery q = queryOf(req);
+            const QString tags = q.queryItemValue("tags", QUrl::FullyDecoded);
+            QList<qint64> out;
+            if (tags == "sort:id:desc") {
+                out << maxId;
+            } else {
+                const qint64 min = tags.split(' ').first().mid(5).toLongLong();
+                for (qint64 id = min; id < min + q.queryItemValue("limit").toInt() && id <= maxId; ++id)
+                    out << id;
+            }
+            return out;
+        };
+        FakeHttpServer gel([&](const FakeRequest &req) {
+            QJsonArray out;
+            for (const qint64 id : ids(req))
+                out.append(QJsonObject{{"id", id}, {"created_at", createdAt(id, 40000)}, {"tags", "x"}});
+            return FakeResponse::json(
+                200, QJsonDocument(QJsonObject{{"@attributes", QJsonObject{{"count", maxId}}},
+                                               {"post", out}}).toJson());
+        });
+        FakeHttpServer safe([&](const FakeRequest &req) {
+            QByteArray out = "<posts count=\"60000\" offset=\"0\">";
+            for (const qint64 id : ids(req))
+                out += QStringLiteral("<post id=\"%1\" tags=\"x\" created_at=\"%2\"/>")
+                           .arg(id)
+                           .arg(createdAt(id, 90000))
+                           .toUtf8();
+            return xmlResponse(out + "</posts>");
+        });
+        TestBackend tb;
+        attach(tb, gel);
+        addBooru(tb, safe, "safebooru.org");
+        const auto expectedId = [&](const QString &day, qint64 step) {
+            const qint64 instant =
+                QDateTime(QDate::fromString(day, Qt::ISODate), QTime(0, 0), QTimeZone::UTC)
+                    .toMSecsSinceEpoch();
+            return qint64(std::ceil(double(instant - base) / double(step)));
+        };
+        const auto boundOn = [&](const QString &booru) {
+            return tb.run(&SourceService::dateBoundsOn, booru, QString("2026-01-10"), QString(),
+                          QString("UTC"));
+        };
+        Result r = boundOn("safebooru.org");
+        QVERIFY2(r.ok, qPrintable(r.code + r.message));
+        QCOMPARE(r.data.toObject().value("fromId").toInteger(), expectedId("2026-01-10", 90000));
+        const auto samples = [&](const QString &source) {
+            int n = 0;
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                q.prepare("select count(*) from posted_id_samples where source = ?");
+                q.addBindValue(source);
+                if (q.exec() && q.next())
+                    n = q.value(0).toInt();
+            });
+            return n;
+        };
+        QVERIFY(samples("safebooru.org") > 0);
+        QCOMPARE(samples("gelbooru"), 0);
+        QCOMPARE(gel.requests().size(), 0);
+
+        // Gelbooru walks its own ids, untouched by what safebooru.org resolved.
+        r = boundOn("gelbooru");
+        QVERIFY2(r.ok, qPrintable(r.code + r.message));
+        QCOMPARE(r.data.toObject().value("fromId").toInteger(), expectedId("2026-01-10", 40000));
+        QVERIFY(gel.requests().size() > 0);
+        QVERIFY(samples("gelbooru") > 0);
+        // And safebooru.org answers again from its own state.
+        const int before = safe.requests().size();
+        QCOMPARE(boundOn("safebooru.org").data.toObject().value("fromId").toInteger(),
+                 expectedId("2026-01-10", 90000));
+        QCOMPARE(safe.requests().size(), before);
+    }
+
+    void failuresNameTheBooru()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse("<html><body>nope</body></html>");
+        });
+        addBooru(tb, server, "safebooru.org");
+        const Result r = searchOn(tb, "safebooru.org", "a");
+        QCOMPARE(r.code, QString("UPSTREAM_INVALID"));
+        QCOMPARE(r.message, QString("Safebooru returned an unreadable response"));
+        UpstreamResult u;
+        u.reason = UpstreamResult::Reason::Unavailable;
+        QCOMPARE(SourceService::failureFor(u).message, QString("Gelbooru could not be reached"));
+    }
+
+    void droppedBooruStillAnswers()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &req) {
+            if (queryOf(req).queryItemValue("s") == "tag")
+                return xmlResponse(xmlTags({}));
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        addBooru(tb, server, "safebooru.org");
+        auto *source = tb.svc<SourceService>();
+        auto *registry = tb.svc<BooruRegistry>();
+        QStringList names;
+        for (int i = 0; i < 10; ++i)
+            names << QStringLiteral("t%1").arg(i);
+        int answers = 0;
+        source->searchOn("safebooru.org", "a", {}, 0, std::nullopt,
+                         Reply([&](const Result &) { ++answers; }));
+        source->tagsOn("safebooru.org", names, Reply([&](const Result &) { ++answers; }));
+        source->dateBoundsOn("safebooru.org", "2026-01-10", {}, "UTC",
+                             Reply([&](const Result &) { ++answers; }));
+        registry->remove("safebooru.org", Reply([](const Result &) {}));
+        QTRY_COMPARE(answers, 3);
+        QVERIFY(!source->clientFor("safebooru.org"));
     }
 };
 

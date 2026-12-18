@@ -15,10 +15,11 @@ namespace panbooru::backend
 class Backend;
 class GelbooruClient;
 
-/// Safe-mode judging of Gelbooru tags (docs/superpowers/specs/2026-12-13-safe-mode-tag-suggestions-
-/// design.md). A tag's General count is the post count of `<tag> rating:general`; it is stored in
-/// `tag_safety` and reused while core::isTagCheckFresh holds. Lives on the GUI thread with its
-/// SourceService; all SQL runs on the DB thread.
+/// Safe-mode judging of one booru's tags
+/// (docs/superpowers/specs/2026-12-13-safe-mode-tag-suggestions-design.md), asked through
+/// `client`. A tag's General count is the post count of `<tag> rating:general`; it is stored in
+/// `tag_safety` under the client's booru id and reused while core::isTagCheckFresh holds. Lives on
+/// the GUI thread with its SourceService; all SQL runs on the DB thread.
 class TagSafety : public QObject
 {
     Q_OBJECT
@@ -43,6 +44,7 @@ public:
     /// complete credentials, while the fetcher reports API rate limiting, or within 2 s of any
     /// user request to Gelbooru (GelbooruClient::lastForegroundRequestMs). Progress is stored in `tag_safety_warmup` after each page; once the walk
     /// has finished it never runs again. SourceService turns it on while the workspace is safe.
+    /// Gelbooru's only: for another booru this does nothing.
     void setWarmupEnabled(bool on);
     bool warmupDone() const { return m_done; }
     /// Defaults: 10000 ms before the first tick, 1000 ms between ticks, 200 pages.
@@ -71,6 +73,7 @@ private:
 
     Backend &m_backend;
     GelbooruClient &m_client;
+    QString m_source; ///< the client's booru id, for the SQL
     QHash<QString, QList<std::function<void(qint64)>>> m_waiting;
     struct QueuedCheck {
         QString name;
