@@ -24,6 +24,9 @@
 ///     detailEnd (bytes), failure, written, skipped,
 ///     actions (ids: pause resume cancel retry dismiss show retry-skipped)}]
 ///   finishedDownloads: [{id, name, written}]  downloads that turned done since the last update
+///   tagCheck: {title, stateText ("42%"), percent, detail ("4,300 of 20,000 tags")} while the
+///     safe-mode tag check (TagSafety's warm-up) runs, else empty. It counts as a running task
+///     (caption, meter, summary, `active`) without actions; its end counts as `completed`.
 ///   failedGroups: failed original downloads by message, in order of first appearance:
 ///     [{key, message, title ("Original of post 123" | "3 originals"), count, ids,
 ///       posts: [{jobId, itemId, postId ("" unless Gelbooru)}] (max 6), extra (count - posts)}]
@@ -62,6 +65,7 @@ private:
     /// snapshot, as a safe workspace hides non-safe ones, so its return is not news.
     QSet<QString> m_doneDownloads;
     bool m_downloadsSeen = false;
+    bool m_tagCheckSeen = false; ///< the last snapshot had the tag check running
     panbooru::core::JobChangeTracker m_tracker;
     panbooru::core::StoppedImports m_stopped;
     bool m_suppress = false;

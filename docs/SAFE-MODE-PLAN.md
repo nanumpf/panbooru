@@ -171,7 +171,8 @@ changes stored covers.
   Checks are stored in `tag_safety` and reused until
   the tag's total changes by more than 20% or the check is 90 days old. While a safe workspace is
   open, a background walk checks Gelbooru's 20,000 most-used tags at about one request a second, so
-  most suggestions need no extra request
+  most suggestions need no extra request. The walk shows in the background tasks as "Checking
+  tags for safe mode" with its progress, and has no controls
   ([design](superpowers/specs/2026-12-13-safe-mode-tag-suggestions-design.md)). Tag lookup for a post's tag
   list isn't filtered: those posts are General already.
 - **Saved searches**: opening one, its previews (`loadPreview`) and `matchSaved` all go through the

@@ -73,7 +73,8 @@ public:
     bool paused() const { return m_paused; }
 
     /// The task bar snapshot: `{jobs: [{id, state, progress, error, itemId}], transfer:
-    /// {loaded, total, bytesPerSecond} | null, paused, imports: [...], searchDownloads: [...]}`. Jobs that are done or
+    /// {loaded, total, bytesPerSecond} | null, paused, imports: [...], searchDownloads: [...],
+    /// tagCheck: {checked, total} | null}`. Jobs that are done or
     /// dismissed are left out. In a safe workspace (`Backend::safeMode()` when called) jobs of
     /// items not rated General are left out too; the transfer batch still counts their bytes.
     void list(Reply reply);
@@ -95,6 +96,10 @@ public:
     /// The same for `search_downloads` (the `searchDownloads` array).
     using DownloadsProvider = ImportsProvider;
     void setDownloadsProvider(DownloadsProvider provider) { m_downloads = std::move(provider); }
+    /// The safe-mode tag check (TagSafety's warm-up) as `tagCheck: {checked, total}`, or null
+    /// when it isn't running. Called on this thread.
+    using TagCheckProvider = std::function<QJsonValue()>;
+    void setTagCheckProvider(TagCheckProvider provider) { m_tagCheck = std::move(provider); }
 
     /// How long `stopGracefully()` lets in-flight transfers finish before aborting them.
     void setGraceMs(int ms) { m_graceMs = ms; }
@@ -161,6 +166,7 @@ private:
     QElapsedTimer m_lastEmit;
     ImportsProvider m_imports;
     DownloadsProvider m_downloads;
+    TagCheckProvider m_tagCheck;
 
     // Transfer batch (the task bar's "x of y, z/s"). Finished files stay in the batch until the
     // queue drains, so the bar does not fall back when a file leaves.

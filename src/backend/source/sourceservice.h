@@ -42,6 +42,8 @@ class SourceService : public Service
     Q_OBJECT
 public:
     explicit SourceService(Backend &backend);
+    /// Shows the tag warm-up in the task bar (JobService::setTagCheckProvider).
+    void start() override;
 
     /// `{posts: [post], total?}`: one page of 20. In a safe workspace the rating filter is
     /// intersected with General and the query's own rating terms are dropped.

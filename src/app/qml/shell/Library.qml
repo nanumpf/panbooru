@@ -155,6 +155,7 @@ QtObject {
         onTriggered: {
             if (root.taskTone !== "done" || (root.tasks.imports && root.tasks.imports.length)
                     || (root.tasks.downloads && root.tasks.downloads.count)
+                    || (root.tasks.tagCheck && root.tasks.tagCheck.title)
                     || (root.tasks.searchDownloads || []).some(d => d.state !== "done"))
                 return;
             root._taskShown = false;

@@ -618,6 +618,7 @@ void JobService::replyJobs(Reply reply, bool withTransfer)
                                                                   {"filesDone", t.filesDone}})
                                          : QJsonValue(QJsonValue::Null));
         data.insert("paused", m_paused);
+        data.insert("tagCheck", m_tagCheck ? m_tagCheck() : QJsonValue(QJsonValue::Null));
         // Imports, then search downloads, each from its owner (empty when none is installed).
         auto withDownloads = [this, reply](QJsonObject data) mutable {
             if (!m_downloads) {

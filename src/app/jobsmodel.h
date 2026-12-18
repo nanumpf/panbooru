@@ -15,7 +15,7 @@
 #include "tasklogic.h"
 
 /// Original-download jobs plus the aggregate task state, kept current without polling: while
-/// `active`, every `Backend::changed("jobs" | "imports" | "downloads")` triggers one
+/// `active`, every `Backend::changed("jobs" | "imports" | "downloads" | "tagCheck")` triggers one
 /// `JobService::list` (requests that arrive meanwhile coalesce into one follow-up), and
 /// "safeMode" starts over from a fresh snapshot.
 ///

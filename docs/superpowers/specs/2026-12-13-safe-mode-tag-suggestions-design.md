@@ -57,12 +57,13 @@ the General count as `count`. A newer request supersedes an older one as today.
 time, and when it was checked. A stored check is used until the tag's current total differs from
 the stored total by more than 20%, or it is older than 90 days. All SQL on `DbThread`.
 
-**Warm-up.** While a safe workspace is open, a background task in `SourceService` (not a job in
-the Jobs list) walks Gelbooru's tag list by count, highest first, up to 20,000 tags, and checks
+**Warm-up.** While a safe workspace is open, a background task in `SourceService` walks Gelbooru's tag list by count, highest first, up to 20,000 tags, and checks
 each tag that has no usable stored check. About one request per second; it yields to user
 requests, pauses while the fetcher reports rate limiting, stops when the workspace is not safe,
 and stores its progress so it resumes after a restart. When it has finished, it doesn't run again;
 staleness is handled lazily by the 20%/90-day rule.
+It is no job in the jobs table, but since 2026-12-18 it shows in the task bar and its popover
+("Checking tags for safe mode", tags walked of 20,000) while it runs, without controls.
 
 **Network.** All requests through the existing `GelbooruClient`/`SafeFetcher`.
 

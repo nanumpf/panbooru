@@ -96,6 +96,14 @@ ColumnLayout {
             closeAction: root.dl.jobId ? { id: "cancel", label: qsTr("Cancel") } : null
         };
     }
+    // The safe-mode tag check: progress only, nothing to press.
+    function tagCheckEntry(v) {
+        return {
+            kind: "tagCheck", icon: "shield", title: v.title, stateText: v.stateText,
+            tone: "running", percent: v.percent, detail: v.detail,
+            note: qsTr("Lets suggestions leave out explicit tags without waiting."), actions: [], closeAction: null
+        };
+    }
     function build() {
         const failed = [], live = [], ended = [];
         for (const v of root.t.imports || [])
@@ -105,6 +113,7 @@ ColumnLayout {
         for (const g of root.t.failedGroups || [])
             failed.push(root.groupEntry(g));
         if (root.dl.count) live.push(root.originalsEntry());
+        if (root.t.tagCheck && root.t.tagCheck.title) live.push(root.tagCheckEntry(root.t.tagCheck));
         return failed.concat(live, ended);
     }
     function act(e, id) {

@@ -11,6 +11,7 @@
 #include <QPointer>
 #include <QSqlQuery>
 #include <QTimer>
+#include <algorithm>
 #include <memory>
 
 namespace panbooru::backend
@@ -46,6 +47,7 @@ void TagSafety::setWarmupEnabled(bool on)
     m_enabled = on;
     const int generation = ++m_generation;
     m_timer.stop();
+    announceProgress(false);
     if (!on || m_done)
         return;
     QTimer::singleShot(m_initialDelayMs, this, [this, generation] {
@@ -78,9 +80,11 @@ void TagSafety::tick()
                 m_done = row->second;
                 if (m_done)
                     m_timer.stop();
+                announceProgress(false);
             });
         return;
     }
+    announceProgress(true); // credentials may have come or gone
     if (!m_client.storedCredentials().isComplete())
         return;
     if (auto *f = qobject_cast<GelbooruFetcher *>(m_backend.fetcher()); f && f->rateLimit(FetchKind::Api).limited)
@@ -99,8 +103,35 @@ void TagSafety::tick()
             m_busy = false;
             if (m_queue.isEmpty())
                 saveProgress();
+            else
+                announceProgress(true);
         },
         true);
+}
+
+std::optional<TagSafety::WarmupProgress> TagSafety::warmupProgress() const
+{
+    if (!m_enabled || !m_loaded || m_done || !m_client.storedCredentials().isComplete())
+        return std::nullopt;
+    const int total = m_maxPages * kPageSize;
+    const int checked = m_nextPage * kPageSize - int(m_queue.size());
+    return WarmupProgress{std::clamp(checked, 0, total), total};
+}
+
+void TagSafety::announceProgress(bool throttled)
+{
+    const std::optional<WarmupProgress> p = warmupProgress();
+    const bool shown = p.has_value();
+    const int checked = p ? p->checked : -1;
+    if (shown == m_announcedShown && checked == m_announcedChecked)
+        return;
+    if (shown == m_announcedShown && throttled && m_lastAnnounce.isValid() &&
+        m_lastAnnounce.elapsed() < 5000)
+        return;
+    m_announcedShown = shown;
+    m_announcedChecked = checked;
+    m_lastAnnounce.restart();
+    emit warmupProgressChanged();
 }
 
 void TagSafety::fetchPage()
@@ -156,6 +187,7 @@ void TagSafety::saveProgress()
         m_done = true;
         m_timer.stop();
     }
+    announceProgress(!done);
     m_backend.db().run([nextPage, done](QSqlDatabase &db) {
         QSqlQuery q(db);
         q.prepare(QStringLiteral("insert into tag_safety_warmup (source, next_page, done) values "

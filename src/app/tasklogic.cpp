@@ -32,6 +32,23 @@ bool downloadRunning(const QVariantMap &d)
     return state == QLatin1String("queued") || state == QLatin1String("running");
 }
 
+const QString kTagCheckTitle = QStringLiteral("Checking tags for safe mode");
+
+/// The tag check's card, or empty when `data` has none running.
+QVariantMap tagCheckView(const QVariant &data)
+{
+    const QVariantMap t = data.toMap();
+    const double total = t.value("total").toDouble();
+    if (t.isEmpty() || total <= 0)
+        return {};
+    const double checked = std::clamp(t.value("checked").toDouble(), 0.0, total);
+    const int percent = std::clamp(int(std::round(checked / total * 100)), 0, 99);
+    return {{"title", kTagCheckTitle},
+            {"stateText", QStringLiteral("%1%").arg(percent)},
+            {"percent", percent},
+            {"detail", QStringLiteral("%1 of %2 tags").arg(formatCount(checked), formatCount(total))}};
+}
+
 /// written + skipped over total; -1 while the total is unknown, 100 once done.
 int downloadPercent(const QVariantMap &d)
 {
@@ -216,6 +233,7 @@ void TaskLogic::reset()
     m_lastRaw.clear();
     m_doneDownloads.clear();
     m_downloadsSeen = false;
+    m_tagCheckSeen = false;
     m_tracker = {};
     m_sawActivity = false;
 }
@@ -254,6 +272,9 @@ QVariantMap TaskLogic::update(const QVariant &data)
         m_doneDownloads.insert(id);
     }
     m_downloadsSeen = true;
+    const QVariantMap tagCheck = tagCheckView(data.toMap().value("tagCheck"));
+    const bool tagCheckEnded = m_tagCheckSeen && tagCheck.isEmpty();
+    m_tagCheckSeen = !tagCheck.isEmpty();
     const bool downloadsRunning =
         std::any_of(activeDownloads.begin(), activeDownloads.end(), downloadRunning);
 
@@ -313,6 +334,8 @@ QVariantMap TaskLogic::update(const QVariant &data)
     for (const QVariantMap &d : activeDownloads)
         if (const int p = downloadPercent(d); p >= 0)
             parts.append(p);
+    if (!tagCheck.isEmpty())
+        parts.append(tagCheck.value("percent").toInt());
     int percent = -1;
     if (!parts.isEmpty()) {
         double sum = 0;
@@ -331,8 +354,13 @@ QVariantMap TaskLogic::update(const QVariant &data)
     bool captionEndIsProgress = false; // a count or percent the meter also shows (may be dropped)
     const QString failedText =
         failureCount ? QStringLiteral("%1 failed").arg(failureCount) : QString();
-    const qsizetype tasks = running.size() + activeDownloads.size();
-    if (activeDownloads.size() == 1 && tasks == 1) {
+    const qsizetype tasks = running.size() + activeDownloads.size() + (tagCheck.isEmpty() ? 0 : 1);
+    if (!tagCheck.isEmpty() && tasks == 1) {
+        caption = kTagCheckTitle;
+        captionEnd = tagCheck.value("stateText").toString();
+        captionEndIsProgress = true;
+        captionFailed = failedText;
+    } else if (activeDownloads.size() == 1 && tasks == 1) {
         // The same title and state text as the card.
         const QVariantMap &d = activeDownloads.first();
         const QString state = d.value("state").toString();
@@ -340,8 +368,10 @@ QVariantMap TaskLogic::update(const QVariant &data)
         captionEnd = downloadView(d).value("stateText").toString();
         captionEndIsProgress = state == QLatin1String("running") && downloadPercent(d) >= 0;
         captionFailed = failedText;
-    } else if (!activeDownloads.isEmpty() && tasks > 1) {
+    } else if ((!activeDownloads.isEmpty() || !tagCheck.isEmpty()) && tasks > 1) {
         QList<int> tp;
+        if (!tagCheck.isEmpty())
+            tp.append(tagCheck.value("percent").toInt());
         for (const auto &i : running)
             if (auto p = importProgress(i))
                 tp.append(*p);
@@ -424,17 +454,19 @@ QVariantMap TaskLogic::update(const QVariant &data)
     for (const auto &j : failedJobs)
         allFailedIds.append(j.id);
 
-    const bool active = !activeJobs.isEmpty() || !running.isEmpty() || !activeDownloads.isEmpty();
+    const bool active = !activeJobs.isEmpty() || !running.isEmpty() || !activeDownloads.isEmpty() ||
+                        !tagCheck.isEmpty();
     const bool failed = failureCount > 0;
-    const bool completed =
-        !finished.isEmpty() || !finishedDownloads.isEmpty() || (downloadsEnded && !m_suppress);
+    const bool completed = !finished.isEmpty() || !finishedDownloads.isEmpty() || tagCheckEnded ||
+                           (downloadsEnded && !m_suppress);
     if (!active && !failed)
         m_suppress = false;
 
     m_last = snap;
     m_lastRaw = rawImports;
 
-    int runningCount = activeJobs.isEmpty() ? 0 : 1, queuedCount = 0, pausedCount = 0;
+    int runningCount = (activeJobs.isEmpty() ? 0 : 1) + (tagCheck.isEmpty() ? 0 : 1);
+    int queuedCount = 0, pausedCount = 0;
     for (const auto &i : running)
         (i.state == "paused" ? pausedCount : i.state == "queued" ? queuedCount : runningCount)++;
     for (const QVariantMap &d : activeDownloads) {
@@ -462,6 +494,7 @@ QVariantMap TaskLogic::update(const QVariant &data)
         {"percent", percent},
         {"indeterminate", indeterminate},
         {"searchDownloads", downloadViews},
+        {"tagCheck", tagCheck},
         {"finishedDownloads", finishedDownloads},
         {"pausable", runningAny},
         {"resumable", std::any_of(snap.imports.begin(), snap.imports.end(),

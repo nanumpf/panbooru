@@ -1,5 +1,6 @@
 #include "sourceservice.h"
 
+#include "backend/jobs/jobservice.h"
 #include "backend/log.h"
 #include "backend/media/mediaref.h"
 #include "backend/net/gelboorufetcher.h"
@@ -82,6 +83,20 @@ SourceService::SourceService(Backend &backend)
         backend.setFetcher(std::make_unique<GelbooruFetcher>());
     if (auto *registry = backend.service<BooruRegistry>())
         connect(registry, &BooruRegistry::changed, this, &SourceService::boorusChanged);
+}
+
+void SourceService::start()
+{
+    if (auto *jobs = backend().service<JobService>()) {
+        jobs->setTagCheckProvider([this]() -> QJsonValue {
+            const auto p = m_tagSafety.warmupProgress();
+            if (!p)
+                return QJsonValue(QJsonValue::Null);
+            return QJsonObject{{"checked", p->checked}, {"total", p->total}};
+        });
+        connect(&m_tagSafety, &TagSafety::warmupProgressChanged, this,
+                [this] { emit backend().changed(QStringLiteral("tagCheck")); });
+    }
 }
 
 GelbooruFetcher *SourceService::gelbooruFetcher() const

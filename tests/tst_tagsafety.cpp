@@ -364,6 +364,29 @@ private slots:
         QCOMPARE(list.pageRequests(2), 0);
     }
 
+    // The warm-up shows in the task bar: JobService::list carries its progress while it runs, a
+    // "tagCheck" change announces it, and it leaves the list once done.
+    void warmupShowsAsTask()
+    {
+        TestBackend tb;
+        FakeTagList list;
+        int announced = 0;
+        connect(tb.backend.get(), &Backend::changed, this, [&](const QString &kind) {
+            if (kind == QLatin1String("tagCheck"))
+                ++announced;
+        });
+        QCOMPARE(svc::jobs(*tb.backend).data.toObject().value("tagCheck").type(), QJsonValue::Null);
+        TagSafety &ts = warmUp(tb, list);
+        QTRY_VERIFY_WITH_TIMEOUT(ts.warmupProgress().has_value(), 5000);
+        QVERIFY(announced > 0);
+        const QJsonObject running = svc::jobs(*tb.backend).data.toObject().value("tagCheck").toObject();
+        QCOMPARE(running.value("total").toInt(), 200);
+        QVERIFY(running.value("checked").toInt() <= 200);
+        QTRY_VERIFY_WITH_TIMEOUT(ts.warmupDone(), 20000);
+        QVERIFY(!ts.warmupProgress().has_value());
+        QCOMPARE(svc::jobs(*tb.backend).data.toObject().value("tagCheck").type(), QJsonValue::Null);
+    }
+
     void warmupResumes()
     {
         TestBackend tb;

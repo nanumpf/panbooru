@@ -156,7 +156,7 @@ public:
     RemoteMedia &remoteMedia() { return m_remote; }
 
     /// Emitted by services when library data changed; QML refreshes without polling.
-    /// `kind`: "favorites", "albums", "saved", "jobs", "imports", "workspaces", "items",
+    /// `kind`: "favorites", "albums", "saved", "jobs", "imports", "workspaces", "items", "tagCheck",
     /// "safeMode", "blacklist" (the held workspace's effective blacklist changed; may be emitted
     /// from the DB thread like the others).
     Q_SIGNAL void changed(const QString &kind);

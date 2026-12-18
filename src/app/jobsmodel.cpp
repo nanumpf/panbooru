@@ -64,7 +64,7 @@ void JobsModel::setActive(bool active)
                     if (kind == QLatin1String("safeMode"))
                         restart();
                     else if (kind == QLatin1String("jobs") || kind == QLatin1String("imports") ||
-                             kind == QLatin1String("downloads"))
+                             kind == QLatin1String("downloads") || kind == QLatin1String("tagCheck"))
                         refresh();
                 });
         }

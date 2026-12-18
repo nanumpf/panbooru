@@ -305,6 +305,50 @@ private slots:
         QCOMPARE(logic.update(snapshot({})).value("summary").toString(), QStringLiteral("Background tasks"));
     }
 
+    // The safe-mode tag check (TagSafety's warm-up) is a task like the others: a card, the bar's
+    // caption and meter, the summary; it has no actions.
+    void tagCheckIsATask()
+    {
+        TaskLogic logic;
+        QVariantMap data = snapshot({});
+        data.insert("tagCheck", QVariantMap{{"checked", 4300}, {"total", 20000}});
+        QVariantMap r = logic.update(data);
+        QVERIFY(r.value("active").toBool());
+        QCOMPARE(r.value("caption").toString(), QStringLiteral("Checking tags for safe mode"));
+        QCOMPARE(r.value("captionEnd").toString(), QStringLiteral("22%"));
+        QVERIFY(r.value("captionEndIsProgress").toBool());
+        QCOMPARE(r.value("percent").toInt(), 22);
+        QCOMPARE(r.value("summary").toString(), QStringLiteral("1 running"));
+        QVERIFY(!r.value("pausable").toBool());
+        const QVariantMap card = r.value("tagCheck").toMap();
+        QCOMPARE(card.value("title").toString(), QStringLiteral("Checking tags for safe mode"));
+        QCOMPARE(card.value("stateText").toString(), QStringLiteral("22%"));
+        QCOMPARE(card.value("percent").toInt(), 22);
+        QCOMPARE(card.value("detail").toString(), QStringLiteral("4,300 of 20,000 tags"));
+
+        data.insert("searchDownloads", QVariantList{download("a", "running", 1, 0, 4)});
+        r = logic.update(data);
+        QCOMPARE(r.value("caption").toString(), QStringLiteral("2 tasks"));
+        QCOMPARE(r.value("captionEnd").toString(), QStringLiteral("24%")); // (25 + 22) / 2
+        QCOMPARE(r.value("summary").toString(), QStringLiteral("2 running"));
+
+        // Gone after running: it finished.
+        r = logic.update(snapshot({download("a", "running", 1, 0, 4)}));
+        QVERIFY(r.value("completed").toBool());
+        QVERIFY(r.value("tagCheck").toMap().isEmpty());
+    }
+
+    void tagCheckAbsentIsNotATask()
+    {
+        TaskLogic logic;
+        QVariantMap data = snapshot({});
+        data.insert("tagCheck", QVariant());
+        const QVariantMap r = logic.update(data);
+        QVERIFY(!r.value("active").toBool());
+        QVERIFY(!r.value("completed").toBool());
+        QCOMPARE(r.value("caption").toString(), QStringLiteral("Background tasks"));
+    }
+
     void downloadStateText()
     {
         TaskLogic logic;

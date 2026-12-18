@@ -2,12 +2,14 @@
 
 #include "backend/source/gelboorunormalize.h"
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QList>
 #include <QObject>
 #include <QString>
 #include <QTimer>
 #include <functional>
+#include <optional>
 
 namespace panbooru::backend
 {
@@ -47,10 +49,23 @@ public:
     /// Gelbooru's only: for another booru this does nothing.
     void setWarmupEnabled(bool on);
     bool warmupDone() const { return m_done; }
+    /// The warm-up as a background task, for the task bar: `checked` of `total` tags walked.
+    struct WarmupProgress {
+        int checked = 0;
+        int total = 0;
+    };
+    /// Set while the warm-up is on, has read its stored progress, is not done and Gelbooru's
+    /// credentials are complete (without them it can't move). Changes are announced by
+    /// `warmupProgressChanged`: at once when it starts, stops or finishes, otherwise at most every
+    /// 5 s.
+    std::optional<WarmupProgress> warmupProgress() const;
     /// Defaults: 10000 ms before the first tick, 1000 ms between ticks, 200 pages.
     void setWarmupTimingForTesting(int initialDelayMs, int intervalMs, int maxPages);
 
     void setCheckTimeoutForTesting(int ms) { m_timeoutMs = ms; }
+
+signals:
+    void warmupProgressChanged();
 
 private:
     struct Stored {
@@ -70,6 +85,9 @@ private:
     void tick();
     void fetchPage();
     void saveProgress();
+    /// Emits warmupProgressChanged when shown-or-not changed, or (with `throttled`) when the count
+    /// changed and the last emit is 5 s old.
+    void announceProgress(bool throttled);
 
     Backend &m_backend;
     GelbooruClient &m_client;
@@ -96,6 +114,9 @@ private:
     int m_nextPage = 0;
     bool m_lastPage = false; ///< the queued tags are from the last page
     QList<gelbooru::Tag> m_queue;
+    bool m_announcedShown = false;
+    int m_announcedChecked = -1;
+    QElapsedTimer m_lastAnnounce;
 };
 
 } // namespace panbooru::backend
