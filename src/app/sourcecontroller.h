@@ -110,7 +110,8 @@ public:
 
 signals:
     void searchFinished(int token, bool ok, const QVariantList &posts, double total,
-                        const QString &message, const QString &code, int fetched);
+                        const QString &message, const QString &code, int fetched,
+                        const QVariantMap &extra);
     void countFinished(int token, bool ok, double total);
     void suggestionsReady(int token, const QVariantList &suggestions);
     void dateBoundsFinished(int token, bool ok, const QVariantMap &bounds, const QString &code);

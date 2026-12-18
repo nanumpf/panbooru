@@ -247,6 +247,16 @@ Result SourceService::failureFor(const UpstreamResult &u, const QString &name)
     }
 }
 
+namespace
+{
+/// The md5 in lower case, or "" when it is not 32 hex digits.
+QString validMd5(const QString &md5)
+{
+    static const QRegularExpression hex(QStringLiteral("^[0-9a-fA-F]{32}$"));
+    return hex.match(md5).hasMatch() ? md5.toLower() : QString();
+}
+} // namespace
+
 void SourceService::annotate(const QString &booru, const QList<gelbooru::Post> &posts,
                              std::function<void(QJsonArray)> done)
 {
@@ -283,6 +293,8 @@ void SourceService::annotate(const QString &booru, const QList<gelbooru::Post> &
             const QString &key = keys.at(i);
             QJsonObject o = p.json;
             o.insert(QStringLiteral("id"), key);
+            if (const QString md5 = validMd5(p.md5); !md5.isEmpty())
+                o.insert(QStringLiteral("md5"), md5);
             const QString rating = o.value(QStringLiteral("rating")).toString();
             ratings->rememberPost(key, rating);
             if (notes && o.value(QStringLiteral("hasNotes")).isBool())
@@ -457,8 +469,17 @@ void SourceService::searchOn(const QString &id, const QString &query, const QStr
         const QList<gelbooru::Post> kept = boorusearch::requestedPosts(plan, page);
         const auto total = gelbooru::totalCount(u.json);
         const qsizetype fetched = page.size();
-        annotate(profile.id, kept, [reply, total, fetched](QJsonArray posts) {
-            QJsonObject data{{"posts", posts}, {"fetched", qint64(fetched)}};
+        // The md5 of every post the check removed: a merged feed leaves out its other copies.
+        QSet<QString> keptIds;
+        for (const gelbooru::Post &p : kept)
+            keptIds.insert(p.id);
+        QJsonArray dropped;
+        for (const gelbooru::Post &p : page)
+            if (!keptIds.contains(p.id))
+                if (const QString md5 = validMd5(p.md5); !md5.isEmpty())
+                    dropped.append(md5);
+        annotate(profile.id, kept, [reply, total, fetched, dropped](QJsonArray posts) {
+            QJsonObject data{{"posts", posts}, {"fetched", qint64(fetched)}, {"dropped", dropped}};
             if (total)
                 data.insert(QStringLiteral("total"), *total);
             reply(Result::success(data));

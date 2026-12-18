@@ -1265,6 +1265,44 @@ private slots:
         QVERIFY(!queryOf(req).hasQueryItem("api_key"));
     }
 
+    // Posts carry their md5; the reply names the md5 of every post the local check removed.
+    void otherBooruPostsCarryMd5AndDroppedNamesTheRest()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        addBooru(tb, server, "safebooru.org");
+        const panbooru::core::BlacklistList list{{"lake"}, {}};
+        const Result r = searchOn(tb, "safebooru.org", "sky", {}, list);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        const QJsonObject data = r.data.toObject();
+        const QJsonArray posts = data.value("posts").toArray();
+        QCOMPARE(posts.size(), 2);
+        QCOMPARE(posts.at(0).toObject().value("md5").toString(),
+                 QString("44b684d3e13469bfcaefe087bf43983c"));
+        QCOMPARE(posts.at(1).toObject().value("md5").toString(),
+                 QString("8e575b77892425359b42c23566568baa"));
+        QCOMPARE(data.value("dropped").toArray(), QJsonArray{"4ab23bae20ed743e137af8213e9a4ab5"});
+        QCOMPARE(data.value("fetched").toInt(), 3);
+    }
+
+    void gelbooruPostsCarryMd5AndNoDropped()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return FakeResponse::json(200, fixture("posts.json"));
+        });
+        attach(tb, server);
+        const auto r = searchOn(tb, "gelbooru", "video");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QVERIFY(!r.data.toObject().contains("dropped"));
+        const QJsonArray posts = r.data.toObject().value("posts").toArray();
+        QVERIFY(!posts.isEmpty());
+        QCOMPARE(posts.first().toObject().value("md5").toString(),
+                 QString("0a1b2c3d4e5f60718293a4b5c6d7e8f9"));
+    }
+
     void gelbooruPostsRememberTheirMd5()
     {
         TestBackend tb;

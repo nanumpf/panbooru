@@ -131,6 +131,36 @@ private slots:
         QTRY_COMPARE(stored(tb).value("rain").size(), 5);
     }
 
+    // A restored post of another booru is recognized as saved without searching again: its md5
+    // goes back to the hash registry when the checkpoint is applied.
+    void restoredPostsRememberTheirMd5()
+    {
+        TestBackend tb;
+        const QString md5 = "44b684d3e13469bfcaefe087bf43983c";
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        const QString id = workspace.currentId();
+        workspace.newView("cat");
+        QVariantList list = posts(0, 2);
+        QVariantMap post = list.first().toMap();
+        post.insert("id", "safebooru.org:5");
+        post.insert("md5", md5);
+        list.replace(0, post);
+        workspace.storePosts(list);
+        workspace.flushCheckpoint();
+        QTRY_COMPARE(stored(tb).value("cat").size(), 2);
+        QCOMPARE(storedViews(tb).value("cat").value("posts").toArray().first().toObject()
+                     .value("md5").toString(),
+                 md5);
+        QVERIFY(tb.backend->postHashes().md5("safebooru.org:5").isEmpty());
+
+        workspace.switchWorkspace();
+        QTRY_COMPARE(workspace.phase(), QString("picker"));
+        workspace.openWorkspace(id);
+        QTRY_COMPARE(workspace.phase(), QString("ready"));
+        QCOMPARE(tb.backend->postHashes().md5("safebooru.org:5"), md5);
+    }
+
     void closedViewsComeBackWithTheirPosts()
     {
         TestBackend tb;

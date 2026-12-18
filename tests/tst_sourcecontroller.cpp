@@ -1,6 +1,8 @@
 #include "backend/net/gelboorufetcher.h"
 #include "backendaccess.h"
+#include "backend/source/booruregistry.h"
 #include "backendtestutil.h"
+#include "core/booruprofile.h"
 #include "fakehttpserver.h"
 #include "sourcecontroller.h"
 
@@ -51,6 +53,41 @@ private slots:
         const QByteArray target = server.requests().first().target;
         QVERIFY(target.contains("explicit"));
         QVERIFY(!server.requests().first().has("origin"));
+    }
+
+    void searchFinishedNamesDroppedMd5s()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse xml;
+            xml.add("Content-Type", "text/xml");
+            QFile f(QFileInfo(QStringLiteral(__FILE__)).absolutePath()
+                    + "/fixtures/boorus/safebooru.org/posts.xml");
+            if (!f.open(QIODevice::ReadOnly))
+                qFatal("missing fixture");
+            xml.body = f.readAll();
+            return xml;
+        });
+        const auto profile = [] {
+            for (const auto &p : panbooru::core::knownBoorus())
+                if (p.id == "safebooru.org")
+                    return p;
+            return panbooru::core::BooruProfile();
+        }();
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::add, profile, QByteArray()).ok);
+        qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
+            ->setTestHostOverride(profile.apiHost, QUrl(server.baseUrl()));
+        SourceController c(tb.backend.get());
+        QSignalSpy spy(&c, &SourceController::searchFinished);
+        c.search("sky", 0, QVariant(), panbooru::core::BlacklistList{{"lake"}, {}},
+                 "safebooru.org");
+        QVERIFY(spy.wait(5000));
+        QVERIFY(spy.at(0).at(1).toBool());
+        QCOMPARE(spy.at(0).at(2).toList().size(), 2);
+        QCOMPARE(spy.at(0).at(7).toMap().value("dropped").toList(),
+                 QVariantList{"4ab23bae20ed743e137af8213e9a4ab5"});
+        QCOMPARE(spy.at(0).at(2).toList().first().toMap().value("md5").toString(),
+                 QString("44b684d3e13469bfcaefe087bf43983c"));
     }
 
     void cancelledSearchNeverAnswers()

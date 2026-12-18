@@ -127,6 +127,12 @@ std::optional<QJsonObject> postFrom(const QJsonValue &value)
     for (const char *key : {"previewRef", "sampleRef"})
         if (post.value(QLatin1String(key)).isString())
             out.insert(QLatin1String(key), post.value(QLatin1String(key)));
+    // Multi-Booru feed: the file's md5, the copy actions use and every known copy.
+    for (const char *key : {"md5", "actId"})
+        if (post.value(QLatin1String(key)).isString())
+            out.insert(QLatin1String(key), post.value(QLatin1String(key)));
+    if (post.value("copies").isArray())
+        out.insert("copies", post.value("copies"));
     return out;
 }
 
@@ -254,6 +260,10 @@ QJsonObject persistedPost(const QJsonObject &post)
     truthyString("mediaType");
     truthyString("previewRef"); // native-only, see postFrom
     truthyString("sampleRef");
+    truthyString("md5");
+    truthyString("actId");
+    if (post.value("copies").isArray())
+        out.insert("copies", post.value("copies"));
     return out;
 }
 

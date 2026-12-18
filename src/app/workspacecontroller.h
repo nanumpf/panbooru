@@ -330,6 +330,7 @@ private:
     /// Puts the views of `m_nav` that `before` lacks (blank views made by core navigation) on
     /// the default booru.
     void placeNewViews(const QStringList &before);
+    void rememberHashes(const QList<panbooru::core::CheckpointView> &views);
     void showWorkspace(const std::optional<panbooru::core::WorkspaceCheckpoint> &checkpoint);
     void persist();
     void trackProgress();

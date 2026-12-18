@@ -161,6 +161,29 @@ private slots:
         QCOMPARE(restored.value("sampleRef").toString(), QString("r:sample"));
     }
 
+    // Multi-Booru feed: a tile keeps its md5, the copy actions use and its list of copies.
+    void checkpointKeepsMd5CopiesAndActId()
+    {
+        const QJsonArray copies{QJsonObject{{"id", "9"}, {"booru", "gelbooru"}},
+                                QJsonObject{{"id", "safebooru.org:5"}, {"booru", "safebooru.org"}}};
+        const QJsonObject post{{"id", "9"},
+                               {"width", 4000},
+                               {"height", 6000},
+                               {"tags", QJsonArray{"a"}},
+                               {"mediaRef", "r:file"},
+                               {"md5", "44b684d3e13469bfcaefe087bf43983c"},
+                               {"actId", "safebooru.org:5"},
+                               {"copies", copies}};
+        const QJsonObject draft{
+            {"views", QJsonArray{QJsonObject{{"id", "v"}, {"query", "a"}, {"posts", QJsonArray{post}}}}},
+            {"activeId", "v"}};
+        QList<ExplorationView> views = explorationViews(sanitizeCheckpoint(draft).views);
+        const WorkspaceCheckpoint saved = sanitizeCheckpoint(checkpointFromViews(views, "v"));
+        const QJsonObject restored = jsonOf(saved).value("views").toArray().at(0).toObject()
+                                         .value("posts").toArray().at(0).toObject();
+        QCOMPARE(restored, post);
+    }
+
     // Native-only field: the last viewed post survives a save and restore.
     void checkpointKeepsLastViewed()
     {

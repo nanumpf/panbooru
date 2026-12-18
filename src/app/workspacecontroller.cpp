@@ -701,9 +701,24 @@ void WorkspaceController::apply(const NavigationState &next)
     persist();
 }
 
+void WorkspaceController::rememberHashes(const QList<panbooru::core::CheckpointView> &views)
+{
+    if (!m_backend)
+        return;
+    // Thread-safe; lets a restored post of another booru be recognized as saved without a search.
+    panbooru::backend::PostHashes &hashes = m_backend->postHashes();
+    for (const auto &view : views)
+        for (const QJsonValue &value : view.posts) {
+            const QJsonObject post = value.toObject();
+            hashes.remember(post.value("id").toString(), post.value("md5").toString());
+        }
+}
+
 void WorkspaceController::showWorkspace(const std::optional<WorkspaceCheckpoint> &checkpoint)
 {
     const bool empty = !checkpoint || checkpoint->views.isEmpty();
+    if (!empty)
+        rememberHashes(checkpoint->views);
     m_applyingShared = true;
     const int side = m_nav.side;
     m_nav = empty ? createNavigation()
@@ -881,8 +896,10 @@ QVariantMap WorkspaceController::reopenClosed()
         emit closedAlbumReopened(entry.album.id);
         return {{"kind", "album"}, {"id", entry.album.id}};
     }
-    if (indexOfView(m_nav, entry.view.id) < 0)
+    if (indexOfView(m_nav, entry.view.id) < 0) {
+        rememberHashes({entry.view});
         m_nav.views.prepend(explorationViews({entry.view}).first());
+    }
     chooseView(entry.view.id);
     return {{"kind", "view"}, {"id", entry.view.id}};
 }
