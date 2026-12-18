@@ -6,11 +6,13 @@
 #include "core/postkey.h"
 
 #include <QDateTime>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QTimer>
+#include <algorithm>
 #include <utility>
 
 namespace panbooru::backend
@@ -94,6 +96,65 @@ void GelbooruClient::requestXml(const Params &params, QObject *context,
     send(params, Format::Xml, context, std::move(done), override, maxBytes);
 }
 
+namespace
+{
+
+bool isPostQuery(const Params &params)
+{
+    for (const auto &p : params)
+        if (p.first == QLatin1String("s"))
+            return p.second == QLatin1String("post");
+    return false;
+}
+
+QJsonArray postRecords(const QJsonValue &reply)
+{
+    const QJsonValue posts =
+        reply.isArray() ? reply : reply.toObject().value(QStringLiteral("post"));
+    return posts.isObject() ? QJsonArray{posts} : posts.toArray();
+}
+
+bool unclearRating(const QJsonValue &post)
+{
+    return post.toObject().value(QStringLiteral("rating")).toString() == QLatin1String("q");
+}
+
+/// True when a converted XML page has a post rated `q`.
+bool hasUnclearRating(const QJsonValue &xml)
+{
+    const QJsonArray posts = postRecords(xml);
+    return std::any_of(posts.begin(), posts.end(), unclearRating);
+}
+
+/// `xml` (a converted XML page) with each `q` post's rating as `json` (the same page asked with
+/// `json=1`) names it. A post the JSON page lacks keeps `q`, the stricter reading.
+QJsonValue withJsonRatings(const QJsonValue &xml, const QJsonValue &json)
+{
+    QHash<QString, QString> ratings;
+    for (const QJsonValue &v : postRecords(json)) {
+        const QJsonObject o = v.toObject();
+        const QString rating = o.value(QStringLiteral("rating")).toString();
+        if (!rating.isEmpty())
+            ratings.insert(o.value(QStringLiteral("id")).toVariant().toString(), rating);
+    }
+    QJsonArray posts = postRecords(xml);
+    for (qsizetype i = 0; i < posts.size(); ++i) {
+        if (!unclearRating(posts.at(i)))
+            continue;
+        QJsonObject o = posts.at(i).toObject();
+        const auto it = ratings.constFind(o.value(QStringLiteral("id")).toVariant().toString());
+        if (it == ratings.constEnd())
+            continue;
+        o.insert(QStringLiteral("rating"), *it);
+        posts[i] = o;
+    }
+    QJsonObject out = xml.toObject();
+    out.insert(QStringLiteral("post"), posts);
+    return out;
+}
+
+} // namespace
+
 void GelbooruClient::send(const Params &params, Format format, QObject *context,
                           std::function<void(UpstreamResult)> done, const Credentials *override,
                           qint64 maxBytes)
@@ -159,7 +220,35 @@ void GelbooruClient::send(const Params &params, Format format, QObject *context,
     }
     Params all = params;
     appendCredentials(all, credentials);
-    fetch(buildUrl(all), format, context, std::move(done), maxBytes);
+    const QUrl url = buildUrl(all);
+    if (!m_profile.jsonRatings || !isPostQuery(params)) {
+        fetch(url, format, context, std::move(done), maxBytes);
+        return;
+    }
+    // This booru's XML writes General as `q`: such posts' ratings come from the same page as
+    // JSON. Without that answer nothing is delivered, so a General post is never taken for a
+    // Questionable one for lack of it, nor the other way round.
+    QUrl jsonUrl = url;
+    jsonUrl.setQuery(url.query(QUrl::FullyEncoded) + QStringLiteral("&json=1"), QUrl::StrictMode);
+    QPointer<GelbooruClient> self(this);
+    fetch(
+        url, format, context,
+        [self, jsonUrl, context, maxBytes, done = std::move(done)](UpstreamResult xml) mutable {
+            if (!self || !xml.ok || !hasUnclearRating(xml.json))
+                return done(std::move(xml));
+            self->fetch(
+                jsonUrl, Format::Json, context,
+                [xml = std::move(xml), done = std::move(done)](UpstreamResult json) mutable {
+                    if (!json.ok) {
+                        json.json = {};
+                        return done(std::move(json));
+                    }
+                    xml.json = withJsonRatings(xml.json, json.json);
+                    done(std::move(xml));
+                },
+                maxBytes);
+        },
+        maxBytes);
 }
 
 void GelbooruClient::requestAutocomplete(const QString &text, QObject *context,

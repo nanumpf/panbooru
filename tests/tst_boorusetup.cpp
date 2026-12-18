@@ -7,6 +7,7 @@
 #include "backend/source/booruregistry.h"
 #include "backend/source/boorusetup.h"
 #include "backend/source/gelbooruclient.h"
+#include "backend/source/gelboorunormalize.h"
 #include "backend/source/sourceservice.h"
 #include "backendtestutil.h"
 #include "core/booruprofile.h"
@@ -134,6 +135,9 @@ struct FakeBooru {
     qint64 parens = 60;              ///< `( sky ~ tree )`
     qint64 braces = 0;               ///< `{sky ~ tree}`
     bool general = true;             ///< `rating:general` has posts
+    bool generalAsQ = false;         ///< its XML writes General as `q`; `json=1` names it
+    int jsonStatus = 200;            ///< status of a `json=1` reply
+    bool jsonNamesGeneral = true;    ///< false: `json=1` says `questionable` too
     bool needsKey = false;           ///< answers <error> without kUser/kKey
     QByteArray postsBody;            ///< replaces the 20 posts when set
     int postsStatus = 200;           ///< the 20 posts' status, `postsBody` its body
@@ -164,9 +168,22 @@ struct FakeBooru {
             return xml("<?xml version=\"1.0\" encoding=\"UTF-8\"?><error>Missing "
                        "authentication. Go to the site for more information</error>");
         const QString tags = q.queryItemValue("tags", QUrl::FullyDecoded);
+        if (q.hasQueryItem("json")) {
+            FakeResponse r;
+            r.status = jsonStatus;
+            r.add("Content-Type", "application/json");
+            // Post 2 is General, post 3 Questionable; post 4 is not in the XML page.
+            r.body = !generalAsQ ? "[]"
+                     : jsonNamesGeneral ? "[{\"id\":2,\"rating\":\"general\"},"
+                                          "{\"id\":3,\"rating\":\"questionable\"},"
+                                          "{\"id\":4,\"rating\":\"general\"}]"
+                                        : "[{\"id\":2,\"rating\":\"questionable\"}]";
+            return r;
+        }
         if (tags.isEmpty()) {
             FakeResponse r = xml(postsBody.isEmpty()
-                                     ? posts(500, {post(1, "s", "sky cloud"), post(2, "g", "tree"),
+                                     ? posts(500, {post(1, "s", "sky cloud"),
+                                                   post(2, generalAsQ ? "q" : "g", "tree"),
                                                    post(3, "q", "sky tree")})
                                      : postsBody);
             r.status = postsStatus;
@@ -188,7 +205,7 @@ struct FakeBooru {
         if (tags == "{sky ~ tree}")
             return xml(posts(braces, some(braces)));
         if (tags == "rating:general")
-            return xml(general ? posts(9, {post(2, "g", "tree")}) : posts(0));
+            return xml(general ? posts(9, {post(2, generalAsQ ? "q" : "g", "tree")}) : posts(0));
         return xml(posts(0));
     }
 };
@@ -402,6 +419,41 @@ private slots:
         QVERIFY2(r.ok, qPrintable(r.message));
         QCOMPARE(s.entry("hypnohub.net")->profile.hasGeneral, general);
         QCOMPARE(s.entry("hypnohub.net")->profile.name, QString("HypnoHub"));
+    }
+
+    /// safebooru.org and tbib.org: the XML writes General as `q`, the JSON names it.
+    void findsGeneralWrittenAsQ()
+    {
+        Setup s({"mybooru.net"});
+        s.site.generalAsQ = true;
+        const Result r = s.add("mybooru.net");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        const core::BooruProfile profile = s.entry("mybooru.net")->profile;
+        QVERIFY(profile.hasGeneral);
+        QVERIFY(profile.jsonRatings);
+
+        // A page then carries the JSON's rating for its `q` posts, and only for those.
+        const UpstreamResult page = s.askDirectly(profile);
+        QVERIFY(page.ok);
+        QStringList ratings;
+        for (const gelbooru::Post &p : gelbooru::normalizePosts(page.json, profile))
+            ratings << p.id + QLatin1Char(' ') + p.json.value("rating").toString();
+        QCOMPARE(ratings, (QStringList{"1 sensitive", "2 general", "3 questionable"}));
+
+        // Without the JSON answer the page fails: a `q` is never guessed.
+        s.site.jsonStatus = 500;
+        QVERIFY(!s.askDirectly(profile).ok);
+    }
+
+    void qForGeneralWithoutJsonIsNotGeneral()
+    {
+        Setup s({"mybooru.net"});
+        s.site.generalAsQ = true;
+        s.site.jsonNamesGeneral = false;
+        const Result r = s.add("mybooru.net");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QVERIFY(!s.entry("mybooru.net")->profile.hasGeneral);
+        QVERIFY(!s.entry("mybooru.net")->profile.jsonRatings);
     }
 
     void asksForKey_data()

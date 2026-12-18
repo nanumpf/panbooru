@@ -20,6 +20,10 @@ struct BooruProfile {
     OrStyle orStyle = OrStyle::None;
     bool hasGeneral = false; ///< rating:general exists; required in a safe workspace
     bool needsKey = false;
+    /// The XML reply writes General posts as `q`, like Questionable ones (safebooru.org,
+    /// tbib.org); the JSON reply names the rating, so a page's `q` posts are asked again there. Measured when
+    /// the booru is added; the known sites' table leaves it false.
+    bool jsonRatings = false;
     bool operator==(const BooruProfile &) const = default;
 };
 
@@ -30,7 +34,7 @@ const QList<BooruProfile> &knownBoorus();
 QJsonObject profileToJson(const BooruProfile &profile);
 /// Nullopt when `id`, the name or a host is empty or not a plain host name, the API host is
 /// neither the site host nor a subdomain of it, or the OR style is unknown. Missing `xml` reads
-/// as true, a missing `apiHost` as the site host.
+/// as true, a missing `apiHost` as the site host, a missing `jsonRatings` as false.
 std::optional<BooruProfile> profileFromJson(const QString &id, const QJsonObject &json);
 
 struct BooruAddress {

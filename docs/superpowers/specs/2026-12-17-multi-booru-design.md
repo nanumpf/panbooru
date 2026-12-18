@@ -134,11 +134,18 @@ The search text stays in Gelbooru's syntax and is translated per booru. Checked 
 | OR as `{a ~ b}` | 0 results | 0 results | 0 results | 0 results | 0 results |
 | OR as `( a ~ b )` | works | works | **0 results** | works | works |
 | `-tag`, `id:<n`, `sort:id:asc`, `sort:random` | works | works | works | not checked | works |
-| `rating:general` / `rating:safe` | both in use | only safe | both in use | only safe | neither, only questionable and explicit |
+| `rating:general` / `rating:safe` | both in use | both in use (found 18 December) | both in use | only safe (not rechecked) | neither, only questionable and explicit |
+| Rating of a General post in XML | `q` | `q` | `q` | not checked | has none |
 | `created_at`, `md5`, total, in XML | yes | yes | yes | yes | yes |
 | `created_at` in JSON | no | no | no | no | no |
 
 These older sites also answer an unknown tag with a plain empty result, not an error.
+
+Found on 18 December 2026: the XML reply writes a General post's rating as `q`, the same letter as
+Questionable; only the JSON reply names it (`general`). A booru measured to do this
+(`BooruProfile::jsonRatings`) has each page that holds a `q` post asked a second time as JSON, and
+the `q` ratings are taken from there. If that second answer fails, the page fails. Xbooru also
+answers bursts of requests (about a dozen in a second) with HTTP 404.
 
 So each booru has a small **profile**: API host, media hosts, response format (XML for these, JSON
 for Gelbooru), OR style or none, ratings, and whether a key is required.

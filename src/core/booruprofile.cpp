@@ -86,6 +86,7 @@ QJsonObject profileToJson(const BooruProfile &profile)
         {QStringLiteral("orStyle"), orStyleName(profile.orStyle)},
         {QStringLiteral("hasGeneral"), profile.hasGeneral},
         {QStringLiteral("needsKey"), profile.needsKey},
+        {QStringLiteral("jsonRatings"), profile.jsonRatings},
     };
 }
 
@@ -117,6 +118,7 @@ std::optional<BooruProfile> profileFromJson(const QString &id, const QJsonObject
     p.orStyle = *style;
     p.hasGeneral = json.value(QStringLiteral("hasGeneral")).toBool(false);
     p.needsKey = json.value(QStringLiteral("needsKey")).toBool(false);
+    p.jsonRatings = json.value(QStringLiteral("jsonRatings")).toBool(false);
     return p;
 }
 

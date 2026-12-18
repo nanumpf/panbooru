@@ -475,10 +475,20 @@ void BooruSetup::tryGeneral()
             if (transient(u))
                 return finish(SourceService::failureFor(u, m_run->candidate.name));
             const auto posts = postsOf(u, m_run->candidate);
-            m_run->candidate.hasGeneral =
-                posts && !posts->isEmpty() &&
-                posts->first().json.value(QStringLiteral("rating")).toString() ==
-                    QLatin1String("general");
+            const QString rating =
+                posts && !posts->isEmpty()
+                    ? posts->first().json.value(QStringLiteral("rating")).toString()
+                    : QString();
+            m_run->candidate.hasGeneral = rating == QLatin1String("general");
+            // Some sites' XML writes General as `q`: asked once more, with the ratings read
+            // from the JSON reply (BooruProfile::jsonRatings).
+            if (rating == QLatin1String("questionable") && !m_run->candidate.jsonRatings) {
+                m_run->candidate.jsonRatings = true;
+                m_run->client = std::make_unique<GelbooruClient>(backend(), m_run->candidate);
+                return tryGeneral();
+            }
+            if (!m_run->candidate.hasGeneral)
+                m_run->candidate.jsonRatings = false;
             fetchIcon();
         });
 }
