@@ -7,6 +7,7 @@
 #include "core/downloadquery.h"
 #include "core/exploresearch.h"
 #include "core/filenametemplate.h"
+#include "core/postkey.h"
 #include "libraryutil.h"
 
 #include <QDesktopServices>
@@ -120,7 +121,7 @@ QVariantMap SearchDownloadsController::names(const QString &templateText, const 
         core::TemplatePost tp;
         tp.id = p.value("remoteId").toString();
         if (tp.id.isEmpty())
-            tp.id = p.value("id").toString();
+            tp.id = core::PostKey::parse(p.value("id").toString()).id;
         tp.md5 = p.value("md5").toString();
         tp.ext = extensionFor(p.value("mediaType").toString());
         tp.rating = p.value("rating").toString();
@@ -141,7 +142,7 @@ QVariantMap SearchDownloadsController::previewNames(const QString &templateText,
 }
 
 void SearchDownloadsController::previewNamesAsync(const QString &templateText,
-                                                  const QVariantList &posts,
+                                                  const QVariantList &posts, const QString &booru,
                                                   const QJSValue &callback)
 {
     auto *source = service<backend::SourceService>();
@@ -151,8 +152,9 @@ void SearchDownloadsController::previewNamesAsync(const QString &templateText,
         return;
     }
     QPointer<SearchDownloadsController> guard(this);
-    source->lookupTags(
-        tags, this, [guard, templateText, posts, callback](backend::SourceService::TagsResult r) {
+    source->lookupTagsOn(
+        core::booruOrGelbooru(booru), tags, this,
+        [guard, templateText, posts, callback](backend::SourceService::TagsResult r) {
             if (!guard)
                 return;
             QHash<QString, QString> categories;

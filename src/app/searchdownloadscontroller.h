@@ -32,18 +32,20 @@ public:
     /// Created by QML: works on the engine's backend unless one was set.
     void componentComplete() override;
 
-    /// `callback({ok, total, existing, message})`: Gelbooru's count for the frozen query and the
+    /// `callback({ok, total, existing, message})`: the booru's count for the frozen query and the
     /// posts the folder's `.panbooru.json` already lists.
     Q_INVOKABLE void preview(const QVariantMap &request, const QJSValue &callback);
     /// Creates a download (`SearchDownloadService::create` body); `started(view)` or
     /// `startFailed(message)`.
     Q_INVOKABLE void start(const QVariantMap &request);
     /// `{ok, error, names (up to 3), unique}` for Explore post maps, every tag counted as general.
+    /// A post's `{id}` is its booru's own id (`remoteId`, else the id of its key).
     Q_INVOKABLE QVariantMap previewNames(const QString &templateText,
                                          const QVariantList &posts) const;
-    /// The same with the tags' real categories (looked up on Gelbooru); `callback(result)`.
+    /// The same with the tags' real categories, looked up on `booru` (the request's; empty for
+    /// Gelbooru) with SourceService::lookupTagsOn; `callback(result)`.
     Q_INVOKABLE void previewNamesAsync(const QString &templateText, const QVariantList &posts,
-                                       const QJSValue &callback);
+                                       const QString &booru, const QJSValue &callback);
     /// The download body of an exploration view (`Workspace.viewById`): its query and filters,
     /// with the system time zone for posted bounds.
     Q_INVOKABLE QVariantMap viewRequest(const QVariantMap &view) const;

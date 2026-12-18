@@ -77,7 +77,7 @@ PbDialog {
         const text = templateField.text;
         names = controller.previewNames(text, samplePosts);
         if (names.ok)
-            controller.previewNamesAsync(text, samplePosts, function (r) {
+            controller.previewNamesAsync(text, samplePosts, request.booru || "", function (r) {
                 if (templateField.text === text)
                     root.names = r;
             });

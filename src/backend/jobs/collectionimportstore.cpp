@@ -3,7 +3,9 @@
 #include "backend/library/safesql.h"
 #include "backend/library/sqlutil.h"
 #include "backend/source/gelboorunormalize.h"
+#include "core/booruquery.h"
 #include "core/postedwindow.h"
+#include "core/postkey.h"
 
 #include <QJsonDocument>
 #include <QRandomGenerator>
@@ -23,7 +25,7 @@ namespace
 const char *const kSelect =
     "select id, operation, destination_kind, destination_album_id, source_kind, source_album_id, "
     "query, rating, media, sort, posted_from, posted_to, from_id, to_id, random_seed, excluded_ids, "
-    "page_cursor, added_count, examined_count, total, state, phase, error, blacklist "
+    "page_cursor, added_count, examined_count, total, state, phase, error, blacklist, booru "
     "from collection_imports";
 
 ImportRow rowFrom(QSqlQuery &q)
@@ -60,6 +62,7 @@ ImportRow rowFrom(QSqlQuery &q)
     r.phase = q.value(i++).toString();
     r.error = q.value(i++).toString();
     r.blacklist = q.value(i++).toString();
+    r.booru = core::booruOrGelbooru(q.value(i++).toString());
     return r;
 }
 
@@ -167,6 +170,7 @@ void dropSuperseded(QSqlDatabase &db)
                            "select 1 from collection_imports as newer "
                            "where newer.source_kind = collection_imports.source_kind "
                            "and newer.query = collection_imports.query "
+                           "and newer.booru = collection_imports.booru "
                            "and newer.destination_kind = collection_imports.destination_kind "
                            "and ifnull(newer.destination_album_id, '') = ifnull(collection_imports.destination_album_id, '') "
                            "and newer.created_at > collection_imports.created_at "
@@ -344,6 +348,21 @@ CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optio
             return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Excluded posts are invalid"));
     }
 
+    // The blacklist is fixed now: a resumed import sends the same terms
+    // (docs/features/tag-blacklist.md). Only remote searches send it.
+    const bool remote =
+        source == QLatin1String("gelbooru") || source == QLatin1String("saved-search");
+    QString booru = core::kGelbooru;
+    if (remote) {
+        const std::optional<QString> named =
+            core::normalizedBooru(draft.value(QStringLiteral("booru")).toString());
+        if (!named)
+            return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Booru is invalid"));
+        booru = *named;
+        // Keys from the view: only this booru's posts can be in the import.
+        excluded = core::idsOnBooru(excluded, booru);
+    }
+
     QString albumId;
     if (destination == QLatin1String("album")) {
         albumId = readId(draft.value(QStringLiteral("albumId")));
@@ -371,10 +390,6 @@ CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optio
             seed = QRandomGenerator::global()->bounded(10'001);
     }
 
-    // The blacklist is fixed now: a resumed import sends the same terms
-    // (docs/features/tag-blacklist.md). Only Gelbooru searches send it.
-    const bool remote =
-        source == QLatin1String("gelbooru") || source == QLatin1String("saved-search");
     const QVariant storedBlacklist =
         remote && !blacklist.isEmpty()
             ? QVariant(QString::fromUtf8(
@@ -388,14 +403,14 @@ CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optio
             "insert into collection_imports (id, operation, destination_kind, destination_album_id, "
             "source_kind, source_album_id, query, rating, media, sort, posted_from, posted_to, from_id, "
             "to_id, random_seed, excluded_ids, page_cursor, added_count, total, state, error, lease_until, "
-            "created_at, updated_at, blacklist) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "0, 0, null, 'queued', null, null, ?, ?, ?)"),
+            "created_at, updated_at, blacklist, booru) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+            "?, ?, 0, 0, null, 'queued', null, null, ?, ?, ?, ?)"),
         {id, operation, destination, nullable(albumId), source, nullable(sourceAlbumId),
          applied.applied.query, jsonText(applied.applied.rating), jsonText(applied.applied.media),
          dateAdded ? QStringLiteral("Date added") : applied.applied.sort, nonNull(applied.applied.postedFrom),
          nonNull(applied.applied.postedTo), fromId ? QVariant(*fromId) : QVariant(QMetaType(QMetaType::LongLong)),
          toId ? QVariant(*toId) : QVariant(QMetaType(QMetaType::LongLong)), seed, jsonText(excluded), now,
-         now, storedBlacklist},
+         now, storedBlacklist, booru},
         &insertQuery);
     if (!ok)
         return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Import could not be stored ") + insertQuery.lastError().text());
@@ -609,6 +624,34 @@ QString upstreamTags(const ImportRow &row, const collection::AppliedSearch &appl
     }
     parts.removeAll(QString());
     return parts.join(u' ').trimmed();
+}
+
+boorusearch::BooruSearch booruUpstream(const ImportRow &row,
+                                       const collection::AppliedSearch &applied,
+                                       const core::BooruProfile &profile)
+{
+    const core::BlacklistList list =
+        row.blacklist.isEmpty()
+            ? core::BlacklistList()
+            : core::blacklistFromJson(QJsonDocument::fromJson(row.blacklist.toUtf8()).object());
+    boorusearch::BooruSearch plan =
+        boorusearch::booruSearch(applied.query, applied.rating, list, false, profile);
+    if (plan.kind != boorusearch::BooruSearch::Kind::Search)
+        return plan;
+    core::PostedWindow window;
+    window.fromId = row.fromId;
+    window.toId = row.toId;
+    QStringList extra = core::postedWindowTags(window);
+    extra << sortTag(applied.sort, row.randomSeed) << mediaTag(applied.media);
+    extra.removeAll(QString());
+    // Window, sort and media terms are plain; written as the booru reads them all the same.
+    const std::optional<QString> tags = core::translateQuery(extra.join(u' '), profile);
+    if (!tags) {
+        plan.kind = boorusearch::BooruSearch::Kind::Unsupported;
+        return plan;
+    }
+    plan.tags = QStringList{plan.tags, *tags}.join(u' ').trimmed();
+    return plan;
 }
 
 int applyPost(QSqlDatabase &db, const ImportRow &row, const library::PostMetadata &metadata,

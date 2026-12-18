@@ -4,6 +4,8 @@
 
 #include "backend/library/collectioninput.h"
 #include "backend/library/itemstore.h"
+#include "backend/source/boorusearch.h"
+#include "core/booruprofile.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -33,6 +35,9 @@ struct ImportRow {
     QString destinationKind; ///< "favorite" | "album"
     QString destinationAlbumId;
     QString sourceKind; ///< gelbooru | favorites | album | saved-search | gelbooru-favorites
+    /// The booru a remote source searches, fixed at creation: "gelbooru" or a host. Rows from
+    /// before boorus read "gelbooru"; local sources and Gelbooru favorites are "gelbooru".
+    QString booru = QStringLiteral("gelbooru");
     QString sourceAlbumId;
     QString query;
     QString rating; ///< JSON array text
@@ -74,7 +79,10 @@ struct CreateResult {
 /// posted dates (never read from a request body). With `safe` (a safe workspace), an album not
 /// marked "Show in safe mode" reads as not found, as source or destination. What the import adds
 /// is never filtered (docs/SAFE-MODE-PLAN.md). `blacklist` is stored with a Gelbooru or
-/// saved-search import and sent with each of its pages; other sources ignore it.
+/// saved-search import and sent with each of its pages; other sources ignore it. A remote source
+/// stores the draft's `booru` (absent or empty: Gelbooru; BAD_REQUEST when it is not a booru id)
+/// and of its `excludedIds` (post keys) only the ids of that booru (core::idsOnBooru); whether
+/// the booru can run the search is the service's check.
 CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optional<qint64> fromId,
                           std::optional<qint64> toId, qint64 now, bool safe = false,
                           const core::BlacklistList &blacklist = {});
@@ -119,6 +127,15 @@ QSet<QString> excludedSet(const ImportRow &row);
 /// `-term`s of the stored blacklist (core::upstreamTerms; the query and the rating filter win).
 /// Rating terms are sent too: an import is not limited to General in a safe workspace.
 QString upstreamTags(const ImportRow &row, const collection::AppliedSearch &applied);
+
+/// A remote page on a booru other than Gelbooru: the stored search through
+/// boorusearch::booruSearch (never with the safe-workspace rewrite, as on Gelbooru) for `profile`,
+/// then the window, sort and media terms. Its `ratings` and `excluded` are what each reply is
+/// checked against (boorusearch::requestedPosts). Kind Unsupported when the query can't be
+/// written for the booru.
+boorusearch::BooruSearch booruUpstream(const ImportRow &row,
+                                       const collection::AppliedSearch &applied,
+                                       const core::BooruProfile &profile);
 
 /// Gelbooru media terms for the view's media filter (`Images`, `Animated images`, `Videos`).
 QString mediaTag(const QStringList &selected);

@@ -1,4 +1,5 @@
 #include "albumscontroller.h"
+#include "backend/source/booruregistry.h"
 #include "librarytestutil.h"
 
 #include <QSignalSpy>
@@ -67,8 +68,20 @@ private slots:
                                 {"query", "sky"}};
         const Result refused = await([&](auto cb) { albums.importIntoNewAlbum("Sky", other, cb); });
         QCOMPARE(refused.code, QString("BAD_REQUEST"));
-        QVERIFY2(refused.message.contains("not supported for this booru yet"),
-                 qPrintable(refused.message));
+        QCOMPARE(refused.message, QString("rule34.xxx was removed"));
+        // A query the booru can't run is refused up front too.
+        for (const auto &profile : panbooru::core::knownBoorus())
+            if (profile.id == "tbib.org")
+                QVERIFY(runOn(*tb.backend, &panbooru::backend::BooruRegistry::add, profile,
+                              QByteArray())
+                            .ok);
+        QVariantMap unsupported = other;
+        unsupported.insert("booru", "tbib.org");
+        unsupported.insert("query", "{a ~ b}");
+        const Result cannot =
+            await([&](auto cb) { albums.importIntoNewAlbum("Sky", unsupported, cb); });
+        QCOMPARE(cannot.code, QString("BAD_REQUEST"));
+        QCOMPARE(cannot.message, QString("TBIB can't run this search"));
 
         QVariantMap bogus = other;
         bogus.remove("booru");

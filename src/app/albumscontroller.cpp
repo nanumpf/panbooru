@@ -286,7 +286,12 @@ void AlbumsController::importInto(const QVariantMap &body, const QJSValue &callb
 void AlbumsController::importIntoNewAlbum(const QString &name, const QVariantMap &body, Done done)
 {
     QJsonObject request = QJsonObject::fromVariantMap(body);
-    if (auto refused = backend::CollectionImportService::refusal(request)) {
+    auto *imports = service<backend::CollectionImportService>();
+    std::optional<Result> refused =
+        imports ? imports->refusal(request)
+                : std::optional<Result>(
+                      Result::internal(QStringLiteral("Imports are not available")));
+    if (refused) {
         QMetaObject::invokeMethod(
             this, [done, r = *refused] { done(r); }, Qt::QueuedConnection);
         return;

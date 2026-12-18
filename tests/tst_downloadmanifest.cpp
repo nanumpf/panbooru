@@ -118,6 +118,30 @@ private slots:
         QVERIFY(!error.isEmpty());
     }
 
+    // A download of another booru: its posts name it and link to its post pages; the same number
+    // on two boorus is two posts.
+    void postsOfAnotherBooru()
+    {
+        DownloadedPost other = post("1", "1.png");
+        other.source = QStringLiteral("safebooru.org");
+        DownloadManifest m = manifest({other});
+        m.search.insert("booru", "safebooru.org");
+        const QByteArray json = downloadManifestJson(m);
+        const QJsonObject first =
+            QJsonDocument::fromJson(json).object().value("posts").toArray().first().toObject();
+        QCOMPARE(first.value("source").toString(), QStringLiteral("safebooru.org"));
+        QCOMPARE(first.value("page").toString(),
+                 QStringLiteral("https://safebooru.org/index.php?page=post&s=view&id=1"));
+        const auto parsed = parseDownloadManifest(json);
+        QVERIFY(parsed);
+        QCOMPARE(parsed->posts.first().source, QStringLiteral("safebooru.org"));
+        QCOMPARE(parsed->search.value("booru").toString(), QStringLiteral("safebooru.org"));
+        const DownloadManifest merged = mergeManifests(manifest({post("1", "g1.png")}), *parsed);
+        QCOMPARE(merged.posts.size(), 2);
+        QCOMPARE(merged.posts.at(0).source, QStringLiteral("gelbooru"));
+        QCOMPARE(merged.posts.at(1).source, QStringLiteral("safebooru.org"));
+    }
+
     void mergeKeepsOlderPosts()
     {
         DownloadManifest older = manifest({post("1", "1.png"), post("2", "2.png")});

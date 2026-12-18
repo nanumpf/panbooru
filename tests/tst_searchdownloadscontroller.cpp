@@ -1,6 +1,9 @@
 #include "backendtestutil.h"
 #include "jobsfakes.h"
+#include "backend/source/booruregistry.h"
 #include "searchdownloadscontroller.h"
+
+#include <QJSEngine>
 
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -97,6 +100,43 @@ private slots:
         const QVariantMap r = c.previewNames("{nope}", posts());
         QVERIFY(!r.value("ok").toBool());
         QCOMPARE(r.value("error").toString(), QStringLiteral("Unknown token {nope}"));
+    }
+
+    // The sheet's names use the request's booru: its tag categories and the bare ids of its keys.
+    void previewNamesAskTheRequestsBooru()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        for (const auto &profile : core::knownBoorus())
+            if (profile.id == "safebooru.org")
+                QVERIFY(runOn(*b, &backend::BooruRegistry::add, profile, QByteArray()).ok);
+        auto fake = std::make_unique<FakeFetcher>();
+        FakeFetcher *raw = fake.get();
+        fake->handler = [](const QUrlQuery &q) {
+            const bool cat = q.queryItemValue("name") == QLatin1String("cat");
+            return std::optional<QByteArray>(jobstest::booruTagsXml(
+                cat ? QList<std::pair<QString, int>>{{"cat", 4}}
+                    : QList<std::pair<QString, int>>{}));
+        };
+        b->setFetcher(std::move(fake));
+        SearchDownloadsController c(b.get());
+        QJSEngine engine;
+        QJSEngine::setObjectOwnership(&c, QJSEngine::CppOwnership);
+        engine.newQObject(&c);
+        const QJSValue callback =
+            engine.evaluate("var result = null; (function (r) { result = r; })");
+        QVariantMap one{{"id", "safebooru.org:3"},
+                        {"tags", QStringList{"cat", "sky"}},
+                        {"rating", "general"},
+                        {"mediaType", "image"}};
+        c.previewNamesAsync("{character}_{id}.{ext}", {one}, "safebooru.org", callback);
+        QTRY_VERIFY(engine.globalObject().property("result").isObject());
+        QCOMPARE(engine.globalObject().property("result").toVariant().toMap().value("names")
+                     .toStringList(),
+                 QStringList({"cat_3.jpg"}));
+        QVERIFY(!raw->urls.isEmpty());
+        for (const QUrl &url : raw->urls)
+            QCOMPARE(url.host(), QStringLiteral("safebooru.org"));
     }
 
     void viewRequestCarriesTheViewsFilters()

@@ -4,7 +4,9 @@
 #include "backend/jobs/embeddedfile.h"
 #include "backend/jobs/jobservice.h"
 #include "backend/jobs/originalstore.h"
+#include "backend/library/itemstore.h"
 #include "backend/library/sqlutil.h"
+#include "backend/source/boorusearch.h"
 #include "backend/source/gelboorunormalize.h"
 #include "backend/source/sourceservice.h"
 #include "core/downloadmanifest.h"
@@ -92,6 +94,25 @@ QString categoryName(const QString &category)
     return QStringLiteral("general");
 }
 
+/// What a reply of another booru is checked against, as stored in the row's options.
+QJsonObject checkJson(const boorusearch::BooruSearch &plan)
+{
+    QStringList ratings(plan.ratings.cbegin(), plan.ratings.cend());
+    ratings.sort();
+    return QJsonObject{{"ratings", QJsonArray::fromStringList(ratings)},
+                       {"excluded", core::blacklistToJson(plan.excluded)}};
+}
+
+boorusearch::BooruSearch checkFrom(const QJsonObject &options)
+{
+    const QJsonObject check = options.value(QStringLiteral("check")).toObject();
+    boorusearch::BooruSearch plan;
+    for (const QString &r : strings(check.value(QStringLiteral("ratings"))))
+        plan.ratings.insert(r);
+    plan.excluded = core::blacklistFromJson(check.value(QStringLiteral("excluded")).toObject());
+    return plan;
+}
+
 void removeParts(const QString &folder)
 {
     const QDir dir(folder);
@@ -103,6 +124,10 @@ void removeParts(const QString &folder)
 
 struct SearchDownloadService::Run {
     DownloadRow row;
+    QString booru; ///< The row's booru: every request, file record and lookup is its.
+    QString booruName;
+    core::BooruProfile profile; ///< Set once the booru's client was found.
+    boorusearch::BooruSearch check; ///< Another booru: what each reply is checked against.
     core::ParsedTemplate tpl;
     QSet<QString> names; ///< Case-folded names this download wrote or chose.
     int counted = 0;     ///< Posts written or skipped so far (for the limit).
@@ -192,12 +217,20 @@ void SearchDownloadService::freeze(const QJsonObject &request,
         done(Result::badRequest(QStringLiteral("Only Gelbooru searches can be downloaded")), {});
         return;
     }
-    // Until search downloads run on other boorus: refused, never run on Gelbooru instead.
-    if (core::booruOrGelbooru(request.value(QStringLiteral("booru")).toString())
-        != core::kGelbooru) {
-        done(Result::badRequest(
-                 QStringLiteral("Downloading a whole search is not supported for this booru yet")),
-             {});
+    const std::optional<QString> booru =
+        core::normalizedBooru(request.value(QStringLiteral("booru")).toString());
+    if (!booru) {
+        done(Result::badRequest(QStringLiteral("Booru is invalid")), {});
+        return;
+    }
+    SourceService *search = backend().service<SourceService>();
+    if (!search) {
+        done(Result::internal(QStringLiteral("The source is not available")), {});
+        return;
+    }
+    const bool safe = backend().safeMode();
+    if (const QString reason = search->unusableReason(*booru, safe); !reason.isEmpty()) {
+        done(Result::badRequest(reason), {});
         return;
     }
     const QString query = request.value(QStringLiteral("query")).toString();
@@ -205,19 +238,44 @@ void SearchDownloadService::freeze(const QJsonObject &request,
     for (const QString &r : strings(request.value(QStringLiteral("rating"))))
         ratings << r.toLower();
     const QStringList media = strings(request.value(QStringLiteral("media")));
-    const std::optional<QString> frozen = SourceService::frozenSearchTags(
-        query, ratings, backend().blacklist(), backend().safeMode());
+    std::optional<QString> frozen;
+    QJsonObject check;
+    if (*booru == core::kGelbooru) {
+        frozen = SourceService::frozenSearchTags(query, ratings, backend().blacklist(), safe);
+    } else {
+        const GelbooruClient *client = search->clientFor(*booru);
+        if (!client) {
+            done(Result::badRequest(search->unusableReason(*booru)), {});
+            return;
+        }
+        // As interactive search sends it, and the reply checked as it is.
+        const boorusearch::BooruSearch plan = boorusearch::booruSearch(
+            query, ratings, backend().blacklist(), safe, client->profile());
+        if (plan.kind == boorusearch::BooruSearch::Kind::Unsupported) {
+            done(Result::badRequest(client->profile().name +
+                                    QStringLiteral(" can't run this search")),
+                 {});
+            return;
+        }
+        if (plan.kind == boorusearch::BooruSearch::Kind::Search) {
+            frozen = plan.tags;
+            check = checkJson(plan);
+        }
+    }
     if (!frozen) {
         done(Result::badRequest(QStringLiteral("A safe workspace shows nothing of this search")),
              {});
         return;
     }
+    // Media terms are plain tags on every booru.
     QStringList parts{core::stripSortTerms(*frozen), jobs::mediaTag(media)};
     if (!request.value(QStringLiteral("videos")).toBool(true))
         parts << QStringLiteral("-video");
     parts.removeAll(QString());
     Frozen f;
     f.tags = parts.join(u' ');
+    f.booru = *booru;
+    f.check = check;
     const QString postedFrom = request.value(QStringLiteral("postedFrom")).toString();
     const QString postedTo = request.value(QStringLiteral("postedTo")).toString();
     f.search = QJsonObject{
@@ -227,16 +285,14 @@ void SearchDownloadService::freeze(const QJsonObject &request,
         {"media", QJsonArray::fromStringList(media)},
         {"postedFrom", postedFrom},
         {"postedTo", postedTo}};
+    if (*booru != core::kGelbooru)
+        f.search.insert(QStringLiteral("booru"), *booru);
     if (postedFrom.isEmpty() && postedTo.isEmpty()) {
         done(Result::success(), f);
         return;
     }
-    SourceService *gelbooru = backend().service<SourceService>();
-    if (!gelbooru) {
-        done(Result::internal(QStringLiteral("The source is not available")), {});
-        return;
-    }
-    gelbooru->dateBounds(postedFrom, postedTo,
+    // The window belongs to the download's booru: its own ids.
+    search->dateBoundsOn(*booru, postedFrom, postedTo,
                          core::validTimeZone(request.value(QStringLiteral("timeZone")).toString()),
                          [f, done](const Result &bounds) mutable {
                              if (!bounds.ok) {
@@ -294,6 +350,10 @@ void SearchDownloadService::create(const QJsonObject &request, Reply reply)
         }
         draft.tags = frozen.tags;
         draft.search = frozen.search;
+        // Keys from the view: only the download's booru's posts can be in it.
+        draft.excludedIds = core::idsOnBooru(draft.excludedIds, frozen.booru);
+        if (!frozen.check.isEmpty())
+            draft.options.insert(QStringLiteral("check"), frozen.check);
         draft.fromId = frozen.fromId;
         draft.toId = frozen.toId;
         auto made = std::make_shared<bool>(false);
@@ -337,19 +397,21 @@ void SearchDownloadService::preview(const QJsonObject &request, Reply reply)
             return;
         }
         auto *source = backend().service<SourceService>();
-        if (!source) {
-            reply(Result::internal(QStringLiteral("The source is not available")));
+        GelbooruClient *client = source ? source->clientFor(frozen.booru) : nullptr;
+        if (!client) {
+            reply(Result::badRequest(source ? source->unusableReason(frozen.booru)
+                                            : QStringLiteral("The source is not available")));
             return;
         }
-        source->client().request(
+        client->request(
             {{"s", "post"},
              {"q", "index"},
              {"tags", core::batchTags(frozen.tags, frozen.fromId, frozen.toId, std::nullopt)},
              {"limit", "1"},
              {"pid", "0"}},
-            this, [this, folder, reply](UpstreamResult u) {
+            this, [this, folder, reply, name = client->profile().name](UpstreamResult u) {
                 if (!u.ok) {
-                    reply(SourceService::failureFor(u));
+                    reply(SourceService::failureFor(u, name));
                     return;
                 }
                 const qint64 total = gelbooru::totalCount(u.json).value_or(0);
@@ -613,6 +675,10 @@ void SearchDownloadService::pump()
             }
             auto run = std::make_shared<Run>();
             run->row = **row;
+            run->booru = run->row.booru();
+            auto *source = backend().service<SourceService>();
+            run->booruName = source ? source->booruName(run->booru) : run->booru;
+            run->check = checkFrom(run->row.options);
             run->tpl = core::parseTemplate(run->row.templateText());
             run->counted = *counted;
             run->names = *names;
@@ -662,12 +728,10 @@ void SearchDownloadService::fetchBatch(std::shared_ptr<Run> run)
         fetchRetry(run);
         return;
     }
-    auto *source = backend().service<SourceService>();
-    if (!source) {
-        failRow(run, QStringLiteral("Gelbooru is not reachable"));
+    GelbooruClient *client = clientOf(run);
+    if (!client)
         return;
-    }
-    source->client().request(
+    client->request(
         {{"s", "post"},
          {"q", "index"},
          {"tags", core::batchTags(run->row.tags, run->row.fromId, run->row.toId, run->row.cursor)},
@@ -677,18 +741,7 @@ void SearchDownloadService::fetchBatch(std::shared_ptr<Run> run)
             if (!current(run))
                 return;
             if (!u.ok) {
-                if (u.reason == UpstreamResult::Reason::Auth ||
-                    u.reason == UpstreamResult::Reason::Credentials) {
-                    failRow(run, QStringLiteral("Gelbooru rejected the credentials"));
-                    return;
-                }
-                if (++run->apiAttempts > kMaxAttempts) {
-                    failRow(run, QStringLiteral("Gelbooru is not reachable"));
-                    return;
-                }
-                const qint64 wait =
-                    qMax<qint64>(u.retryAfterMs, qint64(m_retryMs) << (run->apiAttempts - 1));
-                QTimer::singleShot(wait, this, [this, run] { fetchBatch(run); });
+                apiFailed(run, u, [this, run] { fetchBatch(run); });
                 return;
             }
             run->apiAttempts = 0;
@@ -698,8 +751,15 @@ void SearchDownloadService::fetchBatch(std::shared_ptr<Run> run)
                               ? std::nullopt
                               : std::optional<qint64>(*std::min_element(ids.cbegin(), ids.cend()));
             run->total = gelbooru::totalCount(u.json);
+            // Another booru's index can lag: what the search did not ask for is left out (the
+            // walk still pages by every id of the reply).
+            const QList<DownloadPost> usable =
+                run->booru == core::kGelbooru
+                    ? downloadPosts(u.json)
+                    : downloadPosts(boorusearch::requestedPosts(
+                          run->check, gelbooru::normalizePosts(u.json, run->profile)));
             QList<DownloadPost> posts;
-            for (const DownloadPost &p : downloadPosts(u.json))
+            for (const DownloadPost &p : usable)
                 if (!run->row.excluded.contains(QString::number(p.id)))
                     posts.append(p);
             takeBatch(run, posts);
@@ -737,47 +797,33 @@ void SearchDownloadService::lookupRetry(std::shared_ptr<Run> run, QList<qint64> 
         takeBatch(run, found);
         return;
     }
-    auto *source = backend().service<SourceService>();
-    if (!source) {
-        failRow(run, QStringLiteral("Gelbooru is not reachable"));
+    GelbooruClient *client = clientOf(run);
+    if (!client)
         return;
-    }
     const qint64 postId = ids.first();
-    source->client().request(
+    client->request(
         {{"s", "post"}, {"q", "index"}, {"id", QString::number(postId)}}, this,
         [this, run, ids, found, postId](UpstreamResult u) mutable {
             if (!current(run))
                 return;
             if (!u.ok) {
-                if (u.reason == UpstreamResult::Reason::Auth ||
-                    u.reason == UpstreamResult::Reason::Credentials) {
-                    failRow(run, QStringLiteral("Gelbooru rejected the credentials"));
-                    return;
-                }
-                if (++run->apiAttempts > kMaxAttempts) {
-                    failRow(run, QStringLiteral("Gelbooru is not reachable"));
-                    return;
-                }
-                const qint64 wait =
-                    qMax<qint64>(u.retryAfterMs, qint64(m_retryMs) << (run->apiAttempts - 1));
-                QTimer::singleShot(wait, this,
-                                   [this, run, ids, found] { lookupRetry(run, ids, found); });
+                apiFailed(run, u, [this, run, ids, found] { lookupRetry(run, ids, found); });
                 return;
             }
             run->apiAttempts = 0;
             ids.removeFirst();
-            const QList<DownloadPost> posts = downloadPosts(u.json);
+            const QList<DownloadPost> posts = downloadPosts(u.json, run->profile);
             if (!posts.isEmpty()) {
                 found.append(posts.first());
                 lookupRetry(run, ids, found);
                 return;
             }
-            // Gone from Gelbooru: it stays skipped.
+            // Gone from the booru: it stays skipped.
             const QString id = run->row.id;
+            const QString error = QStringLiteral("Deleted on ") + run->booruName;
             backend().db().run(
-                [id, postId](QSqlDatabase &db) {
-                    recordSkipped(db, id, postId, {}, QStringLiteral("Deleted on Gelbooru"),
-                                  nowMs());
+                [id, postId, error](QSqlDatabase &db) {
+                    recordSkipped(db, id, postId, {}, error, nowMs());
                 },
                 this,
                 [this, run, ids, found] {
@@ -833,6 +879,11 @@ void SearchDownloadService::takeBatch(std::shared_ptr<Run> run, QList<DownloadPo
             }
             run->next = 0;
             run->categories.clear();
+            if (run->booru != core::kGelbooru) {
+                // One request per tag there: each post asks for its own when it starts.
+                fill(run);
+                return;
+            }
             QStringList names;
             QSet<QString> seen;
             for (const DownloadPost &p : run->posts)
@@ -905,6 +956,38 @@ void SearchDownloadService::startPost(std::shared_ptr<Run> run, std::shared_ptr<
         return;
     }
     const DownloadPost post = run->posts.at(slot->index);
+    auto *source = backend().service<SourceService>();
+    QStringList missing;
+    if (run->booru != core::kGelbooru)
+        for (const QString &t : post.tags)
+            if (!run->categories.contains(t) && !missing.contains(t))
+                missing << t;
+    if (missing.isEmpty() || !source) {
+        preparePost(run, slot);
+        return;
+    }
+    // Tags over the booru's lookup caps come back "unknown" at once: they stay uncategorized
+    // (general) and nothing waits for them.
+    source->lookupTagsOn(run->booru, missing, this,
+                         [this, run, slot](SourceService::TagsResult r) {
+                             if (!live(run))
+                                 return;
+                             for (const gelbooru::Tag &t : r.tags)
+                                 if (t.category != QLatin1String("unknown"))
+                                     run->categories.insert(t.name, categoryName(t.category));
+                             preparePost(run, slot);
+                         });
+}
+
+void SearchDownloadService::preparePost(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot)
+{
+    if (!live(run))
+        return;
+    if (m_pending != Pending::None) {
+        release(run, slot);
+        return;
+    }
+    const DownloadPost post = run->posts.at(slot->index);
     core::TemplatePost tp;
     tp.id = QString::number(post.id);
     tp.md5 = post.md5;
@@ -917,17 +1000,15 @@ void SearchDownloadService::startPost(std::shared_ptr<Run> run, std::shared_ptr<
         tp.tags[run->categories.value(t, QStringLiteral("general"))].append(t);
     const QString base = core::renderFileName(run->tpl, tp);
 
-    // A saved original is copied instead of fetched.
+    // A saved original is copied instead of fetched: the item of that very post, or of the same
+    // file from another booru.
     auto library = std::make_shared<QString>();
     const QString root = backend().paths().root;
+    const library::PostRef ref{core::PostKey{run->booru, QString::number(post.id)}.toString(),
+                               post.md5};
     backend().db().read(
-        [post, root, library](QSqlDatabase &db) {
-            const QString item =
-                library::scalar(db,
-                                QStringLiteral("select id from saved_items where source = "
-                                               "'gelbooru' and remote_id = ?"),
-                                {QString::number(post.id)})
-                    .toString();
+        [ref, root, library](QSqlDatabase &db) {
+            const QString item = library::itemsForPosts(db, {ref}).value(ref.key);
             if (item.isEmpty())
                 return;
             const OriginalInfo info = OriginalStore::readInfo(db, root, item);
@@ -1008,6 +1089,7 @@ void SearchDownloadService::transfer(std::shared_ptr<Run> run, std::shared_ptr<S
     const bool embed = run->row.embed();
 
     core::DownloadedPost record;
+    record.source = run->booru;
     record.id = QString::number(post.id);
     record.md5 = post.md5;
     record.rating = post.rating;
@@ -1136,7 +1218,8 @@ void SearchDownloadService::transfer(std::shared_ptr<Run> run, std::shared_ptr<S
     }
     SafeFetcher *fetcher = backend().fetcher();
     if (!fetcher) {
-        postFailed(run, slot, QStringLiteral("Gelbooru is not reachable"), m_retryMs, true);
+        postFailed(run, slot, run->booruName + QStringLiteral(" is not reachable"), m_retryMs,
+                   true);
         return;
     }
     auto abort = run->abort;
@@ -1254,10 +1337,10 @@ void SearchDownloadService::finishBatch(std::shared_ptr<Run> run)
         writeManifest(run->row, [this, run] { fetchBatch(run); });
         return;
     }
-    // Each batch asks for posts below the last one; a search Gelbooru does not page that way
+    // Each batch asks for posts below the last one; a search the booru does not page that way
     // would return the same batch forever.
     if (!run->last && run->row.cursor && (!run->lowest || *run->lowest >= *run->row.cursor)) {
-        failRow(run, QStringLiteral("Gelbooru did not page this search"));
+        failRow(run, run->booruName + QStringLiteral(" did not page this search"));
         return;
     }
     // The manifest goes first: once the row reads done, its folder is complete.
@@ -1333,6 +1416,44 @@ void SearchDownloadService::writeManifest(const DownloadRow &row, std::function<
                     QMetaObject::invokeMethod(this, then);
             });
         });
+}
+
+GelbooruClient *SearchDownloadService::clientOf(std::shared_ptr<Run> run)
+{
+    auto *source = backend().service<SourceService>();
+    GelbooruClient *client = source ? source->clientFor(run->booru) : nullptr;
+    if (!client) {
+        // Switched off, removed or without its key: the download ends here, never on another
+        // booru.
+        const QString reason = source ? source->unusableReason(run->booru) : QString();
+        failRow(run, reason.isEmpty() ? run->booruName + QStringLiteral(" is not reachable")
+                                      : reason);
+        return nullptr;
+    }
+    run->profile = client->profile();
+    return client;
+}
+
+void SearchDownloadService::apiFailed(std::shared_ptr<Run> run, const UpstreamResult &u,
+                                      std::function<void()> again)
+{
+    auto *source = backend().service<SourceService>();
+    if (const QString reason = source ? source->unusableReason(run->booru) : QString();
+        !reason.isEmpty()) {
+        failRow(run, reason);
+        return;
+    }
+    if (u.reason == UpstreamResult::Reason::Auth ||
+        u.reason == UpstreamResult::Reason::Credentials) {
+        failRow(run, run->booruName + QStringLiteral(" rejected the credentials"));
+        return;
+    }
+    if (++run->apiAttempts > kMaxAttempts) {
+        failRow(run, run->booruName + QStringLiteral(" is not reachable"));
+        return;
+    }
+    const qint64 wait = qMax<qint64>(u.retryAfterMs, qint64(m_retryMs) << (run->apiAttempts - 1));
+    QTimer::singleShot(wait, this, std::move(again));
 }
 
 void SearchDownloadService::failRow(std::shared_ptr<Run> run, const QString &message)

@@ -1,4 +1,5 @@
 #include "backend/jobs/collectionimportservice.h"
+#include "backend/source/booruregistry.h"
 #include "svccall.h"
 #include "jobsfakes.h"
 
@@ -50,6 +51,16 @@ class TstCollectionImport : public QObject
         FakeFetcher *raw = fake.get();
         b.setFetcher(std::move(fake));
         return raw;
+    }
+    static void addBooru(Backend &b, const QString &id)
+    {
+        for (const auto &profile : panbooru::core::knownBoorus())
+            if (profile.id == id) {
+                const Result r = runOn(b, &BooruRegistry::add, profile, QByteArray());
+                QVERIFY2(r.ok, qPrintable(r.message));
+                return;
+            }
+        QFAIL("unknown booru");
     }
     static FetchHandler searchHandler(int total)
     {
@@ -188,23 +199,197 @@ private slots:
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 0);
     }
 
-    // Until whole-search imports run on other boorus, one that names another booru is refused
-    // rather than run on Gelbooru.
-    void otherBoorusAreRefusedForNow()
+    // An import of another booru's search asks that booru, saves its posts under their key and
+    // drops what the search would not have shown (the site's index can lag).
+    void importsFromAnotherBooru()
     {
         DataDir data;
         auto backend = data.open();
-        for (const char *source : {"gelbooru", "saved-search"}) {
-            QJsonObject body = importBody("favorite", source, "cat");
-            body.insert("booru", "rule34.xxx");
-            const Result r = svc::createImport(*backend, body);
-            QCOMPARE(r.code, QString("BAD_REQUEST"));
-            QVERIFY2(r.message.contains("not supported for this booru yet"), qPrintable(r.message));
-        }
+        addBooru(*backend, "safebooru.org");
+        FakeFetcher *fake = install(*backend, [](const QUrlQuery &q) -> std::optional<QByteArray> {
+            const int pid = q.queryItemValue("pid").toInt();
+            QList<QByteArray> posts;
+            for (int i = pid * 20; i < qMin(25, (pid + 1) * 20); ++i)
+                posts.append(booruPostXml("safebooru.org", 1000 + i, i % 5 == 0 ? "q" : "g"));
+            return booruPostsXml(25, posts);
+        });
+        QJsonObject body = importBody("favorite", "gelbooru", "{cat ~ dog}");
+        body.insert("booru", "safebooru.org");
+        body.insert("rating", QJsonArray{"General"});
+        const QString id = create(*backend, body);
+        QVERIFY(!id.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
+
+        QCOMPARE(scalar(*backend, "select booru from collection_imports").toString(),
+                 QString("safebooru.org"));
+        QCOMPARE(fake->pids(), (QList<int>{0, 1}));
+        for (const QUrl &url : fake->urls)
+            QCOMPARE(url.host(), QString("safebooru.org"));
+        QCOMPARE(fake->requests.at(0).queryItemValue("tags", QUrl::FullyDecoded),
+                 QString("( cat ~ dog ) rating:general"));
+        // Five of the 25 are rated questionable: not what the search asked for.
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 20);
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items where source = 'safebooru.org'")
+                     .toInt(),
+                 20);
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items where remote_id = '1001' and "
+                                  "md5 is not null and md5 <> ''")
+                     .toInt(),
+                 1);
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items where remote_id = '1000'").toInt(),
+                 0);
+        QCOMPARE(scalar(*backend, "select added_count from collection_imports").toInt(), 20);
+    }
+
+    // Excluded posts arrive as keys: only those of the import's booru count, as bare ids.
+    void excludedKeysAreBare()
+    {
+        DataDir data;
+        auto backend = data.open();
+        addBooru(*backend, "safebooru.org");
+        install(*backend, [](const QUrlQuery &q) -> std::optional<QByteArray> {
+            return booruPostsPage("safebooru.org", q.queryItemValue("pid").toInt(), 10);
+        });
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("booru", "safebooru.org");
+        body.insert("excludedIds", QJsonArray{"safebooru.org:1007", "1004", "rule34.xxx:1005"});
+        const QString id = create(*backend, body);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
+        QCOMPARE(scalar(*backend, "select excluded_ids from collection_imports").toString(),
+                 QString("[\"1007\"]"));
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 9);
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items where remote_id = '1007'").toInt(),
+                 0);
+
+        // On Gelbooru a bare id is Gelbooru's; another booru's key is not.
+        exec(*backend, "delete from collection_imports");
+        install(*backend, searchHandler(10));
+        QJsonObject gelbooru = importBody("album", "gelbooru", "cat");
+        gelbooru.insert("albumId", svc::createAlbum(svc::be(backend), QJsonObject{{"name", "A"}})
+                                       .data.toObject().value("id").toString());
+        gelbooru.insert("excludedIds", QJsonArray{"1004", "safebooru.org:1005"});
+        const QString gid = create(*backend, gelbooru);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, gid), QString("succeeded"), 10000);
+        QCOMPARE(scalar(*backend, "select excluded_ids from collection_imports").toString(),
+                 QString("[\"1004\"]"));
+        QCOMPARE(scalar(*backend, "select count(*) from album_items").toInt(), 9);
+    }
+
+    // A booru switched off while its import runs ends the import with a readable message; the
+    // import keeps what it saved and resumes where it stopped once the booru is back.
+    void switchedOffMidImportFails()
+    {
+        DataDir data;
+        auto backend = data.open();
+        addBooru(*backend, "safebooru.org");
+        FakeFetcher *fake = install(*backend, [](const QUrlQuery &q) -> std::optional<QByteArray> {
+            return booruPostsPage("safebooru.org", q.queryItemValue("pid").toInt(), 45);
+        });
+        fake->hold = true;
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("booru", "safebooru.org");
+        const QString id = create(*backend, body);
+        QTRY_COMPARE(fake->pending.size(), 1);
+        fake->flush();
+        QTRY_COMPARE(fake->pending.size(), 1); // page 1 is out
+        QVERIFY(runOn(*backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
+        fake->flush(); // the page already asked for is still applied
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("failed"), 10000);
+        QCOMPARE(scalar(*backend, "select error from collection_imports").toString(),
+                 QString("Safebooru is switched off"));
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 40);
+        QCOMPARE(fake->requests.size(), 2);
+        QTest::qWait(100);
+        QCOMPARE(fake->requests.size(), 2); // no retry loop
+
+        // Still off: a retry fails again at once, without a request.
+        QVERIFY(svc::importAction(*backend, id, "retry").ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("failed"), 10000);
+        QCOMPARE(fake->requests.size(), 2);
+
+        QVERIFY(runOn(*backend, &BooruRegistry::setEnabled, QString("safebooru.org"), true).ok);
+        fake->hold = false;
+        QVERIFY(svc::importAction(*backend, id, "retry").ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
+        QCOMPARE(fake->pids(), (QList<int>{0, 1, 2}));
+        QCOMPARE(fake->urls.last().host(), QString("safebooru.org"));
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 45);
+    }
+
+    void removedMidImportFails()
+    {
+        DataDir data;
+        auto backend = data.open();
+        addBooru(*backend, "safebooru.org");
+        FakeFetcher *fake = install(*backend, [](const QUrlQuery &q) -> std::optional<QByteArray> {
+            return booruPostsPage("safebooru.org", q.queryItemValue("pid").toInt(), 45);
+        });
+        fake->hold = true;
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("booru", "safebooru.org");
+        const QString id = create(*backend, body);
+        QTRY_COMPARE(fake->pending.size(), 1);
+        QVERIFY(runOn(*backend, &BooruRegistry::remove, QString("safebooru.org")).ok);
+        fake->flush();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("failed"), 10000);
+        QCOMPARE(scalar(*backend, "select error from collection_imports").toString(),
+                 QString("safebooru.org was removed"));
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 20);
+        // Never continued on Gelbooru.
+        for (const QUrl &url : fake->urls)
+            QCOMPARE(url.host(), QString("safebooru.org"));
+    }
+
+    // At creation the booru must be usable and able to run the search; nothing is stored
+    // otherwise.
+    void unsupportedQueryIsRefused()
+    {
+        DataDir data;
+        auto backend = data.open();
+        addBooru(*backend, "tbib.org");
+        addBooru(*backend, "safebooru.org");
+        FakeFetcher *fake = install(*backend, searchHandler(1));
+        const auto refused = [&](const QString &booru, const QString &query) {
+            QJsonObject body = importBody("favorite", "saved-search", query);
+            body.insert("booru", booru);
+            return svc::createImport(*backend, body);
+        };
+        Result r = refused("tbib.org", "{a ~ b}");
+        QCOMPARE(r.code, QString("BAD_REQUEST"));
+        QCOMPARE(r.message, QString("TBIB can't run this search"));
+        QVERIFY(runOn(*backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
+        r = refused("safebooru.org", "cat");
+        QCOMPARE(r.code, QString("BAD_REQUEST"));
+        QCOMPARE(r.message, QString("Safebooru is switched off"));
+        r = refused("rule34.xxx", "cat");
+        QCOMPARE(r.code, QString("BAD_REQUEST"));
+        QCOMPARE(r.message, QString("rule34.xxx was removed"));
+        QCOMPARE(refused("HTTP://bad host", "cat").code, QString("BAD_REQUEST"));
         QCOMPARE(scalar(*backend, "select count(*) from collection_imports").toInt(), 0);
-        QJsonObject named = importBody("favorite", "gelbooru", "cat");
-        named.insert("booru", "gelbooru");
-        QVERIFY(svc::createImport(*backend, named).ok);
+        QVERIFY(fake->requests.isEmpty());
+        // The same query on TBIB without an OR group runs.
+        QVERIFY(refused("tbib.org", "a b").ok);
+        QVERIFY(refused("gelbooru", "{a ~ b}").ok);
+    }
+
+    // A row from before boorus (no booru written) runs on Gelbooru.
+    void oldRowsResume()
+    {
+        DataDir data;
+        auto backend = data.open();
+        addBooru(*backend, "safebooru.org");
+        FakeFetcher *fake = install(*backend, searchHandler(5));
+        exec(*backend,
+             "insert into collection_imports (id, operation, destination_kind, source_kind, query, "
+             "rating, media, sort, posted_from, posted_to, random_seed, excluded_ids, page_cursor, "
+             "added_count, state, created_at, updated_at) values ('old', 'add', 'favorite', "
+             "'gelbooru', 'cat', '[]', '[]', 'Newest', '', '', 0, '[\"1002\"]', 0, 0, 'queued', 1, 1)");
+        backend->service<CollectionImportService>()->kick();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, "old"), QString("succeeded"), 10000);
+        QCOMPARE(fake->urls.first().host(), QString("gelbooru.com"));
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 4);
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items where source = 'gelbooru'").toInt(),
+                 4);
     }
 
     void validationAndNotFound()

@@ -148,6 +148,13 @@ public:
     /// The booru's client; null when it can't be asked at all (not registered, switched off, or
     /// its required key missing).
     GelbooruClient *clientFor(const QString &booru);
+    /// The booru's name ("Gelbooru", "Safebooru"); its id when it is not registered.
+    QString booruName(const QString &booru) const;
+    /// Why `booru` can't be asked, as a sentence naming it: "<name> is switched off", "<id> was
+    /// removed" (also for one never added), "<name> needs its user id and API key", and with
+    /// `safe` "<name> can't be used in a safe workspace" (no General rating). Empty when it can
+    /// be asked (BooruRegistry::usable).
+    QString unusableReason(const QString &booru, bool safe = false) const;
     /// The error result for an upstream failure (also used by NotesService), naming the booru.
     static Result failureFor(const UpstreamResult &upstream,
                              const QString &booruName = QStringLiteral("Gelbooru"));
@@ -193,7 +200,6 @@ private:
     /// Drops the boorus that are gone or switched off.
     void boorusChanged();
     bool usable(const QString &booru) const;
-    QString booruName(const QString &booru) const;
     Result unavailable(const QString &booru) const;
     /// Asks the booru for tag `name` (`name=`), now or once fewer than 4 are out, or joins a
     /// lookup of that name already queued or out. False when the booru's queue is full.

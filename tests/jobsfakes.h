@@ -28,7 +28,10 @@ class FakeFetcher : public panbooru::backend::SafeFetcher
 public:
     std::function<std::optional<QByteArray>(const QUrlQuery &)> handler;
     QList<QUrlQuery> requests;
+    QList<QUrl> urls; ///< Every request's URL (its host tells the booru), in order.
     bool hold = false;
+    /// Holds only the requests it returns true for (as `hold` does for all of them).
+    std::function<bool(const QUrlQuery &)> holdIf;
 
     struct Pending {
         QPointer<QObject> context;
@@ -41,10 +44,11 @@ public:
     {
         const QUrlQuery query(url);
         requests.append(query);
+        urls.append(url);
         const auto body = handler ? handler(query) : std::optional<QByteArray>();
         if (!body)
             return;
-        if (hold) {
+        if (hold || (holdIf && holdIf(query))) {
             pending.push_back({context, std::move(done), *body});
             return;
         }
@@ -159,6 +163,55 @@ inline QByteArray postsPage(int pid, int total, int base = 1000)
     if (!posts.isEmpty())
         o.insert("post", posts);
     return QJsonDocument(o).toJson(QJsonDocument::Compact);
+}
+
+/// One post of a Gelbooru-engine XML reply on `host` (a booru other than Gelbooru), its file
+/// `https://<host>/images/1/<id>.jpg` serving `mediaBytes(id)`.
+inline QByteArray booruPostXml(const QString &host, int id, const QString &rating = "g",
+                               const QString &tags = {})
+{
+    const QString md5 = QString::fromLatin1(
+        QCryptographicHash::hash(mediaBytes(id), QCryptographicHash::Md5).toHex());
+    return QStringLiteral("<post id=\"%1\" rating=\"%2\" tags=\"%3\" md5=\"%4\" "
+                          "file_url=\"https://%5/images/1/%1.jpg\" "
+                          "preview_url=\"https://%5/thumbnails/1/thumbnail_%1.jpg\" "
+                          "width=\"100\" height=\"200\" score=\"3\" "
+                          "created_at=\"Thu Dec 17 20:26:08 +0100 2026\"/>")
+        .arg(id)
+        .arg(rating, tags.isEmpty() ? QStringLiteral("cat tag%1").arg(id) : tags, md5, host)
+        .toUtf8();
+}
+
+/// An XML posts reply: `count` matching posts, these on this page.
+inline QByteArray booruPostsXml(qint64 count, const QList<QByteArray> &posts)
+{
+    QByteArray out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><posts count=\"" +
+                     QByteArray::number(count) + "\" offset=\"0\">";
+    for (const QByteArray &p : posts)
+        out += p;
+    return out + "</posts>";
+}
+
+/// One page of an XML search on `host` over `total` posts with ids base..base+total-1.
+inline QByteArray booruPostsPage(const QString &host, int pid, int total, int base = 1000)
+{
+    QList<QByteArray> posts;
+    for (int i = pid * 20; i < qMin(total, (pid + 1) * 20); ++i)
+        posts.append(booruPostXml(host, base + i));
+    return booruPostsXml(total, posts);
+}
+
+/// An XML tags reply.
+inline QByteArray booruTagsXml(const QList<std::pair<QString, int>> &tags)
+{
+    QByteArray out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><tags type=\"array\">";
+    for (const auto &[name, type] : tags)
+        out += QStringLiteral(
+                   "<tag type=\"%1\" count=\"5\" name=\"%2\" ambiguous=\"false\" id=\"1\"/>")
+                   .arg(type)
+                   .arg(name)
+                   .toUtf8();
+    return out + "</tags>";
 }
 
 /// A scratch data dir that outlives several Backends (crash and restart tests).

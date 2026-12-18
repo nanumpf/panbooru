@@ -3,7 +3,6 @@
 #include "backend/jobs/originalstore.h"
 #include "backend/source/gelboorunormalize.h"
 
-#include <QHash>
 #include <QJsonArray>
 
 namespace panbooru::backend::downloads
@@ -31,16 +30,13 @@ QString idText(const QJsonValue &v)
 }
 } // namespace
 
-QList<DownloadPost> downloadPosts(const QJsonValue &json)
+QList<DownloadPost> downloadPosts(const QList<gelbooru::Post> &posts)
 {
-    QHash<QString, QString> md5;
-    for (const QJsonObject &raw : rawPosts(json))
-        md5.insert(idText(raw.value(QStringLiteral("id"))), raw.value(QStringLiteral("md5")).toString().toLower());
     QList<DownloadPost> out;
-    for (const gelbooru::Post &p : gelbooru::normalizePosts(json)) {
+    for (const gelbooru::Post &p : posts) {
         bool ok = false;
         const qint64 id = p.id.toLongLong(&ok);
-        const QString hash = md5.value(p.id);
+        const QString hash = p.md5.toLower();
         if (!ok || hash.isEmpty() || p.fileUrl.isEmpty())
             continue;
         DownloadPost d;
@@ -57,6 +53,11 @@ QList<DownloadPost> downloadPosts(const QJsonValue &json)
         out.append(d);
     }
     return out;
+}
+
+QList<DownloadPost> downloadPosts(const QJsonValue &json, const core::BooruProfile &profile)
+{
+    return downloadPosts(gelbooru::normalizePosts(json, profile));
 }
 
 QList<qint64> replyPostIds(const QJsonValue &json)

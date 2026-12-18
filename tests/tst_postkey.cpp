@@ -18,6 +18,15 @@ private slots:
         QCOMPARE((PostKey{"rule34.xxx", ""}).toString(), QString());
         QCOMPARE((PostKey{"gelbooru", ""}).toString(), QString());
     }
+    void idsOfOneBooru()
+    {
+        const QStringList keys{"safebooru.org:7", "7", "rule34.xxx:8", "safebooru.org:9",
+                               "safebooru.org:7", "gelbooru:10"};
+        QCOMPARE(idsOnBooru(keys, "safebooru.org"), QStringList({"7", "9"}));
+        QCOMPARE(idsOnBooru(keys, "gelbooru"), QStringList({"7", "10"}));
+        QCOMPARE(idsOnBooru(keys, ""), QStringList({"7", "10"}));
+        QCOMPARE(idsOnBooru({}, "gelbooru"), QStringList());
+    }
     void pages()
     {
         QCOMPARE(postPageUrl({"gelbooru", "5"}),

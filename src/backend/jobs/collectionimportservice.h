@@ -45,14 +45,23 @@ public:
     void kick();
 
     /// Creates an import from a request document: `{operation?, destination, albumId?, source,
-    /// sourceAlbumId?, query?, rating?, media?, sort?, postedFrom?, postedTo?, timeZone?,
+    /// booru?, sourceAlbumId?, query?, rating?, media?, sort?, postedFrom?, postedTo?, timeZone?,
     /// excludedIds?, seed?}` (see Selection.importRequest). BAD_REQUEST, NOT_FOUND (album).
     /// A Gelbooru or saved-search import stores the held workspace's current tag blacklist
     /// (`Backend::blacklist()`) and sends it with every page, also after a restart.
+    ///
+    /// Such a remote import runs on `booru` (absent or empty: Gelbooru), fixed now: every page,
+    /// posted-date bound and saved item is that booru's, and `excludedIds` (post keys) keep only
+    /// its posts. On another booru each page is the search as interactive search sends it
+    /// (core::translateQuery) and its reply is checked the same way (ratings, blacklist). When
+    /// the booru can't be asked any more mid-run (switched off, removed, key missing) the import
+    /// fails with a message naming it (SourceService::unusableReason); `retry` resumes it.
     void create(const QJsonObject &request, Reply reply);
-    /// The BAD_REQUEST `create` answers for `request` before it looks at the library, or nullopt.
-    /// Lets a caller check a request before it creates what the import needs (an album).
-    static std::optional<Result> refusal(const QJsonObject &request);
+    /// The BAD_REQUEST `create` answers for `request` before it looks at the library, or nullopt:
+    /// a remote source whose booru is not a booru id, not usable in the held workspace or can't
+    /// run the query. Lets a caller check a request before it creates what the import needs (an
+    /// album).
+    std::optional<Result> refusal(const QJsonObject &request) const;
     /// Imports the Gelbooru favorites list of `userId` into Favorites. BAD_REQUEST without saved
     /// credentials or for a non-numeric id, CONFLICT when one is already running.
     void importGelbooruFavorites(const QString &userId, Reply reply);
@@ -103,6 +112,7 @@ private:
     void act(const QString &id, Action action, Reply reply);
     void runDb(Reply reply, std::function<Result(QSqlDatabase &)> work, bool kickAfter = false);
     void interruptIfCurrent(const QString &id);
+    /// Gelbooru's client: the Gelbooru favorites import is Gelbooru only.
     GelbooruClient *client() const;
 
     bool m_busy = false;

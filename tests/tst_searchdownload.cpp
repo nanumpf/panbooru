@@ -2,6 +2,7 @@
 #include "backend/downloads/searchdownloadstore.h"
 #include "backend/jobs/jobservice.h"
 #include "backend/jobs/originalstore.h"
+#include "backend/source/booruregistry.h"
 #include "backendtestutil.h"
 #include "core/downloadmanifest.h"
 #include "core/embedxmp.h"
@@ -32,9 +33,15 @@ struct Upstream {
     QSet<int> gone;
     bool ignoreBelow =
         false; ///< Answer as if `id:<N` were not there (a search Gelbooru does not page).
+    /// Another booru (an XML reply with posts on this host), empty for Gelbooru. Its tag `cat`
+    /// is a character; it rates posts listed in `questionable` "q", the others "g".
+    QString host;
+    QSet<int> questionable;
 
     QByteArray answer(const QUrlQuery &q) const
     {
+        if (!host.isEmpty())
+            return answerXml(q);
         if (q.queryItemValue("s") == QLatin1String("tag"))
             return QByteArray("{\"tag\":[]}");
         QJsonArray posts;
@@ -69,7 +76,53 @@ struct Upstream {
             o.insert("post", posts);
         return QJsonDocument(o).toJson(QJsonDocument::Compact);
     }
+
+    QByteArray answerXml(const QUrlQuery &q) const
+    {
+        if (q.queryItemValue("s") == QLatin1String("tag")) {
+            const QString name = q.queryItemValue("name", QUrl::FullyDecoded);
+            return jobstest::booruTagsXml(name == QLatin1String("cat")
+                                              ? QList<std::pair<QString, int>>{{"cat", 4}}
+                                              : QList<std::pair<QString, int>>{});
+        }
+        const auto post = [this](int id) {
+            return jobstest::booruPostXml(host, id, questionable.contains(id) ? "q" : "g");
+        };
+        QList<QByteArray> posts;
+        int matching = 0;
+        if (q.hasQueryItem("id")) {
+            const int id = q.queryItemValue("id").toInt();
+            if (id >= base && id < base + total && !gone.contains(id)) {
+                posts.append(post(id));
+                matching = 1;
+            }
+        } else {
+            const QString tags = q.queryItemValue("tags", QUrl::FullyDecoded);
+            static const QRegularExpression below(QStringLiteral("(?:^| )id:<(\\d+)"));
+            int upper = base + total;
+            if (const auto m = below.match(tags); m.hasMatch())
+                upper = qMin(upper, m.captured(1).toInt());
+            const int limit = q.queryItemValue("limit").toInt();
+            for (int id = upper - 1; id >= base && posts.size() < limit; --id)
+                if (!gone.contains(id))
+                    posts.append(post(id));
+            for (int id = base; id < upper; ++id)
+                matching += gone.contains(id) ? 0 : 1;
+        }
+        return jobstest::booruPostsXml(matching, posts);
+    }
 };
+
+void addBooru(Backend &b, const QString &id)
+{
+    for (const auto &profile : core::knownBoorus())
+        if (profile.id == id) {
+            const Result r = runOn(b, &backend::BooruRegistry::add, profile, QByteArray());
+            QVERIFY2(r.ok, qPrintable(r.message));
+            return;
+        }
+    QFAIL("unknown booru");
+}
 
 int idOf(const QUrl &url)
 {
@@ -671,23 +724,190 @@ private slots:
         QCOMPARE(r.message, QStringLiteral("Unknown token {nope}"));
     }
 
-    // Until search downloads run on other boorus, one that names another booru is refused rather
-    // than run on Gelbooru.
-    void otherBoorusAreRefusedForNow()
+    // A download of another booru's search asks that booru, writes bare ids and keeps only what
+    // the search would have shown; its sidecars and manifest name the booru.
+    void sidecarsNameTheBooru()
     {
         jobstest::DataDir data;
         auto b = data.open();
+        addBooru(*b, "safebooru.org");
         Upstream up;
-        install(*b, up);
-        const QJsonObject other{{"booru", "rule34.xxx"}};
+        up.host = "safebooru.org";
+        up.total = 5;
+        up.questionable = {1001};
+        FakeFetcher *fake = install(*b, up);
+        const QString folder = m_out.path() + "/safebooru";
+        const QString id = create(
+            *b, request(folder, {{"booru", "safebooru.org"},
+                                 {"query", "{cat ~ dog}"},
+                                 {"rating", QJsonArray{"General"}},
+                                 {"template", "{character}_{id}.{ext}"},
+                                 {"sidecars", QJsonArray{"json", "xmp"}},
+                                 {"excludedIds", QJsonArray{"safebooru.org:1003", "1004"}}}));
+        QVERIFY(!id.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        for (const QUrl &url : fake->urls)
+            QCOMPARE(url.host(), QStringLiteral("safebooru.org"));
+        const QStringList tags = postTags(*fake);
+        QVERIFY2(tags.first().startsWith("( cat ~ dog ) rating:general"), qPrintable(tags.first()));
+        // 1001 is rated questionable, 1003 excluded; the bare 1004 is a Gelbooru id.
+        QCOMPARE(mediaFiles(folder),
+                 QStringList({"cat_1000.jpg", "cat_1002.jpg", "cat_1004.jpg"}));
+        QFile json(folder + "/cat_1002.jpg.json");
+        QVERIFY(json.open(QIODevice::ReadOnly));
+        const QJsonObject sidecar = QJsonDocument::fromJson(json.readAll()).object();
+        QCOMPARE(sidecar.value("category").toString(), QStringLiteral("safebooru.org"));
+        QCOMPARE(sidecar.value("id").toInteger(), 1002);
+        QCOMPARE(sidecar.value("tags_character").toString(), QStringLiteral("cat"));
+        QCOMPARE(sidecar.value("panbooru").toObject().value("page").toString(),
+                 QStringLiteral("https://safebooru.org/index.php?page=post&s=view&id=1002"));
+        QFile xmp(folder + "/cat_1002.jpg.xmp");
+        QVERIFY(xmp.open(QIODevice::ReadOnly));
+        QVERIFY(xmp.readAll().contains("safebooru.org:1002"));
+        const auto manifest = manifestIn(folder);
+        QVERIFY(manifest);
+        QCOMPARE(manifest->search.value("booru").toString(), QStringLiteral("safebooru.org"));
+        QCOMPARE(manifest->posts.size(), 3);
+        for (const auto &post : manifest->posts)
+            QCOMPARE(post.source, QStringLiteral("safebooru.org"));
+        QCOMPARE(jobstest::scalar(*b, "select excluded_ids from search_downloads").toString(),
+                 QStringLiteral("[\"1003\"]"));
+    }
+
+    // A saved original is copied only for that post or the same file from another booru, never
+    // for another booru's post with the same number.
+    void savedOriginalOfTheSameFileOnly()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.host = "safebooru.org";
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        // Gelbooru's 1001 is another file; Gelbooru's 9 is the very file of safebooru's 1002.
+        const auto save = [&](const QString &remoteId, const QByteArray &bytes) {
+            const QJsonObject post{
+                {"remoteId", remoteId},
+                {"tags", QJsonArray{"cat"}},
+                {"width", 100},
+                {"height", 200},
+                {"rating", "general"},
+                {"md5", QString::fromLatin1(
+                            QCryptographicHash::hash(bytes, QCryptographicHash::Md5).toHex())},
+                {"fileUrl", "https://img3.gelbooru.com/images/ab/cd/g" + remoteId + ".jpg"}};
+            const Result added = svc::addFavorite(*b, post);
+            QVERIFY2(added.ok, qPrintable(added.message));
+            storeOriginal(*b, added.data.toObject().value("itemId").toString(), bytes);
+        };
+        save("1001", QByteArray("another file"));
+        save("9", jobstest::mediaBytes(1002));
+        const QString folder = m_out.path() + "/same-file";
+        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(fake->downloadsOf("1001.jpg"), 1);
+        QCOMPARE(fake->downloadsOf("1002.jpg"), 0);
+        QFile f(folder + "/1001.jpg");
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), jobstest::mediaBytes(1001));
+    }
+
+    // A booru switched off while its download runs fails the download with a readable message;
+    // it keeps its files and continues where it stopped once the booru is back.
+    void switchedOffMidDownloadFails()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.host = "safebooru.org";
+        FakeFetcher *fake = install(*b, up);
+        fake->holdIf = [](const QUrlQuery &q) { return q.queryItemValue("s") == "post"; };
+        const QString folder = m_out.path() + "/switched-off";
+        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"}}));
+        QTRY_COMPARE(fake->pending.size(), 1);
+        fake->flush();
+        QTRY_COMPARE_WITH_TIMEOUT(fake->pending.size(), 1, 10000); // the second batch is asked for
+        QVERIFY(runOn(*b, &backend::BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
+        fake->flush(); // the batch already asked for is still downloaded
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("failed"), 20000);
+        QCOMPARE(viewOf(*b, id).value("error").toString(),
+                 QStringLiteral("Safebooru is switched off"));
+        QCOMPARE(mediaFiles(folder).size(), 200);
+        const int asked = int(postTags(*fake).size());
+        QCOMPARE(asked, 2);
+        QTest::qWait(100);
+        QCOMPARE(int(postTags(*fake).size()), asked); // no retry loop
+
+        QVERIFY(runOn(*b, &backend::BooruRegistry::setEnabled, QString("safebooru.org"), true).ok);
+        fake->holdIf = nullptr;
+        QVERIFY(runOn(*b, &SearchDownloadService::retry, id).ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 20000);
+        QCOMPARE(mediaFiles(folder).size(), 250);
+        QVERIFY2(postTags(*fake).last().contains("id:<1050"), qPrintable(postTags(*fake).last()));
+        for (const QUrl &url : fake->urls)
+            QCOMPARE(url.host(), QStringLiteral("safebooru.org"));
+    }
+
+    void unsupportedQueryIsRefused()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "tbib.org");
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        FakeFetcher *fake = install(*b, up);
+        QVERIFY(runOn(*b, &backend::BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
         for (const auto method : {&SearchDownloadService::create, &SearchDownloadService::preview}) {
-            const Result r = runOn(*b, method, request(m_out.path() + "/other", other));
+            Result r = runOn(*b, method,
+                             request(m_out.path() + "/tbib",
+                                     {{"booru", "tbib.org"}, {"query", "{a ~ b}"}}));
             QCOMPARE(r.code, QStringLiteral("BAD_REQUEST"));
-            QVERIFY2(r.message.contains("not supported for this booru yet"), qPrintable(r.message));
+            QCOMPARE(r.message, QStringLiteral("TBIB can't run this search"));
+            r = runOn(*b, method, request(m_out.path() + "/off", {{"booru", "safebooru.org"}}));
+            QCOMPARE(r.code, QStringLiteral("BAD_REQUEST"));
+            QCOMPARE(r.message, QStringLiteral("Safebooru is switched off"));
+            r = runOn(*b, method, request(m_out.path() + "/gone", {{"booru", "rule34.xxx"}}));
+            QCOMPARE(r.code, QStringLiteral("BAD_REQUEST"));
+            QCOMPARE(r.message, QStringLiteral("rule34.xxx was removed"));
+            QCOMPARE(runOn(*b, method, request(m_out.path() + "/bad", {{"booru", "a b"}})).code,
+                     QStringLiteral("BAD_REQUEST"));
         }
+        QCOMPARE(rowCount(*b), 0);
+        QVERIFY(fake->requests.isEmpty());
         QVERIFY(runOn(*b, &SearchDownloadService::preview,
                       request(m_out.path() + "/gel", {{"booru", "gelbooru"}}))
                     .ok);
+    }
+
+    // A row from before boorus (no booru in its search) runs on Gelbooru.
+    void oldRowsResume()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        const QString folder = m_out.path() + "/old";
+        QVERIFY(QDir().mkpath(folder));
+        QString id;
+        b->db().runBlocking([&](QSqlDatabase &db) {
+            backend::downloads::NewDownload d;
+            d.name = "cat";
+            d.folder = folder;
+            d.tags = "cat";
+            d.search = QJsonObject{{"source", "gelbooru"}, {"query", "cat"}};
+            d.options = QJsonObject{{"template", "{id}.{ext}"}};
+            id = backend::downloads::insertDownload(db, d, 1);
+        });
+        service(*b)->kick();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(fake->urls.first().host(), QStringLiteral("gelbooru.com"));
+        QCOMPARE(mediaFiles(folder).size(), 3);
+        const auto manifest = manifestIn(folder);
+        QVERIFY(manifest);
+        QCOMPARE(manifest->posts.first().source, QStringLiteral("gelbooru"));
     }
 
     void previewCounts()

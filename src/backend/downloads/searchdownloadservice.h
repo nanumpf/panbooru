@@ -3,6 +3,7 @@
 #include "backend/backend.h"
 #include "backend/downloads/downloadposts.h"
 #include "backend/downloads/searchdownloadstore.h"
+#include "backend/source/gelbooruclient.h"
 #include "core/filenametemplate.h"
 
 #include <QHash>
@@ -18,16 +19,26 @@
 namespace panbooru::backend
 {
 
-/// Search downloads (docs/features/search-downloads.md): every post of a Gelbooru search or saved
-/// search into a plain folder outside the library, as a durable task.
+/// Search downloads (docs/features/search-downloads.md): every post of a search or saved search
+/// on one booru into a plain folder outside the library, as a durable task.
 ///
 /// The query is frozen when the download is created (safe-mode rewrite, the held workspace's
 /// blacklist, media terms; `sort:` dropped) and walked newest first by id in batches of 100
 /// (`core::batchTags`), one row at a time, one file at a time. Posts already saved with a ready
-/// original are copied from the original store; others are fetched through `Backend::fetcher()`
-/// and checked against their md5. Every written file is recorded at once, each batch's cursor when
-/// the batch is done, so a crash resumes without writing a file twice. A finished file that was
-/// not recorded yet is adopted by its md5. `.panbooru.json` is rewritten after every batch.
+/// original (that post's item, or one of the same file from another booru:
+/// library::itemsForPosts) are copied from the original store; others are fetched through
+/// `Backend::fetcher()` and checked against their md5. Every written file is recorded at once,
+/// each batch's cursor when the batch is done, so a crash resumes without writing a file twice.
+/// A finished file that was not recorded yet is adopted by its md5. `.panbooru.json` is
+/// rewritten after every batch.
+///
+/// The booru is fixed at creation (`search.booru`, absent for Gelbooru and for rows from before
+/// boorus): every batch, tag lookup, file record, sidecar and manifest entry is its. On another
+/// booru the query goes through core::translateQuery as interactive search sends it, each reply
+/// is checked against its ratings and blacklist (`options.check`), and tag categories are asked
+/// per post (SourceService::lookupTagsOn; tags over its caps stay uncategorized). When the booru
+/// can't be asked any more (switched off, removed, key missing) the download fails with a
+/// message naming it; `retry` continues where it stopped.
 ///
 /// Replies carry `{download}` (the row's view, see `downloads::downloadView`) unless noted.
 /// Every visible change emits `Backend::changed("downloads")`.
@@ -41,13 +52,16 @@ public:
     void start() override;
     void stop() override;
 
-    /// `{source: "gelbooru"|"saved-search", query, rating[], media[], postedFrom?, postedTo?,
-    /// timeZone?, excludedIds[], name, folder, template, sidecars[], limit, videos}`. BAD_REQUEST
-    /// for a relative or empty folder ("Choose a folder"), a template that does not parse, a folder
-    /// that cannot be created, or a safe workspace that would show nothing of the search.
+    /// `{source: "gelbooru"|"saved-search", booru?, query, rating[], media[], postedFrom?,
+    /// postedTo?, timeZone?, excludedIds[], name, folder, template, sidecars[], limit, videos}`.
+    /// BAD_REQUEST for a relative or empty folder ("Choose a folder"), a template that does not
+    /// parse, a folder that cannot be created, a booru that is not usable in the held workspace
+    /// (SourceService::unusableReason) or can't run the query ("<name> can't run this search"),
+    /// or a safe workspace that would show nothing of the search. `excludedIds` are post keys:
+    /// only those of the booru are kept, as its bare ids.
     void create(const QJsonObject &request, Reply reply);
-    /// `{total, existing}`: Gelbooru's count for the frozen query, and the posts the folder's
-    /// manifest already lists (0 when there is none).
+    /// `{total, existing}`: the booru's count for the frozen query, and the posts the folder's
+    /// manifest already lists (0 when there is none). BAD_REQUEST as `create`.
     void preview(const QJsonObject &request, Reply reply);
     void pause(const QString &id, Reply reply);
     void resume(const QString &id, Reply reply);
@@ -72,6 +86,8 @@ public:
 private:
     struct Frozen {
         QString tags;
+        QString booru;
+        QJsonObject check; ///< Another booru: `options.check`.
         std::optional<qint64> fromId;
         std::optional<qint64> toId;
         QJsonObject search;
@@ -96,7 +112,10 @@ private:
     void fill(std::shared_ptr<Run> run);
     /// A post settled (written, skipped or dropped by a pause): its slot frees up.
     void release(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot);
+    /// Another booru: asks for the post's tag categories not known yet, then `preparePost`.
     void startPost(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot);
+    /// Names the post and looks for a saved original to copy.
+    void preparePost(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot);
     void pickName(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot, const QString &base,
                   const QString &libraryPath);
     void transfer(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot, const QString &name,
@@ -107,6 +126,13 @@ private:
                     qint64 waitMs, bool chargeAttempt);
     void finishBatch(std::shared_ptr<Run> run);
     void failRow(std::shared_ptr<Run> run, const QString &message);
+    /// The run's booru's client (and `run->profile`); null, with the row failed naming the
+    /// reason, when the booru can't be asked.
+    GelbooruClient *clientOf(std::shared_ptr<Run> run);
+    /// A failed API request: the row fails when the booru can't be asked any more, rejected the
+    /// credentials or failed too often; otherwise `again` runs after a backoff.
+    void apiFailed(std::shared_ptr<Run> run, const UpstreamResult &upstream,
+                   std::function<void()> again);
     void stopRun(std::shared_ptr<Run> run);
     void endRun(std::shared_ptr<Run> run);
     void withRow(const QString &id,

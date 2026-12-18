@@ -28,11 +28,13 @@ qint64 nowMs()
     return QDateTime::currentMSecsSinceEpoch();
 }
 
-library::PostMetadata metadataFromPost(const gelbooru::Post &post)
+library::PostMetadata metadataFromPost(const gelbooru::Post &post,
+                                       const QString &booru = core::kGelbooru)
 {
     library::PostMetadata m;
-    m.source = QStringLiteral("gelbooru");
+    m.source = booru;
     m.remoteId = post.id;
+    m.md5 = post.md5;
     for (const QJsonValue &t : post.json.value(QStringLiteral("tags")).toArray())
         if (t.isString())
             m.tags.append(t.toString());
@@ -52,13 +54,18 @@ library::PostMetadata metadataFromPost(const gelbooru::Post &post)
 }
 
 /// Posts that can be saved: an id and a file URL (the legacy `gelbooruPosts` filter).
-QList<gelbooru::Post> usablePosts(const QJsonValue &json)
+QList<gelbooru::Post> usablePosts(const QList<gelbooru::Post> &posts)
 {
     QList<gelbooru::Post> out;
-    for (const gelbooru::Post &p : gelbooru::normalizePosts(json))
+    for (const gelbooru::Post &p : posts)
         if (!p.id.isEmpty() && !p.fileUrl.isEmpty())
             out.append(p);
     return out;
+}
+
+QList<gelbooru::Post> usablePosts(const QJsonValue &json)
+{
+    return usablePosts(gelbooru::normalizePosts(json));
 }
 
 std::optional<qint64> unixMs(double value)
@@ -291,34 +298,62 @@ void CollectionImportService::runPage(const ImportRow &row, Done done)
 void CollectionImportService::runRemotePage(const ImportRow &row, Done done)
 {
     const auto applied = storedApplied(row);
-    GelbooruClient *gelbooru = client();
-    if (!applied || !gelbooru) {
-        fail(row, applied ? QStringLiteral("source unavailable") : QStringLiteral("import could not be read"),
+    if (!applied) {
+        fail(row, QStringLiteral("import could not be read"), std::move(done));
+        return;
+    }
+    auto *source = backend().service<SourceService>();
+    GelbooruClient *booru = source ? source->clientFor(row.booru) : nullptr;
+    if (!booru) {
+        // Switched off, removed or without its key: the import ends here, never on another booru.
+        const QString reason = source ? source->unusableReason(row.booru) : QString();
+        fail(row, reason.isEmpty() ? QStringLiteral("source unavailable") : reason,
              std::move(done));
         return;
     }
-    const QString tags = upstreamTags(row, *applied);
-    gelbooru->request({{"s", "post"},
-                       {"q", "index"},
-                       {"tags", tags},
-                       {"limit", QString::number(kImportPageLimit)},
-                       {"pid", QString::number(row.pageCursor)}},
-                      this, [this, row, done](UpstreamResult u) {
+    const core::BooruProfile profile = booru->profile();
+    const bool other = row.booru != core::kGelbooru;
+    boorusearch::BooruSearch plan;
+    if (other) {
+        plan = booruUpstream(row, *applied, profile);
+        if (plan.kind != boorusearch::BooruSearch::Kind::Search) {
+            fail(row, profile.name + QStringLiteral(" can't run this search"), std::move(done));
+            return;
+        }
+    } else {
+        plan.tags = upstreamTags(row, *applied);
+    }
+    booru->request({{"s", "post"},
+                    {"q", "index"},
+                    {"tags", plan.tags},
+                    {"limit", QString::number(kImportPageLimit)},
+                    {"pid", QString::number(row.pageCursor)}},
+                   this, [this, row, done, profile, plan, other](UpstreamResult u) {
                           if (!u.ok) {
-                              fail(row, errorFor(u), done);
+                              auto *source = backend().service<SourceService>();
+                              const QString reason =
+                                  source ? source->unusableReason(row.booru) : QString();
+                              fail(row, reason.isEmpty() ? errorFor(u) : reason, done);
                               return;
                           }
                           const QSet<QString> excluded = excludedSet(row);
-                          const QList<gelbooru::Post> posts = usablePosts(u.json);
+                          // Another booru's index can lag: what the search did not ask for is
+                          // dropped, but the page still counts for the end of the walk.
+                          const QList<gelbooru::Post> page =
+                              gelbooru::normalizePosts(u.json, profile);
+                          const QList<gelbooru::Post> posts =
+                              other ? usablePosts(boorusearch::requestedPosts(plan, page))
+                                    : usablePosts(page);
                           QList<library::PostMetadata> metas;
                           for (const gelbooru::Post &p : posts)
                               if (!excluded.contains(p.id))
-                                  metas.append(metadataFromPost(p));
+                                  metas.append(metadataFromPost(p, row.booru));
                           std::optional<qint64> total = reportedCount(u.json);
                           if (!total)
                               total = row.total;
                           const qint64 seen = qint64(row.pageCursor + 1) * kImportPageLimit;
-                          const bool last = posts.size() < kImportPageLimit || (total && seen >= *total);
+                          const qsizetype read = other ? page.size() : posts.size();
+                          const bool last = read < kImportPageLimit || (total && seen >= *total);
                           applyPage(
                               row,
                               [row, metas, total, last](QSqlDatabase &db, PageEffects &fx, PageCommit &c) {
@@ -574,13 +609,36 @@ Result importNotFound()
 
 // Safe mode (docs/SAFE-MODE-PLAN.md), read when a call arrives: imports whose source or
 // destination album is hidden do not exist for it. What an import adds is never filtered.
-std::optional<Result> CollectionImportService::refusal(const QJsonObject &draft)
+std::optional<Result> CollectionImportService::refusal(const QJsonObject &draft) const
 {
-    // Until whole-search imports run on other boorus: refused, never run on Gelbooru instead.
-    if (core::booruOrGelbooru(draft.value(QStringLiteral("booru")).toString())
-        != core::kGelbooru)
-        return Result::badRequest(
-            QStringLiteral("Importing a whole search is not supported for this booru yet"));
+    const QString source = draft.value(QStringLiteral("source")).toString();
+    if (source != QLatin1String("gelbooru") && source != QLatin1String("saved-search"))
+        return std::nullopt;
+    const std::optional<QString> booru =
+        core::normalizedBooru(draft.value(QStringLiteral("booru")).toString());
+    if (!booru)
+        return Result::badRequest(QStringLiteral("Booru is invalid"));
+    auto *search = backend().service<SourceService>();
+    if (!search)
+        return Result::internal(QStringLiteral("The source is not available"));
+    if (const QString reason = search->unusableReason(*booru, backend().safeMode());
+        !reason.isEmpty())
+        return Result::badRequest(reason);
+    if (*booru == core::kGelbooru)
+        return std::nullopt;
+    const GelbooruClient *client = search->clientFor(*booru);
+    if (!client)
+        return Result::badRequest(search->unusableReason(*booru));
+    // The query and rating filter as each page sends them; blacklist terms the booru can't
+    // write are only checked in the reply, and window, sort and media terms are plain.
+    QStringList ratings;
+    for (const QJsonValue &r : draft.value(QStringLiteral("rating")).toArray())
+        ratings << r.toString();
+    if (boorusearch::booruSearch(draft.value(QStringLiteral("query")).toString(), ratings, {},
+                                 false, client->profile())
+            .kind == boorusearch::BooruSearch::Kind::Unsupported)
+        return Result::badRequest(client->profile().name +
+                                  QStringLiteral(" can't run this search"));
     return std::nullopt;
 }
 
@@ -613,6 +671,9 @@ void CollectionImportService::create(const QJsonObject &draft, Reply reply)
         store(std::nullopt, std::nullopt, std::move(reply));
         return;
     }
+    // `refusal` passed: a booru id.
+    const QString booru = core::normalizedBooru(draft.value(QStringLiteral("booru")).toString())
+                              .value_or(core::kGelbooru);
     // The posted dates become id bounds first (a walk over the upstream ids).
     QJsonObject dates{{"query", QString()}};
     for (const char *key : {"postedFrom", "postedTo"})
@@ -632,8 +693,9 @@ void CollectionImportService::create(const QJsonObject &draft, Reply reply)
         reply(Result::internal(QStringLiteral("The source is not available")));
         return;
     }
-    gelbooru->dateBounds(
-        parsed.applied.postedFrom, parsed.applied.postedTo,
+    // The window belongs to the import's booru: its own ids.
+    gelbooru->dateBoundsOn(
+        booru, parsed.applied.postedFrom, parsed.applied.postedTo,
         core::validTimeZone(draft.value(QStringLiteral("timeZone")).toString()),
         [store, reply = std::move(reply)](const Result &bounds) mutable {
             if (!bounds.ok) {

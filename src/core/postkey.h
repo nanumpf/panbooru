@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
 #include <optional>
 
@@ -38,6 +39,10 @@ bool isBooruHost(const QString &booru);
 /// `text` trimmed and lower-cased: "gelbooru" when empty, else "gelbooru" or a host name
 /// (`isBooruHost`); nullopt for anything else.
 std::optional<QString> normalizedBooru(const QString &text);
+
+/// The ids of the `keys` (PostKey::parse) that are posts of `booru`, in order and without repeats:
+/// a key of another booru is left out, and a bare id counts only on Gelbooru.
+QStringList idsOnBooru(const QStringList &keys, const QString &booru);
 
 /// `https://gelbooru.com/...` or `https://<booru>/index.php?page=post&s=view&id=<id>`; "" when the
 /// booru is neither "gelbooru" nor a host name (a foreign source from an imported archive).

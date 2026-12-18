@@ -1,6 +1,7 @@
 #include "searchdownloadstore.h"
 
 #include "backend/library/sqlutil.h"
+#include "core/postkey.h"
 
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -103,6 +104,11 @@ QStringList DownloadRow::sidecarKinds() const
 bool DownloadRow::embed() const
 {
     return options.value(QStringLiteral("embed")).toBool(false);
+}
+
+QString DownloadRow::booru() const
+{
+    return core::booruOrGelbooru(search.value(QStringLiteral("booru")).toString());
 }
 
 QString insertDownload(QSqlDatabase &db, const NewDownload &d, qint64 now)

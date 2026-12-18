@@ -35,6 +35,17 @@ std::optional<QString> normalizedBooru(const QString &text)
     return std::nullopt;
 }
 
+QStringList idsOnBooru(const QStringList &keys, const QString &booru)
+{
+    QStringList out;
+    for (const QString &key : keys) {
+        const PostKey post = PostKey::parse(key);
+        if (post.booru == booruOrGelbooru(booru) && !post.id.isEmpty() && !out.contains(post.id))
+            out << post.id;
+    }
+    return out;
+}
+
 QString postPageUrl(const PostKey &post)
 {
     const QString host = post.booru.isEmpty() || post.booru == kGelbooru

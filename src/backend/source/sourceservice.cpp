@@ -173,6 +173,24 @@ QString SourceService::booruName(const QString &id) const
     return entry ? entry->profile.name : id;
 }
 
+QString SourceService::unusableReason(const QString &id, bool safe) const
+{
+    auto *registry = backend().service<BooruRegistry>();
+    if (!registry)
+        return id == core::kGelbooru ? QString() : id + QStringLiteral(" was removed");
+    if (registry->usable(id, safe))
+        return {};
+    const std::optional<BooruRegistry::Entry> entry = entryOf(backend(), id);
+    if (!entry)
+        return id + QStringLiteral(" was removed");
+    const QString name = entry->profile.name;
+    if (!entry->enabled)
+        return name + QStringLiteral(" is switched off");
+    if (safe && !entry->profile.hasGeneral)
+        return name + QStringLiteral(" can't be used in a safe workspace");
+    return name + QStringLiteral(" needs its user id and API key");
+}
+
 Result SourceService::unavailable(const QString &id) const
 {
     return Result::error("BOORU_UNAVAILABLE", booruName(id) + QStringLiteral(" isn't available"));

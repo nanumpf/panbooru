@@ -25,8 +25,10 @@ struct DownloadRow {
     QString state;  ///< queued | running | paused | failed | done
     QString phase;  ///< walk | skipped
     QString error;
-    QJsonObject search;  ///< {source, query, rating, media, postedFrom, postedTo}
-    QJsonObject options; ///< {template, sidecars, limit, videos, embed}
+    QJsonObject search;  ///< {source, booru?, query, rating, media, postedFrom, postedTo}
+    /// {template, sidecars, limit, videos, embed, check?}; `check` (another booru only):
+    /// `{ratings, excluded}`, what each reply is checked against (boorusearch::BooruSearch).
+    QJsonObject options;
     QSet<QString> excluded;
     std::optional<qint64> fromId;
     std::optional<qint64> toId;
@@ -39,6 +41,9 @@ struct DownloadRow {
     QString templateText() const;
     QStringList sidecarKinds() const;
     bool embed() const; ///< Embed tags into JPEG and PNG files (off for rows from before it).
+    /// The booru the download walks: `search.booru`, "gelbooru" when absent (rows from before
+    /// boorus).
+    QString booru() const;
 };
 
 struct NewDownload {
