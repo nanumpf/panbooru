@@ -36,6 +36,9 @@ public:
         bool enabled = true;
         bool isDefault = false;
         QByteArray iconPng; ///< As given to `add` or `setIcon`; empty when none.
+        /// Its icon was fetched once (`add`, `setIcon`), whether or not that gave one; Gelbooru
+        /// starts without. Stored as an empty, non-NULL icon.
+        bool iconTried = false;
     };
 
     explicit BooruRegistry(Backend &backend);
@@ -55,10 +58,10 @@ public:
     /// contains or is contained in (at a label boundary) a host of an added booru (Gelbooru
     /// included) or of a row skipped at load (its id for an unreadable row). BAD_REQUEST for a
     /// profile that does not survive core::profileToJson / core::profileFromJson unchanged.
-    /// `iconPng` is stored as given.
+    /// `iconPng` is stored as given, and the icon counts as tried (the add fetched it).
     void add(const core::BooruProfile &profile, const QByteArray &iconPng, Reply reply);
-    /// Stores the booru's icon (Gelbooru's too) and emits `changed`: `{id}`. NOT_FOUND for an
-    /// unknown id.
+    /// Stores the booru's icon (Gelbooru's too; empty: the fetch failed) and marks it tried;
+    /// emits `changed` when the icon differs: `{id}`. NOT_FOUND for an unknown id.
     void setIcon(const QString &id, const QByteArray &iconPng, Reply reply);
     /// Deletes the booru's row and its three secrets (`secretKeys`); saved posts stay. CONFLICT
     /// for Gelbooru and for the default, NOT_FOUND for an unknown id.

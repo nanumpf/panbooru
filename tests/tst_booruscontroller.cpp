@@ -112,7 +112,7 @@ private slots:
         QVERIFY(safe.value("removable").toBool());
         QVERIFY(!safe.value("needsKey").toBool());
         QVERIFY(!safe.value("configured").toBool());
-        QVERIFY(safe.value("icon").toString().startsWith("data:image/png;base64,"));
+        QVERIFY(safe.value("icon").toString().startsWith("image://booru/safebooru.org?r="));
         QVERIFY(byId(c.boorus(), "rule34.xxx").value("needsKey").toBool());
         QCOMPARE(c.defaultBooru(), QString("gelbooru"));
         QCOMPARE(c.entry("safebooru.org").value("name").toString(), QString("Safebooru"));

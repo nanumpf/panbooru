@@ -1,8 +1,8 @@
 import QtQuick
 import Panbooru
 
-// A booru's icon: its favicon (`icon`, a data: URL from BoorusController), or without one the
-// first letter of `name` on a rounded tile.
+// A booru's icon: its favicon (`icon`, an image://booru URL from BoorusController), or without
+// one (or while it can't be shown) the first letter of `name` on a rounded tile.
 Item {
     id: root
 

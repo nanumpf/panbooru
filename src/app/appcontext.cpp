@@ -1,4 +1,5 @@
 #include "appcontext.h"
+#include "booruiconprovider.h"
 
 #include "workspacecontroller.h"
 
@@ -32,6 +33,8 @@ void AppContext::attach(QQmlEngine *engine, AppContext *context)
 {
     engine->setProperty(kProperty, QVariant::fromValue<QObject *>(context));
     engine->setNetworkAccessManagerFactory(&context->m_network);
+    // The booru icons (`image://booru/<id>`); the engine owns the provider.
+    engine->addImageProvider(QStringLiteral("booru"), new BooruIconProvider(context->backend()));
 }
 
 AppContext *AppContext::of(QQmlEngine *engine)

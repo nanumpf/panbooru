@@ -127,6 +127,7 @@ Loaded loadEntries(QSqlDatabase &db)
             e.profile = *profile;
         }
         e.iconPng = q.value(4).toByteArray();
+        e.iconTried = !q.isNull(4);
         entries.append(e);
     }
     if (entries.isEmpty() || entries.first().profile.id != core::kGelbooru)
@@ -429,19 +430,22 @@ void BooruRegistry::add(const core::BooruProfile &profile, const QByteArray &ico
         runWrite(
             backend(), this,
             [id = profile.id, json, iconPng](QSqlDatabase &db) {
+                // No icon is stored as an empty blob, not NULL: the add tried it.
                 return exec(db,
                             QStringLiteral("insert into boorus "
                                            "(id, profile, enabled, is_default, position, icon) "
                                            "values (?, ?, 1, 0, (select coalesce(max(position), 0) "
-                                           "+ 1 from boorus), ?)"),
-                            {id, QString::fromUtf8(json), iconPng});
+                                           "+ 1 from boorus), coalesce(?, zeroblob(0)))"),
+                            {id, QString::fromUtf8(json),
+                             iconPng.isEmpty() ? QVariant(QMetaType(QMetaType::QByteArray))
+                                               : QVariant(iconPng)});
             },
             [this, profile, iconPng, reply, next](bool ok) {
                 if (!ok) {
                     reply(failed());
                     return next();
                 }
-                m_entries.append({profile, true, false, iconPng});
+                m_entries.append({profile, true, false, iconPng, true});
                 publish();
                 reply(Result::success(idJson(profile.id)));
                 next();
@@ -461,8 +465,13 @@ void BooruRegistry::setIcon(const QString &id, const QByteArray &iconPng, Reply 
         runWrite(
             backend(), this,
             [id, iconPng](QSqlDatabase &db) {
-                return exec(db, QStringLiteral("update boorus set icon = ? where id = ?"),
-                            {iconPng, id});
+                // A failed fetch is an empty blob, not NULL, so it isn't tried again.
+                return exec(db,
+                            QStringLiteral(
+                                "update boorus set icon = coalesce(?, zeroblob(0)) where id = ?"),
+                            {iconPng.isEmpty() ? QVariant(QMetaType(QMetaType::QByteArray))
+                                               : QVariant(iconPng),
+                             id});
             },
             [this, id, iconPng, reply, next](bool ok) {
                 if (!ok) {
@@ -470,8 +479,11 @@ void BooruRegistry::setIcon(const QString &id, const QByteArray &iconPng, Reply 
                     return next();
                 }
                 if (Entry *entry = find(id)) {
-                    entry->iconPng = iconPng;
-                    emit changed();
+                    entry->iconTried = true;
+                    if (entry->iconPng != iconPng) {
+                        entry->iconPng = iconPng;
+                        emit changed();
+                    }
                 }
                 reply(Result::success(idJson(id)));
                 next();

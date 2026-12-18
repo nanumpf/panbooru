@@ -62,11 +62,12 @@ public:
 
     /// Fetches the booru's favicon again (as for `add`) and stores it through
     /// BooruRegistry::setIcon, which emits `changed`. Data: {id}. NOT_FOUND for an unknown id;
-    /// any other failure (no icon, not decodable) stores nothing.
+    /// any other failure (no icon, not decodable) stores an empty icon: tried, none.
     void refreshIcon(const QString &id, Reply reply);
     /// Once per run of the app (later calls do nothing): `refreshIcon` in the background for each
-    /// enabled booru without an icon, Gelbooru included. Failures are silent: the letter tile
-    /// stays. The app calls it at start; tests don't, so they never reach a real site.
+    /// enabled booru whose icon was never tried (Gelbooru until its first fetch). Failures are
+    /// silent and remembered: the letter tile stays, and no later start asks again. The app calls
+    /// it at start; tests don't, so they never reach a real site.
     void fetchMissingIcons();
 
 private:

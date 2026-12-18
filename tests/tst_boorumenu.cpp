@@ -2,7 +2,11 @@
 #include "appcontext.h"
 #include "backend/backend.h"
 #include "booruscontroller.h"
+#include "backend/net/gelboorufetcher.h"
+#include "fakehttpserver.h"
+#include "workspacecontroller.h"
 #include "backend/source/booruregistry.h"
+#include "backend/source/boorusetup.h"
 #include "backendtestutil.h"
 #include "core/booruprofile.h"
 
@@ -16,6 +20,7 @@
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 
@@ -32,13 +37,26 @@ class TstBooruMenu : public QObject
     Q_OBJECT
 
     QTemporaryDir m_dir;
+    QTemporaryDir m_settingsDir;
+    /// Every booru the Explore tests reach: no posts, nothing goes out.
+    FakeHttpServer m_gelbooru{[](const FakeRequest &) { return FakeResponse::json(200, "[]"); }};
+    FakeHttpServer m_safebooru{[](const FakeRequest &) { return emptyPosts(); }};
+    FakeHttpServer m_tbib{[](const FakeRequest &) { return emptyPosts(); }};
+
+    static FakeResponse emptyPosts()
+    {
+        FakeResponse r;
+        r.add("Content-Type", "text/xml");
+        r.body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><posts count=\"0\" offset=\"0\"></posts>";
+        return r;
+    }
     std::unique_ptr<panbooru::backend::Backend> m_backend;
     std::unique_ptr<ApiBridge> m_bridge;
     std::unique_ptr<panbooru::app::AppContext> m_context;
     std::unique_ptr<QQmlEngine> m_engine;
     std::vector<std::unique_ptr<QObject>> m_made;
 
-    static QString pngUrl()
+    static QByteArray png()
     {
         QImage image(4, 4, QImage::Format_ARGB32);
         image.fill(Qt::red);
@@ -46,7 +64,22 @@ class TstBooruMenu : public QObject
         QBuffer buffer(&bytes);
         buffer.open(QIODevice::WriteOnly);
         image.save(&buffer, "PNG");
-        return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(bytes.toBase64());
+        return bytes;
+    }
+
+    void setIcon(const QString &id, const QByteArray &bytes)
+    {
+        const auto r = runOn(*m_backend, &panbooru::backend::BooruRegistry::setIcon, id, bytes);
+        QVERIFY2(r.ok, qPrintable(r.message));
+    }
+
+    /// A booru by its id in the table of known sites.
+    static panbooru::core::BooruProfile known(const QString &id)
+    {
+        for (const auto &p : panbooru::core::knownBoorus())
+            if (p.id == id)
+                return p;
+        qFatal("unknown booru");
     }
 
     QObject *make(const QByteArray &qml)
@@ -141,6 +174,9 @@ class TstBooruMenu : public QObject
 private slots:
     void initTestCase()
     {
+        // Keep WorkspaceController's "last workspace" out of the user's settings.
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
         QVERIFY(m_dir.isValid());
         panbooru::backend::DataPaths paths;
         paths.root = m_dir.filePath("data");
@@ -153,6 +189,14 @@ private slots:
         m_context = std::make_unique<panbooru::app::AppContext>(m_backend.get(), m_bridge.get());
         m_engine = std::make_unique<QQmlEngine>();
         panbooru::app::AppContext::attach(m_engine.get(), m_context.get());
+        auto *fetcher = qobject_cast<panbooru::backend::GelbooruFetcher *>(m_backend->fetcher());
+        QVERIFY(fetcher);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("test host override active"));
+        fetcher->setTestHostOverride("gelbooru.com", QUrl(m_gelbooru.baseUrl()));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("test host override active"));
+        fetcher->setTestHostOverride("safebooru.org", QUrl(m_safebooru.baseUrl()));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("test host override active"));
+        fetcher->setTestHostOverride("tbib.org", QUrl(m_tbib.baseUrl()));
     }
 
     void cleanup() { m_made.clear(); }
@@ -269,12 +313,35 @@ private slots:
         QTRY_VERIFY(menuOf(r)->property("opened").toBool());
         QTest::keyClick(r->window(), Qt::Key_Escape);
         QTRY_VERIFY(!menuOf(r)->property("visible").toBool());
-        QVERIFY(r->property("inputItem").value<QQuickItem *>()->hasActiveFocus());
+        // Like the other filter popovers: focus goes back to the button that opened it.
+        QVERIFY(button->hasActiveFocus());
         // A right-click opens it too.
         QTest::mouseClick(r->window(), Qt::RightButton, {},
                           button->mapToScene({button->width() / 2, button->height() / 2})
                               .toPoint());
         QTRY_VERIFY(menuOf(r)->property("opened").toBool());
+    }
+
+    void escapeFromTheFieldReturnsToTheQuery()
+    {
+        // Opened from the booru at the field's left: focus goes back to the query.
+        QQuickItem *r = row(threeBoorus(), "rule34.xxx");
+        QQuickItem *chip = r->findChild<QQuickItem *>("booruChip");
+        QTest::mouseClick(r->window(), Qt::LeftButton, {},
+                          chip->mapToScene({chip->width() / 2, chip->height() / 2}).toPoint());
+        QTRY_VERIFY(menuOf(r)->property("opened").toBool());
+        QTest::keyClick(r->window(), Qt::Key_Escape);
+        QTRY_VERIFY(!menuOf(r)->property("visible").toBool());
+        QVERIFY(r->property("inputItem").value<QQuickItem *>()->hasActiveFocus());
+        // The layers button after it: back to the button.
+        QQuickItem *button = r->findChild<QQuickItem *>("booruButton");
+        QTest::mouseClick(r->window(), Qt::LeftButton, {},
+                          button->mapToScene({button->width() / 2, button->height() / 2})
+                              .toPoint());
+        QTRY_VERIFY(menuOf(r)->property("opened").toBool());
+        QTest::keyClick(r->window(), Qt::Key_Escape);
+        QTRY_VERIFY(!menuOf(r)->property("visible").toBool());
+        QVERIFY(button->hasActiveFocus());
     }
 
     void letterTileWithoutIcon()
@@ -287,11 +354,63 @@ private slots:
         QCOMPARE(letter->property("text").toString(), QString("T"));
         QVERIFY(!tile->findChild<QQuickItem *>("booruImage")->isVisible());
 
+        setIcon("gelbooru", png());
         auto *withIcon = qobject_cast<QQuickItem *>(
-            make("BooruIcon { size: 20; name: 'tbib'; icon: '" + pngUrl().toLatin1() + "' }"));
+            make("BooruIcon { size: 20; name: 'tbib'; icon: 'image://booru/gelbooru?r=1' }"));
         QCOMPARE(withIcon->width(), 20.0);
         QTRY_VERIFY(withIcon->findChild<QQuickItem *>("booruImage")->isVisible());
         QVERIFY(!withIcon->findChild<QQuickItem *>("booruLetter")->isVisible());
+        // An id without an icon keeps the letter.
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("QQuickImage: No icon"));
+        auto *none = qobject_cast<QQuickItem *>(
+            make("BooruIcon { name: 'tbib'; icon: 'image://booru/tbib.org?r=1' }"));
+        QTest::qWait(50);
+        QVERIFY(none->findChild<QQuickItem *>("booruLetter")->isVisible());
+    }
+
+    void qmlFetchesNothingButBooruIcons()
+    {
+        // The engine's network guard: QML loads nothing on its own; the booru icons come from
+        // the image provider.
+        setIcon("gelbooru", png());
+        const QByteArray dataPng = "data:image/png;base64," + png().toBase64();
+        // Each refusal is logged.
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("^data:text/plain.*Access denied"));
+        for (int i = 0; i < 3; ++i)
+            QTest::ignoreMessage(QtWarningMsg,
+                                 QRegularExpression("Network access from QML is disabled"));
+        QObject *root = make("Item {\n"
+                             "property var xhr: ({})\n"
+                             "Image { objectName: 'https'; source: 'https://example.com/a.png' }\n"
+                             "Image { objectName: 'http'; source: 'http://example.com/a.png' }\n"
+                             "Image { objectName: 'dataPng'; source: '" + dataPng + "' }\n"
+                             "Image { objectName: 'booru'; source: 'image://booru/gelbooru?r=2' }\n"
+                             "Loader { objectName: 'component'; source: "
+                             "'data:text/plain,import QtQuick; Item {}' }\n"
+                             "function get(url) {\n"
+                             "  const x = new XMLHttpRequest();\n"
+                             "  x.onreadystatechange = function () {\n"
+                             "    if (x.readyState === XMLHttpRequest.DONE) {\n"
+                             "      const next = Object.assign({}, xhr);\n"
+                             "      next[url] = x.status + ':' + x.responseText; xhr = next; } };\n"
+                             "  x.open('GET', url); x.send(); }\n"
+                             "}");
+        const auto status = [root](const char *name) {
+            return root->findChild<QObject *>(name)->property("status").toInt();
+        };
+        enum { Null, Ready, Loading, Error };
+        QTRY_COMPARE(status("booru"), int(Ready));
+        for (const char *name : {"https", "http", "dataPng"})
+            QTRY_COMPARE_WITH_TIMEOUT(status(name), int(Error), 2000);
+        QTRY_VERIFY(status("component") != int(Loading));
+        QCOMPARE(status("component"), int(Error));
+        QVERIFY(!root->findChild<QObject *>("component")->property("item").value<QObject *>());
+        for (const char *url : {"data:text/plain,hello", "https://example.com/"}) {
+            QVERIFY(QMetaObject::invokeMethod(root, "get", Q_ARG(QVariant, QString(url))));
+            QTRY_VERIFY(root->property("xhr").toMap().contains(url));
+            QVERIFY2(!root->property("xhr").toMap().value(url).toString().contains("hello"), url);
+            QVERIFY2(!root->property("xhr").toMap().value(url).toString().startsWith("200"), url);
+        }
     }
 
     // ---- Settings' Boorus section ----
@@ -456,9 +575,134 @@ private slots:
         QCOMPARE(dialog->property("message").toString(),
                  QString("Saved posts stay in your library."));
         QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+
+        // While a booru is being added, the rows' actions wait.
+        FakeHttpServer hanging([](const FakeRequest &) {
+            FakeResponse r;
+            r.hang = true;
+            return r;
+        });
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("test host override active"));
+        qobject_cast<panbooru::backend::GelbooruFetcher *>(m_backend->fetcher())
+            ->setTestHostOverride("xbooru.com", QUrl(hanging.baseUrl()));
+        auto *controller = m_engine->singletonInstance<BoorusController *>("Panbooru",
+                                                                          "BoorusController");
+        // Make default, Remove and both switches (Gelbooru's is the default's: always off).
+        const auto actions = [section] {
+            QList<QQuickItem *> out;
+            collect(section, [&](QQuickItem *i) {
+                if (!i->isVisible())
+                    return;
+                const QString text = i->property("text").toString();
+                if (i->inherits("QQuickSwitch") ||
+                    (i->inherits("QQuickAbstractButton") &&
+                     (text == QLatin1String("Make default") || text == QLatin1String("Remove"))))
+                    out << i;
+            });
+            return out;
+        };
+        int enabledBefore = 0;
+        for (QQuickItem *i : actions())
+            enabledBefore += i->isEnabled();
+        QCOMPARE(actions().size(), 4);
+        controller->add("xbooru.com", {}, {});
+        QVERIFY(controller->busy());
+        for (QQuickItem *i : actions())
+            QVERIFY2(!i->isEnabled(), qPrintable(i->property("text").toString()));
+        m_backend->service<panbooru::backend::BooruSetup>()->stop();
+        QTRY_VERIFY(!controller->busy());
+        int enabled = 0;
+        for (QQuickItem *i : actions())
+            enabled += i->isEnabled();
+        QCOMPARE(enabled, enabledBefore);
+        QVERIFY(enabledBefore >= 3);
         QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::remove,
                       QString("tbib.org"))
                     .ok);
+    }
+
+    // ---- Explore ----
+
+    void exploreSearchesThePickedBoorus()
+    {
+        using panbooru::backend::BooruRegistry;
+        waitForBoorus(*m_backend);
+        QVERIFY(runOn(*m_backend, &BooruRegistry::add, known("safebooru.org"), QByteArray()).ok);
+        QVERIFY(runOn(*m_backend, &BooruRegistry::add, known("tbib.org"), QByteArray()).ok);
+        WorkspaceController *workspace = m_context->workspace();
+        workspace->createWorkspace("Test", false);
+        QTRY_COMPARE(workspace->phase(), QString("ready"));
+        QObject *root = make("Window { width: 1200; height: 900; visible: true\n"
+                             "ExplorePage { objectName: 'page'; anchors.fill: parent } }");
+        QVERIFY(QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(root)));
+        auto *page = root->findChild<QQuickItem *>("page");
+        auto *row = root->findChild<QQuickItem *>("searchRow");
+        QVERIFY(page && row);
+        QTRY_VERIFY(page->property("ready").toBool());
+        const QString viewId = workspace->activeId();
+        const auto booru = [workspace] {
+            return workspace->activeViewMap().value("booru").toString();
+        };
+        QCOMPARE(booru(), QString("gelbooru"));
+
+        // Picked in the menu: the view moves and searches the new booru at once.
+        QVERIFY(QMetaObject::invokeMethod(row, "booruPicked", Q_ARG(QString, "safebooru.org")));
+        QCOMPARE(booru(), QString("safebooru.org"));
+        QCOMPARE(workspace->activeId(), viewId);
+        QTRY_VERIFY(!m_safebooru.requests().isEmpty());
+        QVERIFY(m_safebooru.requests().first().target.startsWith("/index.php?"));
+
+        auto *unavailable = root->findChild<QQuickItem *>("booruUnavailable");
+        auto *unsupported = root->findChild<QQuickItem *>("booruUnsupported");
+        QVERIFY(unavailable && unsupported);
+        QVERIFY(!unavailable->isVisible());
+        QVERIFY(!unsupported->isVisible());
+        const auto visibleTexts = [](QQuickItem *item) {
+            QStringList out;
+            collect(item, [&](QQuickItem *i) {
+                if (i->isVisible() && i->inherits("QQuickText"))
+                    out << i->property("text").toString();
+            });
+            return out;
+        };
+        const QVariantMap filters{{"rating", QVariantList{}}, {"media", QVariantList{}},
+                                  {"sort", "Newest"}};
+
+        // TBIB has no OR: the title alone, no second line, no button.
+        QVERIFY(QMetaObject::invokeMethod(row, "booruPicked", Q_ARG(QString, "tbib.org")));
+        QVERIFY(QMetaObject::invokeMethod(page, "runSearch", Q_ARG(QVariant, "{cat ~ dog}"),
+                                          Q_ARG(QVariant, filters)));
+        QTRY_VERIFY(unsupported->isVisible());
+        QVERIFY(!unavailable->isVisible());
+        QCOMPARE(visibleTexts(unsupported), QStringList{"TBIB can't run this search"});
+
+        // Switched off: not available, with a way to pick another.
+        QVERIFY(runOn(*m_backend, &BooruRegistry::setEnabled, QString("tbib.org"), false).ok);
+        QVERIFY(QMetaObject::invokeMethod(page, "runSearch", Q_ARG(QVariant, "cat"),
+                                          Q_ARG(QVariant, filters)));
+        QTRY_VERIFY(unavailable->isVisible());
+        QVERIFY(!unsupported->isVisible());
+        QCOMPARE(visibleTexts(unavailable),
+                 (QStringList{"TBIB isn't available", "Choose a booru"}));
+        // The view keeps its booru, shown at the field's left; the button opens the menu.
+        QCOMPARE(booru(), QString("tbib.org"));
+        QVERIFY(row->findChild<QQuickItem *>("booruChip")->isVisible());
+        QQuickItem *choose = nullptr;
+        collect(unavailable, [&](QQuickItem *i) {
+            if (i->inherits("QQuickAbstractButton"))
+                choose = i;
+        });
+        QVERIFY(choose);
+        QTest::mouseClick(qobject_cast<QQuickWindow *>(root), Qt::LeftButton, {},
+                          choose->mapToScene({choose->width() / 2, choose->height() / 2}).toPoint());
+        QTRY_VERIFY(menuOf(row)->property("opened").toBool());
+        // Only the usable boorus: TBIB is off.
+        QCOMPARE(texts(menuOf(row)), (QStringList{"Gelbooru", "Safebooru"}));
+        QMetaObject::invokeMethod(menuOf(row), "close");
+        // A removed booru is named by its id.
+        QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("tbib.org")).ok);
+        QTRY_COMPARE(unavailable->property("title").toString(), QString("tbib.org isn't available"));
+        QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("safebooru.org")).ok);
     }
 };
 

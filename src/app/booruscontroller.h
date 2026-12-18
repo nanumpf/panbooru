@@ -30,7 +30,8 @@ class SourceService;
 ///   busy          an `add` from here is running.
 ///   entry(id)     {id, name, icon}, also for a booru switched off; {} when unknown.
 ///
-/// `icon` is a `data:image/png;base64,...` URL or "". `add` emits `added(id)`, or `keyRequired()`
+/// `icon` is an `image://booru/<id>?r=<revision>` URL (BooruIconProvider; it changes with the
+/// icon) or "". `add` emits `added(id)`, or `keyRequired()`
 /// when the site wants a key and none was typed (the form then shows the key fields), or
 /// `failed(message)` (also at once while busy or without a backend). The other actions emit
 /// `failed(message)` when refused; success shows in the lists.

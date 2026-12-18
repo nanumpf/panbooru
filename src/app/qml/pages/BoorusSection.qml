@@ -57,6 +57,7 @@ ColumnLayout {
                 section.adding = false;
                 section.addError = message;
             } else {
+                // "info" is the toasts' failure tone (the other one is "success").
                 Toasts.show(message, { tone: "info" });
             }
         }
@@ -134,6 +135,7 @@ ColumnLayout {
         title: qsTr("Remove %1?").arg(entry.name || section.removeId)
         message: qsTr("Saved posts stay in your library.")
         confirmText: qsTr("Remove")
+        confirmEnabled: !BoorusController.busy
         danger: true
         onAccepted: BoorusController.remove(section.removeId)
     }
@@ -475,8 +477,11 @@ ColumnLayout {
                 color: Theme.textMuted
                 font.pixelSize: 12
             }
+            // Row actions wait while a booru is being added, so a failure is always told where
+            // it belongs (the add's under the address field, the others as a toast).
             PbButton {
                 visible: br.booru.enabled === true && br.booru.isDefault !== true
+                enabled: !BoorusController.busy
                 text: qsTr("Make default")
                 variant: "quiet"
                 implicitHeight: 30
@@ -484,7 +489,7 @@ ColumnLayout {
             }
             PbSwitch {
                 checked: br.booru.enabled === true
-                enabled: br.booru.isDefault !== true
+                enabled: br.booru.isDefault !== true && !BoorusController.busy
                 Accessible.name: qsTr("Use %1").arg(br.booru.name)
                 onToggled: {
                     BoorusController.setEnabled(br.booru.id, checked);
@@ -513,6 +518,7 @@ ColumnLayout {
                 }
                 PbButton {
                     visible: br.booru.removable === true
+                    enabled: !BoorusController.busy
                     Layout.topMargin: 6
                     text: qsTr("Remove")
                     variant: "danger"

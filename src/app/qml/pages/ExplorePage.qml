@@ -670,20 +670,29 @@ Item {
         return entry && entry.name ? entry.name : id;
     }
 
+    // Two states, so neither changes its button while hidden (a Row resized while its layout is
+    // hidden keeps its old size, and then takes no clicks).
     EmptyState {
-        objectName: "booruEmptyState"
-        visible: page.ready && page.booruProblem && !results.loading && !page.viewerCovers
+        objectName: "booruUnavailable"
+        visible: page.ready && results.errorCode === "BOORU_UNAVAILABLE" && !results.loading
+                 && !page.viewerCovers
         anchors.horizontalCenter: parent.horizontalCenter
         y: gallery.headerHeight + 80
         width: Math.min(parent.width - 48, 360)
-        title: results.errorCode === "BOORU_UNAVAILABLE" ? qsTr("%1 isn't available").arg(page.booruName)
-                                                          : qsTr("%1 can't run this search").arg(page.booruName)
-        description: results.errorCode === "BOORU_UNSUPPORTED" ? qsTr("It doesn't support OR groups.") : ""
+        title: qsTr("%1 isn't available").arg(page.booruName)
         PbButton {
-            visible: results.errorCode === "BOORU_UNAVAILABLE"
             text: qsTr("Choose a booru")
             onClicked: search.openBooruMenu()
         }
+    }
+    EmptyState {
+        objectName: "booruUnsupported"
+        visible: page.ready && results.errorCode === "BOORU_UNSUPPORTED" && !results.loading
+                 && !page.viewerCovers
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: gallery.headerHeight + 80
+        width: Math.min(parent.width - 48, 360)
+        title: qsTr("%1 can't run this search").arg(page.booruName)
     }
 
     // Resolving posted days can take a few seconds the first time.
@@ -709,6 +718,7 @@ Item {
 
     SearchRow {
         id: search
+        objectName: "searchRow"
         x: page.rowMargin
         // Hidden: above the window's top edge, past the status bar the shell is inset from.
         y: page.searchHidden && !gallery.selecting

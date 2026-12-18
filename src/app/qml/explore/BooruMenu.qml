@@ -4,10 +4,10 @@ import Panbooru
 
 // The booru menu of the search field: one row per usable booru (icon and name), a check mark on
 // the one the view searches. Nothing else. Up/Down move, Enter or Space picks, Escape closes
-// and gives focus back to `opener` (the search field). Appears and closes without animation.
+// and gives focus back to `opener` (Popover). Appears and closes without animation.
 //
-//   BooruMenu { boorus: BoorusController.usable; current: view.booru; opener: field
-//               onPicked: id => ... }     button.onClicked: menu.toggle(button)
+//   BooruMenu { boorus: BoorusController.usable; current: view.booru; onPicked: id => ... }
+//   button.onClicked: menu.toggle(button)
 Popover {
     id: root
 

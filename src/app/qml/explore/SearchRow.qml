@@ -327,14 +327,22 @@ Item {
         if (booruPop.visible)
             return;
         dismissed = true;
-        booruPop.openFor(booruChip.visible ? booruChip : booruButton.visible ? booruButton : shell);
+        toggleBooruMenu(booruChip.visible ? booruChip : booruButton.visible ? booruButton : shell);
+    }
+
+    /// Opens (or closes) the booru menu at `anchor`. Escape gives focus back like the other filter
+    /// popovers: to the button that opened it, or to the query when opened from inside the field.
+    function toggleBooruMenu(anchor) {
+        if (!booruPop.visible)
+            booruPop.opener = anchor === booruChip || anchor === shell ? input : anchor;
+        booruPop.toggle(anchor);
     }
 
     /// Phone layout: open one filter's popover from the filters sheet (`which`: booru, rating,
     /// date, sort, media, options).
     function openFilter(which, anchor) {
         switch (which) {
-        case "booru": booruPop.toggle(anchor); break;
+        case "booru": toggleBooruMenu(anchor); break;
         case "rating": ratingPop.toggle(anchor); break;
         case "date": root.today = MediaLogic.today(); datePop.toggle(anchor); break;
         case "sort": sortPop.toggle(anchor); break;
@@ -516,7 +524,7 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onPressed: root.dismissed = true
-                        onClicked: booruPop.toggle(booruChip)
+                        onClicked: root.toggleBooruMenu(booruChip)
                     }
                 }
 
@@ -741,12 +749,12 @@ Item {
                     active: booruPop.visible
                     focusPolicy: Qt.TabFocus
                     onPressed: root.dismissed = true
-                    onClicked: booruPop.toggle(booruButton)
+                    onClicked: root.toggleBooruMenu(booruButton)
                     TapHandler {
                         acceptedButtons: Qt.RightButton
                         onTapped: {
                             root.dismissed = true;
-                            booruPop.toggle(booruButton);
+                            root.toggleBooruMenu(booruButton);
                         }
                     }
                 }
@@ -987,7 +995,6 @@ Item {
         id: booruPop
         boorus: root.boorus
         current: root.booru
-        opener: input
         onOpened: Layers.push(booruPop, function () { booruPop.closeExplicit(); })
         onClosed: Layers.remove(booruPop)
         onPicked: id => {

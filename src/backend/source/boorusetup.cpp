@@ -533,16 +533,17 @@ void BooruSetup::refreshIcon(const QString &id, Reply reply)
             return;
         }
         fetchFavicon(profile->siteHost, [this, id, reply](QByteArray png) {
-            if (png.isEmpty()) {
-                reply(Result::error(QStringLiteral("UPSTREAM_UNAVAILABLE"),
-                                    QStringLiteral("No icon")));
-                return;
-            }
             if (!m_registry) {
                 reply(Result::internal(QStringLiteral("The boorus are not available")));
                 return;
             }
-            m_registry->setIcon(id, png, reply);
+            if (!png.isEmpty())
+                return m_registry->setIcon(id, png, reply);
+            // Remembered, so later starts don't ask again.
+            m_registry->setIcon(id, {}, [reply](const Result &) {
+                reply(Result::error(QStringLiteral("UPSTREAM_UNAVAILABLE"),
+                                    QStringLiteral("No icon")));
+            });
         });
     });
 }
@@ -554,7 +555,7 @@ void BooruSetup::fetchMissingIcons()
     m_iconsAsked = true;
     m_registry->whenLoaded([this] {
         for (const BooruRegistry::Entry &e : m_registry->entries())
-            if (e.enabled && e.iconPng.isEmpty())
+            if (e.enabled && !e.iconTried)
                 refreshIcon(e.profile.id, [](const Result &) {});
     });
 }

@@ -868,25 +868,59 @@ private slots:
         fetcher->setTestHostOverride("safebooru.org", QUrl(safebooruServer.baseUrl()));
         fetcher->setTestHostOverride("tbib.org", QUrl(tbibServer.baseUrl()));
         auto *registry = tb.svc<BooruRegistry>();
-        // Safebooru has its icon; TBIB has none.
+        // Both were added, so both had their fetch: Safebooru got an icon, TBIB none.
         QVERIFY(tb.run(&BooruRegistry::add, knownBooru("safebooru.org"), pngIcon(32)).ok);
         QVERIFY(tb.run(&BooruRegistry::add, knownBooru("tbib.org"), QByteArray()).ok);
         auto *setup = tb.svc<BooruSetup>();
         setup->fetchMissingIcons();
         setup->fetchMissingIcons(); // once per start
-        const auto iconOf = [registry](const QString &id) {
+        const auto entryOf = [registry](const QString &id) {
             for (const BooruRegistry::Entry &e : registry->entries())
                 if (e.profile.id == id)
-                    return e.iconPng;
-            return QByteArray();
+                    return e;
+            return BooruRegistry::Entry();
         };
-        QTRY_VERIFY(!iconOf("gelbooru").isEmpty());
-        QTRY_VERIFY(!iconOf("tbib.org").isEmpty());
-        QCOMPARE(iconOf("safebooru.org"), pngIcon(32));
+        QTRY_VERIFY(!entryOf("gelbooru").iconPng.isEmpty());
+        QVERIFY(entryOf("gelbooru").iconTried);
+        QCOMPARE(entryOf("safebooru.org").iconPng, pngIcon(32));
         QTest::qWait(100);
         QCOMPARE(gelbooruServer.requests().size(), 1);
-        QCOMPARE(tbibServer.requests().size(), 1);
+        QCOMPARE(tbibServer.requests().size(), 0);
         QCOMPARE(safebooruServer.requests().size(), 0);
+        QVERIFY(entryOf("tbib.org").iconPng.isEmpty());
+    }
+
+    void aFailedIconIsNotAskedForAgain()
+    {
+        QTemporaryDir dir;
+        const DataPaths paths{dir.path() + "/data", dir.path() + "/cache"};
+        FakeBooru gelbooru;
+        gelbooru.icon.status = 404;
+        FakeHttpServer server([&](const FakeRequest &r) { return gelbooru.answer(r); });
+        const auto start = [&] {
+            auto backend = std::make_unique<Backend>(paths);
+            QString err;
+            if (!backend->open(&err))
+                qFatal("backend open failed: %s", qPrintable(err));
+            waitForBoorus(*backend);
+            qobject_cast<GelbooruFetcher *>(backend->fetcher())
+                ->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+            backend->service<BooruSetup>()->fetchMissingIcons();
+            return backend;
+        };
+        {
+            auto backend = start();
+            auto *registry = backend->service<BooruRegistry>();
+            QTRY_VERIFY(registry->entries().first().iconTried);
+            QVERIFY(registry->entries().first().iconPng.isEmpty());
+            QCOMPARE(server.requests().size(), 1);
+        }
+        {
+            auto backend = start();
+            QVERIFY(backend->service<BooruRegistry>()->entries().first().iconTried);
+            QTest::qWait(200);
+            QCOMPARE(server.requests().size(), 1);
+        }
     }
 };
 

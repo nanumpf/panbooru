@@ -34,8 +34,9 @@ public:
     /// Created on first use, kept across QML reloads (it holds the open workspace).
     WorkspaceController *workspace();
 
-    /// Makes `context` what `engine` works on, and cuts the engine off the network (all traffic
-    /// goes through the backend). Call it right after creating the engine, before loading QML.
+    /// Makes `context` what `engine` works on, cuts the engine off the network (all traffic
+    /// goes through the backend) and installs the `image://booru` icons (BooruIconProvider).
+    /// Call it right after creating the engine, before loading QML.
     static void attach(QQmlEngine *engine, AppContext *context);
     static AppContext *of(QQmlEngine *engine);
     /// The context of the engine that created `object` (null outside QML).

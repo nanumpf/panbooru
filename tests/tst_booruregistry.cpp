@@ -660,9 +660,32 @@ private slots:
         QCOMPARE(lib.registry()->entries()[1].iconPng, tbib);
         QCOMPARE(runOn(*lib.backend, &BooruRegistry::setIcon, QString("xbooru.com"), tbib).code,
                  QStringLiteral("NOT_FOUND"));
+        // The same icon again changes nothing.
+        QVERIFY(runOn(*lib.backend, &BooruRegistry::setIcon, QString("tbib.org"), tbib).ok);
+        QCOMPARE(changes, 2);
         lib.open();
         QCOMPARE(lib.registry()->entries()[0].iconPng, gelbooru);
         QCOMPARE(lib.registry()->entries()[1].iconPng, tbib);
+    }
+
+    void iconTriedSurvivesAReload()
+    {
+        Library lib;
+        lib.open();
+        // Gelbooru starts untried; an added booru was tried by its add, with or without icon.
+        QVERIFY(lib.add(knownBooru("tbib.org")).ok);
+        QVERIFY(!lib.registry()->entries()[0].iconTried);
+        QVERIFY(lib.registry()->entries()[1].iconTried);
+        // A failed fetch: tried, no icon, no change signalled.
+        int changes = 0;
+        connect(lib.registry(), &BooruRegistry::changed, this, [&] { ++changes; });
+        QVERIFY(runOn(*lib.backend, &BooruRegistry::setIcon, QString("gelbooru"), QByteArray()).ok);
+        QCOMPARE(changes, 0);
+        QVERIFY(lib.registry()->entries()[0].iconTried);
+        lib.open();
+        QVERIFY(lib.registry()->entries()[0].iconTried);
+        QVERIFY(lib.registry()->entries()[0].iconPng.isEmpty());
+        QVERIFY(lib.registry()->entries()[1].iconTried);
     }
 
     void refusedWhileInMaintenance()

@@ -1,5 +1,6 @@
 #include "booruscontroller.h"
 #include "appcontext.h"
+#include "booruiconprovider.h"
 
 #include "backend/secretstore.h"
 #include "backend/source/booruregistry.h"
@@ -55,10 +56,7 @@ void BoorusController::refresh()
         const bool safe = appBackend()->safeMode();
         for (const BooruRegistry::Entry &e : r->entries()) {
             const QString &id = e.profile.id;
-            const QString icon = e.iconPng.isEmpty()
-                                     ? QString()
-                                     : QStringLiteral("data:image/png;base64,") +
-                                           QString::fromLatin1(e.iconPng.toBase64());
+            const QString icon = BooruIconProvider::urlFor(id, e.iconPng);
             const QVariantMap brief{{QStringLiteral("id"), id},
                                     {QStringLiteral("name"), e.profile.name},
                                     {QStringLiteral("icon"), icon}};
