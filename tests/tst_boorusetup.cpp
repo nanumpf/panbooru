@@ -814,6 +814,80 @@ private slots:
             s.tb.run(&SourceService::validateSettingsOn, QString("nowhere.net"), kUser, kKey).code,
             QString("NOT_FOUND"));
     }
+
+    // ---- an icon fetched later (Gelbooru's, or one missing since the add) ----
+
+    void refreshIconStoresGelbooruIcon()
+    {
+        Setup s({"gelbooru.com"});
+        QSignalSpy changed(s.registry(), &BooruRegistry::changed);
+        const Result r = s.tb.run(&BooruSetup::refreshIcon, QString("gelbooru"));
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(changed.count(), 1);
+        QImage icon;
+        QVERIFY(icon.loadFromData(s.entry("gelbooru")->iconPng, "PNG"));
+        QCOMPARE(icon.size(), QSize(32, 32));
+        // One request, for the favicon alone.
+        QCOMPARE(s.server.requests().size(), 1);
+        QCOMPARE(s.server.requests().first().target, QByteArray("/favicon.ico"));
+    }
+
+    void refreshIconFailureKeepsTheLetterTile_data()
+    {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<QByteArray>("body");
+        QTest::newRow("404") << 404 << QByteArray("nope");
+        QTest::newRow("not an image") << 200 << QByteArray("<html>not an icon</html>");
+        QTest::newRow("png of 512 px") << 200 << pngIcon(512);
+    }
+    void refreshIconFailureKeepsTheLetterTile()
+    {
+        QFETCH(int, status);
+        QFETCH(QByteArray, body);
+        Setup s({"gelbooru.com"});
+        s.site.icon = FakeBooru::iconResponse(body);
+        s.site.icon.status = status;
+        QSignalSpy changed(s.registry(), &BooruRegistry::changed);
+        const Result r = s.tb.run(&BooruSetup::refreshIcon, QString("gelbooru"));
+        QVERIFY(!r.ok);
+        QVERIFY(s.entry("gelbooru")->iconPng.isEmpty());
+        QCOMPARE(changed.count(), 0);
+        QCOMPARE(s.tb.run(&BooruSetup::refreshIcon, QString("nowhere.net")).code,
+                 QString("NOT_FOUND"));
+    }
+
+    void missingIconsAreFetchedOncePerStart()
+    {
+        TestBackend tb;
+        FakeBooru gelbooru, safebooru, tbib;
+        FakeHttpServer gelbooruServer([&](const FakeRequest &r) { return gelbooru.answer(r); });
+        FakeHttpServer safebooruServer([&](const FakeRequest &r) { return safebooru.answer(r); });
+        FakeHttpServer tbibServer([&](const FakeRequest &r) { return tbib.answer(r); });
+        auto *fetcher = qobject_cast<GelbooruFetcher *>(tb.backend->fetcher());
+        fetcher->setTestHostOverride("gelbooru.com", QUrl(gelbooruServer.baseUrl()));
+        fetcher->setTestHostOverride("safebooru.org", QUrl(safebooruServer.baseUrl()));
+        fetcher->setTestHostOverride("tbib.org", QUrl(tbibServer.baseUrl()));
+        auto *registry = tb.svc<BooruRegistry>();
+        // Safebooru has its icon; TBIB has none.
+        QVERIFY(tb.run(&BooruRegistry::add, knownBooru("safebooru.org"), pngIcon(32)).ok);
+        QVERIFY(tb.run(&BooruRegistry::add, knownBooru("tbib.org"), QByteArray()).ok);
+        auto *setup = tb.svc<BooruSetup>();
+        setup->fetchMissingIcons();
+        setup->fetchMissingIcons(); // once per start
+        const auto iconOf = [registry](const QString &id) {
+            for (const BooruRegistry::Entry &e : registry->entries())
+                if (e.profile.id == id)
+                    return e.iconPng;
+            return QByteArray();
+        };
+        QTRY_VERIFY(!iconOf("gelbooru").isEmpty());
+        QTRY_VERIFY(!iconOf("tbib.org").isEmpty());
+        QCOMPARE(iconOf("safebooru.org"), pngIcon(32));
+        QTest::qWait(100);
+        QCOMPARE(gelbooruServer.requests().size(), 1);
+        QCOMPARE(tbibServer.requests().size(), 1);
+        QCOMPARE(safebooruServer.requests().size(), 0);
+    }
 };
 
 QTEST_GUILESS_MAIN(TstBooruSetup)

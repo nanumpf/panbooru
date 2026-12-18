@@ -67,6 +67,11 @@ public:
     }
 };
 
+DestinationOptions gelbooruOptions()
+{
+    return DestinationOptions::forProfile(core::gelbooruProfile());
+}
+
 /// A backend over a data dir that outlives it, so a test can reopen the same library.
 struct Library {
     QTemporaryDir dir;
@@ -146,7 +151,7 @@ private slots:
         QCOMPARE(lib.registry()->defaultBooru(true), QStringLiteral("gelbooru"));
         QCOMPARE(lib.registry()->profile("gelbooru"), core::gelbooruProfile());
         QVERIFY(!lib.registry()->profile("xbooru.com"));
-        QCOMPARE(lib.fetcher->destinations, QList<DestinationOptions>{DestinationOptions()});
+        QCOMPARE(lib.fetcher->destinations, QList<DestinationOptions>{gelbooruOptions()});
     }
 
     void storesAndReloads()
@@ -286,19 +291,19 @@ private slots:
         QVERIFY(lib.add(knownBooru("tbib.org")).ok);
         const auto rule34 = DestinationOptions::forProfile(knownBooru("rule34.xxx"));
         const auto tbib = DestinationOptions::forProfile(knownBooru("tbib.org"));
-        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, rule34, tbib}));
+        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{gelbooruOptions(), rule34, tbib}));
         QCOMPARE(atSignal, lib.fetcher->destinations);
         QCOMPARE(changes, 2);
 
         QVERIFY(lib.setEnabled("rule34.xxx", false).ok);
         auto mediaOnly = rule34;
         mediaOnly.mediaOnly = true;
-        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, mediaOnly, tbib}));
+        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{gelbooruOptions(), mediaOnly, tbib}));
         QCOMPARE(atSignal, lib.fetcher->destinations);
 
         QVERIFY(lib.setDefault("tbib.org").ok);
         QVERIFY(lib.setEnabled("gelbooru", false).ok);
-        DestinationOptions gelbooruMedia;
+        DestinationOptions gelbooruMedia = gelbooruOptions();
         gelbooruMedia.mediaOnly = true;
         QCOMPARE(lib.fetcher->destinations,
                  (QList<DestinationOptions>{gelbooruMedia, mediaOnly, tbib}));
@@ -320,21 +325,21 @@ private slots:
         const auto tbib = DestinationOptions::forProfile(knownBooru("tbib.org"));
         const auto hypno = DestinationOptions::forProfile(knownBooru("hypnohub.net"));
         QVERIFY(lib.registry()->setProbe(knownBooru("hypnohub.net")));
-        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbib, hypno}));
+        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{gelbooruOptions(), tbib, hypno}));
         QVERIFY(!lib.registry()->profile("hypnohub.net"));
         // Other changes keep the probe.
         QVERIFY(lib.setEnabled("tbib.org", false).ok);
         auto tbibMedia = tbib;
         tbibMedia.mediaOnly = true;
-        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbibMedia, hypno}));
+        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{gelbooruOptions(), tbibMedia, hypno}));
         QVERIFY(lib.registry()->setProbe(std::nullopt));
-        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbibMedia}));
+        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{gelbooruOptions(), tbibMedia}));
         // An unreadable candidate widens nothing.
         auto bad = knownBooru("hypnohub.net");
         bad.apiHost = "evil.example";
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Refused a booru candidate"));
         QVERIFY(!lib.registry()->setProbe(bad));
-        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbibMedia}));
+        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{gelbooruOptions(), tbibMedia}));
         lib.open();
         QCOMPARE(lib.ids(), (QStringList{"gelbooru", "tbib.org"}));
     }
@@ -408,7 +413,7 @@ private slots:
         lib.open();
         QCOMPARE(lib.ids(), (QStringList{"gelbooru", "tbib.org"}));
         const auto tbib = DestinationOptions::forProfile(knownBooru("tbib.org"));
-        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbib}));
+        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{gelbooruOptions(), tbib}));
         // An unreadable row keeps its id.
         core::BooruProfile broken = knownBooru("tbib.org");
         broken.id = broken.siteHost = broken.apiHost = "broken.org";
@@ -543,10 +548,10 @@ private slots:
         waitForBoorus(*lib.backend);
         auto tbibMedia = tbib;
         tbibMedia.mediaOnly = true;
-        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbibMedia}));
+        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{gelbooruOptions(), tbibMedia}));
         // Once loaded, a probe is checked and published.
         QVERIFY(lib.registry()->setProbe(knownBooru("hypnohub.net")));
-        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, tbibMedia, hypno}));
+        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{gelbooruOptions(), tbibMedia, hypno}));
     }
 
     void skippedRowsKeepTheirIdsAndHosts()
@@ -636,7 +641,28 @@ private slots:
         QVERIFY(!lib.registry()->entries()[1].enabled);
         auto sub = DestinationOptions::forProfile(*lib.registry()->profile("sub.tbib.org"));
         sub.mediaOnly = true;
-        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{{}, sub}));
+        QCOMPARE(lib.fetcher->destinations, (QList<DestinationOptions>{gelbooruOptions(), sub}));
+    }
+
+    void setIconStoresAndReloads()
+    {
+        Library lib;
+        lib.open();
+        QVERIFY(lib.add(knownBooru("tbib.org")).ok);
+        int changes = 0;
+        connect(lib.registry(), &BooruRegistry::changed, this, [&] { ++changes; });
+        const QByteArray gelbooru("\x89PNG gelbooru", 13);
+        const QByteArray tbib("\x89PNG tbib", 9);
+        QVERIFY(runOn(*lib.backend, &BooruRegistry::setIcon, QString("gelbooru"), gelbooru).ok);
+        QVERIFY(runOn(*lib.backend, &BooruRegistry::setIcon, QString("tbib.org"), tbib).ok);
+        QCOMPARE(changes, 2);
+        QCOMPARE(lib.registry()->entries()[0].iconPng, gelbooru);
+        QCOMPARE(lib.registry()->entries()[1].iconPng, tbib);
+        QCOMPARE(runOn(*lib.backend, &BooruRegistry::setIcon, QString("xbooru.com"), tbib).code,
+                 QStringLiteral("NOT_FOUND"));
+        lib.open();
+        QCOMPARE(lib.registry()->entries()[0].iconPng, gelbooru);
+        QCOMPARE(lib.registry()->entries()[1].iconPng, tbib);
     }
 
     void refusedWhileInMaintenance()

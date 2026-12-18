@@ -7,6 +7,7 @@
 #include "backendtestutil.h"
 #include "fakehttpserver.h"
 #include "booruscontroller.h"
+#include "settingscontroller.h"
 #include "core/booruprofile.h"
 
 #include <QBuffer>
@@ -278,6 +279,36 @@ private slots:
                  (QStringList{"configured", "enabled", "icon", "id", "isDefault", "name",
                               "needsKey", "removable"}));
         QCOMPARE(QStringList(c.entry("rule34.xxx").keys()), (QStringList{"icon", "id", "name"}));
+    }
+
+    void credentialsPerBooru()
+    {
+        // Settings' credential fields work on one booru each (SettingsController::booru).
+        TestBackend tb;
+        addBooru(tb, "rule34.xxx");
+        storeKey(tb, "rule34.xxx");
+        SettingsController rule34(tb.backend.get());
+        QCOMPARE(rule34.booru(), QString("gelbooru"));
+        rule34.setBooru("rule34.xxx");
+        SettingsController gelbooru(tb.backend.get());
+        rule34.refresh();
+        gelbooru.refresh();
+        QTRY_VERIFY(rule34.configured());
+        QVERIFY(!gelbooru.configured());
+        QSignalSpy cleared(&rule34, &SettingsController::cleared);
+        rule34.clear();
+        QVERIFY(rule34.saving());
+        QTRY_COMPARE(cleared.count(), 1);
+        QVERIFY(!rule34.configured());
+        QVERIFY(tb.backend->secrets().get(secretKeys("rule34.xxx").apiKey).isEmpty());
+        // An unknown booru fails the check and stores nothing.
+        SettingsController nowhere(tb.backend.get());
+        nowhere.setBooru("nowhere.net");
+        QSignalSpy failed(&nowhere, &SettingsController::validationFailed);
+        nowhere.validate(kUser, kKey);
+        QTRY_COMPARE(failed.count(), 1);
+        QVERIFY(!nowhere.validating());
+        QVERIFY(tb.backend->secrets().get(secretKeys("nowhere.net").apiKey).isEmpty());
     }
 };
 

@@ -29,8 +29,14 @@ import Panbooru
 //
 // The field colors the query (QueryHighlighter): tags by category, OR marks, meta-tags, and broken
 // syntax underlined. Categories come from suggestions and from `categoryLookup(names, done)`,
-// which the page sets: `done({name: category})`. `localSyntax` also flags what the local search
-// cannot apply.
+// which the page sets: `done({name: category})`; they are kept per `booru`. `localSyntax` also
+// flags what the local search cannot apply.
+//
+// Booru (Explore): `booru` is the view's, `boorus` the usable ones (BoorusController.usable),
+// `defaultBooru` the default. The layers icon, the first filter icon, opens the booru menu on a
+// click or right-click; it is hidden while fewer than two boorus are usable. A view on another
+// booru than the default shows that booru's icon and name at the field's left (not part of the
+// query); a click on them opens the same menu. Picking another booru emits `booruPicked(id)`.
 Item {
     id: root
 
@@ -53,7 +59,22 @@ Item {
     property var suggestions: []
     property var categoryLookup: null
     property bool localSyntax: false
-    property var tagCategories: ({})     // learned {name: category}; "unknown" once looked up
+    // Learned categories per booru: {booru: {name: category}}; "unknown" once looked up.
+    property var categoryCache: ({})
+    readonly property var tagCategories: categoryCache[booru] || ({})
+    property string booru: ""
+    property var boorus: []
+    property string defaultBooru: ""
+    /// {id, name, icon} of `booru`: from `boorus`, else BoorusController (switched off), else its id.
+    readonly property var booruEntry: {
+        for (const b of boorus || [])
+            if (b.id === booru)
+                return b;
+        const known = booru !== "" ? (BoorusController.boorus, BoorusController.entry(booru)) : null;
+        return known && known.id ? known : { id: booru, name: booru, icon: "" };
+    }
+    readonly property bool showBooruChoice: (boorus || []).length >= 2
+    readonly property bool showBooruChip: booru !== "" && booru !== defaultBooru
     property bool selecting: false
     property int selectedCount: 0
     property bool allQuery: false
@@ -83,7 +104,7 @@ Item {
     readonly property string blacklistLabel: blacklistState === "off" ? qsTr("Blacklist off")
                                                                       : qsTr("Blacklist on")
     readonly property bool menuOpen: ratingPop.visible || sortPop.visible || mediaPop.visible
-                                     || datePop.visible || optionsPop.visible
+                                     || datePop.visible || optionsPop.visible || booruPop.visible
     readonly property bool fieldFocused: input.activeFocus
     readonly property bool dirty: draft.trim() !== initialQuery.trim()
         || draftRating.join("\0") !== appliedRating.join("\0")
@@ -107,6 +128,7 @@ Item {
     signal moreRequested(Item anchor)   // phone layout: the selection bar's ⋮
     signal datesStaged(string from, string to)
     signal blacklistToggleRequested()   // "Blacklist on" / "Blacklist off" clicked
+    signal booruPicked(string id)       // another booru picked in the booru menu
 
     property string draft: ""
     property var draftRating: ratingChoices.slice()
@@ -158,6 +180,12 @@ Item {
         categoryTimer.restart();
     }
 
+    function learnCategories(forBooru, categories) {
+        const next = Object.assign({}, categoryCache);
+        next[forBooru] = categories;
+        categoryCache = next;
+    }
+
     onSuggestionsChanged: {
         let next = null;
         for (const s of suggestions || []) {
@@ -167,8 +195,9 @@ Item {
             }
         }
         if (next)
-            tagCategories = next;
+            learnCategories(booru, next);
     }
+    onBooruChanged: categoryTimer.restart()
 
     // Looks up the categories of the query's tags, except the one still being typed at the caret.
     Timer {
@@ -186,11 +215,12 @@ Item {
         const names = QuerySyntax.tags(text).filter(n => !(n in tagCategories) && !(typing && n === word.name));
         if (names.length === 0)
             return;
+        const forBooru = booru;
         categoryLookup(names.slice(0, 50), function (found) {
-            const next = Object.assign({}, root.tagCategories);
+            const next = Object.assign({}, root.categoryCache[forBooru] || {});
             for (const n of names.slice(0, 50))
                 next[n] = (found && found[n]) || "unknown";
-            root.tagCategories = next;
+            root.learnCategories(forBooru, next);
         });
     }
 
@@ -219,6 +249,7 @@ Item {
 
     function closePopovers() {
         ratingPop.close(); sortPop.close(); mediaPop.close(); datePop.close(); optionsPop.close();
+        booruPop.close();
     }
 
     function toggleChoice(choices, selected, choice) {
@@ -290,10 +321,20 @@ Item {
         onDraftEdited();
     }
 
-    /// Phone layout: open one filter's popover from the filters sheet (`which`: rating, date,
-    /// sort, media, options).
+    /// Opens the booru menu at the booru shown at the field's left, else the layers icon (the
+    /// "Choose a booru" button of an unavailable booru's empty state).
+    function openBooruMenu() {
+        if (booruPop.visible)
+            return;
+        dismissed = true;
+        booruPop.openFor(booruChip.visible ? booruChip : booruButton.visible ? booruButton : shell);
+    }
+
+    /// Phone layout: open one filter's popover from the filters sheet (`which`: booru, rating,
+    /// date, sort, media, options).
     function openFilter(which, anchor) {
         switch (which) {
+        case "booru": booruPop.toggle(anchor); break;
         case "rating": ratingPop.toggle(anchor); break;
         case "date": root.today = MediaLogic.today(); datePop.toggle(anchor); break;
         case "sort": sortPop.toggle(anchor); break;
@@ -427,6 +468,57 @@ Item {
                 anchors.leftMargin: 14
                 anchors.rightMargin: 4
                 spacing: 2
+
+                // The view's booru when it isn't the default: icon and name, then a hairline.
+                // Not part of the query; a click opens the booru menu.
+                Item {
+                    id: booruChip
+                    objectName: "booruChip"
+                    visible: root.showBooruChip
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.rightMargin: 8
+                    implicitWidth: booruChipRow.implicitWidth + 9
+                    implicitHeight: 26
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Booru: %1").arg(root.booruEntry.name)
+                    Accessible.onPressAction: root.openBooruMenu()
+                    Row {
+                        id: booruChipRow
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 6
+                        BooruIcon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            icon: root.booruEntry.icon || ""
+                            name: root.booruEntry.name || ""
+                        }
+                        Text {
+                            objectName: "booruChipName"
+                            textFormat: Text.PlainText
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.min(implicitWidth, Shell.compact ? 96 : 180)
+                            elide: Text.ElideRight
+                            text: root.booruEntry.name || ""
+                            color: booruChipArea.containsMouse || booruPop.visible ? Theme.text : Theme.textMuted
+                            font.pixelSize: Theme.fontSize
+                            font.family: Theme.fontFamily
+                        }
+                    }
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 1
+                        height: 18
+                        color: Theme.fieldBorder
+                    }
+                    MouseArea {
+                        id: booruChipArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onPressed: root.dismissed = true
+                        onClicked: booruPop.toggle(booruChip)
+                    }
+                }
 
                 // A single-line TextEdit (not TextInput) so QueryHighlighter can color the query;
                 // the Flickable scrolls it horizontally to keep the caret in view.
@@ -639,7 +731,28 @@ Item {
 
                 // Embedded filters.
                 IconButton {
+                    id: booruButton
+                    objectName: "booruButton"
+                    visible: root.showBooruChoice && !Shell.compact
+                    iconName: "layers"
+                    label: qsTr("Booru")
+                    iconSize: 17
+                    implicitWidth: 30; implicitHeight: 30
+                    active: booruPop.visible
+                    focusPolicy: Qt.TabFocus
+                    onPressed: root.dismissed = true
+                    onClicked: booruPop.toggle(booruButton)
+                    TapHandler {
+                        acceptedButtons: Qt.RightButton
+                        onTapped: {
+                            root.dismissed = true;
+                            booruPop.toggle(booruButton);
+                        }
+                    }
+                }
+                IconButton {
                     id: ratingButton
+                    objectName: "ratingButton"
                     visible: root.showRating && !Shell.compact
                     iconName: "rating"
                     label: qsTr("Rating")
@@ -870,6 +983,19 @@ Item {
     }
 
     // ---- filter popovers ----
+    BooruMenu {
+        id: booruPop
+        boorus: root.boorus
+        current: root.booru
+        opener: input
+        onOpened: Layers.push(booruPop, function () { booruPop.closeExplicit(); })
+        onClosed: Layers.remove(booruPop)
+        onPicked: id => {
+            if (id !== root.booru)
+                root.booruPicked(id);
+        }
+    }
+
     Popover {
         id: ratingPop
         onOpened: Layers.push(ratingPop, function () { ratingPop.closeExplicit(); })

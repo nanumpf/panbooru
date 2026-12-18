@@ -125,8 +125,8 @@ Loaded loadEntries(QSqlDatabase &db)
                 continue;
             }
             e.profile = *profile;
-            e.iconPng = q.value(4).toByteArray();
         }
+        e.iconPng = q.value(4).toByteArray();
         entries.append(e);
     }
     if (entries.isEmpty() || entries.first().profile.id != core::kGelbooru)
@@ -444,6 +444,36 @@ void BooruRegistry::add(const core::BooruProfile &profile, const QByteArray &ico
                 m_entries.append({profile, true, false, iconPng});
                 publish();
                 reply(Result::success(idJson(profile.id)));
+                next();
+            });
+    });
+}
+
+void BooruRegistry::setIcon(const QString &id, const QByteArray &iconPng, Reply reply)
+{
+    enqueue([this, id, iconPng, reply](std::function<void()> next) {
+        if (refuseWrite(reply))
+            return next();
+        if (!find(id)) {
+            reply(notFound());
+            return next();
+        }
+        runWrite(
+            backend(), this,
+            [id, iconPng](QSqlDatabase &db) {
+                return exec(db, QStringLiteral("update boorus set icon = ? where id = ?"),
+                            {iconPng, id});
+            },
+            [this, id, iconPng, reply, next](bool ok) {
+                if (!ok) {
+                    reply(failed());
+                    return next();
+                }
+                if (Entry *entry = find(id)) {
+                    entry->iconPng = iconPng;
+                    emit changed();
+                }
+                reply(Result::success(idJson(id)));
                 next();
             });
     });

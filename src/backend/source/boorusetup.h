@@ -7,6 +7,7 @@
 
 #include <QPointer>
 #include <QString>
+#include <functional>
 #include <memory>
 
 namespace panbooru::backend
@@ -59,6 +60,15 @@ public:
 
     bool busy() const { return m_run != nullptr; }
 
+    /// Fetches the booru's favicon again (as for `add`) and stores it through
+    /// BooruRegistry::setIcon, which emits `changed`. Data: {id}. NOT_FOUND for an unknown id;
+    /// any other failure (no icon, not decodable) stores nothing.
+    void refreshIcon(const QString &id, Reply reply);
+    /// Once per run of the app (later calls do nothing): `refreshIcon` in the background for each
+    /// enabled booru without an icon, Gelbooru included. Failures are silent: the letter tile
+    /// stays. The app calls it at start; tests don't, so they never reach a real site.
+    void fetchMissingIcons();
+
 private:
     struct Run;
     void probe();
@@ -71,6 +81,8 @@ private:
     void tryOr(int attempt);
     void tryGeneral();
     void fetchIcon();
+    /// `https://<siteHost>/favicon.ico` decoded to a 32 px PNG (empty on any failure).
+    void fetchFavicon(const QString &siteHost, std::function<void(QByteArray)> done);
     void store(QByteArray iconPng);
     /// Clears the probe, ends the run and answers.
     void finish(const Result &result);
@@ -82,6 +94,7 @@ private:
     std::unique_ptr<Run> m_run;
     /// Bumped per run, so a reply that arrives after its run ended is dropped.
     quint64 m_generation = 0;
+    bool m_iconsAsked = false;
 };
 
 } // namespace panbooru::backend

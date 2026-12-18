@@ -88,13 +88,20 @@ Item {
     /// with, and how many posts it hid (-1 while unknown).
     readonly property var blacklistIndicator: (results.blacklistRevision, results.settledKey,
                                                results.blacklistIndicator(Workspace.activeView))
-    /// Tag categories of the listed terms, for the tooltip colors ("" while unknown).
+    /// Tag categories of the listed terms on the view's booru, for the tooltip colors, keyed
+    /// "<booru>\n<term>" ("" while unknown).
     property var blacklistCategories: ({})
     onBlacklistIndicatorChanged: lookupBlacklistCategories()
 
+    function blacklistKey(term) {
+        return (Workspace.activeView.booru || "") + "\n" + term;
+    }
+
     function lookupBlacklistCategories() {
+        const booru = Workspace.activeView.booru || "";
         const terms = (blacklistIndicator.leftOut || []).concat(blacklistIndicator.skipped || []);
-        const names = terms.filter(t => t.indexOf("rating:") !== 0 && blacklistCategories[t] === undefined);
+        const names = terms.filter(t => t.indexOf("rating:") !== 0
+                                   && blacklistCategories[booru + "\n" + t] === undefined);
         if (names.length === 0)
             return;
         SourceController.tagCategories(names, function (r) {
@@ -102,15 +109,15 @@ Item {
                 return;
             const next = Object.assign({}, page.blacklistCategories);
             for (const name of names)
-                next[name] = r.categories[name] || "";
+                next[booru + "\n" + name] = r.categories[name] || "";
             page.blacklistCategories = next;
-        });
+        }, booru);
     }
 
     function styledTerm(term) {
         const escaped = term.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
         const color = term.indexOf("rating:") === 0 ? Theme.textMuted
-                    : (search.categoryColors[blacklistCategories[term]] || Theme.blue);
+                    : (search.categoryColors[blacklistCategories[blacklistKey(term)]] || Theme.blue);
         return "<font color='" + color + "'>" + escaped + "</font>";
     }
 
@@ -197,6 +204,15 @@ Item {
         floating = false;
         syncRow();
         refreshSaved();
+    }
+
+    /// Moves the active view to another booru and searches the typed text there at once.
+    function pickBooru(id) {
+        const v = Workspace.activeView;
+        if (!v.id || id === "" || id === v.booru)
+            return;
+        Workspace.setViewBooru(v.id, id);
+        search.submit();
     }
 
     function runSearch(draft, filters) {
@@ -619,8 +635,8 @@ Item {
         viewId: page.viewId
         loading: results.loading || results.paging
         exhausted: results.exhausted
-        errorText: results.error !== "" ? results.error : results.batchError
-        emptyText: results.settledKey !== page.viewId + ":" + Workspace.activeView.query ? ""
+        errorText: page.booruProblem ? "" : results.error !== "" ? results.error : results.batchError
+        emptyText: page.booruProblem ? "" : results.settledKey !== page.viewId + ":" + Workspace.activeView.query ? ""
                    : page.safeFilterEmpty ? qsTr("This filter has no General ratings, and this is a safe workspace.")
                    : qsTr("No results")
         headerHeight: page.rowTop + search.height + 14
@@ -642,6 +658,33 @@ Item {
     }
 
     DownloadSheet { id: downloadSheet }
+
+    // The view's booru can't search (switched off, removed, unusable here) or can't run this
+    // search: the normal empty state says so, with a way to pick another booru.
+    readonly property bool booruProblem: results.errorCode === "BOORU_UNAVAILABLE"
+                                         || results.errorCode === "BOORU_UNSUPPORTED"
+    /// The view's booru by name; a booru that no longer exists at all by its stored id.
+    readonly property string booruName: {
+        const id = Workspace.activeView.booru || "";
+        const entry = (BoorusController.boorus, BoorusController.entry(id));
+        return entry && entry.name ? entry.name : id;
+    }
+
+    EmptyState {
+        objectName: "booruEmptyState"
+        visible: page.ready && page.booruProblem && !results.loading && !page.viewerCovers
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: gallery.headerHeight + 80
+        width: Math.min(parent.width - 48, 360)
+        title: results.errorCode === "BOORU_UNAVAILABLE" ? qsTr("%1 isn't available").arg(page.booruName)
+                                                          : qsTr("%1 can't run this search").arg(page.booruName)
+        description: results.errorCode === "BOORU_UNSUPPORTED" ? qsTr("It doesn't support OR groups.") : ""
+        PbButton {
+            visible: results.errorCode === "BOORU_UNAVAILABLE"
+            text: qsTr("Choose a booru")
+            onClicked: search.openBooruMenu()
+        }
+    }
 
     // Resolving posted days can take a few seconds the first time.
     Column {
@@ -684,6 +727,10 @@ Item {
         z: 5
         Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
+        booru: Workspace.activeView.booru || ""
+        boorus: BoorusController.usable
+        defaultBooru: BoorusController.defaultBooru
+        onBooruPicked: id => page.pickBooru(id)
         categoryLookup: (names, done) => SourceController.tagCategories(names, function (r) {
             done(r && r.ok ? r.categories : {});
         }, Workspace.activeView.booru)

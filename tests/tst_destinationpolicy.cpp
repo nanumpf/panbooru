@@ -120,10 +120,11 @@ private slots:
 
     void gelbooruRulesAreUnchanged()
     {
-        // Gelbooru's profile gives exactly today's options, and they are what `accepted` and
-        // `rejected` above run against.
-        QVERIFY(DestinationOptions::forProfile(panbooru::core::gelbooruProfile()) ==
-                DestinationOptions());
+        // Gelbooru's profile gives today's options plus its own icon, and they are what
+        // `accepted` and `rejected` above run against.
+        DestinationOptions withIcon;
+        withIcon.iconHost = QStringLiteral("gelbooru.com");
+        QVERIFY(DestinationOptions::forProfile(panbooru::core::gelbooruProfile()) == withIcon);
         const DestinationOptions g;
         QCOMPARE(g.booru, QString("gelbooru"));
         QVERIFY(g.mediaDomains.isEmpty());
@@ -139,7 +140,7 @@ private slots:
         QCOMPARE(route(QUrl("https://img3.gelbooru.com/images/0a/1b/x.jpg"), FetchKind::Media, only)
                      .booru,
                  QString("gelbooru"));
-        // Gelbooru has no numbered directories, no autocomplete.php and no icon.
+        // Gelbooru has no numbered directories and no autocomplete.php; the defaults no icon.
         QCOMPARE(checkUrl(QUrl("https://img3.gelbooru.com/images/4449/x.jpg"), FetchKind::Media, g)
                      .reason,
                  QString("path"));
@@ -148,6 +149,26 @@ private slots:
             QString("path"));
         QCOMPARE(checkUrl(QUrl("https://gelbooru.com/favicon.ico"), FetchKind::Icon, g).reason,
                  QString("host"));
+    }
+
+    void gelbooruIconOnly()
+    {
+        // Exactly https://gelbooru.com/favicon.ico, and only as an icon.
+        const QList<DestinationOptions> list = all();
+        const Routed icon = route(QUrl("https://gelbooru.com/favicon.ico"), FetchKind::Icon, list);
+        QVERIFY2(icon.verdict.ok, qPrintable(icon.verdict.reason));
+        QCOMPARE(icon.booru, QString("gelbooru"));
+        QCOMPARE(route(QUrl("https://img3.gelbooru.com/favicon.ico"), FetchKind::Icon, list)
+                     .verdict.reason,
+                 QString("host"));
+        QCOMPARE(route(QUrl("https://gelbooru.com/favicon.png"), FetchKind::Icon, list)
+                     .verdict.reason,
+                 QString("path"));
+        QCOMPARE(route(QUrl("https://gelbooru.com/favicon.ico?x"), FetchKind::Icon, list)
+                     .verdict.reason,
+                 QString("query"));
+        QVERIFY(!route(QUrl("https://gelbooru.com/favicon.ico"), FetchKind::Media, list).verdict.ok);
+        QVERIFY(!route(QUrl("https://gelbooru.com/index.php"), FetchKind::Icon, list).verdict.ok);
     }
 
     void forProfileOfAnotherBooru()
@@ -249,7 +270,6 @@ private slots:
         QTest::newRow("icon other path") << "https://tbib.org/favicon.png" << icon << "path";
         QTest::newRow("icon query") << "https://tbib.org/favicon.ico?x" << icon << "query";
         QTest::newRow("icon http") << "http://tbib.org/favicon.ico" << icon << "scheme";
-        QTest::newRow("icon gelbooru") << "https://gelbooru.com/favicon.ico" << icon << "host";
         QTest::newRow("media path as icon") << "https://tbib.org/images/1/a.png" << icon << "path";
         QTest::newRow("icon as media") << "https://tbib.org/favicon.ico" << media << "path";
         QTest::newRow("api as media") << "https://tbib.org/index.php" << media << "path";

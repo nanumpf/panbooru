@@ -10,7 +10,8 @@
 #include <QQmlEngine>
 #include <QVariantMap>
 
-/// Gelbooru connection settings and the Gelbooru favorites import. Credentials only flow
+/// A booru's credential settings (`booru`, Gelbooru unless set) and the Gelbooru favorites
+/// import. Credentials only flow
 /// QML -> backend: the stored user id and API key are never exposed here (only whether they are
 /// configured / validated), and nothing is logged.
 ///
@@ -25,6 +26,9 @@ class SettingsController : public QObject, public panbooru::app::BackendClient, 
     Q_OBJECT
     Q_INTERFACES(QQmlParserStatus)
     QML_ELEMENT
+    /// The booru whose credentials these are (a core::PostKey booru id; "gelbooru" by default).
+    /// Changing it reads that booru's status.
+    Q_PROPERTY(QString booru READ booru WRITE setBooru NOTIFY booruChanged)
     Q_PROPERTY(bool configured READ configured NOTIFY stateChanged)
     Q_PROPERTY(bool validated READ validated NOTIFY stateChanged)
     /// The OS key store cannot be used.
@@ -45,6 +49,8 @@ public:
     /// Created by QML: works on the engine's backend unless one was set.
     void componentComplete() override;
 
+    QString booru() const { return m_booru; }
+    void setBooru(const QString &booru);
     bool configured() const { return m_configured; }
     bool validated() const { return m_validated; }
     bool unavailable() const { return m_unavailable; }
@@ -54,10 +60,10 @@ public:
 
     /// Reads the stored status (no secrets).
     Q_INVOKABLE void refresh();
-    /// Checks the credentials with Gelbooru and stores them when they work.
+    /// Checks the credentials with the booru and stores them when they work.
     Q_INVOKABLE void validate(const QString &userId, const QString &apiKey);
-    /// Stores credentials without checking them. Deliberately not callable from QML: the UI
-    /// replaces credentials only through `validate`.
+    /// Stores Gelbooru credentials without checking them (whatever `booru` is). Deliberately not
+    /// callable from QML: the UI replaces credentials only through `validate`.
     void save(const QString &userId, const QString &apiKey);
     /// True when `text` is (part of) Gelbooru's `&api_key=..&user_id=..` string.
     Q_INVOKABLE bool looksLikeCredentials(const QString &text) const;
@@ -72,6 +78,7 @@ public:
     Q_INVOKABLE void loadRemovalId();
 
 signals:
+    void booruChanged();
     void stateChanged();
     void validatingChanged();
     void savingChanged();
@@ -98,6 +105,7 @@ private:
         return service<panbooru::backend::SourceService>();
     }
 
+    QString m_booru = QStringLiteral("gelbooru");
     bool m_configured = false;
     bool m_validated = false;
     bool m_unavailable = false;

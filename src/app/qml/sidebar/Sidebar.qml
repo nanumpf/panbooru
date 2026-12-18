@@ -16,7 +16,7 @@ Item {
         { page: "settings", label: qsTr("Settings"), short: qsTr("Settings"), icon: "settings", shortcut: "Mod+," }
     ]
     property string dropTarget: ""
-    property var categories: ({})
+    property var categories: ({})   // "<booru>\n<tag>" -> category, from the view's own booru
     readonly property int fixedBelow: dock.height + dock.Layout.topMargin + (Library.taskVisible ? 50 : 0)
     // The album section is as tall as its albums, up to 8 rows or 40% of the sidebar, and never
     // so tall that the views get less than their minimum; past that it scrolls.
@@ -45,25 +45,30 @@ Item {
         return QuerySyntax.leadingTag(String(query || ""));
     }
 
-    function viewIconColor(query, active) {
+    function categoryKey(booru, tag) {
+        return (booru || "") + "\n" + tag;
+    }
+
+    function viewIconColor(query, booru, active) {
         const tag = firstTag(query);
-        const cat = tag ? categories[tag] : "";
+        const cat = tag ? categories[categoryKey(booru, tag)] : "";
         const colors = { artist: Theme.red, character: Theme.green, copyright: Theme.pink,
                          metadata: Theme.yellow, general: Theme.blue, deprecated: "#888f99" };
         return cat && colors[cat] ? colors[cat] : (active ? "#f1f1f7" : "#a5a9b4");
     }
 
-    function viewIcon(query) {
-        const cat = categories[firstTag(query)];
+    function viewIcon(query, booru) {
+        const cat = categories[categoryKey(booru, firstTag(query))];
         return cat === "artist" ? "artist" : cat === "character" ? "character" : "search";
     }
 
-    property var pendingTags: []
+    property var pendingTags: []   // categoryKey()s
 
-    function requestCategory(query) {
+    function requestCategory(query, booru) {
         const tag = firstTag(query);
-        if (tag && !(tag in categories) && pendingTags.indexOf(tag) < 0) {
-            pendingTags = pendingTags.concat([tag]);
+        const key = categoryKey(booru, tag);
+        if (tag && !(key in categories) && pendingTags.indexOf(key) < 0) {
+            pendingTags = pendingTags.concat([key]);
             lookupTimer.restart();
         }
     }
@@ -72,18 +77,26 @@ Item {
         id: lookupTimer
         interval: 150
         onTriggered: {
-            const names = root.pendingTags;
+            const keys = root.pendingTags;
             root.pendingTags = [];
-            if (names.length === 0)
-                return;
-            // SourceController.tagCategories(names, cb): cb({ok, categories: {tagName: category}}).
-            SourceController.tagCategories(names, function (r) {
-                const found = r && r.ok ? r.categories : {};
-                const next = Object.assign({}, root.categories);
-                for (const n of names)
-                    next[n] = (found && found[n]) || "general";
-                root.categories = next;
-            });
+            // One lookup per booru: SourceController.tagCategories(names, cb, booru),
+            // cb({ok, categories: {tagName: category}}).
+            const byBooru = {};
+            for (const key of keys) {
+                const cut = key.indexOf("\n");
+                const booru = key.slice(0, cut);
+                (byBooru[booru] = byBooru[booru] || []).push(key.slice(cut + 1));
+            }
+            for (const booru in byBooru) {
+                const names = byBooru[booru];
+                SourceController.tagCategories(names, function (r) {
+                    const found = r && r.ok ? r.categories : {};
+                    const next = Object.assign({}, root.categories);
+                    for (const n of names)
+                        next[root.categoryKey(booru, n)] = (found && found[n]) || "general";
+                    root.categories = next;
+                }, booru);
+            }
         }
     }
 
@@ -307,14 +320,16 @@ Item {
                 required property var model
                 required property string id
                 required property string query
+                required property string booru
                 required property bool progressKnown
                 required property int progressPercent
                 width: ListView.view.width - 4
-                Component.onCompleted: root.requestCategory(query)
-                onQueryChanged: root.requestCategory(query)
+                Component.onCompleted: root.requestCategory(query, booru)
+                onQueryChanged: root.requestCategory(query, booru)
+                onBooruChanged: root.requestCategory(query, booru)
                 label: root.viewTitle(query)
-                iconName: root.viewIcon(query)
-                iconColor: root.viewIconColor(query, active)
+                iconName: root.viewIcon(query, booru)
+                iconColor: root.viewIconColor(query, booru, active)
                 active: model.active && Router.page === "explore"
                 closable: true
                 // Review progress only shows while an album is armed for the view.

@@ -483,25 +483,21 @@ void BooruSetup::tryGeneral()
         });
 }
 
-void BooruSetup::fetchIcon()
+void BooruSetup::fetchFavicon(const QString &siteHost, std::function<void(QByteArray)> done)
 {
     SafeFetcher *fetcher = backend().fetcher();
     if (!fetcher)
-        return store({});
-    const QUrl url(QStringLiteral("https://") + m_run->candidate.siteHost +
-                   QStringLiteral("/favicon.ico"));
-    const quint64 generation = m_generation;
+        return done({});
+    const QUrl url(QStringLiteral("https://") + siteHost + QStringLiteral("/favicon.ico"));
     fetcher->fetch(
         url, FetchKind::Icon, this,
-        [this, generation](const FetchResult &r) {
-            if (!m_run || generation != m_generation)
-                return;
+        [this, done](const FetchResult &r) {
             if (!r.ok() || r.body.size() > kMaxIconBytes) {
-                qCDebug(lcApi) << "No icon for the booru being added:" << r.errorCode;
-                return store({});
+                qCDebug(lcApi) << "No booru icon:" << r.errorCode;
+                return done({});
             }
             // Decoded off the GUI thread. The continuation runs on this object's thread, and not
-            // at all once it is gone; a result for a run that ended meanwhile is dropped.
+            // at all once it is gone.
             auto promise = std::make_shared<QPromise<QByteArray>>();
             QFuture<QByteArray> future = promise->future();
             promise->start();
@@ -509,12 +505,58 @@ void BooruSetup::fetchIcon()
                 promise->addResult(booruIconPng(body));
                 promise->finish();
             });
-            future.then(this, [this, generation](const QByteArray &png) {
-                if (m_run && generation == m_generation)
-                    store(png);
-            });
+            future.then(this, [done](const QByteArray &png) { done(png); });
         },
         kMaxIconBytes);
+}
+
+void BooruSetup::fetchIcon()
+{
+    const quint64 generation = m_generation;
+    // A result for a run that ended meanwhile is dropped.
+    fetchFavicon(m_run->candidate.siteHost, [this, generation](QByteArray png) {
+        if (m_run && generation == m_generation)
+            store(std::move(png));
+    });
+}
+
+void BooruSetup::refreshIcon(const QString &id, Reply reply)
+{
+    if (!m_registry) {
+        reply(Result::internal(QStringLiteral("The boorus are not available")));
+        return;
+    }
+    m_registry->whenLoaded([this, id, reply] {
+        const auto profile = m_registry->profile(id);
+        if (!profile) {
+            reply(Result::notFound(QStringLiteral("No such booru")));
+            return;
+        }
+        fetchFavicon(profile->siteHost, [this, id, reply](QByteArray png) {
+            if (png.isEmpty()) {
+                reply(Result::error(QStringLiteral("UPSTREAM_UNAVAILABLE"),
+                                    QStringLiteral("No icon")));
+                return;
+            }
+            if (!m_registry) {
+                reply(Result::internal(QStringLiteral("The boorus are not available")));
+                return;
+            }
+            m_registry->setIcon(id, png, reply);
+        });
+    });
+}
+
+void BooruSetup::fetchMissingIcons()
+{
+    if (m_iconsAsked || !m_registry)
+        return;
+    m_iconsAsked = true;
+    m_registry->whenLoaded([this] {
+        for (const BooruRegistry::Entry &e : m_registry->entries())
+            if (e.enabled && e.iconPng.isEmpty())
+                refreshIcon(e.profile.id, [](const Result &) {});
+    });
 }
 
 void BooruSetup::store(QByteArray icon)

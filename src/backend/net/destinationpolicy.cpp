@@ -147,8 +147,12 @@ Verdict checkUrl(const QUrl &url, FetchKind kind, const DestinationOptions &opti
 
 DestinationOptions DestinationOptions::forProfile(const core::BooruProfile &profile)
 {
-    if (profile.id == core::kGelbooru)
-        return {};
+    if (profile.id == core::kGelbooru) {
+        // Today's rules, plus its favicon (https://gelbooru.com/favicon.ico) for the booru list.
+        DestinationOptions o;
+        o.iconHost = QStringLiteral("gelbooru.com");
+        return o;
+    }
     DestinationOptions o;
     o.booru = profile.id;
     o.apiHosts = {profile.apiHost};

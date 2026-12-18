@@ -5,7 +5,6 @@
 #include "backend/jobs/collectionimportservice.h"
 #include "backend/library/itemservice.h"
 #include "core/gelboorucredentials.h"
-#include "core/postkey.h"
 
 #include <QJsonObject>
 
@@ -25,12 +24,21 @@ void SettingsController::applyStatus(const QJsonValue &data)
     emit stateChanged(); // the stored user id in `data` is deliberately dropped
 }
 
+void SettingsController::setBooru(const QString &booru)
+{
+    if (booru == m_booru)
+        return;
+    m_booru = booru;
+    emit booruChanged();
+    refresh();
+}
+
 void SettingsController::refresh()
 {
     if (!appBackend())
         return;
-    source()->settings(app::replyOn(this, [this](const backend::Result &r) {
-        if (r.ok)
+    source()->settingsOn(m_booru, app::replyOn(this, [this, booru = m_booru](const backend::Result &r) {
+        if (r.ok && booru == m_booru)
             applyStatus(r.data);
     }));
 }
@@ -75,7 +83,7 @@ void SettingsController::store(const QString &userId, const QString &apiKey, boo
             emit saved();
     });
     if (validate)
-        source()->validateSettingsOn(core::kGelbooru, userId.trimmed(), apiKey, std::move(done));
+        source()->validateSettingsOn(m_booru, userId.trimmed(), apiKey, std::move(done));
     else
         source()->saveSettings(userId.trimmed(), apiKey, std::move(done));
 }
@@ -110,7 +118,7 @@ void SettingsController::clear()
     if (!appBackend() || m_validating || m_saving)
         return;
     setSaving(true);
-    source()->clearSettingsOn(core::kGelbooru, app::replyOn(this, [this](const backend::Result &r) {
+    source()->clearSettingsOn(m_booru, app::replyOn(this, [this](const backend::Result &r) {
         setSaving(false);
         if (!r.ok) {
             emit clearFailed(r.message);

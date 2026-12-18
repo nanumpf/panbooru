@@ -8,6 +8,7 @@
 #include "backend/jobs/backup.h"
 #include "backendaccess.h"
 #include "backend/log.h"
+#include "backend/source/boorusetup.h"
 
 #include <QColor>
 #include <QDir>
@@ -192,6 +193,10 @@ int main(int argc, char *argv[])
     // Safe mode fails closed until a workspace is claimed; claim/create set the workspace's real
     // value (docs/SAFE-MODE-PLAN.md §3).
     backend.setSafeMode(true);
+    // Boorus without an icon (Gelbooru's, or one that failed when it was added) get one fetched
+    // in the background; a failure leaves the letter tile.
+    if (auto *setup = backend.service<panbooru::backend::BooruSetup>())
+        setup->fetchMissingIcons();
 
     ApiBridge bridge(&backend);
     // What every QML engine below works on (no process-wide singletons).

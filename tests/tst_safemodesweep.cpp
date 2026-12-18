@@ -34,6 +34,7 @@ const QStringList kRoutes{
     "NotesService::notes",
     "SourceService::status",
     "SourceService::settings",
+    "SourceService::settingsOn",
     "AlbumService::listAlbums",
     "AlbumService::albumMemberships",
     "AlbumService::albumLookup",
@@ -81,6 +82,8 @@ const QHash<QString, QString> kNotSwept{
     {"BooruRegistry::setEnabled", "write; replies the booru id"},
     {"BooruRegistry::setDefault", "write; replies the booru id"},
     {"BooruSetup::add", "write; replies the booru id"},
+    {"BooruSetup::refreshIcon", "write; replies the booru id"},
+    {"BooruRegistry::setIcon", "write; replies the booru id"},
     {"BlacklistService::lists", "the lists' text (tag names) only, no posts"},
     {"BlacklistService::saveList", "write; replies the list's text"},
     {"BlacklistService::setUseGlobal", "write; replies the switch"},
@@ -434,6 +437,9 @@ private slots:
                 needles.push_back({"note_of_" + QString::number(kFirstPost + i), "note of an unsafe remote post"});
         addTyped("SourceService::status", "", [&b](Reply r) { b.service<SourceService>()->status(std::move(r)); });
         addTyped("SourceService::settings", "", [&b](Reply r) { b.service<SourceService>()->settings(std::move(r)); });
+        addTyped("SourceService::settingsOn", "", [&b](Reply r) {
+            b.service<SourceService>()->settingsOn(QStringLiteral("rule34.xxx"), std::move(r));
+        });
         auto *albumService = b.service<AlbumService>();
         addTyped("AlbumService::listAlbums", "", [albumService](Reply r) { albumService->listAlbums(std::move(r)); });
         QStringList remoteIds;

@@ -27,6 +27,13 @@ BottomSheet {
         }
 
         FilterRow {
+            visible: root.row.showBooruChoice || root.row.showBooruChip
+            icon: "layers"
+            label: qsTr("Booru")
+            value: root.row.booruEntry.name || ""
+            onActivated: root.row.openFilter("booru", this)
+        }
+        FilterRow {
             visible: root.row.showRating
             icon: "rating"
             label: qsTr("Rating")

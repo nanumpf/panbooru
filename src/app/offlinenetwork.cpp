@@ -46,7 +46,9 @@ protected:
                                  QIODevice *outgoingData) override
     {
         const QString scheme = request.url().scheme();
-        if (scheme == QLatin1String("file") || scheme == QLatin1String("qrc"))
+        // data: URLs (the booru icons) are decoded in place; nothing is sent.
+        if (scheme == QLatin1String("file") || scheme == QLatin1String("qrc") ||
+            scheme == QLatin1String("data"))
             return QNetworkAccessManager::createRequest(op, request, outgoingData);
         return new DeniedReply(op, request, this);
     }

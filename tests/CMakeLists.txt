@@ -34,6 +34,9 @@ target_link_libraries(tst_evenpadding PRIVATE panbooru_appplugin Qt6::Quick)
 # Loads the real Panbooru QML module (viewer notes overlay).
 target_link_libraries(tst_noteslayer PRIVATE panbooru_appplugin Qt6::Quick)
 
+# Loads the real Panbooru QML module (the booru menu in the search field).
+target_link_libraries(tst_boorumenu PRIVATE panbooru_appplugin Qt6::Quick)
+
 # Loads the real Panbooru QML module (viewer swipe cost).
 target_link_libraries(bench_viewerswipe PRIVATE panbooru_appplugin Qt6::Quick)
 

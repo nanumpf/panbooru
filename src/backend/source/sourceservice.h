@@ -99,6 +99,8 @@ public:
     void status(Reply reply);
     /// `{configured, validated, userId?, unavailable?}`. Retries an unreadable keychain.
     void settings(Reply reply);
+    /// `settings` for any booru (no check that it is registered: an unknown one is unconfigured).
+    void settingsOn(const QString &booru, Reply reply);
     /// Stores credentials without validating them (tests, tools). BAD_REQUEST, SECRET_UNAVAILABLE.
     void saveSettings(const QString &userId, const QString &apiKey, Reply reply);
     /// Validates `userId`/`apiKey` against Gelbooru and stores them, or with both empty validates

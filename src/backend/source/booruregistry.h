@@ -35,7 +35,7 @@ public:
         core::BooruProfile profile;
         bool enabled = true;
         bool isDefault = false;
-        QByteArray iconPng; ///< As given to `add`; empty for Gelbooru.
+        QByteArray iconPng; ///< As given to `add` or `setIcon`; empty when none.
     };
 
     explicit BooruRegistry(Backend &backend);
@@ -57,6 +57,9 @@ public:
     /// profile that does not survive core::profileToJson / core::profileFromJson unchanged.
     /// `iconPng` is stored as given.
     void add(const core::BooruProfile &profile, const QByteArray &iconPng, Reply reply);
+    /// Stores the booru's icon (Gelbooru's too) and emits `changed`: `{id}`. NOT_FOUND for an
+    /// unknown id.
+    void setIcon(const QString &id, const QByteArray &iconPng, Reply reply);
     /// Deletes the booru's row and its three secrets (`secretKeys`); saved posts stay. CONFLICT
     /// for Gelbooru and for the default, NOT_FOUND for an unknown id.
     void remove(const QString &id, Reply reply);

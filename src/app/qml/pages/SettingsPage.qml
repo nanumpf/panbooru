@@ -20,7 +20,7 @@ Item {
         { id: "workspaces", label: qsTr("Workspaces") },
         { id: "backup", label: qsTr("Backup") },
         { id: "shortcuts", label: qsTr("Keyboard shortcuts") },
-        { id: "gelbooru", label: qsTr("Gelbooru connection") }
+        { id: "boorus", label: qsTr("Boorus") }
     ]
     property string activeSection: "appearance"
     property string jumpTarget: ""
@@ -635,126 +635,12 @@ Item {
             }
 
             Section {
-                sectionId: "gelbooru"
-                title: qsTr("Gelbooru connection")
-                keywords: "credentials account login validate import favorites"
-                Text {
-                    textFormat: Text.PlainText
-                    visible: page.credStatus !== ""
-                    text: page.credStatus
-                    color: page.credStatusError ? Theme.red : Theme.green
-                    font.pixelSize: Theme.fontSize
-                    Accessible.role: Accessible.AlertMessage
-                }
-                SettingRow {
-                    label: qsTr("User ID")
-                    hint: qsTr("Stored credentials are never shown")
-                    PbTextField {
-                        id: userIdField
-                        width: 240
-                        enabled: !page.credBusy
-                        placeholderText: page.credConfigured ? qsTr("Enter to replace") : qsTr("User ID")
-                        inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
-                        Accessible.name: qsTr("Gelbooru user ID")
-                        // Gelbooru shows "&api_key=…&user_id=…": a paste of it fills both fields.
-                        onTextChanged: page.takeCredentialString(text)
-                    }
-                }
-                SettingRow {
-                    label: qsTr("API key")
-                    hint: qsTr("Validated before it is saved. The stored key cannot be viewed")
-                    RowLayout {
-                        spacing: 6
-                        PbTextField {
-                            id: apiKeyField
-                            Layout.preferredWidth: 240
-                            enabled: !page.credBusy
-                            echoMode: showKey.checked ? TextInput.Normal : TextInput.Password
-                            placeholderText: page.credConfigured ? qsTr("Enter to replace") : qsTr("API key")
-                            inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
-                            Accessible.name: qsTr("Gelbooru API key")
-                            onTextChanged: {
-                                if (text === "") showKey.checked = false;
-                                page.takeCredentialString(text);
-                            }
-                        }
-                        IconButton {
-                            id: showKey
-                            visible: apiKeyField.text.length > 0
-                            checkable: true
-                            iconName: "search"
-                            label: checked ? qsTr("Hide key") : qsTr("Show key")
-                        }
-                    }
-                }
-                RowLayout {
-                    Layout.topMargin: 6
-                    PbButton {
-                        text: page.validating ? qsTr("Validating…") : page.saving ? qsTr("Saving…") : qsTr("Validate")
-                        variant: "primary"
-                        enabled: !page.credBusy && /^\d+$/.test(userIdField.text.trim()) && apiKeyField.text.length > 0
-                        onClicked: page.validate(userIdField, apiKeyField)
-                    }
-                }
-
-                Text {
-                    Layout.topMargin: 18
-                    text: qsTr("Import favorites")
-                    color: Theme.text
-                    font.weight: Font.Medium
-                }
-                Note { text: qsTr("Adds every favorite of a Gelbooru account to Favorites. It runs as a background task.") }
-                RowLayout {
-                    spacing: 8
-                    PbTextField {
-                        id: favAccount
-                        Layout.preferredWidth: 200
-                        placeholderText: qsTr("User ID")
-                        inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData
-                        enabled: page.credConfigured && !page.favoriteRunning
-                        Accessible.name: qsTr("Gelbooru account to import favorites from")
-                    }
-                    PbButton {
-                        text: page.importing ? qsTr("Starting…") : page.favoriteRunning ? qsTr("Importing…") : qsTr("Import")
-                        enabled: page.credConfigured && /^\d+$/.test(favAccount.text.trim()) && !page.importing && !page.favoriteRunning
-                        onClicked: page.importFavorites(favAccount.text.trim())
-                    }
-                }
-                Text {
-                    visible: !page.credConfigured
-                    text: qsTr("Validate Gelbooru credentials above to import favorites.")
-                    color: Theme.textMuted
-                    font.pixelSize: 12
-                }
-                Text {
-                    textFormat: Text.PlainText
-                    visible: page.importError !== ""
-                    text: page.importError
-                    color: Theme.red
-                    font.pixelSize: 12
-                    Accessible.role: Accessible.AlertMessage
-                }
-                Repeater {
-                    model: page.favoriteTasks
-                    delegate: TaskCard {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        title: modelData.state === "failed" ? qsTr("Import failed") : modelData.state === "paused" ? qsTr("Import paused")
-                               : modelData.state === "queued" ? qsTr("Import queued") : qsTr("Importing favorites")
-                        stateText: modelData.stateText
-                        tone: modelData.tone
-                        percent: modelData.state === "queued" ? -2 : modelData.percent
-                        detail: modelData.state === "failed" ? "" : modelData.state === "queued" ? qsTr("Waiting to start") : modelData.detail
-                        detailEnd: modelData.state === "failed" ? "" : (modelData.detailEnd || "")
-                        error: modelData.state === "failed" ? modelData.failure : ""
-                        errorTail: modelData.state === "failed" ? qsTr("%1 before it stopped.").arg(modelData.failedCount) : ""
-                        actions: modelData.state === "failed" ? [{ id: "retry", label: qsTr("Retry") }]
-                            : modelData.state === "paused" ? [{ id: "resume", label: qsTr("Resume") }]
-                            : modelData.state === "queued" ? [] : [{ id: "pause", label: qsTr("Pause") }]
-                        closeAction: modelData.state === "failed" ? { id: "dismiss", label: qsTr("Dismiss") }
-                                                                  : { id: "cancel", label: qsTr("Cancel") }
-                        onAction: id => Library.importAction(modelData.id, id)
-                    }
+                sectionId: "boorus"
+                title: qsTr("Boorus")
+                keywords: "gelbooru credentials api key account login validate import favorites booru add default"
+                BoorusSection {
+                    readonly property bool sectionHit: parent && parent.parent ? parent.parent.titleHit === true : false
+                    visible: sectionHit || page.matches(searchText)
                 }
             }
         }
@@ -838,53 +724,6 @@ Item {
     }
 
     // ---------- state and actions ----------
-    property string credStatus: ""
-    property bool credStatusError: false
-    property string importError: ""
-    readonly property bool credConfigured: settings.configured
-    // Validating includes storing the accepted credentials: both last until the keychain write finished.
-    readonly property bool validating: settings.validating
-    readonly property bool saving: settings.saving
-    readonly property bool credBusy: validating || saving
-    readonly property bool importing: settings.importing
-    readonly property var favoriteTasks: (Library.tasks.imports || []).filter(t => t.source === "gelbooru-favorites")
-    readonly property bool favoriteRunning: favoriteTasks.some(t => t.state === "queued" || t.state === "leased" || t.state === "paused")
-
-    // Credentials only go to the backend; the stored ones never come back here.
-    SettingsController {
-        id: settings
-        onStateChanged: {
-            if (unavailable) {
-                page.credStatus = qsTr("The keychain could not be read, so Gelbooru requests are not authenticated. Allow access and reopen Settings.");
-                page.credStatusError = true;
-            } else if (configured && page.credStatus === "") {
-                page.credStatus = qsTr("Credentials saved");
-                page.credStatusError = false;
-            }
-        }
-        onCredentialsValidated: {
-            userIdField.text = "";
-            apiKeyField.text = "";
-            page.credStatus = qsTr("Credentials saved");
-            page.credStatusError = false;
-        }
-        onValidationFailed: message => {
-            const base = message || qsTr("Validation failed");
-            page.credStatus = page.credConfigured ? qsTr("%1. The saved credentials were kept.").arg(base.replace(/\.$/, "")) : base;
-            page.credStatusError = true;
-        }
-        onSaveFailed: message => {
-            page.credStatus = message || qsTr("Credentials could not be stored");
-            page.credStatusError = true;
-        }
-        onClearFailed: message => {
-            page.credStatus = message || qsTr("Credentials could not be removed");
-            page.credStatusError = true;
-        }
-        onImportStarted: Library.refreshJobs()
-        onImportFailed: message => page.importError = message || qsTr("The import could not be started.")
-    }
-
     // Tag blacklist (docs/features/tag-blacklist.md): the held workspace's lists and switch.
     BlacklistController {
         id: blacklist
@@ -894,43 +733,7 @@ Item {
 
     onParamsChanged: if (params && params.section) Qt.callLater(function () { page.jumpTo(page.params.section); })
 
-    Component.onCompleted: {
-        settings.refresh();
-        Library.refreshJobs();
-    }
-
-    // Only `validate` replaces the stored credentials, and only after Gelbooru accepted them.
-    // Typing, focus changes and Escape just edit these fields; the saved pair stays in use.
-    function validate(userField, keyField) {
-        if (credBusy) return;
-        credStatus = "";
-        settings.validate(userField.text.trim(), keyField.text.trim());
-    }
-
-    // A pasted "&api_key=…&user_id=…" (either order, either field) fills both fields and starts
-    // validation; nothing is stored unless that succeeds.
-    function takeCredentialString(text) {
-        if (!settings.looksLikeCredentials(text)) return;
-        const r = settings.parseCredentials(text);
-        if (!r.ok) {
-            credStatus = qsTr("Paste the whole “&api_key=…&user_id=…” line from Gelbooru's account options.");
-            credStatusError = true;
-            return;
-        }
-        userIdField.text = r.userId;
-        apiKeyField.text = r.apiKey;
-        credStatus = "";
-        Qt.callLater(function () {
-            if (/^\d+$/.test(userIdField.text.trim()) && apiKeyField.text.length > 0)
-                page.validate(userIdField, apiKeyField);
-        });
-    }
-
-    function importFavorites(accountId) {
-        // Only ever called from the Import button.
-        importError = "";
-        settings.importFavorites(accountId);
-    }
+    Component.onCompleted: Library.refreshJobs()
 
     // ---------- inline controls ----------
     component NumberField: PbTextField {

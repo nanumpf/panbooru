@@ -63,9 +63,14 @@ QJsonObject SourceService::settingsJson(const QString &booru) const
 
 void SourceService::settings(Reply reply)
 {
+    settingsOn(core::kGelbooru, std::move(reply));
+}
+
+void SourceService::settingsOn(const QString &booru, Reply reply)
+{
     // Opening Settings retries a keychain read that was denied or cancelled (it may prompt).
     backend().secrets().retryUnreadable();
-    reply(Result::success(settingsJson(core::kGelbooru)));
+    reply(Result::success(settingsJson(booru)));
 }
 
 void SourceService::saveSettings(const QString &rawUserId, const QString &rawApiKey, Reply reply)

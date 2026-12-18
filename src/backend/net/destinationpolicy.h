@@ -45,7 +45,7 @@ struct DestinationOptions {
 
     bool operator==(const DestinationOptions &) const = default;
 
-    /// Gelbooru's profile gives the defaults. Another booru: API on its API host (`/index.php`,
+    /// Gelbooru's profile gives the defaults with `iconHost` gelbooru.com. Another booru: API on its API host (`/index.php`,
     /// `/autocomplete.php`), media on its site host and subdomains, the icon on its site host.
     static DestinationOptions forProfile(const core::BooruProfile &profile);
 };
