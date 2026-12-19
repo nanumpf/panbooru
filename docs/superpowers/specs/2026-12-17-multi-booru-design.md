@@ -220,22 +220,22 @@ blacklist entry that meets the query only through a match stays active: with `sa
 blacklisted, `saber` finds nothing on a booru where it stands for `saber_(fate)`.
 
 **Lookups:** exact names, categories and counts come from the tag API (`s=tag&name=`, one tag per
-request, because these sites ignore the batched `names=`), and candidates
-for steps 3 and 4 from `autocomplete.php`. Both were checked live and work on all four keyless sites.
-`autocomplete.php` matches by prefix and lists at most 10 names on each of them (19 December 2026),
-and the prefix `name_(` lists the qualified names (not seen on hypnohub.net, which had none for the
-tag tried). Because it goes by prefix, step 3 also asks
-for the name with only underscores, only hyphens and neither. Gelbooru's tag API is asked for 20 names;
-its answer to the prefix `name_(` is not checked live.
-The destination policy therefore allows `/autocomplete.php` as a second API path, only for boorus
-whose profile uses it. Gelbooru keeps using its tag API for both.
+request, because these sites ignore the batched `names=`), and candidates for steps 3 and 4 from
+`autocomplete.php`. Both were checked live and work on all four keyless sites. `autocomplete.php`
+matches by prefix and lists at most 10 names on each of them (19 December 2026), and the prefix
+`name_(` lists the qualified names (not seen on hypnohub.net, which had none for the tag tried).
+Because it goes by prefix, step 3 also asks for the name with only underscores, only hyphens and
+neither. Gelbooru's tag API is asked for 20 names; its answer to the prefix `name_(` is not checked
+live. The destination policy therefore allows `/autocomplete.php` as a second API path, only for
+boorus whose profile uses it. Gelbooru keeps using its tag API for both.
 
 **Speed:** results of this lookup are stored, including misses, and go stale after a while. A known
 tag adds no request. For an unknown tag in the search text, the search goes out as typed while the
 tag is looked up at the same time, and that booru's posts are held until the lookup is done. If it
 finds a different name, that booru is searched again and the first answer is dropped. Meanwhile the
 booru simply counts as late. Unknown blacklist terms don't hold anything: they are sent as typed,
-checked against the returned posts, and looked up in the background for next time. Learning from
+checked against the returned posts, and looked up in the background for next time, with at most one
+request a second per booru, so that they leave its request turns to the searches. Learning from
 duplicates never sends a request of its own.
 
 **Suggestions** while typing come from the view's booru, or from the default booru when Multi-Booru
