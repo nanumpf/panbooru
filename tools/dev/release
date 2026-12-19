@@ -25,6 +25,9 @@ case "${1:-}" in
 esac
 
 cd "$root"
+if [[ -n "$(git status --porcelain -- src CMakeLists.txt CMakePresets.json)" ]]; then
+	echo "release: note: this build includes uncommitted changes under src/ (git status lists them)" >&2
+fi
 [[ -f build/release/build.ninja ]] || cmake --preset release >/dev/null
 if ! log="$(cmake --build --preset release --target panbooru 2>&1)"; then
 	echo "$log" | grep -v '^\[' | tail -n 60 >&2
