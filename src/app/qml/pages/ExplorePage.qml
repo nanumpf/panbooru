@@ -688,6 +688,7 @@ Item {
         scope: results.scopeOf(Workspace.activeView)
         selectionKey: page.viewId
         viewId: page.viewId
+        showBoorus: page.multi && !BoorusController.gelbooruOnly
         loading: results.loading || results.paging
         exhausted: results.exhausted
         errorText: page.booruProblem ? "" : results.error !== "" ? results.error : results.batchError

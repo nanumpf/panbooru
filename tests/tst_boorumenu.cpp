@@ -1532,6 +1532,48 @@ private slots:
 
     // ---- the copy a tile acts on ----
 
+    void tilesShowTheirBoorus()
+    {
+        waitForBoorus(*m_backend);
+        QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::add, known("safebooru.org"),
+                      QByteArray()).ok);
+        QQuickItem *g = gallery({post("safebooru.org:7", "101"), post("202"),
+                                 post("safebooru.org:8")});
+        QTRY_VERIFY(tile(g, "safebooru.org:7") && tile(g, "202") && tile(g, "safebooru.org:8"));
+        const auto badge = [&](const QString &id) {
+            return tile(g, id)->findChild<QQuickItem *>("booruBadge");
+        };
+        const auto names = [&](const QString &id) {
+            QStringList out;
+            collect(badge(id), [&](QQuickItem *i) {
+                if (i->objectName() == QLatin1String("booruIcon") && i->isVisible())
+                    out << i->property("name").toString();
+            });
+            return out;
+        };
+        // A search on one booru shows none.
+        QVERIFY(!badge("202")->isVisible());
+        QCOMPARE(names("202"), QStringList());
+
+        g->setProperty("showBoorus", true);
+        QTRY_COMPARE(names("202"), QStringList{"Gelbooru"});
+        QCOMPARE(names("safebooru.org:8"), QStringList{"Safebooru"});
+        // Every booru with a copy, the acted one first; an unknown one by its id.
+        QCOMPARE(names("safebooru.org:7"), (QStringList{"Gelbooru", "Safebooru", "tbib.org"}));
+
+        // A narrow tile keeps the first, clear of the selection badge and the actions.
+        QQuickItem *t = tile(g, "safebooru.org:7");
+        t->setProperty("selected", true);
+        QCOMPARE(badge("safebooru.org:7")->x(), 34.0);
+        t->setWidth(135);
+        QTRY_COMPARE(names("safebooru.org:7"), QStringList{"Gelbooru"});
+
+        g->setProperty("showBoorus", false);
+        QTRY_VERIFY(!badge("202")->isVisible());
+        QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::remove,
+                      QString("safebooru.org")).ok);
+    }
+
     void galleryActsOnTheBetterCopy()
     {
         QQuickItem *g = gallery({post("safebooru.org:7", "101"), post("202")});

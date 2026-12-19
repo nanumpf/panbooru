@@ -71,7 +71,8 @@ QList<GalleryPost> JustifiedRowsModel::convert(const QVariantList &posts)
 QVariantMap JustifiedRowsModel::thin(const QVariantMap &post)
 {
     QVariantMap out;
-    for (const char *key : {"id", "actId", "remoteId", "kind", "mediaType", "mediaRef", "previewRef"}) {
+    for (const char *key : {"id", "actId", "remoteId", "copies", "kind", "mediaType", "mediaRef",
+                            "previewRef"}) {
         const auto it = post.constFind(QLatin1String(key));
         if (it != post.constEnd())
             out.insert(QLatin1String(key), *it);

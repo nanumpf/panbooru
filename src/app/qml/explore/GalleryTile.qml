@@ -5,8 +5,8 @@ import Panbooru
 
 // One gallery thumbnail: squircle image, selection outline, actions (album, heart: shown on
 // hover, and kept visible while the post is in the armed album / a favorite), state badges on the
-// image (reviewed frontier, last viewed), media-type badge, selection badge and the
-// failed-thumbnail retry.
+// image (reviewed frontier, last viewed), media-type badge, booru icons (Multi-Booru), selection
+// badge and the failed-thumbnail retry.
 // Dumb on purpose: Gallery decides what every gesture means and reacts to the signals.
 //
 // Retry policy (UI Decisions section 3): a failed thumbnail is retried once after 1 s; if that
@@ -27,6 +27,7 @@ Item {
     property bool selecting: false
     property bool lastViewed: false        // eye badge
     property bool frontier: false          // "Reviewed up to here" badge
+    property var boorus: []                // booru icons, [{id, name, icon}]; none outside Multi-Booru
     property bool inTarget: false          // in the view's armed album
     property string targetName: ""
     property bool library: false
@@ -300,6 +301,33 @@ Item {
             name: "check"
             size: 12
             color: "#172238"
+        }
+    }
+
+    // The boorus that have the post (top-left, right of the selection badge). As many icons as fit
+    // beside the actions, at least the first: the booru whose copy the tile acts on.
+    Rectangle {
+        id: booruBadge
+        objectName: "booruBadge"
+        readonly property int shown: Math.min(root.boorus.length,
+                                              Math.max(1, Math.floor((actions.x - 5 - x - 5) / 19)))
+        visible: shown > 0 && !root.broken
+        x: root.selected ? 34 : 7
+        y: 7
+        width: shown * 19 + 5; height: 24; radius: 8
+        color: "#b310131c"
+        Accessible.role: Accessible.StaticText
+        Accessible.name: root.boorus.map(b => b.name).join(", ")
+        Repeater {
+            model: booruBadge.shown
+            delegate: BooruIcon {
+                required property int index
+                readonly property var booru: root.boorus[index] || ({})
+                x: 4 + index * 19
+                y: 4
+                name: booru.name || ""
+                icon: booru.icon || ""
+            }
         }
     }
 

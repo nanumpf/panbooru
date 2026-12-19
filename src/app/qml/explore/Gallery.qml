@@ -12,7 +12,8 @@ import Panbooru
 //   search row), scope (applied query map for whole-query selection, see Selection.selectLoaded),
 //   lastViewedId (tile that gets the last-viewed badge), progressTracking (an album is armed: the
 //   menu offers "Mark reviewed up to here"), frontierIndex (0-based index of the last reviewed
-//   post, -1 for none: that tile gets the "Reviewed up to here" badge), scrollTop (read-only),
+//   post, -1 for none: that tile gets the "Reviewed up to here" badge), showBoorus (Multi-Booru:
+//   every tile shows the icons of the boorus that have its post), scrollTop (read-only),
 //   revealed (map id -> true: blacklisted posts shown with Show on this page; others with
 //   `blacklisted` are drawn blurred, docs/features/tag-blacklist.md).
 // Signals: openPost(index), loadMore(), retry(), postsRemoved(ids), albumAdded(post) (the tile's
@@ -54,6 +55,7 @@ Item {
     property string lastViewedId: ""
     property bool progressTracking: false
     property int frontierIndex: -1
+    property bool showBoorus: false
     property real sidePadding: 26
     property bool dragEnabled: true
     property bool removable: false          // album/Favorites galleries offer Remove
@@ -102,6 +104,19 @@ Item {
 
     JustifiedRowsModel {
         id: rowsModel
+    }
+
+    /// The boorus that have a post, as {id, name, icon}: the one whose copy the tile acts on first.
+    function _boorusOf(post) {
+        BoorusController.boorus; // a renamed booru or a new icon
+        const ids = [ViewerLogic.externalBooru(post)];
+        for (const copy of post.copies || [])
+            if (ids.indexOf(copy.booru) < 0)
+                ids.push(copy.booru);
+        return ids.map(id => {
+            const entry = BoorusController.entry(id);
+            return { id: id, name: entry.name || id, icon: entry.icon || "" };
+        });
     }
 
     // ---- layout ----
@@ -681,6 +696,7 @@ Item {
                     selected: slot !== null && (Selection.revision, Selection.isSelected(root.selectionKey, post.id))
                     favorite: !root.favoritesScope && isFavorite
                     heartFilled: root.favoritesScope || isFavorite
+                    boorus: root.showBoorus && slot !== null ? root._boorusOf(post) : []
                     lastViewed: root.lastViewedId !== "" && root.lastViewedId === post.id
                     frontier: slot !== null && postIndex === root.frontierIndex
                     inTarget: slot !== null && root._quickTargetId !== ""

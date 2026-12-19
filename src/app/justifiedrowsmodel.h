@@ -39,7 +39,7 @@
 ///   rowIndex, rowY (top in content px), rowHeight, firstIndex (post index of the first tile),
 ///   tiles (list of {index, id, x, width, height, post}; x is relative to the row; `post` is
 ///   the thin tile post below).
-/// Thin tile post: {id, actId, remoteId, kind, mediaType, mediaRef, previewRef, label (first 8 tags),
+/// Thin tile post: {id, actId, remoteId, copies, kind, mediaType, mediaRef, previewRef, label (first 8 tags),
 ///   betterThumb (updatePosts)}, only the keys the post has. Enough to draw a tile and look up its favorite, selection and
 ///   album state; anything that acts on the post (favorite, album, drag) takes `postAt(index)`.
 /// maxTilesPerRow: the most tiles any row has had; it only grows, so row delegates can keep that

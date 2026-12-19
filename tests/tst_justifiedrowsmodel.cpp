@@ -136,6 +136,24 @@ private slots:
         QCOMPARE(m.postAt(12), post);
     }
 
+    // A copy found later on another booru reaches the tile, which shows the booru's icon.
+    void thinPostCarriesTheCopies()
+    {
+        JustifiedRowsModel m;
+        m.setGeometry(1200, 190);
+        m.setPosts(posts(1));
+        const auto thin = [&] { return tilesOf(m, 0).first().toMap().value("post").toMap(); };
+        QVERIFY(!thin().contains("copies"));
+        QVariantMap post = m.postAt(0);
+        const QVariantList copies{QVariantMap{{"id", "0"}, {"booru", "gelbooru"}},
+                                  QVariantMap{{"id", "tbib.org:3"}, {"booru", "tbib.org"}}};
+        post.insert("copies", copies);
+        QSignalSpy changed(&m, &QAbstractItemModel::dataChanged);
+        m.updatePosts({post});
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(thin().value("copies").toList(), copies);
+    }
+
     // The thumbnail on screen failed: the tile asks for the newest copy's.
     void failedThumbnailTakesTheNewCopys()
     {
