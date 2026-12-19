@@ -5,6 +5,8 @@ import Panbooru
 Switch {
     id: root
 
+    property bool animated: true
+
     implicitHeight: 28
     spacing: 10
     padding: 4
@@ -31,8 +33,8 @@ Switch {
             height: 14
             radius: 7
             color: root.checked ? Theme.primaryText : Theme.text
-            Behavior on x { NumberAnimation { duration: Theme.hoverMs * 1.5; easing.type: Easing.OutCubic } }
-            Behavior on width { NumberAnimation { duration: Theme.hoverMs } }
+            Behavior on x { enabled: root.animated; NumberAnimation { duration: Theme.hoverMs * 1.5; easing.type: Easing.OutCubic } }
+            Behavior on width { enabled: root.animated; NumberAnimation { duration: Theme.hoverMs } }
         }
         FocusRing { baseRadius: 10; shown: root.visualFocus }
     }

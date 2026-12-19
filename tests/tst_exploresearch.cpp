@@ -444,6 +444,9 @@ private slots:
         QCOMPARE(search.savedPayload(view).value("multi").toBool(), true);
         QCOMPARE(search.savedPayload(view).value("leftOut").toStringList(), QStringList{"x.org"});
         QVERIFY(!search.savedPayload({{"query", "a"}}).contains("multi"));
+        // Its selection scope says so too, which makes "select all" stay with the loaded posts.
+        QCOMPARE(search.scopeOf(view).value("multi").toBool(), true);
+        QVERIFY(!search.scopeOf({{"query", "a"}}).contains("multi"));
     }
 
     void oldViewsAreGelbooru()

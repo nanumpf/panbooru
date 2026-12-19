@@ -838,7 +838,7 @@ QVariantMap ExploreSearch::defaultFilters() const
 
 QVariantMap ExploreSearch::scopeOf(const QVariantMap &view) const
 {
-    return searchScope(view.value("query").toString(), viewFilters(view));
+    return searchScope(view.value("query").toString(), viewFilters(view), viewMulti(view));
 }
 
 QVariantMap ExploreSearch::savedPayload(const QVariantMap &view) const

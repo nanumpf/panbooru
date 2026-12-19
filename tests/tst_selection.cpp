@@ -184,6 +184,35 @@ private slots:
         QCOMPARE(selection.selectionQuery("h").toMap().value("booru").toString(), QString("gelbooru"));
     }
 
+    // A Multi-Booru search has no whole-search actions: "select all" takes the loaded posts, like
+    // clicks would, and nothing can make a whole query of them.
+    void multiBooruSelectsTheLoadedPostsOnly()
+    {
+        SelectionController selection;
+        const QVariantMap scope{{"source", "gelbooru"}, {"query", "cat"}, {"rating", QStringList{}},
+                                {"media", QStringList{}}, {"sort", "Newest"}, {"booru", "gelbooru"},
+                                {"multi", true}};
+        selection.selectLoaded("k", {"a", "b"}, scope);
+        QVariantMap shown = selection.snapshot("k");
+        QCOMPARE(shown.value("active").toBool(), true);
+        QCOMPARE(shown.value("allQuery").toBool(), false);
+        QCOMPARE(selection.label("k"), QString("2"));
+        selection.adoptLoaded("k", {"a", "b", "c"});
+        QCOMPARE(selection.selectedIds("k", {"a", "b", "c"}), (QStringList{"a", "b"}));
+        QVERIFY(selection.selectionQuery("k").isNull());
+        QVERIFY(selection.importRequest("k", {{"operation", "add"}, {"destination", "favorite"}})
+                    .isNull());
+        QCOMPARE(selection.exportRequest("k", {"a", "b"}).toMap(),
+                 (QVariantMap{{"itemIds", QVariantList{"a", "b"}}}));
+        // A whole-query selection made before gives way.
+        QVariantMap single = scope;
+        single.remove("multi");
+        selection.selectLoaded("k", {"a"}, single);
+        QVERIFY(!selection.selectionQuery("k").isNull());
+        selection.selectLoaded("k", {"a"}, scope);
+        QVERIFY(selection.selectionQuery("k").isNull());
+    }
+
     void queryIsCopied()
     {
         SelectionStore store;

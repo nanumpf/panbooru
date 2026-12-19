@@ -33,10 +33,17 @@ import Panbooru
 // flags what the local search cannot apply.
 //
 // Booru (Explore): `booru` is the view's, `boorus` the usable ones (BoorusController.usable),
-// `defaultBooru` the default. The layers icon, the first filter icon, opens the booru menu on a
-// click or right-click; it is hidden while fewer than two boorus are usable. A view on another
+// `defaultBooru` the default. The layers icon, the first filter icon, toggles Multi-Booru
+// (`multiToggled(on)`) on a click and opens the booru menu on a right-click, press and hold, or
+// Down while focused; it is hidden while fewer than two boorus are usable. A view on another
 // booru than the default shows that booru's icon and name at the field's left (not part of the
 // query); a click on them opens the same menu. Picking another booru emits `booruPicked(id)`.
+//
+// `multi`, `leftOut` and `booruStates` (ExploreSearch.booruStates) are the view's. With `multi` the
+// field's left shows no booru, each failed booru stands crossed out left of the layers icon (a
+// click opens the menu), suggestions and tag colors are the default booru's, and there is no
+// "select all" (it would stand for the whole search). The menu also emits
+// `leftOutToggled(id, leftOut)` and `booruRetried(id)`.
 Item {
     id: root
 
@@ -61,8 +68,13 @@ Item {
     property bool localSyntax: false
     // Learned categories per booru: {booru: {name: category}}; "unknown" once looked up.
     property var categoryCache: ({})
-    readonly property var tagCategories: categoryCache[booru] || ({})
+    readonly property var tagCategories: categoryCache[tagBooru] || ({})
     property string booru: ""
+    property bool multi: false
+    property var leftOut: []
+    property var booruStates: []
+    /// The booru suggestions and tag categories come from.
+    readonly property string tagBooru: multi ? defaultBooru : booru
     property var boorus: []
     property string defaultBooru: ""
     /// {id, name, icon} of `booru`: from `boorus`, else BoorusController (switched off), else its id.
@@ -74,7 +86,7 @@ Item {
         return known && known.id ? known : { id: booru, name: booru, icon: "" };
     }
     readonly property bool showBooruChoice: (boorus || []).length >= 2
-    readonly property bool showBooruChip: booru !== "" && booru !== defaultBooru
+    readonly property bool showBooruChip: !multi && booru !== "" && booru !== defaultBooru
     property bool selecting: false
     property int selectedCount: 0
     property bool allQuery: false
@@ -129,6 +141,9 @@ Item {
     signal datesStaged(string from, string to)
     signal blacklistToggleRequested()   // "Blacklist on" / "Blacklist off" clicked
     signal booruPicked(string id)       // another booru picked in the booru menu
+    signal multiToggled(bool on)
+    signal leftOutToggled(string id, bool leftOut)
+    signal booruRetried(string id)
 
     property string draft: ""
     property var draftRating: ratingChoices.slice()
@@ -195,9 +210,9 @@ Item {
             }
         }
         if (next)
-            learnCategories(booru, next);
+            learnCategories(tagBooru, next);
     }
-    onBooruChanged: categoryTimer.restart()
+    onTagBooruChanged: categoryTimer.restart()
 
     // Looks up the categories of the query's tags, except the one still being typed at the caret.
     Timer {
@@ -215,7 +230,7 @@ Item {
         const names = QuerySyntax.tags(text).filter(n => !(n in tagCategories) && !(typing && n === word.name));
         if (names.length === 0)
             return;
-        const forBooru = booru;
+        const forBooru = tagBooru;
         categoryLookup(names.slice(0, 50), function (found) {
             const next = Object.assign({}, root.categoryCache[forBooru] || {});
             for (const n of names.slice(0, 50))
@@ -247,8 +262,12 @@ Item {
         input.cursorPosition = input.length;
     }
 
-    function closePopovers() {
+    function closeFilterPopovers() {
         ratingPop.close(); sortPop.close(); mediaPop.close(); datePop.close(); optionsPop.close();
+    }
+
+    function closePopovers() {
+        closeFilterPopovers();
         booruPop.close();
     }
 
@@ -373,10 +392,12 @@ Item {
         }
         if (showDates && datesInverted) {
             dismissed = true;
+            booruPop.closeExplicit();
             datePop.openFor(dateButton);
             return;
         }
-        closePopovers();
+        // The booru menu stays: its switch and check marks search while it is open.
+        closeFilterPopovers();
         dismissed = true;
         suggestIndex = -1;
         const filters = { rating: draftRating.slice(), media: draftMedia.slice(), sort: draftSort };
@@ -737,19 +758,54 @@ Item {
                     }
                 }
 
+                // The boorus that failed this Multi-Booru search.
+                Repeater {
+                    model: root.multi && root.showBooruChoice ? root.boorus : []
+                    delegate: Item {
+                        id: failedBooru
+                        required property var modelData
+                        objectName: "failedBooru"
+                        visible: (root.booruStates || []).some(s => s.id === modelData.id && s.state === "failed")
+                        Layout.alignment: Qt.AlignVCenter
+                        implicitWidth: 24
+                        implicitHeight: 30
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Booru: %1").arg(modelData.name)
+                        Accessible.onPressAction: root.openBooruMenu()
+                        BooruIcon {
+                            anchors.centerIn: parent
+                            failed: true
+                            icon: failedBooru.modelData.icon || ""
+                            name: failedBooru.modelData.name
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onPressed: root.dismissed = true
+                            onClicked: root.openBooruMenu()
+                        }
+                    }
+                }
+
                 // Embedded filters.
                 IconButton {
                     id: booruButton
                     objectName: "booruButton"
                     visible: root.showBooruChoice && !Shell.compact
                     iconName: "layers"
-                    label: qsTr("Booru")
+                    label: qsTr("Multi-Booru (right-click for boorus)")
                     iconSize: 17
+                    iconColor: root.multi ? Theme.blue : Theme.text
                     implicitWidth: 30; implicitHeight: 30
-                    active: booruPop.visible
+                    active: root.multi || booruPop.visible
                     focusPolicy: Qt.TabFocus
+                    Accessible.checkable: true
+                    Accessible.checked: root.multi
                     onPressed: root.dismissed = true
-                    onClicked: root.toggleBooruMenu(booruButton)
+                    onClicked: root.multiToggled(!root.multi)
+                    onPressAndHold: root.toggleBooruMenu(booruButton)
+                    Keys.onDownPressed: root.toggleBooruMenu(booruButton)
+                    Keys.onMenuPressed: root.toggleBooruMenu(booruButton)
                     TapHandler {
                         acceptedButtons: Qt.RightButton
                         onTapped: {
@@ -900,6 +956,8 @@ Item {
             onClicked: root.exitSelection()
         }
         PbCheckBox {
+            objectName: "selectAll"
+            visible: !root.multi
             tristate: true
             checkState: root.allQuery ? Qt.Checked : (root.selectedCount > 0 ? Qt.PartiallyChecked : Qt.Unchecked)
             nextCheckState: function () { return checkState; }
@@ -995,12 +1053,18 @@ Item {
         id: booruPop
         boorus: root.boorus
         current: root.booru
+        multi: root.multi
+        leftOut: root.leftOut
+        states: root.booruStates
         onOpened: Layers.push(booruPop, function () { booruPop.closeExplicit(); })
         onClosed: Layers.remove(booruPop)
         onPicked: id => {
             if (id !== root.booru)
                 root.booruPicked(id);
         }
+        onMultiToggled: on => root.multiToggled(on)
+        onLeftOutToggled: (id, leftOut) => root.leftOutToggled(id, leftOut)
+        onRetried: id => root.booruRetried(id)
     }
 
     Popover {

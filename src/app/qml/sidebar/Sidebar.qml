@@ -125,9 +125,15 @@ Item {
         });
     }
 
-    function saveSearch(query, booru) {
-        SavedSearchesController.createSaved({ query: query, booru: booru, type: "search", name: viewTitle(query) },
-                                       function (r) {
+    function saveSearch(viewId) {
+        const view = Workspace.viewById(viewId);
+        if (!view || !view.id) return;
+        const body = { query: view.query, booru: view.booru, type: "search", name: viewTitle(view.query) };
+        if (view.multi) {
+            body.multi = true;
+            body.leftOut = view.leftOut || [];
+        }
+        SavedSearchesController.createSaved(body, function (r) {
             if (r.ok) {
                 Library.refreshSavedSearches();
                 Toasts.show(qsTr("Search saved"));
@@ -137,6 +143,18 @@ Item {
                             { tone: "info" });
             }
         });
+    }
+
+    // A new view in the background with the same query, booru and Multi-Booru state; its id.
+    function duplicateView(viewId) {
+        const view = Workspace.viewById(viewId);
+        if (!view || !view.id) return "";
+        const id = Workspace.newView(view.query, true, view.booru);
+        if (id && view.multi) {
+            Workspace.setViewLeftOut(id, view.leftOut || []);
+            Workspace.setViewMulti(id, true);
+        }
+        return id;
     }
 
     // Every post of the view into a folder (the download sheet); no sample posts here.
@@ -334,13 +352,16 @@ Item {
                 required property string booru
                 required property bool progressKnown
                 required property int progressPercent
+                required property bool multi
                 width: ListView.view.width - root.scrollOverhang
-                Component.onCompleted: root.requestCategory(query, booru)
-                onQueryChanged: root.requestCategory(query, booru)
-                onBooruChanged: root.requestCategory(query, booru)
+                // A Multi-Booru view's tags are looked up on the default booru.
+                readonly property string tagBooru: multi ? BoorusController.defaultBooru : booru
+                Component.onCompleted: root.requestCategory(query, tagBooru)
+                onQueryChanged: root.requestCategory(query, tagBooru)
+                onTagBooruChanged: root.requestCategory(query, tagBooru)
                 label: root.viewTitle(query)
-                iconName: root.viewIcon(query, booru)
-                iconColor: root.viewIconColor(query, booru, active)
+                iconName: root.viewIcon(query, tagBooru)
+                iconColor: root.viewIconColor(query, tagBooru, active)
                 active: model.active && Router.page === "explore"
                 closable: true
                 // Review progress only shows while an album is armed for the view.
@@ -388,13 +409,14 @@ Item {
                 onMiddleClicked: Shell.closeView(viewRow.id)
                 onContextRequested: (x, y) => menu.show(viewRow, x, y, [
                     { id: "save", label: qsTr("Save search"), icon: "saved", disabled: !viewRow.query.trim() },
+                    // Not for Multi-Booru: it would take one booru's posts only.
                     { id: "download", label: qsTr("Download all…"), icon: "download", disabled: !viewRow.query.trim() },
                     { id: "branch", label: qsTr("Duplicate in new view"), icon: "plus" },
                     { id: "close", label: qsTr("Close view"), icon: "x", shortcut: Shortcuts.label("close"), separator: true }
-                ], function (action) {
-                    if (action === "save") root.saveSearch(viewRow.query, viewRow.booru);
+                ].filter(item => item.id !== "download" || !viewRow.multi), function (action) {
+                    if (action === "save") root.saveSearch(viewRow.id);
                     else if (action === "download") root.downloadAll(viewRow.id);
-                    else if (action === "branch") Workspace.newView(viewRow.query, true, viewRow.booru);
+                    else if (action === "branch") root.duplicateView(viewRow.id);
                     else if (action === "close") Shell.closeView(viewRow.id);
                 })
             }

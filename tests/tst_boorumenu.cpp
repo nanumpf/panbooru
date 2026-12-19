@@ -34,6 +34,7 @@
 #include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -241,6 +242,52 @@ class TstBooruMenu : public QObject
         QTRY_VERIFY(menuOf(row)->property("opened").toBool());
     }
 
+    static QPoint centerOf(QQuickItem *item)
+    {
+        return item->mapToScene({item->width() / 2, item->height() / 2}).toPoint();
+    }
+    static void click(QQuickItem *item, Qt::MouseButton button = Qt::LeftButton)
+    {
+        QTest::mouseClick(item->window(), button, {}, centerOf(item));
+    }
+    /// The visible items named `name` below `root`, in tree order.
+    static QList<QQuickItem *> shown(QQuickItem *root, const char *name)
+    {
+        QList<QQuickItem *> out;
+        collect(root, [&](QQuickItem *i) {
+            if (i->objectName() == QLatin1String(name) && i->isVisible())
+                out << i;
+        });
+        return out;
+    }
+    static QStringList shownTexts(QQuickItem *root)
+    {
+        QStringList out;
+        collect(root, [&](QQuickItem *i) {
+            if (i->isVisible() && i->inherits("QQuickText"))
+                out << i->property("text").toString();
+        });
+        return out;
+    }
+    static QVariantMap state(const QString &id, const QString &state, double count = -1)
+    {
+        return {{"id", id}, {"state", state}, {"code", ""}, {"count", count}};
+    }
+    /// The open context menu's entries below `owner`.
+    static QStringList entries(QObject *owner)
+    {
+        for (QObject *o : owner->findChildren<QObject *>()) {
+            if (!o->inherits("QQuickPopup") || !o->property("visible").toBool())
+                continue;
+            QStringList out;
+            for (const QVariant &item : o->property("items").toList())
+                out << item.toMap().value("label").toString();
+            QMetaObject::invokeMethod(o, "close");
+            return out;
+        }
+        return {};
+    }
+
     // ---- the copy a tile acts on ----
 
     /// A media ref on a site of this test; nothing else is ever fetched.
@@ -434,7 +481,7 @@ private slots:
         open(r);
         QObject *menu = menuOf(r);
         QCOMPARE(rows(menu).size(), 3);
-        QCOMPARE(texts(menu), (QStringList{"Gelbooru", "Safebooru", "Rule34.xxx"}));
+        QCOMPARE(texts(menu), (QStringList{"Multi-Booru", "Gelbooru", "Safebooru", "Rule34.xxx"}));
         // A check mark on the current booru only.
         const QList<QQuickItem *> all = rows(menu);
         for (int i = 0; i < all.size(); ++i) {
@@ -469,21 +516,20 @@ private slots:
     void escapeReturnsToTheField()
     {
         QQuickItem *r = row(threeBoorus(), "gelbooru");
-        // The layers button opens it, like the other filter buttons.
+        // A right-click on the layers button opens it.
         QQuickItem *button = r->findChild<QQuickItem *>("booruButton");
-        QTest::mouseClick(r->window(), Qt::LeftButton, {},
-                          button->mapToScene({button->width() / 2, button->height() / 2})
-                              .toPoint());
+        QTest::mouseClick(r->window(), Qt::RightButton, {}, centerOf(button));
         QTRY_VERIFY(menuOf(r)->property("opened").toBool());
         QTest::keyClick(r->window(), Qt::Key_Escape);
         QTRY_VERIFY(!menuOf(r)->property("visible").toBool());
         // Like the other filter popovers: focus goes back to the button that opened it.
         QVERIFY(button->hasActiveFocus());
-        // A right-click opens it too.
-        QTest::mouseClick(r->window(), Qt::RightButton, {},
-                          button->mapToScene({button->width() / 2, button->height() / 2})
-                              .toPoint());
+        // From the keyboard: Down on the focused button.
+        QTest::keyClick(r->window(), Qt::Key_Down);
         QTRY_VERIFY(menuOf(r)->property("opened").toBool());
+        QTest::keyClick(r->window(), Qt::Key_Escape);
+        QTRY_VERIFY(!menuOf(r)->property("visible").toBool());
+        QVERIFY(button->hasActiveFocus());
     }
 
     void escapeFromTheFieldReturnsToTheQuery()
@@ -499,13 +545,277 @@ private slots:
         QVERIFY(r->property("inputItem").value<QQuickItem *>()->hasActiveFocus());
         // The layers button after it: back to the button.
         QQuickItem *button = r->findChild<QQuickItem *>("booruButton");
-        QTest::mouseClick(r->window(), Qt::LeftButton, {},
-                          button->mapToScene({button->width() / 2, button->height() / 2})
-                              .toPoint());
+        QTest::mouseClick(r->window(), Qt::RightButton, {}, centerOf(button));
         QTRY_VERIFY(menuOf(r)->property("opened").toBool());
         QTest::keyClick(r->window(), Qt::Key_Escape);
         QTRY_VERIFY(!menuOf(r)->property("visible").toBool());
         QVERIFY(button->hasActiveFocus());
+    }
+
+    void layersIconToggles()
+    {
+        QQuickItem *r = row(threeBoorus(), "gelbooru");
+        QQuickItem *button = r->findChild<QQuickItem *>("booruButton");
+        QSignalSpy toggled(r, SIGNAL(multiToggled(bool)));
+        QCOMPARE(button->property("label").toString(),
+                 QString("Multi-Booru (right-click for boorus)"));
+        QVERIFY(!button->property("active").toBool());
+        click(button);
+        QCOMPARE(toggled.count(), 1);
+        QCOMPARE(toggled.takeFirst().first().toBool(), true);
+        QVERIFY(!menuOf(r)->property("visible").toBool());
+        // The view's state shows, not the click.
+        QVERIFY(!button->property("active").toBool());
+        r->setProperty("multi", true);
+        QVERIFY(button->property("active").toBool());
+        click(button);
+        QCOMPARE(toggled.takeFirst().first().toBool(), false);
+        // Space on the focused button.
+        button->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(r->window(), Qt::Key_Space);
+        QCOMPARE(toggled.count(), 1);
+        toggled.clear();
+        // A right-click, and press and hold on touch, open the menu and toggle nothing.
+        click(button, Qt::RightButton);
+        QTRY_VERIFY(menuOf(r)->property("opened").toBool());
+        QTest::keyClick(r->window(), Qt::Key_Escape);
+        QTRY_VERIFY(!menuOf(r)->property("visible").toBool());
+        std::unique_ptr<QPointingDevice> touch(QTest::createTouchDevice());
+        QTest::touchEvent(r->window(), touch.get()).press(0, centerOf(button), r->window());
+        QTRY_VERIFY(menuOf(r)->property("opened").toBool());
+        QTest::touchEvent(r->window(), touch.get()).release(0, centerOf(button), r->window());
+        QTest::qWait(50);
+        QVERIFY(menuOf(r)->property("opened").toBool());
+        QCOMPARE(toggled.count(), 0);
+        QTest::keyClick(r->window(), Qt::Key_Escape);
+        QTRY_VERIFY(!menuOf(r)->property("visible").toBool());
+        // A tap toggles.
+        QTest::touchEvent(r->window(), touch.get()).press(0, centerOf(button), r->window());
+        QTest::touchEvent(r->window(), touch.get()).release(0, centerOf(button), r->window());
+        QTRY_COMPARE(toggled.count(), 1);
+    }
+
+    void multiHidesTheFieldsBooru()
+    {
+        QQuickItem *r = row(threeBoorus(), "rule34.xxx");
+        QQuickItem *chip = r->findChild<QQuickItem *>("booruChip");
+        QVERIFY(chip->isVisible());
+        r->setProperty("multi", true);
+        QVERIFY(!chip->isVisible());
+        r->setProperty("multi", false);
+        QVERIFY(chip->isVisible());
+    }
+
+    // Phones have no layers icon: the filters sheet names the state and opens the menu.
+    void phoneLayoutNamesMultiBooru()
+    {
+        QQuickItem *r = row(threeBoorus(), "safebooru.org");
+        auto *shell = m_engine->singletonInstance<QObject *>("Panbooru", "Shell");
+        QVERIFY(shell);
+        const QVariant before = shell->property("window");
+        r->window()->resize(400, 800);
+        r->setWidth(380);
+        shell->setProperty("window", QVariant::fromValue<QObject *>(r->window()));
+        const auto restore = qScopeGuard([&] { shell->setProperty("window", before); });
+        QTRY_VERIFY(shell->property("compact").toBool());
+        QVERIFY(!r->findChild<QQuickItem *>("booruButton")->isVisible());
+        QObject *sheet = nullptr;
+        for (QObject *o : r->findChildren<QObject *>())
+            if (o->inherits("QQuickPopup") && o->property("title") == QVariant("Filters"))
+                sheet = o;
+        QVERIFY(sheet);
+        QVERIFY(QMetaObject::invokeMethod(sheet, "open"));
+        QTRY_VERIFY(sheet->property("opened").toBool());
+        QVERIFY(shownTexts(contentOf(sheet)).contains("Safebooru"));
+        r->setProperty("multi", true);
+        QVERIFY(shownTexts(contentOf(sheet)).contains("Multi-Booru"));
+        QVERIFY(!shownTexts(contentOf(sheet)).contains("Safebooru"));
+        QVERIFY(QMetaObject::invokeMethod(r, "openFilter", Q_ARG(QVariant, "booru"),
+                                          Q_ARG(QVariant, QVariant::fromValue(r))));
+        QTRY_VERIFY(menuOf(r)->property("opened").toBool());
+        QCOMPARE(shown(contentOf(menuOf(r)), "multiSwitch").size(), 1);
+    }
+
+    void menuSwitchTogglesAndStaysOpen()
+    {
+        QQuickItem *r = row(threeBoorus(), "safebooru.org");
+        QSignalSpy toggled(r, SIGNAL(multiToggled(bool)));
+        QSignalSpy picked(r, SIGNAL(booruPicked(QString)));
+        open(r);
+        QObject *menu = menuOf(r);
+        const QList<QQuickItem *> switches = shown(contentOf(menu), "multiSwitch");
+        QCOMPARE(switches.size(), 1);
+        QVERIFY(!switches[0]->property("checked").toBool());
+        // Above a separator and the boorus.
+        const auto y = [](QQuickItem *i) { return i->mapToScene({0, 0}).y(); };
+        const QList<QQuickItem *> lines = shown(contentOf(menu), "multiSeparator");
+        QCOMPARE(lines.size(), 1);
+        QVERIFY(y(switches[0]) < y(lines[0]) && y(lines[0]) < y(rows(menu)[0]));
+        click(switches[0]);
+        QCOMPARE(toggled.count(), 1);
+        QCOMPARE(toggled.takeFirst().first().toBool(), true);
+        QVERIFY(menu->property("opened").toBool());
+        QVERIFY(!switches[0]->property("checked").toBool()); // shows the view's state
+        r->setProperty("multi", true);
+        QVERIFY(switches[0]->property("checked").toBool());
+        // The row beside the switch, then the keyboard.
+        QQuickItem *row = shown(contentOf(menu), "multiRow").value(0);
+        QVERIFY(row);
+        QTest::mouseClick(r->window(), Qt::LeftButton, {}, row->mapToScene({12, 12}).toPoint());
+        QCOMPARE(toggled.takeFirst().first().toBool(), false);
+        QTest::keyClick(r->window(), Qt::Key_Home);
+        QTest::keyClick(r->window(), Qt::Key_Space);
+        QCOMPARE(toggled.takeFirst().first().toBool(), false);
+        // Up from the switch wraps to the last booru and back.
+        QTest::keyClick(r->window(), Qt::Key_Up);
+        QCOMPARE(menu->property("currentIndex").toInt(), 2);
+        QTest::keyClick(r->window(), Qt::Key_Down);
+        QTest::keyClick(r->window(), Qt::Key_Return);
+        QCOMPARE(toggled.count(), 1);
+        QCOMPARE(picked.count(), 0);
+    }
+
+    // With one usable booru there is nothing to search together (a safe workspace).
+    void menuWithOneBooruHasNoSwitch()
+    {
+        QQuickItem *r = row("[{ id: 'gelbooru', name: 'Gelbooru', icon: '' }]", "tbib.org");
+        open(r);
+        QCOMPARE(texts(menuOf(r)), QStringList{"Gelbooru"});
+        QTest::keyClick(r->window(), Qt::Key_Up);
+        QCOMPARE(menuOf(r)->property("currentIndex").toInt(), 0);
+    }
+
+    void menuTicksBoorusWithMulti()
+    {
+        QQuickItem *r = row(threeBoorus(), "safebooru.org");
+        r->setProperty("multi", true);
+        r->setProperty("leftOut", QStringList{"safebooru.org"});
+        r->setProperty("booruStates", QVariantList{state("gelbooru", "ok", 1234567),
+                                                   state("rule34.xxx", "failed")});
+        QSignalSpy left(r, SIGNAL(leftOutToggled(QString, bool)));
+        QSignalSpy retried(r, SIGNAL(booruRetried(QString)));
+        QSignalSpy picked(r, SIGNAL(booruPicked(QString)));
+        open(r);
+        QObject *menu = menuOf(r);
+        const QList<QQuickItem *> all = rows(menu);
+        QCOMPARE(all.size(), 3);
+        const auto ticked = [&](int i) {
+            return all[i]->findChild<QQuickItem *>("booruCheck")->isVisible();
+        };
+        QVERIFY(ticked(0) && !ticked(1) && ticked(2));
+        QCOMPARE(texts(menu), (QStringList{"Multi-Booru", "Gelbooru", "1,234,567", "Safebooru",
+                                           "Rule34.xxx", "Retry"}));
+        // The slashed icon on the failed row alone; nothing where a booru gave no count.
+        QCOMPARE(shown(contentOf(menu), "booruFailed").size(), 1);
+        QCOMPARE(shown(all[2], "booruFailed").size(), 1);
+        r->setProperty("booruStates", QVariantList{state("gelbooru", "loading", 5),
+                                                   state("rule34.xxx", "ended", -1)});
+        QCOMPARE(texts(menu),
+                 (QStringList{"Multi-Booru", "Gelbooru", "Safebooru", "Rule34.xxx"}));
+        r->setProperty("booruStates", QVariantList{state("gelbooru", "ended", 0),
+                                                   state("rule34.xxx", "failed")});
+        QCOMPARE(shownTexts(all[0]).last(), QString("0"));
+
+        // A click ticks or unticks, the menu stays.
+        click(all[1]);
+        QCOMPARE(left.takeFirst(), (QVariantList{"safebooru.org", false}));
+        QTest::mouseClick(r->window(), Qt::LeftButton, {}, all[0]->mapToScene({40, 10}).toPoint());
+        QCOMPARE(left.takeFirst(), (QVariantList{"gelbooru", true}));
+        QVERIFY(menu->property("opened").toBool());
+        // Retry asks the booru again and nothing else.
+        click(shown(all[2], "booruRetry").value(0));
+        QCOMPARE(retried.takeFirst().first().toString(), QString("rule34.xxx"));
+        QCOMPARE(left.count(), 0);
+        // From the keyboard: Right goes to Retry, moving on leaves it.
+        QTest::keyClick(r->window(), Qt::Key_End);
+        QTest::keyClick(r->window(), Qt::Key_Right);
+        QTest::keyClick(r->window(), Qt::Key_Return);
+        QCOMPARE(retried.takeFirst().first().toString(), QString("rule34.xxx"));
+        QTest::keyClick(r->window(), Qt::Key_Left);
+        QTest::keyClick(r->window(), Qt::Key_Space);
+        QCOMPARE(left.takeFirst(), (QVariantList{"rule34.xxx", true}));
+        QTest::keyClick(r->window(), Qt::Key_Right);
+        // Retry goes while chosen (the booru answered): the row itself is left.
+        r->setProperty("booruStates", QVariantList{state("rule34.xxx", "ok", 3)});
+        QTest::keyClick(r->window(), Qt::Key_Return);
+        QCOMPARE(left.takeFirst(), (QVariantList{"rule34.xxx", true}));
+        QCOMPARE(retried.count(), 0);
+
+        // The last ticked booru stays ticked; an unusable one left out doesn't count.
+        r->setProperty("leftOut", QStringList{"safebooru.org", "gelbooru", "tbib.org"});
+        QVERIFY(!ticked(0) && !ticked(1) && ticked(2));
+        QTest::keyClick(r->window(), Qt::Key_Return);
+        QCOMPARE(left.count(), 0);
+        QTest::mouseClick(r->window(), Qt::LeftButton, {}, all[2]->mapToScene({40, 10}).toPoint());
+        QCOMPARE(left.count(), 0);
+        QVERIFY(ticked(2));
+        QCOMPARE(picked.count(), 0);
+    }
+
+    void failedBoorusStandLeftOfTheLayersIcon()
+    {
+        QQuickItem *r = row(threeBoorus(), "gelbooru");
+        r->setProperty("multi", true);
+        QQuickItem *button = r->findChild<QQuickItem *>("booruButton");
+        const auto x = [](QQuickItem *i) { return i->mapToScene({0, 0}).x(); };
+        const auto names = [&] {
+            QStringList out;
+            for (QQuickItem *i : shown(r, "failedBooru"))
+                out << i->findChild<QQuickItem *>("booruIcon")->property("name").toString();
+            return out;
+        };
+        r->ensurePolished();
+        const double before = x(button);
+        QCOMPARE(names(), QStringList());
+        // Their order is the menu's, whatever the states' is. One that found nothing, one still
+        // loading and one left out are not marked.
+        r->setProperty("booruStates", QVariantList{state("rule34.xxx", "failed"),
+                                                   state("gelbooru", "failed"),
+                                                   state("safebooru.org", "ended", 0)});
+        QCOMPARE(names(), (QStringList{"Gelbooru", "Rule34.xxx"}));
+        QTest::qWait(50); // laid out
+        const QList<QQuickItem *> failed = shown(r, "failedBooru");
+        QVERIFY(failed[0]->findChild<QQuickItem *>("booruIcon")->property("failed").toBool());
+        QVERIFY(x(failed[0]) < x(failed[1]));
+        QVERIFY(x(failed[1]) + failed[1]->width() <= x(button));
+        QCOMPARE(x(button), before);
+        // A click opens the menu.
+        click(failed[0]);
+        QTRY_VERIFY(menuOf(r)->property("opened").toBool());
+        QMetaObject::invokeMethod(menuOf(r), "close");
+        QTRY_VERIFY(!menuOf(r)->property("visible").toBool());
+        r->setProperty("booruStates", QVariantList{state("gelbooru", "loading")});
+        QCOMPARE(names(), QStringList());
+        QTest::qWait(50);
+        QCOMPARE(x(button), before);
+        r->setProperty("booruStates", QVariantList{state("gelbooru", "failed")});
+        r->setProperty("multi", false);
+        QCOMPARE(names(), QStringList());
+    }
+
+    void suggestionsAndColoursComeFromTheDefault()
+    {
+        QQuickItem *r = row(threeBoorus(), "rule34.xxx");
+        const auto learned = [r](const char *booru) {
+            return r->property("categoryCache").toMap().value(booru).toMap().value("cat").toString();
+        };
+        r->setProperty("suggestions", QVariantList{QVariantMap{{"name", "cat"}, {"category", "artist"}}});
+        QCOMPARE(learned("rule34.xxx"), QString("artist"));
+        r->setProperty("multi", true);
+        QVERIFY(!r->property("tagCategories").toMap().contains("cat"));
+        r->setProperty("suggestions", QVariantList{QVariantMap{{"name", "cat"}, {"category", "general"}}});
+        QCOMPARE(learned("gelbooru"), QString("general"));
+        QCOMPARE(r->property("tagCategories").toMap().value("cat").toString(), QString("general"));
+        QCOMPARE(learned("rule34.xxx"), QString("artist"));
+    }
+
+    void selectionBarHasNoSelectAllWithMulti()
+    {
+        QQuickItem *r = row(threeBoorus(), "gelbooru");
+        r->setProperty("selecting", true);
+        QCOMPARE(shown(r, "selectAll").size(), 1);
+        r->setProperty("multi", true);
+        QCOMPARE(shown(r, "selectAll").size(), 0);
     }
 
     void letterTileWithoutIcon()
@@ -1145,12 +1455,216 @@ private slots:
                           choose->mapToScene({choose->width() / 2, choose->height() / 2}).toPoint());
         QTRY_VERIFY(menuOf(row)->property("opened").toBool());
         // Only the usable boorus: TBIB is off.
-        QCOMPARE(texts(menuOf(row)), (QStringList{"Gelbooru", "Safebooru"}));
+        QCOMPARE(texts(menuOf(row)), (QStringList{"Multi-Booru", "Gelbooru", "Safebooru"}));
         QMetaObject::invokeMethod(menuOf(row), "close");
         // A removed booru is named by its id.
         QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("tbib.org")).ok);
         QTRY_COMPARE(unavailable->property("title").toString(), QString("tbib.org isn't available"));
         QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("safebooru.org")).ok);
+    }
+
+    // The toggle and the menu on the page: the typed text is searched at once, a booru that can't
+    // run it is marked, and only all of them failing is an error.
+    void exploreTogglesMultiBooru()
+    {
+        using panbooru::backend::BooruRegistry;
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        waitForBoorus(*m_backend);
+        QVERIFY(runOn(*m_backend, &BooruRegistry::add, known("safebooru.org"), QByteArray()).ok);
+        QVERIFY(runOn(*m_backend, &BooruRegistry::add, known("tbib.org"), QByteArray()).ok);
+        WorkspaceController *workspace = m_context->workspace();
+        const QString before = workspace->currentId();
+        workspace->createWorkspace("Toggle", false);
+        QTRY_VERIFY(workspace->currentId() != before && workspace->phase() == "ready");
+        QObject *root = make("Window { width: 1200; height: 900; visible: true\n"
+                             "ExplorePage { objectName: 'page'; anchors.fill: parent } }");
+        auto *window = qobject_cast<QQuickWindow *>(root);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *page = root->findChild<QQuickItem *>("page");
+        auto *row = root->findChild<QQuickItem *>("searchRow");
+        QTRY_VERIFY(page->property("ready").toBool());
+        workspace->setViewBooru(workspace->activeId(), "safebooru.org");
+        const auto view = [workspace] { return workspace->activeViewMap(); };
+        const auto asked = [](const FakeHttpServer &site, const QByteArray &tags) {
+            return std::ranges::any_of(site.requests(), [&](const FakeRequest &r) {
+                return r.target.contains("s=post") && r.target.contains(tags);
+            });
+        };
+        const auto type = [&](const QByteArray &text) {
+            row->property("inputItem").value<QQuickItem *>()->forceActiveFocus();
+            for (char ch : text)
+                QTest::keyClick(window, ch);
+        };
+        QQuickItem *button = row->findChild<QQuickItem *>("booruButton");
+
+        // Typed but not searched; the click searches it on every booru. Suggestions come from the
+        // default booru then.
+        type("blue_sky");
+        click(button);
+        QCOMPARE(view().value("multi").toBool(), true);
+        QCOMPARE(view().value("query").toString(), QString("blue_sky"));
+        QVERIFY(button->property("active").toBool());
+        QTRY_VERIFY(asked(m_gelbooru, "blue_sky") && asked(m_safebooru, "blue_sky") &&
+                    asked(m_tbib, "blue_sky"));
+        QTRY_VERIFY(shownTexts(page).contains("No results"));
+        QCOMPARE(shown(row, "failedBooru").size(), 0);
+        type("x");
+        QTRY_VERIFY(std::ranges::any_of(m_gelbooru.requests(), [](const FakeRequest &r) {
+            return r.target.contains("name_pattern") && r.target.contains("skyx");
+        }));
+
+        // TBIB has no OR: marked, the others go on.
+        const QVariantMap filters{{"rating", QVariantList{}}, {"media", QVariantList{}},
+                                  {"sort", "Newest"}};
+        QVERIFY(QMetaObject::invokeMethod(page, "runSearch", Q_ARG(QVariant, "{cat ~ dog}"),
+                                          Q_ARG(QVariant, filters)));
+        QTRY_COMPARE(shown(row, "failedBooru").size(), 1);
+        QTRY_VERIFY(shownTexts(page).contains("No results"));
+        auto *unsupported = root->findChild<QQuickItem *>("booruUnsupported");
+        auto *unavailable = root->findChild<QQuickItem *>("booruUnavailable");
+        QVERIFY(!unsupported->isVisible() && !unavailable->isVisible());
+
+        // Unticked in the menu: searched without them at once, and the menu stays open.
+        click(button, Qt::RightButton);
+        QObject *menu = menuOf(row);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        const qsizetype gelbooruAsked = m_gelbooru.requests().size();
+        click(rows(menu).at(1));
+        QCOMPARE(view().value("leftOut").toStringList(), QStringList{"safebooru.org"});
+        QTRY_VERIFY(m_gelbooru.requests().size() > gelbooruAsked);
+        QVERIFY(menu->property("opened").toBool());
+        QTest::mouseClick(window, Qt::LeftButton, {},
+                          rows(menu).at(0)->mapToScene({40, 10}).toPoint());
+        QCOMPARE(view().value("leftOut").toStringList(),
+                 (QStringList{"safebooru.org", "gelbooru"}));
+        // TBIB alone is left and failed: the normal error state, no panel about the view's booru.
+        QTRY_VERIFY(shownTexts(page).contains("Retry"));
+        QVERIFY(!unsupported->isVisible() && !unavailable->isVisible());
+        QVERIFY(!shownTexts(page).contains("No results"));
+        // The last one can't be unticked.
+        QTest::mouseClick(window, Qt::LeftButton, {},
+                          rows(menu).at(2)->mapToScene({40, 10}).toPoint());
+        QCOMPARE(view().value("leftOut").toStringList().size(), 2);
+        click(rows(menu).at(0));
+        QCOMPARE(view().value("leftOut").toStringList(), QStringList{"safebooru.org"});
+        QTRY_VERIFY(shownTexts(page).contains("No results"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // No whole-search action starts from here.
+        QQuickItem *g = nullptr;
+        collect(page, [&](QQuickItem *i) {
+            if (QByteArray(i->metaObject()->className()).startsWith("Gallery_QMLTYPE"))
+                g = i;
+        });
+        QVERIFY(g);
+        auto *selection = singleton<SelectionController>("Selection");
+        QMetaObject::invokeMethod(g, "toggleSelectAll");
+        QVERIFY(selection->selectionQuery(workspace->activeId()).isNull());
+        QVERIFY(!selection->snapshot(workspace->activeId()).value("allQuery").toBool());
+        selection->exit(workspace->activeId());
+
+        // Off again: the view's own booru alone, with its whole-search actions.
+        click(button);
+        QCOMPARE(view().value("multi").toBool(), false);
+        QCOMPARE(view().value("booru").toString(), QString("safebooru.org"));
+        QVERIFY(row->findChild<QQuickItem *>("booruChip")->isVisible());
+        QMetaObject::invokeMethod(g, "toggleSelectAll");
+        QVERIFY(!selection->selectionQuery(workspace->activeId()).isNull());
+        // Toggled with dates that can't be searched: the whole selection goes all the same.
+        row->setProperty("draftFrom", "2026-02-01");
+        row->setProperty("draftTo", "2026-01-01");
+        click(button);
+        QCOMPARE(view().value("multi").toBool(), true);
+        QVERIFY(selection->selectionQuery(workspace->activeId()).isNull());
+        QMetaObject::invokeMethod(g, "toggleSelectAll");
+        QVERIFY(selection->selectionQuery(workspace->activeId()).isNull());
+        selection->exit(workspace->activeId());
+
+        // A safe workspace has no layers icon.
+        m_backend->setSafeMode(true);
+        QTRY_VERIFY(!button->isVisible());
+        QCOMPARE(shown(row, "failedBooru").size(), 0);
+        m_backend->setSafeMode(false);
+        QTRY_VERIFY(button->isVisible());
+
+        m_made.clear();
+        QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("tbib.org")).ok);
+        QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("safebooru.org")).ok);
+    }
+
+    void sidebarOffersNoDownloadOfAMultiBooruView()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        WorkspaceController *workspace = m_context->workspace();
+        const QString before = workspace->currentId();
+        workspace->createWorkspace("Sidebar", false);
+        QTRY_VERIFY(workspace->currentId() != before && workspace->phase() == "ready");
+        const QString multi = workspace->newView("dog", true, "gelbooru");
+        workspace->setViewLeftOut(multi, {"tbib.org"});
+        workspace->setViewMulti(multi, true);
+        const QString single = workspace->newView("cat", true, "gelbooru");
+        QObject *root = make("Window { width: 300; height: 900; visible: true\n"
+                             "Sidebar { objectName: 'bar'; width: 246; height: 900 } }");
+        QVERIFY(QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(root)));
+        auto *bar = root->findChild<QQuickItem *>("bar");
+        const auto menuFor = [&](const QString &id) {
+            QQuickItem *row = nullptr;
+            collect(bar, [&](QQuickItem *i) {
+                if (i->property("progressKnown").isValid() && i->property("id").toString() == id)
+                    row = i;
+            });
+            if (!row)
+                return QStringList{"no row"};
+            QMetaObject::invokeMethod(row, "contextRequested", Q_ARG(double, 5), Q_ARG(double, 5));
+            return entries(bar);
+        };
+        QTRY_COMPARE(menuFor(single), (QStringList{"Save search", "Download all…",
+                                                  "Duplicate in new view", "Close view"}));
+        QCOMPARE(menuFor(multi),
+                 (QStringList{"Save search", "Duplicate in new view", "Close view"}));
+        // A copy of the view searches what the view searches.
+        QVariant copy;
+        QVERIFY(QMetaObject::invokeMethod(bar, "duplicateView", Q_RETURN_ARG(QVariant, copy),
+                                          Q_ARG(QVariant, multi)));
+        const QVariantMap made = workspace->viewById(copy.toString());
+        QVERIFY(copy.toString() != multi);
+        QCOMPARE(made.value("query").toString(), QString("dog"));
+        QCOMPARE(made.value("multi").toBool(), true);
+        QCOMPARE(made.value("leftOut").toStringList(), QStringList{"tbib.org"});
+        // So does the saved search.
+        QVERIFY(QMetaObject::invokeMethod(bar, "saveSearch", Q_ARG(QVariant, multi)));
+        const auto saved = [&] {
+            const auto r = runOn(*m_backend, &panbooru::backend::AlbumService::listSavedSearches,
+                                 QString(), QString());
+            return r.data.toObject().value("savedSearches").toArray().first().toObject();
+        };
+        QTRY_COMPARE(saved().value("query").toString(), QString("dog"));
+        QCOMPARE(saved().value("multi").toBool(), true);
+        QCOMPARE(saved().value("leftOut").toArray(), QJsonArray{"tbib.org"});
+        QCoreApplication::processEvents(); // the sidebar hears of it
+    }
+
+    void savedMultiBooruSearchOffersNoWholeActions()
+    {
+        QObject *root = make("Window { width: 900; height: 700; visible: true\n"
+                             "SavedPage { objectName: 'page'; anchors.fill: parent } }");
+        QVERIFY(QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(root)));
+        auto *page = root->findChild<QQuickItem *>("page");
+        QTRY_VERIFY(page->property("loaded").toBool());
+        const auto menuFor = [&](bool multi) {
+            QMetaObject::invokeMethod(
+                page, "showMenu", Q_ARG(QVariant, QVariant::fromValue(page)), Q_ARG(QVariant, 5),
+                Q_ARG(QVariant, 5),
+                Q_ARG(QVariant, (QVariantMap{{"id", "s"}, {"type", "search"}, {"multi", multi}})));
+            return entries(page);
+        };
+        const QStringList all = menuFor(false);
+        QVERIFY(all.contains("Create album") && all.contains("Download…"));
+        QStringList rest = all;
+        rest.removeAll("Create album");
+        rest.removeAll("Download…");
+        QCOMPARE(menuFor(true), rest);
     }
 
     // The whole way: a Multi-Booru search shows safebooru.org's post, the viewer opens on it, and

@@ -3,12 +3,14 @@ import Panbooru
 
 // A booru's icon: its favicon (`icon`, an image://booru URL from BoorusController), or without
 // one (or while it can't be shown) the first letter of `name` on a rounded tile.
+// `failed`: in grey, crossed out by one red slash with a clear gap around it.
 Item {
     id: root
 
     property string icon
     property string name
     property int size: 16
+    property bool failed: false
 
     objectName: "booruIcon"
     implicitWidth: size
@@ -16,6 +18,14 @@ Item {
     width: size
     height: size
     Accessible.ignored: true
+
+    layer.enabled: failed
+    layer.effect: ShaderEffect {
+        property color tint: Theme.red
+        property real size: root.size * Screen.devicePixelRatio
+        vertexShader: "qrc:/shaders/tint.vert.qsb"
+        fragmentShader: "qrc:/shaders/slashed.frag.qsb"
+    }
 
     readonly property bool hasImage: icon !== "" && image.status === Image.Ready
 

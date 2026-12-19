@@ -142,7 +142,7 @@ elseif(UNIX AND NOT ANDROID)
     target_compile_definitions(panbooru PRIVATE PANBOORU_WINDOW_ICON)
 endif()
 
-# Shaders for the UI kit (squircle clip, icon tint). Compiled to .qsb at build time.
+# Shaders for the UI kit (squircle clip, icon tint, slashed icon). Compiled to .qsb at build time.
 qt_add_shaders(panbooru_app "shaders"
     PREFIX "/shaders"
     BASE shaders
@@ -151,6 +151,7 @@ qt_add_shaders(panbooru_app "shaders"
         shaders/squircle.frag
         shaders/tint.vert
         shaders/tint.frag
+        shaders/slashed.frag
 )
 
 # macOS keychain "Always Allow" is bound to the app's code signature. The default ad-hoc signature

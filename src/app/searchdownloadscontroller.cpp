@@ -166,7 +166,8 @@ void SearchDownloadsController::previewNamesAsync(const QString &templateText,
 
 QVariantMap SearchDownloadsController::viewRequest(const QVariantMap &view) const
 {
-    QVariantMap body = core::searchScope(view.value("query").toString(), core::viewFilters(view));
+    QVariantMap body = core::searchScope(view.value("query").toString(), core::viewFilters(view),
+                                         core::viewMulti(view));
     body.remove("sort"); // a download walks newest first
     body.remove("seed");
     body.remove("sourceAlbumId");
