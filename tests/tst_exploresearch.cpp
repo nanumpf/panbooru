@@ -999,6 +999,23 @@ private slots:
 
     // ---- Multi-Booru views ----
 
+    // The default booru's tag names are the typed ones, whatever is stored for it.
+    void defaultBooruIsSearchedAsTyped()
+    {
+        MultiFixture fx(1);
+        fx.s.posts = {{11, "a", 10}};
+        QVERIFY(fx.open());
+        QVERIFY(fx.s.know(fx.tb, "cat", "cat_s"));
+        QVERIFY(awaitReply([&](Reply reply) {
+                    fx.tb.svc<SourceService>()->tagMatcher().setUserMatch("gelbooru", "cat", "other",
+                                                                          std::move(reply));
+                }).ok);
+        fx.start();
+        QVERIFY(fx.waitPosts(2));
+        QCOMPARE(FakeSite::tagsOf(fx.server.requests().first()), QString("cat"));
+        QCOMPARE(FakeSite::tagsOf(fx.s.server.requests().first()), QString("cat_s"));
+    }
+
     void multiViewGoesThroughItsFeed()
     {
         MultiFixture fx(5);

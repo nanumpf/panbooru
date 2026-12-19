@@ -378,6 +378,7 @@ private slots:
         TagSite site;
         site.tagBody = body;
         join(tb, site);
+        matcher(tb).setFailurePauseMs(0);
         QVERIFY(!resolve(tb, {"sky"}).ok);
         QCOMPARE(rows(tb), QStringList());
         // A plain lookup stores no miss either, which would later be taken for the answer.
@@ -476,6 +477,111 @@ private slots:
         QVERIFY(!a.ok);
         QVERIFY(a.matches.isEmpty());
         QCOMPARE(rows(tb), QStringList());
+    }
+
+    // A failed name is not asked again for a while; what is stored meanwhile counts at once.
+    void failedNamesArePaused()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"sky", {0, 5}}, {"sea", {0, 5}}};
+        site.failing = {"sky"};
+        join(tb, site);
+        QVERIFY(!resolve(tb, {"sky"}).ok);
+        QCOMPARE(site.asked(), QStringList{"sky"});
+        site.failing.clear();
+        const Answer a = resolve(tb, {"sky", "sea"}); // the others are still asked
+        QVERIFY(!a.ok);
+        QCOMPARE(a.matches.keys(), QStringList{"sea"});
+        QVERIFY(!resolve(tb, {"sky"}).ok);
+        QCOMPARE(site.asked(), (QStringList{"sky", "sea"}));
+        // The pause is the booru's own.
+        site.gelbooru = {{"sky", {0, 5}}};
+        QVERIFY(resolve(tb, {"sky"}, "gelbooru").ok);
+
+        QVERIFY(correct(tb, "sky", "clouds").ok);
+        const Answer corrected = resolve(tb, {"sky"});
+        QVERIFY(corrected.ok);
+        QCOMPARE(corrected.matches.value("sky"), (core::TagMatch{How::User, "clouds"}));
+    }
+
+    void thePauseEnds()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"sky", {0, 5}}};
+        site.failing = {"sky"};
+        join(tb, site);
+        matcher(tb).setFailurePauseMs(300);
+        QVERIFY(!resolve(tb, {"sky"}).ok);
+        site.failing.clear();
+        QTest::qWait(400);
+        QVERIFY(resolve(tb, {"sky"}).ok);
+    }
+
+    // Switched off while asked is not a failure: no pause once it is back.
+    void switchingOffIsNoFailure()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"a_b", {0, 5}}};
+        site.hold = true;
+        join(tb, site);
+        std::optional<bool> ok;
+        // Not found at first: the lookup goes on and finds the booru gone.
+        matcher(tb).resolve(kBooru, {"a-b"}, nullptr,
+                            [&](bool o, const TagMatcher::Matches &) { ok = o; });
+        QTRY_COMPARE(site.server.held(), 1);
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, kBooru, false).ok);
+        site.hold = false;
+        site.server.release();
+        QTRY_VERIFY(ok);
+        QVERIFY(!*ok);
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, kBooru, true).ok);
+        QVERIFY(resolve(tb, {"a-b"}).ok);
+    }
+
+    // Names nothing waits for: one at a time, 20 per call, one call at a time.
+    void backgroundLookupsAreCapped()
+    {
+        TestBackend tb;
+        TagSite site;
+        QStringList names;
+        for (int i = 0; i < 25; ++i) {
+            names << QStringLiteral("t%1").arg(i, 2, 10, QLatin1Char('0'));
+            site.tags.insert(names.last(), {0, 5});
+        }
+        site.hold = true;
+        join(tb, site);
+        matcher(tb).resolveInBackground(kBooru, names);
+        matcher(tb).resolveInBackground(kBooru, names.mid(20));
+        QTRY_COMPARE(site.server.held(), 1);
+        QTest::qWait(50);
+        QCOMPARE(site.asked(), QStringList{"t00"});
+        site.hold = false;
+        site.server.release();
+        QTRY_COMPARE_WITH_TIMEOUT(rows(tb).size(), TagMatcher::kBackgroundNames, 20'000);
+        QTest::qWait(300);
+        QCOMPARE(site.asked(), names.first(20));
+        matcher(tb).resolveInBackground(kBooru, names.mid(20));
+        QTRY_COMPARE_WITH_TIMEOUT(rows(tb).size(), 25, 20'000);
+    }
+
+    // A failure ends the round; the next one goes on with the names after it.
+    void aFailureEndsTheBackgroundRound()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"a", {0, 5}}, {"c", {0, 5}}};
+        site.failing = {"b"};
+        join(tb, site);
+        matcher(tb).resolveInBackground(kBooru, {"a", "b", "c"});
+        QTRY_COMPARE(site.asked(), (QStringList{"a", "b"}));
+        QTest::qWait(300);
+        QCOMPARE(site.asked(), (QStringList{"a", "b"}));
+        matcher(tb).resolveInBackground(kBooru, {"b", "c"});
+        QTRY_COMPARE(rows(tb), (QStringList{"a same a", "c same c"}));
+        QCOMPARE(site.asked(), (QStringList{"a", "b", "c"}));
     }
 
     // One name failing keeps the others' answers.

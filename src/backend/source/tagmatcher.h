@@ -4,8 +4,11 @@
 #include "backend/source/joinedlookups.h"
 #include "core/tagmatch.h"
 
+#include <QDeadlineTimer>
 #include <QHash>
 #include <QObject>
+#include <QPair>
+#include <QSet>
 #include <QStringList>
 #include <functional>
 #include <memory>
@@ -22,8 +25,11 @@ class SourceService;
 ///
 /// A correction of the user's always wins and never goes stale. A miss is fresh for `kMissTtlMs`,
 /// any other match for `kMatchTtlMs`. A learned match is replaced only by a correction or by a
-/// lookup that finds the typed name itself. `context` null: the matcher itself; a caller whose
-/// context is gone is not called back, and a lookup without callers stops.
+/// lookup that finds the typed name itself. A name whose lookup failed is not asked again for
+/// `kFailurePauseMs` (in memory); a stored row counts during that time too.
+///
+/// `context` null: the matcher itself; a caller whose context is gone is not called back, and a
+/// lookup without callers stops.
 class TagMatcher : public QObject
 {
     Q_OBJECT
@@ -31,6 +37,8 @@ public:
     using Matches = QHash<QString, core::TagMatch>;
     static constexpr qint64 kMatchTtlMs = 7LL * 24 * 60 * 60 * 1000;
     static constexpr qint64 kMissTtlMs = 24LL * 60 * 60 * 1000;
+    static constexpr qint64 kFailurePauseMs = 10LL * 60 * 1000;
+    static constexpr int kBackgroundNames = 20; ///< `resolveInBackground`: names per call
 
     TagMatcher(Backend &backend, SourceService &source, QObject *parent = nullptr);
 
@@ -39,12 +47,19 @@ public:
                 std::function<void(Matches known, QStringList unknown)> done);
     /// `cached`, then a lookup of each unknown name; the results are stored. `ok` false when the
     /// booru could not be asked for a name: nothing is stored for it, and `matches` lacks it (all
-    /// of them when the booru isn't usable).
+    /// of them when the booru isn't usable). Names in their failure pause are not asked again.
     void resolve(const QString &booru, const QStringList &names, QObject *context,
                  std::function<void(bool ok, Matches matches)> done);
+    /// Stores matches for names nothing waits for: the first `kBackgroundNames` of `names` that
+    /// are not in their failure pause, one after another, so that the lookups a search waits for
+    /// always find room in the booru's queue. Stops at the first failure. Does nothing while an
+    /// earlier call for the booru is still at work.
+    void resolveInBackground(const QString &booru, const QStringList &names);
     /// The user's correction, never stale; an empty `match` removes it. BAD_REQUEST without a
     /// booru or name, or when `match` is not a single plain tag (core::matchableTags).
     void setUserMatch(const QString &booru, const QString &name, const QString &match, Reply reply);
+    /// For tests: pauses `ms` after a failed lookup instead of kFailurePauseMs.
+    void setFailurePauseMs(qint64 ms) { m_failurePauseMs = ms; }
 
 private:
     struct Lookup;
@@ -67,10 +82,15 @@ private:
     /// Ends a lookup that stores nothing. A row stored meanwhile (a correction) is the answer.
     void finishUnstored(const LookupPtr &lookup, bool ok, const core::TagMatch &match = {});
     void finish(const LookupPtr &lookup, bool ok, const core::TagMatch &match = {});
+    bool paused(const QString &booru, const QString &name) const;
+    void nextInBackground(const QString &booru, QStringList names);
 
     Backend &m_backend;
     SourceService &m_source;
     JoinedLookups<bool, core::TagMatch> m_lookups{this};
+    QHash<QPair<QString, QString>, QDeadlineTimer> m_paused; ///< booru and name: the pause's end
+    qint64 m_failurePauseMs = kFailurePauseMs;
+    QSet<QString> m_background; ///< boorus `resolveInBackground` is at work on
 };
 
 } // namespace panbooru::backend

@@ -708,6 +708,9 @@ MultiFeed *ExploreSearch::startFeed(const QString &viewId, const QString &query,
     };
     if (config.boorus.isEmpty())
         return nullptr;
+    panbooru::backend::Backend *backend = m_source->appBackend();
+    config.defaultBooru = backend->service<panbooru::backend::BooruRegistry>()->defaultBooru(
+        backend->safeMode());
     auto *feed = new MultiFeed(m_source, config, this);
     m_feeds.insert(viewId, {feed, m_workspace->currentId(), safeMode(),
                             m_workspace->viewById(viewId).value("query").toString()});

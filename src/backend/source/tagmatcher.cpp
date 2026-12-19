@@ -162,10 +162,19 @@ void TagMatcher::resolve(const QString &booru, const QStringList &names, QObject
                    bool ok = true;
                    Matches matches;
                };
+               QStringList asked;
+               for (const QString &name : unknown)
+                   if (!paused(booru, name))
+                       asked.append(name);
+               if (asked.isEmpty()) {
+                   done(false, known);
+                   return;
+               }
                auto round = std::make_shared<Round>();
-               round->pending = unknown.size();
+               round->pending = asked.size();
+               round->ok = asked.size() == unknown.size();
                round->matches = known;
-               for (const QString &name : unknown) {
+               for (const QString &name : asked) {
                    QObject *guard = m_lookups.join(
                        {booru, name}, ctx, [round, name, done](bool ok, const TagMatch &match) {
                            if (ok)
@@ -179,6 +188,41 @@ void TagMatcher::resolve(const QString &booru, const QStringList &names, QObject
                        start(std::make_shared<Lookup>(Lookup{booru, name, guard, {}}));
                }
            });
+}
+
+bool TagMatcher::paused(const QString &booru, const QString &name) const
+{
+    const auto it = m_paused.constFind({booru, name});
+    return it != m_paused.constEnd() && !it->hasExpired();
+}
+
+void TagMatcher::resolveInBackground(const QString &booru, const QStringList &names)
+{
+    if (m_background.contains(booru))
+        return;
+    QStringList next;
+    for (const QString &name : names) {
+        if (next.size() == kBackgroundNames)
+            break;
+        if (!paused(booru, name))
+            next.append(name);
+    }
+    if (next.isEmpty())
+        return;
+    m_background.insert(booru);
+    nextInBackground(booru, next);
+}
+
+void TagMatcher::nextInBackground(const QString &booru, QStringList names)
+{
+    if (names.isEmpty()) {
+        m_background.remove(booru);
+        return;
+    }
+    const QString name = names.takeFirst();
+    resolve(booru, {name}, this, [this, booru, names](bool ok, const Matches &) {
+        nextInBackground(booru, ok ? names : QStringList());
+    });
 }
 
 void TagMatcher::start(const LookupPtr &lookup)
@@ -380,6 +424,11 @@ void TagMatcher::finishUnstored(const LookupPtr &lookup, bool ok, const TagMatch
 
 void TagMatcher::finish(const LookupPtr &lookup, bool ok, const TagMatch &match)
 {
+    // A booru switched off meanwhile did not fail: it is asked again once it is back.
+    if (!ok && m_source.unusableReason(lookup->booru, m_backend.safeMode()).isEmpty()) {
+        m_paused.removeIf([](const auto &it) { return it.value().hasExpired(); });
+        m_paused.insert({lookup->booru, lookup->name}, QDeadlineTimer(m_failurePauseMs));
+    }
     m_lookups.finish({lookup->booru, lookup->name}, lookup->guard, ok, match);
 }
 

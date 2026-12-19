@@ -35,9 +35,32 @@ QStringList normalizedRatings(const QStringList &ratings)
     return out;
 }
 
+MatchedBlacklist matchedBlacklist(const core::BlacklistList &blacklist, const QString &query,
+                                  const QHash<QString, core::TagMatch> &matches)
+{
+    const QStringList asked = core::upstreamTerms({blacklist.tags, {}}, query, {}, false).skipped;
+    const QSet<QString> skipped(asked.cbegin(), asked.cend());
+    MatchedBlacklist out;
+    out.list.ratings = blacklist.ratings;
+    QSet<QString> sent;
+    for (const QString &tag : blacklist.tags) {
+        if (skipped.contains(tag))
+            continue;
+        const auto it = matches.constFind(tag);
+        const QString name = it == matches.constEnd() ? tag : it->name.toLower(); // "": missing
+        if (name != tag)
+            out.typed.append(tag);
+        if (!name.isEmpty() && !sent.contains(name)) {
+            sent.insert(name);
+            out.list.tags.append(name);
+        }
+    }
+    return out;
+}
+
 BooruSearch booruSearch(const QString &query, const QStringList &requestedRatings,
                         const core::BlacklistList &blacklist, bool safe,
-                        const core::BooruProfile &profile)
+                        const core::BooruProfile &profile, const QStringList &alsoChecked)
 {
     BooruSearch out;
     const QStringList ratings = normalizedRatings(requestedRatings);
@@ -62,6 +85,8 @@ BooruSearch booruSearch(const QString &query, const QStringList &requestedRating
         if (const std::optional<QString> t = core::translateQuery(term, profile))
             terms << *t;
     }
+    for (const QString &term : core::upstreamTerms({alsoChecked, {}}, query, {}, safe).terms)
+        out.excluded.tags << term.mid(1);
     out.tags = terms.join(QLatin1Char(' ')).trimmed();
 
     static const QStringList all{"general", "sensitive", "questionable", "explicit"};

@@ -238,9 +238,13 @@ void MultiFeed::request(Booru &booru)
     if (!m_source)
         return;
     const QStringList ratings = ratingRestriction(booru.filters);
-    booru.token = m_source->search(upstreamQuery(m_config.query, booru.filters), booru.page,
-                                   ratings.isEmpty() ? QVariant() : QVariant(ratings),
-                                   m_config.blacklist, booru.id);
+    const QString query = upstreamQuery(m_config.query, booru.filters);
+    const QVariant restriction = ratings.isEmpty() ? QVariant() : QVariant(ratings);
+    booru.token = booru.id == m_config.defaultBooru
+                      ? m_source->search(query, booru.page, restriction, m_config.blacklist,
+                                         booru.id)
+                      : m_source->searchMatched(query, booru.page, restriction,
+                                                m_config.blacklist, booru.id, booru.matched);
 }
 
 void MultiFeed::onSearchFinished(int token, bool ok, const QVariantList &posts, double total,
@@ -259,6 +263,8 @@ void MultiFeed::onSearchFinished(int token, bool ok, const QVariantList &posts, 
         advance();
         return;
     }
+    if (booru.matched.isEmpty())
+        booru.matched = extra.value("matched").toMap();
     // Short by the booru's page, not by what the reply check kept.
     const int held = fetched < 0 ? int(posts.size()) : fetched;
     if (total > 0)

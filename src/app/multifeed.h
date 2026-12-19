@@ -29,7 +29,9 @@ class SourceController;
 ///
 /// Requests: one at a time per booru, at least core::explorePageGapMs after its last answer. A
 /// failed request (a posted-day lookup too) fails that booru alone, which is not asked again
-/// before `retry`. The feed takes no part in choosing the boorus and never writes anywhere.
+/// before `retry`. Every booru but the default one is searched with its own tag names
+/// (SourceController::searchMatched); a booru's first answer settles them for all its pages. The
+/// feed takes no part in choosing the boorus and never writes anywhere.
 class MultiFeed : public QObject
 {
     Q_OBJECT
@@ -42,6 +44,7 @@ public:
         panbooru::core::SearchFilters filters;
         panbooru::core::BlacklistList blacklist; ///< the list the view was applied with
         QStringList boorus;                      ///< participants, best first
+        QString defaultBooru; ///< its tag names are the ones typed: searched as typed
         QVariantList shown; ///< stored posts when the feed is restored, else empty
         /// Looks up the filters' posted days on their booru (ExploreSearch::resolveWindow);
         /// needed for dated filters only. May answer at once, or after the feed is gone.
@@ -93,6 +96,7 @@ private:
         int page = 0;                          ///< the next page to ask
         QDeadlineTimer nextAsk;                ///< expired: the page gap is over
         int emptyPages = 0;                    ///< kMaxEmptyPages
+        QVariantMap matched; ///< `extra.matched` of its first answer: one result, one query
         bool answered = false;                 ///< a page came since the start or the last retry
         QString code;                          ///< why it failed
         QString message;

@@ -12,6 +12,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QLocale>
+#include <QSqlQuery>
 #include <QTimeZone>
 #include <QUrlQuery>
 
@@ -33,7 +34,8 @@ public:
     {
     }
 
-    /// Adds the known booru to `tb` and points its API host here.
+    /// Adds the known booru to `tb` and points its API host here. Its tag `cat` is known, so a
+    /// search for it needs no tag lookup (which this site can't answer).
     bool join(TestBackend &tb)
     {
         for (const auto &profile : panbooru::core::knownBoorus()) {
@@ -44,9 +46,28 @@ public:
                 return false;
             qobject_cast<panbooru::backend::GelbooruFetcher *>(tb.backend->fetcher())
                 ->setTestHostOverride(profile.apiHost, QUrl(server.baseUrl()));
-            return true;
+            return know(tb, "cat", "cat");
         }
         return false;
+    }
+
+    /// Stores `match` as this booru's tag for `name`, "" for a tag it doesn't have.
+    bool know(TestBackend &tb, const QString &name, const QString &match)
+    {
+        bool ok = false;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("insert or replace into tag_matches (source, name, match, how, checked_at) "
+                      "values (?, ?, ?, ?, ?)");
+            q.addBindValue(id);
+            q.addBindValue(name);
+            q.addBindValue(match.isEmpty() ? QVariant(QMetaType::fromType<QString>())
+                                           : QVariant(match));
+            q.addBindValue(match.isEmpty() ? "missing" : "folded");
+            q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+            ok = q.exec();
+        });
+        return ok;
     }
 
     static QDateTime epoch() { return QDateTime(QDate(2026, 1, 1), QTime(0, 0), QTimeZone::UTC); }

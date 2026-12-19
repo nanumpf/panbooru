@@ -67,6 +67,24 @@ public:
     /// on a page shorter than 20 of those, not of the posts kept). Gelbooru's reply has none.
     void searchOn(const QString &booru, const QString &query, const QStringList &ratings,
                   qint64 page, const std::optional<core::BlacklistList> &blacklist, Reply reply);
+    /// `searchOn` with the query's tags matched for `booru` first (TagMatcher). Data gains
+    /// `tagsUsed: {typed: used}` ("" for a tag left out). A required tag without a match answers
+    /// BOORU_MISSING_TAG ("<Booru> has no tag <tag>") with `extra.missing: [tag]` and
+    /// `extra.tagsUsed`; nothing broader is ever searched.
+    ///
+    /// With every tag known this is one search. Else the search goes out with the unknown tags as
+    /// typed while they are looked up, and its answer is held until then: it is the reply when the
+    /// query was right (a tag that could not be looked up stays as typed), otherwise the booru is
+    /// searched again. Blacklist tags never wait: their stored matches are used (a missing one is
+    /// not sent, the reply is checked for both names), unknown ones are sent as typed and looked
+    /// up for later searches (TagMatcher::resolveInBackground).
+    ///
+    /// Data also gains `matched`, an opaque object of what was sent. Given back with the same
+    /// search, for another page of the same result, it is used as it is: nothing is read or
+    /// looked up, whatever the stored matches say by then.
+    void searchMatchedOn(const QString &booru, const QString &query, const QStringList &ratings,
+                         qint64 page, const std::optional<core::BlacklistList> &blacklist,
+                         Reply reply, const QJsonObject &matched = {});
     /// The `tags` a search sends: the safe-mode rewrite and rating filter, then the `-term`s of
     /// `blacklist`. Empty optional when a safe workspace's rating filter leaves nothing to search.
     static std::optional<QString> frozenSearchTags(const QString &query, const QStringList &ratings,
@@ -180,6 +198,24 @@ public:
     GelbooruFetcher *gelbooruFetcher() const;
 
 private:
+    struct MatchedSearch;
+    using MatchedSearchPtr = std::shared_ptr<MatchedSearch>;
+
+    /// `searchOn` with the blacklist to send and, on a booru other than Gelbooru, further tags
+    /// whose posts are dropped from the reply.
+    void searchPosts(const QString &booru, const QString &query, const QStringList &ratings,
+                     qint64 page, const core::BlacklistList &blacklist,
+                     const QStringList &alsoChecked, Reply reply);
+    /// Searches with `tags` and the search's blacklist matches.
+    void sendMatched(const MatchedSearchPtr &search, const core::MatchedQuery &tags, Reply reply);
+    /// Sends the query with the unknown tags as typed and looks those up at the same time.
+    void searchWhileMatching(const MatchedSearchPtr &search, const core::MatchedQuery &typed,
+                             const TagMatcher::Matches &known, const QStringList &unknown);
+    /// Replies to the search with `result`, the booru's answer to `tags`.
+    void answerMatched(const MatchedSearchPtr &search, const core::MatchedQuery &tags,
+                       Result result);
+    void answerMissing(const MatchedSearchPtr &search, const core::MatchedQuery &tags);
+
     struct Window {
         std::optional<qint64> fromId;
         std::optional<qint64> toId;

@@ -339,6 +339,84 @@ private slots:
         QCOMPARE(ids(seen.posts), (QStringList{fx.s.key(11), fx.t.key(21)}));
     }
 
+    // The default booru's names are the typed ones; the others are asked with their own.
+    void otherBoorusAreAskedWithTheirTags()
+    {
+        Fixture fx;
+        QVERIFY(fx.s.know(fx.tb, "kitty", "cat_s"));
+        QVERIFY(fx.t.know(fx.tb, "kitty", "cat_t"));
+        fx.s.posts = {{11, "a", 10}};
+        fx.t.posts = {{21, "b", 5}};
+        MultiFeed::Config config = fx.config();
+        config.query = "kitty";
+        config.defaultBooru = fx.s.id;
+        MultiFeed feed(&fx.source, config);
+        feed.setWaitMs(kNever);
+        Recorder seen(feed);
+        feed.start();
+        QTRY_VERIFY_WITH_TIMEOUT(feed.ended(), kLong);
+        QCOMPARE(ids(seen.posts), (QStringList{fx.s.key(11), fx.t.key(21)}));
+        QCOMPARE(fx.s.server.requests().size(), 1);
+        QCOMPARE(fx.t.server.requests().size(), 1);
+        QCOMPARE(FakeSite::tagsOf(fx.s.server.requests().first()), QString("kitty"));
+        QCOMPARE(FakeSite::tagsOf(fx.t.server.requests().first()), QString("cat_t"));
+    }
+
+    void missingTagFailsThatBooru()
+    {
+        Fixture fx;
+        QVERIFY(fx.t.know(fx.tb, "cat", ""));
+        fx.s.posts = {{11, "a", 10}};
+        fx.t.posts = {{21, "b", 5}};
+        MultiFeed feed(&fx.source, fx.config());
+        Recorder seen(feed);
+        QSignalSpy finished(&fx.source, &SourceController::searchFinished);
+        feed.start();
+        QTRY_VERIFY_WITH_TIMEOUT(feed.ended(), kLong);
+        QCOMPARE(stateOf(feed, fx.t.id), QString("failed"));
+        QCOMPARE(stateOf(feed, fx.t.id, "code"), QString("BOORU_MISSING_TAG"));
+        QCOMPARE(ids(seen.posts), QStringList{fx.s.key(11)});
+        QCOMPARE(fx.t.server.requests().size(), 0);
+        for (const QList<QVariant> &reply : finished)
+            if (!reply.at(1).toBool()) {
+                QCOMPARE(reply.at(7).toMap().value("missing").toStringList(), QStringList{"cat"});
+                QVERIFY(reply.at(7).toMap().value("tagsUsed").toMap().contains("cat"));
+            }
+
+        // A retry reads the matches again.
+        QVERIFY(fx.t.know(fx.tb, "cat", "cat_t"));
+        feed.retry(fx.t.id);
+        QTRY_COMPARE_WITH_TIMEOUT(seen.posts.size(), 2, kLong);
+        QCOMPARE(FakeSite::tagsOf(fx.t.server.requests().first()), QString("cat_t"));
+    }
+
+    // One result, one query: a match that changes is for the next search, a retry included.
+    void laterPagesKeepTheFirstPagesTags()
+    {
+        Fixture fx;
+        QVERIFY(fx.t.know(fx.tb, "cat", "cat_t"));
+        fx.t.fill(45, 2000, 1000, "t");
+        fx.t.status = 403;
+        fx.t.failFromPage = 1;
+        fx.t.hold = true;
+        MultiFeed::Config config = fx.config();
+        config.boorus = {fx.t.id};
+        MultiFeed feed(&fx.source, config);
+        Recorder seen(feed);
+        feed.start();
+        QTRY_COMPARE_WITH_TIMEOUT(fx.t.server.held(), 1, kLong);
+        QVERIFY(fx.t.know(fx.tb, "cat", ""));
+        fx.t.hold = false;
+        fx.t.server.release();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(feed, fx.t.id), QString("failed"), kLong);
+        fx.t.status = 200;
+        feed.retry(fx.t.id);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(feed, fx.t.id), QString("ok"), kLong);
+        QCOMPARE(fx.t.pids().first(3), (QList<int>{0, 1, 1}));
+        for (const FakeRequest &r : fx.t.server.requests())
+            QCOMPARE(FakeSite::tagsOf(r), QString("cat_t"));
+    }
+
     void cancelledFeedStaysSilent()
     {
         Fixture fx;
