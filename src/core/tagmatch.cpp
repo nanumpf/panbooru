@@ -69,12 +69,16 @@ TagMatch pickTagMatch(const QString &typed, const QString &typedCategory, bool s
         return {TagMatch::How::Folded, best->name};
 
     if (knownCategory(typedCategory)) {
+        // A qualifier is added or removed, never swapped: `saber` may match `saber_(fate)`,
+        // `saber_(fate)` only `saber`.
         const QString base = withoutQualifier(typed);
+        const bool typedQualified = base != typed;
         const TagCandidate *only = nullptr;
         int found = 0;
         for (const TagCandidate &c : candidates) {
-            if (c.name != typed && withoutQualifier(c.name) == base &&
-                c.category.compare(typedCategory, Qt::CaseInsensitive) == 0) {
+            const bool related = typedQualified ? c.name == base
+                                                : c.name != typed && withoutQualifier(c.name) == base;
+            if (related && c.category.compare(typedCategory, Qt::CaseInsensitive) == 0) {
                 only = &c;
                 ++found;
             }

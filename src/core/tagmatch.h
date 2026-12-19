@@ -32,8 +32,9 @@ struct TagMatch {
 /// Steps 2 to 4 of the spec, first match wins. `sameExists`: the booru has posts for `typed`.
 /// 2: the typed name when it exists. 3: candidates equal after `foldTagName`; the one with the
 /// most posts when there are several (they are spellings of one tag). 4: candidates, other than
-/// the typed name, that are `typed` plus a qualifier, when exactly one has the typed tag's known
-/// category. Otherwise Missing.
+/// the typed name, that add a qualifier to `typed` (`saber` -> `saber_(fate)`), or the bare name when `typed` has
+/// one (`saber_(fate)` -> `saber`; never another qualifier), when exactly one has the typed tag's
+/// known category. Otherwise Missing.
 TagMatch pickTagMatch(const QString &typed, const QString &typedCategory, bool sameExists,
                       const QList<TagCandidate> &candidates);
 

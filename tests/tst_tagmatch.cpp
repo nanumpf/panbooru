@@ -79,6 +79,21 @@ private slots:
         QCOMPARE(pickTagMatch("saber", "character", false, {{"saber_(weapon)", "general", 4}}),
                  missing());
     }
+    void qualifierIsAddedOrRemovedNeverSwapped()
+    {
+        const QList<TagCandidate> weapon = {{"saber_(weapon)", "character", 4}};
+        QCOMPARE(pickTagMatch("saber_(fate)", "character", false, weapon), missing());
+        const QList<TagCandidate> bare = {{"saber", "character", 4}};
+        QCOMPARE(pickTagMatch("saber_(fate)", "character", false, bare),
+                 (TagMatch{How::Qualifier, "saber"}));
+        const QList<TagCandidate> both = {{"saber_(weapon)", "character", 4},
+                                          {"saber", "character", 9}};
+        QCOMPARE(pickTagMatch("saber_(fate)", "character", false, both),
+                 (TagMatch{How::Qualifier, "saber"}));
+        QCOMPARE(pickTagMatch("saber", "character", false, {{"saber_(fate)", "character", 1}}),
+                 (TagMatch{How::Qualifier, "saber_(fate)"}));
+        QCOMPARE(pickTagMatch("saber_(fate)", "general", false, bare), missing());
+    }
     void qualifierNeedsKnownCategory()
     {
         const QList<TagCandidate> one = {{"saber_(fate)", "", 9}};
@@ -159,6 +174,14 @@ private slots:
         r = applyTagMatches("x {-missing1 ~ missing2}", m);
         QCOMPARE(r.kind, MatchedQuery::Kind::MissingRequired);
         QCOMPARE(r.missing, (QStringList{"missing1", "missing2"}));
+    }
+    void applyLooseOrWrittenAsBraces()
+    {
+        // Deliberate: loose `~a ~b` terms form one OR group and come back as `{a ~ b}`, which
+        // `translateQuery` reads the same way.
+        const MatchedQuery r = applyTagMatches("c ~a ~b", {{"a", {How::Folded, "aa"}}});
+        QCOMPARE(r.kind, MatchedQuery::Kind::Ok);
+        QCOMPARE(r.query, QString("c {aa ~ b}"));
     }
     void applyMetaAndWildcardUntouched()
     {
