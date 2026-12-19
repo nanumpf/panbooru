@@ -20,6 +20,7 @@ Item {
         { id: "workspaces", label: qsTr("Workspaces") },
         { id: "backup", label: qsTr("Backup") },
         { id: "shortcuts", label: qsTr("Keyboard shortcuts") },
+        { id: "developer", label: qsTr("Developer") },
         { id: "boorus", label: qsTr("Boorus") }
     ]
     property string activeSection: "appearance"
@@ -630,6 +631,20 @@ Item {
                         label: modelData.label
                         detail: modelData.detail
                         userscript: modelData.userscript
+                    }
+                }
+            }
+
+            Section {
+                sectionId: "developer"
+                title: qsTr("Developer")
+                SettingRow {
+                    label: qsTr("Developer mode")
+                    hint: qsTr("Adds Copy MD5 to the viewer and the thumbnail menu")
+                    PbSwitch {
+                        checked: Prefs.developerMode
+                        Accessible.name: qsTr("Developer mode")
+                        onToggled: { Prefs.developerMode = checked; page.flashSaved(); }
                     }
                 }
             }

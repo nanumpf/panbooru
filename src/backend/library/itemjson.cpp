@@ -16,7 +16,8 @@ namespace panbooru::backend::library
 QString savedItemSelect(const QString &addedAtColumn)
 {
     return QStringLiteral("saved_items.id, saved_items.source, saved_items.remote_id, "
-                          "cast(post_snapshots.snapshot as blob), %1, media_objects.state, jobs.state, jobs.error")
+                          "cast(post_snapshots.snapshot as blob), %1, media_objects.state, jobs.state, jobs.error, "
+                          "saved_items.md5")
         .arg(addedAtColumn.isEmpty() ? QStringLiteral("null") : addedAtColumn);
 }
 
@@ -37,6 +38,7 @@ SavedRow savedRowFromQuery(QSqlQuery &q)
     row.mediaState = q.value(5).toString();
     row.jobState = q.value(6).toString();
     row.jobError = q.value(7).toString();
+    row.md5 = q.value(8).toString();
     return row;
 }
 
@@ -111,6 +113,8 @@ QJsonObject itemToJson(const SavedRow &row)
     QJsonObject out;
     out.insert(QStringLiteral("id"), row.id);
     out.insert(QStringLiteral("remoteId"), core::PostKey{row.source, row.remoteId}.toString());
+    if (!row.md5.isEmpty())
+        out.insert(QStringLiteral("md5"), row.md5);
     if (!rating.isEmpty())
         out.insert(QStringLiteral("rating"), rating);
     if (auto score = finiteNumber(snap.value(QLatin1String("score"))))

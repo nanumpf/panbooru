@@ -48,6 +48,19 @@ private slots:
         prefs.setAlbumsFolded(false);
         QVERIFY(!prefs.albumsFolded());
     }
+
+    void developerMode()
+    {
+        Prefs prefs;
+        QVERIFY(!prefs.developerMode());
+        QSignalSpy spy(&prefs, &Prefs::developerModeChanged);
+        prefs.setDeveloperMode(true);
+        prefs.setDeveloperMode(true);
+        QVERIFY(Prefs().developerMode());
+        QCOMPARE(spy.count(), 1);
+        prefs.setDeveloperMode(false);
+        QVERIFY(!prefs.developerMode());
+    }
 };
 
 QTEST_GUILESS_MAIN(TstPrefs)

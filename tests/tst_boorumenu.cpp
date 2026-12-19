@@ -6,6 +6,7 @@
 #include "backend/library/itemservice.h"
 #include "backend/net/gelboorufetcher.h"
 #include "fakehttpserver.h"
+#include "prefs.h"
 #include "selectioncontroller.h"
 #include "workspacecontroller.h"
 #include "backend/source/booruregistry.h"
@@ -1637,6 +1638,48 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(g, "copyLink", Q_ARG(QVariant, better)));
         QCOMPARE(QGuiApplication::clipboard()->text(),
                  QString("https://gelbooru.com/index.php?page=post&s=view&id=101"));
+    }
+
+    void developerModeOffersCopyMd5()
+    {
+        auto *prefs = singleton<Prefs>("Prefs");
+        QVERIFY(prefs);
+        const auto restore = qScopeGuard([prefs] { prefs->setDeveloperMode(false); });
+        prefs->setDeveloperMode(false);
+        const QString md5 = "0123456789abcdef0123456789abcdef";
+        QVariantMap known = post("202");
+        known.insert("md5", md5);
+        QQuickItem *g = gallery({known, post("303")});
+        const auto offered = [&](int index) {
+            QVariant items;
+            QMetaObject::invokeMethod(g, "_menuItems", Q_RETURN_ARG(QVariant, items),
+                                      Q_ARG(QVariant, rowPost(g, index)));
+            for (const QVariant &item : items.toList())
+                if (item.toMap().value("id").toString() == "copy-md5")
+                    return true;
+            return false;
+        };
+        QVERIFY(!offered(0));
+        prefs->setDeveloperMode(true);
+        QVERIFY(offered(0));
+        QVERIFY(!offered(1)); // its md5 is unknown
+        QVERIFY(QMetaObject::invokeMethod(g, "copyMd5", Q_ARG(QVariant, rowPost(g, 0))));
+        QCOMPARE(QGuiApplication::clipboard()->text(), md5);
+
+        // The viewer's icon bar.
+        QObject *root = make("Window { width: 800; height: 600; visible: true\n"
+                             "ViewerChrome { anchors.fill: parent; canCopyMd5: Prefs.developerMode } }");
+        const auto button = [&] {
+            bool shown = false;
+            collect(qobject_cast<QQuickWindow *>(root)->contentItem(), [&](QQuickItem *i) {
+                if (i->property("label").toString() == "Copy MD5")
+                    shown = i->isVisible();
+            });
+            return shown;
+        };
+        QTRY_VERIFY(button());
+        prefs->setDeveloperMode(false);
+        QTRY_VERIFY(!button());
     }
 
     void quickAlbumTakesTheBetterCopy()

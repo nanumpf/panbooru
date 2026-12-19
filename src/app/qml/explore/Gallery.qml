@@ -501,6 +501,8 @@ Item {
             items.push({ id: "copy-link", label: qsTr("Copy booru link"), icon: "link",
                          shortcut: Shortcuts.label("copy-link") });
         }
+        if (Prefs.developerMode && post.md5)
+            items.push({ id: "copy-md5", label: qsTr("Copy MD5"), icon: "hash" });
         if (removable)
             items.push({ id: "remove", label: source === "favorites" ? qsTr("Remove from Favorites")
                                                                       : qsTr("Remove from album"),
@@ -513,7 +515,7 @@ Item {
     function selectionMenu(anchor) {
         const posts = selectedPosts();
         const one = !Selection.selectionQuery(selectionKey) && posts.length === 1 ? posts[0] : null;
-        const items = one ? _menuItems(one).filter(it => it.id === "progress" || it.id === "source" || it.id === "copy-link") : [];
+        const items = one ? _menuItems(one).filter(it => ["progress", "source", "copy-link", "copy-md5"].includes(it.id)) : [];
         items.push({ id: "deselect", label: qsTr("Deselect all"), icon: "x", separator: items.length > 0 });
         _menuPost = one;
         _menuAnchor = anchor;
@@ -533,6 +535,11 @@ Item {
     function copyLink(post) {
         if (hasSource(post) && ViewerLogic.copyLink(post))
             root.notify(qsTr("Link copied"));
+    }
+
+    function copyMd5(post) {
+        if (ViewerLogic.copyMd5(post))
+            root.notify(qsTr("MD5 copied"));
     }
 
     property var _menuPost: null
@@ -561,6 +568,7 @@ Item {
             case "download": root.downloadPost(post); break;
             case "source": root.openSource(post, false); break;
             case "copy-link": root.copyLink(post); break;
+            case "copy-md5": root.copyMd5(post); break;
             case "remove": root.removeRequested([post.id]); break;
             }
         }

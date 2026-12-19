@@ -17,6 +17,8 @@
 ///     when creating a workspace (docs/SAFE-MODE-PLAN.md); only a default
 ///   squareTiles (bool, default false, "panbooru-square-tiles")   gallery tiles without rounded
 ///     corners
+///   developerMode (bool, default false, "panbooru-developer-mode")   shows Copy MD5 in the viewer
+///     and the tile menu
 ///   blacklistCollectionsMode ("blur" | "hide" | "show", default "blur",
 ///     "blacklist/collectionsMode")   how albums and favorites treat blacklisted posts
 ///     (docs/features/tag-blacklist.md, "In albums and favorites"); any other stored value reads
@@ -33,6 +35,8 @@ class Prefs : public QObject
     Q_PROPERTY(bool safeModeDefault READ safeModeDefault WRITE setSafeModeDefault NOTIFY
                    safeModeDefaultChanged)
     Q_PROPERTY(bool squareTiles READ squareTiles WRITE setSquareTiles NOTIFY squareTilesChanged)
+    Q_PROPERTY(
+        bool developerMode READ developerMode WRITE setDeveloperMode NOTIFY developerModeChanged)
     Q_PROPERTY(QString blacklistCollectionsMode READ blacklistCollectionsMode WRITE
                    setBlacklistCollectionsMode NOTIFY blacklistCollectionsModeChanged)
 public:
@@ -46,6 +50,7 @@ public:
     bool nextAfterAdd() const;
     bool safeModeDefault() const;
     bool squareTiles() const;
+    bool developerMode() const;
     QString blacklistCollectionsMode() const;
     void setRowHeight(int v);
     void setSidebarWidth(int v);
@@ -53,6 +58,7 @@ public:
     void setNextAfterAdd(bool v);
     void setSafeModeDefault(bool v);
     void setSquareTiles(bool v);
+    void setDeveloperMode(bool v);
     /// Ignores anything but "blur", "hide" and "show".
     void setBlacklistCollectionsMode(const QString &mode);
 
@@ -67,5 +73,6 @@ signals:
     void nextAfterAddChanged();
     void safeModeDefaultChanged();
     void squareTilesChanged();
+    void developerModeChanged();
     void blacklistCollectionsModeChanged();
 };

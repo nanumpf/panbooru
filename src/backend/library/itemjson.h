@@ -19,6 +19,7 @@ struct SavedRow {
     QString mediaState;    ///< media_objects.state, empty when the original has no media row.
     QString jobState;      ///< jobs.state of the original download, empty when none.
     QString jobError;      ///< jobs.error of that job.
+    QString md5;           ///< saved_items.md5, empty when unknown.
     /// Tag blacklist (docs/features/tag-blacklist.md): the first blacklisted tag (or
     /// `rating:x`) the post matches, set by library searches in Blur mode
     /// (core::BlacklistMatcher). Empty when the post is not blurred.
@@ -44,6 +45,7 @@ bool loadSavedRow(QSqlDatabase &db, const QString &itemId, SavedRow *out);
 ///   id            library item id (saved_items.id)
 ///   remoteId      the post key (core::PostKey): the bare id on Gelbooru, `<booru>:<id>`
 ///                 elsewhere
+///   md5?          the file's md5, omitted when unknown
 ///   rating?       "general" | "sensitive" | "questionable" | "explicit", omitted when unknown
 ///   score?, fileSize?, postedAt?   numbers, omitted when the snapshot lacks them
 ///   addedAt?      when it joined the favorites/album being listed (ms); omitted when not listed

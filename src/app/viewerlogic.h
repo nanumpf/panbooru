@@ -25,6 +25,8 @@
 ///                                   the extension (the booru's bare id, never a post key)
 ///   copyLink(post)                  -> puts externalUrl(post) on the clipboard; false when there
 ///                                   is no clipboard (no GUI application)
+///   copyMd5(post)                   -> puts the post's `md5` on the clipboard; false when it has
+///                                   none or there is no clipboard
 ///   noteText(body)                  -> Gelbooru note body as Qt StyledText: keeps b i u s br,
 ///                                   shows <tn> (translator's note) as small italic on its own
 ///                                   line, drops every other tag (keeping its text), escapes the
@@ -62,6 +64,7 @@ public:
     Q_INVOKABLE QString externalUrl(const QVariantMap &post) const;
     Q_INVOKABLE QString externalBooru(const QVariantMap &post) const;
     Q_INVOKABLE bool copyLink(const QVariantMap &post) const;
+    Q_INVOKABLE bool copyMd5(const QVariantMap &post) const;
 
     static QStringList idsOf(const QVariantList &posts);
 };

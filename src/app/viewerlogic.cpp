@@ -113,6 +113,15 @@ bool ViewerLogic::copyLink(const QVariantMap &post) const
     return true;
 }
 
+bool ViewerLogic::copyMd5(const QVariantMap &post) const
+{
+    const QString md5 = post.value(QStringLiteral("md5")).toString();
+    if (md5.isEmpty() || !qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
+        return false;
+    QGuiApplication::clipboard()->setText(md5);
+    return true;
+}
+
 namespace
 {
 QString escapedText(QStringView text)

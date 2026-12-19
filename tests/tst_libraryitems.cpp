@@ -61,6 +61,21 @@ class TstLibraryItems : public QObject
     }
 
 private slots:
+    // Copy MD5 reads it from the listed post; a post whose file is unknown has no key.
+    void listedItemsCarryTheirMd5()
+    {
+        TestBackend tb;
+        QVERIFY(svc::addFavorite(svc::be(tb), post("100", kMd5A + ".jpg")).ok);
+        QVERIFY(svc::addFavorite(svc::be(tb), post("101", "a.jpg")).ok);
+        QHash<QString, QJsonObject> byKey;
+        for (const QJsonValue &v :
+             svc::favoritesPage(svc::be(tb)).data.toObject().value("favorites").toArray())
+            byKey.insert(v.toObject().value("remoteId").toString(), v.toObject());
+        QCOMPARE(byKey.size(), 2);
+        QCOMPARE(byKey.value("100").value("md5").toString(), kMd5A);
+        QVERIFY(!byKey.value("101").contains("md5"));
+    }
+
     void saveLookupSuggestDelete()
     {
         TestBackend tb;

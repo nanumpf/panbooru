@@ -602,6 +602,11 @@ FocusScope {
             notify(qsTr("Link copied"));
     }
 
+    function copyMd5() {
+        if (current && ViewerLogic.copyMd5(current))
+            notify(qsTr("MD5 copied"));
+    }
+
     // --- removal (album / favorites), section 26 ----------------------------------------------
     function removeCurrent() {
         if (!library || !current || removing)
@@ -1441,6 +1446,8 @@ FocusScope {
         onDownloadClicked: root.download()
         onExternalClicked: root.openExternal(false)
         onCopyLinkClicked: root.copyLink()
+        canCopyMd5: Prefs.developerMode && !!root.current && !!root.current.md5
+        onCopyMd5Clicked: root.copyMd5()
         onFullscreenClicked: root.toggleFullscreen()
         onPanelClicked: root.toggleDetails()
         hasNotes: root.notes.length > 0

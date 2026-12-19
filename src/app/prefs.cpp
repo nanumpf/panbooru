@@ -11,6 +11,7 @@ constexpr auto albumsFoldedKey = "panbooru-albums-folded";
 constexpr auto advanceKey = "quick/advance";
 constexpr auto safeDefaultKey = "panbooru-safe-mode-default";
 constexpr auto squareTilesKey = "panbooru-square-tiles";
+constexpr auto developerModeKey = "panbooru-developer-mode";
 
 bool isCollectionsMode(const QString &mode)
 {
@@ -59,6 +60,10 @@ bool Prefs::squareTiles() const
 {
     return flag(squareTilesKey, false);
 }
+bool Prefs::developerMode() const
+{
+    return flag(developerModeKey, false);
+}
 QString Prefs::blacklistCollectionsMode() const
 {
     const QString mode = QSettings().value(QLatin1String(kBlacklistCollectionsModeKey)).toString();
@@ -100,6 +105,13 @@ void Prefs::setSquareTiles(bool v)
         return;
     set(QLatin1String(squareTilesKey), v ? "1" : "0");
     emit squareTilesChanged();
+}
+void Prefs::setDeveloperMode(bool v)
+{
+    if (v == developerMode())
+        return;
+    set(QLatin1String(developerModeKey), v ? "1" : "0");
+    emit developerModeChanged();
 }
 void Prefs::setBlacklistCollectionsMode(const QString &mode)
 {

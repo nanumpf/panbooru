@@ -21,6 +21,8 @@ Item {
     /// The post has Gelbooru notes; `notesShown` when they are drawn.
     property bool hasNotes: false
     property bool notesShown: false
+    /// Developer mode is on and the post's MD5 is known.
+    property bool canCopyMd5: false
     property real reservedRight: 0
     /// Back button and icon bar slide in with the open morph and out on close (web `chrome-in`).
     property bool chromeIn: true
@@ -39,6 +41,7 @@ Item {
     signal downloadClicked()
     signal externalClicked()
     signal copyLinkClicked()
+    signal copyMd5Clicked()
     signal fullscreenClicked()
     signal panelClicked()
     signal notesClicked()
@@ -178,6 +181,7 @@ Item {
             BarButton { iconName: "download"; label: qsTr("Download original"); onClicked: root.downloadClicked() }
             BarButton { iconName: "external"; label: qsTr("Open Gelbooru page"); onClicked: root.externalClicked() }
             BarButton { iconName: "link"; label: qsTr("Copy Gelbooru link"); onClicked: root.copyLinkClicked() }
+            BarButton { iconName: "hash"; label: qsTr("Copy MD5"); visible: root.canCopyMd5; onClicked: root.copyMd5Clicked() }
             BarButton { iconName: "full"; label: qsTr("Fullscreen"); active: root.fullscreen; onClicked: root.fullscreenClicked() }
             BarButton { iconName: "notes"; label: qsTr("Notes"); visible: root.hasNotes; active: root.notesShown; tint: root.notesShown ? "white" : "#99ffffff"; onClicked: root.notesClicked() }
             BarButton { iconName: "panel"; label: qsTr("Details and tags"); active: root.panelOpen; onClicked: root.panelClicked() }
