@@ -16,7 +16,7 @@ namespace panbooru::backend::library
 QString savedItemSelect(const QString &addedAtColumn)
 {
     return QStringLiteral("saved_items.id, saved_items.source, saved_items.remote_id, "
-                          "post_snapshots.snapshot, %1, media_objects.state, jobs.state, jobs.error")
+                          "cast(post_snapshots.snapshot as blob), %1, media_objects.state, jobs.state, jobs.error")
         .arg(addedAtColumn.isEmpty() ? QStringLiteral("null") : addedAtColumn);
 }
 
@@ -32,7 +32,7 @@ SavedRow savedRowFromQuery(QSqlQuery &q)
     row.id = q.value(0).toString();
     row.source = q.value(1).toString();
     row.remoteId = q.value(2).toString();
-    row.snapshot = QJsonDocument::fromJson(q.value(3).toString().toUtf8()).object();
+    row.snapshot = QJsonDocument::fromJson(q.value(3).toByteArray()).object();
     row.addedAt = q.value(4).isNull() ? -1 : q.value(4).toLongLong();
     row.mediaState = q.value(5).toString();
     row.jobState = q.value(6).toString();
@@ -54,28 +54,6 @@ bool loadSavedRow(QSqlDatabase &db, const QString &itemId, SavedRow *out)
     return true;
 }
 
-ItemJsonContext::ItemJsonContext(QSqlDatabase &db) : m_db(db) {}
-
-QString ItemJsonContext::category(const QString &source, const QString &name)
-{
-    const QString key = source + QLatin1Char('\0') + name;
-    const auto hit = m_cache.constFind(key);
-    if (hit != m_cache.constEnd())
-        return *hit;
-    if (!m_query) {
-        m_query = std::make_unique<QSqlQuery>(m_db);
-        m_query->prepare(QStringLiteral("select category from source_tags where source = ? and name = ?"));
-    }
-    m_query->addBindValue(source);
-    m_query->addBindValue(name);
-    QString category = QStringLiteral("unknown");
-    if (m_query->exec() && m_query->next())
-        category = m_query->value(0).toString();
-    m_query->finish();
-    m_cache.insert(key, category);
-    return category;
-}
-
 QString urlPath(const QString &fileUrl, bool *isUrl)
 {
     const QUrl url(fileUrl, QUrl::StrictMode);
@@ -85,13 +63,18 @@ QString urlPath(const QString &fileUrl, bool *isUrl)
     return ok ? url.path(QUrl::FullyEncoded) : fileUrl;
 }
 
-bool isVideoFile(const QString &fileUrl)
+static bool isVideoPath(const QString &path)
 {
     static const QRegularExpression re(QStringLiteral("\\.(mp4|webm|mkv|mov|m4v|ogv)$"),
                                        QRegularExpression::CaseInsensitiveOption);
+    return re.match(path).hasMatch();
+}
+
+bool isVideoFile(const QString &fileUrl)
+{
     bool ok = false;
     const QString path = urlPath(fileUrl, &ok);
-    return ok && re.match(path).hasMatch();
+    return ok && isVideoPath(path);
 }
 
 bool isAnimatedFile(const QString &fileUrl)
@@ -111,7 +94,7 @@ static std::optional<double> finiteNumber(const QJsonValue &v)
     return std::isfinite(d) ? std::optional<double>(d) : std::nullopt;
 }
 
-QJsonObject itemToJson(const SavedRow &row, ItemJsonContext &context)
+QJsonObject itemToJson(const SavedRow &row)
 {
     const QJsonObject &snap = row.snapshot;
     QStringList names;
@@ -139,11 +122,6 @@ QJsonObject itemToJson(const SavedRow &row, ItemJsonContext &context)
     if (row.addedAt >= 0)
         out.insert(QStringLiteral("addedAt"), double(row.addedAt));
     out.insert(QStringLiteral("tags"), names.join(QLatin1Char(' ')));
-    QJsonArray tagList;
-    for (const QString &name : names)
-        tagList.append(QJsonObject{{QStringLiteral("name"), name},
-                                   {QStringLiteral("category"), context.category(row.source, name)}});
-    out.insert(QStringLiteral("tagList"), tagList);
     out.insert(QStringLiteral("src"), QStringLiteral("/api/library/originals/") + row.id);
     out.insert(QStringLiteral("mediaRef"), MediaRef::item(row.id));
     out.insert(QStringLiteral("width"), snap.value(QLatin1String("width")).toDouble(0));
@@ -155,18 +133,14 @@ QJsonObject itemToJson(const SavedRow &row, ItemJsonContext &context)
     else if (row.jobState == QLatin1String("failed") && row.jobError == QLatin1String("unavailable"))
         availability = QStringLiteral("unavailable");
     out.insert(QStringLiteral("availability"), availability);
+    bool isUrl = false;
+    const QString path = urlPath(fileUrl, &isUrl);
     out.insert(QStringLiteral("kind"),
-               isVideoFile(fileUrl) ? QStringLiteral("video") : QStringLiteral("image"));
-    out.insert(QStringLiteral("mediaType"), core::mediaTypeForPath(urlPath(fileUrl)));
+               isUrl && isVideoPath(path) ? QStringLiteral("video") : QStringLiteral("image"));
+    out.insert(QStringLiteral("mediaType"), core::mediaTypeForPath(path));
     out.insert(QStringLiteral("blacklisted"), !row.blacklistTag.isEmpty());
     out.insert(QStringLiteral("blacklistTag"), row.blacklistTag);
     return out;
-}
-
-QJsonObject itemToJson(QSqlDatabase &db, const SavedRow &row)
-{
-    ItemJsonContext context(db);
-    return itemToJson(row, context);
 }
 
 } // namespace panbooru::backend::library

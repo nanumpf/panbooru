@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Build the optimized app for daily use, and on macOS install it.
+#
+#   tools/dev/release              build the release preset; macOS: install ~/Applications/Panbooru.app
+#   tools/dev/release --no-install only build
+#
+# PANBOORU_INSTALL_DIR names another folder than ~/Applications. The installed app is a copy: it
+# stays as it is until this runs again, whatever happens in the checkout. It uses the Qt it was
+# built with (not bundled), so run this again after a Qt upgrade.
+#
+# It opens the same library as the main dev app (one process per library): quit one to use the
+# other. Once a dev build has migrated the library to a newer schema, an older release build
+# refuses to open it: run this again then.
+#
+# On Linux, run build/release/src/app/panbooru, or install the package (docs/INSTALL-ARCH.md).
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+install=1
+case "${1:-}" in
+"") ;;
+--no-install) install=0 ;;
+-h | --help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+*) echo "release: unknown option $1" >&2; exit 2 ;;
+esac
+
+cd "$root"
+[[ -f build/release/build.ninja ]] || cmake --preset release >/dev/null
+if ! log="$(cmake --build --preset release --target panbooru 2>&1)"; then
+	echo "$log" | grep -v '^\[' | tail -n 60 >&2
+	echo "release: build failed" >&2
+	exit 1
+fi
+
+if [[ "$(uname)" != Darwin ]]; then
+	echo "release: built $root/build/release/src/app/panbooru"
+	exit 0
+fi
+built="$root/build/release/src/app/panbooru.app"
+if ((!install)); then
+	echo "release: built $built"
+	exit 0
+fi
+
+dir="${PANBOORU_INSTALL_DIR:-$HOME/Applications}"
+app="$dir/Panbooru.app"
+if pgrep -f "^$app/Contents/MacOS/" >/dev/null; then
+	echo "release: $app is running; quit it and run this again" >&2
+	exit 1
+fi
+# Copy next to the old one first, so a failed copy leaves the old app in place.
+mkdir -p "$dir"
+tmp="$dir/.Panbooru.app.partial.$$"
+trap 'rm -rf "$tmp"' EXIT
+ditto "$built" "$tmp"
+codesign --verify --deep "$tmp"
+rm -rf "$app"
+mv "$tmp" "$app"
+echo "release: installed $app ($(git rev-parse --short HEAD))"

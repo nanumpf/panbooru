@@ -12,6 +12,7 @@
 #include <QLocale>
 #include <QSet>
 #include <algorithm>
+#include <numeric>
 
 namespace panbooru::backend::library
 {
@@ -107,6 +108,29 @@ bool keepAfterBlacklist(const std::optional<core::BlacklistMatcher> &matcher,
     row.blacklistTag = tag;
     return true;
 }
+
+/// What the query is matched against, per row.
+QList<MatchCandidate> candidatesOf(const QList<SavedRow> &rows)
+{
+    QList<MatchCandidate> candidates;
+    candidates.reserve(rows.size());
+    auto number = [](const QJsonValue &v) -> std::optional<double> {
+        if (v.isDouble())
+            return v.toDouble();
+        bool ok = false;
+        const double n = v.toString().toDouble(&ok);
+        return ok && v.isString() ? std::optional<double>(n) : std::nullopt;
+    };
+    for (const SavedRow &row : rows) {
+        const QJsonObject &snap = row.snapshot;
+        candidates.push_back({tagsOf(row), ratingOf(row), number(snap.value(QLatin1String("score"))),
+                              number(snap.value(QLatin1String("width"))),
+                              number(snap.value(QLatin1String("height"))),
+                              number(snap.value(QLatin1String("remoteId"))),
+                              md5FromFileUrl(snap.value(QLatin1String("fileUrl")).toString())});
+    }
+    return candidates;
+}
 } // namespace
 
 SearchBlacklist::Mode SearchBlacklist::modeFromString(const QString &mode)
@@ -135,30 +159,20 @@ SearchResult searchItems(QSqlDatabase &db, const SearchSpec &spec)
 {
     SearchResult result;
     const QList<SavedRow> rows = loadRows(db, spec.scope, spec.albumId, spec.sort, spec.seed);
-    QList<MatchCandidate> candidates;
-    candidates.reserve(rows.size());
-    auto number = [](const QJsonValue &v) -> std::optional<double> {
-        if (v.isDouble())
-            return v.toDouble();
-        bool ok = false;
-        const double n = v.toString().toDouble(&ok);
-        return ok && v.isString() ? std::optional<double>(n) : std::nullopt;
-    };
-    for (const SavedRow &row : rows) {
-        const QJsonObject &snap = row.snapshot;
-        candidates.push_back({tagsOf(row), ratingOf(row), number(snap.value(QLatin1String("score"))),
-                              number(snap.value(QLatin1String("width"))),
-                              number(snap.value(QLatin1String("height"))),
-                              number(snap.value(QLatin1String("remoteId"))),
-                              md5FromFileUrl(snap.value(QLatin1String("fileUrl")).toString())});
+    QList<int> matches;
+    if (spec.query.isEmpty() && ratingsOpen(spec.ratings)) {
+        matches.resize(rows.size());
+        std::iota(matches.begin(), matches.end(), 0);
+    } else {
+        const MatchOutcome matched = matchSavedPosts(candidatesOf(rows), spec.query, spec.ratings);
+        result.explanation = matched.explanation;
+        matches = matched.indexes;
     }
-    const MatchOutcome matched = matchSavedPosts(candidates, spec.query, spec.ratings);
-    result.explanation = matched.explanation;
 
     const QSet<QString> excluded(spec.excludeIds.cbegin(), spec.excludeIds.cend());
     const auto blacklist = matcherFor(spec.blacklist);
     QList<SavedRow> kept;
-    for (int index : matched.indexes) {
+    for (int index : matches) {
         SavedRow row = rows.at(index);
         if (excluded.contains(row.id))
             continue;
@@ -187,12 +201,11 @@ SearchResult searchItems(QSqlDatabase &db, const SearchSpec &spec)
     return result;
 }
 
-QJsonArray presentItems(QSqlDatabase &db, const QList<SavedRow> &rows)
+QJsonArray presentItems(const QList<SavedRow> &rows)
 {
-    ItemJsonContext context(db);
     QJsonArray out;
     for (const SavedRow &row : rows)
-        out.append(itemToJson(row, context));
+        out.append(itemToJson(row));
     return out;
 }
 

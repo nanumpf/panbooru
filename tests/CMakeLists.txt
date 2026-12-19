@@ -43,6 +43,9 @@ target_link_libraries(tst_boorumenu PRIVATE panbooru_appplugin Qt6::Quick)
 # Loads the real Panbooru QML module (viewer swipe cost).
 target_link_libraries(bench_viewerswipe PRIVATE panbooru_appplugin Qt6::Quick)
 
+# Loads the real Panbooru QML module (time to show a collection).
+target_link_libraries(bench_collection PRIVATE panbooru_appplugin Qt6::Quick)
+
 # Loads the real Panbooru QML module (wheel scrolling on a spring).
 target_link_libraries(tst_wheelscroller PRIVATE panbooru_appplugin Qt6::Quick)
 

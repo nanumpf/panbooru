@@ -39,14 +39,34 @@ void callJs(QObject *owner, const QJSValue &cb, const QVariantList &args)
         qWarning().noquote() << "Library callback error:" << result.toString();
 }
 
+/// `resultMap` as a JS object. The JSON goes straight into the engine: a page of many posts would
+/// otherwise be built once more as QVariants, on the GUI thread.
+static QJSValue resultObject(QJSEngine *engine, const backend::Result &r)
+{
+    QJSValue out = engine->newObject();
+    out.setProperty(QStringLiteral("ok"), r.ok);
+    out.setProperty(QStringLiteral("data"), engine->toScriptValue(r.data));
+    out.setProperty(QStringLiteral("code"), r.code);
+    out.setProperty(QStringLiteral("message"), r.message);
+    out.setProperty(QStringLiteral("retryable"), r.retryable);
+    for (auto it = r.extra.begin(); it != r.extra.end(); ++it)
+        out.setProperty(it.key(), engine->toScriptValue(QJsonValue(it.value())));
+    return out;
+}
+
 Done jsDone(QObject *owner, const QJSValue &cb)
 {
     if (!cb.isCallable())
         return [](const backend::Result &) {};
     QPointer<QObject> guard(owner);
     return [guard, cb](const backend::Result &r) {
-        if (guard)
-            callJs(guard, cb, {resultMap(r)});
+        QJSEngine *engine = guard ? qjsEngine(guard) : nullptr;
+        if (!engine)
+            return;
+        QJSValue fn = cb;
+        const QJSValue result = fn.call({resultObject(engine, r)});
+        if (result.isError())
+            qWarning().noquote() << "Library callback error:" << result.toString();
     };
 }
 

@@ -11,7 +11,6 @@ QML. Errors come back as `Result::code` (`BAD_REQUEST`, `NOT_FOUND`, `CONFLICT` 
   remoteId,      // post key, string: the bare id on Gelbooru ("123"), "<booru>:<id>" elsewhere
   rating, score, postedAt, addedAt,
   tags,          // ONE space-separated string
-  tagList,       // [{name, category}]
   src,           // media path for Api.image / Api.download; thumbnails: src + "?recipe=thumb"
   width, height, // 0 when unknown
   availability,  // "ready" | "queued" (original still downloading) | "unavailable"
