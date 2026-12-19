@@ -93,13 +93,14 @@ class TstMultiFeed : public QObject
             c.boorus = {s.id, t.id};
             return c;
         }
-        /// "name candidate posts" of every evidence row.
+        /// "name candidate posts" of every typed tag's evidence row.
         QStringList evidence()
         {
             QStringList out;
             tb.backend->db().runBlocking([&](QSqlDatabase &db) {
                 QSqlQuery q(db);
-                q.exec("select name, candidate, posts from tag_evidence order by name, candidate");
+                q.exec("select name, candidate, posts from tag_evidence where name <> '' "
+                       "order by name, candidate");
                 while (q.next())
                     out << QStringList{q.value(0).toString(), q.value(1).toString(),
                                        q.value(2).toString()}

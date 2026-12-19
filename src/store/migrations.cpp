@@ -377,6 +377,8 @@ CREATE TABLE tag_matches (
 	checked_at integer not null,
 	primary key (source, name)
 );
+-- The rows of the name '' are no typed tag's: `posts` counts the files that have `candidate` there
+-- and not here. A candidate's first row for a name takes its `against` from them (TagMatcher).
 CREATE TABLE tag_evidence (
 	source text not null, name text not null,
 	candidate text not null,       -- a tag of the booru; '' counts the shared files themselves

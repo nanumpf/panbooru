@@ -73,8 +73,16 @@ public:
     /// reference has a tag stored as missing there (however old the row), and when it lacks one
     /// counted before. That miss becomes a learned match once exactly one tag of the booru is on
     /// `kLearnAgreement` of the files with the typed tag, and the typed tag on as many of the files
-    /// with that one. A tag that stands for another tag of the reference doesn't count, and one
-    /// whose known category differs is refused. Sends no request.
+    /// with that one. Sends no request.
+    ///
+    /// A tag that stands for another tag of the reference doesn't count. Refused are a tag that is
+    /// the stored match of another name, one that several names would learn at once, and one whose
+    /// known category differs.
+    ///
+    /// The files with a tag of the booru but not the typed one, from before their first common
+    /// file, aren't known exactly. They count as the smaller of: all files counted so far that have
+    /// the tag there and not here, and all counted without the typed tag since its first. That is
+    /// an upper bound, and 0 for a real synonym, which is there on that first file.
     ///
     /// The evidence doesn't record the reference's booru: after the default booru changes, its
     /// counts go on with the new one's tags, and a file counted before is not counted again.

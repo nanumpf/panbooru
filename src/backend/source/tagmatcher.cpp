@@ -152,8 +152,22 @@ QString knownCategory(QSqlDatabase &db, const QString &booru, const QString &nam
     return q.next() ? q.value(0).toString() : QString();
 }
 
-/// Counts for `name`, a tag of the reference copy that is missing on `copy`'s booru. `count` is
-/// the prepared upsert of one evidence row.
+/// Adds 1 to the `posts` of one evidence row with `kCountSql`. A new row's `against` is the smaller
+/// of the booru's own count of `candidate` (name '') and the files counted without `name`; 0 for
+/// the rows that have neither (a name's '' row, the booru's own).
+const QString kCountSql = QStringLiteral(
+    "insert into tag_evidence (source, name, candidate, posts, against) values (?, ?, ?, 1, min("
+    "coalesce((select posts from tag_evidence where source = ? and name = '' and candidate = ?), "
+    "0), "
+    "coalesce((select against from tag_evidence where source = ? and name = ? and candidate = ''), "
+    "0))) on conflict (source, name, candidate) do update set posts = posts + 1");
+bool countOne(QSqlQuery &count, const QString &booru, const QString &name,
+              const QString &candidate, QString *error)
+{
+    return run(count, {booru, name, candidate, booru, candidate, booru, name}, error);
+}
+
+/// Counts for `name`, a tag of the reference copy that is missing on `copy`'s booru.
 bool countFor(QSqlQuery &count, const QString &name, const QStringList &candidates,
               const TagMatcher::Copy &copy, const QStringList &referenceTags, QString *error)
 {
@@ -161,11 +175,11 @@ bool countFor(QSqlQuery &count, const QString &name, const QStringList &candidat
     for (const QString &tag : referenceTags)
         if (tag != name)
             others.insert(core::foldTagName(tag));
-    if (!run(count, {copy.booru, name, QStringLiteral("")}, error))
+    if (!countOne(count, copy.booru, name, QStringLiteral(""), error))
         return false;
     for (const QString &candidate : candidates)
         if (!others.contains(core::foldTagName(candidate)) &&
-            !run(count, {copy.booru, name, candidate}, error))
+            !countOne(count, copy.booru, name, candidate, error))
             return false;
     return true;
 }
@@ -180,19 +194,26 @@ bool learnSettled(QSqlDatabase &db, const QString &referenceBooru, const QString
              QStringLiteral(
                  "select n.name, min(c.candidate) from tag_evidence n cross join tag_evidence c "
                  "on c.source = n.source and c.name = n.name and c.candidate <> '' "
-                 "where n.source = ? and n.candidate = '' and n.name in "
+                 "where n.source = ? and n.name <> '' and n.candidate = '' and n.name in "
                  "(select name from tag_matches where source = ? and how = 'missing') "
                  "and n.posts >= ? and n.against >= ? "
                  "and c.posts >= ? * n.posts and c.posts >= ? * (c.posts + c.against) "
+                 "and c.candidate not in (select match from tag_matches where source = ? "
+                 "and how <> 'missing' and match is not null) "
                  "group by n.name having count(*) = 1"),
              {booru, booru, TagMatcher::kLearnPosts, TagMatcher::kLearnPosts,
-              TagMatcher::kLearnAgreement, TagMatcher::kLearnAgreement},
+              TagMatcher::kLearnAgreement, TagMatcher::kLearnAgreement, booru},
              error))
         return false;
     QList<QPair<QString, QString>> settled;
-    while (q.next())
+    QHash<QString, int> claims; // names per match: it can stand for one of several, but which?
+    while (q.next()) {
         settled.append({q.value(0).toString(), q.value(1).toString()});
+        ++claims[settled.last().second];
+    }
     for (const auto &[name, match] : std::as_const(settled)) {
+        if (claims.value(match) > 1)
+            continue;
         const QString typed = knownCategory(db, referenceBooru, name);
         const QString found = knownCategory(db, booru, match);
         if (!typed.isEmpty() && !found.isEmpty() && typed != found)
@@ -227,7 +248,8 @@ bool learnFrom(QSqlDatabase &db, QSqlQuery &count, const TagMatcher::Copy &refer
 
     QSqlQuery q(db);
     if (missing.isEmpty()) {
-        if (!run(q, QStringLiteral("select 1 from tag_evidence where source = ? limit 1"),
+        if (!run(q, QStringLiteral("select 1 from tag_evidence where source = ? "
+                                   "and name <> '' limit 1"),
                  {copy.booru}, error))
             return false;
         if (!q.next())
@@ -254,18 +276,26 @@ bool learnFrom(QSqlDatabase &db, QSqlQuery &count, const TagMatcher::Copy &refer
     if (!run(q,
              QStringLiteral("update tag_evidence set against = against + 1 where source = ? "
                             "and name in (select name from tag_matches where source = ? "
-                            "and how = 'missing' and name not in (%1)) and candidate in (%2)")
+                            "and how = 'missing' and name <> '' and name not in (%1)) "
+                            "and candidate in (%2)")
                  .arg(marks(reference.tags.size()), marks(copy.tags.size() + 1)),
              values, error))
         return false;
 
-    QStringList candidates;
-    for (const QString &tag : copy.tags)
-        if (!reference.tags.contains(tag) && !taken.contains(tag) && !candidates.contains(tag) &&
-            isPlainTag(tag))
+    QStringList own, candidates; // the booru's tags that the reference lacks; those not `taken`
+    for (const QString &tag : copy.tags) {
+        if (reference.tags.contains(tag) || own.contains(tag) || !isPlainTag(tag))
+            continue;
+        own.append(tag);
+        if (!taken.contains(tag))
             candidates.append(tag);
+    }
     for (const QString &name : std::as_const(missing))
         if (!countFor(count, name, candidates, copy, reference.tags, error))
+            return false;
+    // After the names' rows, which start from what was counted before this file.
+    for (const QString &tag : std::as_const(own))
+        if (!countOne(count, copy.booru, QStringLiteral(""), tag, error))
             return false;
     return learnSettled(db, reference.booru, copy.booru, error);
 }
@@ -699,10 +729,7 @@ void TagMatcher::learn(const Copy &typed, const QList<Copy> &others)
         QString error;
         bool ok = db.transaction();
         QSqlQuery count(db); // prepared once: it runs for every tag of every copy
-        if (ok && !count.prepare(QStringLiteral(
-                      "insert into tag_evidence (source, name, candidate, posts) "
-                      "values (?, ?, ?, 1) on conflict (source, name, candidate) "
-                      "do update set posts = posts + 1"))) {
+        if (ok && !count.prepare(kCountSql)) {
             error = count.lastError().text();
             ok = false;
         }
