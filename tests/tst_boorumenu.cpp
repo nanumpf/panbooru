@@ -1543,30 +1543,31 @@ private slots:
         const auto badge = [&](const QString &id) {
             return tile(g, id)->findChild<QQuickItem *>("booruBadge");
         };
-        const auto names = [&](const QString &id) {
-            QStringList out;
-            collect(badge(id), [&](QQuickItem *i) {
-                if (i->objectName() == QLatin1String("booruIcon") && i->isVisible())
-                    out << i->property("name").toString();
-            });
-            return out;
+        const auto icon = [&](const QString &id) {
+            return badge(id)->findChild<QQuickItem *>("booruIcon")->property("name").toString();
         };
+        const auto count = [&](const QString &id) {
+            QQuickItem *text = badge(id)->findChild<QQuickItem *>("booruCount");
+            return text->isVisible() ? text->property("text").toString() : QString();
+        };
+        const auto names = [&](const QString &id) { return badge(id)->property("names").toString(); };
         // A search on one booru shows none.
         QVERIFY(!badge("202")->isVisible());
-        QCOMPARE(names("202"), QStringList());
 
         g->setProperty("showBoorus", true);
-        QTRY_COMPARE(names("202"), QStringList{"Gelbooru"});
-        QCOMPARE(names("safebooru.org:8"), QStringList{"Safebooru"});
-        // Every booru with a copy, the acted one first; an unknown one by its id.
-        QCOMPARE(names("safebooru.org:7"), (QStringList{"Gelbooru", "Safebooru", "tbib.org"}));
+        QTRY_VERIFY(badge("202")->isVisible());
+        QCOMPARE(icon("202"), QString("Gelbooru"));
+        QCOMPARE(count("202"), QString());
+        QCOMPARE(icon("safebooru.org:8"), QString("Safebooru"));
+        // The acted copy's icon and how many other boorus have the post; an unknown one by its id.
+        QCOMPARE(icon("safebooru.org:7"), QString("Gelbooru"));
+        QCOMPARE(count("safebooru.org:7"), QString("+2"));
+        QCOMPARE(names("safebooru.org:7"), QString("Gelbooru, Safebooru, tbib.org"));
 
-        // A narrow tile keeps the first, clear of the selection badge and the actions.
-        QQuickItem *t = tile(g, "safebooru.org:7");
-        t->setProperty("selected", true);
-        QCOMPARE(badge("safebooru.org:7")->x(), 34.0);
-        t->setWidth(135);
-        QTRY_COMPARE(names("safebooru.org:7"), QStringList{"Gelbooru"});
+        // Right of the selection badge.
+        QCOMPARE(badge("202")->x(), 8.0);
+        tile(g, "202")->setProperty("selected", true);
+        QCOMPARE(badge("202")->x(), 36.0);
 
         g->setProperty("showBoorus", false);
         QTRY_VERIFY(!badge("202")->isVisible());

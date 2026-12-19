@@ -5,7 +5,7 @@ import Panbooru
 
 // One gallery thumbnail: squircle image, selection outline, actions (album, heart: shown on
 // hover, and kept visible while the post is in the armed album / a favorite), state badges on the
-// image (reviewed frontier, last viewed), media-type badge, booru icons (Multi-Booru), selection
+// image (reviewed frontier, last viewed), media-type badge, booru icon (Multi-Booru), selection
 // badge and the failed-thumbnail retry.
 // Dumb on purpose: Gallery decides what every gesture means and reacts to the signals.
 //
@@ -27,7 +27,7 @@ Item {
     property bool selecting: false
     property bool lastViewed: false        // eye badge
     property bool frontier: false          // "Reviewed up to here" badge
-    property var boorus: []                // booru icons, [{id, name, icon}]; none outside Multi-Booru
+    property var boorus: []                // [{id, name, icon}], the acted one first; none outside Multi-Booru
     property bool inTarget: false          // in the view's armed album
     property string targetName: ""
     property bool library: false
@@ -304,30 +304,67 @@ Item {
         }
     }
 
-    // The boorus that have the post (top-left, right of the selection badge). As many icons as fit
-    // beside the actions, at least the first: the booru whose copy the tile acts on.
-    Rectangle {
+    // The booru the post is from (top-left, right of the selection badge): its icon as a circle
+    // right on the image, and "+N" when N other boorus have the post too. Resting the pointer on it
+    // names them all.
+    Item {
         id: booruBadge
         objectName: "booruBadge"
-        readonly property int shown: Math.min(root.boorus.length,
-                                              Math.max(1, Math.floor((actions.x - 5 - x - 5) / 19)))
-        visible: shown > 0 && !root.broken
-        x: root.selected ? 34 : 7
-        y: 7
-        width: shown * 19 + 5; height: 24; radius: 8
-        color: "#b310131c"
+        readonly property var first: root.boorus.length > 0 ? root.boorus[0] : null
+        readonly property string names: root.boorus.map(b => b.name).join(", ")
+        visible: first !== null && !root.broken
+        x: root.selected ? 36 : 8
+        y: 10
+        width: booruCount.visible ? booruCount.x + booruCount.implicitWidth : 18
+        height: 18
         Accessible.role: Accessible.StaticText
-        Accessible.name: root.boorus.map(b => b.name).join(", ")
-        Repeater {
-            model: booruBadge.shown
-            delegate: BooruIcon {
-                required property int index
-                readonly property var booru: root.boorus[index] || ({})
-                x: 4 + index * 19
-                y: 4
-                name: booru.name || ""
-                icon: booru.icon || ""
+        Accessible.name: names
+
+        // A dark rim instead of a shadow: the icon stays readable on a light image.
+        Rectangle { x: -1; y: -1; width: 20; height: 20; radius: 10; color: "#73000000" }
+        Item {
+            width: 18; height: 18
+            layer.enabled: booruBadge.visible
+            layer.smooth: true
+            layer.textureSize: Qt.size(Math.ceil(18 * root._dpr), Math.ceil(18 * root._dpr))
+            layer.effect: MultiEffect {
+                maskEnabled: true
+                maskSource: booruMask
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1.0
             }
+            BooruIcon {
+                size: 18
+                name: booruBadge.first ? booruBadge.first.name : ""
+                icon: booruBadge.first ? booruBadge.first.icon : ""
+            }
+        }
+        Rectangle {
+            id: booruMask
+            width: 18; height: 18; radius: 9
+            visible: false
+            layer.enabled: booruBadge.visible
+            layer.smooth: true
+        }
+        Text {
+            id: booruCount
+            objectName: "booruCount"
+            visible: root.boorus.length > 1
+            x: 23
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: "+" + (root.boorus.length - 1)
+            color: "white"
+            style: Text.Outline
+            styleColor: "#99000000"
+            font.pixelSize: 12
+            font.weight: Font.DemiBold
+            font.family: Theme.fontFamily
+        }
+        HoverHandler { id: booruHover }
+        Loader {
+            active: booruHover.hovered
+            sourceComponent: PbToolTip { text: booruBadge.names; visible: true }
         }
     }
 
