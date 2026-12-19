@@ -1,5 +1,7 @@
 #include "libraryutil.h"
 
+#include "core/postkey.h"
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
@@ -109,7 +111,7 @@ QJsonObject favoriteBody(const QVariantMap &post)
 {
     QString key = post.value("remoteId").toString();
     if (key.isEmpty())
-        key = post.value("id").toString();
+        key = core::actedKey(post);
     QJsonObject body{{"remoteId", key},
                      {"tags", stringArray(post.value("tags"))},
                      {"width", post.value("width").toDouble()},

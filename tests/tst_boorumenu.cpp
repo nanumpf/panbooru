@@ -2,8 +2,11 @@
 #include "appcontext.h"
 #include "backend/backend.h"
 #include "booruscontroller.h"
+#include "backend/library/albumservice.h"
+#include "backend/library/itemservice.h"
 #include "backend/net/gelboorufetcher.h"
 #include "fakehttpserver.h"
+#include "selectioncontroller.h"
 #include "workspacecontroller.h"
 #include "backend/source/booruregistry.h"
 #include "backend/source/boorusetup.h"
@@ -12,35 +15,77 @@
 
 #include <QtTest>
 
+#include <QAbstractItemModel>
 #include <QBuffer>
+#include <QClipboard>
+#include <QDesktopServices>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
+#include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 
 Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
 
+/// Stands in for the app's thumbnails and originals.
+class BlankImages : public QQuickImageProvider
+{
+public:
+    BlankImages() : QQuickImageProvider(QQuickImageProvider::Image) {}
+    QImage requestImage(const QString &, QSize *size, const QSize &) override
+    {
+        QImage image(1, 1, QImage::Format_RGB32);
+        image.fill(Qt::black);
+        if (size)
+            *size = image.size();
+        return image;
+    }
+};
+
 // The booru menu in the search field (SearchRow's layers icon and the booru at the field's left,
 // BooruMenu) and BooruIcon's letter tile, from the real Panbooru module (offscreen). The engine
-// gets an empty scratch library, as the app's controllers expect an AppContext.
+// gets an empty scratch library, as the app's controllers expect an AppContext. Also which copy of
+// a Multi-Booru tile the gallery, the details and the viewer act on.
 class TstBooruMenu : public QObject
 {
     Q_OBJECT
 
     QTemporaryDir m_dir;
     QTemporaryDir m_settingsDir;
-    /// Every booru the Explore tests reach: no posts, nothing goes out.
-    FakeHttpServer m_gelbooru{[](const FakeRequest &) { return FakeResponse::json(200, "[]"); }};
-    FakeHttpServer m_safebooru{[](const FakeRequest &) { return emptyPosts(); }};
+    /// What the boorus answer to a post search; no posts unless a test sets some.
+    QByteArray m_gelbooruPosts = "[]";
+    bool m_holdGelbooru = false; ///< its searches wait for `release`
+    QByteArray m_safebooruPosts;
+    /// Every booru the Explore tests reach: nothing goes out.
+    FakeHttpServer m_gelbooru{[this](const FakeRequest &r) {
+        if (!r.target.contains("s=post"))
+            return FakeResponse::json(200, "[]");
+        FakeResponse page = FakeResponse::json(200, m_gelbooruPosts);
+        page.hold = m_holdGelbooru;
+        return page;
+    }};
+    FakeHttpServer m_safebooru{[this](const FakeRequest &r) {
+        FakeResponse page = emptyPosts();
+        if (r.target.contains("s=post") && !m_safebooruPosts.isEmpty())
+            page.body = m_safebooruPosts;
+        return page;
+    }};
     FakeHttpServer m_tbib{[](const FakeRequest &) { return emptyPosts(); }};
 
     static FakeResponse emptyPosts()
@@ -171,6 +216,92 @@ class TstBooruMenu : public QObject
         QTRY_VERIFY(menuOf(row)->property("opened").toBool());
     }
 
+    // ---- the copy a tile acts on ----
+
+    /// A media ref on a site of this test; nothing else is ever fetched.
+    static QString ref(const QByteArray &url)
+    {
+        return "r:" + QString::fromLatin1(url.toBase64(QByteArray::Base64UrlEncoding |
+                                                       QByteArray::OmitTrailingEquals));
+    }
+    static QVariantMap post(const QString &id, const QString &actId = {})
+    {
+        QVariantMap out{{"id", id}, {"width", 400}, {"height", 300}, {"tags", QStringList{"cat"}},
+                        {"rating", "general"}, {"kind", "image"}, {"mediaType", "image/jpeg"},
+                        {"mediaRef", ref("https://gelbooru.com/images/" +
+                                         QUrl::toPercentEncoding(actId.isEmpty() ? id : actId) +
+                                         ".jpg")}};
+        if (!actId.isEmpty()) {
+            out.insert("actId", actId);
+            out.insert("copies",
+                       QVariantList{copy(actId), copy(id), copy("tbib.org:3")});
+        }
+        return out;
+    }
+    static QVariantMap copy(const QString &key)
+    {
+        return {{"id", key},
+                {"booru", key.contains(':') ? key.section(':', 0, 0) : QString("gelbooru")}};
+    }
+    /// A window with a gallery of search results: `posts`, in the view "view".
+    QQuickItem *gallery(const QVariantList &posts)
+    {
+        QObject *root = make("Window { width: 1000; height: 600; visible: true\n"
+                             "Gallery { objectName: 'gallery'; anchors.fill: parent\n"
+                             "  property var notes: []\n"
+                             "  onNotify: m => notes = notes.concat([m])\n"
+                             "  rowHeight: 200; selectionKey: 'view'; viewId: 'view'\n"
+                             "  exhausted: true } }");
+        if (!QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(root)))
+            qFatal("not exposed");
+        auto *item = root->findChild<QQuickItem *>("gallery");
+        item->setProperty("posts", posts);
+        return item;
+    }
+    static QQuickItem *tile(QQuickItem *gallery, const QString &id)
+    {
+        QVariant out;
+        QMetaObject::invokeMethod(gallery, "tileItem", Q_RETURN_ARG(QVariant, out),
+                                  Q_ARG(QVariant, id));
+        return out.value<QQuickItem *>();
+    }
+    static QVariantMap rowPost(QQuickItem *gallery, int index)
+    {
+        QVariantMap out;
+        QMetaObject::invokeMethod(gallery->property("rows").value<QObject *>(), "postAt",
+                                  Q_RETURN_ARG(QVariantMap, out), Q_ARG(int, index));
+        return out;
+    }
+    template <class T> T *singleton(const char *name)
+    {
+        return m_engine->singletonInstance<T *>("Panbooru", name);
+    }
+    /// The post keys favorited and unfavorited while `act` runs and until `count` came.
+    QStringList favoriteDeltas(int count, const std::function<void()> &act)
+    {
+        using panbooru::backend::LibraryDelta;
+        QStringList out;
+        QObject scope;
+        connect(m_backend.get(), &panbooru::backend::Backend::delta, &scope,
+                [&out](const LibraryDelta &d) {
+                    if (d.kind == LibraryDelta::Kind::FavoriteAdded)
+                        out << "+" + d.remoteId;
+                    else if (d.kind == LibraryDelta::Kind::FavoriteRemoved)
+                        out << "-" + d.remoteId;
+                });
+        act();
+        (void)QTest::qWaitFor([&] { return out.size() >= count; }, 5000);
+        QCoreApplication::processEvents(); // the replies follow the deltas
+        out.sort();
+        return out;
+    }
+
+public slots:
+    void openedUrl(const QUrl &url) { m_opened << url.toString(); }
+
+private:
+    QStringList m_opened;
+
 private slots:
     void initTestCase()
     {
@@ -188,6 +319,7 @@ private slots:
         m_bridge = std::make_unique<ApiBridge>(m_backend.get());
         m_context = std::make_unique<panbooru::app::AppContext>(m_backend.get(), m_bridge.get());
         m_engine = std::make_unique<QQmlEngine>();
+        m_engine->addImageProvider("api", new BlankImages);
         panbooru::app::AppContext::attach(m_engine.get(), m_context.get());
         auto *fetcher = qobject_cast<panbooru::backend::GelbooruFetcher *>(m_backend->fetcher());
         QVERIFY(fetcher);
@@ -199,7 +331,13 @@ private slots:
         fetcher->setTestHostOverride("tbib.org", QUrl(m_tbib.baseUrl()));
     }
 
-    void cleanup() { m_made.clear(); }
+    void cleanup()
+    {
+        m_made.clear();
+        m_holdGelbooru = false;
+        m_gelbooruPosts = "[]";
+        m_safebooruPosts.clear();
+    }
 
     void cleanupTestCase()
     {
@@ -621,6 +759,201 @@ private slots:
                     .ok);
     }
 
+    // ---- the copy a tile acts on ----
+
+    void galleryActsOnTheBetterCopy()
+    {
+        QQuickItem *g = gallery({post("safebooru.org:7", "101"), post("202")});
+        QTRY_VERIFY(tile(g, "safebooru.org:7") && tile(g, "202"));
+        const auto heart = [&](const QString &id) {
+            return tile(g, id)->property("favorite").toBool();
+        };
+        const auto call = [&](const char *method, const QVariant &arg) {
+            QVariant out;
+            QMetaObject::invokeMethod(g, method, Q_RETURN_ARG(QVariant, out),
+                                      Q_ARG(QVariant, arg));
+            return out;
+        };
+        const QVariantMap better = rowPost(g, 0);
+
+        // The heart saves the acted copy, marks the tile and takes it off again.
+        QCOMPARE(favoriteDeltas(1, [&] { call("toggleFavorite", better); }), QStringList{"+101"});
+        QTRY_VERIFY(heart("safebooru.org:7"));
+        QVERIFY(!heart("202"));
+        QCOMPARE(favoriteDeltas(1, [&] { call("toggleFavorite", better); }), QStringList{"-101"});
+        QTRY_VERIFY(!heart("safebooru.org:7"));
+
+        // Saved elsewhere: the mark follows the acted copy's key.
+        const QJsonObject body{{"remoteId", "101"}, {"tags", QJsonArray{"cat"}}, {"width", 400},
+                               {"height", 300},
+                               {"mediaRef", better.value("mediaRef").toString()}};
+        const auto saved = runOn(*m_backend, &panbooru::backend::library::ItemService::addFavorite,
+                                 body);
+        QVERIFY2(saved.ok, qPrintable(saved.message));
+        QTRY_VERIFY(heart("safebooru.org:7"));
+        QVERIFY(runOn(*m_backend, &panbooru::backend::library::ItemService::removeFavorite,
+                      saved.data.toObject().value("itemId").toString())
+                    .ok);
+        QTRY_VERIFY(!heart("safebooru.org:7"));
+
+        // A selection holds the tiles' ids; favorites, albums, drags and exports get the keys.
+        auto *selection = singleton<SelectionController>("Selection");
+        QVERIFY(selection);
+        selection->selectLoaded("view", {"safebooru.org:7", "202"}, {});
+        QCOMPARE(g->property("selectedCount").toInt(), 2);
+        QCOMPARE(favoriteDeltas(2, [&] { QMetaObject::invokeMethod(g, "bulkFavorite"); }),
+                 (QStringList{"+101", "+202"}));
+        QTRY_VERIFY(heart("safebooru.org:7") && heart("202"));
+        QCOMPARE(favoriteDeltas(2, [&] { QMetaObject::invokeMethod(g, "bulkFavorite"); }),
+                 (QStringList{"-101", "-202"}));
+        QStringList carried;
+        for (const QVariant &p : call("dragPayload", better).toList())
+            carried << p.toMap().value("remoteId").toString();
+        QCOMPARE(carried, (QStringList{"101", "202"}));
+        QCOMPARE(call("shareItems", better).toList().first().toMap().value("name").toString(),
+                 QString("101"));
+        QVariant keys;
+        QMetaObject::invokeMethod(g, "exportIds", Q_RETURN_ARG(QVariant, keys));
+        QCOMPARE(keys.toStringList(), (QStringList{"101", "202"}));
+        QCOMPARE(selection->selectedIds("view", {"safebooru.org:7", "202"}),
+                 (QStringList{"safebooru.org:7", "202"}));
+        selection->exit("view");
+
+        // The page link.
+        QVERIFY(QMetaObject::invokeMethod(g, "copyLink", Q_ARG(QVariant, better)));
+        QCOMPARE(QGuiApplication::clipboard()->text(),
+                 QString("https://gelbooru.com/index.php?page=post&s=view&id=101"));
+    }
+
+    void quickAlbumTakesTheBetterCopy()
+    {
+        const auto made = runOn(*m_backend, &panbooru::backend::AlbumService::createAlbum,
+                                QString("Cats"));
+        QVERIFY2(made.ok, qPrintable(made.message));
+        const QString album = made.data.toObject().value("id").toString();
+        auto *selection = singleton<SelectionController>("Selection");
+        selection->setQuickTarget("view", album, "Cats");
+        QQuickItem *g = gallery({post("safebooru.org:7", "101"), post("202")});
+        QTRY_VERIFY(tile(g, "safebooru.org:7"));
+        const auto members = [&] {
+            const auto r = runOn(*m_backend, &panbooru::backend::AlbumService::albumLookup, album,
+                                 QStringList{"101", "safebooru.org:7", "202"});
+            return r.data.toObject().value("members").toVariant().toStringList();
+        };
+        const auto toggle = [&] {
+            QMetaObject::invokeMethod(g, "tileAlbum", Q_ARG(QVariant, rowPost(g, 0)),
+                                      Q_ARG(QVariant, QVariant()));
+        };
+        toggle();
+        QTRY_VERIFY(tile(g, "safebooru.org:7")->property("inTarget").toBool());
+        QVERIFY(!tile(g, "202")->property("inTarget").toBool());
+        QCOMPARE(members(), QStringList{"101"});
+        toggle();
+        QTRY_VERIFY(!tile(g, "safebooru.org:7")->property("inTarget").toBool());
+        QCOMPARE(members(), QStringList());
+        selection->clearQuickTarget("view");
+    }
+
+    // A better copy arrives for a tile on screen: nothing moves, the selection stays, and the
+    // tile's marks and actions use the copy from then on.
+    void inPlaceUpdateReachesTheTiles()
+    {
+        QVariantList posts;
+        for (int i = 0; i < 60; ++i)
+            posts << post(i == 30 ? QString("safebooru.org:7") : QString::number(1000 + i));
+        QQuickItem *g = gallery(posts);
+        auto *rows = g->property("rows").value<QAbstractItemModel *>();
+        QVERIFY(rows);
+        QMetaObject::invokeMethod(g, "scrollToIndex", Q_ARG(QVariant, 30));
+        QTRY_VERIFY(tile(g, "safebooru.org:7"));
+        auto *selection = singleton<SelectionController>("Selection");
+        selection->galleryClick("view", "safebooru.org:7", {"safebooru.org:7"}, {{"ctrl", true}});
+        QQuickItem *shown = tile(g, "safebooru.org:7");
+        QVERIFY(shown->property("selected").toBool());
+        const double at = g->property("contentY").toDouble();
+        QVERIFY(at > 0);
+        const QUrl thumb = shown->property("thumbSource").toUrl();
+        const QRectF box(shown->mapToScene({0, 0}), shown->size());
+        // The better copy is a favorite already.
+        const QVariantMap better = post("safebooru.org:7", "303");
+        const auto saved = runOn(*m_backend, &panbooru::backend::library::ItemService::addFavorite,
+                                 QJsonObject{{"remoteId", "303"}, {"tags", QJsonArray{"cat"}},
+                                             {"width", 400}, {"height", 300},
+                                             {"mediaRef", better.value("mediaRef").toString()}});
+        QVERIFY2(saved.ok, qPrintable(saved.message));
+        QVERIFY(!shown->property("favorite").toBool());
+
+        QSignalSpy reset(rows, &QAbstractItemModel::modelReset);
+        posts[30] = better;
+        g->setProperty("posts", posts);
+        QVERIFY(QMetaObject::invokeMethod(g, "updatePosts",
+                                          Q_ARG(QVariant, QVariant(QVariantList{better}))));
+        QTRY_VERIFY(shown->property("favorite").toBool());
+        QCOMPARE(tile(g, "safebooru.org:7"), shown);
+        QCOMPARE(reset.count(), 0);
+        QCOMPARE(g->property("contentY").toDouble(), at);
+        QCOMPARE(QRectF(shown->mapToScene({0, 0}), shown->size()), box);
+        QVERIFY(shown->property("selected").toBool());
+        QCOMPARE(shown->property("thumbSource").toUrl(), thumb); // the same file: not loaded again
+        QCOMPARE(rowPost(g, 30), better);
+        QCOMPARE(g->property("selectedCount").toInt(), 1);
+        QCOMPARE(favoriteDeltas(1, [&] { QMetaObject::invokeMethod(g, "bulkFavorite"); }),
+                 QStringList{"-303"});
+        selection->exit("view");
+    }
+
+    void detailsListTheOtherCopies()
+    {
+        waitForBoorus(*m_backend);
+        QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::add, known("safebooru.org"),
+                      QByteArray()).ok);
+        QObject *root = make("Window { width: 400; height: 400; visible: true\n"
+                             "DetailsPanel { objectName: 'details'; width: 300 } }");
+        auto *window = qobject_cast<QQuickWindow *>(root);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *details = root->findChild<QQuickItem *>("details");
+        const auto links = [&] {
+            QList<QQuickItem *> out;
+            collect(details, [&](QQuickItem *i) {
+                if (i->objectName() == QLatin1String("postLink") && i->isVisible())
+                    out << i;
+            });
+            return out;
+        };
+        const auto names = [&] {
+            QStringList out;
+            for (QQuickItem *i : links())
+                out << i->property("text").toString();
+            return out;
+        };
+        const auto click = [&](QQuickItem *i) {
+            QTest::mouseClick(window, Qt::LeftButton, {}, i->mapToScene({4, 4}).toPoint());
+        };
+        QSignalSpy original(details, SIGNAL(openOriginalPost()));
+        QSignalSpy copies(details, SIGNAL(openCopy(QString)));
+
+        // One post, one link, as before.
+        details->setProperty("post", post("101"));
+        QCOMPARE(names(), QStringList{"Gelbooru"});
+        click(links().first());
+        QCOMPARE(original.count(), 1);
+
+        // Acting on safebooru.org's copy of a tile first shown from Gelbooru. tbib.org is not
+        // set up here: it goes by its id.
+        details->setProperty("post", post("101", "safebooru.org:7"));
+        QCOMPARE(names(), (QStringList{"Safebooru", "Gelbooru", "tbib.org"}));
+        QTRY_VERIFY(links().at(2)->mapToScene({0, 0}).y() > links().at(1)->mapToScene({0, 0}).y());
+        click(links().at(0));
+        QCOMPARE(original.count(), 2);
+        click(links().at(1));
+        click(links().at(2));
+        QCOMPARE(copies.count(), 2);
+        QCOMPARE(copies.at(0).first().toString(), QString("101"));
+        QCOMPARE(copies.at(1).first().toString(), QString("tbib.org:3"));
+        QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::remove,
+                      QString("safebooru.org")).ok);
+    }
+
     // ---- Explore ----
 
     void exploreSearchesThePickedBoorus()
@@ -732,6 +1065,143 @@ private slots:
         QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("tbib.org")).ok);
         QTRY_COMPARE(unavailable->property("title").toString(), QString("tbib.org isn't available"));
         QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("safebooru.org")).ok);
+    }
+
+    // The whole way: a Multi-Booru search shows safebooru.org's post, the viewer opens on it, and
+    // then Gelbooru's copy of the file (the default booru, so the better one) arrives.
+    void lateCopyReachesGalleryAndViewer()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        waitForBoorus(*m_backend);
+        QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::add, known("safebooru.org"),
+                      QByteArray()).ok);
+        const QByteArray md5 = "0123456789abcdef0123456789abcdef";
+        m_safebooruPosts =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><posts count=\"1\" offset=\"0\">"
+            "<post id=\"7\" rating=\"g\" tags=\"old_tag\" md5=\"" + md5 + "\" "
+            "file_url=\"https://safebooru.org/images/1/" + md5 + ".jpg\" "
+            "preview_url=\"https://safebooru.org/thumbnails/1/thumbnail_" + md5 + ".jpg\" "
+            "width=\"3000\" height=\"2000\" created_at=\"Thu Dec 17 20:26:08 +0100 2026\"/>"
+            "</posts>";
+        QFile fixture(QFileInfo(QStringLiteral(__FILE__)).absolutePath() +
+                      "/fixtures/gelbooru/posts.json");
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        QJsonObject sample = QJsonDocument::fromJson(fixture.readAll())
+                                 .object().value("post").toArray().first().toObject();
+        sample.insert("id", 101);
+        sample.insert("md5", QString::fromLatin1(md5));
+        sample.insert("tags", "new_tag");
+        sample.insert("width", 3000);
+        sample.insert("height", 2000);
+        sample.insert("has_notes", "true");
+        for (const char *key : {"file_url", "preview_url", "sample_url"})
+            sample.insert(QLatin1String(key),
+                          "https://gelbooru.com/images/" + QString::fromLatin1(md5) + ".jpg");
+        m_gelbooruPosts = QJsonDocument(QJsonObject{
+            {"@attributes", QJsonObject{{"limit", 20}, {"offset", 0}, {"count", 1}}},
+            {"post", QJsonArray{sample}}}).toJson(QJsonDocument::Compact);
+        m_holdGelbooru = true;
+
+        WorkspaceController *workspace = m_context->workspace();
+        const QString before = workspace->currentId();
+        workspace->createWorkspace("Copies", false);
+        QTRY_VERIFY(workspace->currentId() != before && workspace->phase() == "ready");
+        if (workspace->activeId().isEmpty())
+            workspace->startSearch();
+        const QString view = workspace->activeId();
+        workspace->setViewMulti(view, true);
+        QObject *root = make("Window { width: 1200; height: 900; visible: true\n"
+                             "ExplorePage { objectName: 'page'; anchors.fill: parent } }");
+        QVERIFY(QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(root)));
+        auto *page = root->findChild<QQuickItem *>("page");
+        QTRY_VERIFY(page->property("ready").toBool());
+        QVERIFY(QMetaObject::invokeMethod(
+            page, "runSearch", Q_ARG(QVariant, "cat"),
+            Q_ARG(QVariant, (QVariantMap{{"rating", QVariantList{}}, {"media", QVariantList{}},
+                                         {"sort", "Newest"}}))));
+        const QString id = "safebooru.org:7";
+        QTRY_COMPARE(page->property("posts").toList().size(), 1);
+        QCOMPARE(page->property("posts").toList().first().toMap().value("id").toString(), id);
+
+        QQuickItem *g = nullptr;
+        collect(page, [&](QQuickItem *i) {
+            if (QByteArray(i->metaObject()->className()).startsWith("Gallery_QMLTYPE"))
+                g = i;
+        });
+        QVERIFY(g);
+        workspace->showPost(id);
+        QQuickItem *viewer = nullptr;
+        QTRY_VERIFY((collect(page, [&](QQuickItem *i) {
+                         if (QByteArray(i->metaObject()->className()).startsWith("Viewer_QMLTYPE"))
+                             viewer = i;
+                     }),
+                     viewer));
+        const auto current = [&] { return viewer->property("current").toMap(); };
+        QTRY_COMPARE(current().value("id").toString(), id);
+        QTRY_COMPARE(viewer->property("morphPhase").toString(), QString());
+        QVERIFY(QMetaObject::invokeMethod(viewer, "toggleDetails"));
+        auto *stage = viewer->property("stage").value<QQuickItem *>();
+        QTRY_VERIFY(stage->property("ready").toBool());
+        auto *zoom = stage->property("zoom").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(zoom, "zoomTo", Q_ARG(double, 2.0), Q_ARG(double, 10.0),
+                                          Q_ARG(double, 10.0)));
+        const double scale = zoom->property("scale").toDouble();
+        QVERIFY(!zoom->property("atBaseline").toBool());
+        const QString media = stage->property("mediaBase").toString();
+        QSignalSpy stepped(viewer, SIGNAL(indexMoved(int)));
+
+        m_gelbooru.release();
+        QTRY_COMPARE(current().value("actId").toString(), QString("101"));
+        QCOMPARE(current().value("id").toString(), id);
+        QCOMPARE(stepped.count(), 0);
+        QCOMPARE(workspace->activeViewMap().value("postId").toString(), id);
+        QCOMPARE(zoom->property("scale").toDouble(), scale);
+        QCOMPARE(stage->property("mediaBase").toString(), media); // the same file: not reloaded
+        QVERIFY(current().value("mediaRef").toString() != media.section('/', -1));
+        QCOMPARE(current().value("tags").toStringList(), QStringList{"new_tag"});
+        QTRY_VERIFY(std::ranges::any_of(m_gelbooru.requests(), [](const FakeRequest &r) {
+            return r.target.contains("s=note") && r.target.contains("post_id=101");
+        }));
+        QStringList links;
+        collect(viewer, [&](QQuickItem *i) {
+            if (i->objectName() == QLatin1String("postLink") && i->isVisible())
+                links << i->property("text").toString();
+        });
+        QCOMPARE(links, (QStringList{"Gelbooru", "Safebooru"}));
+        QCOMPARE(rowPost(g, 0).value("actId").toString(), QString("101"));
+
+        // Favorite, link and a copy's link from the viewer.
+        QCOMPARE(favoriteDeltas(1, [&] { QMetaObject::invokeMethod(viewer, "toggleFavorite"); }),
+                 QStringList{"+101"});
+        QVariant favorite;
+        QMetaObject::invokeMethod(viewer, "isFavorite", Q_RETURN_ARG(QVariant, favorite));
+        QVERIFY(favorite.toBool());
+        QTRY_VERIFY(tile(g, id)->property("favorite").toBool());
+        QDesktopServices::setUrlHandler("https", this, "openedUrl");
+        m_opened.clear();
+        QMetaObject::invokeMethod(viewer, "openExternal", Q_ARG(QVariant, true));
+        QMetaObject::invokeMethod(viewer, "openCopy", Q_ARG(QVariant, id));
+        QDesktopServices::unsetUrlHandler("https");
+        QCOMPARE(m_opened,
+                 (QStringList{
+                     "https://gelbooru.com/index.php?page=post&s=view&id=101#panbooru-edit",
+                     "https://safebooru.org/index.php?page=post&s=view&id=7"}));
+        workspace->hideViewer();
+
+        // Another view with the same posts by id, but Gelbooru's copy unknown there: each view
+        // shows its own.
+        const QString other = workspace->newView("cat", true);
+        QVariantMap plain = post(id);
+        plain.insert("tags", QStringList{"plain"});
+        workspace->storeViewPosts(other, {plain});
+        workspace->chooseView(other);
+        QTRY_COMPARE(rowPost(g, 0).value("tags").toStringList(), QStringList{"plain"});
+        workspace->chooseView(view);
+        QTRY_COMPARE(rowPost(g, 0).value("actId").toString(), QString("101"));
+
+        m_made.clear();
+        QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::remove,
+                      QString("safebooru.org")).ok);
     }
 };
 

@@ -23,7 +23,11 @@ import Panbooru
 //   tileRect(id) -> {left, top, width, height} in this item's coordinates (viewer morph origin),
 //   toggleSelectAll(), deselectAll(), exitSelection(), bulkAlbum(anchor), bulkFavorite(),
 //   bulkDownload(), openAlbumPicker(post, anchor), toggleFavorite(post), downloadPost(post),
-//   selectedPosts().
+//   selectedPosts(), updatePosts(posts) (shown posts changed in place: a Multi-Booru tile gained a
+//   copy; `posts` alone does not say so), startOver() (the next `posts` replace what is shown even
+//   if they look like the same list: another view).
+// Post ids here are the tiles' own (`post.id`); what reaches a booru or the library uses
+// ViewerSupport.actId(post), the copy the tile acts on.
 Item {
     id: root
 
@@ -147,8 +151,18 @@ Item {
         if (n > 0 && selection.allQuery)
             Selection.adoptLoaded(selectionKey, orderedIds());
         if (n > 0 && source === "gelbooru")
-            Favorites.sync(list.slice(Math.max(0, n - 200)).map(p => p.id));
+            Favorites.sync(ViewerSupport.actIds(list.slice(Math.max(0, n - 200))));
         _checkPreload();
+    }
+
+    function updatePosts(changed) {
+        rowsModel.updatePosts(changed);
+        if (source === "gelbooru")
+            Favorites.sync(ViewerSupport.actIds(changed));
+    }
+
+    function startOver() {
+        _appliedFirst = "";
     }
 
     onPostsChanged: _syncPosts()
@@ -417,9 +431,17 @@ Item {
     }
 
     function downloadPost(post) {
-        Api.download(_downloadPath(post), post.id, function (r) {
+        Api.download(_downloadPath(post), ViewerSupport.actId(post), function (r) {
             if (!r.ok)
                 root.notify(qsTr("The download could not be started."));
+        });
+    }
+
+    /// The selected posts as the export names them (item ids, or keys of the acted copies).
+    function exportIds() {
+        return Selection.selectedIds(selectionKey, orderedIds()).map(function (id) {
+            const post = _postById(id);
+            return post ? ViewerSupport.actId(post) : id;
         });
     }
 
@@ -439,7 +461,7 @@ Item {
                 downloadPost(post);
             return;
         }
-        const body = Selection.exportRequest(selectionKey, ids);
+        const body = Selection.exportRequest(selectionKey, exportIds());
         if (!body)
             return;
         Api.exportItems(body, "panbooru.zip", function (r) {
@@ -509,9 +531,10 @@ Item {
                 root.deselectAll();
                 return;
             }
-            const post = root._menuPost;
-            if (!post)
+            if (!root._menuPost)
                 return;
+            // As it is now: a better copy may have come while the menu was open.
+            const post = root._postById(root._menuPost.id) || root._menuPost;
             switch (id) {
             // Where the menu was, not below the tile.
             case "album":
@@ -661,7 +684,7 @@ Item {
                     lastViewed: root.lastViewedId !== "" && root.lastViewedId === post.id
                     frontier: slot !== null && postIndex === root.frontierIndex
                     inTarget: slot !== null && root._quickTargetId !== ""
-                              && QuickAlbum.inAlbum(root._quickTargetId, post.id)
+                              && QuickAlbum.inAlbum(root._quickTargetId, ViewerSupport.actId(post))
                     targetName: root._quickTarget.name || ""
 
                     Drag.dragType: Drag.Automatic

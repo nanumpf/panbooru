@@ -741,10 +741,17 @@ void ExploreSearch::updateFeedPosts(const QString &viewId, const QVariantList &p
     if (viewId != m_viewId)
         return;
     QVariantList next = m_posts;
-    for (const QVariant &post : posts)
-        if (const int index = indexOf(post.toMap().value("id").toString()); index >= 0)
+    QVariantList replaced;
+    for (const QVariant &post : posts) {
+        if (const int index = indexOf(post.toMap().value("id").toString()); index >= 0) {
             next.replace(index, post);
+            replaced.append(post);
+        }
+    }
+    if (replaced.isEmpty())
+        return;
     setPosts(next);
+    emit postsUpdated(replaced);
 }
 
 void ExploreSearch::showFeed()

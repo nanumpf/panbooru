@@ -1061,6 +1061,32 @@ private slots:
         QCOMPARE(fx.s.server.requests().size() + fx.t.server.requests().size(), 0);
     }
 
+    // A better copy of a shown post arrives late: the list keeps its order and says which posts
+    // changed, after `posts` has them.
+    void lateCopiesAreAnnounced()
+    {
+        MultiFixture fx;
+        fx.s.posts = {{12, "same", 1000}, {11, "other", 900}};
+        fx.t.posts = {{31, "same", 1000}};
+        fx.s.hold = true;
+        QVERIFY(fx.open());
+        fx.start();
+        QTRY_COMPARE_WITH_TIMEOUT(fx.search.posts().size(), 1, 20'000); // the feed still waits
+        const QString key = fx.t.key(31);
+        QCOMPARE(idsOf(fx.search.posts()), QStringList{key});
+        QStringList announced;
+        QString inList;
+        connect(&fx.search, &ExploreSearch::postsUpdated, this, [&](const QVariantList &posts) {
+            announced += idsOf(posts);
+            inList = fx.search.posts().first().toMap().value("actId").toString();
+        });
+        fx.s.server.release();
+        QVERIFY(fx.waitPosts(2));
+        QCOMPARE(idsOf(fx.search.posts()), (QStringList{key, fx.s.key(11)}));
+        QCOMPARE(announced, QStringList{key});
+        QCOMPARE(inList, fx.s.key(12));
+    }
+
     void switchingViewsKeepsTheFeed()
     {
         MultiFixture fx;

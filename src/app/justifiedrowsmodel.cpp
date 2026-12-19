@@ -1,5 +1,7 @@
 #include "justifiedrowsmodel.h"
 
+#include <QSet>
+
 #include <cmath>
 
 using panbooru::core::GalleryPost;
@@ -69,7 +71,7 @@ QList<GalleryPost> JustifiedRowsModel::convert(const QVariantList &posts)
 QVariantMap JustifiedRowsModel::thin(const QVariantMap &post)
 {
     QVariantMap out;
-    for (const char *key : {"id", "remoteId", "kind", "mediaType", "mediaRef", "previewRef"}) {
+    for (const char *key : {"id", "actId", "remoteId", "kind", "mediaType", "mediaRef", "previewRef"}) {
         const auto it = post.constFind(QLatin1String(key));
         if (it != post.constEnd())
             out.insert(QLatin1String(key), *it);
@@ -207,6 +209,34 @@ void JustifiedRowsModel::appendPosts(const QVariantList &posts)
     if (heightBefore != m_layout.totalHeight())
         emit totalHeightChanged();
     emit postsChanged();
+}
+
+void JustifiedRowsModel::updatePosts(const QVariantList &posts)
+{
+    QSet<int> rows;
+    bool any = false;
+    for (const QVariant &value : posts) {
+        const QVariantMap post = value.toMap();
+        const int at = indexOfId(post.value("id").toString());
+        if (at < 0)
+            continue;
+        any = true;
+        m_posts[at] = post;
+        QVariantMap next = thin(post);
+        for (const char *key : {"mediaRef", "previewRef"}) {
+            next.remove(QLatin1String(key));
+            if (const auto it = m_thin[at].constFind(QLatin1String(key)); it != m_thin[at].constEnd())
+                next.insert(QLatin1String(key), *it);
+        }
+        if (next == m_thin[at])
+            continue;
+        m_thin[at] = next;
+        rows.insert(rowForIndex(at));
+    }
+    for (const int row : std::as_const(rows))
+        emit dataChanged(index(row), index(row), {TilesRole});
+    if (any)
+        emit postsChanged();
 }
 
 QVariantMap JustifiedRowsModel::postAt(int index) const

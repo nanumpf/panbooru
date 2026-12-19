@@ -12,8 +12,8 @@ import Panbooru
 //   Favorites.bulk(posts, cb)        favorite all unless every one is a favorite, then unfavorite
 //   signal changed()
 //
-// A post is identified by `post.remoteId` when present, else `post.id` (remote posts use their
-// post key as `id`: the bare id on Gelbooru, `<booru>:<id>` elsewhere). Several keys can name one
+// A post is identified by `post.remoteId` when present, else by the key of its acted copy
+// (ViewerSupport.actId: the bare id on Gelbooru, `<booru>:<id>` elsewhere). Several keys can name one
 // item (the same file from several boorus): removing it forgets every one of them.
 QtObject {
     id: root
@@ -24,7 +24,7 @@ QtObject {
     signal changed()
 
     function keyOf(post) {
-        return post.remoteId ? String(post.remoteId) : String(post.id);
+        return post.remoteId ? String(post.remoteId) : ViewerSupport.actId(post);
     }
 
     function isFavorite(post) {

@@ -42,6 +42,29 @@ QString ViewerSupport::tagBooru(const QString &postKey)
     return panbooru::core::isBooruHost(booru) ? booru : panbooru::core::kGelbooru;
 }
 
+QString ViewerSupport::actId(const QVariantMap &post) const
+{
+    return actedKey(post);
+}
+
+QStringList ViewerSupport::actIds(const QJSValue &posts) const
+{
+    const QString actKey = QStringLiteral("actId");
+    const QString idKey = QStringLiteral("id");
+    const qint64 count = posts.isObject() ? posts.property(QStringLiteral("length")).toInt() : 0;
+    QStringList out;
+    out.reserve(count);
+    for (qint64 i = 0; i < count; ++i) {
+        const QJSValue post = posts.property(quint32(i));
+        if (!post.isObject())
+            continue;
+        // actedKey, on the JS values.
+        const QJSValue acted = post.property(actKey);
+        out.append((acted.toBool() ? acted : post.property(idKey)).toString());
+    }
+    return out;
+}
+
 QVariantMap ViewerSupport::tagMeta(const QStringList &names, const QString &postKey) const
 {
     QVariantMap out;
@@ -155,7 +178,9 @@ void ViewerSupport::notes(const QVariantMap &post, const QJSValue &callback)
         return;
     }
     QPointer<ViewerSupport> self(this);
-    svc->notes(QJsonObject::fromVariantMap(post),
+    QJsonObject asked = QJsonObject::fromVariantMap(post);
+    asked.insert(QStringLiteral("id"), actedKey(post));
+    svc->notes(asked,
                panbooru::app::replyOn(this, [self, cb](const panbooru::backend::Result &r) mutable {
                    if (!self || !cb.isCallable())
                        return;

@@ -5,6 +5,7 @@
 #include <QRegularExpression>
 #include <algorithm>
 
+#include "core/postkey.h"
 #include "core/viewernav.h"
 
 using namespace panbooru::core;
@@ -82,20 +83,20 @@ QVariantMap ViewerLogic::afterRemoval(const QVariantList &posts, const QString &
 QString ViewerLogic::downloadName(const QVariantMap &post) const
 {
     return viewerDownloadName(post.value(QStringLiteral("remoteId")).toString(),
-                              post.value(QStringLiteral("id")).toString(),
+                              actedKey(post),
                               post.value(QStringLiteral("mediaType")).toString());
 }
 
 QString ViewerLogic::shareName(const QVariantMap &post) const
 {
     return viewerDownloadName(post.value(QStringLiteral("remoteId")).toString(),
-                              post.value(QStringLiteral("id")).toString(), QString());
+                              actedKey(post), QString());
 }
 
 QString ViewerLogic::externalUrl(const QVariantMap &post) const
 {
     return viewerExternalUrl(post.value(QStringLiteral("remoteId")).toString(),
-                             post.value(QStringLiteral("id")).toString());
+                             actedKey(post));
 }
 
 bool ViewerLogic::copyLink(const QVariantMap &post) const

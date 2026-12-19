@@ -54,7 +54,11 @@ FocusScope {
     readonly property bool fullscreen: Window.window !== null && Window.window.visibility === Window.FullScreen
     readonly property alias stage: stage
     property var current: null
-    /// Gelbooru notes of `current` ([] while loading, for video and for blurred posts).
+    /// What the stage draws: `current`, but when the open post gained a better copy, the copy it was
+    /// opened with. The file is the same, so image, zoom and playback go on untouched.
+    readonly property var stagePost: current && _drawnPost && _drawnPost.id === current.id ? _drawnPost : current
+    property var _drawnPost: null
+    /// Notes of `current` ([] while loading, for video and for blurred posts).
     property var notes: []
     property string _notesFor: ""
     /// Notes drawn over the image; remembered across posts and restarts.
@@ -108,6 +112,7 @@ FocusScope {
             stage.hold();
         shownId = "";
         current = p;
+        _drawnPost = null;
         // Hosts may hand over `posts` and `gallery` right after creation (Loader.onLoaded), so the
         // open morph is decided once the first post is known and the current call stack is done.
         if (_enterPending) {
@@ -138,8 +143,22 @@ FocusScope {
         const i = indexOfId(current.id);
         if (i < 0)
             cancelSwipe();
+        else
+            _takeCopies(posts[i]);
         if (i >= 0 && i !== index && !removing)
             indexMoved(i);
+    }
+    /// The open post gained a copy in place (a Multi-Booru feed): details, tags, notes and every
+    /// action use the post as it is now.
+    function _takeCopies(post) {
+        if (ViewerSupport.actId(post) === ViewerSupport.actId(current)
+                && (post.copies || []).length === (current.copies || []).length)
+            return;
+        // Media that could not be loaded is tried from the better copy.
+        _drawnPost = stage.failed ? null : stagePost;
+        current = post;
+        refreshTags();
+        probeFileSize();
     }
     Component.onCompleted: {
         // The details panel always starts closed; only its width is remembered.
@@ -445,8 +464,8 @@ FocusScope {
                 ViewerSupport.notes(post, function () {});
         }
     }
-    /** The post key whose booru knows the post's tags: a library post's `remoteId`, else `id`. */
-    function tagKey(post) { return (post && (post.remoteId || post.id)) || ""; }
+    /** The post key whose booru knows the post's tags: a library post's `remoteId`, else the acted copy's. */
+    function tagKey(post) { return post ? post.remoteId || ViewerSupport.actId(post) : ""; }
     function refreshTags() {
         if (!current) {
             tagGroups = [];
@@ -463,6 +482,7 @@ FocusScope {
         if (!current || !panelOpen || typeof current.fileSize === "number")
             return;
         const id = current.id;
+        // The file the stage loaded.
         ViewerSupport.probeSize(stage.mediaBase, function (bytes) {
             if (root.current && root.current.id === id)
                 root.probedSize = bytes;
@@ -500,7 +520,7 @@ FocusScope {
     readonly property string quickTargetId: quickTarget.id || ""
     // Membership in it is known for Explore posts (ExplorePage looks it up for its results).
     readonly property bool inQuickTarget: !library && quickTargetId !== "" && current !== null
-                                          && QuickAlbum.inAlbum(quickTargetId, current.id)
+                                          && QuickAlbum.inAlbum(quickTargetId, ViewerSupport.actId(current))
 
     function _dragCurrent() {
         // The picker takes drag posts, as the gallery passes them: an Explore post carries its
@@ -523,7 +543,7 @@ FocusScope {
                 if (result === "gone" || result === "failed") {
                     if (result === "failed")
                         root.notify(qsTr("Album could not be updated"));
-                    if (root.current === post)
+                    if (root.current && root.current.id === post.id)
                         root.openPicker();
                     return;
                 }
@@ -560,7 +580,7 @@ FocusScope {
         if (!current)
             return;
         const name = ViewerLogic.downloadName(current);
-        Api.download(stage.mediaBase + "?download=1", name, function (r) {
+        Api.download(MediaLogic.mediaBaseFor(current, library) + "?download=1", name, function (r) {
             if (!r.ok)
                 root.notify(r.message || qsTr("Download failed."));
         });
@@ -570,6 +590,11 @@ FocusScope {
     function openExternal(edit) {
         if (current)
             Qt.openUrlExternally(ViewerLogic.externalUrl(current) + (edit ? "#panbooru-edit" : ""));
+    }
+
+    /// The page of another copy of the post (`id`: its key, from `copies`).
+    function openCopy(id) {
+        Qt.openUrlExternally(ViewerLogic.externalUrl({ id: id }));
     }
 
     function copyLink() {
@@ -621,13 +646,13 @@ FocusScope {
             _notesFor = "";
             return;
         }
-        if (_notesFor === p.id)
+        const key = ViewerSupport.actId(p);
+        if (_notesFor === key)
             return;
         notes = [];
-        const id = p.id;
-        _notesFor = id;
+        _notesFor = key;
         ViewerSupport.notes(p, function (list) {
-            if (root._notesFor === id && root.current && root.current.id === id)
+            if (root._notesFor === key && root.current && ViewerSupport.actId(root.current) === key)
                 root.notes = list || [];
         });
     }
@@ -1143,7 +1168,7 @@ FocusScope {
         enabled: root.morphPhase === "" && !root.closing
         // Hidden until the open is decided (the morph layer or finishEnter reveals it).
         mediaHidden: true
-        post: root.current
+        post: root.stagePost
         library: root.library
         blurred: root.blurred
         reservedRight: root.reserved
@@ -1384,7 +1409,7 @@ FocusScope {
         iconName: "retry"
         label: qsTr("Retry")
         iconColor: "white"
-        onClicked: { stage.retry(); root.forceActiveFocus(); }
+        onClicked: { root._drawnPost = null; stage.retry(); root.forceActiveFocus(); }
     }
 
     ViewerChrome {
@@ -1435,6 +1460,7 @@ FocusScope {
         Behavior on opacity { MorphNumber {} }
         onTagActivated: (tag, mode, anchor) => root.tagActivated(tag, mode, anchor)
         onOpenOriginalPost: root.openExternal(false)
+        onOpenCopy: id => root.openCopy(id)
         onWidthEdited: w => { root.resizing = true; root.setPanelWidth(w); resizeDone.restart(); }
     }
     Timer { id: resizeDone; interval: 200; onTriggered: root.resizing = false }

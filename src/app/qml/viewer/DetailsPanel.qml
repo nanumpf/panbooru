@@ -2,13 +2,16 @@ import QtQuick
 import QtQuick.Layouts
 import Panbooru
 
-// Resolution, size, rating, score, posted date and the original-post link.
+// Resolution, size, rating, score, posted date, the original-post link and, for a Multi-Booru tile,
+// a link to each other booru's copy.
 ViewerGlass {
     id: root
 
     property var post: null
     property real fileSize: -1
     signal openOriginalPost()
+    /// `id`: the key of one of the post's other copies.
+    signal openCopy(string id)
 
     radius: 14
     implicitHeight: grid.implicitHeight + 36
@@ -39,6 +42,36 @@ ViewerGlass {
         { k: qsTr("Posted"), v: dateText(post.postedAt) }
     ]
 
+    /// The post's copies on other boorus, the acted one apart ([{id, booru}]).
+    readonly property string actedId: post ? ViewerSupport.actId(post) : ""
+    readonly property var otherCopies: post && post.copies ? post.copies.filter(c => c.id !== actedId) : []
+    readonly property string originalName: {
+        const acted = post && post.copies ? post.copies.find(c => c.id === actedId) : null;
+        return acted ? booruName(acted.booru) : "Gelbooru";
+    }
+    function booruName(booru) {
+        BoorusController.boorus; // a renamed, added or removed booru
+        return BoorusController.entry(booru).name || booru;
+    }
+
+    component PostLink: Text {
+        id: link
+        objectName: "postLink"
+        signal activated()
+        textFormat: Text.PlainText
+        color: "#abbfdc"
+        font.pixelSize: 12
+        font.family: Theme.fontFamily
+        font.underline: linkArea.containsMouse
+        MouseArea {
+            id: linkArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: link.activated()
+        }
+    }
+
     GridLayout {
         id: grid
         x: 18; y: 18
@@ -62,18 +95,16 @@ ViewerGlass {
             Layout.preferredWidth: 1
             spacing: 3
             Text { text: qsTr("Original post"); color: "#87909d"; font.pixelSize: 10; font.family: Theme.fontFamily }
-            Text {
-                text: "Gelbooru"
-                color: "#abbfdc"
-                font.pixelSize: 12
-                font.family: Theme.fontFamily
-                font.underline: linkArea.containsMouse
-                MouseArea {
-                    id: linkArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.openOriginalPost()
+            PostLink {
+                text: root.originalName
+                onActivated: root.openOriginalPost()
+            }
+            Repeater {
+                model: root.otherCopies
+                delegate: PostLink {
+                    required property var modelData
+                    text: root.booruName(modelData.booru)
+                    onActivated: root.openCopy(modelData.id)
                 }
             }
         }

@@ -48,6 +48,7 @@ Item {
         source: SourceController
         workspace: Workspace
         ready: page.ready
+        onPostsUpdated: posts => gallery.updatePosts(posts)
     }
 
     readonly property var viewerComponent: Qt.createComponent("Panbooru", "Viewer")
@@ -278,6 +279,7 @@ Item {
         acceptScroll = false;
         searchHidden = false;
         pending = null;
+        gallery.startOver();
         const stored = results.adopt(v.id);
         syncRow();
         refreshSaved();
@@ -553,7 +555,7 @@ Item {
     function syncTargetMembers() {
         const t = Selection.quickTarget(viewId);
         if (t.id && posts.length > 0)
-            QuickAlbum.sync(t.id, posts.map(p => p.id));
+            QuickAlbum.sync(t.id, ViewerSupport.actIds(posts));
     }
     onPostsChanged: syncTargetMembers()
     Connections {

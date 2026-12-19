@@ -58,6 +58,12 @@ QStringList idsOnBooru(const QStringList &keys, const QString &booru)
     return out;
 }
 
+QString actedKey(const QVariantMap &post)
+{
+    const QString acted = post.value(QStringLiteral("actId")).toString();
+    return acted.isEmpty() ? post.value(QStringLiteral("id")).toString() : acted;
+}
+
 QString postPageUrl(const PostKey &post)
 {
     const QString host = post.booru.isEmpty() || post.booru == kGelbooru

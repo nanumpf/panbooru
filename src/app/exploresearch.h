@@ -180,6 +180,9 @@ signals:
     void workspaceChanged();
     void readyChanged();
     void postsChanged();
+    /// Shown posts changed in place (a Multi-Booru tile gained a copy: same `id`, same place);
+    /// follows `postsChanged`.
+    void postsUpdated(const QVariantList &posts);
     void stateChanged();
     void blacklistChanged();
     void booruStatesChanged();
