@@ -717,10 +717,11 @@ Item {
     // The view's booru can't search (switched off, removed, unusable here) or can't run this
     // search: the normal empty state says so, with a way to pick another booru. A safe workspace
     // searches Gelbooru only: a view on another booru says that, with a way back to Gelbooru.
-    // A Multi-Booru view has no booru to name: it shows the gallery's error state.
+    // A Multi-Booru view has no booru to name: without any booru left it says that, with the same
+    // way out; otherwise it shows the gallery's error state.
     readonly property bool booruUnusable: !multi && results.errorCode === "BOORU_UNAVAILABLE"
     readonly property bool booruCannot: !multi && results.errorCode === "BOORU_UNSUPPORTED"
-    readonly property bool booruProblem: booruUnusable || booruCannot
+    readonly property bool booruProblem: booruUnusable || booruCannot || results.noBooruLeft
     /// The view's booru by name; a booru that no longer exists at all by its stored id.
     readonly property string booruName: {
         const id = Workspace.activeView.booru || "";
@@ -732,7 +733,7 @@ Item {
     readonly property bool gelbooruOnlyHere: BoorusController.gelbooruOnly
                                              && (Workspace.activeView.booru || "") !== "gelbooru"
 
-    // Two states, so neither changes its button while hidden (a Row resized while its layout is
+    // Separate states, so none changes its button while hidden (a Row resized while its layout is
     // hidden keeps its old size, and then takes no clicks).
     EmptyState {
         objectName: "booruUnavailable"
@@ -741,6 +742,18 @@ Item {
         y: gallery.headerHeight + 80
         width: Math.min(parent.width - 48, 360)
         title: qsTr("%1 isn't available").arg(page.booruName)
+        PbButton {
+            text: qsTr("Choose a booru")
+            onClicked: search.openBooruMenu()
+        }
+    }
+    EmptyState {
+        objectName: "noBooruLeft"
+        visible: page.ready && results.noBooruLeft && !page.viewerCovers
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: gallery.headerHeight + 80
+        width: Math.min(parent.width - 48, 360)
+        title: qsTr("No booru left to search")
         PbButton {
             text: qsTr("Choose a booru")
             onClicked: search.openBooruMenu()

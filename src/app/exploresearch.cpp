@@ -578,6 +578,7 @@ void ExploreSearch::followEmptyPage()
 void ExploreSearch::boorusChanged()
 {
     updateTagMatches();
+    changed(); // noBooruLeft
     if (!m_retryWhenUsable || m_errorCode != QLatin1String("BOORU_UNAVAILABLE") || m_loading ||
         !m_workspace || !m_source || m_workspace->activeId() != m_viewId)
         return;
@@ -641,6 +642,12 @@ QStringList ExploreSearch::participants(const QString &viewId) const
         for (const QString &leftOut : viewLeftOut(m_workspace->viewById(viewId)))
             boorus.removeAll(leftOut);
     return boorus;
+}
+
+bool ExploreSearch::noBooruLeft() const
+{
+    return m_source && m_posts.isEmpty() && !m_loading && !safeMode() && searchesMany(m_viewId) &&
+           participants(m_viewId).isEmpty();
 }
 
 MultiFeed *ExploreSearch::feedOf(const QString &viewId) const

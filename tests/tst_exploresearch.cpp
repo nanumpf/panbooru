@@ -1468,10 +1468,30 @@ private slots:
         QCOMPARE(fx.search.errorCode(), QString("BOORU_UNAVAILABLE"));
         QVERIFY(!fx.search.error().isEmpty());
         QVERIFY(!fx.search.loading());
+        QVERIFY(fx.search.noBooruLeft());
         QVERIFY(runOn(*fx.tb.backend, &BooruRegistry::setEnabled, fx.s.id, true).ok);
         QVERIFY(QTest::qWaitFor([&] { return fx.search.posts().size() == 3; }, 20'000));
         QCOMPARE(fx.search.errorCode(), QString());
+        QVERIFY(!fx.search.noBooruLeft());
         QCOMPARE(fx.server.requests().size(), 0);
+
+        // Posts that are shown stay.
+        QVERIFY(runOn(*fx.tb.backend, &BooruRegistry::setEnabled, fx.s.id, false).ok);
+        QVERIFY(!fx.search.noBooruLeft());
+        fx.start();
+        QVERIFY(fx.search.noBooruLeft());
+        // Taken back in: one usable booru is searched as any.
+        fx.workspace.setViewLeftOut(fx.view, {});
+        QVERIFY(!fx.search.noBooruLeft());
+        fx.start();
+        QVERIFY(fx.waitPosts(3));
+        // A single-booru view has its own state.
+        fx.workspace.setViewBooru(fx.view, fx.s.id);
+        fx.workspace.setViewMulti(fx.view, false);
+        fx.start();
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.errorCode(), QString("BOORU_UNAVAILABLE"));
+        QVERIFY(!fx.search.noBooruLeft());
     }
 
     void safeWorkspaceAsksGelbooruAlone_data()

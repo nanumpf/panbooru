@@ -35,9 +35,10 @@ import Panbooru
 // Booru (Explore): `booru` is the view's, `boorus` the usable ones (BoorusController.usable),
 // `defaultBooru` the default. The layers icon, the first filter icon, toggles Multi-Booru
 // (`multiToggled(on)`) on a click and opens the booru menu on a right-click, press and hold, or
-// Down while focused; it is hidden while fewer than two boorus are usable. A view on another
-// booru than the default shows that booru's icon and name at the field's left (not part of the
-// query); a click on them opens the same menu. Picking another booru emits `booruPicked(id)`.
+// Down while focused; it is hidden while fewer than two boorus are usable, unless `multi` is
+// on outside a safe workspace. A view on another booru than the default shows that booru's icon
+// and name at the field's left (not part of the query); a click on them opens the same menu.
+// Picking another booru emits `booruPicked(id)`.
 //
 // `multi`, `leftOut` and `booruStates` (ExploreSearch.booruStates) are the view's. With `multi` the
 // field's left shows no booru, each failed booru stands crossed out left of the layers icon (a
@@ -91,7 +92,10 @@ Item {
         const known = booru !== "" ? (BoorusController.boorus, BoorusController.entry(booru)) : null;
         return known && known.id ? known : { id: booru, name: booru, icon: "" };
     }
+    /// There are boorus to search together, or a way back is needed from a Multi-Booru view whose
+    /// boorus went. Never in a safe workspace, which searches Gelbooru only.
     readonly property bool showBooruChoice: (boorus || []).length >= 2
+                                            || (multi && !BoorusController.gelbooruOnly)
     readonly property bool showBooruChip: !multi && booru !== "" && booru !== defaultBooru
     property bool selecting: false
     property int selectedCount: 0
@@ -1227,6 +1231,7 @@ Item {
     BooruMenu {
         id: booruPop
         boorus: root.boorus
+        showSwitch: root.showBooruChoice
         current: root.booru
         multi: root.multi
         leftOut: root.leftOut

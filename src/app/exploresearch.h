@@ -60,6 +60,8 @@
 /// restored without a feed gets one on its first `loadMore`, which continues its stored posts.
 /// For such a view `total` is -1 and no hidden count is asked; `error` means that every booru
 /// failed (`batchError` when posts are shown), a single failing booru only shows in
+/// - `noBooruLeft`: the shown Multi-Booru view has no posts and no booru to ask: each is off,
+///   removed, without its key or left out. False in a safe workspace
 /// - `booruStates`: MultiFeed::booruStates of the shown view; empty for a single-booru view and
 ///   while the view has no feed
 /// - `tagMatches`: which tag each booru of the shown view uses for each plain tag of its query,
@@ -123,6 +125,7 @@ class ExploreSearch : public QObject
     Q_PROPERTY(QString resolvingTo READ resolvingTo NOTIFY stateChanged)
     Q_PROPERTY(QString settledKey READ settledKey NOTIFY stateChanged)
     Q_PROPERTY(double total READ total NOTIFY stateChanged)
+    Q_PROPERTY(bool noBooruLeft READ noBooruLeft NOTIFY stateChanged)
     /// [] for a single-booru view.
     Q_PROPERTY(QVariantList booruStates READ booruStates NOTIFY booruStatesChanged)
     /// For the active Multi-Booru view: {typedTag: [{booru, name, icon, used, state}]}, one entry
@@ -154,6 +157,7 @@ public:
     QString resolvingTo() const { return m_resolvingTo; }
     QString settledKey() const { return m_settledKey; }
     double total() const { return m_total; }
+    bool noBooruLeft() const;
     QVariantList booruStates() const;
     QVariantMap tagMatches() const { return m_tagMatches; }
     int blacklistRevision() const { return m_blacklistRevision; }

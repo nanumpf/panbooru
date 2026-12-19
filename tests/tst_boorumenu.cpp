@@ -262,6 +262,13 @@ class TstBooruMenu : public QObject
     {
         QTest::mouseClick(item->window(), button, {}, centerOf(item));
     }
+    /// A frame later what was just shown is laid out and takes clicks at its place.
+    static bool drawn(QQuickItem *item)
+    {
+        QSignalSpy frames(item->window(), &QQuickWindow::frameSwapped);
+        item->window()->update();
+        return frames.wait();
+    }
     /// The visible items named `name` below `root`, in tree order.
     static QList<QQuickItem *> shown(QQuickItem *root, const char *name)
     {
@@ -520,6 +527,49 @@ private slots:
         QVERIFY(layers->mapToScene({0, 0}).x() < rating->mapToScene({0, 0}).x());
     }
 
+    // A Multi-Booru view keeps the way to its boorus, however few are usable.
+    void multiKeepsTheIconWithOneBooru()
+    {
+        QQuickItem *r = row("[{ id: 'gelbooru', name: 'Gelbooru', icon: '' }]", "gelbooru");
+        r->setProperty("multi", true);
+        r->setProperty("leftOut", QStringList{"gelbooru"});
+        QQuickItem *button = r->findChild<QQuickItem *>("booruButton");
+        QVERIFY(button->isVisible());
+        QSignalSpy toggled(r, SIGNAL(multiToggled(bool)));
+        QSignalSpy leftOut(r, SIGNAL(leftOutToggled(QString, bool)));
+        click(button, Qt::RightButton);
+        QObject *menu = menuOf(r);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QVERIFY(drawn(r));
+        QCOMPARE(texts(menu), (QStringList{"Multi-Booru", "Gelbooru"}));
+        click(rows(menu).at(0));
+        QCOMPARE(leftOut.count(), 1);
+        QCOMPARE(leftOut.first(), (QVariantList{"gelbooru", false}));
+        click(shown(contentOf(menu), "multiSwitch").at(0));
+        QCOMPARE(toggled.count(), 1);
+        QCOMPARE(toggled.first().first().toBool(), false);
+        // Off: there is nothing to switch any more.
+        r->setProperty("multi", false);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY(!button->isVisible());
+
+        // None usable: the switch alone.
+        r->setProperty("boorus", QVariantList());
+        r->setProperty("multi", true);
+        QVERIFY(button->isVisible());
+        open(r);
+        QCOMPARE(texts(menu), QStringList{"Multi-Booru"});
+        QCOMPARE(shown(contentOf(menu), "multiSeparator").size(), 0);
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // A safe workspace shows none of it.
+        m_backend->setSafeMode(true);
+        QTRY_VERIFY(!button->isVisible());
+        m_backend->setSafeMode(false);
+        QTRY_VERIFY(button->isVisible());
+    }
+
     void defaultShowsNoName()
     {
         QQuickItem *r = row(threeBoorus(), "gelbooru");
@@ -716,6 +766,14 @@ private slots:
                                           Q_ARG(QVariant, QVariant::fromValue(r))));
         QTRY_VERIFY(menuOf(r)->property("opened").toBool());
         QCOMPARE(shown(contentOf(menuOf(r)), "multiSwitch").size(), 1);
+        QMetaObject::invokeMethod(menuOf(r), "close");
+        // Also with one usable booru, but only while Multi-Booru is on.
+        r->setProperty("booru", "gelbooru");
+        r->setProperty("boorus", QVariantList{QVariantMap{
+                                     {"id", "gelbooru"}, {"name", "Gelbooru"}, {"icon", ""}}});
+        QVERIFY(shownTexts(contentOf(sheet)).contains("Multi-Booru"));
+        r->setProperty("multi", false);
+        QVERIFY(!shownTexts(contentOf(sheet)).contains("Booru"));
     }
 
     void menuSwitchTogglesAndStaysOpen()
@@ -1965,6 +2023,103 @@ private slots:
         m_made.clear();
         QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("tbib.org")).ok);
         QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("safebooru.org")).ok);
+    }
+
+    // The view leaves Gelbooru out and its other booru goes: it says so, and both ways out search
+    // at once.
+    void exploreWithoutAnyBooruLeft()
+    {
+        using panbooru::backend::BooruRegistry;
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        waitForBoorus(*m_backend);
+        QVERIFY(runOn(*m_backend, &BooruRegistry::add, known("tbib.org"), QByteArray()).ok);
+        WorkspaceController *workspace = m_context->workspace();
+        const QString before = workspace->currentId();
+        workspace->createWorkspace("None left", false);
+        QTRY_VERIFY(workspace->currentId() != before && workspace->phase() == "ready");
+        const QString viewId = workspace->activeId();
+        workspace->setViewMulti(viewId, true);
+        workspace->setViewLeftOut(viewId, {"gelbooru"});
+        QObject *root = make("Window { width: 1200; height: 900; visible: true\n"
+                             "ExplorePage { objectName: 'page'; anchors.fill: parent } }");
+        auto *window = qobject_cast<QQuickWindow *>(root);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *page = root->findChild<QQuickItem *>("page");
+        auto *row = root->findChild<QQuickItem *>("searchRow");
+        QTRY_VERIFY(page->property("ready").toBool());
+        const auto search = [&] {
+            return QMetaObject::invokeMethod(
+                page, "runSearch", Q_ARG(QVariant, "walrus"),
+                Q_ARG(QVariant, (QVariantMap{{"rating", QVariantList{}}, {"media", QVariantList{}},
+                                             {"sort", "Newest"}})));
+        };
+        const auto asked = [this] {
+            return std::ranges::count_if(m_gelbooru.requests(), [](const FakeRequest &r) {
+                return r.target.contains("s=post") && r.target.contains("walrus");
+            });
+        };
+        auto *none = root->findChild<QQuickItem *>("noBooruLeft");
+        QVERIFY(none);
+        QVERIFY(search());
+        QTRY_VERIFY(shownTexts(page).contains("No results"));
+        QVERIFY(!none->isVisible());
+
+        QVERIFY(runOn(*m_backend, &BooruRegistry::setEnabled, QString("tbib.org"), false).ok);
+        QTRY_VERIFY(none->isVisible());
+        QVERIFY(search());
+        QTRY_VERIFY(none->isVisible());
+        QCOMPARE(shownTexts(none), (QStringList{"No booru left to search", "Choose a booru"}));
+        QVERIFY(!shownTexts(page).contains("Retry") && !shownTexts(page).contains("No results"));
+        QCOMPARE(asked(), 0);
+        QQuickItem *button = row->findChild<QQuickItem *>("booruButton");
+        QVERIFY(button->isVisible());
+        const auto choose = [&] {
+            if (!drawn(page))
+                return false;
+            collect(none, [&](QQuickItem *i) {
+                if (i->inherits("QQuickAbstractButton"))
+                    click(i);
+            });
+            return QTest::qWaitFor([&] { return menuOf(row)->property("opened").toBool(); }) &&
+                   drawn(page);
+        };
+        QVERIFY(choose());
+        QCOMPARE(texts(menuOf(row)), (QStringList{"Multi-Booru", "Gelbooru"}));
+
+        // A safe workspace searches Gelbooru whatever is left out, and has no icon.
+        QMetaObject::invokeMethod(menuOf(row), "closeExplicit");
+        m_backend->setSafeMode(true);
+        QTRY_VERIFY(!none->isVisible() && !button->isVisible());
+        m_backend->setSafeMode(false);
+        QTRY_VERIFY(button->isVisible());
+        QVERIFY(search());
+        QTRY_VERIFY(none->isVisible());
+
+        // Ticked again: searched at once, and with one booru the switch stays in reach.
+        auto count = asked();
+        QVERIFY(choose());
+        click(rows(menuOf(row)).at(0));
+        QCOMPARE(workspace->activeViewMap().value("leftOut").toStringList(), QStringList());
+        QTRY_VERIFY(asked() > count);
+        QTRY_VERIFY(shownTexts(page).contains("No results"));
+        QVERIFY(!none->isVisible() && button->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+
+        // Switched off instead: the view's own booru is searched at once.
+        workspace->setViewLeftOut(viewId, {"gelbooru"});
+        QVERIFY(search());
+        QTRY_VERIFY(none->isVisible());
+        count = asked();
+        QVERIFY(choose());
+        click(shown(contentOf(menuOf(row)), "multiSwitch").at(0));
+        QCOMPARE(workspace->activeViewMap().value("multi").toBool(), false);
+        QTRY_VERIFY(asked() > count);
+        QTRY_VERIFY(shownTexts(page).contains("No results"));
+        QVERIFY(!none->isVisible() && !button->isVisible());
+        QTRY_VERIFY(!menuOf(row)->property("visible").toBool());
+
+        m_made.clear();
+        QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("tbib.org")).ok);
     }
 
     // A tag corrected on its card: stored, and the view is searched again with it at once.

@@ -66,7 +66,8 @@ Mockup decisions, as the owner made them:
   the tag it used. Same as typed is grey, translated is highlighted, missing is a dash. Clicking a
   row edits that booru's tag, and the correction is remembered for later searches.
 - Everything appears and changes instantly, without animation.
-- The layers icon is hidden while only one booru is usable.
+- The layers icon is hidden while only one booru is usable, unless the view has Multi-Booru on: the
+  menu and its switch stay in reach there.
 
 ## Which boorus a search uses
 
@@ -94,6 +95,8 @@ credentials, a default choice, and **Add booru**.
 - A view or saved search whose booru is off, removed or not usable in a safe workspace keeps its
   booru and shows the normal empty state with the reason and a way to pick another. It never falls
   back on its own.
+- A Multi-Booru view whose boorus are all off, removed, without their key or left out shows "No booru
+  left to search" with the same "Choose a booru" button.
 - **A safe workspace searches Gelbooru only** (owner's decision, 18 December, for now): no other
   booru is asked there, whatever ratings it has. Its new searches use Gelbooru, a view on another
   booru says "Safe workspaces search Gelbooru only" with a "Search Gelbooru" button, and Settings'

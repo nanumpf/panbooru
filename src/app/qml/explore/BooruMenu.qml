@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import Panbooru
 
 // The booru menu of the search field: the Multi-Booru switch, a separator, then one row per usable
-// booru (icon and name). With fewer than two boorus there is nothing to switch, so the rows alone.
+// booru (icon and name). Without `showSwitch` the rows alone; the menu closes when it goes.
 // Without animation.
 //
 // - `multi` off: the rows are one choice with a check mark on `current`; picking one closes the
@@ -23,6 +23,7 @@ Popover {
     id: root
 
     property var boorus: []      // [{id, name, icon}]
+    property bool showSwitch: boorus.length >= 2
     property string current
     property bool multi: false
     property var leftOut: []     // booru ids
@@ -36,8 +37,6 @@ Popover {
     signal leftOutToggled(string id, bool leftOut)
     signal retried(string id)
 
-    readonly property bool showSwitch: boorus.length >= 2
-
     objectName: "booruMenu"
     enter: Transition {}
     exit: Transition {}
@@ -45,6 +44,7 @@ Popover {
     onAboutToShow: currentIndex = multi && showSwitch ? -1
                                 : Math.max(0, boorus.findIndex(b => b.id === current))
     onCurrentIndexChanged: retryChosen = false
+    onShowSwitchChanged: if (!showSwitch && opened) closeExplicit()
 
     function stateOf(id) {
         return (states || []).find(s => s.id === id) || null;
@@ -172,7 +172,7 @@ Popover {
 
         Rectangle {
             objectName: "multiSeparator"
-            visible: root.showSwitch
+            visible: root.showSwitch && root.boorus.length > 0
             Layout.fillWidth: true
             Layout.topMargin: 5
             Layout.bottomMargin: 5
