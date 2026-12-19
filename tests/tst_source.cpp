@@ -1768,6 +1768,87 @@ private slots:
         QCOMPARE(site.searches().last(), QString("blood -new"));
     }
 
+    // Only a typed tag wins over the blacklist: one the query has through a match stays hidden.
+    void blacklistedMatchStaysHidden_data()
+    {
+        QTest::addColumn<QString>("blacklisted");
+        QTest::addColumn<QString>("itsMatch");
+        QTest::newRow("looked up") << "saber_(fate)" << "saber_(fate)";
+        QTest::newRow("unknown") << "saber_(fate)" << QString();
+        QTest::newRow("through a match too") << "sabre" << "saber_(fate)";
+    }
+    void blacklistedMatchStaysHidden()
+    {
+        QFETCH(QString, blacklisted);
+        QFETCH(QString, itsMatch);
+        for (const QString &booru : {QString("safebooru.org"), QString("gelbooru")}) {
+            TestBackend tb;
+            MatchSite site;
+            site.tags = {{"saber_(fate)", 5}};
+            if (booru == "gelbooru")
+                attach(tb, site.server);
+            else
+                addBooru(tb, site.server, booru);
+            know(tb, "saber", "saber_(fate)", booru);
+            know(tb, "cat", "cat", booru);
+            if (!itsMatch.isEmpty())
+                know(tb, blacklisted, itsMatch, booru);
+            const panbooru::core::BlacklistList list{{blacklisted}, {}};
+            // Nothing can be left: an empty last page, without asking for posts.
+            const Result r = searchMatched(tb, "cat saber", list, 0, {}, booru);
+            QVERIFY2(r.ok, qPrintable(r.message));
+            QCOMPARE(postIds(r), QStringList());
+            QCOMPARE(r.data.toObject().value("fetched").toInt(-1), 0);
+            QCOMPARE(tagsUsed(r), (QJsonObject{{"saber", "saber_(fate)"}, {"cat", "cat"}}));
+            QCOMPARE(site.searches(), QStringList());
+            if (booru == "gelbooru")
+                continue;
+            const QString sent = "( saber_(fate) ~ cat ) -saber_(fate)";
+            site.posts = {{sent, xmlPosts(2, {xmlPost(booru, 1, "g", "cat saber_(fate)",
+                                                      QString(32, '1')),
+                                              xmlPost(booru, 2, "g", "cat", QString(32, '2'))})}};
+            QCOMPARE(postIds(searchMatched(tb, "{saber ~ cat}", list)),
+                     QStringList{"safebooru.org:2"});
+            QCOMPARE(site.searches(), QStringList{sent});
+            // Typed, the tag wins.
+            QVERIFY(searchMatched(tb, blacklisted + " cat", list).ok);
+            QVERIFY(!site.searches().at(1).contains('-'));
+        }
+    }
+
+    void missingNamesTheTagsNotLookedUp()
+    {
+        TestBackend tb;
+        MatchSite site;
+        addBooru(tb, site.server, "safebooru.org");
+        know(tb, "gone", "");
+        const Result r = searchMatched(tb, "gone sky");
+        QCOMPARE(r.code, QString("BOORU_MISSING_TAG"));
+        QCOMPARE(r.extra.value("tagsUsed").toObject(), (QJsonObject{{"gone", ""}, {"sky", "sky"}}));
+    }
+
+    void switchedOffWhileHeldAnswersOnce()
+    {
+        TestBackend tb;
+        MatchSite site;
+        site.holdTags = true;
+        site.posts = {{"a_b", MatchSite::page(1, "a_b")}};
+        addBooru(tb, site.server, "safebooru.org");
+        int replies = 0;
+        tb.svc<SourceService>()->searchMatchedOn("safebooru.org", "a_b", {}, 0,
+                                                 panbooru::core::BlacklistList(),
+                                                 [&](const Result &) { ++replies; });
+        QTRY_COMPARE(site.server.held(), 1);
+        QTRY_COMPARE(site.searches().size(), 1);
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
+        site.holdTags = false;
+        site.server.release();
+        QTRY_COMPARE(replies, 1);
+        QTest::qWait(150);
+        QCOMPARE(replies, 1);
+        QCOMPARE(site.server.requests().size(), 2); // nothing is asked of a booru that is off
+    }
+
     void unknownBlacklistTagsAreCapped()
     {
         TestBackend tb;

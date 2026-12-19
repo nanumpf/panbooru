@@ -23,16 +23,21 @@ std::optional<QString> searchTags(const QString &query, const QStringList &ratin
 /// `ratings` in their long lower-case form (`General`, `g` -> `general`), unknown ones left out.
 QStringList normalizedRatings(const QStringList &ratings);
 
-/// A blacklist in a booru's own tag names.
+/// The tags of a blacklist in a booru's own names. They hide posts whatever the query asks for.
 struct MatchedBlacklist {
-    core::BlacklistList list;  ///< to send: without the tags the booru doesn't have
-    QStringList typed;         ///< typed names it doesn't send, for `booruSearch`'s check
+    QStringList sent;  ///< to exclude in the request: without the tags the booru doesn't have
+    QStringList typed; ///< typed names that are not sent: only checked in the reply
 };
 
-/// `blacklist` with each tag replaced by its match; a tag absent from `matches` stays as typed.
-/// Tags that `query`, the search as typed, asks for are left out ("query wins" must not depend
-/// on how the booru spells them).
-MatchedBlacklist matchedBlacklist(const core::BlacklistList &blacklist, const QString &query,
+/// `blacklist` (tags) with each tag replaced by its match; one absent from `matches` stays as
+/// typed. What `matchedQuery`, the query as sent, excludes itself is not in `sent`.
+///
+/// The query wins over the blacklist only for the tags the user typed: those `query`, the query
+/// as typed, asks for are left out. An entry that meets the query only through a match, its own
+/// or the query's, stays active, in the request and in the check: with `saber_(fate)` blacklisted
+/// a search for `saber` that this booru knows as `saber_(fate)` shows no `saber_(fate)` post.
+MatchedBlacklist matchedBlacklist(const QStringList &blacklist, const QString &query,
+                                  const QString &matchedQuery,
                                   const QHash<QString, core::TagMatch> &matches);
 
 /// A search on a booru other than Gelbooru: what it sends and what is checked in its reply.
@@ -45,11 +50,11 @@ struct BooruSearch {
 
 /// `Nothing` when a safe workspace's rating filter leaves nothing to search, `Unsupported` when
 /// core::translateQuery can't write the query for `profile`. Blacklist terms it can't write are
-/// left out of `tags` but kept in `excluded`, and so are the tags of `alsoChecked` that the query
-/// doesn't ask for (the typed names of a MatchedBlacklist).
+/// left out of `tags` but kept in `excluded`. `matched` comes on top of `blacklist`, its `typed`
+/// names in `excluded` only.
 BooruSearch booruSearch(const QString &query, const QStringList &requestedRatings,
                         const core::BlacklistList &blacklist, bool safe,
-                        const core::BooruProfile &profile, const QStringList &alsoChecked = {});
+                        const core::BooruProfile &profile, const MatchedBlacklist &matched = {});
 
 /// The posts of a reply that `search` asked for: a rating in `search.ratings` (when restricted)
 /// and no tag or rating in `search.excluded`, in reply order.

@@ -2,6 +2,7 @@
 
 #include "backend/backend.h"
 #include "backend/source/gelbooruclient.h"
+#include "backend/source/boorusearch.h"
 #include "backend/source/datewalk.h"
 #include "backend/source/gelboorunormalize.h"
 #include "backend/source/joinedlookups.h"
@@ -82,9 +83,13 @@ public:
     /// Data also gains `matched`, an opaque object of what was sent. Given back with the same
     /// search, for another page of the same result, it is used as it is: nothing is read or
     /// looked up, whatever the stored matches say by then.
+    ///
+    /// `wanted` says whether somebody still waits for the reply (empty: always). Once it is false
+    /// no further search is sent, and then `reply` is not called.
     void searchMatchedOn(const QString &booru, const QString &query, const QStringList &ratings,
                          qint64 page, const std::optional<core::BlacklistList> &blacklist,
-                         Reply reply, const QJsonObject &matched = {});
+                         Reply reply, const QJsonObject &matched = {},
+                         std::function<bool()> wanted = {});
     /// The `tags` a search sends: the safe-mode rewrite and rating filter, then the `-term`s of
     /// `blacklist`. Empty optional when a safe workspace's rating filter leaves nothing to search.
     static std::optional<QString> frozenSearchTags(const QString &query, const QStringList &ratings,
@@ -169,14 +174,17 @@ public:
                       std::function<void(TagsResult)> done);
     /// The tag as `booru` itself knows it: always from a row of that booru with a known count (at
     /// most 24 h old) or a `name=` request; never Gelbooru's category for another booru. nullopt:
-    /// the booru has no such tag. `ok` false: it could not be asked (nothing is stored).
+    /// the booru has no such tag. `ok` false: it could not be asked (nothing is stored). A request
+    /// only asked for in the `background` waits in the booru's queue until no other one does.
     void tagOn(const QString &booru, const QString &name, QObject *context,
-               std::function<void(bool ok, std::optional<gelbooru::Tag>)> done);
+               std::function<void(bool ok, std::optional<gelbooru::Tag>)> done,
+               InBackground background = {});
     /// Names starting with `prefix`, most posts first (autocomplete.php; Gelbooru:
     /// `name_pattern=<prefix>%`, limit 20). `complete` false: the reply was as long as the site's
     /// limit, there may be more. Shares the queue of the single-tag lookups.
     void tagCandidatesOn(const QString &booru, const QString &prefix, QObject *context,
-                         std::function<void(bool ok, QStringList names, bool complete)> done);
+                         std::function<void(bool ok, QStringList names, bool complete)> done,
+                         InBackground background = {});
     TagMatcher &tagMatcher() { return m_tagMatcher; }
 
     /// Gelbooru's client and TagSafety (always there, also while Gelbooru is switched off).
@@ -201,12 +209,13 @@ private:
     struct MatchedSearch;
     using MatchedSearchPtr = std::shared_ptr<MatchedSearch>;
 
-    /// `searchOn` with the blacklist to send and, on a booru other than Gelbooru, further tags
-    /// whose posts are dropped from the reply.
+    /// `searchOn`, also without the posts of `matched` (boorusearch::booruSearch; on Gelbooru its
+    /// `sent` tags only, whose replies are not checked).
     void searchPosts(const QString &booru, const QString &query, const QStringList &ratings,
                      qint64 page, const core::BlacklistList &blacklist,
-                     const QStringList &alsoChecked, Reply reply);
-    /// Searches with `tags` and the search's blacklist matches.
+                     const boorusearch::MatchedBlacklist &matched, Reply reply);
+    /// Searches with `tags` and the search's blacklist matches. When the blacklist hides every
+    /// post the tags ask for, the reply is an empty last page and nothing is sent.
     void sendMatched(const MatchedSearchPtr &search, const core::MatchedQuery &tags, Reply reply);
     /// Sends the query with the unknown tags as typed and looks those up at the same time.
     void searchWhileMatching(const MatchedSearchPtr &search, const core::MatchedQuery &typed,
@@ -226,6 +235,7 @@ private:
     struct TagWaiter {
         QPointer<QObject> context; ///< gone: not called back
         std::function<void(UpstreamResult)> done;
+        InBackground background;
     };
     /// One request of the queue: the tag `text`, or the names starting with it.
     struct TagRequest {
@@ -271,7 +281,10 @@ private:
     /// Asks the booru for a tag (`name=`) or a prefix's names, now or once fewer than 4 are out,
     /// or joins the same request already queued or out. False when the booru's queue is full.
     bool lookupTag(const std::shared_ptr<Booru> &booru, const TagRequest &request,
-                   QObject *context, std::function<void(UpstreamResult)> done);
+                   QObject *context, std::function<void(UpstreamResult)> done,
+                   InBackground background = {});
+    /// Sends what waits in the booru's queue while there is room, background requests last.
+    void sendQueuedTagLookups(const std::shared_ptr<Booru> &booru);
     void sendTagLookup(const std::shared_ptr<Booru> &booru, const TagRequest &request);
     static void finishTagLookup(const std::shared_ptr<Booru> &booru, const TagRequest &request,
                                 const UpstreamResult &upstream);

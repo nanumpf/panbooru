@@ -5,6 +5,7 @@
 
 #include <QRegularExpression>
 #include <QSet>
+#include <algorithm>
 
 namespace panbooru::core
 {
@@ -176,6 +177,20 @@ MatchedQuery applyTagMatches(const QString &query, const QHash<QString, TagMatch
     }
     result.query = out.join(u' ');
     return result;
+}
+
+bool everyPostHas(const QString &query, const QSet<QString> &names)
+{
+    const auto items = parseQueryItems(query);
+    if (!items)
+        return false;
+    // Excluded terms and metatags keep their prefix, so they are never one of the names.
+    return std::any_of(items->cbegin(), items->cend(), [&](const QueryItem &item) {
+        return !item.terms.isEmpty() &&
+               std::all_of(item.terms.cbegin(), item.terms.cend(), [&](const QString &term) {
+                   return isMatchable(term) && names.contains(term.toLower());
+               });
+    });
 }
 
 } // namespace panbooru::core

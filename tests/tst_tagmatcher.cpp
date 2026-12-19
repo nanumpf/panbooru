@@ -378,7 +378,7 @@ private slots:
         TagSite site;
         site.tagBody = body;
         join(tb, site);
-        matcher(tb).setFailurePauseMs(0);
+        matcher(tb).setPauseMs(0);
         QVERIFY(!resolve(tb, {"sky"}).ok);
         QCOMPARE(rows(tb), QStringList());
         // A plain lookup stores no miss either, which would later be taken for the answer.
@@ -433,6 +433,7 @@ private slots:
         site.tags = {{"saber_(fate)", {4, 50}}};
         site.gelbooru = {{"saber", {4, 100}}};
         join(tb, site);
+        matcher(tb).setPauseMs(0);
         if (switchedOff) {
             QVERIFY(runOn(*tb.backend, &BooruRegistry::setDefault, kBooru).ok);
             QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, QString("gelbooru"), false).ok);
@@ -512,7 +513,7 @@ private slots:
         site.tags = {{"sky", {0, 5}}};
         site.failing = {"sky"};
         join(tb, site);
-        matcher(tb).setFailurePauseMs(300);
+        matcher(tb).setPauseMs(300);
         QVERIFY(!resolve(tb, {"sky"}).ok);
         site.failing.clear();
         QTest::qWait(400);
@@ -582,6 +583,130 @@ private slots:
         matcher(tb).resolveInBackground(kBooru, {"b", "c"});
         QTRY_COMPARE(rows(tb), (QStringList{"a same a", "c same c"}));
         QCOMPARE(site.asked(), (QStringList{"a", "b", "c"}));
+    }
+
+    // A miss that isn't stored is not looked up again either, and takes no background place.
+    void aMissWithoutTheCategoryIsRemembered()
+    {
+        TestBackend tb;
+        TagSite site;
+        QStringList names;
+        for (int i = 0; i < TagMatcher::kBackgroundNames; ++i) {
+            names << QStringLiteral("m%1").arg(i);
+            site.tags.insert(names.last() + "_(x)", {4, 5});
+        }
+        site.tags.insert("new", {0, 5});
+        site.gelbooruStatus = 404;
+        join(tb, site);
+        Answer a = resolve(tb, names);
+        QVERIFY(a.ok);
+        QCOMPARE(a.matches.value("m0"), core::TagMatch{});
+        const QStringList asked = site.asked();
+        a = resolve(tb, names);
+        QVERIFY(a.ok);
+        QCOMPARE(a.matches.size(), names.size());
+        QCOMPARE(a.matches.value("m0"), core::TagMatch{});
+        QCOMPARE(site.asked(), asked);
+
+        matcher(tb).resolveInBackground(kBooru, names + QStringList{"new"});
+        QTRY_COMPARE(rows(tb), QStringList{"new same new"});
+        QCOMPARE(site.asked(), asked + QStringList{"new"});
+
+        QVERIFY(correct(tb, "m0", "mine").ok);
+        QCOMPARE(resolve(tb, {"m0"}).matches.value("m0"), (core::TagMatch{How::User, "mine"}));
+    }
+
+    static QStringList numbered(const QString &prefix, int count)
+    {
+        QStringList out;
+        for (int i = 0; i < count; ++i)
+            out << prefix + QString::number(i);
+        return out;
+    }
+    void ask(TestBackend &tb, const QStringList &names)
+    {
+        matcher(tb).resolve(kBooru, names, nullptr, [](bool, const TagMatcher::Matches &) {});
+    }
+    /// Lets the held requests go and waits for `next` new ones.
+    static void releaseFor(TagSite &site, int next)
+    {
+        const qsizetype before = site.asked().size();
+        site.server.release();
+        QTRY_COMPARE(site.asked().size(), before + next);
+    }
+
+    void backgroundSendsOneRequestAtATime()
+    {
+        TestBackend tb;
+        TagSite site;
+        for (const QString &q : numbered("", 6))
+            site.tags.insert("saber_(" + q + ")", {0, 5});
+        site.hold = true;
+        join(tb, site);
+        matcher(tb).resolveInBackground(kBooru, {"saber"});
+        QTRY_COMPARE(site.server.held(), 1);
+        for (int i = 0; i < 8; ++i) { // the name, two lists of suggestions, six candidates
+            releaseFor(site, 1);
+            QTest::qWait(20);
+            QCOMPARE(site.server.held(), 1);
+        }
+        releaseFor(site, 1); // Gelbooru's category
+        site.hold = false;
+        site.server.release();
+        QTRY_COMPARE(rows(tb), QStringList{"saber missing NULL"});
+    }
+
+    void aSearchTakesOverABackgroundLookup()
+    {
+        TestBackend tb;
+        TagSite site;
+        for (const QString &q : numbered("", 6))
+            site.tags.insert("saber_(" + q + ")", {0, 5});
+        site.hold = true;
+        join(tb, site);
+        matcher(tb).resolveInBackground(kBooru, {"saber"});
+        QTRY_COMPARE(site.server.held(), 1);
+        for (int i = 0; i < 3; ++i)
+            releaseFor(site, 1); // up to the first candidate
+        ask(tb, {"saber"});
+        QTest::qWait(50);
+        site.server.release();
+        QTRY_COMPARE(site.server.held(), 4); // as many as a search's lookup gets
+        site.hold = false;
+        site.server.release();
+        QTRY_COMPARE(rows(tb), QStringList{"saber missing NULL"});
+    }
+
+    // With every place taken, the lookups a search waits for go first, also when asked later.
+    void searchesGoAheadOfBackgroundLookups_data()
+    {
+        QTest::addColumn<bool>("joined");
+        QTest::newRow("background") << false;
+        QTest::newRow("a search wants it too") << true;
+    }
+    void searchesGoAheadOfBackgroundLookups()
+    {
+        QFETCH(bool, joined);
+        TestBackend tb;
+        TagSite site;
+        for (const QString &name : numbered("t", 8) + QStringList{"bg"})
+            site.tags.insert(name, {0, 5});
+        site.hold = true;
+        join(tb, site);
+        ask(tb, numbered("t", 4));
+        QTRY_COMPARE(site.server.held(), 4);
+        matcher(tb).resolveInBackground(kBooru, {"bg"});
+        QTest::qWait(50); // it waits in the queue
+        if (joined)
+            ask(tb, {"bg"});
+        ask(tb, numbered("t", 8).mid(4));
+        QTest::qWait(50);
+        site.server.release();
+        QTRY_COMPARE(site.server.held(), 4);
+        QCOMPARE(site.asked().contains("bg"), joined);
+        site.hold = false;
+        site.server.release();
+        QTRY_COMPARE(rows(tb).size(), 9);
     }
 
     // One name failing keeps the others' answers.

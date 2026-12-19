@@ -190,6 +190,14 @@ private slots:
         QCOMPARE(r.kind, MatchedQuery::Kind::Ok);
         QCOMPARE(r.query, QString("rating:general sort:score blue_* a"));
     }
+    void everyPostHasOneOf()
+    {
+        const QSet<QString> names{"a", "b"};
+        for (const char *query : {"a", "c A", "{a ~ b} c", "~a ~b", "-c b"})
+            QVERIFY2(everyPostHas(query, names), query);
+        for (const char *query : {"", "c", "-a", "{a ~ c}", "{a ~ -b}", "a*", "{a ~ b", "rating:a"})
+            QVERIFY2(!everyPostHas(query, names), query);
+    }
     void applyBroken()
     {
         QCOMPARE(applyTagMatches("{a ~ ", {}).kind, MatchedQuery::Kind::Broken);

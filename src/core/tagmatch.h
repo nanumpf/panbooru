@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -54,5 +55,9 @@ struct MatchedQuery {
 /// out, a group left with one alternative becomes that plain tag, and a group with none gives
 /// MissingRequired naming all its alternatives. `query` is empty unless the kind is Ok.
 MatchedQuery applyTagMatches(const QString &query, const QHash<QString, TagMatch> &matches);
+
+/// Whether a tag of `names` (lower case) is sure to be on every post `query` finds: a required tag
+/// is one of them, or all the alternatives of an OR group are. False for broken syntax.
+bool everyPostHas(const QString &query, const QSet<QString> &names);
 
 } // namespace panbooru::core

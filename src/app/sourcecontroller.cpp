@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QRegularExpression>
 
 using panbooru::backend::Result;
@@ -160,7 +161,10 @@ void SourceController::sendSearch(int token, const SearchArgs &args, int attempt
         });
     if (args.matchTags)
         source()->searchMatchedOn(args.booru, args.query, args.ratings, args.page, args.blacklist,
-                                  reply, args.matched);
+                                  reply, args.matched,
+                                  [self = QPointer<SourceController>(this), token] {
+                                      return self && self->m_active.contains(token);
+                                  });
     else
         source()->searchOn(args.booru, args.query, args.ratings, args.page, args.blacklist, reply);
 }

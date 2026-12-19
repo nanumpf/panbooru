@@ -417,7 +417,7 @@ void SourceService::searchOn(const QString &id, const QString &query, const QStr
 
 void SourceService::searchPosts(const QString &id, const QString &query, const QStringList &ratings,
                                 qint64 pageArg, const core::BlacklistList &list,
-                                const QStringList &alsoChecked, Reply reply)
+                                const boorusearch::MatchedBlacklist &matched, Reply reply)
 {
     const std::shared_ptr<Booru> b = booru(id);
     if (!b || !usable(id)) {
@@ -432,12 +432,14 @@ void SourceService::searchPosts(const QString &id, const QString &query, const Q
     };
 
     if (id == core::kGelbooru) {
-        const std::optional<QString> frozen = frozenSearchTags(query, ratings, list, safe);
+        std::optional<QString> frozen = frozenSearchTags(query, ratings, list, safe);
         if (!frozen) {
             reply(Result::success(QJsonObject{{"posts", QJsonArray()}, {"total", 0}}));
             return;
         }
-        b->client->request(params(*frozen), this, [this, reply](UpstreamResult u) {
+        for (const QString &tag : matched.sent)
+            *frozen += QStringLiteral(" -") + tag;
+        b->client->request(params(frozen->trimmed()), this, [this, reply](UpstreamResult u) {
             if (!u.ok) {
                 reply(failureFor(u));
                 return;
@@ -456,7 +458,7 @@ void SourceService::searchPosts(const QString &id, const QString &query, const Q
 
     const core::BooruProfile profile = b->client->profile();
     const boorusearch::BooruSearch plan =
-        boorusearch::booruSearch(query, ratings, list, safe, profile, alsoChecked);
+        boorusearch::booruSearch(query, ratings, list, safe, profile, matched);
     if (plan.kind == boorusearch::BooruSearch::Kind::Nothing) {
         reply(Result::success(QJsonObject{{"posts", QJsonArray()}, {"total", 0}}));
         return;
@@ -502,8 +504,11 @@ struct SourceService::MatchedSearch {
     qint64 page = 0;
     core::BlacklistList blacklist; ///< as typed
     Reply reply;
+    std::function<bool()> wanted;
     TagMatcher::Matches blacklistMatches; ///< of the blacklist's tags, the known ones
     QStringList unknownBlacklist;         ///< its tags without one
+
+    bool abandoned() const { return wanted && !wanted(); }
 };
 
 namespace
@@ -519,6 +524,16 @@ core::MatchedQuery matchedQuery(const QString &query, const TagMatcher::Matches 
     return out;
 }
 
+/// `tagsUsed` of a reply. A tag that was not looked up is listed as itself.
+QHash<QString, QString> tagsUsed(const QString &query, const core::MatchedQuery &tags)
+{
+    QHash<QString, QString> used = tags.used;
+    for (const QString &name : core::matchableTags(query))
+        if (!used.contains(name))
+            used.insert(name, name);
+    return used;
+}
+
 QJsonObject namesJson(const QHash<QString, QString> &names)
 {
     QJsonObject out;
@@ -532,7 +547,8 @@ QJsonObject namesJson(const QHash<QString, QString> &names)
 void SourceService::searchMatchedOn(const QString &id, const QString &query,
                                     const QStringList &ratings, qint64 page,
                                     const std::optional<core::BlacklistList> &blacklist,
-                                    Reply reply, const QJsonObject &matched)
+                                    Reply reply, const QJsonObject &matched,
+                                    std::function<bool()> wanted)
 {
     if (!usable(id)) {
         reply(unavailable(id));
@@ -545,6 +561,7 @@ void SourceService::searchMatchedOn(const QString &id, const QString &query,
     search->page = page;
     search->blacklist = blacklist ? *blacklist : backend().blacklist();
     search->reply = std::move(reply);
+    search->wanted = std::move(wanted);
     const auto send = [this, search](const core::MatchedQuery &tags) {
         sendMatched(search, tags, [this, search, tags](const Result &r) {
             answerMatched(search, tags, r);
@@ -577,6 +594,8 @@ void SourceService::searchMatchedOn(const QString &id, const QString &query,
         id, names + blacklistNames, this,
         [this, search, names, blacklistNames, send](const TagMatcher::Matches &known,
                                                     const QStringList &) {
+            if (search->abandoned())
+                return;
             for (const QString &tag : blacklistNames) {
                 if (const auto it = known.constFind(tag); it != known.constEnd())
                     search->blacklistMatches.insert(tag, *it);
@@ -601,9 +620,14 @@ void SourceService::sendMatched(const MatchedSearchPtr &search, const core::Matc
                                 Reply reply)
 {
     const boorusearch::MatchedBlacklist blacklist = boorusearch::matchedBlacklist(
-        search->blacklist, search->query, search->blacklistMatches);
-    searchPosts(search->booru, tags.query, search->ratings, search->page, blacklist.list,
-                blacklist.typed, std::move(reply));
+        search->blacklist.tags, search->query, tags.query, search->blacklistMatches);
+    const QStringList hidden = blacklist.sent + blacklist.typed;
+    if (usable(search->booru) && core::everyPostHas(tags.query, {hidden.cbegin(), hidden.cend()})) {
+        reply(Result::success(QJsonObject{{"posts", QJsonArray()}, {"total", 0}, {"fetched", 0}}));
+        return;
+    }
+    searchPosts(search->booru, tags.query, search->ratings, search->page,
+                {{}, search->blacklist.ratings}, blacklist, std::move(reply));
 }
 
 void SourceService::searchWhileMatching(const MatchedSearchPtr &search,
@@ -617,7 +641,7 @@ void SourceService::searchWhileMatching(const MatchedSearchPtr &search,
     };
     auto both = std::make_shared<Both>();
     const auto arrived = [this, search, typed, both] {
-        if (!both->held || !both->matches)
+        if (!both->held || !both->matches || search->abandoned())
             return;
         const core::MatchedQuery tags = matchedQuery(search->query, *both->matches);
         if (tags.kind == core::MatchedQuery::Kind::MissingRequired) {
@@ -647,18 +671,15 @@ void SourceService::answerMatched(const MatchedSearchPtr &search, const core::Ma
                                   Result result)
 {
     if (result.ok) {
-        QHash<QString, QString> used = tags.used;
-        for (const QString &name : core::matchableTags(search->query))
-            if (!used.contains(name))
-                used.insert(name, name); // not looked up: sent as typed
+        const QJsonObject used = namesJson(tagsUsed(search->query, tags));
         QHash<QString, QString> blacklist;
         for (auto it = search->blacklistMatches.cbegin(); it != search->blacklistMatches.cend();
              ++it)
             blacklist.insert(it.key(), it->name);
         QJsonObject data = result.data.toObject();
-        data.insert(QStringLiteral("tagsUsed"), namesJson(used));
+        data.insert(QStringLiteral("tagsUsed"), used);
         data.insert(QStringLiteral("matched"), QJsonObject{{"query", tags.query},
-                                                           {"used", namesJson(used)},
+                                                           {"used", used},
                                                            {"blacklist", namesJson(blacklist)}});
         result.data = data;
         m_tagMatcher.resolveInBackground(search->booru, search->unknownBlacklist);
@@ -672,7 +693,7 @@ void SourceService::answerMissing(const MatchedSearchPtr &search, const core::Ma
                              booruName(search->booru) + QStringLiteral(" has no tag ") +
                                  tags.missing.join(QStringLiteral(", ")));
     r.extra.insert(QStringLiteral("missing"), QJsonArray::fromStringList(tags.missing));
-    r.extra.insert(QStringLiteral("tagsUsed"), namesJson(tags.used));
+    r.extra.insert(QStringLiteral("tagsUsed"), namesJson(tagsUsed(search->query, tags)));
     search->reply(r);
 }
 

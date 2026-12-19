@@ -113,22 +113,45 @@ void SourceService::lookupTags(const QStringList &names, QObject *context,
 }
 
 bool SourceService::lookupTag(const std::shared_ptr<Booru> &b, const TagRequest &request,
-                              QObject *context, std::function<void(UpstreamResult)> done)
+                              QObject *context, std::function<void(UpstreamResult)> done,
+                              InBackground background)
 {
     const auto it = b->tagLookups.find(request);
     if (it != b->tagLookups.end()) {
-        it->append({context, std::move(done)});
+        it->append({context, std::move(done), std::move(background)});
         return true;
     }
     const bool now = b->tagRequests < kMaxTagRequests;
     if (!now && b->tagQueue.size() >= size_t(kMaxQueuedTags))
         return false;
-    b->tagLookups.insert(request, {TagWaiter{context, std::move(done)}});
+    b->tagLookups.insert(request, {TagWaiter{context, std::move(done), std::move(background)}});
     if (now)
         sendTagLookup(b, request);
     else
         b->tagQueue.push_back(request);
     return true;
+}
+
+void SourceService::sendQueuedTagLookups(const std::shared_ptr<Booru> &b)
+{
+    const auto askedFor = [&b](const TagRequest &request, bool waiting) {
+        const QList<TagWaiter> waiters = b->tagLookups.value(request);
+        return std::any_of(waiters.cbegin(), waiters.cend(), [waiting](const TagWaiter &w) {
+            return w.context && !(waiting && w.background && w.background());
+        });
+    };
+    while (b->tagRequests < kMaxTagRequests && !b->tagQueue.empty()) {
+        auto next = std::find_if(b->tagQueue.begin(), b->tagQueue.end(),
+                                 [&](const TagRequest &r) { return askedFor(r, true); });
+        if (next == b->tagQueue.end())
+            next = b->tagQueue.begin();
+        const TagRequest request = *next;
+        b->tagQueue.erase(next);
+        if (askedFor(request, false))
+            sendTagLookup(b, request);
+        else // every caller is gone: nothing to ask
+            b->tagLookups.remove(request);
+    }
 }
 
 void SourceService::sendTagLookup(const std::shared_ptr<Booru> &b, const TagRequest &request)
@@ -139,17 +162,7 @@ void SourceService::sendTagLookup(const std::shared_ptr<Booru> &b, const TagRequ
         --b->tagRequests;
         const bool suggestions = request.prefix && b != m_gelbooru; // autocomplete.php
         finishTagLookup(b, request, suggestions ? u : checkedTagReply(u));
-        while (b->tagRequests < kMaxTagRequests && !b->tagQueue.empty()) {
-            const TagRequest next = b->tagQueue.front();
-            b->tagQueue.pop_front();
-            const QList<TagWaiter> &waiters = b->tagLookups[next];
-            const bool wanted = std::any_of(waiters.cbegin(), waiters.cend(),
-                                            [](const TagWaiter &w) { return !w.context.isNull(); });
-            if (!wanted) // every caller is gone: nothing to ask
-                b->tagLookups.remove(next);
-            else
-                sendTagLookup(b, next);
-        }
+        sendQueuedTagLookups(b);
     };
     if (!request.prefix)
         b->client->request({{"s", "tag"}, {"q", "index"}, {"name", request.text}}, this, answered);
@@ -375,14 +388,16 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
 }
 
 void SourceService::tagOn(const QString &id, const QString &name, QObject *context,
-                          std::function<void(bool ok, std::optional<gelbooru::Tag>)> done)
+                          std::function<void(bool ok, std::optional<gelbooru::Tag>)> done,
+                          InBackground background)
 {
     if (!usable(id)) {
         done(false, std::nullopt);
         return;
     }
     const QPair<QString, QString> key{id, name};
-    QObject *guard = m_tagOn.join(key, context ? context : this, std::move(done));
+    QObject *guard =
+        m_tagOn.join(key, context ? context : this, std::move(done), std::move(background));
     if (!guard)
         return;
     const auto answer = [this, key, guard](const gelbooru::Tag &tag) {
@@ -417,7 +432,8 @@ void SourceService::tagOn(const QString &id, const QString &name, QObject *conte
                 backend().db().run([id, tag](QSqlDatabase &db) { storeTags(db, id, {tag}); },
                                    guard, [answer, tag] { answer(tag); });
             };
-            if (!b || !lookupTag(b, {name}, guard, asked))
+            if (!b || !lookupTag(b, {name}, guard, asked,
+                                 [this, key] { return m_tagOn.inBackground(key); }))
                 m_tagOn.finish(key, guard, false, std::nullopt);
         });
 }
@@ -481,7 +497,7 @@ QList<gelbooru::Tag> labelTags(const QJsonValue &json, qsizetype limit)
 
 void SourceService::tagCandidatesOn(
     const QString &id, const QString &prefix, QObject *context,
-    std::function<void(bool ok, QStringList names, bool complete)> done)
+    std::function<void(bool ok, QStringList names, bool complete)> done, InBackground background)
 {
     const std::shared_ptr<Booru> b = usable(id) ? booru(id) : nullptr;
     const bool gelbooru = id == core::kGelbooru;
@@ -503,7 +519,8 @@ void SourceService::tagCandidatesOn(
             names << t.name;
         done(true, names, complete);
     };
-    if (!b || !lookupTag(b, {prefix, true}, context ? context : this, answer))
+    if (!b || !lookupTag(b, {prefix, true}, context ? context : this, answer,
+                         std::move(background)))
         done(false, {}, false);
 }
 

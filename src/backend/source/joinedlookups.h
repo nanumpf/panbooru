@@ -12,6 +12,11 @@
 namespace panbooru::backend
 {
 
+/// Whether a caller asks in the background: nothing waits for its answer, so it goes behind the
+/// lookups that something waits for. Asked anew each time, since somebody may start to wait. Only
+/// called while the caller's context lives. Empty: it waits.
+using InBackground = std::function<bool()>;
+
 /// Lookups of several steps (stored row, requests, storing the answer) that callers asking for the
 /// same booru and name share from the first step to the last. Each has a guard object, the context
 /// of its steps: it goes away when every caller is gone, so the rest is neither asked nor stored.
@@ -35,17 +40,29 @@ public:
 
     /// Adds a caller. Returns the guard of a new lookup, which the caller must start; null when
     /// one is already running. `done` is not called once `context` is gone.
-    QObject *join(const Key &key, QObject *context, Done done)
+    QObject *join(const Key &key, QObject *context, Done done, InBackground background = {})
     {
         const bool running = m_lookups.contains(key);
         Lookup &lookup = m_lookups[key];
         if (!running)
             lookup.guard = new QObject(m_owner);
         QObject *guard = lookup.guard;
-        lookup.waiters.append({context, std::move(done)});
+        lookup.waiters.append({context, std::move(done), std::move(background)});
         lookup.connections.append(QObject::connect(
             context, &QObject::destroyed, guard, [this, key, guard] { callerGone(key, guard); }));
         return running ? nullptr : guard;
+    }
+
+    /// Whether all callers of the lookup ask in the background.
+    bool inBackground(const Key &key) const
+    {
+        const auto it = m_lookups.constFind(key);
+        if (it == m_lookups.constEnd())
+            return false;
+        for (const Waiter &w : it->waiters)
+            if (w.context && !(w.background && w.background()))
+                return false;
+        return true;
     }
 
     /// Ends the lookup of `guard` and answers its callers. Does nothing when it has ended.
@@ -67,6 +84,7 @@ private:
     struct Waiter {
         QPointer<QObject> context;
         Done done;
+        InBackground background;
     };
     struct Lookup {
         QObject *guard = nullptr;
