@@ -87,6 +87,17 @@ QString QuerySyntax::leadingTag(const QString &query) const
     return panbooru::core::leadingQueryTag(query);
 }
 
+QVariantMap QuerySyntax::tagAt(const QString &text, int position) const
+{
+    for (const auto &span : panbooru::core::tokenizeQuery(text)) {
+        const int end = span.start + span.length;
+        if (span.kind == QueryTokenKind::Tag && !span.name.contains(u'*') &&
+            position >= span.start && position <= end)
+            return {{"start", span.start}, {"end", end}, {"name", span.name}};
+    }
+    return {};
+}
+
 QStringList QuerySyntax::tags(const QString &query) const
 {
     QStringList out;

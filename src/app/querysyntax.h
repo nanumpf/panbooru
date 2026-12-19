@@ -23,6 +23,8 @@
 ///   setText(textDocument, text) -> replaces a TextEdit's text as ONE undoable step (only the
 ///     changed middle is rewritten). Assigning `TextEdit.text` instead wipes the undo history.
 ///   leadingTag(query) -> the first word's tag, "" for a meta-tag or an empty query
+///   tagAt(text, position) -> {start, end, name} of the plain tag whose name is at (or ends at) a
+///     position; {} for anything else (meta-tags, wildcard patterns, marks, space)
 ///   tags(query) -> the distinct tag names in the query (no meta-tags or wildcard patterns)
 class QuerySyntax : public QObject
 {
@@ -41,6 +43,7 @@ public:
     Q_INVOKABLE QString tidy(const QString &query) const;
     Q_INVOKABLE void setText(QQuickTextDocument *document, const QString &text) const;
     Q_INVOKABLE QString leadingTag(const QString &query) const;
+    Q_INVOKABLE QVariantMap tagAt(const QString &text, int position) const;
     Q_INVOKABLE QStringList tags(const QString &query) const;
 };
 

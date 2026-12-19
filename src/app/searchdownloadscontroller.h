@@ -47,7 +47,8 @@ public:
     Q_INVOKABLE void previewNamesAsync(const QString &templateText, const QVariantList &posts,
                                        const QString &booru, const QJSValue &callback);
     /// The download body of an exploration view (`Workspace.viewById`): its query and filters,
-    /// with the system time zone for posted bounds.
+    /// with the system time zone for posted bounds. A Multi-Booru view's says `multi`, and is
+    /// refused by `preview` and `start`.
     Q_INVOKABLE QVariantMap viewRequest(const QVariantMap &view) const;
     /// `parent/<name made file-safe>` as a local path.
     Q_INVOKABLE QString folderFor(const QUrl &parent, const QString &name) const;

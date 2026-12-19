@@ -1,6 +1,8 @@
 #include "backend/net/gelboorufetcher.h"
 #include "backendaccess.h"
+#include "backend/source/booruregistry.h"
 #include "backendtestutil.h"
+#include "core/booruprofile.h"
 #include "fakehttpserver.h"
 #include "sourcecontroller.h"
 
@@ -53,6 +55,41 @@ private slots:
         QVERIFY(!server.requests().first().has("origin"));
     }
 
+    void searchFinishedNamesDroppedMd5s()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse xml;
+            xml.add("Content-Type", "text/xml");
+            QFile f(QFileInfo(QStringLiteral(__FILE__)).absolutePath()
+                    + "/fixtures/boorus/safebooru.org/posts.xml");
+            if (!f.open(QIODevice::ReadOnly))
+                qFatal("missing fixture");
+            xml.body = f.readAll();
+            return xml;
+        });
+        const auto profile = [] {
+            for (const auto &p : panbooru::core::knownBoorus())
+                if (p.id == "safebooru.org")
+                    return p;
+            return panbooru::core::BooruProfile();
+        }();
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::add, profile, QByteArray()).ok);
+        qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
+            ->setTestHostOverride(profile.apiHost, QUrl(server.baseUrl()));
+        SourceController c(tb.backend.get());
+        QSignalSpy spy(&c, &SourceController::searchFinished);
+        c.search("sky", 0, QVariant(), panbooru::core::BlacklistList{{"lake"}, {}},
+                 "safebooru.org");
+        QVERIFY(spy.wait(5000));
+        QVERIFY(spy.at(0).at(1).toBool());
+        QCOMPARE(spy.at(0).at(2).toList().size(), 2);
+        QCOMPARE(spy.at(0).at(7).toMap().value("dropped").toList(),
+                 QVariantList{"4ab23bae20ed743e137af8213e9a4ab5"});
+        QCOMPARE(spy.at(0).at(2).toList().first().toMap().value("md5").toString(),
+                 QString("44b684d3e13469bfcaefe087bf43983c"));
+    }
+
     void cancelledSearchNeverAnswers()
     {
         TestBackend tb;
@@ -68,6 +105,61 @@ private slots:
         QTest::qWait(200);
         QCOMPARE(spy.size(), 1);
         QCOMPARE(spy.at(0).at(0).toInt(), fresh);
+    }
+
+    // A matched search cancelled while its tag is looked up: no signal, no second search. The
+    // lookup goes on for the search that replaced it.
+    void cancelledWhileHeldSearchesNoMore()
+    {
+        TestBackend tb;
+        bool hold = true;
+        FakeHttpServer server([&hold](const FakeRequest &r) {
+            FakeResponse out;
+            out.add("Content-Type", "text/xml");
+            if (r.target.contains("s=tag")) {
+                out.hold = hold;
+                out.body = r.target.contains("name=hatsune_miku")
+                               ? "<tags type=\"array\"><tag type=\"4\" count=\"5\" "
+                                 "name=\"hatsune_miku\" id=\"1\"/></tags>"
+                               : "<tags type=\"array\"></tags>";
+            } else {
+                out.body = "<posts count=\"0\" offset=\"0\"></posts>";
+            }
+            return out;
+        });
+        for (const auto &profile : panbooru::core::knownBoorus())
+            if (profile.id == "safebooru.org") {
+                QVERIFY(runOn(*tb.backend, &BooruRegistry::add, profile, QByteArray()).ok);
+                qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
+                    ->setTestHostOverride(profile.apiHost, QUrl(server.baseUrl()));
+            }
+        const auto searches = [&server] {
+            QList<QByteArray> out;
+            for (const FakeRequest &r : server.requests())
+                if (r.target.contains("s=post"))
+                    out << r.target;
+            return out;
+        };
+        SourceController c(tb.backend.get());
+        QSignalSpy spy(&c, &SourceController::searchFinished);
+        const auto search = [&c] {
+            return c.searchMatched("hatsune-miku", 0, QVariant(), {}, "safebooru.org");
+        };
+        const int stale = search();
+        QTRY_COMPARE(server.held(), 1);
+        QTRY_COMPARE(searches().size(), 1);
+        c.cancel(stale);
+        const int fresh = search();
+        QTRY_COMPARE(searches().size(), 2);
+        hold = false;
+        server.release();
+        QTRY_COMPARE(spy.size(), 1);
+        QTest::qWait(300);
+        QCOMPARE(spy.size(), 1);
+        QCOMPARE(spy.first().first().toInt(), fresh);
+        QVERIFY(spy.first().at(1).toBool());
+        QCOMPARE(searches().size(), 3); // two as typed, one with the match
+        QVERIFY(searches().last().contains("hatsune_miku"));
     }
 
     void failedSearchReportsNotOk()

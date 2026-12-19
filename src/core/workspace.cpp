@@ -127,6 +127,12 @@ std::optional<QJsonObject> postFrom(const QJsonValue &value)
     for (const char *key : {"previewRef", "sampleRef"})
         if (post.value(QLatin1String(key)).isString())
             out.insert(QLatin1String(key), post.value(QLatin1String(key)));
+    // Multi-Booru feed: the file's md5, the copy actions use and every known copy.
+    for (const char *key : {"md5", "actId"})
+        if (post.value(QLatin1String(key)).isString())
+            out.insert(QLatin1String(key), post.value(QLatin1String(key)));
+    if (post.value("copies").isArray())
+        out.insert("copies", post.value("copies"));
     return out;
 }
 
@@ -171,6 +177,9 @@ std::optional<CheckpointView> viewFrom(const QJsonValue &value)
     view.applied = applied;
     // Native: the view's booru; a missing, unreadable or "gelbooru" one is Gelbooru (empty).
     view.booru = storedBooru(object.value("booru").toString());
+    // Native: Multi-Booru state; missing in checkpoints from before it (off, nothing left out).
+    view.multi = object.value("multi").toBool();
+    view.leftOut = leftOutFromJson(object.value("leftOut"));
     return view;
 }
 
@@ -254,6 +263,10 @@ QJsonObject persistedPost(const QJsonObject &post)
     truthyString("mediaType");
     truthyString("previewRef"); // native-only, see postFrom
     truthyString("sampleRef");
+    truthyString("md5");
+    truthyString("actId");
+    if (post.value("copies").isArray())
+        out.insert("copies", post.value("copies"));
     return out;
 }
 
@@ -385,6 +398,8 @@ CheckpointView toCheckpointView(const ExplorationView &view)
     out.lastViewedId = view.lastViewedId;
     out.applied = view.applied;
     out.booru = storedBooru(view.booru);
+    out.multi = view.multi;
+    out.leftOut = view.leftOut;
     return out;
 }
 

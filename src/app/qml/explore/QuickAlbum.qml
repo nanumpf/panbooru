@@ -9,6 +9,7 @@ import Panbooru
 //   QuickAlbum.target(viewId)                 {id, name} or {}
 //   QuickAlbum.inAlbum(albumId, postId)       reactive on `revision` (membership of loaded posts)
 //   QuickAlbum.sync(albumId, ids)             look up which posts are in the album
+//                                             (both take acted keys, ViewerSupport.actId)
 //   QuickAlbum.toggle(viewId, dragPost, cb)   cb("add" | "remove" | "failed" | "gone" | "noop")
 //   QuickAlbum.undo(cb)                       remove the most recent quick add (60 s), cb(ok)
 //   QuickAlbum.loadChoices(dragPosts, cb)     cb({albums, memberships} | null)
@@ -87,7 +88,7 @@ QtObject {
     }
 
     function dragPost(post, itemId) {
-        const out = { remoteId: post.remoteId ? String(post.remoteId) : String(post.id),
+        const out = { remoteId: post.remoteId ? String(post.remoteId) : ViewerSupport.actId(post),
                       tags: post.tags || [], width: post.width, height: post.height };
         if (post.mediaRef) out.mediaRef = post.mediaRef;
         if (post.previewRef) out.previewRef = post.previewRef;

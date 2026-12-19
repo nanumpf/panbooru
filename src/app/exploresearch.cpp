@@ -1,8 +1,10 @@
 #include "exploresearch.h"
 
+#include "booruiconprovider.h"
 #include "core/posteddate.h"
 #include "backend/source/booruregistry.h"
 #include "core/postedwindow.h"
+#include "core/tagmatch.h"
 #include "sourcecontroller.h"
 #include "workspacecontroller.h"
 
@@ -39,6 +41,7 @@ QString windowKey(const SearchFilters &f)
 
 ExploreSearch::ExploreSearch(QObject *parent) : QObject(parent)
 {
+    connect(this, &ExploreSearch::booruStatesChanged, this, &ExploreSearch::updateTagMatches);
     m_gapTimer.setSingleShot(true);
     m_gapTimer.setInterval(int(explorePageGapMs));
     connect(&m_gapTimer, &QTimer::timeout, this, &ExploreSearch::loadMore);
@@ -53,6 +56,8 @@ ExploreSearch::ExploreSearch(QObject *parent) : QObject(parent)
 
 ExploreSearch::~ExploreSearch()
 {
+    for (const Feed &entry : std::as_const(m_feeds))
+        delete entry.feed;
     cancelSearches();
 }
 
@@ -60,6 +65,8 @@ void ExploreSearch::setSource(SourceController *source)
 {
     if (m_source == source)
         return;
+    for (const QString &viewId : m_feeds.keys())
+        dropFeed(viewId);
     cancelSearches();
     if (m_source)
         disconnect(m_source, nullptr, this, nullptr);
@@ -82,8 +89,10 @@ void ExploreSearch::setSource(SourceController *source)
         if (panbooru::backend::Backend *backend = m_source->appBackend()) {
             m_backendConnection = connect(
                 backend, &panbooru::backend::Backend::changed, this, [this](const QString &kind) {
-                    if (kind == QLatin1String("safeMode"))
+                    if (kind == QLatin1String("safeMode")) {
+                        dropStaleFeeds();
                         boorusChanged();
+                    }
                     if (kind != QLatin1String("blacklist") && kind != QLatin1String("safeMode"))
                         return;
                     ++m_blacklistRevision;
@@ -101,21 +110,39 @@ void ExploreSearch::setWorkspace(WorkspaceController *workspace)
 {
     if (m_workspace == workspace)
         return;
+    for (const QString &viewId : m_feeds.keys())
+        dropFeed(viewId);
     if (m_workspace)
         disconnect(m_workspace, nullptr, this, nullptr);
     m_workspace = workspace;
-    if (m_workspace)
+    if (m_workspace) {
         connect(m_workspace, &WorkspaceController::viewBooruChanged, this,
                 &ExploreSearch::viewBooruChanged);
+        // Multi-Booru state changed: what is out was asked for the old state, as with the booru.
+        connect(m_workspace, &WorkspaceController::viewMultiChanged, this,
+                &ExploreSearch::viewBooruChanged);
+        connect(m_workspace, &WorkspaceController::viewsChanged, this,
+                &ExploreSearch::dropStaleFeeds);
+        connect(m_workspace, &WorkspaceController::workspaceChanged, this,
+                &ExploreSearch::dropStaleFeeds);
+    }
     emit workspaceChanged();
 }
 
 void ExploreSearch::viewBooruChanged(const QString &viewId)
 {
+    dropFeed(viewId);
     forgetHidden(viewId);
     if (viewId != m_viewId && (!m_workspace || viewId != m_workspace->activeId()))
         return;
     // Whatever is out was asked of the old booru: its replies must not land in the view.
+    clearShown();
+    updateTagMatches();
+    changed();
+}
+
+void ExploreSearch::clearShown()
+{
     ++m_requestId;
     cancelSearches();
     m_gapTimer.stop();
@@ -133,7 +160,6 @@ void ExploreSearch::viewBooruChanged(const QString &viewId)
     m_error.clear();
     m_errorCode.clear();
     m_batchError.clear();
-    changed();
 }
 
 void ExploreSearch::setReady(bool ready)
@@ -205,7 +231,9 @@ void ExploreSearch::cancel()
 {
     ++m_requestId;
     cancelSearches();
+    m_gapTimer.stop();
     m_emptyTimer.stop();
+    dropFeed(m_viewId);
 }
 
 void ExploreSearch::resolveWindow(const Filters &f, WindowHandler handler)
@@ -272,10 +300,17 @@ void ExploreSearch::stageDates(const QString &from, const QString &to)
     Filters f;
     f.postedFrom = from;
     f.postedTo = to;
-    // Staged in the search row of the active view: on its booru.
-    if (m_workspace)
-        f.booru = viewBooru(m_workspace->activeViewMap());
-    resolveWindow(f, [](bool, const Filters &, const QString &) {});
+    // Staged in the search row of the active view: on the boorus it searches.
+    QStringList boorus{f.booru};
+    if (m_workspace) {
+        const QString active = m_workspace->activeId();
+        boorus = searchesMany(active) ? participants(active)
+                                      : QStringList{booruOf(active, f.booru)};
+    }
+    for (const QString &booru : std::as_const(boorus)) {
+        f.booru = booru;
+        resolveWindow(f, [](bool, const Filters &, const QString &) {});
+    }
 }
 
 // ---- searching ------------------------------------------------------------------------------
@@ -307,7 +342,10 @@ void ExploreSearch::restartWith(const QString &viewId, const QString &query,
     m_ids.clear();
     setPosts({});
     if (m_workspace) {
-        m_workspace->storePosts({});
+        if (searchesMany(viewId))
+            m_workspace->clearViewPosts(viewId);
+        else
+            m_workspace->storePosts({});
         m_workspace->resetProgress(viewId);
     }
     m_error.clear();
@@ -327,6 +365,7 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
     const Filters requested = filtersFromMap(filters);
     const Filters f = filtersOnBooru(requested, booruOf(viewId, requested.booru));
     m_viewId = viewId;
+    updateTagMatches();
     // The view's fixed blacklist. A view with no applied search for this query (a new or
     // branched view) is searched for the first time: it takes the current list now.
     ViewBlacklist blacklist;
@@ -341,6 +380,10 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
         }
     }
     forgetHidden(viewId);
+    if (searchesMany(viewId)) {
+        loadFeed(viewId, query, f, blacklist.sent());
+        return;
+    }
     const int id = ++m_requestId;
     m_emptyTimer.stop();
     m_emptyPages = 0;
@@ -429,6 +472,7 @@ bool ExploreSearch::adopt(const QString &viewId)
 {
     ++m_requestId;
     cancelSearches();
+    m_gapTimer.stop(); // a page put off for the view shown before
     m_emptyTimer.stop();
     m_emptyPages = 0;
     m_viewId = viewId;
@@ -446,11 +490,20 @@ bool ExploreSearch::adopt(const QString &viewId)
     const double known = m_workspace ? m_workspace->viewById(viewId).value("total").toDouble() : 0;
     m_total = stored.isEmpty() ? -1 : known > 0 ? known : -1;
     changed();
+    emit booruStatesChanged();
+    if (const MultiFeed *feed = feedOf(viewId); feed && !(stored.isEmpty() && feed->allFailed())) {
+        showFeed(); // still at work on the first posts, or there are none: nothing to search again
+        return true;
+    }
     return !stored.isEmpty();
 }
 
 void ExploreSearch::loadMore()
 {
+    if (m_workspace && searchesMany(m_workspace->activeId())) {
+        loadMoreFeed();
+        return;
+    }
     const MoreDecision decision = decideMore({m_ready, m_loading, m_paging, !m_error.isEmpty(),
                                               m_exhausted, int(m_posts.size()), nowMs(),
                                               m_lastPageAt});
@@ -524,12 +577,17 @@ void ExploreSearch::followEmptyPage()
 
 void ExploreSearch::boorusChanged()
 {
+    updateTagMatches();
+    changed(); // noBooruLeft
     if (!m_retryWhenUsable || m_errorCode != QLatin1String("BOORU_UNAVAILABLE") || m_loading ||
         !m_workspace || !m_source || m_workspace->activeId() != m_viewId)
         return;
     panbooru::backend::Backend *backend = m_source->appBackend();
     auto *registry = backend ? backend->service<panbooru::backend::BooruRegistry>() : nullptr;
-    if (!registry || !registry->usable(booruOf(m_viewId, {}), backend->safeMode()))
+    if (!registry)
+        return;
+    if (searchesMany(m_viewId) ? participants(m_viewId).isEmpty()
+                               : !registry->usable(booruOf(m_viewId, {}), backend->safeMode()))
         return;
     m_retryWhenUsable = false; // one attempt each time the booru becomes usable
     retry();
@@ -549,11 +607,292 @@ void ExploreSearch::retry()
         const QVariantMap view = m_workspace->activeViewMap();
         load(view.value("id").toString(), view.value("query").toString(),
              filtersToMap(viewFilters(view)));
+    } else if (MultiFeed *feed = feedOf(m_viewId)) {
+        for (const QVariant &state : feed->booruStates())
+            feed->retry(state.toMap().value("id").toString()); // failed ones only
     } else {
         m_batchError.clear();
         changed();
         loadMore();
     }
+}
+
+// ---- Multi-Booru views ------------------------------------------------------------------------
+
+bool ExploreSearch::searchesMany(const QString &viewId) const
+{
+    return m_workspace && viewMulti(m_workspace->viewById(viewId));
+}
+
+QStringList ExploreSearch::participants(const QString &viewId) const
+{
+    panbooru::backend::Backend *backend = m_source ? m_source->appBackend() : nullptr;
+    const auto *registry = backend ? backend->service<panbooru::backend::BooruRegistry>() : nullptr;
+    if (!registry || !m_workspace)
+        return {};
+    const bool safe = backend->safeMode();
+    QStringList boorus{registry->defaultBooru(safe)};
+    for (const auto &entry : registry->entries())
+        if (registry->usable(entry.profile.id, safe))
+            boorus.append(entry.profile.id);
+    boorus.removeDuplicates();
+    boorus.removeAll(QString()); // no default: none is usable
+    // Safe workspaces search Gelbooru alone, whatever the view leaves out elsewhere.
+    if (!safe)
+        for (const QString &leftOut : viewLeftOut(m_workspace->viewById(viewId)))
+            boorus.removeAll(leftOut);
+    return boorus;
+}
+
+bool ExploreSearch::noBooruLeft() const
+{
+    return m_source && m_posts.isEmpty() && !m_loading && !safeMode() && searchesMany(m_viewId) &&
+           participants(m_viewId).isEmpty();
+}
+
+MultiFeed *ExploreSearch::feedOf(const QString &viewId) const
+{
+    return m_feeds.value(viewId).feed;
+}
+
+QVariantList ExploreSearch::booruStates() const
+{
+    const MultiFeed *feed = feedOf(m_viewId);
+    return feed ? feed->booruStates() : QVariantList();
+}
+
+QVariantMap ExploreSearch::currentTagMatches() const
+{
+    using State = MultiFeed::TagUse::State;
+    panbooru::backend::Backend *backend = m_source ? m_source->appBackend() : nullptr;
+    const auto *registry = backend ? backend->service<panbooru::backend::BooruRegistry>() : nullptr;
+    if (!registry || !searchesMany(m_viewId))
+        return {};
+    const QStringList tags =
+        matchableTags(m_workspace->viewById(m_viewId).value("query").toString());
+    if (tags.isEmpty())
+        return {};
+    const MultiFeed *feed = feedOf(m_viewId);
+    QStringList boorus;
+    if (feed) {
+        for (const QVariant &state : feed->booruStates())
+            boorus.append(state.toMap().value("id").toString());
+    } else {
+        boorus = participants(m_viewId);
+    }
+    const QString defaultBooru =
+        feed ? feed->defaultBooru() : registry->defaultBooru(backend->safeMode());
+    const QList<panbooru::backend::BooruRegistry::Entry> entries = registry->entries();
+
+    QVariantMap out;
+    for (const QString &tag : tags) {
+        QVariantList rows;
+        for (const QString &id : std::as_const(boorus)) {
+            MultiFeed::TagUse use;
+            if (feed)
+                use = feed->tagUse(id, tag);
+            else if (id == defaultBooru)
+                use = {State::Same, tag};
+            const QString state = use.state == State::Same         ? QStringLiteral("same")
+                                  : use.state == State::Translated ? QStringLiteral("translated")
+                                  : use.state == State::Missing    ? QStringLiteral("missing")
+                                                                   : QStringLiteral("unknown");
+            QString name = id;
+            QString icon;
+            for (const auto &entry : entries) {
+                if (entry.profile.id != id)
+                    continue;
+                name = entry.profile.name;
+                icon = BooruIconProvider::urlFor(id, entry.iconPng);
+            }
+            rows.append(QVariantMap{{"booru", id},
+                                    {"name", name},
+                                    {"icon", icon},
+                                    {"used", use.used},
+                                    {"state", state},
+                                    {"isDefault", id == defaultBooru}});
+        }
+        out.insert(tag, rows);
+    }
+    return out;
+}
+
+void ExploreSearch::updateTagMatches()
+{
+    QVariantMap next = currentTagMatches();
+    if (next == m_tagMatches)
+        return;
+    m_tagMatches = std::move(next);
+    emit tagMatchesChanged();
+}
+
+void ExploreSearch::retryBooru(const QString &booru)
+{
+    if (MultiFeed *feed = feedOf(m_viewId))
+        feed->retry(booru);
+}
+
+void ExploreSearch::loadFeed(const QString &viewId, const QString &query, const Filters &filters,
+                             const BlacklistList &blacklist)
+{
+    dropFeed(viewId);
+    clearShown();
+    m_workspace->clearViewPosts(viewId);
+    if (MultiFeed *feed = startFeed(viewId, query, filters, blacklist, {})) {
+        feed->start();
+        showFeed();
+        return;
+    }
+    m_error = tr("Search failed");
+    m_errorCode = QStringLiteral("BOORU_UNAVAILABLE");
+    m_retryWhenUsable = true;
+    changed();
+}
+
+void ExploreSearch::loadMoreFeed()
+{
+    // Between a view switch and its `adopt` the list shown is another view's.
+    if (!m_ready || m_loading || !m_error.isEmpty() || m_posts.isEmpty() ||
+        m_viewId != m_workspace->activeId())
+        return;
+    if (MultiFeed *feed = feedOf(m_viewId)) {
+        feed->more();
+        return;
+    }
+    const QVariantMap view = m_workspace->activeViewMap();
+    MultiFeed *feed = startFeed(m_viewId, view.value("query").toString(), viewFilters(view),
+                                viewBlacklist(view).sent(), m_posts);
+    if (feed) {
+        feed->start();
+        showFeed();
+        return;
+    }
+    m_batchError = tr("Could not load more results");
+    changed();
+}
+
+MultiFeed *ExploreSearch::startFeed(const QString &viewId, const QString &query,
+                                    const Filters &filters, const BlacklistList &blacklist,
+                                    const QVariantList &shown)
+{
+    MultiFeed::Config config;
+    config.query = query;
+    config.filters = filters;
+    config.blacklist = blacklist;
+    config.boorus = participants(viewId);
+    config.shown = shown;
+    config.resolveWindow = [this](const Filters &f, MultiFeed::WindowHandler handler) {
+        resolveWindow(f, std::move(handler));
+    };
+    if (config.boorus.isEmpty())
+        return nullptr;
+    panbooru::backend::Backend *backend = m_source->appBackend();
+    config.defaultBooru = backend->service<panbooru::backend::BooruRegistry>()->defaultBooru(
+        backend->safeMode());
+    auto *feed = new MultiFeed(m_source, config, this);
+    m_feeds.insert(viewId, {feed, m_workspace->currentId(), safeMode(),
+                            m_workspace->viewById(viewId).value("query").toString()});
+    connect(feed, &MultiFeed::placed, this,
+            [this, viewId](const QVariantList &posts) { addFeedPosts(viewId, posts); });
+    connect(feed, &MultiFeed::updated, this,
+            [this, viewId](const QVariantList &posts) { updateFeedPosts(viewId, posts); });
+    connect(feed, &MultiFeed::changed, this, [this, viewId] {
+        if (viewId == m_viewId)
+            showFeed();
+    });
+    return feed;
+}
+
+void ExploreSearch::addFeedPosts(const QString &viewId, const QVariantList &posts)
+{
+    if (!m_workspace)
+        return;
+    m_workspace->appendViewPosts(viewId, posts);
+    if (viewId != m_viewId)
+        return;
+    const QVariantList fresh = mergePage(posts, m_ids).fresh;
+    setPosts(m_posts + fresh);
+}
+
+void ExploreSearch::updateFeedPosts(const QString &viewId, const QVariantList &posts)
+{
+    if (!m_workspace)
+        return;
+    m_workspace->updateViewPosts(viewId, posts);
+    if (viewId != m_viewId)
+        return;
+    QVariantList next = m_posts;
+    QVariantList replaced;
+    for (const QVariant &post : posts) {
+        if (const int index = indexOf(post.toMap().value("id").toString()); index >= 0) {
+            next.replace(index, post);
+            replaced.append(post);
+        }
+    }
+    if (replaced.isEmpty())
+        return;
+    setPosts(next);
+    emit postsUpdated(replaced);
+}
+
+void ExploreSearch::showFeed()
+{
+    const MultiFeed *feed = feedOf(m_viewId);
+    if (!feed)
+        return;
+    m_loading = !feed->firstScreenDone();
+    m_paging = feed->placing() && !m_loading;
+    m_exhausted = feed->ended();
+    m_error.clear();
+    m_errorCode.clear();
+    m_batchError.clear();
+    if (feed->allFailed()) {
+        const QVariantList states = feed->booruStates();
+        const QString message =
+            states.size() == 1 ? feed->failureMessage() : tr("No booru answered");
+        if (m_posts.isEmpty()) {
+            m_error = message;
+            m_errorCode = states.first().toMap().value("code").toString();
+            m_retryWhenUsable = m_errorCode == QLatin1String("BOORU_UNAVAILABLE");
+        } else {
+            m_batchError = message;
+        }
+    } else if (feed->firstScreenDone()) {
+        m_settledKey = m_viewId + QLatin1Char(':') + m_feeds.value(m_viewId).query;
+    }
+    changed();
+    emit booruStatesChanged();
+}
+
+void ExploreSearch::dropFeed(const QString &viewId)
+{
+    MultiFeed *feed = m_feeds.take(viewId).feed;
+    if (!feed)
+        return;
+    feed->cancel();
+    feed->disconnect(this);
+    feed->deleteLater(); // it may be the caller
+    if (viewId != m_viewId)
+        return;
+    m_loading = false;
+    m_paging = false;
+    changed();
+    emit booruStatesChanged();
+}
+
+void ExploreSearch::dropStaleFeeds()
+{
+    if (!m_workspace)
+        return;
+    for (const QString &viewId : m_feeds.keys()) {
+        const Feed entry = m_feeds.value(viewId);
+        const NavigationState &open = m_workspace->navigation();
+        const int index = indexOfView(open, viewId);
+        if (index < 0 || open.views.at(index).query != entry.query ||
+            m_workspace->currentId() != entry.workspaceId || safeMode() != entry.safe)
+            dropFeed(viewId);
+    }
+    updateTagMatches();
 }
 
 int ExploreSearch::indexOf(const QString &postId) const
@@ -581,12 +920,13 @@ QVariantMap ExploreSearch::defaultFilters() const
 
 QVariantMap ExploreSearch::scopeOf(const QVariantMap &view) const
 {
-    return searchScope(view.value("query").toString(), viewFilters(view));
+    return searchScope(view.value("query").toString(), viewFilters(view), viewMulti(view));
 }
 
 QVariantMap ExploreSearch::savedPayload(const QVariantMap &view) const
 {
-    return savedSearchPayload(view.value("query").toString(), viewFilters(view));
+    return savedSearchPayload(view.value("query").toString(), viewFilters(view), viewMulti(view),
+                              viewLeftOut(view));
 }
 
 bool ExploreSearch::safeFilterEmpty(const QVariantMap &view, bool safeMode) const

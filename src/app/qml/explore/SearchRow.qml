@@ -33,10 +33,23 @@ import Panbooru
 // flags what the local search cannot apply.
 //
 // Booru (Explore): `booru` is the view's, `boorus` the usable ones (BoorusController.usable),
-// `defaultBooru` the default. The layers icon, the first filter icon, opens the booru menu on a
-// click or right-click; it is hidden while fewer than two boorus are usable. A view on another
-// booru than the default shows that booru's icon and name at the field's left (not part of the
-// query); a click on them opens the same menu. Picking another booru emits `booruPicked(id)`.
+// `defaultBooru` the default. The layers icon, the first filter icon, toggles Multi-Booru
+// (`multiToggled(on)`) on a click and opens the booru menu on a right-click, press and hold, or
+// Down while focused; it is hidden while fewer than two boorus are usable, unless `multi` is
+// on outside a safe workspace. A view on another booru than the default shows that booru's icon
+// and name at the field's left (not part of the query); a click on them opens the same menu.
+// Picking another booru emits `booruPicked(id)`.
+//
+// `multi`, `leftOut` and `booruStates` (ExploreSearch.booruStates) are the view's. With `multi` the
+// field's left shows no booru, each failed booru stands crossed out left of the layers icon (a
+// click opens the menu), suggestions and tag colors are the default booru's, and there is no
+// "select all" (it would stand for the whole search). The menu also emits
+// `leftOutToggled(id, leftOut)` and `booruRetried(id)`.
+//
+// `tagMatches` (ExploreSearch.tagMatches): with `multi`, resting the pointer on one of its tags in
+// the query opens TagMatchCard below it. A correction made there emits `tagMatchEdited(booru, name,
+// match)`; the page names the save with `tagMatchSaving(token)` at once and answers it with
+// `tagMatchSaved(token, ok)`.
 Item {
     id: root
 
@@ -61,8 +74,14 @@ Item {
     property bool localSyntax: false
     // Learned categories per booru: {booru: {name: category}}; "unknown" once looked up.
     property var categoryCache: ({})
-    readonly property var tagCategories: categoryCache[booru] || ({})
+    readonly property var tagCategories: categoryCache[tagBooru] || ({})
     property string booru: ""
+    property bool multi: false
+    property var leftOut: []
+    property var booruStates: []
+    property var tagMatches: ({})
+    /// The booru suggestions and tag categories come from.
+    readonly property string tagBooru: multi ? defaultBooru : booru
     property var boorus: []
     property string defaultBooru: ""
     /// {id, name, icon} of `booru`: from `boorus`, else BoorusController (switched off), else its id.
@@ -73,8 +92,11 @@ Item {
         const known = booru !== "" ? (BoorusController.boorus, BoorusController.entry(booru)) : null;
         return known && known.id ? known : { id: booru, name: booru, icon: "" };
     }
+    /// There are boorus to search together, or a way back is needed from a Multi-Booru view whose
+    /// boorus went. Never in a safe workspace, which searches Gelbooru only.
     readonly property bool showBooruChoice: (boorus || []).length >= 2
-    readonly property bool showBooruChip: booru !== "" && booru !== defaultBooru
+                                            || (multi && !BoorusController.gelbooruOnly)
+    readonly property bool showBooruChip: !multi && booru !== "" && booru !== defaultBooru
     property bool selecting: false
     property int selectedCount: 0
     property bool allQuery: false
@@ -105,6 +127,7 @@ Item {
                                                                       : qsTr("Blacklist on")
     readonly property bool menuOpen: ratingPop.visible || sortPop.visible || mediaPop.visible
                                      || datePop.visible || optionsPop.visible || booruPop.visible
+                                     || tagCard.editing
     readonly property bool fieldFocused: input.activeFocus
     readonly property bool dirty: draft.trim() !== initialQuery.trim()
         || draftRating.join("\0") !== appliedRating.join("\0")
@@ -129,6 +152,10 @@ Item {
     signal datesStaged(string from, string to)
     signal blacklistToggleRequested()   // "Blacklist on" / "Blacklist off" clicked
     signal booruPicked(string id)       // another booru picked in the booru menu
+    signal multiToggled(bool on)
+    signal leftOutToggled(string id, bool leftOut)
+    signal booruRetried(string id)
+    signal tagMatchEdited(string booru, string name, string match)
 
     property string draft: ""
     property var draftRating: ratingChoices.slice()
@@ -177,6 +204,9 @@ Item {
         draftTo = dates.to || "";
         dismissed = true;
         suggestIndex = -1;
+        // A search run again leaves the row being edited alone.
+        if (!tagCard.editing)
+            dismissTagCard();
         categoryTimer.restart();
     }
 
@@ -195,9 +225,9 @@ Item {
             }
         }
         if (next)
-            learnCategories(booru, next);
+            learnCategories(tagBooru, next);
     }
-    onBooruChanged: categoryTimer.restart()
+    onTagBooruChanged: categoryTimer.restart()
 
     // Looks up the categories of the query's tags, except the one still being typed at the caret.
     Timer {
@@ -215,7 +245,7 @@ Item {
         const names = QuerySyntax.tags(text).filter(n => !(n in tagCategories) && !(typing && n === word.name));
         if (names.length === 0)
             return;
-        const forBooru = booru;
+        const forBooru = tagBooru;
         categoryLookup(names.slice(0, 50), function (found) {
             const next = Object.assign({}, root.categoryCache[forBooru] || {});
             for (const n of names.slice(0, 50))
@@ -247,8 +277,12 @@ Item {
         input.cursorPosition = input.length;
     }
 
-    function closePopovers() {
+    function closeFilterPopovers() {
         ratingPop.close(); sortPop.close(); mediaPop.close(); datePop.close(); optionsPop.close();
+    }
+
+    function closePopovers() {
+        closeFilterPopovers();
         booruPop.close();
     }
 
@@ -351,6 +385,138 @@ Item {
         }
     }
 
+    // ---- a tag's boorus on hover (TagMatchCard) ----
+
+    /// The tag under the pointer that has a card: {start, end, name, left, right} (its edges in the
+    /// input), or null.
+    property var hoveredTag: null
+    /// The tag the card is open for.
+    property var cardTag: null
+    /// The card was closed over this tag: not again before the pointer left it.
+    property bool cardDismissed: false
+    property point lastPointer: Qt.point(-1, -1)
+    property string lastText: ""
+
+    function tagMatchRows(name) {
+        return Object.prototype.hasOwnProperty.call(tagMatches || {}, name) ? tagMatches[name] : [];
+    }
+
+    function tagUnderPointer() {
+        if (!multi || !showBooruChoice || !tagHover.hovered)
+            return null;
+        const p = tagHover.point.position;
+        const inFlick = inputFlick.mapFromItem(shell, p.x, p.y).x;
+        if (inFlick < 0 || inFlick > inputFlick.width)
+            return null;
+        const x = input.mapFromItem(shell, p.x, p.y).x;
+        const tag = QuerySyntax.tagAt(input.text, input.positionAt(x, input.height / 2));
+        if (!tag.name || tagMatchRows(tag.name).length === 0)
+            return null;
+        tag.left = input.positionToRectangle(tag.start).x;
+        tag.right = input.positionToRectangle(tag.end).x;
+        return x >= tag.left && x <= tag.right ? tag : null;
+    }
+
+    function isSameTag(a, b) {
+        return a !== null && b !== null && a.start === b.start && a.name === b.name;
+    }
+
+    function trackPointer() {
+        const p = tagHover.hovered ? tagHover.point.position : Qt.point(-1, -1);
+        if (p.x === lastPointer.x && p.y === lastPointer.y)
+            return;
+        lastPointer = Qt.point(p.x, p.y);
+        const tag = tagUnderPointer();
+        // By name: typing before the tag moves it.
+        if (!tag || !hoveredTag || tag.name !== hoveredTag.name)
+            cardDismissed = false;
+        hoveredTag = tag;
+        if (tagCard.visible) {
+            checkCardPointer();
+        } else if (tag && !cardDismissed) {
+            cardTimer.restart();
+        } else {
+            cardTimer.stop();
+        }
+    }
+
+    function pointerTouched(p) {
+        cardTimer.stop();
+        hoveredTag = null;
+        lastPointer = Qt.point(p.x, p.y);
+    }
+
+    /// Starts or stops the end of an open card by where the pointer is.
+    function checkCardPointer() {
+        if (tagCard.editing || tagCard.pointerInside || isSameTag(hoveredTag, cardTag))
+            cardLeaveTimer.stop();
+        else if (!cardLeaveTimer.running)
+            cardLeaveTimer.start();
+    }
+
+    function openTagCard() {
+        const tag = hoveredTag;
+        if (!tag || cardDismissed || suggestOpen || menuOpen || tagMatchRows(tag.name).length === 0)
+            return;
+        const from = shell.mapFromItem(input, tag.left, 0).x;
+        tagAnchor.x = Math.max(inputFlick.mapToItem(shell, 0, 0).x, from);
+        tagAnchor.width = shell.mapFromItem(input, tag.right, 0).x - tagAnchor.x;
+        cardTag = tag;
+        tagCard.tag = tag.name;
+        tagCard.openFor(tagAnchor);
+    }
+
+    /// The text changed, or something else opened at the field: no card until the pointer moves on.
+    function dismissTagCard() {
+        cardTimer.stop();
+        cardDismissed = true;
+        if (tagCard.visible)
+            tagCard.closeExplicit();
+    }
+
+    function tagMatchSaving(token) {
+        tagCard.saveToken = token;
+    }
+
+    /// Closes the card when the correction it waits for is stored, else its field stays open.
+    function tagMatchSaved(token, ok) {
+        tagCard.saved(token, ok);
+    }
+
+    onSuggestOpenChanged: if (suggestOpen) dismissTagCard()
+    onMenuOpenChanged: if (menuOpen && !tagCard.editing) dismissTagCard()
+    onTagMatchesChanged: if (tagCard.visible && !tagCard.editing && tagMatchRows(tagCard.tag).length === 0)
+                             tagCard.closeExplicit()
+
+    Timer {
+        id: cardTimer
+        interval: 350
+        onTriggered: root.openTagCard()
+    }
+    // Long enough to get from the tag to its card.
+    Timer {
+        id: cardLeaveTimer
+        interval: 200
+        onTriggered: {
+            tagCard.closeExplicit();
+            if (root.hoveredTag) {
+                root.cardDismissed = false;
+                cardTimer.restart();
+            }
+        }
+    }
+
+    TagMatchCard {
+        id: tagCard
+        rows: root.tagMatchRows(tag)
+        onPointerInsideChanged: if (visible) root.checkCardPointer()
+        onEdited: (booru, match) => root.tagMatchEdited(booru, tag, match)
+        onClosed: {
+            cardLeaveTimer.stop();
+            root.cardDismissed = true;
+        }
+    }
+
     function submit() {
         // Text set without keystrokes (accessibility, dictation) does not emit textEdited.
         if (input.text !== draft)
@@ -373,10 +539,12 @@ Item {
         }
         if (showDates && datesInverted) {
             dismissed = true;
+            booruPop.closeExplicit();
             datePop.openFor(dateButton);
             return;
         }
-        closePopovers();
+        // The booru menu stays: its switch and check marks search while it is open.
+        closeFilterPopovers();
         dismissed = true;
         suggestIndex = -1;
         const filters = { rating: draftRating.slice(), media: draftMedia.slice(), sort: draftSort };
@@ -470,6 +638,19 @@ Item {
             color: Theme.fieldBg
             border.width: 1
             border.color: input.activeFocus ? Theme.focus : Theme.fieldBorder
+
+            // Where the pointer is, for the tag's card. Not for touch, which can't hover.
+            HoverHandler {
+                id: tagHover
+                enabled: root.multi
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                onPointChanged: root.trackPointer()
+                onHoveredChanged: root.trackPointer()
+            }
+            Item {
+                id: tagAnchor
+                height: parent.height
+            }
 
             RowLayout {
                 anchors.fill: parent
@@ -573,6 +754,16 @@ Item {
                             }
                             root.onDraftEdited();
                         }
+                        onTextChanged: {
+                            // Also emitted when only the colors change.
+                            if (text !== root.lastText) {
+                                root.lastText = text;
+                                // A search run again may tidy the text under an edit.
+                                if (!tagCard.editing || QuerySyntax.tags(text).indexOf(tagCard.tag) < 0)
+                                    root.dismissTagCard();
+                            }
+                        }
+                        onPreeditTextChanged: root.dismissTagCard()
                         onActiveFocusChanged: if (activeFocus) root.dismissed = false
                         onCursorRectangleChanged: inputFlick.keepVisible(cursorRectangle)
 
@@ -587,6 +778,14 @@ Item {
                             mutedColor: Theme.textMuted
                             orColor: Theme.queryOr
                             invalidColor: Theme.danger
+                        }
+
+                        // Qt goes on with a hovering mouse where a finger was: no pointer rests there.
+                        PointHandler {
+                            enabled: root.multi
+                            acceptedDevices: PointerDevice.TouchScreen
+                            onPointChanged: if (active) root.pointerTouched(shell.mapFromItem(input, point.position))
+                            onActiveChanged: if (active) root.pointerTouched(shell.mapFromItem(input, point.position))
                         }
 
                         Text {
@@ -737,19 +936,54 @@ Item {
                     }
                 }
 
+                // The boorus that failed this Multi-Booru search.
+                Repeater {
+                    model: root.multi && root.showBooruChoice ? root.boorus : []
+                    delegate: Item {
+                        id: failedBooru
+                        required property var modelData
+                        objectName: "failedBooru"
+                        visible: (root.booruStates || []).some(s => s.id === modelData.id && s.state === "failed")
+                        Layout.alignment: Qt.AlignVCenter
+                        implicitWidth: 24
+                        implicitHeight: 30
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Booru: %1").arg(modelData.name)
+                        Accessible.onPressAction: root.openBooruMenu()
+                        BooruIcon {
+                            anchors.centerIn: parent
+                            failed: true
+                            icon: failedBooru.modelData.icon || ""
+                            name: failedBooru.modelData.name
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onPressed: root.dismissed = true
+                            onClicked: root.openBooruMenu()
+                        }
+                    }
+                }
+
                 // Embedded filters.
                 IconButton {
                     id: booruButton
                     objectName: "booruButton"
                     visible: root.showBooruChoice && !Shell.compact
                     iconName: "layers"
-                    label: qsTr("Booru")
+                    label: qsTr("Multi-Booru (right-click for boorus)")
                     iconSize: 17
+                    iconColor: root.multi ? Theme.blue : Theme.text
                     implicitWidth: 30; implicitHeight: 30
-                    active: booruPop.visible
+                    active: root.multi || booruPop.visible
                     focusPolicy: Qt.TabFocus
+                    Accessible.checkable: true
+                    Accessible.checked: root.multi
                     onPressed: root.dismissed = true
-                    onClicked: root.toggleBooruMenu(booruButton)
+                    onClicked: root.multiToggled(!root.multi)
+                    onPressAndHold: root.toggleBooruMenu(booruButton)
+                    Keys.onDownPressed: root.toggleBooruMenu(booruButton)
+                    Keys.onMenuPressed: root.toggleBooruMenu(booruButton)
                     TapHandler {
                         acceptedButtons: Qt.RightButton
                         onTapped: {
@@ -900,6 +1134,8 @@ Item {
             onClicked: root.exitSelection()
         }
         PbCheckBox {
+            objectName: "selectAll"
+            visible: !root.multi
             tristate: true
             checkState: root.allQuery ? Qt.Checked : (root.selectedCount > 0 ? Qt.PartiallyChecked : Qt.Unchecked)
             nextCheckState: function () { return checkState; }
@@ -994,13 +1230,20 @@ Item {
     BooruMenu {
         id: booruPop
         boorus: root.boorus
+        showSwitch: root.showBooruChoice
         current: root.booru
+        multi: root.multi
+        leftOut: root.leftOut
+        states: root.booruStates
         onOpened: Layers.push(booruPop, function () { booruPop.closeExplicit(); })
         onClosed: Layers.remove(booruPop)
         onPicked: id => {
             if (id !== root.booru)
                 root.booruPicked(id);
         }
+        onMultiToggled: on => root.multiToggled(on)
+        onLeftOutToggled: (id, leftOut) => root.leftOutToggled(id, leftOut)
+        onRetried: id => root.booruRetried(id)
     }
 
     Popover {

@@ -17,6 +17,12 @@ class ApiBridge;
 /// Viewer helpers that need C++: the shared tag-metadata cache (SourceService::tagsOn, one cache
 /// per booru), per-view panel preferences and an on-disk size probe.
 ///
+///   ViewerSupport.actId(post)         the key of the copy that actions on a post use (saving, albums,
+///                                     notes, tags, links, downloads): its `actId` (a Multi-Booru
+///                                     tile whose better copy came later, multifeed.h), else its
+///                                     `id`. Identity (selection, progress, the open post, scroll
+///                                     anchors) stays `post.id`
+///   ViewerSupport.actIds(posts)       `actId` of each, without copying the posts
 ///   ViewerSupport.tagMeta(names, postKey)    -> {name: {category, count}} for cached names
 ///   ViewerSupport.ensureTags(names, postKey) fetches missing names; `tagsChanged()` fires when
 ///                                            rows land
@@ -25,7 +31,7 @@ class ApiBridge;
 ///       `count` is null when the booru doesn't know it.
 ///   ViewerSupport.panelOpen(viewKey) / setPanelOpen(viewKey, open)   (default closed)
 ///   ViewerSupport.panelWidth(viewKey) / setPanelWidth(viewKey, px)   (default 310)
-///   ViewerSupport.notes(post, cb)     cb(notes) for the post's Gelbooru notes, [] on failure
+///   ViewerSupport.notes(post, cb)     cb(notes) for the notes of the post's acted copy, [] on failure
 ///   ViewerSupport.probeSize(path, cb)  size of the original once on disk (saved or downloaded
 ///                                      for viewing); cb(bytes) or cb(-1). No network.
 class ViewerSupport : public QObject, public panbooru::app::BackendClient
@@ -44,6 +50,8 @@ public:
     /// The engine's backend (AppContext).
     static ViewerSupport *create(QQmlEngine *engine, QJSEngine *);
 
+    Q_INVOKABLE QString actId(const QVariantMap &post) const;
+    Q_INVOKABLE QStringList actIds(const QJSValue &posts) const;
     Q_INVOKABLE QVariantMap tagMeta(const QStringList &names, const QString &postKey = {}) const;
     Q_INVOKABLE void ensureTags(const QStringList &names, const QString &postKey = {});
     /// The system asks for reduced motion (reducedmotion.h): the open/close flight is skipped.

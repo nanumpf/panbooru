@@ -24,6 +24,13 @@ Item {
     /// the gallery's chrome stays up until then.
     readonly property bool viewerCovers: viewing && viewerLoader.item !== null && viewerLoader.item.coversGallery === true
 
+    /// The view searches every usable booru.
+    readonly property bool multi: Workspace.activeView.multi === true
+    /// The booru suggestions and tag categories come from: the view's, or the default one of a
+    /// Multi-Booru view.
+    readonly property string tagBooru: multi ? BoorusController.defaultBooru
+                                             : Workspace.activeView.booru || ""
+
     readonly property var posts: results.posts
     property var progress: ({})
     property bool searchHidden: false
@@ -48,6 +55,7 @@ Item {
         source: SourceController
         workspace: Workspace
         ready: page.ready
+        onPostsUpdated: posts => gallery.updatePosts(posts)
     }
 
     readonly property var viewerComponent: Qt.createComponent("Panbooru", "Viewer")
@@ -88,17 +96,17 @@ Item {
     /// with, and how many posts it hid (-1 while unknown).
     readonly property var blacklistIndicator: (results.blacklistRevision, results.settledKey,
                                                results.blacklistIndicator(Workspace.activeView))
-    /// Tag categories of the listed terms on the view's booru, for the tooltip colors, keyed
+    /// Tag categories of the listed terms on `tagBooru`, for the tooltip colors, keyed
     /// "<booru>\n<term>" ("" while unknown).
     property var blacklistCategories: ({})
     onBlacklistIndicatorChanged: lookupBlacklistCategories()
 
     function blacklistKey(term) {
-        return (Workspace.activeView.booru || "") + "\n" + term;
+        return tagBooru + "\n" + term;
     }
 
     function lookupBlacklistCategories() {
-        const booru = Workspace.activeView.booru || "";
+        const booru = tagBooru;
         const terms = (blacklistIndicator.leftOut || []).concat(blacklistIndicator.skipped || []);
         const names = terms.filter(t => t.indexOf("rating:") !== 0
                                    && blacklistCategories[booru + "\n" + t] === undefined);
@@ -164,6 +172,7 @@ Item {
             if (token === page.suggestToken)
                 page.suggestions = list;
         }
+        function onTagMatchSaved(token, ok) { page.tagMatchSaved(token, ok); }
         function onSavedMatchFinished(token, ok, matched, id, label) {
             if (token !== page.savedToken) return;
             page.savedMatch = matched;
@@ -218,6 +227,45 @@ Item {
         }
         Workspace.setViewBooru(v.id, id);
         search.submit();
+    }
+
+    /// Multi-Booru on or off for the active view; the typed text is searched at once.
+    function setMulti(on) {
+        const v = Workspace.activeView;
+        if (!v.id)
+            return;
+        Selection.exit(v.id);
+        Workspace.setViewMulti(v.id, on);
+        search.submit();
+    }
+
+    /// Leaves a booru out of the active view's Multi-Booru search, or takes it back in.
+    function setLeftOut(id, leftOut) {
+        const v = Workspace.activeView;
+        if (!v.id)
+            return;
+        const rest = (v.leftOut || []).filter(b => b !== id);
+        Selection.exit(v.id);
+        Workspace.setViewLeftOut(v.id, leftOut ? rest.concat([id]) : rest);
+        search.submit();
+    }
+
+    /// The tag corrections being stored: {token: the view each was made in}.
+    property var matchSaves: ({})
+
+    function setTagMatch(booru, name, match) {
+        const token = SourceController.setTagMatch(booru, name, match);
+        matchSaves[token] = viewId;
+        search.tagMatchSaving(token);
+    }
+
+    /// Stored: its view is searched again with it, unless another view is shown by now.
+    function tagMatchSaved(token, ok) {
+        const savedIn = matchSaves[token];
+        delete matchSaves[token];
+        search.tagMatchSaved(token, ok);
+        if (ok && multi && savedIn === viewId)
+            search.submit();
     }
 
     function runSearch(draft, filters) {
@@ -275,9 +323,11 @@ Item {
 
     function switchTo(v) {
         suggestions = [];
+        search.dismissTagCard();
         acceptScroll = false;
         searchHidden = false;
         pending = null;
+        gallery.startOver();
         const stored = results.adopt(v.id);
         syncRow();
         refreshSaved();
@@ -323,7 +373,6 @@ Item {
         const f = results.filtersOf(v);
         search.reset(v.query, { rating: f.rating, media: f.media, sort: f.sort },
                      { from: f.postedFrom, to: f.postedTo });
-        gallery.scope = results.scopeOf(v);
     }
 
     /** New search (Shell.newSearch): the tag input takes focus once the page is ready. */
@@ -456,7 +505,7 @@ Item {
                 const category = r.categories[token];
                 if (category && results.loneTag(Workspace.activeView.query || "") === token)
                     page.tagCategory = category;
-            }, Workspace.activeView.booru);
+            }, tagBooru);
         }
     }
 
@@ -507,7 +556,7 @@ Item {
             SourceController.cancel(suggestToken);
             return;
         }
-        suggestToken = SourceController.suggest(term, Workspace.activeView.booru);
+        suggestToken = SourceController.suggest(term, tagBooru);
     }
 
     // ---- progress and tile actions ----
@@ -553,7 +602,7 @@ Item {
     function syncTargetMembers() {
         const t = Selection.quickTarget(viewId);
         if (t.id && posts.length > 0)
-            QuickAlbum.sync(t.id, posts.map(p => p.id));
+            QuickAlbum.sync(t.id, ViewerSupport.actIds(posts));
     }
     onPostsChanged: syncTargetMembers()
     Connections {
@@ -636,6 +685,7 @@ Item {
         visible: page.ready
         posts: page.posts
         source: "gelbooru"
+        scope: results.scopeOf(Workspace.activeView)
         selectionKey: page.viewId
         viewId: page.viewId
         loading: results.loading || results.paging
@@ -667,20 +717,23 @@ Item {
     // The view's booru can't search (switched off, removed, unusable here) or can't run this
     // search: the normal empty state says so, with a way to pick another booru. A safe workspace
     // searches Gelbooru only: a view on another booru says that, with a way back to Gelbooru.
-    readonly property bool booruProblem: results.errorCode === "BOORU_UNAVAILABLE"
-                                         || results.errorCode === "BOORU_UNSUPPORTED"
+    // A Multi-Booru view has no booru to name: without any booru left it says that, with the same
+    // way out; otherwise it shows the gallery's error state.
+    readonly property bool booruUnusable: !multi && results.errorCode === "BOORU_UNAVAILABLE"
+    readonly property bool booruCannot: !multi && results.errorCode === "BOORU_UNSUPPORTED"
+    readonly property bool booruProblem: booruUnusable || booruCannot || results.noBooruLeft
     /// The view's booru by name; a booru that no longer exists at all by its stored id.
     readonly property string booruName: {
         const id = Workspace.activeView.booru || "";
         const entry = (BoorusController.boorus, BoorusController.entry(id));
         return entry && entry.name ? entry.name : id;
     }
-    readonly property bool booruUnavailable: page.ready && results.errorCode === "BOORU_UNAVAILABLE"
+    readonly property bool booruUnavailable: page.ready && page.booruUnusable
                                              && !results.loading && !page.viewerCovers
     readonly property bool gelbooruOnlyHere: BoorusController.gelbooruOnly
                                              && (Workspace.activeView.booru || "") !== "gelbooru"
 
-    // Two states, so neither changes its button while hidden (a Row resized while its layout is
+    // Separate states, so none changes its button while hidden (a Row resized while its layout is
     // hidden keeps its old size, and then takes no clicks).
     EmptyState {
         objectName: "booruUnavailable"
@@ -689,6 +742,18 @@ Item {
         y: gallery.headerHeight + 80
         width: Math.min(parent.width - 48, 360)
         title: qsTr("%1 isn't available").arg(page.booruName)
+        PbButton {
+            text: qsTr("Choose a booru")
+            onClicked: search.openBooruMenu()
+        }
+    }
+    EmptyState {
+        objectName: "noBooruLeft"
+        visible: page.ready && results.noBooruLeft && !page.viewerCovers
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: gallery.headerHeight + 80
+        width: Math.min(parent.width - 48, 360)
+        title: qsTr("No booru left to search")
         PbButton {
             text: qsTr("Choose a booru")
             onClicked: search.openBooruMenu()
@@ -709,7 +774,7 @@ Item {
     }
     EmptyState {
         objectName: "booruUnsupported"
-        visible: page.ready && results.errorCode === "BOORU_UNSUPPORTED" && !results.loading
+        visible: page.ready && page.booruCannot && !results.loading
                  && !page.viewerCovers
         anchors.horizontalCenter: parent.horizontalCenter
         y: gallery.headerHeight + 80
@@ -763,9 +828,17 @@ Item {
         boorus: BoorusController.usable
         defaultBooru: BoorusController.defaultBooru
         onBooruPicked: id => page.pickBooru(id)
+        multi: page.multi
+        leftOut: Workspace.activeView.leftOut || []
+        booruStates: results.booruStates
+        tagMatches: results.tagMatches
+        onTagMatchEdited: (booru, name, match) => page.setTagMatch(booru, name, match)
+        onMultiToggled: on => page.setMulti(on)
+        onLeftOutToggled: (id, leftOut) => page.setLeftOut(id, leftOut)
+        onBooruRetried: id => results.retryBooru(id)
         categoryLookup: (names, done) => SourceController.tagCategories(names, function (r) {
             done(r && r.ok ? r.categories : {});
-        }, Workspace.activeView.booru)
+        }, page.tagBooru)
         onQueryEdited: (value, term) => { suggestTimer.value = term; suggestTimer.restart(); }
         onSearch: (query, filters) => page.runSearch(query, filters)
         onFocusReleased: page.forceActiveFocus()

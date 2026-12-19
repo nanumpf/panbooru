@@ -2,6 +2,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <QVariantMap>
 
 #include <optional>
 
@@ -40,9 +41,18 @@ bool isBooruHost(const QString &booru);
 /// (`isBooruHost`); nullopt for anything else.
 std::optional<QString> normalizedBooru(const QString &text);
 
+/// `texts` as booru ids (`normalizedBooru`), in order and without repeats; empty or unusable
+/// entries are dropped. For the boorus a view or saved search leaves out.
+QStringList normalizedBoorus(const QStringList &texts);
+
 /// The ids of the `keys` (PostKey::parse) that are posts of `booru`, in order and without repeats:
 /// a key of another booru is left out, and a bare id counts only on Gelbooru.
 QStringList idsOnBooru(const QStringList &keys, const QString &booru);
+
+/// The key of the copy that actions on a post map use (saving, notes, tags, links, downloads): its
+/// `actId` (a Multi-Booru tile whose better copy came later), else its `id`. The map's `id` stays
+/// the post's identity in views, selections and progress.
+QString actedKey(const QVariantMap &post);
 
 /// `https://gelbooru.com/...` or `https://<booru>/index.php?page=post&s=view&id=<id>`; "" when the
 /// booru is neither "gelbooru" nor a host name (a foreign source from an imported archive).

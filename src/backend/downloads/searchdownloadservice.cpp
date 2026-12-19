@@ -217,6 +217,13 @@ void SearchDownloadService::freeze(const QJsonObject &request,
         done(Result::badRequest(QStringLiteral("Only Gelbooru searches can be downloaded")), {});
         return;
     }
+    // It would run on one of its boorus only.
+    if (request.value(QStringLiteral("multi")).toBool()) {
+        done(Result::badRequest(
+                 QStringLiteral("A Multi-Booru search can't be downloaded as a whole")),
+             {});
+        return;
+    }
     const std::optional<QString> booru =
         core::normalizedBooru(request.value(QStringLiteral("booru")).toString());
     if (!booru) {

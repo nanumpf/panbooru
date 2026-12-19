@@ -135,6 +135,83 @@ private slots:
         QCOMPARE(exploration(gelbooru).value("booru").toString(), QString("gelbooru"));
     }
 
+    void multiBooruSearchesAreTheirOwn()
+    {
+        TestBackend tb;
+        SavedSearchesController saved(tb.backend.get());
+        const Result single = await([&](auto cb) { saved.createSaved({{"query", "sky"}}, cb); });
+        QVERIFY(single.ok);
+        const QString singleId = single.data.toObject().value("id").toString();
+        QCOMPARE(single.data.toObject().value("multi").toBool(), false);
+        QVERIFY(single.data.toObject().value("leftOut").toArray().isEmpty());
+
+        const QVariantMap multiBody{{"query", "sky"}, {"multi", true}};
+        const Result multi = await([&](auto cb) { saved.createSaved(multiBody, cb); });
+        QVERIFY(multi.ok);
+        const QString multiId = multi.data.toObject().value("id").toString();
+        QVERIFY(multiId != singleId);
+        QCOMPARE(multi.data.toObject().value("multi").toBool(), true);
+        QCOMPARE(multi.data.toObject().value("booru").toString(), QString("gelbooru"));
+        QCOMPARE(await([&](auto cb) { saved.createSaved(multiBody, cb); }).code,
+                 QString("CONFLICT"));
+
+        // Boorus left out are part of the search, in any order, normalized.
+        const QVariantMap left{{"query", "sky"},
+                               {"multi", true},
+                               {"leftOut", QStringList{"safebooru.org", " Rule34.XXX ", "nope!"}}};
+        const Result withLeft = await([&](auto cb) { saved.createSaved(left, cb); });
+        QVERIFY(withLeft.ok);
+        const QString leftId = withLeft.data.toObject().value("id").toString();
+        QCOMPARE(withLeft.data.toObject().value("leftOut").toArray(),
+                 (QJsonArray{"rule34.xxx", "safebooru.org"}));
+        const auto matchId = [&](const QVariantMap &body) {
+            const Result r = await([&](auto cb) { saved.match(body, cb); });
+            return r.data.isNull() ? QString() : r.data.toObject().value("id").toString();
+        };
+        QCOMPARE(matchId({{"query", "sky"}}), singleId);
+        QCOMPARE(matchId({{"query", "sky"}, {"multi", true}}), multiId);
+        QCOMPARE(matchId({{"query", "sky"}, {"multi", true},
+                          {"leftOut", QStringList{"rule34.xxx", "safebooru.org"}}}),
+                 leftId);
+        QCOMPARE(matchId({{"query", "sky"}, {"multi", true},
+                          {"leftOut", QStringList{"rule34.xxx"}}}),
+                 QString());
+        // Boorus left out mean nothing without Multi-Booru.
+        QCOMPARE(matchId({{"query", "sky"}, {"leftOut", QStringList{"rule34.xxx"}}}), singleId);
+        QCOMPARE(matchId({{"query", "sky"}, {"booru", "rule34.xxx"}, {"multi", true}}), QString());
+
+        // Opening gives the state back; the model has the roles.
+        const auto exploration = [&](const QString &id) {
+            return await([&](auto cb) { saved.open(id, cb); })
+                .data.toObject()
+                .value("exploration")
+                .toObject();
+        };
+        QCOMPARE(exploration(leftId).value("multi").toBool(), true);
+        QCOMPARE(exploration(leftId).value("leftOut").toArray(),
+                 (QJsonArray{"rule34.xxx", "safebooru.org"}));
+        QCOMPARE(exploration(leftId).value("booru").toString(), QString("gelbooru"));
+        QCOMPARE(exploration(singleId).value("multi").toBool(), false);
+        QCOMPARE(exploration(singleId).value("leftOut").toArray().size(), 0);
+        QTRY_COMPARE(saved.model()->rowCount(), 3);
+        int multis = 0;
+        for (int row = 0; row < saved.model()->rowCount(); ++row)
+            multis += saved.model()->get(row).value("multi").toBool() ? 1 : 0;
+        QCOMPARE(multis, 2);
+
+        // The booru column holds the booru alone; Multi-Booru has its own columns.
+        QStringList rows;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.exec("select booru, multi, left_out from saved_searches order by multi, left_out");
+            while (q.next())
+                rows << q.value(0).toString() + "/" + q.value(1).toString() + "/" +
+                            q.value(2).toString();
+        });
+        QCOMPARE(rows, (QStringList{"gelbooru/0/", "gelbooru/1/", "gelbooru/1/rule34.xxx,safebooru.org"}));
+        QVERIFY(!await([&](auto cb) { saved.createSaved({{"query", "x"}, {"multi", "yes"}}, cb); }).ok);
+    }
+
     void invalidInput()
     {
         TestBackend tb;

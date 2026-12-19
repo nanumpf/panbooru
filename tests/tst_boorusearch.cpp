@@ -100,6 +100,46 @@ private slots:
         QVERIFY(!wins.excluded.tags.contains("flower"));
     }
 
+    void blacklistInTheBoorusNames()
+    {
+        using panbooru::core::TagMatch;
+        using How = TagMatch::How;
+        const QHash<QString, TagMatch> matches{{"miku", {How::Qualifier, "miku_(vocaloid)"}},
+                                               {"gone", {}},
+                                               {"asked", {How::Folded, "asked_tag"}},
+                                               {"sky", {How::Same, "sky"}}};
+        const QStringList list{"miku", "gone", "asked", "sky", "new", "miku_(vocaloid)"};
+        MatchedBlacklist m = matchedBlacklist(list, "{asked ~ b} rating:general",
+                                              "{asked_tag ~ b} rating:general", matches);
+        QCOMPARE(m.sent, (QStringList{"miku_(vocaloid)", "sky", "new"}));
+        QCOMPARE(m.typed, (QStringList{"miku", "gone"}));
+        // Already excluded by the query.
+        m = matchedBlacklist(list, "asked -vocaloid", "asked_tag -miku_(vocaloid)", matches);
+        QCOMPARE(m.sent, (QStringList{"sky", "new"}));
+        // In the query through a match only: still active.
+        m = matchedBlacklist({"miku_(vocaloid)"}, "miku", "miku_(vocaloid)", matches);
+        QCOMPARE(m.sent, QStringList{"miku_(vocaloid)"});
+    }
+
+    // A blacklisted tag hides posts under its typed name and under the booru's.
+    void matchedBlacklistIsCheckedUnderBothNames()
+    {
+        using panbooru::core::TagMatch;
+        const MatchedBlacklist m =
+            matchedBlacklist({"miku", "gone"}, "cat", "cat",
+                             {{"miku", {TagMatch::How::Folded, "hatsune_miku"}}, {"gone", {}}});
+        const auto profile = booru("safebooru.org");
+        const BooruSearch s = booruSearch("cat", {}, {}, false, profile, m);
+        QCOMPARE(s.tags, QString("cat -hatsune_miku"));
+        const QList<gelbooru::Post> posts{
+            post("1", "general", {"cat"}), post("2", "general", {"cat", "hatsune_miku"}),
+            post("3", "general", {"cat", "miku"}), post("4", "general", {"cat", "gone"})};
+        QCOMPARE(ids(requestedPosts(s, posts)), QStringList{"1"});
+        // Whatever the query as sent asks for.
+        QCOMPARE(booruSearch("{hatsune_miku ~ cat}", {}, {}, false, profile, m).excluded.tags,
+                 (QStringList{"hatsune_miku", "miku", "gone"}));
+    }
+
     void requestedPostsDropTheRest()
     {
         BooruSearch s;

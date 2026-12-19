@@ -25,6 +25,7 @@ SelectionQuery queryFrom(const QVariantMap &map)
     query.postedFrom = map.value("postedFrom").toString();
     query.postedTo = map.value("postedTo").toString();
     query.booru = booruOrGelbooru(map.value("booru").toString());
+    query.multi = map.value("multi").toBool();
     return query;
 }
 

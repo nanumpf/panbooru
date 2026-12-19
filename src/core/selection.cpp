@@ -113,7 +113,7 @@ void SelectionStore::selectLoaded(const QString &key, const QStringList &ordered
 {
     Record &r = record(key);
     r.active = true;
-    r.allQuery = true;
+    r.allQuery = !(query && query->multi);
     r.excluded.clear();
     r.excludedOrder.clear();
     r.ids.clear();
@@ -121,7 +121,7 @@ void SelectionStore::selectLoaded(const QString &key, const QStringList &ordered
         r.ids.insert(id);
     r.hasAnchor = !ordered.isEmpty();
     r.anchor = ordered.isEmpty() ? QString() : ordered.last();
-    r.query = query;
+    r.query = r.allQuery ? query : std::nullopt;
 }
 
 std::optional<SelectionQuery> SelectionStore::selectionQuery(const QString &key) const

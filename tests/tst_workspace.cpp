@@ -161,6 +161,29 @@ private slots:
         QCOMPARE(restored.value("sampleRef").toString(), QString("r:sample"));
     }
 
+    // Multi-Booru feed: a tile keeps its md5, the copy actions use and its list of copies.
+    void checkpointKeepsMd5CopiesAndActId()
+    {
+        const QJsonArray copies{QJsonObject{{"id", "9"}, {"booru", "gelbooru"}},
+                                QJsonObject{{"id", "safebooru.org:5"}, {"booru", "safebooru.org"}}};
+        const QJsonObject post{{"id", "9"},
+                               {"width", 4000},
+                               {"height", 6000},
+                               {"tags", QJsonArray{"a"}},
+                               {"mediaRef", "r:file"},
+                               {"md5", "44b684d3e13469bfcaefe087bf43983c"},
+                               {"actId", "safebooru.org:5"},
+                               {"copies", copies}};
+        const QJsonObject draft{
+            {"views", QJsonArray{QJsonObject{{"id", "v"}, {"query", "a"}, {"posts", QJsonArray{post}}}}},
+            {"activeId", "v"}};
+        QList<ExplorationView> views = explorationViews(sanitizeCheckpoint(draft).views);
+        const WorkspaceCheckpoint saved = sanitizeCheckpoint(checkpointFromViews(views, "v"));
+        const QJsonObject restored = jsonOf(saved).value("views").toArray().at(0).toObject()
+                                         .value("posts").toArray().at(0).toObject();
+        QCOMPARE(restored, post);
+    }
+
     // Native-only field: the last viewed post survives a save and restore.
     void checkpointKeepsLastViewed()
     {
@@ -267,6 +290,51 @@ private slots:
         const NavigationState next = newView(createNavigation(), "a", false, "rule34.xxx");
         QCOMPARE(activeView(next).booru, QString("rule34.xxx"));
         QCOMPARE(activeView(appendTag(next, "b")).booru, QString("rule34.xxx"));
+    }
+
+    // Native-only fields: Multi-Booru state survives a save and restore, closed views too, and is
+    // written only when set, so older checkpoints stay as they were.
+    void multiStateSurvivesTheCheckpoint()
+    {
+        ExplorationView multi;
+        multi.id = "m";
+        multi.query = "cat";
+        multi.multi = true;
+        multi.leftOut = {"rule34.xxx"};
+        ExplorationView plain;
+        plain.id = "p";
+        plain.query = "dog";
+
+        WorkspaceCheckpoint saved = sanitizeCheckpoint(checkpointFromViews({multi, plain}, "m"));
+        QVERIFY(saved.views.at(0).multi);
+        QCOMPARE(saved.views.at(0).leftOut, QStringList{"rule34.xxx"});
+        QVERIFY(!saved.views.at(1).multi);
+        QVERIFY(saved.views.at(1).leftOut.isEmpty());
+        ClosedCheckpoint closed;
+        closed.view = toCheckpointView(multi);
+        saved.closed.append(closed);
+
+        const QJsonObject json = jsonOf(saved);
+        const QJsonArray views = json.value("views").toArray();
+        QCOMPARE(views.at(0).toObject().value("multi"), QJsonValue(true));
+        QCOMPARE(views.at(0).toObject().value("leftOut").toArray(), (QJsonArray{"rule34.xxx"}));
+        QVERIFY(!views.at(1).toObject().contains("multi"));
+        QVERIFY(!views.at(1).toObject().contains("leftOut"));
+
+        const auto read = readCheckpoint(json);
+        QVERIFY(read);
+        const QList<ExplorationView> restored = explorationViews(read->views);
+        QVERIFY(restored.at(0).multi);
+        QCOMPARE(restored.at(0).leftOut, QStringList{"rule34.xxx"});
+        QVERIFY(!restored.at(1).multi);
+        QVERIFY(read->closed.at(0).view.multi);
+        QCOMPARE(read->closed.at(0).view.leftOut, QStringList{"rule34.xxx"});
+
+        // A checkpoint from before Multi-Booru loads with it off.
+        const auto old = sanitizeCheckpoint(
+            {{"views", QJsonArray{QJsonObject{{"id", "x"}, {"query", "a"}}}}});
+        QVERIFY(!old.views.at(0).multi);
+        QVERIFY(old.views.at(0).leftOut.isEmpty());
     }
 
     void checkpointKeepsNoNavigationHistoryOrViewerState()

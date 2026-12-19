@@ -139,6 +139,10 @@ Item {
                 return;
             }
             const viewId = Workspace.newView(ex.query, false, ex.booru);
+            if (viewId && ex.multi) {
+                Workspace.setViewLeftOut(viewId, ex.leftOut || []);
+                Workspace.setViewMulti(viewId, true);
+            }
             const applied = { query: ex.query, rating: ex.rating, media: ex.media, sort: ex.sort };
             if (ex.postedFrom) applied.postedFrom = ex.postedFrom;
             if (ex.postedTo) applied.postedTo = ex.postedTo;
@@ -173,7 +177,8 @@ Item {
         if (!s) return;
         // A refused import leaves no album behind (AlbumsController.importIntoNewAlbum).
         const body = { operation: "add", destination: "album", source: "saved-search",
-                       booru: s.booru, query: s.query, rating: s.rating, media: s.media, sort: s.sort,
+                       booru: s.booru, multi: s.multi === true,
+                       query: s.query, rating: s.rating, media: s.media, sort: s.sort,
                        postedFrom: s.postedFrom, postedTo: s.postedTo,
                        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" };
         AlbumsController.importIntoNewAlbum(name, body, function (ir) {
@@ -188,7 +193,8 @@ Item {
     function downloadSearch(id) {
         const s = searchById(id);
         if (!s) return;
-        const body = { source: "saved-search", booru: s.booru, query: s.query, rating: s.rating, media: s.media,
+        const body = { source: "saved-search", booru: s.booru, multi: s.multi === true,
+                       query: s.query, rating: s.rating, media: s.media,
                        postedFrom: s.postedFrom, postedTo: s.postedTo,
                        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" };
         downloadSheet.openWith(body, s.name || s.query, page.previews[id] || []);
@@ -210,7 +216,8 @@ Item {
             { id: "album", label: qsTr("Create album"), icon: "book-image" },
             { id: "download", label: qsTr("Download…"), icon: "download" },
             { id: "delete", label: qsTr("Delete"), icon: "trash", danger: true, separator: true }
-        ], function (action) {
+            // A Multi-Booru search has no whole-search actions: they would run on one booru only.
+        ].filter(item => !s.multi || (item.id !== "album" && item.id !== "download")), function (action) {
             if (action === "open") page.openSearch(s.id);
             else if (action === "rename") page.renameId = s.id;
             else if (action === "cover") page.editCover(s.id);

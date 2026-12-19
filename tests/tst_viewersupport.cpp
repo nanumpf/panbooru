@@ -7,6 +7,7 @@
 #include "fakehttpserver.h"
 #include "viewersupport.h"
 
+#include <QJSEngine>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -125,6 +126,54 @@ private slots:
         QCOMPARE(other.value("category").toString(), QString("artist"));
         QVERIFY(other.contains("count"));
         QVERIFY(other.value("count").isNull());
+    }
+
+    void actsOnTheActedCopy()
+    {
+        TestBackend tb;
+        ViewerSupport viewer(tb.backend.get());
+        QCOMPARE(viewer.actId({{"id", "5"}}), QString("5"));
+        QCOMPARE(viewer.actId({{"id", "5"}, {"actId", ""}}), QString("5"));
+        QCOMPARE(viewer.actId({{"id", "safebooru.org:9"}, {"actId", "5"}}), QString("5"));
+        QCOMPARE(viewer.actId({}), QString());
+
+        QJSEngine engine;
+        const QJSValue posts = engine.evaluate(QStringLiteral(
+            "[{id: '1'}, {id: 'safebooru.org:9', actId: '5'}, null, {id: 'tbib.org:3'}]"));
+        QCOMPARE(viewer.actIds(posts), (QStringList{"1", "5", "tbib.org:3"}));
+        QCOMPARE(viewer.actIds(engine.toScriptValue(QVariantList{
+                     QVariantMap{{"id", "2"}, {"actId", "safebooru.org:4"}}})),
+                 QStringList{"safebooru.org:4"});
+        QVERIFY(viewer.actIds(QJSValue()).isEmpty());
+    }
+
+    // A tile first shown from safebooru.org whose better copy is Gelbooru's: Gelbooru's notes.
+    void notesComeFromTheActedCopy()
+    {
+        TestBackend tb;
+        FakeHttpServer gelbooru([](const FakeRequest &) {
+            FakeResponse r;
+            r.add("Content-Type", "text/xml");
+            r.body = "<notes type=\"array\"></notes>";
+            return r;
+        });
+        FakeHttpServer safebooru(answer);
+        qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
+            ->setTestHostOverride("gelbooru.com", QUrl(gelbooru.baseUrl()));
+        QVERIFY(addBooru(tb, safebooru, "safebooru.org"));
+        QJSEngine engine;
+        ViewerSupport viewer(tb.backend.get());
+        QJSEngine::setObjectOwnership(&viewer, QJSEngine::CppOwnership);
+        const QJSValue js = engine.newQObject(&viewer);
+        QVERIFY(js.isQObject());
+        QVERIFY(qjsEngine(&viewer));
+        const QJSValue done = engine.evaluate("(function () { answered = true; })");
+        viewer.notes({{"id", "safebooru.org:9"}, {"actId", "5"}}, done);
+        QTRY_VERIFY(engine.globalObject().property("answered").toBool());
+        QCOMPARE(gelbooru.requests().size(), 1);
+        QVERIFY(gelbooru.requests().first().target.contains("s=note"));
+        QCOMPARE(queryOf(gelbooru.requests().first()).queryItemValue("post_id"), QString("5"));
+        QCOMPARE(safebooru.requests().size(), 0);
     }
 };
 

@@ -27,6 +27,8 @@ constexpr int kMaxTagRequests = 4; ///< single-tag lookups out at once per booru
 constexpr int kMaxTagNamesPerCall = 100; ///< single-tag lookups one call may start
 constexpr int kMaxQueuedTags = 400;      ///< single-tag lookups waiting per booru
 constexpr int kMaxSuggestions = 10;
+constexpr int kGelbooruCandidates = 20;    ///< asked of Gelbooru as `limit`
+constexpr int kAutocompleteCandidates = 10; ///< the most autocomplete.php lists
 
 QString placeholders(int n)
 {
@@ -34,6 +36,56 @@ QString placeholders(int n)
     for (int i = 0; i < n; ++i)
         p << QStringLiteral("?");
     return p.join(QLatin1Char(','));
+}
+
+/// Whether `json` is a tag list, be it empty (Gelbooru then sends only "@attributes"). Anything
+/// else (an error object, an empty array, posts) says nothing about a tag.
+bool isTagReply(const QJsonValue &json)
+{
+    const QJsonObject o = json.toObject();
+    return o.contains(QStringLiteral("tag")) ||
+           (o.contains(QStringLiteral("@attributes")) && !o.contains(QStringLiteral("post")));
+}
+
+/// `u`, as a failure when it is no answer to a tag request.
+UpstreamResult checkedTagReply(UpstreamResult u)
+{
+    if (u.ok && !isTagReply(u.json)) {
+        u.ok = false;
+        u.reason = UpstreamResult::Reason::Invalid;
+    }
+    return u;
+}
+
+/// The tag `name` in the reply to its `name=` request (the older boorus answer a confusing one
+/// with unrelated tags). A miss has the category "" rather than null: the column is not null.
+gelbooru::Tag tagNamed(const QString &name, const QJsonValue &json)
+{
+    gelbooru::Tag found{name, QStringLiteral(""), 0};
+    for (const gelbooru::Tag &t : gelbooru::normalizeTags(json))
+        if (t.name == name && !t.category.isEmpty())
+            found = t;
+    return found;
+}
+
+void storeTags(QSqlDatabase &db, const QString &booru, const QList<gelbooru::Tag> &tags)
+{
+    const qint64 at = QDateTime::currentMSecsSinceEpoch();
+    db.transaction();
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("insert into source_tags (source, name, category, count, fetched_at) "
+                             "values (?, ?, ?, ?, ?) on conflict (source, name) do update "
+                             "set category = excluded.category, count = excluded.count, "
+                             "fetched_at = excluded.fetched_at"));
+    for (const gelbooru::Tag &t : tags) {
+        q.addBindValue(booru);
+        q.addBindValue(t.name);
+        q.addBindValue(t.category);
+        q.addBindValue(t.count);
+        q.addBindValue(at);
+        q.exec();
+    }
+    db.commit();
 }
 
 /// Answers `reply` with `fallback`, queued on `context`, when it is destroyed unanswered (the
@@ -60,52 +112,75 @@ void SourceService::lookupTags(const QStringList &names, QObject *context,
     lookupTagsOn(core::kGelbooru, names, context, std::move(done));
 }
 
-bool SourceService::lookupTag(const std::shared_ptr<Booru> &b, const QString &name,
-                              QObject *context, std::function<void(UpstreamResult)> done)
+bool SourceService::lookupTag(const std::shared_ptr<Booru> &b, const TagRequest &request,
+                              QObject *context, std::function<void(UpstreamResult)> done,
+                              InBackground background)
 {
-    const auto it = b->tagLookups.find(name);
+    const auto it = b->tagLookups.find(request);
     if (it != b->tagLookups.end()) {
-        it->append({context, std::move(done)});
+        it->append({context, std::move(done), std::move(background)});
         return true;
     }
     const bool now = b->tagRequests < kMaxTagRequests;
     if (!now && b->tagQueue.size() >= size_t(kMaxQueuedTags))
         return false;
-    b->tagLookups.insert(name, {TagWaiter{context, std::move(done)}});
+    b->tagLookups.insert(request, {TagWaiter{context, std::move(done), std::move(background)}});
     if (now)
-        sendTagLookup(b, name);
+        sendTagLookup(b, request);
     else
-        b->tagQueue.push_back(name);
+        b->tagQueue.push_back(request);
     return true;
 }
 
-void SourceService::sendTagLookup(const std::shared_ptr<Booru> &b, const QString &name)
+void SourceService::sendQueuedTagLookups(const std::shared_ptr<Booru> &b)
+{
+    const auto askedFor = [&b](const TagRequest &request, bool waiting) {
+        const QList<TagWaiter> waiters = b->tagLookups.value(request);
+        return std::any_of(waiters.cbegin(), waiters.cend(), [waiting](const TagWaiter &w) {
+            return w.context && !(waiting && w.background && w.background());
+        });
+    };
+    while (b->tagRequests < kMaxTagRequests && !b->tagQueue.empty()) {
+        auto next = std::find_if(b->tagQueue.begin(), b->tagQueue.end(),
+                                 [&](const TagRequest &r) { return askedFor(r, true); });
+        if (next == b->tagQueue.end())
+            next = b->tagQueue.begin();
+        const TagRequest request = *next;
+        b->tagQueue.erase(next);
+        if (askedFor(request, false))
+            sendTagLookup(b, request);
+        else // every caller is gone: nothing to ask
+            b->tagLookups.remove(request);
+    }
+}
+
+void SourceService::sendTagLookup(const std::shared_ptr<Booru> &b, const TagRequest &request)
 {
     ++b->tagRequests;
     // Sent on this service, whatever the callers' contexts: the queue must always move on.
-    b->client->request({{"s", "tag"}, {"q", "index"}, {"name", name}}, this,
-                       [this, b, name](UpstreamResult u) {
-                           --b->tagRequests;
-                           finishTagLookup(b, name, u);
-                           while (b->tagRequests < kMaxTagRequests && !b->tagQueue.empty()) {
-                               const QString next = b->tagQueue.front();
-                               b->tagQueue.pop_front();
-                               const QList<TagWaiter> &waiters = b->tagLookups[next];
-                               const bool wanted =
-                                   std::any_of(waiters.cbegin(), waiters.cend(),
-                                               [](const TagWaiter &w) { return !w.context.isNull(); });
-                               if (!wanted) // every caller is gone: nothing to ask
-                                   b->tagLookups.remove(next);
-                               else
-                                   sendTagLookup(b, next);
-                           }
-                       });
+    const auto answered = [this, b, request](UpstreamResult u) {
+        --b->tagRequests;
+        const bool suggestions = request.prefix && b != m_gelbooru; // autocomplete.php
+        finishTagLookup(b, request, suggestions ? u : checkedTagReply(u));
+        sendQueuedTagLookups(b);
+    };
+    if (!request.prefix)
+        b->client->request({{"s", "tag"}, {"q", "index"}, {"name", request.text}}, this, answered);
+    else if (b == m_gelbooru)
+        b->client->request({{"s", "tag"},
+                            {"q", "index"},
+                            {"name_pattern", gelbooru::tagPrefix(request.text)},
+                            {"orderby", "count"},
+                            {"limit", QString::number(kGelbooruCandidates)}},
+                           this, answered);
+    else
+        b->client->requestAutocomplete(request.text, this, answered);
 }
 
-void SourceService::finishTagLookup(const std::shared_ptr<Booru> &b, const QString &name,
+void SourceService::finishTagLookup(const std::shared_ptr<Booru> &b, const TagRequest &request,
                                     const UpstreamResult &u)
 {
-    for (const TagWaiter &w : b->tagLookups.take(name))
+    for (const TagWaiter &w : b->tagLookups.take(request))
         if (w.context)
             w.done(u);
 }
@@ -246,25 +321,7 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
                 }
                 const QList<gelbooru::Tag> toStore = round->fresh.values();
                 backend().db().run(
-                    [id, toStore](QSqlDatabase &db) {
-                        const qint64 at = QDateTime::currentMSecsSinceEpoch();
-                        db.transaction();
-                        QSqlQuery q(db);
-                        q.prepare(QStringLiteral(
-                            "insert into source_tags (source, name, category, count, fetched_at) "
-                            "values (?, ?, ?, ?, ?) on conflict (source, name) do update "
-                            "set category = excluded.category, count = excluded.count, "
-                            "fetched_at = excluded.fetched_at"));
-                        for (const gelbooru::Tag &t : toStore) {
-                            q.addBindValue(id);
-                            q.addBindValue(t.name);
-                            q.addBindValue(t.category);
-                            q.addBindValue(t.count);
-                            q.addBindValue(at);
-                            q.exec();
-                        }
-                        db.commit();
-                    },
+                    [id, toStore](QSqlDatabase &db) { storeTags(db, id, toStore); },
                     context ? context : this, [r, done] { done(r); });
             };
             const auto failed = [round](const UpstreamResult &u) {
@@ -289,7 +346,8 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
                     const QString joined = refresh.mid(i, kTagChunk).join(QLatin1Char(' '));
                     b->client->request({{"s", "tag"}, {"q", "index"}, {"names", joined}},
                                        context ? context : this,
-                                       [round, finished, failed](UpstreamResult u) {
+                                       [round, finished, failed](UpstreamResult reply) {
+                                           const UpstreamResult u = checkedTagReply(reply);
                                            if (u.ok) {
                                                for (const gelbooru::Tag &t :
                                                     gelbooru::normalizeTags(u.json))
@@ -312,25 +370,71 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
                 const QString &name = refresh.at(i);
                 const auto answer = [name, round, finished, failed](UpstreamResult u) {
                     if (u.ok) {
-                        // A miss unless found; "" rather than null: the column is not null.
-                        gelbooru::Tag found{name, QStringLiteral(""), 0};
-                        for (const gelbooru::Tag &t : gelbooru::normalizeTags(u.json))
-                            if (t.name == name && !t.category.isEmpty())
-                                found = t;
-                        round->fresh.insert(name, found);
+                        round->fresh.insert(name, tagNamed(name, u.json));
                     } else {
                         failed(u);
                     }
                     if (--round->pending == 0)
                         (*finished)();
                 };
-                if (i >= kMaxTagNamesPerCall || !lookupTag(b, name, ctx, answer)) {
+                if (i >= kMaxTagNamesPerCall || !lookupTag(b, {name}, ctx, answer)) {
                     round->capped.insert(name);
                     --round->pending;
                 }
             }
             if (round->pending == 0) // every name was over a cap, or answered at once
                 (*finished)();
+        });
+}
+
+void SourceService::tagOn(const QString &id, const QString &name, QObject *context,
+                          std::function<void(bool ok, std::optional<gelbooru::Tag>)> done,
+                          InBackground background)
+{
+    if (!usable(id)) {
+        done(false, std::nullopt);
+        return;
+    }
+    const QPair<QString, QString> key{id, name};
+    QObject *guard =
+        m_tagOn.join(key, context ? context : this, std::move(done), std::move(background));
+    if (!guard)
+        return;
+    const auto answer = [this, key, guard](const gelbooru::Tag &tag) {
+        m_tagOn.finish(key, guard, true,
+                       tag.category.isEmpty() ? std::nullopt : std::optional(tag));
+    };
+    // Only a row with a known count: one with -1 has Gelbooru's category, the tag may not exist.
+    auto row = std::make_shared<std::optional<gelbooru::Tag>>();
+    backend().db().read(
+        [id, name, row](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("select category, count from source_tags where source = ? "
+                                     "and name = ? and count >= 0 and fetched_at >= ?"));
+            q.addBindValue(id);
+            q.addBindValue(name);
+            q.addBindValue(QDateTime::currentMSecsSinceEpoch() - kTagTtlMs);
+            if (q.exec() && q.next())
+                *row = gelbooru::Tag{name, q.value(0).toString(), q.value(1).toLongLong()};
+        },
+        guard, [this, id, name, key, guard, row, answer] {
+            if (*row) {
+                answer(**row);
+                return;
+            }
+            const std::shared_ptr<Booru> b = usable(id) ? booru(id) : nullptr;
+            const auto asked = [this, id, name, key, guard, answer](UpstreamResult u) {
+                if (!u.ok) {
+                    m_tagOn.finish(key, guard, false, std::nullopt);
+                    return;
+                }
+                const gelbooru::Tag tag = tagNamed(name, u.json);
+                backend().db().run([id, tag](QSqlDatabase &db) { storeTags(db, id, {tag}); },
+                                   guard, [answer, tag] { answer(tag); });
+            };
+            if (!b || !lookupTag(b, {name}, guard, asked,
+                                 [this, key] { return m_tagOn.inBackground(key); }))
+                m_tagOn.finish(key, guard, false, std::nullopt);
         });
 }
 
@@ -369,7 +473,7 @@ void SourceService::autocomplete(const QString &pattern, Reply reply)
 namespace
 {
 /// `autocomplete.php` labels ("hatsune_miku (115182)") as tags with the category "unknown".
-QList<gelbooru::Tag> labelTags(const QJsonValue &json)
+QList<gelbooru::Tag> labelTags(const QJsonValue &json, qsizetype limit)
 {
     static const QRegularExpression label(QStringLiteral("^(.*) \\((\\d+)\\)$"));
     QList<gelbooru::Tag> out;
@@ -384,12 +488,41 @@ QList<gelbooru::Tag> labelTags(const QJsonValue &json)
             continue;
         const qint64 count = m.hasMatch() ? m.captured(2).toLongLong() : 0;
         out.push_back({name, QStringLiteral("unknown"), count});
-        if (out.size() == kMaxSuggestions)
+        if (out.size() == limit)
             break;
     }
     return out;
 }
 } // namespace
+
+void SourceService::tagCandidatesOn(
+    const QString &id, const QString &prefix, QObject *context,
+    std::function<void(bool ok, QStringList names, bool complete)> done, InBackground background)
+{
+    const std::shared_ptr<Booru> b = usable(id) ? booru(id) : nullptr;
+    const bool gelbooru = id == core::kGelbooru;
+    const auto answer = [done, gelbooru](UpstreamResult u) {
+        if (!u.ok || (!gelbooru && !u.json.isArray())) {
+            done(false, {}, false);
+            return;
+        }
+        const qsizetype listed = u.json.toArray().size();
+        QList<gelbooru::Tag> tags =
+            gelbooru ? gelbooru::normalizeTags(u.json) : labelTags(u.json, listed);
+        const bool complete =
+            gelbooru ? tags.size() < kGelbooruCandidates : listed < kAutocompleteCandidates;
+        std::stable_sort(
+            tags.begin(), tags.end(),
+            [](const gelbooru::Tag &a, const gelbooru::Tag &b) { return a.count > b.count; });
+        QStringList names;
+        for (const gelbooru::Tag &t : tags)
+            names << t.name;
+        done(true, names, complete);
+    };
+    if (!b || !lookupTag(b, {prefix, true}, context ? context : this, answer,
+                         std::move(background)))
+        done(false, {}, false);
+}
 
 void SourceService::autocompleteOn(const QString &id, const QString &pattern, Reply reply)
 {
@@ -441,7 +574,7 @@ void SourceService::autocompleteOn(const QString &id, const QString &pattern, Re
             reply(failureFor(u, name));
             return;
         }
-        const QList<gelbooru::Tag> tags = labelTags(u.json);
+        const QList<gelbooru::Tag> tags = labelTags(u.json, kMaxSuggestions);
         if (tags.isEmpty()) {
             send(tags);
             return;

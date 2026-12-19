@@ -945,6 +945,14 @@ private slots:
             QCOMPARE(r.message, QStringLiteral("rule34.xxx was removed"));
             QCOMPARE(runOn(*b, method, request(m_out.path() + "/bad", {{"booru", "a b"}})).code,
                      QStringLiteral("BAD_REQUEST"));
+            // A Multi-Booru search never runs on just one of its boorus.
+            for (const char *booru : {"gelbooru", "tbib.org"}) {
+                r = runOn(*b, method,
+                          request(m_out.path() + "/multi", {{"booru", booru}, {"multi", true}}));
+                QCOMPARE(r.code, QStringLiteral("BAD_REQUEST"));
+                QCOMPARE(r.message,
+                         QStringLiteral("A Multi-Booru search can't be downloaded as a whole"));
+            }
         }
         QCOMPARE(rowCount(*b), 0);
         QVERIFY(fake->requests.isEmpty());

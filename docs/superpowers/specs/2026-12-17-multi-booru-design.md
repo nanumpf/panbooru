@@ -1,6 +1,6 @@
 # Multi-Booru: more boorus, one search
 
-Status: approved by the owner, 17 December 2026. No code yet. Desktop app only.
+Status: approved by the owner, 17 December 2026. Built, 19 December 2026. Desktop app only.
 
 ## Why
 
@@ -60,12 +60,14 @@ Mockup decisions, as the owner made them:
   name. Boorus that are switched off or lack a required key are not listed. No footnote.
   - Multi-Booru off: the rows are a single choice, and picking one searches only that booru.
   - Multi-Booru on: the rows are check marks, and unticking one leaves it out of this search. The
-    row shows that booru's result count, or the slashed icon and a retry button.
+    last ticked booru can't be unticked. The row shows that booru's result count, or the slashed
+    icon and a retry button.
 - **Hovering a tag** in a Multi-Booru search shows a small card: one row per booru with its icon and
   the tag it used. Same as typed is grey, translated is highlighted, missing is a dash. Clicking a
   row edits that booru's tag, and the correction is remembered for later searches.
 - Everything appears and changes instantly, without animation.
-- The layers icon is hidden while only one booru is usable.
+- The layers icon is hidden while only one booru is usable, unless the view has Multi-Booru on: the
+  menu and its switch stay in reach there.
 
 ## Which boorus a search uses
 
@@ -93,10 +95,13 @@ credentials, a default choice, and **Add booru**.
 - A view or saved search whose booru is off, removed or not usable in a safe workspace keeps its
   booru and shows the normal empty state with the reason and a way to pick another. It never falls
   back on its own.
+- A Multi-Booru view whose boorus are all off, removed, without their key or left out shows "No booru
+  left to search" with the same "Choose a booru" button.
 - **A safe workspace searches Gelbooru only** (owner's decision, 18 December, for now): no other
   booru is asked there, whatever ratings it has. Its new searches use Gelbooru, a view on another
   booru says "Safe workspaces search Gelbooru only" with a "Search Gelbooru" button, and Settings'
-  Boorus section says so at the top.
+  Boorus section says so at the top. The layers icon is hidden there, and a Multi-Booru view runs
+  with Gelbooru alone, whatever boorus it leaves out.
 
 ## The feed
 
@@ -104,8 +109,8 @@ credentials, a default choice, and **Add booru**.
 
 - Every participating booru is asked at the same time.
 - The first screen waits until all have answered or a short deadline has passed after the first
-  useful answer (start with 300 ms and tune it). If no booru has posts by then, it waits for the
-  next answer.
+  useful answer: 300 ms (`MultiFeed::kFirstScreenWaitMs`, see "Measured" below). If no booru has
+  posts by then, it waits for the next answer.
 - **Newest** and **Oldest** merge by upload date. A post is placed only when every booru still on
   time has a later candidate or is exhausted, so normal paging is exactly ordered.
 - A late booru joins from the next unplaced position. Posts already handed to the gallery never
@@ -126,6 +131,20 @@ credentials, a default choice, and **Add booru**.
 - A booru that fails mid-feed is marked, and the feed goes on without it. Its retry button resumes
   from its own position, under the same late-joining rule.
 - The feed fails as a whole only when every booru failed. It ends when all are exhausted or failed.
+
+**Measured** on 19 December 2026 with rating General, on safebooru.org, tbib.org and xbooru.com. Times
+are from the start of the search to the booru's posts, the second JSON request included:
+
+| Search | First booru with posts | Last booru | First screen |
+|---|---|---|---|
+| `scenery`, first search of a fresh app | 403 ms | 441 ms | 441 ms |
+| `scenery` again | 184 ms | 201 ms | 201 ms |
+| `flower`, new connections, tag not looked up yet | 382 ms | 407 ms | 407 ms |
+| `water`, tag not looked up yet | 189 ms | 206 ms | 206 ms |
+
+Every booru was in the first screen, at most 38 ms after the first with posts, so the wait stays at
+300 ms. Gelbooru's own time is not known: the check had no login, and Gelbooru refused it (HTTP 401
+after about 570 ms on a new connection). No site answered the bursts with 404.
 
 ## One search text, many boorus
 
@@ -172,28 +191,51 @@ For each plain tag and booru, the first match wins:
 
 1. a correction the user made, per booru, for all later searches;
 2. the same name, if the booru has posts for it;
-3. the same name ignoring case, spaces, underscores and hyphens;
-4. the name with a qualifier added or removed (`name` and `name_(series)`), when exactly one
-   candidate has the same category. Several candidates mean no match, never a guess;
+3. the same name ignoring case, spaces, underscores and hyphens. Other characters count: `re:zero`
+   keeps its colon and doesn't match `re_zero`. Of several such spellings the one with the most
+   posts wins;
+4. the name with a qualifier added or removed (`name` and `name_(series)`), never swapped, when
+   exactly one candidate has the same category. Several candidates mean no match, never a guess. A
+   cut candidate list never decides: when the booru lists as many names as it can, there may be
+   more, so the tag counts as missing;
 5. a match learned from duplicates: posts with the same md5 on two boorus show which tags go
-   together. Used only with strong evidence (start with 20 shared posts and 90 percent agreement).
+   together. It needs at least 20 shared files with the typed tag and 20 without it. The booru's tag
+   must be on 90 percent of the files with the typed tag, and the typed tag on 90 percent of the
+   files with the booru's tag. Exactly one tag may qualify. A tag that already stands for another
+   name, or has a different known category, is refused.
 
 Otherwise the tag is missing. A missing required tag marks the booru as failed. A missing excluded
 tag is left out, since it excludes nothing there. In an OR group, missing alternatives are left out
 and the group fails only when none remain. Wildcards are sent as typed.
 
+"The same name" wins even when that tag is rare: tbib.org has a tag `blue-sky`, so typing `blue-sky`
+finds nothing with rating General there, while safebooru.org, which has no such tag, is searched for
+`blue_sky`. A correction in the hover card fixes it.
+
+**One result, one query.** The matches a booru's first page was searched with are kept for all its
+pages and retries. A correction or a newer match counts from the next search on.
+
+**Blacklist.** A search for a blacklisted tag shows its posts only when the user typed that tag. A
+blacklist entry that meets the query only through a match stays active: with `saber_(fate)`
+blacklisted, `saber` finds nothing on a booru where it stands for `saber_(fate)`.
+
 **Lookups:** exact names, categories and counts come from the tag API (`s=tag&name=`, one tag per
-request, because these sites ignore the batched `names=`), and candidates
-for steps 3 and 4 from `autocomplete.php`. Both were checked live and work on all four keyless sites.
-The destination policy therefore allows `/autocomplete.php` as a second API path, only for boorus
-whose profile uses it. Gelbooru keeps using its tag API for both.
+request, because these sites ignore the batched `names=`), and candidates for steps 3 and 4 from
+`autocomplete.php`. Both were checked live and work on all four keyless sites. `autocomplete.php`
+matches by prefix and lists at most 10 names on each of them (19 December 2026), and the prefix
+`name_(` lists the qualified names (not seen on hypnohub.net, which had none for the tag tried).
+Because it goes by prefix, step 3 also asks for the name with only underscores, only hyphens and
+neither. Gelbooru's tag API is asked for 20 names; its answer to the prefix `name_(` is not checked
+live. The destination policy therefore allows `/autocomplete.php` as a second API path, only for
+boorus whose profile uses it. Gelbooru keeps using its tag API for both.
 
 **Speed:** results of this lookup are stored, including misses, and go stale after a while. A known
 tag adds no request. For an unknown tag in the search text, the search goes out as typed while the
 tag is looked up at the same time, and that booru's posts are held until the lookup is done. If it
 finds a different name, that booru is searched again and the first answer is dropped. Meanwhile the
 booru simply counts as late. Unknown blacklist terms don't hold anything: they are sent as typed,
-checked against the returned posts, and looked up in the background for next time. Learning from
+checked against the returned posts, and looked up in the background for next time, with at most one
+request a second per booru, so that they leave its request turns to the searches. Learning from
 duplicates never sends a request of its own.
 
 **Suggestions** while typing come from the view's booru, or from the default booru when Multi-Booru
@@ -263,5 +305,4 @@ Each step works on its own, and Gelbooru-only use stays unchanged throughout:
 
 ## Left to the builder
 
-Class and table names, cache lifetimes, buffer sizes, the exact deadline, and how the interface is
-split.
+Class and table names, cache lifetimes, buffer sizes, and how the interface is split.

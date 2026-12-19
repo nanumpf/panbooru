@@ -139,6 +139,25 @@ private slots:
                  QString("5"));
         QCOMPARE(logic.shareName(posts.at(1).toMap()), QString("9"));
     }
+    // A Multi-Booru tile keeps its first key as `id`; links and names are the acted copy's.
+    void actedCopy()
+    {
+        ViewerLogic logic;
+        const QVariantMap tile{
+            {"id", "safebooru.org:12"}, {"actId", "7"}, {"mediaType", "image/png"}};
+        QCOMPARE(logic.externalUrl(tile),
+                 QString("https://gelbooru.com/index.php?page=post&s=view&id=7"));
+        QCOMPARE(logic.downloadName(tile), QString("7.png"));
+        QCOMPARE(logic.shareName(tile), QString("7"));
+        QCOMPARE(logic.externalUrl(QVariantMap{{"id", "safebooru.org:12"}}),
+                 QString("https://safebooru.org/index.php?page=post&s=view&id=12"));
+        // The booru that link opens.
+        QCOMPARE(logic.externalBooru(tile), QString("gelbooru"));
+        QCOMPARE(logic.externalBooru(QVariantMap{{"id", "safebooru.org:12"}}),
+                 QString("safebooru.org"));
+        QCOMPARE(logic.externalBooru(QVariantMap{{"id", "item"}, {"remoteId", "tbib.org:3"}}),
+                 QString("tbib.org"));
+    }
 };
 
 QTEST_GUILESS_MAIN(TstViewerNav)

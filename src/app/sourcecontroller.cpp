@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QRegularExpression>
 
 using panbooru::backend::Result;
@@ -74,7 +75,7 @@ int SourceController::search(const QString &query, int page, const QVariant &rat
     const int token = begin();
     sendSearch(token,
                SearchArgs{panbooru::core::booruOrGelbooru(booru), query, lowerRatings(ratings),
-                          page, {}},
+                          page, {}, false, {}},
                0);
     return token;
 }
@@ -85,9 +86,46 @@ int SourceController::search(const QString &query, int page, const QVariant &rat
     const int token = begin();
     sendSearch(token,
                SearchArgs{panbooru::core::booruOrGelbooru(booru), query, lowerRatings(ratings),
-                          page, blacklist},
+                          page, blacklist, false, {}},
                0);
     return token;
+}
+
+int SourceController::searchMatched(const QString &query, int page, const QVariant &ratings,
+                                    const panbooru::core::BlacklistList &blacklist,
+                                    const QString &booru, const QVariantMap &matched)
+{
+    const int token = begin();
+    sendSearch(token,
+               SearchArgs{panbooru::core::booruOrGelbooru(booru), query, lowerRatings(ratings),
+                          page, blacklist, true, QJsonObject::fromVariantMap(matched)},
+               0);
+    return token;
+}
+
+int SourceController::setTagMatch(const QString &booru, const QString &name, const QString &match)
+{
+    const int token = begin();
+    source()->tagMatcher().setUserMatch(
+        booru, name, match,
+        panbooru::app::replyOn(this, [this, token](const Result &r) {
+            if (finish(token))
+                emit tagMatchSaved(token, r.ok);
+        }));
+    return token;
+}
+
+void SourceController::learnFromCopies(const QVariantMap &reference, const QVariantList &others)
+{
+    using panbooru::backend::TagMatcher;
+    const auto copyOf = [](const QVariantMap &map) {
+        return TagMatcher::Copy{map.value("booru").toString(), map.value("md5").toString(),
+                                map.value("tags").toStringList()};
+    };
+    QList<TagMatcher::Copy> copies;
+    for (const QVariant &other : others)
+        copies.append(copyOf(other.toMap()));
+    source()->tagMatcher().learn(copyOf(reference), copies);
 }
 
 int SourceController::countPosts(const QString &query, const QVariant &ratings,
@@ -106,7 +144,7 @@ int SourceController::countPosts(const QString &query, const QVariant &ratings,
 
 bool SourceController::isTransient(const Result &r)
 {
-    // BOORU_UNAVAILABLE and BOORU_UNSUPPORTED send no request: asking again changes nothing.
+    // BOORU_UNAVAILABLE, BOORU_UNSUPPORTED and BOORU_MISSING_TAG: asking again changes nothing.
     if (r.code.startsWith(QLatin1String("BOORU_")))
         return false;
     return !r.ok && (r.code == QLatin1String("UPSTREAM_UNAVAILABLE")
@@ -116,8 +154,7 @@ bool SourceController::isTransient(const Result &r)
 
 void SourceController::sendSearch(int token, const SearchArgs &args, int attempt)
 {
-    source()->searchOn(
-        args.booru, args.query, args.ratings, args.page, args.blacklist,
+    const panbooru::backend::Reply reply =
         panbooru::app::replyOn(this, [this, token, args, attempt](const Result &r) {
             if (!m_active.contains(token))
                 return;
@@ -131,14 +168,30 @@ void SourceController::sendSearch(int token, const SearchArgs &args, int attempt
             finish(token);
             if (!r.ok) {
                 refreshStatus();
-                emit searchFinished(token, false, {}, 0, r.message, r.code, -1);
+                QVariantMap extra;
+                for (const QString &key : {QStringLiteral("tagsUsed"), QStringLiteral("missing")})
+                    if (r.extra.contains(key))
+                        extra.insert(key, r.extra.value(key).toVariant());
+                emit searchFinished(token, false, {}, 0, r.message, r.code, -1, extra);
                 return;
             }
             const QJsonObject data = r.data.toObject();
+            QVariantMap extra{{"dropped", data.value("dropped").toArray().toVariantList()}};
+            for (const QString &key : {QStringLiteral("tagsUsed"), QStringLiteral("matched")})
+                if (data.contains(key))
+                    extra.insert(key, data.value(key).toVariant());
             emit searchFinished(token, true, data.value("posts").toArray().toVariantList(),
                                 data.value("total").toDouble(0), QString(), QString(),
-                                data.value("fetched").toInt(-1));
-        }));
+                                data.value("fetched").toInt(-1), extra);
+        });
+    if (args.matchTags)
+        source()->searchMatchedOn(args.booru, args.query, args.ratings, args.page, args.blacklist,
+                                  reply, args.matched,
+                                  [self = QPointer<SourceController>(this), token] {
+                                      return self && self->m_active.contains(token);
+                                  });
+    else
+        source()->searchOn(args.booru, args.query, args.ratings, args.page, args.blacklist, reply);
 }
 
 // ---- autocomplete ---------------------------------------------------------------------------

@@ -5,10 +5,12 @@
 
 #include <QHash>
 #include <QList>
+#include <QPointer>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
 #include <functional>
+#include <utility>
 
 struct FakeRequest {
     QByteArray method;
@@ -24,6 +26,7 @@ struct FakeResponse {
     QList<QPair<QByteArray, QByteArray>> headers;
     QByteArray body;
     bool hang = false; ///< never answer (timeout tests)
+    bool hold = false; ///< answer when the test calls `release`
     int delayMs = 0;   ///< answer this much later (requests in flight for a while)
     bool closeWithoutAnswer = false;
     qint64 declaredLength = -1; ///< overrides Content-Length (truncation tests)
@@ -60,6 +63,14 @@ public:
     QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1").arg(port()); }
     const QList<FakeRequest> &requests() const { return m_requests; }
     void close() { m_server.close(); }
+    /// Sends every answer held back so far (`FakeResponse::hold`).
+    void release()
+    {
+        const auto held = std::exchange(m_held, {});
+        for (const auto &send : held)
+            send();
+    }
+    qsizetype held() const { return m_held.size(); }
 
 private:
     struct Pending {
@@ -120,11 +131,15 @@ private:
         out += "Connection: close\r\n\r\n";
         if (request.method != "HEAD")
             out += response.body;
-        const auto send = [socket, out] {
+        const auto send = [socket = QPointer<QTcpSocket>(socket), out] {
+            if (!socket)
+                return;
             socket->write(out);
             socket->disconnectFromHost();
         };
-        if (response.delayMs > 0)
+        if (response.hold)
+            m_held.append(send);
+        else if (response.delayMs > 0)
             QTimer::singleShot(response.delayMs, socket, send);
         else
             send();
@@ -135,6 +150,7 @@ private:
     bool m_ok = false;
     QList<FakeRequest> m_requests;
     QHash<QTcpSocket *, QByteArray> m_buffers;
+    QList<std::function<void()>> m_held;
 };
 
 /// Honors a single `Range: bytes=a-b` the way the Panbooru server does (200 / 206 / 416).

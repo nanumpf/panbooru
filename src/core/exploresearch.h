@@ -62,6 +62,10 @@ SearchFilters filtersFromMap(const QVariantMap &map);
 QVariantMap filtersToMap(const SearchFilters &filters);
 /// The view's booru: its `booru`, "gelbooru" when empty or missing (views from before boorus).
 QString viewBooru(const QVariantMap &view);
+/// Whether the view searches every usable booru (`multi` of a `Workspace` view map; off when
+/// missing) and the boorus it leaves out (`leftOut`, normalized; empty when missing).
+bool viewMulti(const QVariantMap &view);
+QStringList viewLeftOut(const QVariantMap &view);
 /// The filters a view's results were fetched with: its `applied` map when that belongs to the
 /// view's current query, the defaults otherwise; either way on the view's booru (`viewBooru`).
 /// `view` is a `Workspace` view map.
@@ -87,11 +91,13 @@ QString loneTag(const QString &query);
 /// A safe workspace intersects the rating filter with General; a filter without General is empty.
 bool safeFilterEmpty(const SearchFilters &filters, bool safeMode);
 /// Saved-search body for the applied query: only the filters that differ from the defaults (a
-/// `booru` only when it isn't Gelbooru).
-QVariantMap savedSearchPayload(const QString &query, const SearchFilters &filters);
+/// `booru` only when it isn't Gelbooru). A Multi-Booru search adds `multi: true` and, when some
+/// are left out, `leftOut`; boorus left out mean nothing without `multi` and are not written.
+QVariantMap savedSearchPayload(const QString &query, const SearchFilters &filters,
+                               bool multi = false, const QStringList &leftOut = {});
 /// The gallery's selection scope for the view's results; `source` is the selection's kind
-/// ("gelbooru": a remote search), `booru` the booru it runs on.
-QVariantMap searchScope(const QString &query, const SearchFilters &filters);
+/// ("gelbooru": a remote search), `booru` the booru it runs on. `multi` adds `multi: true`.
+QVariantMap searchScope(const QString &query, const SearchFilters &filters, bool multi = false);
 /// Ratings to restrict the search to; empty when every rating is selected.
 QStringList ratingRestriction(const SearchFilters &filters);
 

@@ -4,7 +4,7 @@ import Panbooru
 
 // Right sidebar: details card over the tag card in one scrolling region, resizable from its left
 // edge. `reserved` is the width taken from the stage (animated by the viewer); the panel slides
-// with it. Scroll resets to the top when `post` changes.
+// with it. Scroll resets to the top for another post, not when the open one gains a copy.
 Item {
     id: root
 
@@ -18,6 +18,7 @@ Item {
     readonly property real maxWidth: 560
     signal tagActivated(string tag, string mode, var anchor)
     signal openOriginalPost()
+    signal openCopy(string id)
     signal widthEdited(real width)
 
     visible: reserved > 0.5 || open
@@ -26,7 +27,8 @@ Item {
     width: panelWidth - 8
     height: parent.height - 72
 
-    onPostChanged: flick.contentY = 0
+    readonly property string postId: post ? String(post.id) : ""
+    onPostIdChanged: flick.contentY = 0
 
     // Wheel over the panel's strip never reaches the stage, which would swipe or step posts: the
     // list's WheelScroller leaves horizontal swipes, overscroll at the ends and the margins around
@@ -59,6 +61,7 @@ Item {
                 post: root.post
                 fileSize: root.fileSize
                 onOpenOriginalPost: root.openOriginalPost()
+                onOpenCopy: id => root.openCopy(id)
             }
             TagPanel {
                 width: parent.width

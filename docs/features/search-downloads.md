@@ -130,7 +130,10 @@ whole life. It never falls back to another booru.
 - If the booru is switched off, removed, or its key is missing or rejected while the task runs, the
   task fails with a message that names the booru. Nothing else stops. `Retry` continues where it
   stopped once the booru is usable again. A removed booru stays failed until it is added again.
-- A safe workspace cannot start a download on a booru that has no General rating (rule34.xxx).
+- A safe workspace can only start a download on Gelbooru.
+- A Multi-Booru search can't be downloaded or added as a whole: `Download all…`, `Download…`, `Create
+  album` and the selection bar's `Select all` are not offered for it. The Select all shortcut selects
+  the loaded posts, and downloading or adding those works as usual.
 
 ### Paging
 

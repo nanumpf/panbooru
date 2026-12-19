@@ -405,6 +405,14 @@ private slots:
         QCOMPARE(r.code, QString("BAD_REQUEST"));
         QCOMPARE(r.message, QString("rule34.xxx was removed"));
         QCOMPARE(refused("HTTP://bad host", "cat").code, QString("BAD_REQUEST"));
+        // A Multi-Booru search never runs on just one of its boorus.
+        for (const char *source : {"gelbooru", "saved-search"}) {
+            QJsonObject body = importBody("favorite", source, "cat");
+            body.insert("multi", true);
+            r = svc::createImport(*backend, body);
+            QCOMPARE(r.code, QString("BAD_REQUEST"));
+            QCOMPARE(r.message, QString("A Multi-Booru search can't be added as a whole"));
+        }
         QCOMPARE(scalar(*backend, "select count(*) from collection_imports").toInt(), 0);
         QVERIFY(fake->requests.isEmpty());
         // The same query on TBIB without an OR group runs.

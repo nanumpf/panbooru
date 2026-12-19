@@ -84,6 +84,94 @@ private slots:
         m.setPosts(posts(30, 300, 600));
         QCOMPARE(int(spy.count()), signals_);
     }
+
+    // A Multi-Booru tile that gained a copy: only its row says that it changed.
+    void updatesPostsInPlace()
+    {
+        JustifiedRowsModel m;
+        m.setGeometry(1200, 190);
+        m.setPosts(posts(30));
+        const int row = m.rowForIndex(12);
+        QVERIFY(row > 0);
+        const QVariantList before = tilesOf(m, row);
+        const double height = m.totalHeight();
+        QSignalSpy reset(&m, &QAbstractItemModel::modelReset);
+        QSignalSpy inserted(&m, &QAbstractItemModel::rowsInserted);
+        QSignalSpy changed(&m, &QAbstractItemModel::dataChanged);
+
+        QVariantMap post = m.postAt(12);
+        post.insert("actId", "safebooru.org:7");
+        post.insert("mediaRef", "r:better");
+        post.insert("tags", QStringList{"better"});
+        QVariantMap same = m.postAt(20); // nothing a tile draws or looks up differs
+        same.insert("score", 5);
+        m.updatePosts({post, same, QVariantMap{{"id", "unknown"}}});
+
+        QCOMPARE(m.postAt(12), post);
+        QCOMPARE(m.postAt(20), same);
+        QCOMPARE(m.postCount(), 30);
+        QCOMPARE(m.indexOfId("p12"), 12);
+        QCOMPARE(m.totalHeight(), height);
+        QCOMPARE(reset.count(), 0);
+        QCOMPARE(inserted.count(), 0);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(changed.first().at(0).toModelIndex().row(), row);
+        QCOMPARE(changed.first().at(1).toModelIndex().row(), row);
+        const QVariantList after = tilesOf(m, row);
+        QCOMPARE(after.size(), before.size());
+        for (int i = 0; i < after.size(); ++i) {
+            const QVariantMap tile = after[i].toMap();
+            for (const char *key : {"index", "id", "x", "width", "height"})
+                QCOMPARE(tile.value(key), before[i].toMap().value(key));
+            if (tile.value("index").toInt() != 12)
+                continue;
+            const QVariantMap thin = tile.value("post").toMap();
+            QCOMPARE(thin.value("actId").toString(), QString("safebooru.org:7"));
+            QCOMPARE(thin.value("label").toString(), QString("better"));
+            // The same file: the thumbnail on screen stays.
+            QCOMPARE(thin.value("mediaRef").toString(), QString("r:12"));
+        }
+        // A width change lays out the same posts again.
+        m.setGeometry(900, 190);
+        QCOMPARE(m.postAt(12), post);
+    }
+
+    // The thumbnail on screen failed: the tile asks for the newest copy's.
+    void failedThumbnailTakesTheNewCopys()
+    {
+        JustifiedRowsModel m;
+        m.setGeometry(1200, 190);
+        m.setPosts(posts(30));
+        const int row = m.rowForIndex(12);
+        const auto thin = [&] {
+            for (const QVariant &tile : tilesOf(m, row))
+                if (tile.toMap().value("index").toInt() == 12)
+                    return tile.toMap().value("post").toMap();
+            return QVariantMap();
+        };
+        QVERIFY(!thin().contains("betterThumb"));
+        QVariantMap post = m.postAt(12);
+        post.insert("actId", "safebooru.org:7");
+        post.insert("mediaRef", "r:better");
+        post.insert("previewRef", "r:betterPreview");
+        m.updatePosts({post});
+        QCOMPARE(thin().value("mediaRef").toString(), QString("r:12"));
+        QVERIFY(!thin().contains("previewRef"));
+        QVERIFY(thin().value("betterThumb").toBool());
+
+        QSignalSpy changed(&m, &QAbstractItemModel::dataChanged);
+        m.useBetterThumb("p12");
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(changed.first().at(0).toModelIndex().row(), row);
+        QCOMPARE(thin().value("mediaRef").toString(), QString("r:better"));
+        QCOMPARE(thin().value("previewRef").toString(), QString("r:betterPreview"));
+        QVERIFY(!thin().contains("betterThumb"));
+        // Nothing newer, or no such post: nothing to say.
+        m.useBetterThumb("p12");
+        m.useBetterThumb("p11");
+        m.useBetterThumb("unknown");
+        QCOMPARE(changed.count(), 1);
+    }
 };
 
 QTEST_GUILESS_MAIN(TstJustifiedRowsModel)

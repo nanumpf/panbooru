@@ -614,6 +614,9 @@ std::optional<Result> CollectionImportService::refusal(const QJsonObject &draft)
     const QString source = draft.value(QStringLiteral("source")).toString();
     if (source != QLatin1String("gelbooru") && source != QLatin1String("saved-search"))
         return std::nullopt;
+    // It would run on one of its boorus only.
+    if (draft.value(QStringLiteral("multi")).toBool())
+        return Result::badRequest(QStringLiteral("A Multi-Booru search can't be added as a whole"));
     const std::optional<QString> booru =
         core::normalizedBooru(draft.value(QStringLiteral("booru")).toString());
     if (!booru)

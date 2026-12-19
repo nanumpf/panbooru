@@ -38,6 +38,9 @@ struct SelectionQuery {
     /// Native: the booru a remote search runs on (core::PostKey::booru). In request bodies only
     /// when it isn't Gelbooru.
     QString booru = kGelbooru;
+    /// Native: a Multi-Booru search. It has no whole-search actions, so `selectLoaded` selects the
+    /// loaded posts for it and never keeps the query.
+    bool multi = false;
 
     bool operator==(const SelectionQuery &) const = default;
 };

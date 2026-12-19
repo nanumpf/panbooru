@@ -358,6 +358,37 @@ DELETE FROM tag_safety;
 DELETE FROM tag_safety_warmup;
 )SQL";
 
+// v14: Multi-Booru. A saved search remembers whether it asks every usable booru (`multi`) and the
+// boorus left out (`left_out`: booru ids, sorted, comma-separated; empty when none or when multi is
+// 0). Both are part of the search's identity, so the unique index gains them; existing rows keep
+// 0 and '' and stay unique. `tag_matches` holds which tag of a booru stands for a typed one; the
+// evidence tables are for matches learned from posts that two boorus share.
+const char *const kV14 = R"SQL(
+ALTER TABLE saved_searches ADD COLUMN multi integer not null default 0;
+ALTER TABLE saved_searches ADD COLUMN left_out text not null default '';
+DROP INDEX saved_searches_applied;
+CREATE UNIQUE INDEX saved_searches_applied
+	ON saved_searches (query, rating, media, sort, posted_from, posted_to, booru, multi, left_out);
+CREATE TABLE tag_matches (
+	source text not null,          -- booru id
+	name text not null,            -- the typed tag
+	match text,                    -- the booru's tag; NULL: missing
+	how text not null,             -- 'user' | 'same' | 'folded' | 'qualifier' | 'learned' | 'missing'
+	checked_at integer not null,
+	primary key (source, name)
+);
+-- The rows of the name '' are no typed tag's: `posts` counts the files that have `candidate`
+-- there. A candidate's first row for a name takes its `against` from them (TagMatcher).
+CREATE TABLE tag_evidence (
+	source text not null, name text not null,
+	candidate text not null,       -- a tag of the booru; '' counts the shared files themselves
+	posts integer not null,        -- shared files with `name` (and `candidate` there)
+	against integer not null default 0, -- those without `name` (and `candidate` there) since
+	primary key (source, name, candidate)
+);
+CREATE TABLE tag_evidence_posts (source text not null, md5 text not null, primary key (source, md5));
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -374,6 +405,7 @@ const QList<Migration> &all()
         {11, QString(), &decodeTagsStep},
         {12, QString::fromUtf8(kV12), &fillItemColumns},
         {13, QString::fromUtf8(kV13)},
+        {14, QString::fromUtf8(kV14)},
     };
     return list;
 }

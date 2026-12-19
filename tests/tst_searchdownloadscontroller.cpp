@@ -157,6 +157,11 @@ private slots:
         QCOMPARE(r.value("postedFrom").toString(), QStringLiteral("2024-01-01"));
         QVERIFY(!r.value("timeZone").toString().isEmpty());
         QVERIFY(!r.contains("sort"));
+        QVERIFY(!r.contains("multi"));
+        // A Multi-Booru view says so, and the service refuses it.
+        QVariantMap multi = view;
+        multi.insert("multi", true);
+        QCOMPARE(c.viewRequest(multi).value("multi").toBool(), true);
     }
 
     void folderFor()

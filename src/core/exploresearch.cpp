@@ -116,6 +116,16 @@ QString viewBooru(const QVariantMap &view)
     return booruOrGelbooru(view.value("booru").toString());
 }
 
+bool viewMulti(const QVariantMap &view)
+{
+    return view.value("multi").toBool();
+}
+
+QStringList viewLeftOut(const QVariantMap &view)
+{
+    return normalizedBoorus(stringList(view.value("leftOut")));
+}
+
 SearchFilters viewFilters(const QVariantMap &view)
 {
     SearchFilters f = defaultSearchFilters();
@@ -227,7 +237,8 @@ bool safeFilterEmpty(const SearchFilters &f, bool safeMode)
            && !f.rating.contains(QLatin1String("General"));
 }
 
-QVariantMap savedSearchPayload(const QString &query, const SearchFilters &f)
+QVariantMap savedSearchPayload(const QString &query, const SearchFilters &f, bool multi,
+                               const QStringList &leftOut)
 {
     QVariantMap out{{"query", query.trimmed()}};
     if (f.rating.size() < exploreRatingChoices().size())
@@ -242,10 +253,15 @@ QVariantMap savedSearchPayload(const QString &query, const SearchFilters &f)
         out.insert("postedTo", f.postedTo);
     if (f.booru != kGelbooru)
         out.insert("booru", f.booru);
+    if (multi) {
+        out.insert("multi", true);
+        if (const QStringList left = normalizedBoorus(leftOut); !left.isEmpty())
+            out.insert("leftOut", left);
+    }
     return out;
 }
 
-QVariantMap searchScope(const QString &query, const SearchFilters &f)
+QVariantMap searchScope(const QString &query, const SearchFilters &f, bool multi)
 {
     QVariantMap scope{{"source", QStringLiteral("gelbooru")},
                       {"sourceAlbumId", QString()},
@@ -259,6 +275,8 @@ QVariantMap searchScope(const QString &query, const SearchFilters &f)
         scope.insert("postedFrom", f.postedFrom);
     if (!f.postedTo.isEmpty())
         scope.insert("postedTo", f.postedTo);
+    if (multi)
+        scope.insert("multi", true);
     return scope;
 }
 

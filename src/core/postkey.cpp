@@ -35,6 +35,18 @@ std::optional<QString> normalizedBooru(const QString &text)
     return std::nullopt;
 }
 
+QStringList normalizedBoorus(const QStringList &texts)
+{
+    QStringList out;
+    for (const QString &text : texts) {
+        if (text.trimmed().isEmpty())
+            continue;
+        if (const auto booru = normalizedBooru(text); booru && !out.contains(*booru))
+            out.append(*booru);
+    }
+    return out;
+}
+
 QStringList idsOnBooru(const QStringList &keys, const QString &booru)
 {
     QStringList out;
@@ -44,6 +56,12 @@ QStringList idsOnBooru(const QStringList &keys, const QString &booru)
             out << post.id;
     }
     return out;
+}
+
+QString actedKey(const QVariantMap &post)
+{
+    const QString acted = post.value(QStringLiteral("actId")).toString();
+    return acted.isEmpty() ? post.value(QStringLiteral("id")).toString() : acted;
 }
 
 QString postPageUrl(const PostKey &post)

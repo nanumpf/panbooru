@@ -6,6 +6,7 @@
 #include "core/postkey.h"
 
 #include <QJSValue>
+#include <QJsonObject>
 #include <QObject>
 #include <QQmlEngine>
 #include <QSet>
@@ -16,8 +17,6 @@
 #include <QVariantMap>
 
 #include <optional>
-
-class QJsonObject;
 
 /// Typed face of the source routes (search, autocomplete, date bounds, tags, post by key,
 /// rate-limit status) plus the saved-search probe the explore page needs for its bookmark button.
@@ -39,6 +38,18 @@ class QJsonObject;
 ///       `ok` is false. Posts are the backend post objects (id, tags, width, height, rating, ...).
 ///       `code` is the backend's error code ("" when ok). `fetched`: the posts the booru's page
 ///       held before the local reply check dropped any (another booru); -1 when it does not say.
+///       `extra`: `dropped`, the md5s of the posts that check dropped.
+///   searchMatched(query, page, ratings, blacklist, booru, matched) -> token; searchFinished
+///       `search` with the query's tags matched for the booru (SourceService::searchMatchedOn).
+///       `extra` gains `tagsUsed` ({typed: used}, "" for a tag left out) and `matched`, to pass
+///       back for the other pages of the same result; with BOORU_MISSING_TAG it holds `tagsUsed`
+///       and `missing`.
+///   setTagMatch(booru, name, match)     -> token; tagMatchSaved(token, ok)
+///       Stores the user's correction: `match` is `booru`'s tag for `name` in later matched
+///       searches, "" removes it (TagMatcher::setUserMatch). Not `ok`: refused or not stored.
+///   learnFromCopies(reference, others)
+///       One file on several boorus, each copy as {booru, md5, tags}; `reference` is the default
+///       booru's. Teaches the other boorus' tag names (TagMatcher::learn); no answer, no request.
 ///   countPosts(query, ratings, booru)   -> token; countFinished(token, ok, total)
 ///       Gelbooru's total for the search without any blacklist terms (one post fetched, no
 ///       retries). Explore compares it with its page's total ("Blacklist on, 312 hidden").
@@ -90,6 +101,11 @@ public:
     int search(const QString &query, int page, const QVariant &ratings,
                const panbooru::core::BlacklistList &blacklist,
                const QString &booru = panbooru::core::kGelbooru);
+    Q_INVOKABLE int searchMatched(const QString &query, int page, const QVariant &ratings,
+                                  const panbooru::core::BlacklistList &blacklist,
+                                  const QString &booru, const QVariantMap &matched = {});
+    Q_INVOKABLE int setTagMatch(const QString &booru, const QString &name, const QString &match);
+    Q_INVOKABLE void learnFromCopies(const QVariantMap &reference, const QVariantList &others);
     int countPosts(const QString &query, const QVariant &ratings = QVariant(),
                    const QString &booru = panbooru::core::kGelbooru);
     Q_INVOKABLE int suggest(const QString &value,
@@ -110,7 +126,9 @@ public:
 
 signals:
     void searchFinished(int token, bool ok, const QVariantList &posts, double total,
-                        const QString &message, const QString &code, int fetched);
+                        const QString &message, const QString &code, int fetched,
+                        const QVariantMap &extra);
+    void tagMatchSaved(int token, bool ok);
     void countFinished(int token, bool ok, double total);
     void suggestionsReady(int token, const QVariantList &suggestions);
     void dateBoundsFinished(int token, bool ok, const QVariantMap &bounds, const QString &code);
@@ -135,6 +153,8 @@ private:
         QStringList ratings;
         qint64 page = 0;
         std::optional<panbooru::core::BlacklistList> blacklist;
+        bool matchTags = false; ///< `searchMatched`
+        QJsonObject matched;
     };
     void sendSearch(int token, const SearchArgs &args, int attempt);
     static bool isTransient(const panbooru::backend::Result &r);

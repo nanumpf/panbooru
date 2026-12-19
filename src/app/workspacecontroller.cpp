@@ -48,6 +48,7 @@ struct RowSignature {
     qsizetype postCount;
     bool active;
     QString booru;
+    bool multi;
     bool operator==(const RowSignature &) const = default;
 };
 
@@ -57,7 +58,7 @@ RowSignature signatureOf(const ExplorationView &view, const QString &activeId)
             view.mode,         view.postId,
             view.total,        view.furthest,
             view.posts.size(), view.id == activeId,
-            view.booru};
+            view.booru,        view.multi};
 }
 
 qint64 nowMs()
@@ -90,7 +91,8 @@ QHash<int, QByteArray> WorkspaceViewsModel::roleNames() const
             {ProgressKnownRole, "progressKnown"},
             {ProgressTitleRole, "progressTitle"},
             {ScrollRole, "scroll"},
-            {BooruRole, "booru"}};
+            {BooruRole, "booru"},
+            {MultiRole, "multi"}};
 }
 
 QVariant WorkspaceViewsModel::data(const QModelIndex &index, int role) const
@@ -142,6 +144,8 @@ QVariant WorkspaceViewsModel::data(const QModelIndex &index, int role) const
         return view.scroll;
     case BooruRole:
         return booruOrGelbooru(view.booru);
+    case MultiRole:
+        return view.multi;
     }
     return {};
 }
@@ -701,9 +705,38 @@ void WorkspaceController::apply(const NavigationState &next)
     persist();
 }
 
+void WorkspaceController::rememberHashes(const QList<panbooru::core::CheckpointView> &views)
+{
+    if (!m_backend)
+        return;
+    // Thread-safe; lets a restored post of another booru be recognized as saved without a search.
+    panbooru::backend::PostHashes &hashes = m_backend->postHashes();
+    for (const auto &view : views)
+        for (const QJsonValue &value : view.posts) {
+            const QJsonObject post = value.toObject();
+            const QString md5 = post.value("md5").toString();
+            if (md5.isEmpty())
+                continue;
+            // A Multi-Booru tile is looked up and saved by its acted copy, and its file may have
+            // been saved under any other copy's key.
+            QStringList keys{post.value("id").toString()};
+            const auto add = [&keys](const QString &key) {
+                if (!key.isEmpty() && !keys.contains(key))
+                    keys.append(key);
+            };
+            add(post.value("actId").toString());
+            for (const QJsonValue &copy : post.value("copies").toArray())
+                add(copy.toObject().value("id").toString());
+            for (const QString &key : std::as_const(keys))
+                hashes.remember(key, md5);
+        }
+}
+
 void WorkspaceController::showWorkspace(const std::optional<WorkspaceCheckpoint> &checkpoint)
 {
     const bool empty = !checkpoint || checkpoint->views.isEmpty();
+    if (!empty)
+        rememberHashes(checkpoint->views);
     m_applyingShared = true;
     const int side = m_nav.side;
     m_nav = empty ? createNavigation()
@@ -768,6 +801,8 @@ QVariantMap WorkspaceController::viewMap(const ExplorationView &view) const
     map.insert("applied",
                view.applied ? QVariant(appliedToJson(*view.applied).toVariantMap()) : QVariant());
     map.insert("booru", booruOrGelbooru(view.booru));
+    map.insert("multi", view.multi);
+    map.insert("leftOut", view.leftOut);
     return map;
 }
 
@@ -820,7 +855,17 @@ QString WorkspaceController::newPostView(const QString &postKey, bool background
 
 QString WorkspaceController::branchTag(const QString &tag)
 {
-    return newView(tag, true, booruOrGelbooru(activeView(m_nav).booru));
+    const bool multi = activeView(m_nav).multi;
+    const QStringList leftOut = activeView(m_nav).leftOut;
+    const QString id = newView(tag, true, booruOrGelbooru(activeView(m_nav).booru));
+    if (multi || !leftOut.isEmpty()) {
+        updateView(id, [&](ExplorationView &view) {
+            view.multi = multi;
+            view.leftOut = leftOut;
+        });
+        persist();
+    }
+    return id;
 }
 
 void WorkspaceController::chooseView(const QString &id)
@@ -881,8 +926,10 @@ QVariantMap WorkspaceController::reopenClosed()
         emit closedAlbumReopened(entry.album.id);
         return {{"kind", "album"}, {"id", entry.album.id}};
     }
-    if (indexOfView(m_nav, entry.view.id) < 0)
+    if (indexOfView(m_nav, entry.view.id) < 0) {
+        rememberHashes({entry.view});
         m_nav.views.prepend(explorationViews({entry.view}).first());
+    }
     chooseView(entry.view.id);
     return {{"kind", "view"}, {"id", entry.view.id}};
 }
@@ -926,6 +973,34 @@ void WorkspaceController::setApplied(const QString &viewId, const QVariantMap &a
     persist();
 }
 
+namespace
+{
+
+/// The view loses the posts and what hangs on them (a view's source of posts changed); its query,
+/// filters and posted days stay.
+void dropResults(ExplorationView &view)
+{
+    view.posts = QJsonArray();
+    view.mode = ViewMode::Gallery;
+    view.postId.reset();
+    view.scroll = 0;
+    view.scrollAnchor.reset();
+    view.furthest.reset();
+    view.total.reset();
+    view.lastViewedId.reset();
+}
+
+} // namespace
+
+void WorkspaceController::forgetResults(const QString &viewId)
+{
+    m_resultPages.remove(viewId);
+    m_filledResults.remove(viewId);
+    m_resultTags.remove(viewId);
+    if (m_heldBack && m_heldBack->viewId == viewId)
+        m_heldBack.reset();
+}
+
 void WorkspaceController::setViewBooru(const QString &viewId, const QString &booru)
 {
     const int index = indexOfView(m_nav, viewId);
@@ -939,22 +1014,47 @@ void WorkspaceController::setViewBooru(const QString &viewId, const QString &boo
             view.applied->fromId.reset();
             view.applied->toId.reset();
         }
-        view.posts = QJsonArray();
-        view.mode = ViewMode::Gallery;
-        view.postId.reset();
-        view.scroll = 0;
-        view.scrollAnchor.reset();
-        view.furthest.reset();
-        view.total.reset();
-        view.lastViewedId.reset();
+        dropResults(view);
     });
-    m_resultPages.remove(viewId);
-    m_filledResults.remove(viewId);
-    m_resultTags.remove(viewId);
-    if (m_heldBack && m_heldBack->viewId == viewId)
-        m_heldBack.reset();
+    forgetResults(viewId);
     persist();
     emit viewBooruChanged(viewId);
+    emit postsChanged(viewId);
+}
+
+void WorkspaceController::setViewMulti(const QString &viewId, bool multi)
+{
+    const int index = indexOfView(m_nav, viewId);
+    if (index < 0 || m_nav.views.at(index).multi == multi)
+        return;
+    changeMultiState(viewId, [&](ExplorationView &view) { view.multi = multi; });
+}
+
+void WorkspaceController::setViewLeftOut(const QString &viewId, const QStringList &boorus)
+{
+    const int index = indexOfView(m_nav, viewId);
+    const QStringList next = normalizedBoorus(boorus);
+    if (index < 0 || m_nav.views.at(index).leftOut == next)
+        return;
+    changeMultiState(viewId, [&](ExplorationView &view) { view.leftOut = next; });
+}
+
+void WorkspaceController::changeMultiState(const QString &viewId,
+                                           const std::function<void(ExplorationView &)> &change)
+{
+    updateView(viewId, [&](ExplorationView &view) {
+        change(view);
+        // The posts came from the old set of boorus, and resolved posted days are post ids of one
+        // booru: both go, as with `setViewBooru`; the query, filters and posted days stay.
+        if (view.applied) {
+            view.applied->fromId.reset();
+            view.applied->toId.reset();
+        }
+        dropResults(view);
+    });
+    forgetResults(viewId);
+    persist();
+    emit viewMultiChanged(viewId);
     emit postsChanged(viewId);
 }
 
@@ -1160,9 +1260,13 @@ void WorkspaceController::storeViewPosts(const QString &viewId, const QVariantLi
 
 void WorkspaceController::appendPosts(const QVariantList &posts)
 {
-    const QString id = m_nav.activeId;
+    appendViewPosts(QString(m_nav.activeId), posts); // a copy: the active view may change
+}
+
+void WorkspaceController::appendViewPosts(const QString &viewId, const QVariantList &posts)
+{
     bool changed = false;
-    updateView(id, [&](ExplorationView &view) {
+    updateView(viewId, [&](ExplorationView &view) {
         QSet<QString> seen;
         for (const QJsonValue &post : view.posts)
             seen.insert(post.toObject().value("id").toString());
@@ -1178,7 +1282,46 @@ void WorkspaceController::appendPosts(const QVariantList &posts)
     });
     persist();
     if (changed)
-        emit postsChanged(id);
+        emit postsChanged(viewId);
+}
+
+void WorkspaceController::updateViewPosts(const QString &viewId, const QVariantList &posts)
+{
+    QHash<QString, QJsonObject> byId;
+    for (const QVariant &post : posts) {
+        const QJsonObject object = postToJson(post);
+        if (visible(object))
+            byId.insert(object.value("id").toString(), object);
+    }
+    bool changed = false;
+    updateView(viewId, [&](ExplorationView &view) {
+        for (qsizetype i = 0; i < view.posts.size() && !byId.isEmpty(); ++i) {
+            const QJsonObject before = view.posts.at(i).toObject();
+            const auto it = byId.find(before.value("id").toString());
+            if (it == byId.end())
+                continue;
+            // The same file: a size learned by `rememberPostFileSize` still holds.
+            if (before.contains("fileSize") && !it->contains("fileSize"))
+                it->insert("fileSize", before.value("fileSize"));
+            view.posts.replace(i, *it);
+            byId.erase(it);
+            changed = true;
+        }
+    });
+    if (!changed)
+        return;
+    persist();
+    emit postsChanged(viewId);
+}
+
+void WorkspaceController::clearViewPosts(const QString &viewId)
+{
+    const int index = indexOfView(m_nav, viewId);
+    if (index < 0 || m_nav.views.at(index).posts.isEmpty())
+        return;
+    updateView(viewId, [](ExplorationView &view) { view.posts = QJsonArray(); });
+    persist();
+    emit postsChanged(viewId);
 }
 
 void WorkspaceController::rememberPostFileSize(const QString &postId, double fileSize)

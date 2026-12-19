@@ -41,6 +41,7 @@ public:
         ProgressTitleRole,
         ScrollRole,
         BooruRole,
+        MultiRole,
     };
     explicit WorkspaceViewsModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
 
@@ -80,10 +81,10 @@ private:
 /// - `error`: last failed picker action; `saveFailed`: checkpoint too large to store; `busy`
 /// - `views`: QAbstractListModel for the sidebar, one row per open view, in sidebar order.
 ///   Roles: `id, query, title, sort, active, mode ("gallery"|"viewer"), postId, total, furthest,
-///   postCount, progressPercent (-1 = none), progressKnown, progressTitle, scroll, booru`
+///   postCount, progressPercent (-1 = none), progressKnown, progressTitle, scroll, booru, multi`
 /// - `activeId`, `activeView`: the active view as a map `{id, query, sort, mode, postId, scroll,
 ///   scrollAnchor: {id, offset}|null, furthest, total, lastViewedId, postCount, position,
-///   applied|null, booru}`
+///   applied|null, booru, multi, leftOut[]}`
 ///   (no posts; use `postsFor`). `position` is the 1-based viewer position, 0 in the gallery.
 /// - `viewCount`, `canGoBack`, `canGoForward`, `closedCount`
 ///
@@ -96,6 +97,14 @@ private:
 /// `setViewBooru(viewId, booru)` moves a view to another booru: query, filters and posted days
 /// stay; the post ids of the old booru (resolved posted days, posts, viewer post, scroll anchor,
 /// progress, result paging) go. It starts no search; the caller does.
+///
+/// ## Multi-Booru
+/// A view also remembers whether it searches every usable booru at once (`multi`, off for new
+/// views and for views from before it) and the boorus left out of that search (`leftOut`, booru
+/// ids; kept while `multi` is off). Views opened from a view (`branchTag`) copy both.
+/// `setViewMulti(viewId, multi)` and `setViewLeftOut(viewId, boorus)` change them like
+/// `setViewBooru`: query, filters and posted days stay, posts and what depends on them go, no
+/// search starts. `viewMultiChanged(viewId)` follows either, and `postsChanged` too.
 ///
 /// ## Navigation (all return nothing unless noted; every change is checkpointed)
 /// - `startSearch()`: new blank active view (front of the list), `newView(query, background,
@@ -127,6 +136,9 @@ private:
 /// - `storePosts(posts)` replaces the active view's posts; `storeViewPosts(viewId, posts)` fills a
 ///   view that is still empty; `appendPosts(posts)` adds unseen ids to the active view;
 ///   `rememberPostFileSize(postId, bytes)`
+/// - For a Multi-Booru feed, which belongs to one view whichever is active (C++ only):
+///   `appendViewPosts(viewId, posts)`, `updateViewPosts(viewId, posts)` (replaces the stored post
+///   with the same id in place; unknown ids are ignored), `clearViewPosts(viewId)`
 /// - Result paging, session only: `resultPage(viewId, loadedCount, pageSize)`,
 ///   `rememberResultPage`, `resultsFilled`, `rememberResultsFilled`, `resultTagsFor`,
 ///   `rememberResultTags`
@@ -230,6 +242,9 @@ public:
     Q_INVOKABLE void hideViewer();
     Q_INVOKABLE void setApplied(const QString &viewId, const QVariantMap &applied);
     Q_INVOKABLE void setViewBooru(const QString &viewId, const QString &booru);
+    Q_INVOKABLE void setViewMulti(const QString &viewId, bool multi);
+    /// Unknown text is dropped; the rest is normalized (panbooru::core::normalizedBoorus).
+    Q_INVOKABLE void setViewLeftOut(const QString &viewId, const QStringList &boorus);
     Q_INVOKABLE QVariantMap viewById(const QString &id) const;
 
     // --- progress and scroll ---
@@ -250,6 +265,9 @@ public:
     Q_INVOKABLE void storePosts(const QVariantList &posts);
     Q_INVOKABLE void storeViewPosts(const QString &viewId, const QVariantList &posts);
     Q_INVOKABLE void appendPosts(const QVariantList &posts);
+    void appendViewPosts(const QString &viewId, const QVariantList &posts);
+    void updateViewPosts(const QString &viewId, const QVariantList &posts);
+    void clearViewPosts(const QString &viewId);
     Q_INVOKABLE void rememberPostFileSize(const QString &postId, double fileSize);
     Q_INVOKABLE int resultPage(const QString &viewId, int loadedCount, int pageSize) const;
     Q_INVOKABLE void rememberResultPage(const QString &viewId, int page);
@@ -284,6 +302,8 @@ signals:
     void postsChanged(const QString &viewId);
     /// `setViewBooru` moved the view to another booru.
     void viewBooruChanged(const QString &viewId);
+    /// `setViewMulti` or `setViewLeftOut` changed something.
+    void viewMultiChanged(const QString &viewId);
     void notice(const QString &message);
     void progressMoved(const QString &viewId, int from, int to);
     void closedAlbumReopened(const QString &albumId);
@@ -324,12 +344,19 @@ private:
 
     // state
     void apply(const panbooru::core::NavigationState &next);
+    /// Changes the Multi-Booru state of a view: drops its posts and result paging, checkpoints,
+    /// announces `viewMultiChanged` and `postsChanged`.
+    void changeMultiState(const QString &viewId,
+                          const std::function<void(panbooru::core::ExplorationView &)> &change);
+    /// Forgets the session-only result paging of a view and a held-back page of it.
+    void forgetResults(const QString &viewId);
     /// The booru new views take: the registry's default for this workspace, else Gelbooru. As
     /// stored on a view (empty for Gelbooru).
     QString defaultBooru() const;
     /// Puts the views of `m_nav` that `before` lacks (blank views made by core navigation) on
     /// the default booru.
     void placeNewViews(const QStringList &before);
+    void rememberHashes(const QList<panbooru::core::CheckpointView> &views);
     void showWorkspace(const std::optional<panbooru::core::WorkspaceCheckpoint> &checkpoint);
     void persist();
     void trackProgress();

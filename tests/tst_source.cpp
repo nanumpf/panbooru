@@ -254,6 +254,90 @@ class TstSource : public QObject
         return queryOf(r).queryItemValue("tags", QUrl::FullyDecoded);
     }
 
+    /// A booru with the tags `tags`; it answers a search with the page `posts` has for its tags.
+    struct MatchSite {
+        QHash<QString, qint64> tags; ///< name -> post count
+        QHash<QString, QByteArray> posts; ///< tags sent -> reply, an empty page without one
+        int tagStatus = 200, postStatus = 200;
+        bool holdTags = false;
+        FakeHttpServer server{[this](const FakeRequest &r) { return answer(r); }};
+
+        FakeResponse answer(const FakeRequest &r) const
+        {
+            const QUrlQuery q = queryOf(r);
+            if (r.target.startsWith("/autocomplete.php"))
+                return FakeResponse::json(200, "[]");
+            FakeResponse out;
+            if (q.queryItemValue("s") == "tag") {
+                const QString name = q.queryItemValue("name", QUrl::FullyDecoded);
+                out = xmlResponse(tags.contains(name) ? xmlTags({{name, 0, tags.value(name)}})
+                                                      : xmlTags({}));
+                out.status = tagStatus;
+                out.hold = holdTags;
+            } else {
+                out = xmlResponse(posts.value(tagsSent(r), xmlPosts(0, {})));
+                out.status = postStatus;
+            }
+            return out;
+        }
+        static QByteArray page(int id, const QString &tags)
+        {
+            return xmlPosts(1, {xmlPost("safebooru.org", id, "g", tags,
+                                        QStringLiteral("%1").arg(id, 32, 10, QLatin1Char('0')))});
+        }
+        QStringList searches() const { return asked("post", "tags"); }
+        QStringList lookups() const { return asked("tag", "name"); }
+        QStringList asked(const QString &kind, const QString &value) const
+        {
+            QStringList out;
+            for (const FakeRequest &r : server.requests())
+                if (queryOf(r).queryItemValue("s") == kind)
+                    out << queryOf(r).queryItemValue(value, QUrl::FullyDecoded);
+            return out;
+        }
+    };
+    /// Stores `match` for `name` ("": missing) on `booru`.
+    static void know(TestBackend &tb, const QString &name, const QString &match,
+                     const QString &booru = "safebooru.org")
+    {
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("insert or replace into tag_matches (source, name, match, how, checked_at) "
+                      "values (?, ?, ?, ?, ?)");
+            q.addBindValue(booru);
+            q.addBindValue(name);
+            q.addBindValue(match.isEmpty() ? QVariant(QMetaType::fromType<QString>())
+                                           : QVariant(match));
+            q.addBindValue(match.isEmpty() ? "missing" : "folded");
+            q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+            QVERIFY(q.exec());
+        });
+    }
+    static int stored(TestBackend &tb)
+    {
+        int rows = -1;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            if (q.exec("select count(*) from tag_matches") && q.next())
+                rows = q.value(0).toInt();
+        });
+        return rows;
+    }
+    static Result searchMatched(TestBackend &tb, const QString &query,
+                                const panbooru::core::BlacklistList &blacklist = {},
+                                qint64 page = 0, const QJsonObject &matched = {},
+                                const QString &booru = "safebooru.org")
+    {
+        return awaitReply([&](Reply reply) {
+            tb.svc<SourceService>()->searchMatchedOn(booru, query, {}, page, blacklist,
+                                                     std::move(reply), matched);
+        });
+    }
+    static QJsonObject tagsUsed(const Result &r)
+    {
+        return r.data.toObject().value("tagsUsed").toObject();
+    }
+
 private slots:
     void searchShapeAndWire()
     {
@@ -1265,6 +1349,44 @@ private slots:
         QVERIFY(!queryOf(req).hasQueryItem("api_key"));
     }
 
+    // Posts carry their md5; the reply names the md5 of every post the local check removed.
+    void otherBooruPostsCarryMd5AndDroppedNamesTheRest()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        addBooru(tb, server, "safebooru.org");
+        const panbooru::core::BlacklistList list{{"lake"}, {}};
+        const Result r = searchOn(tb, "safebooru.org", "sky", {}, list);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        const QJsonObject data = r.data.toObject();
+        const QJsonArray posts = data.value("posts").toArray();
+        QCOMPARE(posts.size(), 2);
+        QCOMPARE(posts.at(0).toObject().value("md5").toString(),
+                 QString("44b684d3e13469bfcaefe087bf43983c"));
+        QCOMPARE(posts.at(1).toObject().value("md5").toString(),
+                 QString("8e575b77892425359b42c23566568baa"));
+        QCOMPARE(data.value("dropped").toArray(), QJsonArray{"4ab23bae20ed743e137af8213e9a4ab5"});
+        QCOMPARE(data.value("fetched").toInt(), 3);
+    }
+
+    void gelbooruPostsCarryMd5AndNoDropped()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return FakeResponse::json(200, fixture("posts.json"));
+        });
+        attach(tb, server);
+        const auto r = searchOn(tb, "gelbooru", "video");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QVERIFY(!r.data.toObject().contains("dropped"));
+        const QJsonArray posts = r.data.toObject().value("posts").toArray();
+        QVERIFY(!posts.isEmpty());
+        QCOMPARE(posts.first().toObject().value("md5").toString(),
+                 QString("0a1b2c3d4e5f60718293a4b5c6d7e8f9"));
+    }
+
     void gelbooruPostsRememberTheirMd5()
     {
         TestBackend tb;
@@ -1474,6 +1596,338 @@ private slots:
         r = searchOn(tb, "safebooru.org", "flower", {}, list);
         QCOMPARE(postIds(r), (QStringList{"safebooru.org:1", "safebooru.org:3"}));
         QCOMPARE(tagsSent(server.requests().last()), QString("flower"));
+    }
+
+    // ---- searches with matched tags ----------------------------------------------------------
+
+    void knownTagsTakeOneSearch()
+    {
+        TestBackend tb;
+        MatchSite site;
+        site.posts = {{"hatsune_miku -clouds sort:score", MatchSite::page(1, "hatsune_miku")}};
+        addBooru(tb, site.server, "safebooru.org");
+        know(tb, "miku", "hatsune_miku");
+        know(tb, "sky", "clouds");
+        know(tb, "gone", "");
+        const Result r = searchMatched(tb, "miku -sky -gone sort:score");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(postIds(r), QStringList{"safebooru.org:1"});
+        QCOMPARE(tagsUsed(r),
+                 (QJsonObject{{"miku", "hatsune_miku"}, {"sky", "clouds"}, {"gone", ""}}));
+        QCOMPARE(site.server.requests().size(), 1);
+    }
+
+    void unknownTagIsSearchedAgainWithItsMatch()
+    {
+        TestBackend tb;
+        MatchSite site;
+        site.tags = {{"hatsune_miku", 5}};
+        site.posts = {{"hatsune-miku cat", MatchSite::page(1, "cat")},
+                      {"hatsune_miku cat", MatchSite::page(2, "hatsune_miku cat")}};
+        site.holdTags = true;
+        addBooru(tb, site.server, "safebooru.org");
+        know(tb, "kitty", "cat");
+        int replies = 0;
+        Result r;
+        tb.svc<SourceService>()->searchMatchedOn("safebooru.org", "hatsune-miku kitty", {}, 0,
+                                                 panbooru::core::BlacklistList(),
+                                                 [&](const Result &result) {
+                                                     ++replies;
+                                                     r = result;
+                                                 });
+        // Both are out at once; the answer to the typed search is held.
+        QTRY_COMPARE(site.server.held(), 1);
+        QTRY_COMPARE(site.searches(), QStringList{"hatsune-miku cat"});
+        QTest::qWait(100);
+        QCOMPARE(replies, 0);
+        site.holdTags = false;
+        site.server.release();
+        QTRY_COMPARE(replies, 1);
+        QCOMPARE(postIds(r), QStringList{"safebooru.org:2"});
+        QCOMPARE(site.searches(), (QStringList{"hatsune-miku cat", "hatsune_miku cat"}));
+        QCOMPARE(tagsUsed(r), (QJsonObject{{"hatsune-miku", "hatsune_miku"}, {"kitty", "cat"}}));
+        QTest::qWait(50);
+        QCOMPARE(replies, 1);
+        // Known from now on.
+        QVERIFY(searchMatched(tb, "hatsune-miku").ok);
+        QCOMPARE(site.searches().mid(2), QStringList{"hatsune_miku"});
+    }
+
+    void unknownTagWithTheSameNameKeepsTheFirstAnswer()
+    {
+        TestBackend tb;
+        MatchSite site;
+        site.tags = {{"sky", 5}};
+        site.posts = {{"sky", MatchSite::page(1, "sky")}};
+        addBooru(tb, site.server, "safebooru.org");
+        const Result r = searchMatched(tb, "sky");
+        QCOMPARE(postIds(r), QStringList{"safebooru.org:1"});
+        QCOMPARE(tagsUsed(r), (QJsonObject{{"sky", "sky"}}));
+        QCOMPARE(site.searches(), QStringList{"sky"});
+        QCOMPARE(site.lookups(), QStringList{"sky"});
+    }
+
+    // The booru can't be asked for the tag: searched as typed, and not held again the next time.
+    void failedLookupKeepsTheTypedSearch()
+    {
+        TestBackend tb;
+        MatchSite site;
+        site.tagStatus = 404;
+        site.posts = {{"sky", MatchSite::page(1, "sky")}};
+        addBooru(tb, site.server, "safebooru.org");
+        for (int i = 0; i < 2; ++i) {
+            const Result r = searchMatched(tb, "sky");
+            QCOMPARE(postIds(r), QStringList{"safebooru.org:1"});
+            QCOMPARE(tagsUsed(r), (QJsonObject{{"sky", "sky"}}));
+            QCOMPARE(site.lookups(), QStringList{"sky"});
+        }
+        QCOMPARE(stored(tb), 0);
+    }
+
+    void missingRequiredTagFails_data()
+    {
+        QTest::addColumn<bool>("known");
+        QTest::newRow("known") << true;
+        QTest::newRow("looked up") << false;
+    }
+    void missingRequiredTagFails()
+    {
+        QFETCH(bool, known);
+        TestBackend tb;
+        MatchSite site;
+        addBooru(tb, site.server, "safebooru.org");
+        know(tb, "cat", "cats");
+        if (known)
+            know(tb, "gone", "");
+        const Result r = searchMatched(tb, "cat gone");
+        QVERIFY(!r.ok);
+        QCOMPARE(r.code, QString("BOORU_MISSING_TAG"));
+        QCOMPARE(r.message, QString("Safebooru has no tag gone"));
+        QCOMPARE(r.extra.value("missing").toArray(), QJsonArray{"gone"});
+        QCOMPARE(r.extra.value("tagsUsed").toObject(),
+                 (QJsonObject{{"cat", "cats"}, {"gone", ""}}));
+        // Only the typed search, sent before the miss was known.
+        QCOMPARE(site.searches(), known ? QStringList() : QStringList{"cats gone"});
+    }
+
+    void missingAlternativesAreLeftOut()
+    {
+        TestBackend tb;
+        MatchSite site;
+        addBooru(tb, site.server, "safebooru.org");
+        know(tb, "a", "a");
+        know(tb, "missing", "");
+        know(tb, "gone", "");
+        const Result r = searchMatched(tb, "{a ~ missing}");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(site.searches(), QStringList{"a"});
+        QCOMPARE(searchMatched(tb, "a {gone ~ missing}").extra.value("missing").toArray(),
+                 (QJsonArray{"gone", "missing"}));
+    }
+
+    // A typed search that fails or that the booru can't run doesn't decide.
+    void theMatchedSearchDecides()
+    {
+        TestBackend tb;
+        MatchSite site;
+        site.tags = {{"a", 5}};
+        addBooru(tb, site.server, "tbib.org"); // no OR
+        const Result r = searchMatched(tb, "{a ~ b}", {}, 0, {}, "tbib.org");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(site.searches(), QStringList{"a"});
+        QCOMPARE(searchMatched(tb, "{a ~", {}, 0, {}, "tbib.org").code,
+                 QString("BOORU_UNSUPPORTED"));
+    }
+
+    void matchedBlacklist()
+    {
+        TestBackend tb;
+        MatchSite site;
+        const QString kSite = "safebooru.org";
+        site.tags = {{"new", 5}};
+        site.posts = {{"cat -blood -new",
+                       xmlPosts(4, {xmlPost(kSite, 1, "g", "cat", QString(32, '1')),
+                                    xmlPost(kSite, 2, "g", "cat gore", QString(32, '2')),
+                                    xmlPost(kSite, 3, "g", "cat blood", QString(32, '3')),
+                                    xmlPost(kSite, 4, "g", "cat gone", QString(32, '4'))})}};
+        addBooru(tb, site.server, "safebooru.org");
+        know(tb, "cat", "cat");
+        know(tb, "gore", "blood");
+        know(tb, "gone", "");
+        const panbooru::core::BlacklistList list{{"gore", "gone", "new", "{odd"}, {}};
+        const Result r = searchMatched(tb, "cat", list);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(postIds(r), QStringList{"safebooru.org:1"});
+        QCOMPARE(site.searches(), QStringList{"cat -blood -new"}); // no second search
+        // The unknown one is looked up for next time.
+        QTRY_COMPARE(stored(tb), 4);
+        QCOMPARE(site.lookups(), QStringList{"new"});
+
+        // The query asks for a blacklisted tag: it wins under the booru's name too.
+        QVERIFY(searchMatched(tb, "gore", list).ok);
+        QCOMPARE(site.searches().last(), QString("blood -new"));
+    }
+
+    // Only a typed tag wins over the blacklist: one the query has through a match stays hidden.
+    void blacklistedMatchStaysHidden_data()
+    {
+        QTest::addColumn<QString>("blacklisted");
+        QTest::addColumn<QString>("itsMatch");
+        QTest::newRow("looked up") << "saber_(fate)" << "saber_(fate)";
+        QTest::newRow("unknown") << "saber_(fate)" << QString();
+        QTest::newRow("through a match too") << "sabre" << "saber_(fate)";
+    }
+    void blacklistedMatchStaysHidden()
+    {
+        QFETCH(QString, blacklisted);
+        QFETCH(QString, itsMatch);
+        for (const QString &booru : {QString("safebooru.org"), QString("gelbooru")}) {
+            TestBackend tb;
+            MatchSite site;
+            site.tags = {{"saber_(fate)", 5}};
+            if (booru == "gelbooru")
+                attach(tb, site.server);
+            else
+                addBooru(tb, site.server, booru);
+            know(tb, "saber", "saber_(fate)", booru);
+            know(tb, "cat", "cat", booru);
+            if (!itsMatch.isEmpty())
+                know(tb, blacklisted, itsMatch, booru);
+            const panbooru::core::BlacklistList list{{blacklisted}, {}};
+            // Nothing can be left: an empty last page, without asking for posts.
+            const Result r = searchMatched(tb, "cat saber", list, 0, {}, booru);
+            QVERIFY2(r.ok, qPrintable(r.message));
+            QCOMPARE(postIds(r), QStringList());
+            QCOMPARE(r.data.toObject().value("fetched").toInt(-1), 0);
+            QCOMPARE(tagsUsed(r), (QJsonObject{{"saber", "saber_(fate)"}, {"cat", "cat"}}));
+            QCOMPARE(site.searches(), QStringList());
+            if (booru == "gelbooru")
+                continue;
+            const QString sent = "( saber_(fate) ~ cat ) -saber_(fate)";
+            site.posts = {{sent, xmlPosts(2, {xmlPost(booru, 1, "g", "cat saber_(fate)",
+                                                      QString(32, '1')),
+                                              xmlPost(booru, 2, "g", "cat", QString(32, '2'))})}};
+            QCOMPARE(postIds(searchMatched(tb, "{saber ~ cat}", list)),
+                     QStringList{"safebooru.org:2"});
+            QCOMPARE(site.searches(), QStringList{sent});
+            // Typed, the tag wins.
+            QVERIFY(searchMatched(tb, blacklisted + " cat", list).ok);
+            QVERIFY(!site.searches().at(1).contains('-'));
+        }
+    }
+
+    void missingNamesTheTagsNotLookedUp()
+    {
+        TestBackend tb;
+        MatchSite site;
+        addBooru(tb, site.server, "safebooru.org");
+        know(tb, "gone", "");
+        const Result r = searchMatched(tb, "gone sky");
+        QCOMPARE(r.code, QString("BOORU_MISSING_TAG"));
+        QCOMPARE(r.extra.value("tagsUsed").toObject(), (QJsonObject{{"gone", ""}, {"sky", "sky"}}));
+    }
+
+    void switchedOffWhileHeldAnswersOnce()
+    {
+        TestBackend tb;
+        MatchSite site;
+        site.holdTags = true;
+        site.posts = {{"a_b", MatchSite::page(1, "a_b")}};
+        addBooru(tb, site.server, "safebooru.org");
+        int replies = 0;
+        tb.svc<SourceService>()->searchMatchedOn("safebooru.org", "a_b", {}, 0,
+                                                 panbooru::core::BlacklistList(),
+                                                 [&](const Result &) { ++replies; });
+        QTRY_COMPARE(site.server.held(), 1);
+        QTRY_COMPARE(site.searches().size(), 1);
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
+        site.holdTags = false;
+        site.server.release();
+        QTRY_COMPARE(replies, 1);
+        QTest::qWait(150);
+        QCOMPARE(replies, 1);
+        QCOMPARE(site.server.requests().size(), 2); // nothing is asked of a booru that is off
+    }
+
+    void unknownBlacklistTagsAreCapped()
+    {
+        TestBackend tb;
+        MatchSite site;
+        addBooru(tb, site.server, "safebooru.org");
+        tb.svc<SourceService>()->tagMatcher().setBackgroundGapMs(0);
+        know(tb, "cat", "cat");
+        panbooru::core::BlacklistList list;
+        for (int i = 0; i < 25; ++i) {
+            list.tags << QStringLiteral("t%1").arg(i);
+            site.tags.insert(list.tags.last(), 5);
+        }
+        QVERIFY(searchMatched(tb, "cat", list).ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stored(tb), 21, 20'000);
+        QTest::qWait(300);
+        QCOMPARE(site.lookups(), list.tags.first(20));
+        QVERIFY(searchMatched(tb, "cat", list).ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stored(tb), 26, 20'000);
+        QCOMPARE(site.lookups(), list.tags);
+    }
+
+    // The pages of one result are asked with one query, whatever is stored meanwhile.
+    void laterPagesKeepTheirQuery()
+    {
+        TestBackend tb;
+        MatchSite site;
+        addBooru(tb, site.server, "safebooru.org");
+        know(tb, "miku", "hatsune_miku");
+        know(tb, "gore", "blood");
+        know(tb, "gone", "");
+        const panbooru::core::BlacklistList list{{"gore", "gone"}, {}};
+        const QJsonObject matched =
+            searchMatched(tb, "miku dog_", list).data.toObject().value("matched").toObject();
+        QVERIFY(matched.isEmpty()); // dog_ is missing
+        know(tb, "dog_", "dog");
+        const Result first = searchMatched(tb, "miku dog_", list);
+        QCOMPARE(site.searches().last(), QString("hatsune_miku dog -blood"));
+        know(tb, "miku", "");
+        know(tb, "dog_", "");
+        know(tb, "gore", "guts");
+        site.posts = {{"hatsune_miku dog -blood",
+                       xmlPosts(2, {xmlPost("safebooru.org", 1, "g", "gone", QString(32, '1')),
+                                    xmlPost("safebooru.org", 2, "g", "cat", QString(32, '2'))})}};
+        const auto requests = site.server.requests().size();
+        const Result second =
+            searchMatched(tb, "miku dog_", list, 1,
+                          first.data.toObject().value("matched").toObject());
+        QVERIFY2(second.ok, qPrintable(second.message));
+        QCOMPARE(site.server.requests().size(), requests + 1);
+        QCOMPARE(site.searches().last(), QString("hatsune_miku dog -blood"));
+        QCOMPARE(queryOf(site.server.requests().last()).queryItemValue("pid"), QString("1"));
+        QCOMPARE(postIds(second), QStringList{"safebooru.org:2"});
+        QCOMPARE(tagsUsed(second), tagsUsed(first));
+        QCOMPARE(second.data.toObject().value("matched"), first.data.toObject().value("matched"));
+    }
+
+    void gelbooruIsMatchedToo()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return FakeResponse::json(200, fixture("posts.json"));
+        });
+        attach(tb, server);
+        know(tb, "miku", "hatsune_miku", "gelbooru");
+        know(tb, "gore", "blood", "gelbooru");
+        know(tb, "gone", "", "gelbooru");
+        const Result r =
+            searchMatched(tb, "miku -gone", {{"gore", "gone"}, {}}, 0, {}, "gelbooru");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(server.requests().size(), 1);
+        QCOMPARE(tagsSent(server.requests().first()), QString("hatsune_miku -blood"));
+        QCOMPARE(searchMatched(tb, "gone", {}, 0, {}, "gelbooru").message,
+                 QString("Gelbooru has no tag gone"));
+    }
+
+    void matchedSearchOnAnUnusableBooru()
+    {
+        TestBackend tb;
+        QCOMPARE(searchMatched(tb, "sky").code, QString("BOORU_UNAVAILABLE"));
     }
 
     void savedElsewhereUsesItemRef()
@@ -1740,6 +2194,108 @@ private slots:
         QCOMPARE(posts.at(1).toObject().value("mediaRef").toString(), QString("i:own"));
         QTRY_VERIFY(snapshot("snap-own").contains("previewUrl"));
         QCOMPARE(snapshot("snap-other"), QString("{\"remoteId\":\"99\"}"));
+    }
+
+    // `tagOn` wants the booru's own word: Gelbooru's category, also once stored for this booru
+    // with an unknown count, is none.
+    void tagOnAsksTheBooruItself()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &req) {
+            if (queryOf(req).queryItemValue("name") == "b")
+                return xmlResponse(xmlTags({{"b", 4, 12}}));
+            return xmlResponse(xmlTags({{"unrelated", 0, 99}}));
+        });
+        addBooru(tb, server, "safebooru.org");
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("insert into source_tags (source, name, category, count, fetched_at) values "
+                      "('gelbooru', 'a', 'artist', 5, ?), ('gelbooru', 'b', 'artist', 5, ?)");
+            q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+            q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+            QVERIFY(q.exec());
+        });
+        // Stores both with Gelbooru's category and count -1.
+        QVERIFY(tb.run(&SourceService::tagsOn, QString("safebooru.org"), QStringList{"a", "b"}).ok);
+        QCOMPARE(server.requests().size(), 0);
+
+        auto *source = tb.svc<SourceService>();
+        const auto ask = [&](const QString &name) {
+            std::optional<std::pair<bool, std::optional<gelbooru::Tag>>> out;
+            source->tagOn("safebooru.org", name, nullptr,
+                          [&](bool ok, const std::optional<gelbooru::Tag> &t) { out = {ok, t}; });
+            if (!QTest::qWaitFor([&] { return out.has_value(); }, 5000))
+                qFatal("tagOn never answered");
+            return *out;
+        };
+        for (int round = 0; round < 2; ++round) { // the second from the stored rows
+            const auto [missOk, miss] = ask("a");
+            QVERIFY(missOk);
+            QVERIFY(!miss);
+            const auto [ok, tag] = ask("b");
+            QVERIFY(ok && tag);
+            QCOMPARE(tag->category, QString("character"));
+            QCOMPARE(tag->count, 12);
+            QCOMPARE(server.requests().size(), 2);
+        }
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QVERIFY(QSqlQuery(db).exec("update source_tags set fetched_at = 1"));
+        });
+        ask("b");
+        QCOMPARE(server.requests().size(), 3);
+    }
+
+    void tagOnFailureStoresNothing()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse r;
+            r.status = 404;
+            return r;
+        });
+        addBooru(tb, server, "safebooru.org");
+        std::optional<bool> answer;
+        tb.svc<SourceService>()->tagOn("safebooru.org", "a", nullptr,
+                                       [&](bool ok, const std::optional<gelbooru::Tag> &) { answer = ok; });
+        QTRY_VERIFY(answer);
+        QVERIFY(!*answer);
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select count(*) from source_tags") && q.next());
+            QCOMPARE(q.value(0).toInt(), 0);
+        });
+    }
+
+    void tagCandidatesMostPostsFirst()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &req) {
+            if (req.target.startsWith("/autocomplete.php"))
+                return FakeResponse::json(200, R"j([{"label":"a_b (3)","value":"a_b"},)j"
+                                               R"j({"label":"a_c (9)","value":"a_c"},)j"
+                                               R"j({"label":"a_d","value":"a_d"}])j");
+            return FakeResponse::json(200, R"j({"tag":[{"name":"a_x","type":0,"count":2},)j"
+                                           R"j({"name":"a_y","type":0,"count":5}]})j");
+        });
+        attach(tb, server);
+        addBooru(tb, server, "safebooru.org");
+        const auto ask = [&](const QString &booru) {
+            std::optional<QStringList> out;
+            tb.svc<SourceService>()->tagCandidatesOn(
+                booru, "a_", nullptr, [&](bool ok, const QStringList &names, bool complete) {
+                    QVERIFY(ok && complete);
+                    out = names;
+                });
+            if (!QTest::qWaitFor([&] { return out.has_value(); }, 5000))
+                qFatal("never answered");
+            return out.value_or(QStringList());
+        };
+        QCOMPARE(ask("safebooru.org"), (QStringList{"a_c", "a_b", "a_d"}));
+        QCOMPARE(server.requests().last().target, QByteArray("/autocomplete.php?q=a_"));
+        QCOMPARE(ask("gelbooru"), (QStringList{"a_y", "a_x"}));
+        const QUrlQuery sent = queryOf(server.requests().last());
+        QCOMPARE(sent.queryItemValue("name_pattern", QUrl::FullyDecoded), QString("a\\_%"));
+        QCOMPARE(sent.queryItemValue("limit"), QString("20"));
     }
 
     void tagLookupsAreShared()

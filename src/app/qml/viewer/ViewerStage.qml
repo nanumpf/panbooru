@@ -327,7 +327,8 @@ Item {
         font.pixelSize: Theme.fontSize + 1
     }
 
-    onPostChanged: zoomCtl.reset()
+    readonly property string postId: post ? String(post.id) : ""
+    onPostIdChanged: zoomCtl.reset()
 
     // Plain wheel / two-finger scroll: pans when zoomed in (never navigates then); at the initial
     // zoom, and on videos and blurred posts, it goes to the viewer, which swipes or steps posts.
