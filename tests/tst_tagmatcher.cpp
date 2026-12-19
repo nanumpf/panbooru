@@ -619,6 +619,7 @@ private slots:
         }
         site.hold = true;
         join(tb, site);
+        matcher(tb).setBackgroundGapMs(0);
         matcher(tb).resolveInBackground(kBooru, names);
         matcher(tb).resolveInBackground(kBooru, names.mid(20));
         QTRY_COMPARE(site.server.held(), 1);
@@ -641,6 +642,7 @@ private slots:
         site.tags = {{"a", {0, 5}}, {"c", {0, 5}}};
         site.failing = {"b"};
         join(tb, site);
+        matcher(tb).setBackgroundGapMs(0);
         matcher(tb).resolveInBackground(kBooru, {"a", "b", "c"});
         QTRY_COMPARE(site.asked(), (QStringList{"a", "b"}));
         QTest::qWait(300);
@@ -663,6 +665,7 @@ private slots:
         site.tags.insert("new", {0, 5});
         site.gelbooruStatus = 404;
         join(tb, site);
+        matcher(tb).setBackgroundGapMs(0);
         Answer a = resolve(tb, names);
         QVERIFY(a.ok);
         QCOMPARE(a.matches.value("m0"), core::TagMatch{});
@@ -708,6 +711,7 @@ private slots:
             site.tags.insert("saber_(" + q + ")", {0, 5});
         site.hold = true;
         join(tb, site);
+        matcher(tb).setBackgroundGapMs(0);
         matcher(tb).resolveInBackground(kBooru, {"saber"});
         QTRY_COMPARE(site.server.held(), 1);
         for (int i = 0; i < 8; ++i) { // the name, two lists of suggestions, six candidates
@@ -729,6 +733,7 @@ private slots:
             site.tags.insert("saber_(" + q + ")", {0, 5});
         site.hold = true;
         join(tb, site);
+        matcher(tb).setBackgroundGapMs(0);
         matcher(tb).resolveInBackground(kBooru, {"saber"});
         QTRY_COMPARE(site.server.held(), 1);
         for (int i = 0; i < 3; ++i)
@@ -740,6 +745,49 @@ private slots:
         site.hold = false;
         site.server.release();
         QTRY_COMPARE(rows(tb), QStringList{"saber missing NULL"});
+    }
+
+    // Nothing waits for them, so they leave the booru's request turns to the searches.
+    void backgroundRequestsAreSpaced()
+    {
+        constexpr int gap = 150;
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"a", {0, 5}}, {"b_c", {0, 5}}};
+        join(tb, site);
+        matcher(tb).setBackgroundGapMs(gap);
+        QElapsedTimer clock;
+        clock.start();
+        matcher(tb).resolveInBackground(kBooru, {"a", "b-c", "d"});
+        QList<qint64> sent;
+        while (rows(tb).size() < 3 && clock.elapsed() < 10'000) {
+            QTest::qWait(1);
+            while (sent.size() < site.asked().size())
+                sent << clock.elapsed();
+        }
+        // Each step of a lookup counts, not only each name.
+        QCOMPARE(site.asked(), (QStringList{"a", "b-c", "b_c", "bc", "d", "q:d", "q:d_("}));
+        for (qsizetype i = 1; i < sent.size(); ++i)
+            QVERIFY2(sent.at(i) - sent.at(i - 1) >= gap - 30, qPrintable(QString::number(i)));
+    }
+
+    // A search waits for none of it, and takes a background lookup along that waits for its turn.
+    void searchesDoNotWaitForBackgroundTurns()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"b_c", {0, 5}}, {"cat", {0, 5}}, {"dog", {0, 5}}};
+        join(tb, site);
+        matcher(tb).setBackgroundGapMs(60'000);
+        matcher(tb).resolveInBackground(kBooru, {"b-c", "dog"});
+        QTRY_COMPARE(site.asked(), QStringList{"b-c"});
+        QTest::qWait(100);
+        QCOMPARE(site.asked(), QStringList{"b-c"}); // its next spelling waits
+        QCOMPARE(resolve(tb, {"cat"}).matches.value("cat").name, QString("cat"));
+        QCOMPARE(resolve(tb, {"b-c"}).matches.value("b-c").name, QString("b_c"));
+        QTest::qWait(100);
+        QCOMPARE(site.asked(), (QStringList{"b-c", "cat", "b_c", "bc"}));
+        QCOMPARE(resolve(tb, {"dog"}).matches.value("dog").name, QString("dog"));
     }
 
     // With every place taken, the lookups a search waits for go first, also when asked later.
@@ -758,6 +806,7 @@ private slots:
             site.tags.insert(name, {0, 5});
         site.hold = true;
         join(tb, site);
+        matcher(tb).setBackgroundGapMs(0);
         ask(tb, numbered("t", 4));
         QTRY_COMPARE(site.server.held(), 4);
         matcher(tb).resolveInBackground(kBooru, {"bg"});

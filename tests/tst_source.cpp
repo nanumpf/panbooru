@@ -1854,6 +1854,7 @@ private slots:
         TestBackend tb;
         MatchSite site;
         addBooru(tb, site.server, "safebooru.org");
+        tb.svc<SourceService>()->tagMatcher().setBackgroundGapMs(0);
         know(tb, "cat", "cat");
         panbooru::core::BlacklistList list;
         for (int i = 0; i < 25; ++i) {

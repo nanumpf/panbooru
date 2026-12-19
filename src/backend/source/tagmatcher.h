@@ -40,6 +40,7 @@ public:
     static constexpr qint64 kMissTtlMs = 24LL * 60 * 60 * 1000;
     static constexpr qint64 kPauseMs = 10LL * 60 * 1000;
     static constexpr int kBackgroundNames = 20; ///< `resolveInBackground`: names per call
+    static constexpr qint64 kBackgroundGapMs = 1000; ///< between its requests to one booru
 
     TagMatcher(Backend &backend, SourceService &source, QObject *parent = nullptr);
 
@@ -54,8 +55,9 @@ public:
                  std::function<void(bool ok, Matches matches)> done);
     /// Stores matches for names nothing waits for: the first `kBackgroundNames` of `names` that
     /// are not in a pause, one after another with one request out at a time, each behind every
-    /// lookup somebody waits for. A name that `resolve` is asked for meanwhile goes on at full
-    /// speed. Stops at the first failure. Does nothing while an earlier call for the booru is
+    /// lookup somebody waits for and `kBackgroundGapMs` after the last one to the same booru, so
+    /// that they don't use up the turns of its page requests (GelbooruFetcher). A name that
+    /// `resolve` is asked for meanwhile goes on at full speed. Stops at the first failure. Does nothing while an earlier call for the booru is
     /// still at work.
     void resolveInBackground(const QString &booru, const QStringList &names);
     /// The user's correction, never stale; an empty `match` removes it. BAD_REQUEST without a
@@ -89,6 +91,8 @@ public:
     void learn(const Copy &reference, const QList<Copy> &others);
     /// For tests: pauses `ms` instead of kPauseMs.
     void setPauseMs(qint64 ms) { m_pauseMs = ms; }
+    /// For tests: `ms` instead of kBackgroundGapMs.
+    void setBackgroundGapMs(qint64 ms) { m_backgroundGapMs = ms; }
 
 private:
     struct Lookup;
@@ -120,6 +124,12 @@ private:
     void askNext(const LookupPtr &lookup, const std::shared_ptr<AskRound> &round);
     /// For the requests of `lookup`: whether only background rounds want it.
     InBackground inBackground(const LookupPtr &lookup) const;
+    /// Runs `ask`, which sends a request of `lookup` to `booru`: at once when somebody waits for
+    /// the lookup, else at the booru's next background turn.
+    void askInTurn(const LookupPtr &lookup, const QString &booru, std::function<void()> ask);
+    /// A request of `askInTurn` was answered: the gap counts from here, since it may have waited
+    /// in a queue before it was sent.
+    void answeredInTurn(const LookupPtr &lookup, const QString &booru);
     void store(const LookupPtr &lookup, const core::TagMatch &match);
     /// Ends a lookup that stores nothing and starts the name's pause. A row stored meanwhile (a
     /// correction) is the answer.
@@ -134,6 +144,10 @@ private:
     JoinedLookups<bool, core::TagMatch> m_lookups{this};
     QHash<QPair<QString, QString>, Pause> m_pauses; ///< by booru and name
     qint64 m_pauseMs = kPauseMs;
+    qint64 m_backgroundGapMs = kBackgroundGapMs;
+    QHash<QString, QDeadlineTimer> m_turns; ///< by booru: its next background turn
+    /// By booru and name: the request a background lookup holds back until its turn.
+    QHash<QPair<QString, QString>, std::function<void()>> m_held;
     QSet<QString> m_background; ///< boorus `resolveInBackground` is at work on
 };
 

@@ -10,6 +10,7 @@
 #include <QSet>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QTimer>
 #include <optional>
 
 namespace panbooru::backend
@@ -393,6 +394,9 @@ void TagMatcher::resolveNames(const QString &booru, const QStringList &names, QO
                                done(round->ok, round->matches);
                        },
                        background ? InBackground([] { return true; }) : InBackground());
+                   if (!guard && !background) // it may be waiting for a background turn
+                       if (const auto ask = m_held.take({booru, name}))
+                           ask();
                    if (guard)
                        start(std::make_shared<Lookup>(Lookup{booru, name, guard, {}}));
                }
@@ -458,16 +462,19 @@ void TagMatcher::start(const LookupPtr &lookup)
 
 void TagMatcher::askSame(const LookupPtr &lookup)
 {
-    m_source.tagOn(lookup->booru, lookup->name, lookup->guard,
-                   [this, lookup](bool ok, const std::optional<gelbooru::Tag> &tag) {
-                       if (!ok)
-                           finishUnstored(lookup, false);
-                       else if (tag && tag->count > 0)
-                           store(lookup, core::pickTagMatch(lookup->name, {}, true, {}));
-                       else
-                           askSpellings(lookup);
-                   },
-                   inBackground(lookup));
+    askInTurn(lookup, lookup->booru, [this, lookup] {
+        m_source.tagOn(lookup->booru, lookup->name, lookup->guard,
+                       [this, lookup](bool ok, const std::optional<gelbooru::Tag> &tag) {
+                           answeredInTurn(lookup, lookup->booru);
+                           if (!ok)
+                               finishUnstored(lookup, false);
+                           else if (tag && tag->count > 0)
+                               store(lookup, core::pickTagMatch(lookup->name, {}, true, {}));
+                           else
+                               askSpellings(lookup);
+                       },
+                       inBackground(lookup));
+    });
 }
 
 void TagMatcher::askSpellings(const LookupPtr &lookup)
@@ -484,27 +491,29 @@ void TagMatcher::askSpellings(const LookupPtr &lookup)
 
 void TagMatcher::askSuggestions(const LookupPtr &lookup)
 {
-    m_source.tagCandidatesOn(
-        lookup->booru, lookup->name, lookup->guard,
-        [this, lookup](bool ok, const QStringList &names, bool) {
-            if (!ok) {
-                finishUnstored(lookup, false);
-                return;
-            }
-            const QStringList asked = separatorSpellings(lookup->name) << lookup->name;
-            QStringList spellings;
-            for (const QString &name : names)
-                if (!asked.contains(name) && sameWhenFolded(lookup->name, name))
-                    spellings.append(name);
-            askAll(lookup, spellings.mid(0, kMaxCandidates),
-                   [this, lookup](const QList<TagCandidate> &found) {
-                       if (found.isEmpty())
-                           askQualified(lookup);
-                       else
-                           store(lookup, core::pickTagMatch(lookup->name, {}, false, found));
-                   });
-        },
-        inBackground(lookup));
+    const auto answered = [this, lookup](bool ok, const QStringList &names, bool) {
+        answeredInTurn(lookup, lookup->booru);
+        if (!ok) {
+            finishUnstored(lookup, false);
+            return;
+        }
+        const QStringList asked = separatorSpellings(lookup->name) << lookup->name;
+        QStringList spellings;
+        for (const QString &name : names)
+            if (!asked.contains(name) && sameWhenFolded(lookup->name, name))
+                spellings.append(name);
+        askAll(lookup, spellings.mid(0, kMaxCandidates),
+               [this, lookup](const QList<TagCandidate> &found) {
+                   if (found.isEmpty())
+                       askQualified(lookup);
+                   else
+                       store(lookup, core::pickTagMatch(lookup->name, {}, false, found));
+               });
+    };
+    askInTurn(lookup, lookup->booru, [this, lookup, answered] {
+        m_source.tagCandidatesOn(lookup->booru, lookup->name, lookup->guard, answered,
+                                 inBackground(lookup));
+    });
 }
 
 void TagMatcher::askQualified(const LookupPtr &lookup)
@@ -520,40 +529,45 @@ void TagMatcher::askQualified(const LookupPtr &lookup)
         askAll(lookup, {base}, choose);
         return;
     }
-    m_source.tagCandidatesOn(
-        lookup->booru, base + QStringLiteral("_("), lookup->guard,
-        [this, lookup, base, choose](bool ok, const QStringList &names, bool complete) {
-            if (!ok) {
-                finishUnstored(lookup, false);
-                return;
-            }
-            QStringList qualified;
-            for (const QString &name : names)
-                if (name != base && core::withoutQualifier(name) == base)
-                    qualified.append(name);
-            // A candidate left out could fit as well: "exactly one" can't be told.
-            if (!complete || qualified.size() > kMaxCandidates)
-                store(lookup, {});
-            else
-                askAll(lookup, qualified, choose);
-        },
-        inBackground(lookup));
+    const auto answered = [this, lookup, base, choose](bool ok, const QStringList &names,
+                                                       bool complete) {
+        answeredInTurn(lookup, lookup->booru);
+        if (!ok) {
+            finishUnstored(lookup, false);
+            return;
+        }
+        QStringList qualified;
+        for (const QString &name : names)
+            if (name != base && core::withoutQualifier(name) == base)
+                qualified.append(name);
+        // A candidate left out could fit as well: "exactly one" can't be told.
+        if (!complete || qualified.size() > kMaxCandidates)
+            store(lookup, {});
+        else
+            askAll(lookup, qualified, choose);
+    };
+    askInTurn(lookup, lookup->booru, [this, lookup, base, answered] {
+        m_source.tagCandidatesOn(lookup->booru, base + QStringLiteral("_("), lookup->guard,
+                                 answered, inBackground(lookup));
+    });
 }
 
 void TagMatcher::askCategory(const LookupPtr &lookup, const QList<TagCandidate> &candidates)
 {
-    m_source.lookupTags(
-        {lookup->name}, lookup->guard,
-        [this, lookup, candidates](const SourceService::TagsResult &r) {
-            const QString category = r.tags.isEmpty() ? QString() : r.tags.first().category;
-            const TagMatch match = core::pickTagMatch(lookup->name, category, false, candidates);
-            // Without Gelbooru's answer a candidate may have been the one: not stored as a miss.
-            const bool unanswered = !r.ok || r.unavailable;
-            if (match.how == How::Missing && unanswered)
-                finishUnstored(lookup, true, lookup->learned.value_or(match));
-            else
-                store(lookup, match);
-        });
+    const auto answered = [this, lookup, candidates](const SourceService::TagsResult &r) {
+        answeredInTurn(lookup, core::kGelbooru);
+        const QString category = r.tags.isEmpty() ? QString() : r.tags.first().category;
+        const TagMatch match = core::pickTagMatch(lookup->name, category, false, candidates);
+        // Without Gelbooru's answer a candidate may have been the one: not stored as a miss.
+        const bool unanswered = !r.ok || r.unavailable;
+        if (match.how == How::Missing && unanswered)
+            finishUnstored(lookup, true, lookup->learned.value_or(match));
+        else
+            store(lookup, match);
+    };
+    askInTurn(lookup, core::kGelbooru, [this, lookup, answered] {
+        m_source.lookupTags({lookup->name}, lookup->guard, answered);
+    });
 }
 
 struct TagMatcher::AskRound {
@@ -579,16 +593,19 @@ void TagMatcher::askNext(const LookupPtr &lookup, const std::shared_ptr<AskRound
     // All at once, but one after another in the background.
     while (round->ok && !round->left.isEmpty() && (round->out == 0 || !background())) {
         ++round->out;
-        m_source.tagOn(
-            lookup->booru, round->left.takeFirst(), lookup->guard,
-            [this, lookup, round](bool ok, const std::optional<gelbooru::Tag> &tag) {
-                --round->out;
-                round->ok = round->ok && ok;
-                if (tag && tag->count > 0)
-                    round->found.append({tag->name, tag->category, tag->count});
-                askNext(lookup, round);
-            },
-            background);
+        const auto answered = [this, lookup, round](bool ok,
+                                                    const std::optional<gelbooru::Tag> &tag) {
+            answeredInTurn(lookup, lookup->booru);
+            --round->out;
+            round->ok = round->ok && ok;
+            if (tag && tag->count > 0)
+                round->found.append({tag->name, tag->category, tag->count});
+            askNext(lookup, round);
+        };
+        askInTurn(lookup, lookup->booru,
+                  [this, lookup, name = round->left.takeFirst(), answered, background] {
+                      m_source.tagOn(lookup->booru, name, lookup->guard, answered, background);
+                  });
     }
     if (round->out > 0 || round->finished) // an answer that came at once has finished it
         return;
@@ -604,6 +621,34 @@ InBackground TagMatcher::inBackground(const LookupPtr &lookup) const
     return [this, key = JoinedLookups<bool, TagMatch>::Key{lookup->booru, lookup->name}] {
         return m_lookups.inBackground(key);
     };
+}
+
+void TagMatcher::askInTurn(const LookupPtr &lookup, const QString &booru,
+                           std::function<void()> ask)
+{
+    const QPair<QString, QString> key{lookup->booru, lookup->name};
+    if (!m_lookups.inBackground(key)) {
+        ask();
+        return;
+    }
+    const QDeadlineTimer turn = m_turns.value(booru);
+    if (turn.hasExpired()) {
+        m_turns.insert(booru, QDeadlineTimer(m_backgroundGapMs));
+        ask();
+        return;
+    }
+    m_held.insert(key, std::move(ask));
+    // By then a search may have taken the request, or another lookup the turn.
+    QTimer::singleShot(turn.remainingTime(), lookup->guard, [this, lookup, booru, key] {
+        if (auto held = m_held.take(key))
+            askInTurn(lookup, booru, std::move(held));
+    });
+}
+
+void TagMatcher::answeredInTurn(const LookupPtr &lookup, const QString &booru)
+{
+    if (m_lookups.inBackground({lookup->booru, lookup->name}))
+        m_turns.insert(booru, QDeadlineTimer(m_backgroundGapMs));
 }
 
 void TagMatcher::store(const LookupPtr &lookup, const TagMatch &match)
