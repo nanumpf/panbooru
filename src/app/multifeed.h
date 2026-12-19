@@ -62,6 +62,15 @@ public:
     /// [{id, state: "loading" | "ok" | "failed" | "ended", code, count}]: `count` is the site's
     /// total for this search, -1 when it gave none.
     QVariantList booruStates() const;
+    /// Which tag stands for a plain tag of the query on a booru.
+    struct TagUse {
+        enum class State { Unknown, Same, Translated, Missing } state = State::Unknown;
+        QString used; ///< the booru's tag; empty when Unknown or Missing
+        bool operator==(const TagUse &) const = default;
+    };
+    /// From the booru's answers: Unknown before the first one that says it. Always Same on the
+    /// default booru.
+    TagUse tagUse(const QString &booru, const QString &tag) const;
     /// Something was placed (or restored), or the feed ended or failed.
     bool firstScreenDone() const { return m_anyPlaced || ended(); }
     bool ended() const { return m_merge.ended(); } ///< also when every booru failed
@@ -97,6 +106,7 @@ private:
         QDeadlineTimer nextAsk;                ///< expired: the page gap is over
         int emptyPages = 0;                    ///< kMaxEmptyPages
         QVariantMap matched; ///< `extra.matched` of its first answer: one result, one query
+        QVariantMap tagsUsed; ///< `extra.tagsUsed` of its last answer that had it
         bool answered = false;                 ///< a page came since the start or the last retry
         QString code;                          ///< why it failed
         QString message;
@@ -111,6 +121,7 @@ private:
     };
 
     Booru *find(const QString &id);
+    const Booru *find(const QString &id) const;
     void seed(const QVariantList &shown);
     /// Places what can be placed, asks what is wanted and reports it. Every event ends here; a
     /// call from within (a slot, a lookup that answers at once) runs after the current one.

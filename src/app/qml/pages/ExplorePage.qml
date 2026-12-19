@@ -172,6 +172,7 @@ Item {
             if (token === page.suggestToken)
                 page.suggestions = list;
         }
+        function onTagMatchSaved(ok) { page.tagMatchSaved(ok); }
         function onSavedMatchFinished(token, ok, matched, id, label) {
             if (token !== page.savedToken) return;
             page.savedMatch = matched;
@@ -247,6 +248,21 @@ Item {
         Selection.exit(v.id);
         Workspace.setViewLeftOut(v.id, leftOut ? rest.concat([id]) : rest);
         search.submit();
+    }
+
+    /// The view whose tag correction is being stored.
+    property string matchViewId: ""
+
+    function setTagMatch(booru, name, match) {
+        matchViewId = viewId;
+        SourceController.setTagMatch(booru, name, match);
+    }
+
+    /// Stored: the view is searched again with it, unless another view is shown by now.
+    function tagMatchSaved(ok) {
+        search.tagMatchSaved(ok);
+        if (ok && multi && matchViewId === viewId)
+            search.submit();
     }
 
     function runSearch(draft, filters) {
@@ -798,6 +814,8 @@ Item {
         multi: page.multi
         leftOut: Workspace.activeView.leftOut || []
         booruStates: results.booruStates
+        tagMatches: results.tagMatches
+        onTagMatchEdited: (booru, name, match) => page.setTagMatch(booru, name, match)
         onMultiToggled: on => page.setMulti(on)
         onLeftOutToggled: (id, leftOut) => page.setLeftOut(id, leftOut)
         onBooruRetried: id => results.retryBooru(id)

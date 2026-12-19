@@ -10,6 +10,7 @@
 #include "workspacecontroller.h"
 #include "backend/source/booruregistry.h"
 #include "backend/source/boorusetup.h"
+#include "backend/source/sourceservice.h"
 #include "backendtestutil.h"
 #include "core/booruprofile.h"
 
@@ -286,6 +287,75 @@ class TstBooruMenu : public QObject
             return out;
         }
         return {};
+    }
+
+    // ---- the card of a tag ----
+
+    static QVariantMap match(const QString &booru, const QString &name, const QString &used,
+                             const QString &state)
+    {
+        return {{"booru", booru}, {"name", name}, {"icon", ""}, {"used", used}, {"state", state}};
+    }
+    /// A Multi-Booru row with `query` applied, where the plain tags `cat` and `dog` have matches.
+    QQuickItem *matchedRow(const QString &query)
+    {
+        QQuickItem *r = row(threeBoorus(), "gelbooru");
+        r->setProperty("multi", true);
+        QMetaObject::invokeMethod(r, "reset", Q_ARG(QVariant, query), Q_ARG(QVariant, QVariant()),
+                                  Q_ARG(QVariant, QVariant()));
+        const QVariantList cat{match("gelbooru", "Gelbooru", "cat", "same"),
+                               match("safebooru.org", "Safebooru", "cat_(animal)", "translated"),
+                               match("rule34.xxx", "Rule34.xxx", "", "missing"),
+                               match("tbib.org", "TBIB", "", "unknown"),
+                               match("xbooru.com", "Xbooru", "cat", "same")};
+        const QVariantList dog{match("gelbooru", "Gelbooru", "dog", "same")};
+        r->setProperty("tagMatches", QVariantMap{{"cat", cat}, {"dog", dog}});
+        away(r);
+        return r;
+    }
+    static QObject *cardOf(QQuickItem *row)
+    {
+        QObject *card = row->findChild<QObject *>("tagMatchCard");
+        if (!card)
+            qFatal("no tag card");
+        return card;
+    }
+    /// Open, and its rows are laid out.
+    static bool cardOpen(QQuickItem *row)
+    {
+        if (!cardOf(row)->property("visible").toBool())
+            return false;
+        const QList<QQuickItem *> rows = cardRows(row);
+        return rows.size() < 2 || rows.last()->y() > rows.first()->y();
+    }
+    static bool cardClosed(QQuickItem *row) { return !cardOf(row)->property("visible").toBool(); }
+    /// The middle of the character at `position` of the query, in the window.
+    static QPoint charPos(QQuickItem *row, int position)
+    {
+        auto *input = row->property("inputItem").value<QQuickItem *>();
+        QRectF at;
+        QMetaObject::invokeMethod(input, "positionToRectangle", Q_RETURN_ARG(QRectF, at),
+                                  Q_ARG(int, position));
+        return input->mapToScene(at.center()).toPoint() + QPoint(3, 0);
+    }
+    /// Rests the pointer on the character at `position` of the query.
+    static void hover(QQuickItem *row, int position)
+    {
+        QTest::mouseMove(row->window(), charPos(row, position) + QPoint(1, 0));
+        QTest::mouseMove(row->window(), charPos(row, position));
+    }
+    /// Moves the pointer below the row, away from the card.
+    static void away(QQuickItem *row)
+    {
+        QTest::mouseMove(row->window(), {row->window()->width() - 200, row->window()->height() - 50});
+    }
+    static QList<QQuickItem *> cardRows(QQuickItem *row)
+    {
+        return shown(contentOf(cardOf(row)), "tagMatchRow");
+    }
+    static QQuickItem *cardField(QQuickItem *row)
+    {
+        return shown(contentOf(cardOf(row)), "tagMatchField").value(0);
     }
 
     // ---- the copy a tile acts on ----
@@ -816,6 +886,213 @@ private slots:
         QCOMPARE(shown(r, "selectAll").size(), 1);
         r->setProperty("multi", true);
         QCOMPARE(shown(r, "selectAll").size(), 0);
+    }
+
+    void tagCardShowsWhatEachBooruUses()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        QQuickItem *r = matchedRow("cat rating:general");
+        auto *input = r->property("inputItem").value<QQuickItem *>();
+        input->forceActiveFocus();
+        QVERIFY(cardClosed(r));
+        hover(r, 1);
+        QTRY_VERIFY(cardOpen(r));
+        QVERIFY(input->hasActiveFocus()); // keys still go to the query
+        const QList<QQuickItem *> rows = cardRows(r);
+        QCOMPARE(rows.size(), 5);
+        QStringList texts;
+        QList<QColor> colors;
+        for (QQuickItem *row : rows) {
+            QCOMPARE(shown(row, "booruIcon").size(), 1);
+            QCOMPARE(shownTexts(row).size(), 2); // the letter tile's and the tag: no other text
+            QQuickItem *used = shown(row, "tagMatchUsed").value(0);
+            texts << used->property("text").toString();
+            colors << used->property("color").value<QColor>();
+        }
+        QCOMPARE(texts, (QStringList{"cat", "cat_(animal)", QString(QChar(0x2013)), "", "cat"}));
+        QVERIFY(colors.at(1) != colors.at(0));
+        QCOMPARE(colors.at(4), colors.at(0));
+        // Below the tag, and no shield over the page.
+        QVERIFY(rows.first()->mapToScene({0, 0}).y() > input->mapToScene({0, input->height()}).y());
+        QVERIFY(!cardOf(r)->property("modal").toBool());
+
+        // The pointer may go to the card; it closes after leaving both.
+        QTest::mouseMove(r->window(), centerOf(rows.at(1)));
+        QTest::qWait(400);
+        QVERIFY(cardOpen(r));
+        away(r);
+        QTRY_VERIFY(cardClosed(r));
+        QVERIFY(input->hasActiveFocus());
+    }
+
+    void tagCardOnlyOnPlainTags_data()
+    {
+        QTest::addColumn<QString>("query");
+        QTest::addColumn<int>("position");
+        QTest::addColumn<QString>("tag"); // "" for no card
+        QTest::newRow("metatag") << "rating:general cat" << 9 << "";
+        QTest::newRow("metatag key") << "rating:general cat" << 2 << "";
+        QTest::newRow("wildcard") << "ca* cat" << 1 << "";
+        QTest::newRow("not searched") << "bird cat" << 2 << "";
+        QTest::newRow("a name every object has") << "constructor cat" << 3 << "";
+        QTest::newRow("empty space") << "cat" << 3 << "";
+        QTest::newRow("negated") << "bird -cat" << 7 << "cat";
+        QTest::newRow("OR group") << "{bird ~ cat}" << 9 << "cat";
+        QTest::newRow("repeated") << "cat bird cat" << 10 << "cat";
+        QTest::newRow("second tag") << "cat dog" << 5 << "dog";
+    }
+    void tagCardOnlyOnPlainTags()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        QFETCH(QString, query);
+        QFETCH(int, position);
+        QFETCH(QString, tag);
+        QQuickItem *r = matchedRow(query);
+        hover(r, position);
+        if (tag.isEmpty()) {
+            QTest::qWait(600);
+            QVERIFY(cardClosed(r));
+            return;
+        }
+        QTRY_VERIFY(cardOpen(r));
+        QCOMPARE(cardOf(r)->property("tag").toString(), tag);
+    }
+
+    void tagCardStaysOutOfTheWay()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        QQuickItem *r = matchedRow("cat dog");
+        // From one tag to the next.
+        hover(r, 1);
+        QTRY_VERIFY(cardOpen(r));
+        hover(r, 5);
+        QTRY_VERIFY(cardOpen(r) && cardOf(r)->property("tag").toString() == "dog");
+        // Typing closes it, and a pointer that stays doesn't bring it back.
+        QMetaObject::invokeMethod(r, "focusInput");
+        QTest::keyClick(r->window(), 'x');
+        QVERIFY(cardClosed(r));
+        QTest::qWait(600);
+        QVERIFY(cardClosed(r));
+        // Never together with the suggestions.
+        const QVariantList suggestions{QVariantMap{{"name", "dogx"}, {"count", 1}}};
+        r->setProperty("suggestions", suggestions);
+        QVERIFY(r->property("suggestOpen").toBool());
+        hover(r, 1);
+        QTest::qWait(600);
+        QVERIFY(cardClosed(r));
+        r->setProperty("suggestions", QVariantList{});
+        away(r);
+        hover(r, 1);
+        QTRY_VERIFY(cardOpen(r));
+        r->setProperty("suggestions", suggestions);
+        QVERIFY(cardClosed(r));
+        r->setProperty("suggestions", QVariantList{});
+        // Nor with the booru menu, and not for a single booru.
+        away(r);
+        hover(r, 1);
+        QTRY_VERIFY(cardOpen(r));
+        open(r);
+        QVERIFY(cardClosed(r));
+        QMetaObject::invokeMethod(menuOf(r), "close");
+        away(r);
+        r->setProperty("multi", false);
+        hover(r, 1);
+        QTest::qWait(600);
+        QVERIFY(cardClosed(r));
+    }
+
+    void tagCardNeedsAPointerThatHovers()
+    {
+        QQuickItem *r = matchedRow("cat dog");
+        static QPointingDevice *finger = QTest::createTouchDevice();
+        const QPoint at = charPos(r, 1);
+        QTest::touchEvent(r->window(), finger).press(0, at, r->window());
+        QTest::touchEvent(r->window(), finger).move(0, at + QPoint(1, 0), r->window());
+        QTest::qWait(600);
+        QVERIFY(cardClosed(r));
+        QTest::touchEvent(r->window(), finger).release(0, at, r->window());
+        QTest::qWait(600);
+        QVERIFY(cardClosed(r));
+    }
+
+    void tagCardEditsARow()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        QQuickItem *r = matchedRow("cat -dog");
+        QSignalSpy edited(r, SIGNAL(tagMatchEdited(QString, QString, QString)));
+        auto *input = r->property("inputItem").value<QQuickItem *>();
+        input->forceActiveFocus();
+        const auto saved = [&](bool ok) {
+            QMetaObject::invokeMethod(r, "tagMatchSaved", Q_ARG(QVariant, ok));
+        };
+        const auto type = [&](const QByteArray &text) {
+            for (char ch : text)
+                QTest::keyClick(r->window(), ch);
+        };
+        const auto show = [&] {
+            away(r);
+            hover(r, 1);
+            return QTest::qWaitFor([&] { return cardOpen(r); });
+        };
+        QVERIFY(show());
+        click(cardRows(r).at(0)); // the default booru's
+        QVERIFY(!cardField(r));
+        click(cardRows(r).at(1));
+        QVERIFY(cardField(r) && cardField(r)->hasActiveFocus());
+        QCOMPARE(cardField(r)->property("text").toString(), QString("cat_(animal)"));
+
+        // It stays without the pointer, and the feed's news leave the typed text alone.
+        away(r);
+        type("kitty");
+        r->setProperty("tagMatches",
+                       QVariantMap{{"cat", QVariantList{match("safebooru.org", "Safebooru", "other",
+                                                              "translated")}}});
+        QTest::qWait(400);
+        QVERIFY(cardOpen(r));
+        QCOMPARE(cardField(r)->property("text").toString(), QString("kitty"));
+        QCOMPARE(input->property("text").toString(), QString("cat -dog"));
+
+        // Refused: the field stays as it is. Stored: the card is done.
+        QTest::keyClick(r->window(), Qt::Key_Return);
+        QTest::keyClick(r->window(), Qt::Key_Return); // the answer is still to come
+        QCOMPARE(edited.size(), 1);
+        QCOMPARE(edited.takeFirst(), (QVariantList{"safebooru.org", "cat", "kitty"}));
+        saved(false);
+        QVERIFY(cardField(r) && cardField(r)->hasActiveFocus());
+        QCOMPARE(cardField(r)->property("text").toString(), QString("kitty"));
+        type("2");
+        QTest::keyClick(r->window(), Qt::Key_Return);
+        QCOMPARE(edited.size(), 1);
+        QCOMPARE(edited.takeFirst().at(2).toString(), QString("kitty2"));
+        saved(true);
+        QTRY_VERIFY(cardClosed(r));
+        QTRY_VERIFY(input->hasActiveFocus());
+
+        // Escape cancels; the rows are the current ones again.
+        QVERIFY(show());
+        QCOMPARE(cardRows(r).size(), 1);
+        click(cardRows(r).first());
+        type("x");
+        QTest::keyClick(r->window(), Qt::Key_Escape);
+        QTRY_VERIFY(cardClosed(r));
+        QTRY_VERIFY(input->hasActiveFocus());
+        // So does a click outside.
+        QVERIFY(show());
+        QVERIFY(!cardField(r));
+        click(cardRows(r).first());
+        QVERIFY(cardField(r));
+        QTest::mouseClick(r->window(), Qt::LeftButton, {}, {700, 350});
+        QTRY_VERIFY(cardClosed(r));
+        QCOMPARE(edited.size(), 0);
+        // An empty field removes the correction.
+        QVERIFY(show());
+        click(cardRows(r).first());
+        QTest::keyClick(r->window(), Qt::Key_Backspace);
+        QTest::keyClick(r->window(), Qt::Key_Return);
+        QCOMPARE(edited.size(), 1);
+        QCOMPARE(edited.takeFirst(), (QVariantList{"safebooru.org", "cat", ""}));
+        saved(true);
+        QTRY_VERIFY(cardClosed(r));
     }
 
     void letterTileWithoutIcon()
@@ -1590,6 +1867,84 @@ private slots:
 
         m_made.clear();
         QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("tbib.org")).ok);
+        QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("safebooru.org")).ok);
+    }
+
+    // A tag corrected on its card: stored, and the view is searched again with it at once.
+    void exploreSearchesWithACorrectedTag()
+    {
+        using panbooru::backend::BooruRegistry;
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        waitForBoorus(*m_backend);
+        QVERIFY(runOn(*m_backend, &BooruRegistry::add, known("safebooru.org"), QByteArray()).ok);
+        const auto correct = [this](const QString &match) {
+            return awaitReply([&](panbooru::backend::Reply reply) {
+                       m_backend->service<panbooru::backend::SourceService>()
+                           ->tagMatcher()
+                           .setUserMatch("safebooru.org", "zebra", match, std::move(reply));
+                   }).ok;
+        };
+        QVERIFY(correct("horse"));
+        WorkspaceController *workspace = m_context->workspace();
+        const QString before = workspace->currentId();
+        workspace->createWorkspace("Matches", false);
+        QTRY_VERIFY(workspace->currentId() != before && workspace->phase() == "ready");
+        workspace->setViewMulti(workspace->activeId(), true);
+        QObject *root = make("Window { width: 1200; height: 900; visible: true\n"
+                             "ExplorePage { objectName: 'page'; anchors.fill: parent } }");
+        auto *window = qobject_cast<QQuickWindow *>(root);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *page = root->findChild<QQuickItem *>("page");
+        auto *row = root->findChild<QQuickItem *>("searchRow");
+        QTRY_VERIFY(page->property("ready").toBool());
+        QVERIFY(QMetaObject::invokeMethod(
+            page, "runSearch", Q_ARG(QVariant, "zebra"),
+            Q_ARG(QVariant, (QVariantMap{{"rating", QVariantList{}}, {"media", QVariantList{}},
+                                         {"sort", "Newest"}}))));
+        const auto asked = [](const FakeHttpServer &site, const QByteArray &tag) {
+            return std::ranges::count_if(site.requests(), [&](const FakeRequest &r) {
+                return r.target.contains("s=post") && r.target.contains(tag);
+            });
+        };
+        const auto used = [&] {
+            QStringList out;
+            for (QQuickItem *r : cardRows(row))
+                out << shown(r, "tagMatchUsed").value(0)->property("text").toString();
+            return out;
+        };
+        QTRY_VERIFY(asked(m_safebooru, "horse") > 0);
+        QTRY_VERIFY(shownTexts(page).contains("No results"));
+        QTest::qWait(500); // the tag colors are looked up by now
+        const auto requests = m_gelbooru.requests().size() + m_safebooru.requests().size();
+        away(row);
+        hover(row, 2);
+        QTRY_VERIFY(cardOpen(row));
+        QCOMPARE(used(), (QStringList{"zebra", "horse"}));
+        QTest::qWait(300);
+        QCOMPARE(m_gelbooru.requests().size() + m_safebooru.requests().size(), requests);
+
+        const auto gelbooruAsked = asked(m_gelbooru, "zebra");
+        click(cardRows(row).at(1));
+        for (char ch : QByteArray("two words"))
+            QTest::keyClick(window, ch);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!cardOf(row)->property("saving").toBool()); // refused
+        QVERIFY(cardField(row));
+        QCOMPARE(asked(m_gelbooru, "zebra"), gelbooruAsked);
+        cardField(row)->setProperty("text", "okapi");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(cardClosed(row));
+        QTRY_VERIFY(asked(m_safebooru, "okapi") > 0);
+        QTRY_VERIFY(asked(m_gelbooru, "zebra") > gelbooruAsked);
+        QCOMPARE(workspace->activeViewMap().value("query").toString(), QString("zebra"));
+        QTRY_VERIFY(shownTexts(page).contains("No results"));
+        away(row);
+        hover(row, 2);
+        QTRY_VERIFY(cardOpen(row));
+        QCOMPARE(used(), (QStringList{"zebra", "okapi"}));
+
+        m_made.clear();
+        QVERIFY(correct(""));
         QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("safebooru.org")).ok);
     }
 

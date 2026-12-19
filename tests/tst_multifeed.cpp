@@ -390,6 +390,70 @@ private slots:
         QCOMPARE(FakeSite::tagsOf(fx.t.server.requests().first()), QString("cat_t"));
     }
 
+    // Which tag each booru was asked with: unknown until it answered, also when it failed.
+    void tellsWhichTagEachBooruUsed()
+    {
+        using Use = MultiFeed::TagUse;
+        Fixture fx;
+        FakeSite x{"xbooru.com"};
+        QVERIFY(x.join(fx.tb));
+        for (const char *tag : {"dog", "bird", "fish"})
+            QVERIFY(fx.t.know(fx.tb, tag, tag));
+        QVERIFY(fx.t.know(fx.tb, "cat", "cat_t"));
+        QVERIFY(fx.t.know(fx.tb, "fish", ""));
+        fx.t.fill(45, 2000, 1000, "t");
+        fx.t.hold = true;
+        x.status = 403;
+        MultiFeed::Config config = fx.config();
+        config.query = "cat {dog ~ fish} -bird";
+        config.boorus = {fx.s.id, fx.t.id, x.id};
+        config.defaultBooru = fx.s.id;
+        for (const char *tag : {"dog", "bird", "fish"})
+            QVERIFY(x.know(fx.tb, tag, tag));
+        MultiFeed feed(&fx.source, config);
+        QCOMPARE(feed.tagUse(fx.s.id, "cat"), (Use{Use::State::Same, "cat"})); // as typed, always
+        QCOMPARE(feed.tagUse(fx.t.id, "cat"), Use{});
+        feed.start();
+        QTRY_COMPARE_WITH_TIMEOUT(fx.t.server.held(), 1, kLong);
+        QCOMPARE(feed.tagUse(fx.t.id, "cat"), Use{});
+        fx.t.status = 403; // from the second page on
+        fx.t.failFromPage = 1;
+        fx.t.hold = false;
+        fx.t.server.release();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(feed, fx.t.id), QString("failed"), kLong);
+        // It answered before it failed: what it was asked stays known.
+        QCOMPARE(feed.tagUse(fx.t.id, "cat"), (Use{Use::State::Translated, "cat_t"}));
+        QCOMPARE(feed.tagUse(fx.t.id, "dog"), (Use{Use::State::Same, "dog"}));
+        QCOMPARE(feed.tagUse(fx.t.id, "bird"), (Use{Use::State::Same, "bird"}));
+        QCOMPARE(feed.tagUse(fx.t.id, "fish"), (Use{Use::State::Missing, ""}));
+        feed.retry(fx.t.id);
+        QCOMPARE(feed.tagUse(fx.t.id, "cat"), (Use{Use::State::Translated, "cat_t"}));
+        // Never answered.
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(feed, x.id), QString("failed"), kLong);
+        QCOMPARE(feed.tagUse(x.id, "cat"), Use{});
+        QCOMPARE(feed.tagUse("other.org", "cat"), Use{});
+    }
+
+    void booruWithoutARequiredTagTellsWhichOne()
+    {
+        using Use = MultiFeed::TagUse;
+        Fixture fx;
+        QVERIFY(fx.t.know(fx.tb, "cat", "cat_t"));
+        QVERIFY(fx.t.know(fx.tb, "dog", ""));
+        MultiFeed::Config config = fx.config();
+        config.query = "cat dog";
+        config.defaultBooru = fx.s.id;
+        MultiFeed feed(&fx.source, config);
+        feed.start();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(feed, fx.t.id, "code"), QString("BOORU_MISSING_TAG"),
+                                  kLong);
+        QCOMPARE(feed.tagUse(fx.t.id, "cat"), (Use{Use::State::Translated, "cat_t"}));
+        QCOMPARE(feed.tagUse(fx.t.id, "dog"), (Use{Use::State::Missing, ""}));
+        QCOMPARE(feed.tagUse(fx.s.id, "dog"), (Use{Use::State::Same, "dog"}));
+        feed.retry(fx.t.id); // the matches are read again
+        QCOMPARE(feed.tagUse(fx.t.id, "dog"), Use{});
+    }
+
     // One result, one query: a match that changes is for the next search, a retry included.
     void laterPagesKeepTheFirstPagesTags()
     {

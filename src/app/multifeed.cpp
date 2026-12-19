@@ -86,6 +86,8 @@ void MultiFeed::retry(const QString &id)
     booru->code.clear();
     booru->message.clear();
     booru->answered = false;
+    if (booru->matched.isEmpty())
+        booru->tagsUsed.clear(); // the matches are read again
     m_allFailed = false;
     m_merge.retry(id);
     advance();
@@ -118,16 +120,34 @@ QVariantList MultiFeed::booruStates() const
     return out;
 }
 
+MultiFeed::TagUse MultiFeed::tagUse(const QString &id, const QString &tag) const
+{
+    if (id == m_config.defaultBooru)
+        return {TagUse::State::Same, tag};
+    const Booru *booru = find(id);
+    if (!booru || !booru->tagsUsed.contains(tag))
+        return {};
+    const QString used = booru->tagsUsed.value(tag).toString();
+    if (used.isEmpty())
+        return {TagUse::State::Missing, {}};
+    return {used == tag ? TagUse::State::Same : TagUse::State::Translated, used};
+}
+
 QString MultiFeed::failureMessage() const
 {
     return m_boorus.empty() ? QString() : m_boorus.front().message;
 }
 
-MultiFeed::Booru *MultiFeed::find(const QString &id)
+const MultiFeed::Booru *MultiFeed::find(const QString &id) const
 {
     const auto it = std::find_if(m_boorus.begin(), m_boorus.end(),
                                  [&](const Booru &b) { return b.id == id; });
     return it == m_boorus.end() ? nullptr : &*it;
+}
+
+MultiFeed::Booru *MultiFeed::find(const QString &id)
+{
+    return const_cast<Booru *>(std::as_const(*this).find(id));
 }
 
 // ---- the loop -------------------------------------------------------------------------------
@@ -258,6 +278,8 @@ void MultiFeed::onSearchFinished(int token, bool ok, const QVariantList &posts, 
     Booru &booru = *it;
     booru.token = 0;
     booru.nextAsk.setRemainingTime(explorePageGapMs);
+    if (extra.contains("tagsUsed"))
+        booru.tagsUsed = extra.value("tagsUsed").toMap();
     if (!ok) {
         fail(booru, code, message);
         advance();

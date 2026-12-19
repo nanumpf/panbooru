@@ -62,6 +62,10 @@
 /// failed (`batchError` when posts are shown), a single failing booru only shows in
 /// - `booruStates`: MultiFeed::booruStates of the shown view; empty for a single-booru view and
 ///   while the view has no feed
+/// - `tagMatches`: which tag each booru of the shown view uses for each plain tag of its query,
+///   {typedTag: [{booru, name, icon, used, state}]}. `state`: "same" | "translated" | "missing" |
+///   "unknown" (not answered yet, failed, or no feed; `used` is "" then and when missing). The
+///   default booru's is always "same". Only what is known already: nothing is asked for it
 /// - `retryBooru(booru)`: asks a failed booru of the shown view again
 ///
 /// Methods:
@@ -121,6 +125,10 @@ class ExploreSearch : public QObject
     Q_PROPERTY(double total READ total NOTIFY stateChanged)
     /// [] for a single-booru view.
     Q_PROPERTY(QVariantList booruStates READ booruStates NOTIFY booruStatesChanged)
+    /// For the active Multi-Booru view: {typedTag: [{booru, name, icon, used, state}]}, one entry
+    /// per participant in order. `state`: "same" | "translated" | "missing" | "unknown" (not
+    /// answered yet).
+    Q_PROPERTY(QVariantMap tagMatches READ tagMatches NOTIFY tagMatchesChanged)
     Q_PROPERTY(int blacklistRevision READ blacklistRevision NOTIFY blacklistChanged)
 
 public:
@@ -147,6 +155,7 @@ public:
     QString settledKey() const { return m_settledKey; }
     double total() const { return m_total; }
     QVariantList booruStates() const;
+    QVariantMap tagMatches() const { return m_tagMatches; }
     int blacklistRevision() const { return m_blacklistRevision; }
 
     Q_INVOKABLE void restart(const QString &viewId, const QString &query, const QVariantMap &filters);
@@ -186,6 +195,7 @@ signals:
     void stateChanged();
     void blacklistChanged();
     void booruStatesChanged();
+    void tagMatchesChanged();
 
 private:
     using Filters = panbooru::core::SearchFilters;
@@ -236,6 +246,8 @@ private:
     /// The boorus a Multi-Booru search of the view asks, best first.
     QStringList participants(const QString &viewId) const;
     MultiFeed *feedOf(const QString &viewId) const;
+    QVariantMap currentTagMatches() const;
+    void updateTagMatches(); ///< emits when they are others now
     /// `load` for a Multi-Booru view.
     void loadFeed(const QString &viewId, const QString &query, const Filters &filters,
                   const panbooru::core::BlacklistList &blacklist);
@@ -291,6 +303,7 @@ private:
         QString query; ///< the view's query when it started
     };
     QHash<QString, Feed> m_feeds; ///< by view id
+    QVariantMap m_tagMatches;
 
     int m_requestId = 0;
     qint64 m_lastPageAt = 0;

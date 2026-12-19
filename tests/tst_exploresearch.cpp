@@ -1016,6 +1016,76 @@ private slots:
         QCOMPARE(FakeSite::tagsOf(fx.s.server.requests().first()), QString("cat_s"));
     }
 
+    // What the hover card shows, and a correction stored from it.
+    void tagMatchesPerBooru()
+    {
+        MultiFixture fx(1);
+        fx.t.hold = true;
+        fx.s.posts = {{11, "a", 10}};
+        fx.t.posts = {{21, "b", 10}};
+        QVERIFY(fx.open());
+        QVERIFY(fx.s.know(fx.tb, "cat", "cat_s"));
+        QVERIFY(fx.t.know(fx.tb, "dog", ""));
+        const auto rows = [&](const QString &tag) {
+            QStringList out;
+            for (const QVariant &row : fx.search.tagMatches().value(tag).toList()) {
+                const QVariantMap r = row.toMap();
+                out << QStringList{r.value("booru").toString(), r.value("name").toString(),
+                                   r.value("used").toString(), r.value("state").toString()}
+                           .join(' ');
+            }
+            return out;
+        };
+        QVERIFY(fx.search.tagMatches().isEmpty());
+        // A view without a feed (restored): nothing is known of the others.
+        fx.search.adopt(fx.view);
+        QCOMPARE(rows("cat"), (QStringList{"gelbooru Gelbooru cat same",
+                                           "safebooru.org Safebooru  unknown",
+                                           "tbib.org TBIB  unknown"}));
+        QCOMPARE(fx.server.requests().size() + fx.s.server.requests().size(), 0);
+
+        fx.workspace.replaceTag("cat -dog rating:general b*");
+        fx.search.restart(fx.view, "cat -dog rating:general b*",
+                          filters(core::defaultSearchFilters()));
+        QVERIFY(fx.s.know(fx.tb, "dog", "dog"));
+        QVERIFY(QTest::qWaitFor([&] { return fx.t.server.held() == 1; }, 20'000));
+        QVERIFY(fx.waitState("safebooru.org", "ended"));
+        QCOMPARE(rows("cat"), (QStringList{"gelbooru Gelbooru cat same",
+                                           "safebooru.org Safebooru cat_s translated",
+                                           "tbib.org TBIB  unknown"}));
+        fx.t.hold = false;
+        fx.t.server.release();
+        QVERIFY(fx.waitState("tbib.org", "ended"));
+        QCOMPARE(rows("cat").last(), QString("tbib.org TBIB cat same"));
+        QCOMPARE(rows("dog").last(), QString("tbib.org TBIB  missing"));
+        QCOMPARE(fx.search.tagMatches().keys(), (QStringList{"cat", "dog"})); // plain tags only
+
+        // A correction is for the next search; the running one keeps its tags.
+        QSignalSpy saved(&fx.source, &SourceController::tagMatchSaved);
+        fx.source.setTagMatch("tbib.org", "cat", "two words");
+        QTRY_COMPARE(saved.size(), 1);
+        QCOMPARE(saved.takeFirst().first().toBool(), false);
+        fx.source.setTagMatch("tbib.org", "cat", "kitty");
+        QTRY_COMPARE(saved.size(), 1);
+        QCOMPARE(saved.takeFirst().first().toBool(), true);
+        QCOMPARE(rows("cat").last(), QString("tbib.org TBIB cat same"));
+        QSignalSpy changed(&fx.search, &ExploreSearch::tagMatchesChanged);
+        fx.workspace.replaceTag("cat");
+        fx.start();
+        QVERIFY(fx.waitState("tbib.org", "ended"));
+        QCOMPARE(rows("cat").last(), QString("tbib.org TBIB kitty translated"));
+        QCOMPARE(FakeSite::tagsOf(fx.t.server.requests().last()), QString("kitty"));
+        QVERIFY(!changed.isEmpty());
+
+        // Not for a single-booru view.
+        fx.workspace.setViewMulti(fx.view, false);
+        QVERIFY(fx.search.tagMatches().isEmpty());
+        fx.workspace.setViewMulti(fx.view, true); // no feed now
+        QCOMPARE(rows("cat").size(), 3);
+        fx.workspace.setViewMulti(fx.view, false);
+        QVERIFY(fx.search.tagMatches().isEmpty());
+    }
+
     void multiViewGoesThroughItsFeed()
     {
         MultiFixture fx(5);

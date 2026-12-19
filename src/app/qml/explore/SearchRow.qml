@@ -44,6 +44,10 @@ import Panbooru
 // click opens the menu), suggestions and tag colors are the default booru's, and there is no
 // "select all" (it would stand for the whole search). The menu also emits
 // `leftOutToggled(id, leftOut)` and `booruRetried(id)`.
+//
+// `tagMatches` (ExploreSearch.tagMatches): with `multi`, resting the pointer on one of its tags in
+// the query opens TagMatchCard below it. A correction made there emits `tagMatchEdited(booru, name,
+// match)`; the page answers with `tagMatchSaved(ok)`.
 Item {
     id: root
 
@@ -73,6 +77,7 @@ Item {
     property bool multi: false
     property var leftOut: []
     property var booruStates: []
+    property var tagMatches: ({})
     /// The booru suggestions and tag categories come from.
     readonly property string tagBooru: multi ? defaultBooru : booru
     property var boorus: []
@@ -117,6 +122,7 @@ Item {
                                                                       : qsTr("Blacklist on")
     readonly property bool menuOpen: ratingPop.visible || sortPop.visible || mediaPop.visible
                                      || datePop.visible || optionsPop.visible || booruPop.visible
+                                     || tagCard.editing
     readonly property bool fieldFocused: input.activeFocus
     readonly property bool dirty: draft.trim() !== initialQuery.trim()
         || draftRating.join("\0") !== appliedRating.join("\0")
@@ -144,6 +150,7 @@ Item {
     signal multiToggled(bool on)
     signal leftOutToggled(string id, bool leftOut)
     signal booruRetried(string id)
+    signal tagMatchEdited(string booru, string name, string match)
 
     property string draft: ""
     property var draftRating: ratingChoices.slice()
@@ -192,6 +199,7 @@ Item {
         draftTo = dates.to || "";
         dismissed = true;
         suggestIndex = -1;
+        dismissTagCard();
         categoryTimer.restart();
     }
 
@@ -370,6 +378,135 @@ Item {
         }
     }
 
+    // ---- a tag's boorus on hover (TagMatchCard) ----
+
+    /// The tag under the pointer that has a card: {start, end, name, left, right} (its edges in the
+    /// input), or null.
+    property var hoveredTag: null
+    /// The tag the card is open for.
+    property var cardTag: null
+    /// The card was closed over this tag: not again before the pointer left it.
+    property bool cardDismissed: false
+    property point lastPointer: Qt.point(-1, -1)
+    property string lastText: ""
+
+    function tagMatchRows(name) {
+        return Object.prototype.hasOwnProperty.call(tagMatches || {}, name) ? tagMatches[name] : [];
+    }
+
+    function tagUnderPointer() {
+        if (!multi || !showBooruChoice || !tagHover.hovered)
+            return null;
+        const p = tagHover.point.position;
+        const inFlick = inputFlick.mapFromItem(shell, p.x, p.y).x;
+        if (inFlick < 0 || inFlick > inputFlick.width)
+            return null;
+        const x = input.mapFromItem(shell, p.x, p.y).x;
+        const tag = QuerySyntax.tagAt(input.text, input.positionAt(x, input.height / 2));
+        if (!tag.name || tagMatchRows(tag.name).length === 0)
+            return null;
+        tag.left = input.positionToRectangle(tag.start).x;
+        tag.right = input.positionToRectangle(tag.end).x;
+        return x >= tag.left && x <= tag.right ? tag : null;
+    }
+
+    function isSameTag(a, b) {
+        return a !== null && b !== null && a.start === b.start && a.name === b.name;
+    }
+
+    function trackPointer() {
+        const p = tagHover.hovered ? tagHover.point.position : Qt.point(-1, -1);
+        if (p.x === lastPointer.x && p.y === lastPointer.y)
+            return;
+        lastPointer = Qt.point(p.x, p.y);
+        const tag = tagUnderPointer();
+        if (!isSameTag(tag, hoveredTag))
+            cardDismissed = false;
+        hoveredTag = tag;
+        if (tagCard.visible) {
+            checkCardPointer();
+        } else if (tag && !cardDismissed) {
+            cardTimer.restart();
+        } else {
+            cardTimer.stop();
+        }
+    }
+
+    function pointerTouched(p) {
+        cardTimer.stop();
+        hoveredTag = null;
+        lastPointer = Qt.point(p.x, p.y);
+    }
+
+    /// Starts or stops the end of an open card by where the pointer is.
+    function checkCardPointer() {
+        if (tagCard.editing || tagCard.pointerInside || isSameTag(hoveredTag, cardTag))
+            cardLeaveTimer.stop();
+        else if (!cardLeaveTimer.running)
+            cardLeaveTimer.start();
+    }
+
+    function openTagCard() {
+        const tag = hoveredTag;
+        if (!tag || cardDismissed || suggestOpen || menuOpen || tagMatchRows(tag.name).length === 0)
+            return;
+        const from = shell.mapFromItem(input, tag.left, 0).x;
+        tagAnchor.x = Math.max(inputFlick.mapToItem(shell, 0, 0).x, from);
+        tagAnchor.width = shell.mapFromItem(input, tag.right, 0).x - tagAnchor.x;
+        cardTag = tag;
+        tagCard.tag = tag.name;
+        tagCard.openFor(tagAnchor);
+    }
+
+    /// The text changed, or something else opened at the field: no card until the pointer moves on.
+    function dismissTagCard() {
+        cardTimer.stop();
+        cardDismissed = true;
+        if (tagCard.visible)
+            tagCard.closeExplicit();
+    }
+
+    /// Answers `tagMatchEdited`: closes the card when the correction is stored, else its field
+    /// stays open.
+    function tagMatchSaved(ok) {
+        tagCard.saved(ok);
+    }
+
+    onSuggestOpenChanged: if (suggestOpen) dismissTagCard()
+    onMenuOpenChanged: if (menuOpen && !tagCard.editing) dismissTagCard()
+    onTagMatchesChanged: if (tagCard.visible && !tagCard.editing && tagMatchRows(tagCard.tag).length === 0)
+                             tagCard.closeExplicit()
+
+    Timer {
+        id: cardTimer
+        interval: 350
+        onTriggered: root.openTagCard()
+    }
+    // Long enough to get from the tag to its card.
+    Timer {
+        id: cardLeaveTimer
+        interval: 200
+        onTriggered: {
+            tagCard.closeExplicit();
+            if (root.hoveredTag) {
+                root.cardDismissed = false;
+                cardTimer.restart();
+            }
+        }
+    }
+
+    TagMatchCard {
+        id: tagCard
+        rows: root.tagMatchRows(tag)
+        defaultBooru: root.defaultBooru
+        onPointerInsideChanged: if (visible) root.checkCardPointer()
+        onEdited: (booru, match) => root.tagMatchEdited(booru, tag, match)
+        onClosed: {
+            cardLeaveTimer.stop();
+            root.cardDismissed = true;
+        }
+    }
+
     function submit() {
         // Text set without keystrokes (accessibility, dictation) does not emit textEdited.
         if (input.text !== draft)
@@ -492,6 +629,19 @@ Item {
             border.width: 1
             border.color: input.activeFocus ? Theme.focus : Theme.fieldBorder
 
+            // Where the pointer is, for the tag's card. Not for touch, which can't hover.
+            HoverHandler {
+                id: tagHover
+                enabled: root.multi
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                onPointChanged: root.trackPointer()
+                onHoveredChanged: root.trackPointer()
+            }
+            Item {
+                id: tagAnchor
+                height: parent.height
+            }
+
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 14
@@ -594,6 +744,14 @@ Item {
                             }
                             root.onDraftEdited();
                         }
+                        onTextChanged: {
+                            // Also emitted when only the colors change.
+                            if (text !== root.lastText) {
+                                root.lastText = text;
+                                root.dismissTagCard();
+                            }
+                        }
+                        onPreeditTextChanged: root.dismissTagCard()
                         onActiveFocusChanged: if (activeFocus) root.dismissed = false
                         onCursorRectangleChanged: inputFlick.keepVisible(cursorRectangle)
 
@@ -608,6 +766,14 @@ Item {
                             mutedColor: Theme.textMuted
                             orColor: Theme.queryOr
                             invalidColor: Theme.danger
+                        }
+
+                        // Qt goes on with a hovering mouse where a finger was: no pointer rests there.
+                        PointHandler {
+                            enabled: root.multi
+                            acceptedDevices: PointerDevice.TouchScreen
+                            onPointChanged: if (active) root.pointerTouched(shell.mapFromItem(input, point.position))
+                            onActiveChanged: if (active) root.pointerTouched(shell.mapFromItem(input, point.position))
                         }
 
                         Text {
