@@ -680,7 +680,8 @@ QVariantMap ExploreSearch::currentTagMatches() const
     } else {
         boorus = participants(m_viewId);
     }
-    const QString defaultBooru = registry->defaultBooru(backend->safeMode());
+    const QString defaultBooru =
+        feed ? feed->defaultBooru() : registry->defaultBooru(backend->safeMode());
     const QList<panbooru::backend::BooruRegistry::Entry> entries = registry->entries();
 
     QVariantMap out;
@@ -708,7 +709,8 @@ QVariantMap ExploreSearch::currentTagMatches() const
                                     {"name", name},
                                     {"icon", icon},
                                     {"used", use.used},
-                                    {"state", state}});
+                                    {"state", state},
+                                    {"isDefault", id == defaultBooru}});
         }
         out.insert(tag, rows);
     }

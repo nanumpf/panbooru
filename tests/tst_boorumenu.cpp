@@ -312,7 +312,8 @@ class TstBooruMenu : public QObject
     static QVariantMap match(const QString &booru, const QString &name, const QString &used,
                              const QString &state)
     {
-        return {{"booru", booru}, {"name", name}, {"icon", ""}, {"used", used}, {"state", state}};
+        return {{"booru", booru}, {"name", name}, {"icon", ""}, {"used", used}, {"state", state},
+                {"isDefault", booru == QLatin1String("gelbooru")}};
     }
     /// A Multi-Booru row with `query` applied, where the plain tags `cat` and `dog` have matches.
     QQuickItem *matchedRow(const QString &query)
@@ -1109,8 +1110,10 @@ private slots:
             hover(r, 1);
             return QTest::qWaitFor([&] { return cardOpen(r); });
         };
+        // The booru searched as typed goes by the rows: the default may be another by now.
+        r->setProperty("defaultBooru", "safebooru.org");
         QVERIFY(show());
-        click(cardRows(r).at(0)); // the default booru's
+        click(cardRows(r).at(0));
         QVERIFY(!cardField(r));
         click(cardRows(r).at(1));
         QVERIFY(cardField(r) && cardField(r)->hasActiveFocus());

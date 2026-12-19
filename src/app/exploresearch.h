@@ -65,7 +65,8 @@
 /// - `booruStates`: MultiFeed::booruStates of the shown view; empty for a single-booru view and
 ///   while the view has no feed
 /// - `tagMatches`: which tag each booru of the shown view uses for each plain tag of its query,
-///   {typedTag: [{booru, name, icon, used, state}]}. `state`: "same" | "translated" | "missing" |
+///   {typedTag: [{booru, name, icon, used, state, isDefault}]}. `isDefault`: the booru searched
+///   as typed, which is the feed's own default booru as long as it runs. `state`: "same" | "translated" | "missing" |
 ///   "unknown" (not answered yet, failed, or no feed; `used` is "" then and when missing). The
 ///   default booru's is always "same". Only what is known already: nothing is asked for it
 /// - `retryBooru(booru)`: asks a failed booru of the shown view again
@@ -128,8 +129,8 @@ class ExploreSearch : public QObject
     Q_PROPERTY(bool noBooruLeft READ noBooruLeft NOTIFY stateChanged)
     /// [] for a single-booru view.
     Q_PROPERTY(QVariantList booruStates READ booruStates NOTIFY booruStatesChanged)
-    /// For the active Multi-Booru view: {typedTag: [{booru, name, icon, used, state}]}, one entry
-    /// per participant in order. `state`: "same" | "translated" | "missing" | "unknown" (not
+    /// For the active Multi-Booru view: {typedTag: [{booru, name, icon, used, state,
+    /// isDefault}]}, one entry per participant in order. `state`: "same" | "translated" | "missing" | "unknown" (not
     /// answered yet).
     Q_PROPERTY(QVariantMap tagMatches READ tagMatches NOTIFY tagMatchesChanged)
     Q_PROPERTY(int blacklistRevision READ blacklistRevision NOTIFY blacklistChanged)

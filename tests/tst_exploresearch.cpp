@@ -1089,6 +1089,30 @@ private slots:
         QVERIFY(fx.search.tagMatches().isEmpty());
     }
 
+    // Another default booru is for the next search: the running one keeps the booru it searches as
+    // typed.
+    void tagMatchesKeepTheFeedsDefault()
+    {
+        MultiFixture fx(1);
+        QVERIFY(fx.open());
+        const auto typedOn = [&] {
+            QStringList out;
+            for (const QVariant &row : fx.search.tagMatches().value("cat").toList())
+                if (row.toMap().value("isDefault").toBool())
+                    out << row.toMap().value("booru").toString();
+            return out;
+        };
+        fx.start();
+        QVERIFY(fx.waitState("gelbooru", "ended"));
+        QCOMPARE(typedOn(), QStringList{"gelbooru"});
+        QVERIFY(runOn(*fx.tb.backend, &BooruRegistry::setDefault, fx.s.id).ok);
+        QCOMPARE(typedOn(), QStringList{"gelbooru"});
+        fx.start();
+        QCOMPARE(typedOn(), QStringList{fx.s.id});
+        fx.workspace.setViewLeftOut(fx.view, {"tbib.org"}); // no feed now
+        QCOMPARE(typedOn(), QStringList{fx.s.id});
+    }
+
     void multiViewGoesThroughItsFeed()
     {
         MultiFixture fx(5);

@@ -10,18 +10,17 @@ import Panbooru
 // left both (`pointerInside`). It takes no keyboard focus and shields nothing behind it until a row
 // is edited.
 //
-// A click on a row, the default booru's left out, turns its text into a field with the used tag.
-// From then on (`editing`) the card keeps its rows and stays until Enter, Escape or a press
-// outside, which like any popover's does nothing else. Enter on the text as it was only closes the
-// card. Otherwise it emits `edited`, an empty `match` to remove the correction; the owner sets
-// `saveToken` to what it calls this save and answers `saved(token, ok)`: true closes the card,
-// false leaves the field as it is. The answer to another save changes nothing here.
+// A click on a row, the default booru's (`isDefault`) left out, turns its text into a field with
+// the used tag. From then on (`editing`) the card keeps its rows and stays until Enter, Escape or a
+// press outside, which like any popover's does nothing else. Enter on the text as it was only
+// closes the card. Otherwise it emits `edited`, an empty `match` to remove the correction; the
+// owner sets `saveToken` to what it calls this save and answers `saved(token, ok)`: true closes the
+// card, false leaves the field as it is. The answer to another save changes nothing here.
 Popover {
     id: root
 
     property string tag
     property var rows: []            // ExploreSearch.tagMatches[tag]
-    property string defaultBooru     // its row can't be edited
     readonly property bool editing: editingBooru !== ""
     readonly property bool pointerInside: cardHover.hovered
     signal edited(string booru, string match)
@@ -89,7 +88,7 @@ Popover {
             delegate: Rectangle {
                 id: row
                 required property var modelData
-                readonly property bool editable: modelData.booru !== root.defaultBooru
+                readonly property bool editable: !modelData.isDefault
                 readonly property bool editing: root.editingBooru === modelData.booru
                 objectName: "tagMatchRow"
                 Layout.fillWidth: true

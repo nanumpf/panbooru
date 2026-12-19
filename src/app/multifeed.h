@@ -69,6 +69,7 @@ public:
         QString used; ///< the booru's tag; empty when Unknown or Missing
         bool operator==(const TagUse &) const = default;
     };
+    QString defaultBooru() const { return m_config.defaultBooru; }
     /// From the booru's answers: Unknown before the first one that says it. Always Same on the
     /// default booru.
     TagUse tagUse(const QString &booru, const QString &tag) const;

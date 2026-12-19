@@ -509,7 +509,6 @@ Item {
     TagMatchCard {
         id: tagCard
         rows: root.tagMatchRows(tag)
-        defaultBooru: root.defaultBooru
         onPointerInsideChanged: if (visible) root.checkCardPointer()
         onEdited: (booru, match) => root.tagMatchEdited(booru, tag, match)
         onClosed: {
