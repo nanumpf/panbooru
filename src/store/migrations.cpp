@@ -379,8 +379,9 @@ CREATE TABLE tag_matches (
 );
 CREATE TABLE tag_evidence (
 	source text not null, name text not null,
-	candidate text not null,       -- '' holds the number of shared posts seen for (source, name)
-	posts integer not null,
+	candidate text not null,       -- a tag of the booru; '' counts the shared files themselves
+	posts integer not null,        -- shared files with `name` (and `candidate` there)
+	against integer not null default 0, -- those without `name` (and `candidate` there) since
 	primary key (source, name, candidate)
 );
 CREATE TABLE tag_evidence_posts (source text not null, md5 text not null, primary key (source, md5));

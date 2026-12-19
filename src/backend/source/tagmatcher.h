@@ -66,12 +66,18 @@ public:
         QString md5;
         QStringList tags; ///< as the booru writes them
     };
-    static constexpr int kLearnPosts = 20; ///< shared posts needed
+    static constexpr int kLearnPosts = 20; ///< shared files needed with the tag, and without it
     static constexpr double kLearnAgreement = 0.9;
     /// One file seen on several boorus. `reference` is the copy whose names the user types (the
-    /// default booru's). Counts, once per booru and file, which tags its copy has where a tag of
-    /// the reference is stored as missing (however old the row); with enough agreement on exactly
-    /// one, that miss becomes a learned match. Sends no request.
+    /// default booru's). Counts, once per booru and file, which tags the booru's copy has when the
+    /// reference has a tag stored as missing there (however old the row), and when it lacks one
+    /// counted before. That miss becomes a learned match once exactly one tag of the booru is on
+    /// `kLearnAgreement` of the files with the typed tag, and the typed tag on as many of the files
+    /// with that one. A tag that stands for another tag of the reference doesn't count, and one
+    /// whose known category differs is refused. Sends no request.
+    ///
+    /// The evidence doesn't record the reference's booru: after the default booru changes, its
+    /// counts go on with the new one's tags, and a file counted before is not counted again.
     void learn(const Copy &reference, const QList<Copy> &others);
     /// For tests: pauses `ms` instead of kPauseMs.
     void setPauseMs(qint64 ms) { m_pauseMs = ms; }

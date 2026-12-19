@@ -343,18 +343,24 @@ private slots:
     {
         Fixture fx;
         QVERIFY(fx.t.know(fx.tb, "s_tag", ""));
-        for (int i = 0; i < 20; ++i) {
+        for (int i = 0; i < 40; ++i) { // the tag on every other file
             const QString file = QStringLiteral("f%1").arg(i);
-            fx.s.posts.append({100 - i, file, 100 - i, "cat s_tag"});
-            fx.t.posts.append({200 - i, file, 100 - i, "cat t_tag"});
+            fx.s.posts.append({100 - i, file, 100 - i, i % 2 ? "cat s_tag" : "cat"});
+            fx.t.posts.append({200 - i, file, 100 - i, i % 2 ? "cat t_tag" : "cat"});
         }
+        fx.s.posts.append({1, "more", 1}); // the first file came before the tag was tracked
+        fx.t.posts.append({2, "more", 1});
         MultiFeed::Config config = fx.config();
         config.defaultBooru = fx.s.id;
         MultiFeed feed(&fx.source, config);
         feed.setWaitMs(kNever);
         Recorder seen(feed);
         feed.start();
-        QTRY_COMPARE_WITH_TIMEOUT(seen.posts.size(), 20, kLong);
+        while (!feed.ended()) {
+            QTRY_VERIFY_WITH_TIMEOUT(!feed.placing(), kLong);
+            feed.more();
+        }
+        QCOMPARE(seen.posts.size(), 41);
         QString learned;
         fx.tb.backend->db().runBlocking([&](QSqlDatabase &db) {
             QSqlQuery q(db);

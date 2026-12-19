@@ -287,9 +287,15 @@ private slots:
             QVERIFY(q.exec(match.arg("a.org")));
             QVERIFY(q.exec(match.arg("b.org")));
             QVERIFY(!q.exec(match.arg("a.org")));
-            QVERIFY(q.exec("insert into tag_evidence values ('a.org', 'sky', '', 3)"));
-            QVERIFY(q.exec("insert into tag_evidence values ('a.org', 'sky', 'clouds', 2)"));
-            QVERIFY(!q.exec("insert into tag_evidence values ('a.org', 'sky', 'clouds', 2)"));
+            QVERIFY(q.exec("insert into tag_evidence values ('a.org', 'sky', '', 3, 4)"));
+            const QString evidence = "insert into tag_evidence (source, name, candidate, posts) "
+                                     "values ('a.org', 'sky', 'clouds', 2)";
+            QVERIFY(q.exec(evidence));
+            QVERIFY(!q.exec(evidence));
+            QVERIFY(q.exec("select against from tag_evidence where candidate = 'clouds'"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toInt(), 0);
+            q.finish();
             QVERIFY(q.exec("insert into tag_evidence_posts values ('a.org', 'm')"));
             QVERIFY(!q.exec("insert into tag_evidence_posts values ('a.org', 'm')"));
         });
