@@ -7,12 +7,15 @@ import Panbooru
 // nothing is there before the booru answered. Without animation.
 //
 // The owner (SearchRow) opens it while the pointer rests on the tag and closes it when the pointer
-// left both (`pointerInside`). It takes no keyboard focus and shields nothing behind it.
+// left both (`pointerInside`). It takes no keyboard focus and shields nothing behind it until a row
+// is edited.
 //
 // A click on a row, the default booru's left out, turns its text into a field with the used tag.
 // From then on (`editing`) the card keeps its rows and stays until Enter, Escape or a press
-// outside. Enter emits `edited`, an empty `match` to remove the correction, and waits for the
-// owner's `saved(ok)`: true closes the card, false leaves the field as it is.
+// outside, which like any popover's does nothing else. Enter on the text as it was only closes the
+// card. Otherwise it emits `edited`, an empty `match` to remove the correction; the owner sets
+// `saveToken` to what it calls this save and answers `saved(token, ok)`: true closes the card,
+// false leaves the field as it is. The answer to another save changes nothing here.
 Popover {
     id: root
 
@@ -25,10 +28,12 @@ Popover {
 
     property string editingBooru: ""
     property bool saving: false
+    property int saveToken: 0
+    property string _openedWith: ""
     property var _shownRows: []
 
-    function saved(ok) {
-        if (!saving)
+    function saved(token, ok) {
+        if (!saving || token !== saveToken)
             return;
         saving = false;
         if (ok)
@@ -38,12 +43,19 @@ Popover {
     function _save(match) {
         if (saving)
             return;
+        if (match.trim() === _openedWith) {
+            closeExplicit();
+            return;
+        }
         saving = true;
         edited(editingBooru, match.trim());
     }
 
     objectName: "tagMatchCard"
+    // From an edit on until it opens again: still modal when the press that closes it is dealt with,
+    // so that the press goes no further.
     modal: false
+    onAboutToShow: modal = false
     focus: editing
     gap: 4
     enter: Transition {}
@@ -52,10 +64,12 @@ Popover {
     // A feed's news must not rebuild the rows under the field.
     onRowsChanged: if (!editing) _shownRows = rows
     onEditingChanged: {
-        if (editing)
+        if (editing) {
+            modal = true;
             Layers.push(root, () => root.closeExplicit());
-        else
+        } else {
             _shownRows = rows;
+        }
     }
     onClosed: {
         editingBooru = "";
@@ -92,6 +106,7 @@ Popover {
                     if (!editable || editing || root.saving)
                         return;
                     root.editingBooru = modelData.booru;
+                    root._openedWith = modelData.used;
                     field.text = modelData.used;
                     field.forceActiveFocus(Qt.MouseFocusReason);
                     field.selectAll();

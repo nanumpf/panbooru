@@ -44,7 +44,7 @@
 ///       `extra` gains `tagsUsed` ({typed: used}, "" for a tag left out) and `matched`, to pass
 ///       back for the other pages of the same result; with BOORU_MISSING_TAG it holds `tagsUsed`
 ///       and `missing`.
-///   setTagMatch(booru, name, match)     -> tagMatchSaved(ok)
+///   setTagMatch(booru, name, match)     -> token; tagMatchSaved(token, ok)
 ///       Stores the user's correction: `match` is `booru`'s tag for `name` in later matched
 ///       searches, "" removes it (TagMatcher::setUserMatch). Not `ok`: refused or not stored.
 ///   countPosts(query, ratings, booru)   -> token; countFinished(token, ok, total)
@@ -101,7 +101,7 @@ public:
     Q_INVOKABLE int searchMatched(const QString &query, int page, const QVariant &ratings,
                                   const panbooru::core::BlacklistList &blacklist,
                                   const QString &booru, const QVariantMap &matched = {});
-    Q_INVOKABLE void setTagMatch(const QString &booru, const QString &name, const QString &match);
+    Q_INVOKABLE int setTagMatch(const QString &booru, const QString &name, const QString &match);
     int countPosts(const QString &query, const QVariant &ratings = QVariant(),
                    const QString &booru = panbooru::core::kGelbooru);
     Q_INVOKABLE int suggest(const QString &value,
@@ -124,7 +124,7 @@ signals:
     void searchFinished(int token, bool ok, const QVariantList &posts, double total,
                         const QString &message, const QString &code, int fetched,
                         const QVariantMap &extra);
-    void tagMatchSaved(bool ok);
+    void tagMatchSaved(int token, bool ok);
     void countFinished(int token, bool ok, double total);
     void suggestionsReady(int token, const QVariantList &suggestions);
     void dateBoundsFinished(int token, bool ok, const QVariantMap &bounds, const QString &code);

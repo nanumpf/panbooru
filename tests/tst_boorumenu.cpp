@@ -85,6 +85,17 @@ private:
     inline static QStringList asked;
 };
 
+/// Takes a SearchRow's corrections as the page does: each save gets a token of its own.
+class Saves : public QObject
+{
+    Q_OBJECT
+public:
+    QQuickItem *row = nullptr;
+    int last = 0;
+public slots:
+    void start() { QMetaObject::invokeMethod(row, "tagMatchSaving", Q_ARG(QVariant, ++last)); }
+};
+
 // The booru menu in the search field (SearchRow's layers icon and the booru at the field's left,
 // BooruMenu) and BooruIcon's letter tile, from the real Panbooru module (offscreen). The engine
 // gets an empty scratch library, as the app's controllers expect an AppContext. Also which copy of
@@ -443,6 +454,7 @@ public slots:
 
 private:
     QStringList m_opened;
+    Saves m_saves;
 
 private slots:
     void initTestCase()
@@ -1022,9 +1034,14 @@ private slots:
         QSignalSpy edited(r, SIGNAL(tagMatchEdited(QString, QString, QString)));
         auto *input = r->property("inputItem").value<QQuickItem *>();
         input->forceActiveFocus();
-        const auto saved = [&](bool ok) {
-            QMetaObject::invokeMethod(r, "tagMatchSaved", Q_ARG(QVariant, ok));
+        int token = 0; // a new one for each save, as from SourceController
+        connect(r, SIGNAL(tagMatchEdited(QString, QString, QString)), &m_saves, SLOT(start()));
+        const auto disconnected = qScopeGuard([&] { r->disconnect(&m_saves); });
+        m_saves.row = r;
+        const auto answer = [&](int to, bool ok) {
+            QMetaObject::invokeMethod(r, "tagMatchSaved", Q_ARG(QVariant, to), Q_ARG(QVariant, ok));
         };
+        const auto saved = [&](bool ok) { answer(m_saves.last, ok); };
         const auto type = [&](const QByteArray &text) {
             for (char ch : text)
                 QTest::keyClick(r->window(), ch);
@@ -1041,6 +1058,7 @@ private slots:
         QVERIFY(cardField(r) && cardField(r)->hasActiveFocus());
         QCOMPARE(cardField(r)->property("text").toString(), QString("cat_(animal)"));
 
+        const QVariant before = r->property("tagMatches");
         // It stays without the pointer, and the feed's news leave the typed text alone.
         away(r);
         type("kitty");
@@ -1093,6 +1111,85 @@ private slots:
         QCOMPARE(edited.takeFirst(), (QVariantList{"safebooru.org", "cat", ""}));
         saved(true);
         QTRY_VERIFY(cardClosed(r));
+
+        // Enter on the text as it was: nothing to store or remove.
+        r->setProperty("tagMatches", before);
+        for (int index : {1, 3}) { // translated, not answered yet
+            QVERIFY(show());
+            click(cardRows(r).at(index));
+            QVERIFY(cardField(r));
+            QTest::keyClick(r->window(), Qt::Key_Return);
+            QTRY_VERIFY(cardClosed(r));
+            QCOMPARE(edited.size(), 0);
+        }
+
+        // The answer to an edit given up doesn't end the next one.
+        QVERIFY(show());
+        click(cardRows(r).at(1));
+        type("one");
+        QTest::keyClick(r->window(), Qt::Key_Return);
+        token = m_saves.last;
+        QTest::keyClick(r->window(), Qt::Key_Escape);
+        QVERIFY(show());
+        click(cardRows(r).at(3));
+        type("two");
+        QTest::keyClick(r->window(), Qt::Key_Return);
+        QCOMPARE(edited.size(), 2);
+        answer(token, true);
+        QVERIFY(cardField(r));
+        QVERIFY(cardOf(r)->property("saving").toBool());
+        QCOMPARE(cardField(r)->property("text").toString(), QString("two"));
+        saved(true);
+        QTRY_VERIFY(cardClosed(r));
+    }
+
+    // The press that ends an edit does nothing else, as with the other popovers.
+    void pressOutsideOnlyEndsTheEdit()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        QQuickItem *r = matchedRow("cat");
+        QSignalSpy toggled(r, SIGNAL(multiToggled(bool)));
+        QSignalSpy edited(r, SIGNAL(tagMatchEdited(QString, QString, QString)));
+        auto *button = r->findChild<QQuickItem *>("booruButton");
+        hover(r, 1);
+        QTRY_VERIFY(cardOpen(r));
+        click(cardRows(r).at(1));
+        QVERIFY(cardField(r) && cardField(r)->hasActiveFocus());
+        QTest::keyClick(r->window(), 'x');
+        click(button);
+        QTRY_VERIFY(cardClosed(r));
+        QCOMPARE(toggled.size(), 0);
+        click(button);
+        QCOMPARE(toggled.size(), 1);
+        QCOMPARE(edited.size(), 0);
+        // A card nobody edits is in nobody's way.
+        away(r);
+        hover(r, 1);
+        QTRY_VERIFY(cardOpen(r));
+        click(button);
+        QCOMPARE(toggled.size(), 2);
+        QTRY_VERIFY(cardClosed(r));
+    }
+
+    // Typing before the tag moves it, but the pointer is still on the same one.
+    void typingBeforeTheTagKeepsTheCardAway()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        QQuickItem *r = matchedRow("bird cat");
+        auto *input = r->property("inputItem").value<QQuickItem *>();
+        input->forceActiveFocus();
+        hover(r, 6);
+        QTRY_VERIFY(cardOpen(r));
+        input->setProperty("cursorPosition", 0);
+        QTest::keyClick(r->window(), 'i');
+        QCOMPARE(input->property("text").toString(), QString("ibird cat"));
+        QVERIFY(cardClosed(r));
+        hover(r, 7);
+        QTest::qWait(600);
+        QVERIFY(cardClosed(r));
+        away(r);
+        hover(r, 7);
+        QTRY_VERIFY(cardOpen(r));
     }
 
     void letterTileWithoutIcon()
@@ -1942,6 +2039,38 @@ private slots:
         hover(row, 2);
         QTRY_VERIFY(cardOpen(row));
         QCOMPARE(used(), (QStringList{"zebra", "okapi"}));
+
+        // An earlier correction is stored while a row is edited: searched, and the edit goes on,
+        // also when the search tidies the typed text.
+        auto *input = row->property("inputItem").value<QQuickItem *>();
+        QMetaObject::invokeMethod(row, "focusInput");
+        QTest::keyClick(window, ' ');
+        QTest::keyClick(window, '{');
+        QCOMPARE(input->property("text").toString(), QString("zebra { ~ }"));
+        away(row);
+        hover(row, 2);
+        QTRY_VERIFY(cardOpen(row));
+        click(cardRows(row).at(1));
+        QVERIFY(cardField(row));
+        QTest::keyClick(window, 'q');
+        const auto store = [&](const QString &match) {
+            QMetaObject::invokeMethod(page, "setTagMatch", Q_ARG(QVariant, "safebooru.org"),
+                                      Q_ARG(QVariant, "zebra"), Q_ARG(QVariant, match));
+        };
+        store("lion");
+        QTRY_VERIFY(asked(m_safebooru, "lion") > 0);
+        QVERIFY(cardField(row) && cardField(row)->hasActiveFocus());
+        QCOMPARE(cardField(row)->property("text").toString(), QString("q"));
+        QCOMPARE(input->property("text").toString(), QString("zebra"));
+        // Another view shown by then: the edit is over and nothing is searched again.
+        store("quagga");
+        const QString other = workspace->newView("lemur", true, "gelbooru");
+        workspace->setViewMulti(other, true);
+        workspace->chooseView(other);
+        QVERIFY(cardClosed(row));
+        QTRY_VERIFY(asked(m_gelbooru, "lemur") > 0);
+        QTest::qWait(500);
+        QCOMPARE(asked(m_safebooru, "quagga"), 0);
 
         m_made.clear();
         QVERIFY(correct(""));

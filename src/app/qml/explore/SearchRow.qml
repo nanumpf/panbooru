@@ -47,7 +47,8 @@ import Panbooru
 //
 // `tagMatches` (ExploreSearch.tagMatches): with `multi`, resting the pointer on one of its tags in
 // the query opens TagMatchCard below it. A correction made there emits `tagMatchEdited(booru, name,
-// match)`; the page answers with `tagMatchSaved(ok)`.
+// match)`; the page names the save with `tagMatchSaving(token)` at once and answers it with
+// `tagMatchSaved(token, ok)`.
 Item {
     id: root
 
@@ -199,7 +200,9 @@ Item {
         draftTo = dates.to || "";
         dismissed = true;
         suggestIndex = -1;
-        dismissTagCard();
+        // A search run again leaves the row being edited alone.
+        if (!tagCard.editing)
+            dismissTagCard();
         categoryTimer.restart();
     }
 
@@ -420,7 +423,8 @@ Item {
             return;
         lastPointer = Qt.point(p.x, p.y);
         const tag = tagUnderPointer();
-        if (!isSameTag(tag, hoveredTag))
+        // By name: typing before the tag moves it.
+        if (!tag || !hoveredTag || tag.name !== hoveredTag.name)
             cardDismissed = false;
         hoveredTag = tag;
         if (tagCard.visible) {
@@ -466,10 +470,13 @@ Item {
             tagCard.closeExplicit();
     }
 
-    /// Answers `tagMatchEdited`: closes the card when the correction is stored, else its field
-    /// stays open.
-    function tagMatchSaved(ok) {
-        tagCard.saved(ok);
+    function tagMatchSaving(token) {
+        tagCard.saveToken = token;
+    }
+
+    /// Closes the card when the correction it waits for is stored, else its field stays open.
+    function tagMatchSaved(token, ok) {
+        tagCard.saved(token, ok);
     }
 
     onSuggestOpenChanged: if (suggestOpen) dismissTagCard()
@@ -748,7 +755,9 @@ Item {
                             // Also emitted when only the colors change.
                             if (text !== root.lastText) {
                                 root.lastText = text;
-                                root.dismissTagCard();
+                                // A search run again may tidy the text under an edit.
+                                if (!tagCard.editing || QuerySyntax.tags(text).indexOf(tagCard.tag) < 0)
+                                    root.dismissTagCard();
                             }
                         }
                         onPreeditTextChanged: root.dismissTagCard()

@@ -172,7 +172,7 @@ Item {
             if (token === page.suggestToken)
                 page.suggestions = list;
         }
-        function onTagMatchSaved(ok) { page.tagMatchSaved(ok); }
+        function onTagMatchSaved(token, ok) { page.tagMatchSaved(token, ok); }
         function onSavedMatchFinished(token, ok, matched, id, label) {
             if (token !== page.savedToken) return;
             page.savedMatch = matched;
@@ -250,18 +250,21 @@ Item {
         search.submit();
     }
 
-    /// The view whose tag correction is being stored.
-    property string matchViewId: ""
+    /// The tag corrections being stored: {token: the view each was made in}.
+    property var matchSaves: ({})
 
     function setTagMatch(booru, name, match) {
-        matchViewId = viewId;
-        SourceController.setTagMatch(booru, name, match);
+        const token = SourceController.setTagMatch(booru, name, match);
+        matchSaves[token] = viewId;
+        search.tagMatchSaving(token);
     }
 
-    /// Stored: the view is searched again with it, unless another view is shown by now.
-    function tagMatchSaved(ok) {
-        search.tagMatchSaved(ok);
-        if (ok && multi && matchViewId === viewId)
+    /// Stored: its view is searched again with it, unless another view is shown by now.
+    function tagMatchSaved(token, ok) {
+        const savedIn = matchSaves[token];
+        delete matchSaves[token];
+        search.tagMatchSaved(token, ok);
+        if (ok && multi && savedIn === viewId)
             search.submit();
     }
 
@@ -320,6 +323,7 @@ Item {
 
     function switchTo(v) {
         suggestions = [];
+        search.dismissTagCard();
         acceptScroll = false;
         searchHidden = false;
         pending = null;

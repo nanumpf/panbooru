@@ -1062,12 +1062,15 @@ private slots:
 
         // A correction is for the next search; the running one keeps its tags.
         QSignalSpy saved(&fx.source, &SourceController::tagMatchSaved);
-        fx.source.setTagMatch("tbib.org", "cat", "two words");
-        QTRY_COMPARE(saved.size(), 1);
-        QCOMPARE(saved.takeFirst().first().toBool(), false);
-        fx.source.setTagMatch("tbib.org", "cat", "kitty");
-        QTRY_COMPARE(saved.size(), 1);
-        QCOMPARE(saved.takeFirst().first().toBool(), true);
+        const int refused = fx.source.setTagMatch("tbib.org", "cat", "two words");
+        const int stored = fx.source.setTagMatch("tbib.org", "cat", "kitty");
+        QVERIFY(refused != stored);
+        QTRY_COMPARE(saved.size(), 2);
+        // Each answer names its save, in whatever order they come.
+        QHash<int, bool> answers;
+        for (const QList<QVariant> &reply : saved)
+            answers.insert(reply.at(0).toInt(), reply.at(1).toBool());
+        QCOMPARE(answers, (QHash<int, bool>{{refused, false}, {stored, true}}));
         QCOMPARE(rows("cat").last(), QString("tbib.org TBIB cat same"));
         QSignalSpy changed(&fx.search, &ExploreSearch::tagMatchesChanged);
         fx.workspace.replaceTag("cat");

@@ -103,11 +103,16 @@ int SourceController::searchMatched(const QString &query, int page, const QVaria
     return token;
 }
 
-void SourceController::setTagMatch(const QString &booru, const QString &name, const QString &match)
+int SourceController::setTagMatch(const QString &booru, const QString &name, const QString &match)
 {
+    const int token = begin();
     source()->tagMatcher().setUserMatch(
         booru, name, match,
-        panbooru::app::replyOn(this, [this](const Result &r) { emit tagMatchSaved(r.ok); }));
+        panbooru::app::replyOn(this, [this, token](const Result &r) {
+            if (finish(token))
+                emit tagMatchSaved(token, r.ok);
+        }));
+    return token;
 }
 
 int SourceController::countPosts(const QString &query, const QVariant &ratings,
