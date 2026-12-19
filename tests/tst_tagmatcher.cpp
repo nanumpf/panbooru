@@ -1,0 +1,609 @@
+#include "backend/net/gelboorufetcher.h"
+#include "backend/source/booruregistry.h"
+#include "backend/source/sourceservice.h"
+#include "backend/source/tagmatcher.h"
+#include "backendtestutil.h"
+#include "core/booruprofile.h"
+#include "fakehttpserver.h"
+
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSqlQuery>
+#include <QUrlQuery>
+#include <QtTest>
+#include <optional>
+
+using namespace panbooru;
+using namespace panbooru::backend;
+using How = core::TagMatch::How;
+
+namespace
+{
+
+const QString kBooru = QStringLiteral("safebooru.org");
+
+struct SiteTag {
+    int type = 0;
+    qint64 count = 0;
+};
+
+/// A booru's tag API: `name=` (XML) and `autocomplete.php`; Gelbooru's `names=` (JSON) at the same
+/// address.
+struct TagSite {
+    QHash<QString, SiteTag> tags;
+    QHash<QString, SiteTag> gelbooru;
+    int tagStatus = 200, suggestStatus = 200, gelbooruStatus = 200;
+    QSet<QString> failing; ///< names whose lookup fails
+    bool hold = false;
+    FakeHttpServer server{[this](const FakeRequest &r) { return answer(r); }};
+
+    static QUrlQuery query(const FakeRequest &r)
+    {
+        return QUrlQuery(QUrl(QString::fromUtf8(r.target)).query());
+    }
+    FakeResponse answer(const FakeRequest &r)
+    {
+        const QUrlQuery q = query(r);
+        FakeResponse out;
+        if (r.target.startsWith("/autocomplete.php")) {
+            const QString prefix = q.queryItemValue("q", QUrl::FullyDecoded);
+            QJsonArray found;
+            for (auto it = tags.cbegin(); it != tags.cend(); ++it)
+                if (it.key().startsWith(prefix))
+                    found.append(QJsonObject{
+                        {"label", QStringLiteral("%1 (%2)").arg(it.key()).arg(it->count)},
+                        {"value", it.key()}});
+            out = FakeResponse::json(suggestStatus, QJsonDocument(found).toJson());
+        } else if (q.hasQueryItem("names")) {
+            const QString name = q.queryItemValue("names", QUrl::FullyDecoded);
+            QJsonObject body;
+            if (gelbooru.contains(name))
+                body.insert("tag", QJsonArray{QJsonObject{{"name", name},
+                                                          {"type", gelbooru[name].type},
+                                                          {"count", gelbooru[name].count}}});
+            out = FakeResponse::json(gelbooruStatus, QJsonDocument(body).toJson());
+        } else {
+            const QString name = q.queryItemValue("name", QUrl::FullyDecoded);
+            QString body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><tags type=\"array\">";
+            if (tags.contains(name))
+                body += QStringLiteral("<tag type=\"%1\" count=\"%2\" name=\"%3\" id=\"1\"/>")
+                            .arg(tags[name].type)
+                            .arg(tags[name].count)
+                            .arg(name);
+            out.status = failing.contains(name) ? 404 : tagStatus;
+            out.add("Content-Type", "text/xml");
+            out.body = (body + "</tags>").toUtf8();
+        }
+        out.hold = hold;
+        return out;
+    }
+    /// What was asked: the name, "q:<prefix>" or "gelbooru:<name>".
+    QStringList asked() const
+    {
+        QStringList out;
+        for (const FakeRequest &r : server.requests()) {
+            const QUrlQuery q = query(r);
+            if (q.hasQueryItem("q") && r.target.startsWith("/autocomplete.php"))
+                out << "q:" + q.queryItemValue("q", QUrl::FullyDecoded);
+            else if (q.hasQueryItem("names"))
+                out << "gelbooru:" + q.queryItemValue("names", QUrl::FullyDecoded);
+            else
+                out << q.queryItemValue("name", QUrl::FullyDecoded);
+        }
+        return out;
+    }
+};
+
+struct Answer {
+    bool ok = false;
+    TagMatcher::Matches matches;
+};
+
+} // namespace
+
+class TstTagMatcher : public QObject
+{
+    Q_OBJECT
+
+    static void join(TestBackend &tb, TagSite &site)
+    {
+        for (const auto &profile : core::knownBoorus()) {
+            if (profile.id != kBooru)
+                continue;
+            const Result r = runOn(*tb.backend, &BooruRegistry::add, profile, QByteArray());
+            QVERIFY2(r.ok, qPrintable(r.message));
+            auto *fetcher = qobject_cast<GelbooruFetcher *>(tb.backend->fetcher());
+            fetcher->setTestHostOverride(profile.apiHost, QUrl(site.server.baseUrl()));
+            fetcher->setTestHostOverride("gelbooru.com", QUrl(site.server.baseUrl()));
+        }
+    }
+    static TagMatcher &matcher(TestBackend &tb) { return tb.svc<SourceService>()->tagMatcher(); }
+    static Answer resolve(TestBackend &tb, const QStringList &names, const QString &booru = kBooru)
+    {
+        std::optional<Answer> out;
+        matcher(tb).resolve(booru, names, nullptr, [&](bool ok, const TagMatcher::Matches &m) {
+            out = Answer{ok, m};
+        });
+        if (!QTest::qWaitFor([&] { return out.has_value(); }, 5000))
+            qFatal("resolve never answered");
+        return *out;
+    }
+    static Result correct(TestBackend &tb, const QString &name, const QString &match)
+    {
+        return awaitReply([&](Reply reply) {
+            matcher(tb).setUserMatch(kBooru, name, match, std::move(reply));
+        });
+    }
+    static void exec(TestBackend &tb, const QString &sql)
+    {
+        tb.backend->db().runBlocking(
+            [&](QSqlDatabase &db) { QVERIFY2(QSqlQuery(db).exec(sql), qPrintable(sql)); });
+    }
+    /// "how match" of every stored row, by name.
+    static QStringList rows(TestBackend &tb)
+    {
+        QStringList out;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select name, how, coalesce(match, 'NULL') from tag_matches order by name"));
+            while (q.next())
+                out << QStringList{q.value(0).toString(), q.value(1).toString(),
+                                   q.value(2).toString()}
+                           .join(' ');
+        });
+        return out;
+    }
+    static void age(TestBackend &tb, qint64 ms)
+    {
+        for (const QString &sql : {QStringLiteral("update tag_matches set checked_at = checked_at - %1"),
+                                   QStringLiteral("update source_tags set fetched_at = fetched_at - %1")})
+            exec(tb, sql.arg(ms));
+    }
+
+private slots:
+    void sameNameTakesOneRequest()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"sky", {0, 5}}};
+        join(tb, site);
+        for (int i = 0; i < 2; ++i) { // the second time from the stored row
+            const Answer a = resolve(tb, {"sky", "sky", ""});
+            QVERIFY(a.ok);
+            QCOMPARE(a.matches.size(), 1);
+            QCOMPARE(a.matches.value("sky"), (core::TagMatch{How::Same, "sky"}));
+            QCOMPARE(site.asked(), QStringList{"sky"});
+        }
+        QCOMPARE(rows(tb), QStringList{"sky same sky"});
+        age(tb, TagMatcher::kMatchTtlMs + 1000);
+        QVERIFY(resolve(tb, {"sky"}).ok);
+        QCOMPARE(site.asked().size(), 2);
+    }
+
+    // Gelbooru's category, stored for this booru with count -1, is no proof of the tag.
+    void borrowedCategoryIsNoMatch()
+    {
+        TestBackend tb;
+        TagSite site;
+        join(tb, site);
+        exec(tb, QStringLiteral("insert into source_tags (source, name, category, count, fetched_at) "
+                                "values ('gelbooru', 'sky', 'general', 5, %1), "
+                                "('safebooru.org', 'sky', 'general', -1, %1)")
+                     .arg(QDateTime::currentMSecsSinceEpoch()));
+        const Answer a = resolve(tb, {"sky"});
+        QVERIFY(a.ok);
+        QCOMPARE(a.matches.value("sky").how, How::Missing);
+        QCOMPARE(site.asked(), (QStringList{"sky", "q:sky"}));
+    }
+
+    void spellingsAreAskedWithoutSuggestions()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"hatsune_miku", {4, 50}}, {"hatsunemiku", {0, 2}}};
+        join(tb, site);
+        const Answer a = resolve(tb, {"hatsune-miku"});
+        QVERIFY(a.ok);
+        QCOMPARE(a.matches.value("hatsune-miku"), (core::TagMatch{How::Folded, "hatsune_miku"}));
+        QStringList asked = site.asked();
+        QCOMPARE(asked.takeFirst(), QString("hatsune-miku"));
+        asked.sort();
+        QCOMPARE(asked, (QStringList{"hatsune_miku", "hatsunemiku"}));
+        QCOMPARE(rows(tb), QStringList{"hatsune-miku folded hatsune_miku"});
+    }
+
+    // A spelling only the suggestions know; a tag without posts is no match.
+    void foldedNameFromSuggestions()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"ab", {0, 0}}, {"ab_", {0, 7}}, {"ab_c", {0, 90}}};
+        join(tb, site);
+        const Answer a = resolve(tb, {"ab"});
+        QVERIFY(a.ok);
+        QCOMPARE(a.matches.value("ab"), (core::TagMatch{How::Folded, "ab_"}));
+        QCOMPARE(site.asked(), (QStringList{"ab", "q:ab", "ab_"}));
+    }
+
+    void qualifierWithOneCategoryMatch()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"saber_(fate)", {4, 50}}, {"saber_(weapon)", {0, 80}}, {"saber_alter", {4, 9}}};
+        site.gelbooru = {{"saber", {4, 100}}};
+        join(tb, site);
+        const Answer a = resolve(tb, {"saber"});
+        QVERIFY(a.ok);
+        QCOMPARE(a.matches.value("saber"), (core::TagMatch{How::Qualifier, "saber_(fate)"}));
+        QVERIFY(!site.asked().contains("saber_alter"));
+        QCOMPARE(rows(tb), QStringList{"saber qualifier saber_(fate)"});
+    }
+
+    void twoCandidatesAreAMiss()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"saber_(fate)", {4, 50}}, {"saber_(other)", {4, 8}}};
+        site.gelbooru = {{"saber", {4, 100}}};
+        join(tb, site);
+        const Answer a = resolve(tb, {"saber"});
+        QVERIFY(a.ok);
+        QCOMPARE(a.matches.value("saber"), core::TagMatch{});
+        QCOMPARE(rows(tb), QStringList{"saber missing NULL"});
+    }
+
+    // A typed qualifier may go, but never become another one.
+    void typedQualifierMatchesOnlyTheBareName()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"saber", {4, 50}}, {"saber_(other)", {4, 80}}};
+        site.gelbooru = {{"saber_(fate)", {4, 100}}};
+        join(tb, site);
+        const Answer a = resolve(tb, {"saber_(fate)"});
+        QVERIFY(a.ok);
+        QCOMPARE(a.matches.value("saber_(fate)"), (core::TagMatch{How::Qualifier, "saber"}));
+        QVERIFY(!site.asked().contains("saber_(other)"));
+        QVERIFY(site.asked().contains("q:saber"));
+    }
+
+    void aMissIsStoredForADay()
+    {
+        TestBackend tb;
+        TagSite site;
+        join(tb, site);
+        for (int i = 0; i < 2; ++i) {
+            const Answer a = resolve(tb, {"sky"});
+            QVERIFY(a.ok);
+            QCOMPARE(a.matches.value("sky"), core::TagMatch{});
+            QCOMPARE(site.asked(), (QStringList{"sky", "q:sky"}));
+        }
+        QCOMPARE(rows(tb), QStringList{"sky missing NULL"});
+        site.tags = {{"sky", {0, 5}}};
+        age(tb, TagMatcher::kMissTtlMs + 1000);
+        QCOMPARE(resolve(tb, {"sky"}).matches.value("sky").how, How::Same);
+        QCOMPARE(rows(tb), QStringList{"sky same sky"});
+    }
+
+    // Without Gelbooru's category the one candidate may be the tag: said to be missing, but asked
+    // again next time.
+    void missWithoutTheCategoryIsNotStored_data()
+    {
+        QTest::addColumn<bool>("switchedOff");
+        QTest::newRow("Gelbooru fails") << false;
+        QTest::newRow("Gelbooru is off") << true;
+    }
+    void missWithoutTheCategoryIsNotStored()
+    {
+        QFETCH(bool, switchedOff);
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"saber_(fate)", {4, 50}}};
+        site.gelbooru = {{"saber", {4, 100}}};
+        join(tb, site);
+        if (switchedOff) {
+            QVERIFY(runOn(*tb.backend, &BooruRegistry::setDefault, kBooru).ok);
+            QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, QString("gelbooru"), false).ok);
+        } else {
+            site.gelbooruStatus = 404;
+        }
+        const Answer a = resolve(tb, {"saber"});
+        QVERIFY(a.ok);
+        QCOMPARE(a.matches.value("saber"), core::TagMatch{});
+        QCOMPARE(rows(tb), QStringList());
+        site.gelbooruStatus = 200;
+        if (switchedOff)
+            QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, QString("gelbooru"), true).ok);
+        QCOMPARE(resolve(tb, {"saber"}).matches.value("saber").how, How::Qualifier);
+    }
+
+    void failuresStoreNothing_data()
+    {
+        QTest::addColumn<int>("tagStatus");
+        QTest::addColumn<int>("suggestStatus");
+        QTest::addColumn<QString>("failing");
+        QTest::newRow("tag API") << 404 << 200 << QString();
+        QTest::newRow("rate limit") << 429 << 200 << QString();
+        QTest::newRow("suggestions") << 200 << 404 << QString();
+        QTest::newRow("a spelling") << 200 << 200 << "a-b";
+        QTest::newRow("a candidate") << 200 << 200 << "a_b_(y)";
+    }
+    void failuresStoreNothing()
+    {
+        QFETCH(int, tagStatus);
+        QFETCH(int, suggestStatus);
+        QFETCH(QString, failing);
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"a_b_(x)", {4, 9}}, {"a_b_(y)", {4, 8}}};
+        site.gelbooru = {{"a_b", {4, 100}}};
+        site.tagStatus = tagStatus;
+        site.suggestStatus = suggestStatus;
+        site.failing = {failing};
+        join(tb, site);
+        const Answer a = resolve(tb, {"a_b"});
+        QVERIFY(!a.ok);
+        QVERIFY(a.matches.isEmpty());
+        QCOMPARE(rows(tb), QStringList());
+    }
+
+    // One name failing keeps the others' answers.
+    void partialFailure()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"sky", {0, 5}}};
+        site.failing = {"bad"};
+        join(tb, site);
+        const Answer a = resolve(tb, {"sky", "bad"});
+        QVERIFY(!a.ok);
+        QCOMPARE(a.matches.keys(), QStringList{"sky"});
+        QCOMPARE(rows(tb), QStringList{"sky same sky"});
+    }
+
+    void userMatchWins()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"sky", {0, 5}}};
+        join(tb, site);
+        QCOMPARE(resolve(tb, {"sky"}).matches.value("sky").how, How::Same);
+        QVERIFY(correct(tb, "sky", "clouds").ok);
+        age(tb, 400LL * 24 * 60 * 60 * 1000); // never stale
+        const core::TagMatch user{How::User, "clouds"};
+        QCOMPARE(resolve(tb, {"sky"}).matches.value("sky"), user);
+        QCOMPARE(site.asked().size(), 1);
+        QCOMPARE(rows(tb), QStringList{"sky user clouds"});
+
+        QVERIFY(correct(tb, "sky", "").ok);
+        QCOMPARE(rows(tb), QStringList());
+        QCOMPARE(resolve(tb, {"sky"}).matches.value("sky").how, How::Same);
+        // Removing a correction that isn't there leaves the found match.
+        QVERIFY(correct(tb, "sky", "").ok);
+        QCOMPARE(rows(tb), QStringList{"sky same sky"});
+        QCOMPARE(correct(tb, "sky", "two tags").code, QString("BAD_REQUEST"));
+        QCOMPARE(correct(tb, "", "x").code, QString("BAD_REQUEST"));
+    }
+
+    void userMatchMadeDuringALookupStays()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"sky", {0, 5}}};
+        site.hold = true;
+        join(tb, site);
+        std::optional<Answer> out;
+        matcher(tb).resolve(kBooru, {"sky"}, nullptr,
+                            [&](bool ok, const TagMatcher::Matches &m) { out = Answer{ok, m}; });
+        QTRY_COMPARE(site.server.held(), 1);
+        QVERIFY(correct(tb, "sky", "clouds").ok);
+        site.server.release();
+        QTRY_VERIFY(out);
+        QCOMPARE(out->matches.value("sky"), (core::TagMatch{How::User, "clouds"}));
+        QCOMPARE(rows(tb), QStringList{"sky user clouds"});
+    }
+
+    void learnedMatchYieldsOnlyToTheSameName()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"a_b", {0, 5}}};
+        join(tb, site);
+        exec(tb, QStringLiteral("insert into tag_matches values ('safebooru.org', 'a-b', 'taught', "
+                                "'learned', %1)")
+                     .arg(QDateTime::currentMSecsSinceEpoch()));
+        const core::TagMatch learned{How::Learned, "taught"};
+        QCOMPARE(resolve(tb, {"a-b"}).matches.value("a-b"), learned);
+        QCOMPARE(site.asked(), QStringList());
+        age(tb, TagMatcher::kMatchTtlMs + 1000);
+        QCOMPARE(resolve(tb, {"a-b"}).matches.value("a-b"), learned); // a folded one was found
+        const qsizetype asked = site.asked().size();
+        QVERIFY(asked > 0);
+        QCOMPARE(resolve(tb, {"a-b"}).matches.value("a-b"), learned); // and the row is fresh again
+        QCOMPARE(site.asked().size(), asked);
+        site.tags.insert("a-b", {0, 1});
+        age(tb, TagMatcher::kMatchTtlMs + 1000);
+        QCOMPARE(resolve(tb, {"a-b"}).matches.value("a-b"), (core::TagMatch{How::Same, "a-b"}));
+        QCOMPARE(rows(tb), QStringList{"a-b same a-b"});
+    }
+
+    void lookupsOfOneNameJoin()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"sky", {0, 5}}};
+        site.hold = true;
+        join(tb, site);
+        QList<Answer> answers;
+        const auto ask = [&] {
+            matcher(tb).resolve(kBooru, {"sky"}, nullptr, [&](bool ok, const TagMatcher::Matches &m) {
+                answers << Answer{ok, m};
+            });
+        };
+        ask();
+        ask();
+        QTRY_COMPARE(site.server.held(), 1);
+        ask(); // while the request is out
+        QTest::qWait(50);
+        site.server.release();
+        QTRY_COMPARE(answers.size(), 3);
+        for (const Answer &a : answers)
+            QCOMPARE(a.matches.value("sky").how, How::Same);
+        QCOMPARE(site.asked(), QStringList{"sky"});
+    }
+
+    void cachedAsksNothing()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"sky", {0, 5}}};
+        join(tb, site);
+        resolve(tb, {"sky", "gone"});
+        const qsizetype asked = site.asked().size();
+        std::optional<std::pair<TagMatcher::Matches, QStringList>> out;
+        const auto cached = [&](const QStringList &names) {
+            out.reset();
+            matcher(tb).cached(kBooru, names, nullptr,
+                               [&](const TagMatcher::Matches &known, const QStringList &unknown) {
+                                   out = {known, unknown};
+                               });
+            if (!QTest::qWaitFor([&] { return out.has_value(); }, 5000))
+                qFatal("never answered");
+        };
+        cached({"new", "sky", "gone", "new"});
+        QVERIFY(out);
+        QCOMPARE(out->first.size(), 2);
+        QCOMPARE(out->second, QStringList{"new"});
+        age(tb, TagMatcher::kMissTtlMs + 1000); // the miss is stale, the match is not
+        cached({"sky", "gone"});
+        QVERIFY(out);
+        QCOMPARE(out->first.keys(), QStringList{"sky"});
+        QCOMPARE(out->second, QStringList{"gone"});
+        QCOMPARE(site.asked().size(), asked);
+    }
+
+    void unusableBooruIsNotAsked()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"sky", {0, 5}}};
+        join(tb, site);
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, kBooru, false).ok);
+        QVERIFY(!resolve(tb, {"sky"}).ok);
+        QVERIFY(!resolve(tb, {"sky"}, "never.added.org").ok);
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, kBooru, true).ok);
+        tb.backend->setSafeMode(true);
+        QVERIFY(!resolve(tb, {"sky"}).ok);
+        QCOMPARE(site.asked(), QStringList());
+        QCOMPARE(rows(tb), QStringList());
+    }
+
+    void goneCallersStopTheLookup()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.hold = true;
+        join(tb, site);
+        bool called = false;
+        const auto ask = [&](const QString &name, QObject *context) {
+            matcher(tb).resolve(kBooru, {name}, context,
+                                [&](bool, const TagMatcher::Matches &) { called = true; });
+        };
+        auto *first = new QObject;
+        auto *second = new QObject;
+        ask("a_b", first);
+        ask("a_b", second);
+        QTRY_COMPARE(site.server.held(), 1);
+        delete first;
+        delete second;
+        site.hold = false;
+        site.server.release();
+        QTest::qWait(150);
+        QVERIFY(!called);
+        QCOMPARE(site.asked(), QStringList{"a_b"}); // no further step
+        QCOMPARE(rows(tb), QStringList());
+        // The name can be looked up again.
+        QVERIFY(resolve(tb, {"a_b"}).ok);
+    }
+
+    void oneCallerLeavingKeepsTheLookup()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"sky", {0, 5}}};
+        site.hold = true;
+        join(tb, site);
+        auto *gone = new QObject;
+        bool goneCalled = false;
+        std::optional<bool> stays;
+        matcher(tb).resolve(kBooru, {"sky"}, gone,
+                            [&](bool, const TagMatcher::Matches &) { goneCalled = true; });
+        matcher(tb).resolve(kBooru, {"sky"}, nullptr,
+                            [&](bool ok, const TagMatcher::Matches &) { stays = ok; });
+        QTRY_COMPARE(site.server.held(), 1);
+        delete gone;
+        site.server.release();
+        QTRY_VERIFY(stays);
+        QVERIFY(*stays);
+        QVERIFY(!goneCalled);
+    }
+
+    // Switched off with four requests out and the rest waiting: everything answers, nothing is
+    // stored as a miss.
+    void switchedOffWhileWaiting_data()
+    {
+        QTest::addColumn<QString>("booru");
+        QTest::newRow("another booru") << kBooru;
+        QTest::newRow("Gelbooru") << QString("gelbooru");
+    }
+    void switchedOffWhileWaiting()
+    {
+        QFETCH(QString, booru);
+        TestBackend tb;
+        TagSite site;
+        site.hold = true;
+        join(tb, site);
+        if (booru != kBooru)
+            QVERIFY(runOn(*tb.backend, &BooruRegistry::setDefault, kBooru).ok);
+        QStringList names;
+        for (int i = 0; i < 10; ++i)
+            names << QStringLiteral("t%1").arg(i);
+        std::optional<Answer> out;
+        matcher(tb).resolve(booru, names, nullptr,
+                            [&](bool ok, const TagMatcher::Matches &m) { out = Answer{ok, m}; });
+        QTRY_COMPARE(site.server.held(), 4); // at most four at once
+        QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, booru, false).ok);
+        site.server.release();
+        QTRY_VERIFY(out);
+        QVERIFY(!out->ok);
+        QVERIFY(out->matches.isEmpty());
+        QCOMPARE(site.asked().size(), 4);
+        QCOMPARE(rows(tb), QStringList());
+    }
+
+    void shutdownDuringLookups()
+    {
+        TagSite site;
+        site.hold = true;
+        QObject context;
+        bool called = false;
+        {
+            TestBackend tb;
+            join(tb, site);
+            QStringList names;
+            for (int i = 0; i < 10; ++i)
+                names << QStringLiteral("t%1").arg(i);
+            matcher(tb).resolve(kBooru, names, &context,
+                                [&](bool, const TagMatcher::Matches &) { called = true; });
+            QTRY_COMPARE(site.server.held(), 4);
+        }
+        site.server.release();
+        QTest::qWait(50);
+        QVERIFY(!called);
+    }
+};
+
+QTEST_MAIN(TstTagMatcher)
+#include "tst_tagmatcher.moc"

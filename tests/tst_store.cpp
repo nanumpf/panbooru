@@ -25,6 +25,8 @@ void undoVersion14(QSqlDatabase &db)
 {
     QSqlQuery q(db);
     QVERIFY(q.exec("drop index saved_searches_applied"));
+    for (const char *table : {"tag_matches", "tag_evidence", "tag_evidence_posts"})
+        QVERIFY(q.exec(QStringLiteral("drop table ") + QLatin1String(table)));
     QVERIFY(q.exec("alter table saved_searches drop column multi"));
     QVERIFY(q.exec("alter table saved_searches drop column left_out"));
     QVERIFY(q.exec("create unique index saved_searches_applied on saved_searches (query, rating, "
@@ -254,6 +256,42 @@ private slots:
             QVERIFY(q.exec(insert.arg("s3", "1", "a.org")));
             QVERIFY(!q.exec(insert.arg("s4", "1", "a.org")));
             QVERIFY(!q.exec(insert.arg("s5", "0", "")));
+        });
+    }
+
+    // Schema 14: the tag match tables, empty; a tag already known stays as it is.
+    void v14AddsTagMatchTables()
+    {
+        TestBackend tb;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            undoVersion14(db);
+            QSqlQuery q(db);
+            QVERIFY(!q.exec("select count(*) from tag_matches"));
+            QVERIFY(q.exec("insert into source_tags (source, name, category, count, fetched_at) "
+                           "values ('rule34.xxx', 'sky', 'general', 7, 9)"));
+            QString err;
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            for (const char *table : {"tag_matches", "tag_evidence", "tag_evidence_posts"}) {
+                QVERIFY2(q.exec(QStringLiteral("select count(*) from ") + QLatin1String(table)), table);
+                QVERIFY(q.next());
+                QCOMPARE(q.value(0).toInt(), 0);
+            }
+            QVERIFY(q.exec("select category, count, fetched_at from source_tags"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toString(), QString("general"));
+            QCOMPARE(q.value(1).toInt(), 7);
+            QCOMPARE(q.value(2).toInt(), 9);
+            q.finish();
+            // One row per booru and name; a miss has no match.
+            const QString match = "insert into tag_matches values ('%1', 'sky', NULL, 'missing', 1)";
+            QVERIFY(q.exec(match.arg("a.org")));
+            QVERIFY(q.exec(match.arg("b.org")));
+            QVERIFY(!q.exec(match.arg("a.org")));
+            QVERIFY(q.exec("insert into tag_evidence values ('a.org', 'sky', '', 3)"));
+            QVERIFY(q.exec("insert into tag_evidence values ('a.org', 'sky', 'clouds', 2)"));
+            QVERIFY(!q.exec("insert into tag_evidence values ('a.org', 'sky', 'clouds', 2)"));
+            QVERIFY(q.exec("insert into tag_evidence_posts values ('a.org', 'm')"));
+            QVERIFY(!q.exec("insert into tag_evidence_posts values ('a.org', 'm')"));
         });
     }
 

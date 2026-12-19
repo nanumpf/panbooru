@@ -4,6 +4,8 @@
 #include "backend/source/gelbooruclient.h"
 #include "backend/source/datewalk.h"
 #include "backend/source/gelboorunormalize.h"
+#include "backend/source/joinedlookups.h"
+#include "backend/source/tagmatcher.h"
 #include "backend/source/tagsafety.h"
 
 #include <QHash>
@@ -147,6 +149,16 @@ public:
     /// is not asked: see TagsResult::unavailable.
     void lookupTagsOn(const QString &booru, const QStringList &names, QObject *context,
                       std::function<void(TagsResult)> done);
+    /// The tag as `booru` itself knows it: always from a row of that booru with a known count (at
+    /// most 24 h old) or a `name=` request; never Gelbooru's category for another booru. nullopt:
+    /// the booru has no such tag. `ok` false: it could not be asked (nothing is stored).
+    void tagOn(const QString &booru, const QString &name, QObject *context,
+               std::function<void(bool ok, std::optional<gelbooru::Tag>)> done);
+    /// Names starting with `prefix`, most posts first (autocomplete.php; Gelbooru:
+    /// `name_pattern=<prefix>%`, limit 20). Shares the queue of the single-tag lookups.
+    void tagCandidatesOn(const QString &booru, const QString &prefix, QObject *context,
+                         std::function<void(bool ok, QStringList names)> done);
+    TagMatcher &tagMatcher() { return m_tagMatcher; }
 
     /// Gelbooru's client and TagSafety (always there, also while Gelbooru is switched off).
     GelbooruClient &client() { return m_client; }
@@ -178,6 +190,16 @@ private:
         QPointer<QObject> context; ///< gone: not called back
         std::function<void(UpstreamResult)> done;
     };
+    /// One request of the queue: the tag `text`, or the names starting with it.
+    struct TagRequest {
+        QString text;
+        bool prefix = false;
+        bool operator==(const TagRequest &) const = default;
+        friend size_t qHash(const TagRequest &r, size_t seed = 0)
+        {
+            return qHashMulti(seed, r.text, r.prefix);
+        }
+    };
     struct Booru {
         GelbooruClient *client = nullptr;
         TagSafety *tagSafety = nullptr;
@@ -185,9 +207,9 @@ private:
         std::unique_ptr<TagSafety> ownTagSafety;
         /// Dropped (gone, off, key missing): queued work answers Unavailable, walks stop.
         bool dropped = false;
-        int tagRequests = 0;                         ///< single-tag lookups out
-        QHash<QString, QList<TagWaiter>> tagLookups; ///< by name, queued or out
-        std::deque<QString> tagQueue;                ///< names waiting to be sent
+        int tagRequests = 0;                            ///< tag requests out
+        QHash<TagRequest, QList<TagWaiter>> tagLookups; ///< queued or out
+        std::deque<TagRequest> tagQueue;                ///< waiting to be sent
     };
     /// One booru's date walk state: resolved instants (ids never move once assigned) and the
     /// newest post. Kept for the whole session.
@@ -209,12 +231,12 @@ private:
     /// BOORU_UNAVAILABLE: "<name> isn't available"; in a safe workspace, for any booru but
     /// Gelbooru, "Safe workspaces search Gelbooru only".
     Result unavailable(const QString &booru) const;
-    /// Asks the booru for tag `name` (`name=`), now or once fewer than 4 are out, or joins a
-    /// lookup of that name already queued or out. False when the booru's queue is full.
-    bool lookupTag(const std::shared_ptr<Booru> &booru, const QString &name, QObject *context,
-                   std::function<void(UpstreamResult)> done);
-    void sendTagLookup(const std::shared_ptr<Booru> &booru, const QString &name);
-    static void finishTagLookup(const std::shared_ptr<Booru> &booru, const QString &name,
+    /// Asks the booru for a tag (`name=`) or a prefix's names, now or once fewer than 4 are out,
+    /// or joins the same request already queued or out. False when the booru's queue is full.
+    bool lookupTag(const std::shared_ptr<Booru> &booru, const TagRequest &request,
+                   QObject *context, std::function<void(UpstreamResult)> done);
+    void sendTagLookup(const std::shared_ptr<Booru> &booru, const TagRequest &request);
+    static void finishTagLookup(const std::shared_ptr<Booru> &booru, const TagRequest &request,
                                 const UpstreamResult &upstream);
     /// `tags`/`autocomplete` reply JSON; a negative count is null.
     static QJsonObject tagJson(const gelbooru::Tag &tag);
@@ -234,6 +256,8 @@ private:
     std::shared_ptr<Booru> m_gelbooru;
     QHash<QString, std::shared_ptr<Booru>> m_boorus; ///< the others, by id
     QHash<QString, std::shared_ptr<Dates>> m_dates;  ///< by booru id
+    JoinedLookups<bool, std::optional<gelbooru::Tag>> m_tagOn{this};
+    TagMatcher m_tagMatcher;
 };
 
 } // namespace panbooru::backend

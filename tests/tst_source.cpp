@@ -1780,6 +1780,108 @@ private slots:
         QCOMPARE(snapshot("snap-other"), QString("{\"remoteId\":\"99\"}"));
     }
 
+    // `tagOn` wants the booru's own word: Gelbooru's category, also once stored for this booru
+    // with an unknown count, is none.
+    void tagOnAsksTheBooruItself()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &req) {
+            if (queryOf(req).queryItemValue("name") == "b")
+                return xmlResponse(xmlTags({{"b", 4, 12}}));
+            return xmlResponse(xmlTags({{"unrelated", 0, 99}}));
+        });
+        addBooru(tb, server, "safebooru.org");
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("insert into source_tags (source, name, category, count, fetched_at) values "
+                      "('gelbooru', 'a', 'artist', 5, ?), ('gelbooru', 'b', 'artist', 5, ?)");
+            q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+            q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+            QVERIFY(q.exec());
+        });
+        // Stores both with Gelbooru's category and count -1.
+        QVERIFY(tb.run(&SourceService::tagsOn, QString("safebooru.org"), QStringList{"a", "b"}).ok);
+        QCOMPARE(server.requests().size(), 0);
+
+        auto *source = tb.svc<SourceService>();
+        const auto ask = [&](const QString &name) {
+            std::optional<std::pair<bool, std::optional<gelbooru::Tag>>> out;
+            source->tagOn("safebooru.org", name, nullptr,
+                          [&](bool ok, const std::optional<gelbooru::Tag> &t) { out = {ok, t}; });
+            if (!QTest::qWaitFor([&] { return out.has_value(); }, 5000))
+                qFatal("tagOn never answered");
+            return *out;
+        };
+        for (int round = 0; round < 2; ++round) { // the second from the stored rows
+            const auto [missOk, miss] = ask("a");
+            QVERIFY(missOk);
+            QVERIFY(!miss);
+            const auto [ok, tag] = ask("b");
+            QVERIFY(ok && tag);
+            QCOMPARE(tag->category, QString("character"));
+            QCOMPARE(tag->count, 12);
+            QCOMPARE(server.requests().size(), 2);
+        }
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QVERIFY(QSqlQuery(db).exec("update source_tags set fetched_at = 1"));
+        });
+        ask("b");
+        QCOMPARE(server.requests().size(), 3);
+    }
+
+    void tagOnFailureStoresNothing()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse r;
+            r.status = 404;
+            return r;
+        });
+        addBooru(tb, server, "safebooru.org");
+        std::optional<bool> answer;
+        tb.svc<SourceService>()->tagOn("safebooru.org", "a", nullptr,
+                                       [&](bool ok, const std::optional<gelbooru::Tag> &) { answer = ok; });
+        QTRY_VERIFY(answer);
+        QVERIFY(!*answer);
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select count(*) from source_tags") && q.next());
+            QCOMPARE(q.value(0).toInt(), 0);
+        });
+    }
+
+    void tagCandidatesMostPostsFirst()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &req) {
+            if (req.target.startsWith("/autocomplete.php"))
+                return FakeResponse::json(200, R"j([{"label":"a_b (3)","value":"a_b"},)j"
+                                               R"j({"label":"a_c (9)","value":"a_c"},)j"
+                                               R"j({"label":"a_d","value":"a_d"}])j");
+            return FakeResponse::json(200, R"j({"tag":[{"name":"a_x","type":0,"count":2},)j"
+                                           R"j({"name":"a_y","type":0,"count":5}]})j");
+        });
+        attach(tb, server);
+        addBooru(tb, server, "safebooru.org");
+        const auto ask = [&](const QString &booru) {
+            std::optional<QStringList> out;
+            tb.svc<SourceService>()->tagCandidatesOn(
+                booru, "a_", nullptr, [&](bool ok, const QStringList &names) {
+                    QVERIFY(ok);
+                    out = names;
+                });
+            if (!QTest::qWaitFor([&] { return out.has_value(); }, 5000))
+                qFatal("never answered");
+            return out.value_or(QStringList());
+        };
+        QCOMPARE(ask("safebooru.org"), (QStringList{"a_c", "a_b", "a_d"}));
+        QCOMPARE(server.requests().last().target, QByteArray("/autocomplete.php?q=a_"));
+        QCOMPARE(ask("gelbooru"), (QStringList{"a_y", "a_x"}));
+        const QUrlQuery sent = queryOf(server.requests().last());
+        QCOMPARE(sent.queryItemValue("name_pattern", QUrl::FullyDecoded), QString("a\\_%"));
+        QCOMPARE(sent.queryItemValue("limit"), QString("20"));
+    }
+
     void tagLookupsAreShared()
     {
         TestBackend tb;

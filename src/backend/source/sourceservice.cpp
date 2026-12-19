@@ -69,7 +69,7 @@ std::optional<BooruRegistry::Entry> entryOf(Backend &backend, const QString &id)
 
 SourceService::SourceService(Backend &backend)
     : Service(backend), m_client(backend, this), m_tagSafety(backend, m_client, this),
-      m_gelbooru(std::make_shared<Booru>())
+      m_gelbooru(std::make_shared<Booru>()), m_tagMatcher(backend, *this)
 {
     m_gelbooru->client = &m_client;
     m_gelbooru->tagSafety = &m_tagSafety;
@@ -115,9 +115,9 @@ void SourceService::drop(const std::shared_ptr<Booru> &b)
     UpstreamResult gone;
     gone.reason = UpstreamResult::Reason::Unavailable;
     while (!b->tagQueue.empty()) {
-        const QString name = b->tagQueue.front();
+        const TagRequest request = b->tagQueue.front();
         b->tagQueue.pop_front();
-        finishTagLookup(b, name, gone);
+        finishTagLookup(b, request, gone);
     }
 }
 
