@@ -115,7 +115,6 @@ private slots:
         QCOMPARE(remoteIds(page("-cat").value("posts").toArray()), QStringList{"101"});
         const QJsonObject first = page("").value("posts").toArray().first().toObject();
         QVERIFY(first.contains("mediaRef"));
-        QVERIFY(first.contains("tagList"));
         QVERIFY(!first.value("fileUrl").isString());
         const QJsonArray sug = object(svc::albumSuggestions(svc::be(tb), album, "s"))
                                    .value("suggestions").toArray();

@@ -56,7 +56,7 @@ SearchedPosts searchAlbumPosts(QSqlDatabase &db, const QString &albumId, const Q
     spec.safeOnly = safe;
     spec.blacklist = blacklist;
     const library::SearchResult found = library::searchItems(db, spec);
-    return {library::presentItems(db, found.rows), found.explanation};
+    return {library::presentItems(found.rows), found.explanation};
 }
 
 QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId, bool safe)

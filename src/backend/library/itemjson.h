@@ -1,11 +1,9 @@
 #pragma once
 
-#include <QHash>
 #include <QJsonObject>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QString>
-#include <memory>
 
 namespace panbooru::backend::library
 {
@@ -40,19 +38,6 @@ SavedRow savedRowFromQuery(QSqlQuery &query);
 /// Loads one row by item id (addedAt stays -1). Returns false when the item does not exist.
 bool loadSavedRow(QSqlDatabase &db, const QString &itemId, SavedRow *out);
 
-/// Caches tag categories (`source_tags`) while a list is being presented.
-class ItemJsonContext
-{
-public:
-    explicit ItemJsonContext(QSqlDatabase &db);
-    QString category(const QString &source, const QString &name);
-
-private:
-    QSqlDatabase m_db;
-    std::unique_ptr<QSqlQuery> m_query;
-    QHash<QString, QString> m_cache;
-};
-
 /// THE library item as the UI consumes it, in every list (favorites, album contents, saved
 /// searches' local results, collection import previews). Keys, in this order:
 ///
@@ -63,7 +48,6 @@ private:
 ///   score?, fileSize?, postedAt?   numbers, omitted when the snapshot lacks them
 ///   addedAt?      when it joined the favorites/album being listed (ms); omitted when not listed
 ///   tags          ONE space-separated string
-///   tagList       [{name, category}] (category from source_tags, "unknown" when not cached)
 ///   src           legacy path "/api/library/originals/<id>" (QML appends ?recipe=thumb etc.)
 ///   mediaRef      "i:<id>" (MediaRef::item): the opaque ref `Api.image` and the media service resolve
 ///   width, height 0 when unknown
@@ -73,11 +57,8 @@ private:
 ///   blacklisted   true when the post is to be drawn blurred (tag blacklist, Blur mode)
 ///   blacklistTag  the matching tag or "rating:x" (row.blacklistTag), "" when not blacklisted
 ///
-/// No upstream URL ever appears in the output. Pass a shared `ItemJsonContext` when presenting
-/// many rows so tag categories are looked up once each.
-QJsonObject itemToJson(const SavedRow &row, ItemJsonContext &context);
-/// Convenience for a single row.
-QJsonObject itemToJson(QSqlDatabase &db, const SavedRow &row);
+/// No upstream URL ever appears in the output.
+QJsonObject itemToJson(const SavedRow &row);
 
 /// "https://host/a/b.mp4?x" -> true for the video extensions (mp4 webm mkv mov m4v ogv), judged
 /// on the URL path only. A string that is not an absolute URL is not a video.

@@ -403,7 +403,7 @@ void ItemService::itemsById(const QStringList &ids, SearchBlacklist::Mode mode, 
                 if (loadSavedRow(db, id, &row))
                     rows.append(row);
             }
-            *items = presentItems(db, applyBlacklist(rows, blacklist));
+            *items = presentItems(applyBlacklist(rows, blacklist));
         },
         this,
         [items, reply] { reply(Result::success(QJsonObject{{QStringLiteral("items"), *items}})); });
@@ -426,7 +426,7 @@ void ItemService::favoritesPage(const QString &query, const QString &sortArg,
             spec.safeOnly = safe;
             spec.blacklist = blacklist;
             const SearchResult result = searchItems(db, spec);
-            page->insert(QStringLiteral("favorites"), presentItems(db, result.rows));
+            page->insert(QStringLiteral("favorites"), presentItems(result.rows));
             page->insert(QStringLiteral("query"), query);
             page->insert(QStringLiteral("searched"), searched);
             page->insert(QStringLiteral("explanation"), result.explanation);

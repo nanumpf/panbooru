@@ -94,6 +94,19 @@ QJsonObject stripNative(QJsonObject post)
     post.remove("blacklistTag");
     return post;
 }
+
+/// The legacy posts without `tagList` (each tag's category), which nothing here reads: `tags` has
+/// the names, and the app looks categories up where it shows them.
+QJsonArray withoutTagLists(const QJsonArray &posts)
+{
+    QJsonArray out;
+    for (const QJsonValue &v : posts) {
+        QJsonObject post = v.toObject();
+        post.remove("tagList");
+        out.append(post);
+    }
+    return out;
+}
 } // namespace
 
 /// Golden vectors from the legacy TypeScript (save.ts, query.ts, rating-tags.ts, search.ts).
@@ -279,12 +292,12 @@ private slots:
                 spec.sort = c.value("sort").toString();
                 const SearchResult result = searchItems(db, spec);
                 QJsonArray actual;
-                for (const QJsonValue &p : presentItems(db, result.rows))
+                for (const QJsonValue &p : presentItems(result.rows))
                     actual.append(stripNative(p.toObject()));
                 const QString what = QStringLiteral("%1 sort=%2 q='%3' ratings=%4")
                                          .arg(c.value("scope").toString(), spec.sort, spec.query, spec.ratings.join(','));
                 const QJsonArray expected =
-                    byUploadDate(c.value("posts").toArray(), spec.sort, postedAt);
+                    byUploadDate(withoutTagLists(c.value("posts").toArray()), spec.sort, postedAt);
                 QVERIFY2(actual == expected,
                          qPrintable(what + "\nactual:   " +
                                     QJsonDocument(actual).toJson(QJsonDocument::Compact) +

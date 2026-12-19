@@ -78,8 +78,8 @@ SearchResult searchItems(QSqlDatabase &db, const SearchSpec &spec);
 /// Blur sets `blacklistTag` on matches, Hide drops them, Show returns `rows` unchanged.
 QList<SavedRow> applyBlacklist(const QList<SavedRow> &rows, const SearchBlacklist &blacklist);
 
-/// Rows -> item JSON (see itemjson.h), with one shared tag-category cache.
-QJsonArray presentItems(QSqlDatabase &db, const QList<SavedRow> &rows);
+/// Rows -> item JSON (see itemjson.h).
+QJsonArray presentItems(const QList<SavedRow> &rows);
 
 /// Number of items in a favorites list or album (no filtering except `safeOnly`; in Hide mode the
 /// count includes blacklisted posts).

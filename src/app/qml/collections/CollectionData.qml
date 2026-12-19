@@ -4,7 +4,7 @@ import Panbooru
 
 // Shared helpers for the collection pages (albums, album, favorites, saved searches).
 // Library posts come from page data: `{id, remoteId, rating, score, postedAt, addedAt, tags: "a b c",
-// tagList: [{name, category}], src, width, height, availability: "ready"|"queued"|"unavailable",
+// src, width, height, availability: "ready"|"queued"|"unavailable",
 // kind, mediaType}` (see docs/library-shapes.md).
 QtObject {
     id: root
@@ -69,7 +69,7 @@ QtObject {
     }
 
     function splitTags(s) {
-        return String(s || "").split(/\s+/).filter(t => t.length > 0);
+        return s ? String(s).split(" ").filter(t => t.length > 0) : [];
     }
 
     // Library post -> the post map Gallery and Viewer use (ExplorationPost plus availability).
@@ -85,7 +85,6 @@ QtObject {
             width: item.width > 0 ? item.width : 190,
             height: item.height > 0 ? item.height : 190,
             tags: splitTags(item.tags),
-            tagList: item.tagList,
             mediaRef: item.mediaRef || ("i:" + item.id),
             kind: item.kind,
             mediaType: item.mediaType,
