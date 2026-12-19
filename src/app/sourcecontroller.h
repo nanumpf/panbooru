@@ -47,6 +47,9 @@
 ///   setTagMatch(booru, name, match)     -> token; tagMatchSaved(token, ok)
 ///       Stores the user's correction: `match` is `booru`'s tag for `name` in later matched
 ///       searches, "" removes it (TagMatcher::setUserMatch). Not `ok`: refused or not stored.
+///   learnFromCopies(reference, others)
+///       One file on several boorus, each copy as {booru, md5, tags}; `reference` is the default
+///       booru's. Teaches the other boorus' tag names (TagMatcher::learn); no answer, no request.
 ///   countPosts(query, ratings, booru)   -> token; countFinished(token, ok, total)
 ///       Gelbooru's total for the search without any blacklist terms (one post fetched, no
 ///       retries). Explore compares it with its page's total ("Blacklist on, 312 hidden").
@@ -102,6 +105,7 @@ public:
                                   const panbooru::core::BlacklistList &blacklist,
                                   const QString &booru, const QVariantMap &matched = {});
     Q_INVOKABLE int setTagMatch(const QString &booru, const QString &name, const QString &match);
+    Q_INVOKABLE void learnFromCopies(const QVariantMap &reference, const QVariantList &others);
     int countPosts(const QString &query, const QVariant &ratings = QVariant(),
                    const QString &booru = panbooru::core::kGelbooru);
     Q_INVOKABLE int suggest(const QString &value,

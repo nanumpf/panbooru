@@ -184,6 +184,8 @@ void MultiFeed::round()
     else if (!m_waitTimer.isActive())
         m_waitTimer.start();
     ask();
+    learn(step.placed);
+    learn(step.updated);
 
     // A slot may cancel or delete the feed.
     const QPointer<MultiFeed> self(this);
@@ -321,6 +323,30 @@ void MultiFeed::fail(Booru &booru, const QString &code, const QString &message)
 }
 
 // ---- posts ----------------------------------------------------------------------------------
+
+void MultiFeed::learn(const QList<FeedTile> &tiles)
+{
+    if (!m_source)
+        return;
+    for (const FeedTile &tile : tiles) {
+        QVariantMap reference;
+        QVariantList others;
+        for (const QString &key : tile.copies) {
+            const auto post = m_posts.constFind(key);
+            if (post == m_posts.constEnd()) // of a restored tile: its tags were never loaded
+                continue;
+            const QString booru = PostKey::parse(key).booru;
+            const QVariantMap copy{
+                {"booru", booru}, {"md5", post->value("md5")}, {"tags", post->value("tags")}};
+            if (booru != m_config.defaultBooru)
+                others.append(copy);
+            else if (reference.isEmpty())
+                reference = copy;
+        }
+        if (!reference.isEmpty() && !others.isEmpty())
+            m_source->learnFromCopies(reference, others);
+    }
+}
 
 QVariantMap MultiFeed::tilePost(const FeedTile &tile) const
 {

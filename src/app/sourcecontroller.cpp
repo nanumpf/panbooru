@@ -115,6 +115,19 @@ int SourceController::setTagMatch(const QString &booru, const QString &name, con
     return token;
 }
 
+void SourceController::learnFromCopies(const QVariantMap &reference, const QVariantList &others)
+{
+    using panbooru::backend::TagMatcher;
+    const auto copyOf = [](const QVariantMap &map) {
+        return TagMatcher::Copy{map.value("booru").toString(), map.value("md5").toString(),
+                                map.value("tags").toStringList()};
+    };
+    QList<TagMatcher::Copy> copies;
+    for (const QVariant &other : others)
+        copies.append(copyOf(other.toMap()));
+    source()->tagMatcher().learn(copyOf(reference), copies);
+}
+
 int SourceController::countPosts(const QString &query, const QVariant &ratings,
                                  const QString &booru)
 {

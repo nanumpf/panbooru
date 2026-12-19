@@ -180,6 +180,55 @@ class TstTagMatcher : public QObject
         });
         return out;
     }
+    /// "name candidate posts" of every evidence row, the shared posts as "name  posts".
+    static QStringList evidence(TestBackend &tb)
+    {
+        QStringList out;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select name, candidate, posts from tag_evidence order by name, candidate"));
+            while (q.next())
+                out << QStringList{q.value(0).toString(), q.value(1).toString(),
+                                   q.value(2).toString()}
+                           .join(' ');
+        });
+        return out;
+    }
+    /// The md5s counted, as "source md5".
+    static QStringList evidencePosts(TestBackend &tb)
+    {
+        QStringList out;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select source, md5 from tag_evidence_posts order by source, md5"));
+            while (q.next())
+                out << q.value(0).toString() + ' ' + q.value(1).toString();
+        });
+        return out;
+    }
+    static void store(TestBackend &tb, const QString &name, const QString &how,
+                      const QString &match = {})
+    {
+        exec(tb, QStringLiteral("insert or replace into tag_matches values "
+                                "('safebooru.org', '%1', %2, '%3', %4)")
+                     .arg(name, match.isEmpty() ? QStringLiteral("NULL") : '\'' + match + '\'', how)
+                     .arg(QDateTime::currentMSecsSinceEpoch()));
+    }
+    /// One file on Gelbooru and on kBooru.
+    static void learn(TestBackend &tb, const QString &md5, const QStringList &tags,
+                      const QStringList &there)
+    {
+        matcher(tb).learn({"gelbooru", md5, tags}, {{kBooru, md5, there}});
+    }
+    /// `count` files tagged `cat` on Gelbooru and `there` on kBooru, each with a tag of its own.
+    static void learnMany(TestBackend &tb, const QString &prefix, int count,
+                          const QStringList &there)
+    {
+        for (int i = 0; i < count; ++i) {
+            const QString md5 = prefix + QString::number(i);
+            learn(tb, md5, {"cat", "shared"}, QStringList{"shared", "only_" + md5} + there);
+        }
+    }
     static void age(TestBackend &tb, qint64 ms)
     {
         for (const QString &sql : {QStringLiteral("update tag_matches set checked_at = checked_at - %1"),
@@ -846,6 +895,134 @@ private slots:
         age(tb, TagMatcher::kMatchTtlMs + 1000);
         QCOMPARE(resolve(tb, {"a-b"}).matches.value("a-b"), (core::TagMatch{How::Same, "a-b"}));
         QCOMPARE(rows(tb), QStringList{"a-b same a-b"});
+    }
+
+    void twentySharedPostsTeachAMatch()
+    {
+        TestBackend tb;
+        TagSite site;
+        join(tb, site);
+        store(tb, "cat", "missing");
+        learnMany(tb, "a", 19, {"neko"});
+        QCOMPARE(rows(tb), QStringList{"cat missing NULL"});
+        QVERIFY(evidence(tb).contains("cat  19"));
+        QVERIFY(evidence(tb).contains("cat neko 19"));
+        QVERIFY(!evidence(tb).join(',').contains("shared"));
+        learnMany(tb, "b", 1, {"neko"});
+        QCOMPARE(rows(tb), QStringList{"cat learned neko"});
+        QCOMPARE(evidence(tb), QStringList());
+        QCOMPARE(evidencePosts(tb).size(), 20);
+
+        const core::TagMatch learned{How::Learned, "neko"};
+        std::optional<TagMatcher::Matches> known;
+        matcher(tb).cached(kBooru, {"cat"}, nullptr,
+                           [&](const TagMatcher::Matches &m, const QStringList &) { known = m; });
+        QTRY_VERIFY(known);
+        QCOMPARE(known->value("cat"), learned);
+        QCOMPARE(resolve(tb, {"cat"}).matches.value("cat"), learned);
+        // No longer missing: no more evidence.
+        learnMany(tb, "c", 1, {"neko"});
+        QCOMPARE(evidence(tb), QStringList());
+        QCOMPARE(evidencePosts(tb).size(), 20);
+        QCOMPARE(site.server.requests().size(), 0);
+    }
+
+    void learningNeedsAgreement_data()
+    {
+        QTest::addColumn<int>("agreeing");
+        QTest::addColumn<QStringList>("there");
+        QTest::addColumn<QString>("row");
+        QTest::newRow("17 of 20") << 17 << QStringList{"neko"} << "cat missing NULL";
+        QTest::newRow("18 of 20") << 18 << QStringList{"neko"} << "cat learned neko";
+        QTest::newRow("two candidates") << 18 << QStringList{"neko", "kitty"} << "cat missing NULL";
+    }
+    void learningNeedsAgreement()
+    {
+        QFETCH(int, agreeing);
+        QFETCH(QStringList, there);
+        QFETCH(QString, row);
+        TestBackend tb;
+        store(tb, "cat", "missing");
+        learnMany(tb, "other", 20 - agreeing, {});
+        learnMany(tb, "a", agreeing, there);
+        QCOMPARE(rows(tb), QStringList{row});
+    }
+
+    void aSharedPostCountsOncePerBooru()
+    {
+        TestBackend tb;
+        store(tb, "cat", "missing");
+        exec(tb, "insert into tag_matches values ('tbib.org', 'cat', NULL, 'missing', 0)");
+        for (int i = 0; i < 25; ++i)
+            learn(tb, "same", {"cat"}, {"neko"});
+        QCOMPARE(evidence(tb), (QStringList{"cat  1", "cat neko 1"}));
+        // Another booru's copy, known later, still counts there.
+        matcher(tb).learn({"gelbooru", "same", {"cat"}},
+                          {{kBooru, "same", {"neko"}}, {"tbib.org", "same", {"gato"}}});
+        QCOMPARE(evidence(tb), (QStringList{"cat  1", "cat  1", "cat gato 1", "cat neko 1"}));
+        QCOMPARE(evidencePosts(tb), (QStringList{kBooru + " same", "tbib.org same"}));
+    }
+
+    // Only a stored miss gathers evidence, of any age; without one the post isn't used up.
+    void onlyMissingTagsGatherEvidence()
+    {
+        TestBackend tb;
+        store(tb, "cat", "same", "cat");
+        learn(tb, "a", {"cat", "never_looked_up"}, {"neko"});
+        QCOMPARE(evidence(tb), QStringList());
+        QCOMPARE(evidencePosts(tb), QStringList());
+        store(tb, "cat", "missing");
+        age(tb, 10 * TagMatcher::kMissTtlMs);
+        learn(tb, "a", {"cat", "never_looked_up"}, {"neko"});
+        QCOMPARE(evidence(tb), (QStringList{"cat  1", "cat neko 1"}));
+        QCOMPARE(evidencePosts(tb), QStringList{kBooru + " a"});
+    }
+
+    void learningSkipsWhatIsNoCopyOrNoPlainTag()
+    {
+        TestBackend tb;
+        store(tb, "cat", "missing");
+        store(tb, "a*", "missing");
+        learn(tb, "", {"cat"}, {"neko"});
+        matcher(tb).learn({kBooru, "a", {"cat"}}, {{kBooru, "a", {"neko"}}});
+        QCOMPARE(evidencePosts(tb), QStringList());
+        learn(tb, "b", {"a*"}, {"neko"});
+        QCOMPARE(evidencePosts(tb), QStringList());
+        learn(tb, "c", {"cat", "", "cat"}, {"", "neko", "neko", "sort:score", "b*", "-x", "Neko"});
+        QCOMPARE(evidence(tb), (QStringList{"cat  1", "cat Neko 1", "cat neko 1"}));
+    }
+
+    // A row that stopped being missing keeps what it holds, whatever the evidence says.
+    void learningOverwritesOnlyAMiss_data()
+    {
+        QTest::addColumn<QString>("how");
+        QTest::newRow("correction") << "user";
+        QTest::newRow("lookup") << "folded";
+    }
+    void learningOverwritesOnlyAMiss()
+    {
+        QFETCH(QString, how);
+        TestBackend tb;
+        store(tb, "cat", "missing");
+        learnMany(tb, "a", 19, {"neko"});
+        store(tb, "cat", how, "mine");
+        learnMany(tb, "b", 5, {"neko"});
+        QCOMPARE(rows(tb), QStringList{"cat " + how + " mine"});
+    }
+
+    // A failure half way leaves neither the post nor its counts.
+    void failedLearningLeavesNothing()
+    {
+        TestBackend tb;
+        store(tb, "cat", "missing");
+        exec(tb, "create trigger refuse before insert on tag_evidence when new.candidate = 'bad' "
+                 "begin select raise(abort, 'refused'); end");
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Could not learn from a shared post:"));
+        learn(tb, "a", {"cat"}, {"neko", "bad"});
+        QCOMPARE(evidence(tb), QStringList());
+        QCOMPARE(evidencePosts(tb), QStringList());
+        learn(tb, "a", {"cat"}, {"neko"});
+        QCOMPARE(evidence(tb), (QStringList{"cat  1", "cat neko 1"}));
     }
 
     void lookupsOfOneNameJoin()

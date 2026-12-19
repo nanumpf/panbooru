@@ -100,6 +100,89 @@ bool sameWhenFolded(const QString &a, const QString &b)
     return core::foldTagName(a) == core::foldTagName(b);
 }
 
+/// One tag that a search can be asked for: no metatag, wildcard or query syntax.
+bool isPlainTag(const QString &tag)
+{
+    return !tag.isEmpty() && core::matchableTags(tag) == QStringList{tag};
+}
+
+/// Counts one post shared with `copy`'s booru for each of `referenceTags` that is missing there,
+/// and stores the match of a name this settles. Runs in the caller's transaction; false with
+/// `error` set when a statement failed.
+bool learnFrom(QSqlDatabase &db, const QStringList &referenceTags, const TagMatcher::Copy &copy,
+               QString *error)
+{
+    const auto run = [&db, error](QSqlQuery &q, const QString &sql, const QVariantList &values) {
+        q = QSqlQuery(db);
+        bool ok = q.prepare(sql);
+        for (const QVariant &value : values)
+            q.addBindValue(value);
+        ok = ok && q.exec();
+        if (!ok)
+            *error = q.lastError().text();
+        return ok;
+    };
+
+    QStringList missing;
+    const auto rows = readMatches(db, copy.booru, referenceTags);
+    for (auto it = rows.cbegin(); it != rows.cend(); ++it)
+        if (it->match.how == How::Missing && isPlainTag(it.key()))
+            missing.append(it.key());
+    if (missing.isEmpty())
+        return true;
+
+    QSqlQuery q(db);
+    if (!run(q,
+             QStringLiteral("insert into tag_evidence_posts (source, md5) values (?, ?) "
+                            "on conflict (source, md5) do nothing"),
+             {copy.booru, copy.md5}))
+        return false;
+    if (q.numRowsAffected() == 0) // counted before
+        return true;
+
+    QStringList counted{QStringLiteral("")}; // '': the shared posts
+    for (const QString &tag : copy.tags)
+        if (!referenceTags.contains(tag) && !counted.contains(tag) && isPlainTag(tag))
+            counted.append(tag);
+    for (const QString &name : std::as_const(missing)) {
+        for (const QString &candidate : std::as_const(counted))
+            if (!run(q,
+                     QStringLiteral("insert into tag_evidence (source, name, candidate, posts) "
+                                    "values (?, ?, ?, 1) on conflict (source, name, candidate) "
+                                    "do update set posts = posts + 1"),
+                     {copy.booru, name, candidate}))
+                return false;
+
+        if (!run(q,
+                 QStringLiteral("select posts from tag_evidence "
+                                "where source = ? and name = ? and candidate = ''"),
+                 {copy.booru, name}))
+            return false;
+        const int shared = q.next() ? q.value(0).toInt() : 0;
+        if (shared < TagMatcher::kLearnPosts)
+            continue;
+        if (!run(q,
+                 QStringLiteral("select candidate from tag_evidence where source = ? and name = ? "
+                                "and candidate <> '' and posts >= ? limit 2"),
+                 {copy.booru, name, TagMatcher::kLearnAgreement * shared}))
+            return false;
+        QStringList agreed;
+        while (q.next())
+            agreed.append(q.value(0).toString());
+        if (agreed.size() != 1)
+            continue;
+        if (!run(q,
+                 QStringLiteral("update tag_matches set match = ?, how = ?, checked_at = ? "
+                                "where source = ? and name = ? and how = 'missing'"),
+                 {agreed.first(), howName(How::Learned), QDateTime::currentMSecsSinceEpoch(),
+                  copy.booru, name}) ||
+            !run(q, QStringLiteral("delete from tag_evidence where source = ? and name = ?"),
+                 {copy.booru, name}))
+            return false;
+    }
+    return true;
+}
+
 } // namespace
 
 /// One name being looked up on one booru.
@@ -473,7 +556,7 @@ void TagMatcher::setUserMatch(const QString &booru, const QString &name, const Q
         return;
     }
     const QString tag = match.trimmed();
-    const bool plain = tag.isEmpty() || core::matchableTags(tag) == QStringList{tag};
+    const bool plain = tag.isEmpty() || isPlainTag(tag);
     if (booru.isEmpty() || name.isEmpty() || !plain) {
         reply(Result::badRequest(QStringLiteral("Not a single tag")));
         return;
@@ -504,6 +587,30 @@ void TagMatcher::setUserMatch(const QString &booru, const QString &name, const Q
             }
         },
         this, [result, reply = std::move(reply)] { reply(*result); });
+}
+
+void TagMatcher::learn(const Copy &reference, const QList<Copy> &others)
+{
+    if (m_backend.inMaintenance())
+        return;
+    QList<Copy> copies;
+    for (const Copy &copy : others)
+        if (!copy.booru.isEmpty() && copy.booru != reference.booru && !copy.md5.isEmpty())
+            copies.append(copy);
+    if (copies.isEmpty())
+        return;
+    m_backend.db().run([reference, copies](QSqlDatabase &db) {
+        QString error;
+        bool ok = db.transaction();
+        for (const Copy &copy : copies)
+            ok = ok && learnFrom(db, reference.tags, copy, &error);
+        if (ok && db.commit())
+            return;
+        if (error.isEmpty())
+            error = db.lastError().text();
+        db.rollback();
+        qCWarning(lcApi) << "Could not learn from a shared post:" << error;
+    });
 }
 
 } // namespace panbooru::backend

@@ -61,6 +61,18 @@ public:
     /// The user's correction, never stale; an empty `match` removes it. BAD_REQUEST without a
     /// booru or name, or when `match` is not a single plain tag (core::matchableTags).
     void setUserMatch(const QString &booru, const QString &name, const QString &match, Reply reply);
+    struct Copy {
+        QString booru;
+        QString md5;
+        QStringList tags; ///< as the booru writes them
+    };
+    static constexpr int kLearnPosts = 20; ///< shared posts needed
+    static constexpr double kLearnAgreement = 0.9;
+    /// One file seen on several boorus. `reference` is the copy whose names the user types (the
+    /// default booru's). Counts, once per booru and file, which tags its copy has where a tag of
+    /// the reference is stored as missing (however old the row); with enough agreement on exactly
+    /// one, that miss becomes a learned match. Sends no request.
+    void learn(const Copy &reference, const QList<Copy> &others);
     /// For tests: pauses `ms` instead of kPauseMs.
     void setPauseMs(qint64 ms) { m_pauseMs = ms; }
 

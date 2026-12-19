@@ -31,7 +31,8 @@ class SourceController;
 /// failed request (a posted-day lookup too) fails that booru alone, which is not asked again
 /// before `retry`. Every booru but the default one is searched with its own tag names
 /// (SourceController::searchMatched); a booru's first answer settles them for all its pages. The
-/// feed takes no part in choosing the boorus and never writes anywhere.
+/// feed takes no part in choosing the boorus. The only thing it has stored is what a tile with
+/// copies teaches about tag names (SourceController::learnFromCopies).
 class MultiFeed : public QObject
 {
     Q_OBJECT
@@ -134,6 +135,8 @@ private:
                           const QString &message, const QString &code, int fetched,
                           const QVariantMap &extra);
     void fail(Booru &booru, const QString &code, const QString &message);
+    /// Hands over the copies of each tile that has one on the default booru and one elsewhere.
+    void learn(const QList<panbooru::core::FeedTile> &tiles);
     /// The post map of a tile: its acting copy's, shown under the tile's key.
     QVariantMap tilePost(const panbooru::core::FeedTile &tile) const;
     QVariantList tilePosts(const QList<panbooru::core::FeedTile> &tiles) const;

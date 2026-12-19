@@ -93,6 +93,20 @@ class TstMultiFeed : public QObject
             c.boorus = {s.id, t.id};
             return c;
         }
+        /// "name candidate posts" of every evidence row.
+        QStringList evidence()
+        {
+            QStringList out;
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                q.exec("select name, candidate, posts from tag_evidence order by name, candidate");
+                while (q.next())
+                    out << QStringList{q.value(0).toString(), q.value(1).toString(),
+                                       q.value(2).toString()}
+                               .join(' ');
+            });
+            return out;
+        }
     };
 
 private slots:
@@ -322,6 +336,83 @@ private slots:
         QCOMPARE(post.value("copies").toList().size(), 2);
         QCOMPARE(post.value("copies").toList().first().toMap().value("id").toString(),
                  fx.s.key(12));
+    }
+
+    // Files both boorus have teach what the default booru's tag is called on the other.
+    void sharedPostsTeachATagMatch()
+    {
+        Fixture fx;
+        QVERIFY(fx.t.know(fx.tb, "s_tag", ""));
+        for (int i = 0; i < 20; ++i) {
+            const QString file = QStringLiteral("f%1").arg(i);
+            fx.s.posts.append({100 - i, file, 100 - i, "cat s_tag"});
+            fx.t.posts.append({200 - i, file, 100 - i, "cat t_tag"});
+        }
+        MultiFeed::Config config = fx.config();
+        config.defaultBooru = fx.s.id;
+        MultiFeed feed(&fx.source, config);
+        feed.setWaitMs(kNever);
+        Recorder seen(feed);
+        feed.start();
+        QTRY_COMPARE_WITH_TIMEOUT(seen.posts.size(), 20, kLong);
+        QString learned;
+        fx.tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            if (q.exec("select how || ' ' || match from tag_matches where name = 's_tag'") && q.next())
+                learned = q.value(0).toString();
+        });
+        QCOMPARE(learned, QString("learned t_tag"));
+        for (const FakeSite *site : {&fx.s, &fx.t})
+            for (const FakeRequest &r : site->server.requests())
+                QCOMPARE(FakeSite::tagsOf(r), QString("cat")); // pages only, no lookup
+    }
+
+    // A copy that comes later teaches as well, whichever of the two it is.
+    void laterCopiesTeachToo_data()
+    {
+        QTest::addColumn<bool>("defaultIsLate");
+        QTest::newRow("the default booru's") << true;
+        QTest::newRow("the other booru's") << false;
+    }
+    void laterCopiesTeachToo()
+    {
+        QFETCH(bool, defaultIsLate);
+        Fixture fx;
+        QVERIFY(fx.t.know(fx.tb, "s_tag", ""));
+        fx.s.posts = {{12, "same", 30, "cat s_tag"}, {11, "s", 10, "cat s_tag"}};
+        fx.t.posts = {{22, "same", 40, "cat t_tag"}, {21, "t", 5, "cat t_other"}};
+        FakeSite &late = defaultIsLate ? fx.s : fx.t;
+        late.hold = true;
+        MultiFeed::Config config = fx.config();
+        config.defaultBooru = fx.s.id;
+        MultiFeed feed(&fx.source, config);
+        feed.setWaitMs(1);
+        Recorder seen(feed);
+        feed.start();
+        QTRY_COMPARE_WITH_TIMEOUT(seen.posts.size(), 2, kLong);
+        QCOMPARE(fx.evidence(), QStringList());
+        QTRY_COMPARE_WITH_TIMEOUT(late.server.held(), 1, kLong);
+        late.server.release();
+        QTRY_COMPARE_WITH_TIMEOUT(seen.updated, 1, kLong);
+        QCOMPARE(fx.evidence(), (QStringList{"s_tag  1", "s_tag t_tag 1"}));
+    }
+
+    void withoutTheDefaultBoorusCopyNothingIsLearned()
+    {
+        Fixture fx;
+        QVERIFY(fx.s.know(fx.tb, "t_tag", ""));
+        QVERIFY(fx.t.know(fx.tb, "s_tag", ""));
+        fx.s.posts = {{12, "same", 30, "cat s_tag"}};
+        fx.t.posts = {{22, "same", 40, "cat t_tag"}};
+        MultiFeed::Config config = fx.config();
+        config.defaultBooru = "gelbooru";
+        MultiFeed feed(&fx.source, config);
+        feed.setWaitMs(kNever);
+        Recorder seen(feed);
+        feed.start();
+        QTRY_VERIFY_WITH_TIMEOUT(feed.ended(), kLong);
+        QCOMPARE(seen.posts.first().toMap().value("copies").toList().size(), 2);
+        QCOMPARE(fx.evidence(), QStringList());
     }
 
     void blacklistedCopyLeavesThePostOut()
