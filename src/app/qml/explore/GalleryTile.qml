@@ -304,7 +304,7 @@ Item {
         }
     }
 
-    // The booru the post is from (top-left, right of the selection badge): its icon as a circle
+    // The booru the post is from (top-left, right of the selection badge): its icon with rounded corners
     // right on the image, and "+N" when N other boorus have the post too. Resting the pointer on it
     // names them all.
     Item {
@@ -321,7 +321,7 @@ Item {
         Accessible.name: names
 
         // A dark rim instead of a shadow: the icon stays readable on a light image.
-        Rectangle { x: -1; y: -1; width: 20; height: 20; radius: 10; color: "#73000000" }
+        Rectangle { x: -1; y: -1; width: 20; height: 20; radius: 6; color: "#73000000" }
         Item {
             width: 18; height: 18
             layer.enabled: booruBadge.visible
@@ -341,7 +341,7 @@ Item {
         }
         Rectangle {
             id: booruMask
-            width: 18; height: 18; radius: 9
+            width: 18; height: 18; radius: 5
             visible: false
             layer.enabled: booruBadge.visible
             layer.smooth: true

@@ -123,7 +123,7 @@ credentials, a default choice, and **Add booru**.
   and an open viewer are unaffected. It also carries its list of copies. If a preferred copy arrives
   later, the tile stays where it is, and its tags, details, post link, notes and saving use that
   copy from then on. The post details list the other boorus as links.
-- **Booru icon:** in a Multi-Booru view each tile shows, top-left on the image, the round icon of
+- **Booru icon:** in a Multi-Booru view each tile shows, top-left on the image, the icon (corners rounded) of
   the booru whose copy it acts on, without a badge behind it. When other boorus have the post too,
   "+N" follows it. Resting the pointer there names them all.
 - **Filtering comes before merging** (builder's call): every copy is checked on its own for safe
