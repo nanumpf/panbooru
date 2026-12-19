@@ -27,7 +27,8 @@ constexpr int kMaxTagRequests = 4; ///< single-tag lookups out at once per booru
 constexpr int kMaxTagNamesPerCall = 100; ///< single-tag lookups one call may start
 constexpr int kMaxQueuedTags = 400;      ///< single-tag lookups waiting per booru
 constexpr int kMaxSuggestions = 10;
-constexpr int kMaxCandidates = 100; ///< names read from one autocomplete reply for matching
+constexpr int kGelbooruCandidates = 20;    ///< asked of Gelbooru as `limit`
+constexpr int kAutocompleteCandidates = 10; ///< the most autocomplete.php lists
 
 QString placeholders(int n)
 {
@@ -35,6 +36,25 @@ QString placeholders(int n)
     for (int i = 0; i < n; ++i)
         p << QStringLiteral("?");
     return p.join(QLatin1Char(','));
+}
+
+/// Whether `json` is a tag list, be it empty (Gelbooru then sends only "@attributes"). Anything
+/// else (an error object, an empty array, posts) says nothing about a tag.
+bool isTagReply(const QJsonValue &json)
+{
+    const QJsonObject o = json.toObject();
+    return o.contains(QStringLiteral("tag")) ||
+           (o.contains(QStringLiteral("@attributes")) && !o.contains(QStringLiteral("post")));
+}
+
+/// `u`, as a failure when it is no answer to a tag request.
+UpstreamResult checkedTagReply(UpstreamResult u)
+{
+    if (u.ok && !isTagReply(u.json)) {
+        u.ok = false;
+        u.reason = UpstreamResult::Reason::Invalid;
+    }
+    return u;
 }
 
 /// The tag `name` in the reply to its `name=` request (the older boorus answer a confusing one
@@ -117,7 +137,8 @@ void SourceService::sendTagLookup(const std::shared_ptr<Booru> &b, const TagRequ
     // Sent on this service, whatever the callers' contexts: the queue must always move on.
     const auto answered = [this, b, request](UpstreamResult u) {
         --b->tagRequests;
-        finishTagLookup(b, request, u);
+        const bool suggestions = request.prefix && b != m_gelbooru; // autocomplete.php
+        finishTagLookup(b, request, suggestions ? u : checkedTagReply(u));
         while (b->tagRequests < kMaxTagRequests && !b->tagQueue.empty()) {
             const TagRequest next = b->tagQueue.front();
             b->tagQueue.pop_front();
@@ -137,7 +158,7 @@ void SourceService::sendTagLookup(const std::shared_ptr<Booru> &b, const TagRequ
                             {"q", "index"},
                             {"name_pattern", gelbooru::tagPrefix(request.text)},
                             {"orderby", "count"},
-                            {"limit", "20"}},
+                            {"limit", QString::number(kGelbooruCandidates)}},
                            this, answered);
     else
         b->client->requestAutocomplete(request.text, this, answered);
@@ -312,7 +333,8 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
                     const QString joined = refresh.mid(i, kTagChunk).join(QLatin1Char(' '));
                     b->client->request({{"s", "tag"}, {"q", "index"}, {"names", joined}},
                                        context ? context : this,
-                                       [round, finished, failed](UpstreamResult u) {
+                                       [round, finished, failed](UpstreamResult reply) {
+                                           const UpstreamResult u = checkedTagReply(reply);
                                            if (u.ok) {
                                                for (const gelbooru::Tag &t :
                                                     gelbooru::normalizeTags(u.json))
@@ -457,28 +479,32 @@ QList<gelbooru::Tag> labelTags(const QJsonValue &json, qsizetype limit)
 }
 } // namespace
 
-void SourceService::tagCandidatesOn(const QString &id, const QString &prefix, QObject *context,
-                                    std::function<void(bool ok, QStringList names)> done)
+void SourceService::tagCandidatesOn(
+    const QString &id, const QString &prefix, QObject *context,
+    std::function<void(bool ok, QStringList names, bool complete)> done)
 {
     const std::shared_ptr<Booru> b = usable(id) ? booru(id) : nullptr;
     const bool gelbooru = id == core::kGelbooru;
     const auto answer = [done, gelbooru](UpstreamResult u) {
         if (!u.ok || (!gelbooru && !u.json.isArray())) {
-            done(false, {});
+            done(false, {}, false);
             return;
         }
+        const qsizetype listed = u.json.toArray().size();
         QList<gelbooru::Tag> tags =
-            gelbooru ? gelbooru::normalizeTags(u.json) : labelTags(u.json, kMaxCandidates);
+            gelbooru ? gelbooru::normalizeTags(u.json) : labelTags(u.json, listed);
+        const bool complete =
+            gelbooru ? tags.size() < kGelbooruCandidates : listed < kAutocompleteCandidates;
         std::stable_sort(
             tags.begin(), tags.end(),
             [](const gelbooru::Tag &a, const gelbooru::Tag &b) { return a.count > b.count; });
         QStringList names;
         for (const gelbooru::Tag &t : tags)
             names << t.name;
-        done(true, names);
+        done(true, names, complete);
     };
     if (!b || !lookupTag(b, {prefix, true}, context ? context : this, answer))
-        done(false, {});
+        done(false, {}, false);
 }
 
 void SourceService::autocompleteOn(const QString &id, const QString &pattern, Reply reply)

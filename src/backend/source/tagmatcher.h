@@ -17,7 +17,8 @@ class Backend;
 class SourceService;
 
 /// Which tag of a booru stands for a typed tag (the section "Tag names" of
-/// docs/superpowers/specs/2026-12-17-multi-booru-design.md), stored per booru and name in `tag_matches`, misses included.
+/// docs/superpowers/specs/2026-12-17-multi-booru-design.md), stored per booru and name in
+/// `tag_matches`, misses included.
 ///
 /// A correction of the user's always wins and never goes stale. A miss is fresh for `kMissTtlMs`,
 /// any other match for `kMatchTtlMs`. A learned match is replaced only by a correction or by a
@@ -42,7 +43,7 @@ public:
     void resolve(const QString &booru, const QStringList &names, QObject *context,
                  std::function<void(bool ok, Matches matches)> done);
     /// The user's correction, never stale; an empty `match` removes it. BAD_REQUEST without a
-    /// booru or name, or when `match` is not a single tag.
+    /// booru or name, or when `match` is not a single plain tag (core::matchableTags).
     void setUserMatch(const QString &booru, const QString &name, const QString &match, Reply reply);
 
 private:
@@ -50,17 +51,21 @@ private:
     using LookupPtr = std::shared_ptr<Lookup>;
 
     /// The steps of one lookup: the stored row, the name itself, its other separator spellings,
-    /// the booru's suggestions, the typed tag's category.
+    /// the spellings the booru suggests, the names with a qualifier more or less (only when all
+    /// of them are known), the typed tag's category.
     void start(const LookupPtr &lookup);
     void askSame(const LookupPtr &lookup);
     void askSpellings(const LookupPtr &lookup);
-    void askCandidates(const LookupPtr &lookup);
+    void askSuggestions(const LookupPtr &lookup);
+    void askQualified(const LookupPtr &lookup);
     void askCategory(const LookupPtr &lookup, const QList<core::TagCandidate> &candidates);
     /// Asks the booru for each name; `done` gets those it has posts for. Any failure fails the
     /// lookup instead: a missing answer could change the choice.
     void askAll(const LookupPtr &lookup, const QStringList &names,
                 std::function<void(QList<core::TagCandidate>)> done);
     void store(const LookupPtr &lookup, const core::TagMatch &match);
+    /// Ends a lookup that stores nothing. A row stored meanwhile (a correction) is the answer.
+    void finishUnstored(const LookupPtr &lookup, bool ok, const core::TagMatch &match = {});
     void finish(const LookupPtr &lookup, bool ok, const core::TagMatch &match = {});
 
     Backend &m_backend;

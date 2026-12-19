@@ -155,9 +155,10 @@ public:
     void tagOn(const QString &booru, const QString &name, QObject *context,
                std::function<void(bool ok, std::optional<gelbooru::Tag>)> done);
     /// Names starting with `prefix`, most posts first (autocomplete.php; Gelbooru:
-    /// `name_pattern=<prefix>%`, limit 20). Shares the queue of the single-tag lookups.
+    /// `name_pattern=<prefix>%`, limit 20). `complete` false: the reply was as long as the site's
+    /// limit, there may be more. Shares the queue of the single-tag lookups.
     void tagCandidatesOn(const QString &booru, const QString &prefix, QObject *context,
-                         std::function<void(bool ok, QStringList names)> done);
+                         std::function<void(bool ok, QStringList names, bool complete)> done);
     TagMatcher &tagMatcher() { return m_tagMatcher; }
 
     /// Gelbooru's client and TagSafety (always there, also while Gelbooru is switched off).

@@ -10,8 +10,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSqlQuery>
 #include <QUrlQuery>
+#include <algorithm>
 #include <QtTest>
 #include <optional>
 
@@ -29,13 +31,15 @@ struct SiteTag {
     qint64 count = 0;
 };
 
-/// A booru's tag API: `name=` (XML) and `autocomplete.php`; Gelbooru's `names=` (JSON) at the same
-/// address.
+/// A booru's tag API: `name=` (XML) and `autocomplete.php`; Gelbooru's (JSON: `name=`, `names=`,
+/// `name_pattern=`) at the same address.
 struct TagSite {
     QHash<QString, SiteTag> tags;
     QHash<QString, SiteTag> gelbooru;
     int tagStatus = 200, suggestStatus = 200, gelbooruStatus = 200;
     QSet<QString> failing; ///< names whose lookup fails
+    qsizetype suggestLimit = 10;
+    QByteArray tagBody, gelbooruBody; ///< sent instead of the tags when set
     bool hold = false;
     FakeHttpServer server{[this](const FakeRequest &r) { return answer(r); }};
 
@@ -43,29 +47,50 @@ struct TagSite {
     {
         return QUrlQuery(QUrl(QString::fromUtf8(r.target)).query());
     }
+    /// The names starting with `prefix`, most posts first.
+    static QStringList startingWith(const QHash<QString, SiteTag> &tags, const QString &prefix)
+    {
+        QStringList names;
+        for (auto it = tags.cbegin(); it != tags.cend(); ++it)
+            if (it.key().startsWith(prefix))
+                names << it.key();
+        std::sort(names.begin(), names.end(), [&](const QString &a, const QString &b) {
+            return tags[a].count > tags[b].count;
+        });
+        return names;
+    }
     FakeResponse answer(const FakeRequest &r)
     {
         const QUrlQuery q = query(r);
+        const QString name = q.queryItemValue("name", QUrl::FullyDecoded);
         FakeResponse out;
         if (r.target.startsWith("/autocomplete.php")) {
-            const QString prefix = q.queryItemValue("q", QUrl::FullyDecoded);
             QJsonArray found;
-            for (auto it = tags.cbegin(); it != tags.cend(); ++it)
-                if (it.key().startsWith(prefix))
-                    found.append(QJsonObject{
-                        {"label", QStringLiteral("%1 (%2)").arg(it.key()).arg(it->count)},
-                        {"value", it.key()}});
+            for (const QString &n :
+                 startingWith(tags, q.queryItemValue("q", QUrl::FullyDecoded)).mid(0, suggestLimit))
+                found.append(QJsonObject{
+                    {"label", QStringLiteral("%1 (%2)").arg(n).arg(tags[n].count)}, {"value", n}});
             out = FakeResponse::json(suggestStatus, QJsonDocument(found).toJson());
-        } else if (q.hasQueryItem("names")) {
-            const QString name = q.queryItemValue("names", QUrl::FullyDecoded);
-            QJsonObject body;
-            if (gelbooru.contains(name))
-                body.insert("tag", QJsonArray{QJsonObject{{"name", name},
-                                                          {"type", gelbooru[name].type},
-                                                          {"count", gelbooru[name].count}}});
-            out = FakeResponse::json(gelbooruStatus, QJsonDocument(body).toJson());
+        } else if (q.hasQueryItem("json")) {
+            QStringList names{name + q.queryItemValue("names", QUrl::FullyDecoded)};
+            if (q.hasQueryItem("name_pattern")) {
+                QString pattern = q.queryItemValue("name_pattern", QUrl::FullyDecoded);
+                pattern.chop(1);
+                names = startingWith(gelbooru, pattern.remove('\\'))
+                            .mid(0, q.queryItemValue("limit").toInt());
+            }
+            QJsonArray found;
+            for (const QString &n : names)
+                if (gelbooru.contains(n))
+                    found.append(QJsonObject{
+                        {"name", n}, {"type", gelbooru[n].type}, {"count", gelbooru[n].count}});
+            QJsonObject body{{"@attributes", QJsonObject{{"count", found.size()}}}};
+            if (!found.isEmpty())
+                body.insert("tag", found);
+            out = FakeResponse::json(gelbooruStatus, gelbooruBody.isEmpty()
+                                                         ? QJsonDocument(body).toJson()
+                                                         : gelbooruBody);
         } else {
-            const QString name = q.queryItemValue("name", QUrl::FullyDecoded);
             QString body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><tags type=\"array\">";
             if (tags.contains(name))
                 body += QStringLiteral("<tag type=\"%1\" count=\"%2\" name=\"%3\" id=\"1\"/>")
@@ -74,7 +99,7 @@ struct TagSite {
                             .arg(name);
             out.status = failing.contains(name) ? 404 : tagStatus;
             out.add("Content-Type", "text/xml");
-            out.body = (body + "</tags>").toUtf8();
+            out.body = tagBody.isEmpty() ? (body + "</tags>").toUtf8() : tagBody;
         }
         out.hold = hold;
         return out;
@@ -195,7 +220,7 @@ private slots:
         const Answer a = resolve(tb, {"sky"});
         QVERIFY(a.ok);
         QCOMPARE(a.matches.value("sky").how, How::Missing);
-        QCOMPARE(site.asked(), (QStringList{"sky", "q:sky"}));
+        QCOMPARE(site.asked(), (QStringList{"sky", "q:sky", "q:sky_("}));
     }
 
     void spellingsAreAskedWithoutSuggestions()
@@ -266,7 +291,111 @@ private slots:
         QVERIFY(a.ok);
         QCOMPARE(a.matches.value("saber_(fate)"), (core::TagMatch{How::Qualifier, "saber"}));
         QVERIFY(!site.asked().contains("saber_(other)"));
-        QVERIFY(site.asked().contains("q:saber"));
+    }
+
+    // The bare name is asked for itself: more popular names may crowd it out of the suggestions.
+    void bareNameIsAskedDirectly()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"rin", {4, 1}}};
+        for (int i = 0; i < 20; ++i)
+            site.tags.insert(QStringLiteral("rin%1").arg(i), {4, 100 + i});
+        site.gelbooru = {{"rin_(x)", {4, 100}}};
+        join(tb, site);
+        QCOMPARE(resolve(tb, {"rin_(x)"}).matches.value("rin_(x)"),
+                 (core::TagMatch{How::Qualifier, "rin"}));
+        QVERIFY(!site.asked().contains("q:rin"));
+    }
+
+    void unrelatedNamesDoNotCrowdTheCandidates()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"saber_(fate)", {4, 1}}};
+        for (int i = 0; i < 20; ++i)
+            site.tags.insert(QStringLiteral("saber_%1").arg(i), {4, 100 + i});
+        site.gelbooru = {{"saber", {4, 100}}};
+        join(tb, site);
+        QCOMPARE(resolve(tb, {"saber"}).matches.value("saber"),
+                 (core::TagMatch{How::Qualifier, "saber_(fate)"}));
+    }
+
+    // "Exactly one" needs every candidate: the first and the last (least popular) one are
+    // characters, the others are not.
+    void aCutListNeverDecides_data()
+    {
+        QTest::addColumn<QString>("booru");
+        QTest::addColumn<int>("candidates");
+        QTest::addColumn<int>("listed");
+        QTest::addColumn<bool>("lastIsCharacter");
+        QTest::addColumn<bool>("matches");
+        QTest::newRow("more than are asked") << kBooru << 12 << 100 << true << false;
+        QTest::newRow("list at its limit") << kBooru << 11 << 10 << true << false;
+        QTest::newRow("Gelbooru's list at its limit") << "gelbooru" << 21 << 20 << true << false;
+        QTest::newRow("all seen, two fit") << kBooru << 9 << 10 << true << false;
+        QTest::newRow("all seen, one fits") << kBooru << 9 << 10 << false << true;
+    }
+    void aCutListNeverDecides()
+    {
+        QFETCH(QString, booru);
+        QFETCH(int, candidates);
+        QFETCH(int, listed);
+        QFETCH(bool, lastIsCharacter);
+        QFETCH(bool, matches);
+        TestBackend tb;
+        TagSite site;
+        site.suggestLimit = listed;
+        QHash<QString, SiteTag> tags;
+        for (int i = 0; i < candidates; ++i)
+            tags.insert(QStringLiteral("saber_(%1)").arg(i),
+                        {i == 0 || (lastIsCharacter && i == candidates - 1) ? 4 : 0, 500 - i});
+        if (booru == kBooru)
+            site.tags = tags;
+        else
+            site.gelbooru = tags;
+        site.gelbooru.insert("saber", {4, 0});
+        join(tb, site);
+        const Answer a = resolve(tb, {"saber"}, booru);
+        QVERIFY(a.ok);
+        QCOMPARE(a.matches.value("saber"),
+                 (matches ? core::TagMatch{How::Qualifier, "saber_(0)"} : core::TagMatch{}));
+        QCOMPARE(rows(tb), QStringList{matches ? "saber qualifier saber_(0)" : "saber missing NULL"});
+    }
+
+    // An answer of another shape doesn't say that the booru lacks the tag.
+    void unexpectedTagReplyIsAFailure_data()
+    {
+        QTest::addColumn<QByteArray>("body");
+        QTest::newRow("error object") << QByteArray(R"({"success":false})");
+        QTest::newRow("empty array") << QByteArray("[]");
+        QTest::newRow("posts") << QByteArray("<posts count=\"0\" offset=\"0\"></posts>");
+    }
+    void unexpectedTagReplyIsAFailure()
+    {
+        QFETCH(QByteArray, body);
+        TestBackend tb;
+        TagSite site;
+        site.tagBody = body;
+        join(tb, site);
+        QVERIFY(!resolve(tb, {"sky"}).ok);
+        QCOMPARE(rows(tb), QStringList());
+        // A plain lookup stores no miss either, which would later be taken for the answer.
+        QVERIFY(!tb.run(&SourceService::tagsOn, kBooru, QStringList{"sky"}).ok);
+        site.tagBody.clear();
+        site.tags = {{"sky", {0, 5}}};
+        QCOMPARE(resolve(tb, {"sky"}).matches.value("sky").how, How::Same);
+    }
+
+    void unexpectedCategoryReplyStoresNoMiss()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"saber_(fate)", {4, 50}}};
+        site.gelbooruBody = R"({"success":false})";
+        join(tb, site);
+        QCOMPARE(resolve(tb, {"saber"}).matches.value("saber"), core::TagMatch{});
+        QCOMPARE(rows(tb), QStringList());
     }
 
     void aMissIsStoredForADay()
@@ -278,7 +407,7 @@ private slots:
             const Answer a = resolve(tb, {"sky"});
             QVERIFY(a.ok);
             QCOMPARE(a.matches.value("sky"), core::TagMatch{});
-            QCOMPARE(site.asked(), (QStringList{"sky", "q:sky"}));
+            QCOMPARE(site.asked(), (QStringList{"sky", "q:sky", "q:sky_("}));
         }
         QCOMPARE(rows(tb), QStringList{"sky missing NULL"});
         site.tags = {{"sky", {0, 5}}};
@@ -383,8 +512,67 @@ private slots:
         // Removing a correction that isn't there leaves the found match.
         QVERIFY(correct(tb, "sky", "").ok);
         QCOMPARE(rows(tb), QStringList{"sky same sky"});
-        QCOMPARE(correct(tb, "sky", "two tags").code, QString("BAD_REQUEST"));
         QCOMPARE(correct(tb, "", "x").code, QString("BAD_REQUEST"));
+    }
+
+    void onlyAPlainTagIsACorrection()
+    {
+        TestBackend tb;
+        for (const char *bad : {"two tags", "-sky", "sort:score", "a*", "{x", "{x}", "~x", "{a ~ b}"})
+            QCOMPARE(correct(tb, "sky", bad).code, QString("BAD_REQUEST"));
+        QCOMPARE(rows(tb), QStringList());
+        for (const char *good : {"saber_(fate)", "re:zero", "a-b", " sky "})
+            QVERIFY2(correct(tb, "sky", good).ok, good);
+        QCOMPARE(rows(tb), QStringList{"sky user sky"});
+    }
+
+    // A lookup that ends without storing anything still answers with the correction.
+    void userMatchMadeDuringAFailingLookupIsTheAnswer_data()
+    {
+        QTest::addColumn<QString>("failing");
+        QTest::addColumn<int>("suggestStatus");
+        QTest::addColumn<int>("gelbooruStatus");
+        QTest::newRow("the name") << "a_b" << 200 << 200;
+        QTest::newRow("a spelling") << "a-b" << 200 << 200;
+        QTest::newRow("the suggestions") << "" << 404 << 200;
+        QTest::newRow("the category") << "" << 200 << 404;
+    }
+    void userMatchMadeDuringAFailingLookupIsTheAnswer()
+    {
+        QFETCH(QString, failing);
+        QFETCH(int, suggestStatus);
+        QFETCH(int, gelbooruStatus);
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"a_b_(x)", {4, 9}}};
+        site.failing = {failing};
+        site.suggestStatus = suggestStatus;
+        site.gelbooruStatus = gelbooruStatus;
+        site.hold = true;
+        join(tb, site);
+        std::optional<Answer> out;
+        matcher(tb).resolve(kBooru, {"a_b"}, nullptr,
+                            [&](bool ok, const TagMatcher::Matches &m) { out = Answer{ok, m}; });
+        QTRY_COMPARE(site.server.held(), 1);
+        QVERIFY(correct(tb, "a_b", "mine").ok);
+        site.hold = false;
+        site.server.release();
+        QTRY_VERIFY(out);
+        QVERIFY(out->ok);
+        QCOMPARE(out->matches.value("a_b"), (core::TagMatch{How::User, "mine"}));
+    }
+
+    void failedWritesAreLogged()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"sky", {0, 5}}};
+        join(tb, site);
+        exec(tb, "drop table tag_matches");
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Could not store a tag match:"));
+        QCOMPARE(resolve(tb, {"sky"}).matches.value("sky").how, How::Same);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Could not store a tag correction:"));
+        QCOMPARE(correct(tb, "sky", "clouds").code, QString("INTERNAL"));
     }
 
     void userMatchMadeDuringALookupStays()

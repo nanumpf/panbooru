@@ -1866,8 +1866,8 @@ private slots:
         const auto ask = [&](const QString &booru) {
             std::optional<QStringList> out;
             tb.svc<SourceService>()->tagCandidatesOn(
-                booru, "a_", nullptr, [&](bool ok, const QStringList &names) {
-                    QVERIFY(ok);
+                booru, "a_", nullptr, [&](bool ok, const QStringList &names, bool complete) {
+                    QVERIFY(ok && complete);
                     out = names;
                 });
             if (!QTest::qWaitFor([&] { return out.has_value(); }, 5000))
