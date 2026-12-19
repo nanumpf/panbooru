@@ -163,6 +163,10 @@ Install with `adb install -r compose/app/build/outputs/apk/debug/app-debug.apk` 
 - An md5 match counts as the same saved file only between different boorus, never within one.
 - A view, saved search, import or download keeps the booru it was created with and never falls back to
   another. A booru that is off or removed fails it with a message.
+- A post placed in a feed never moves, and its tile keeps the key it was first shown with.
+- A Multi-Booru search never sends a broader query than typed: a booru that lacks a required tag fails for
+  that search.
+- Tag matches are stored per booru; a user's correction is never overwritten by a lookup.
 - Replies of other boorus are always checked locally for rating and blacklist, since their servers may not
   apply them.
 - Formatting: `.clang-format` for C++; tabs in JSON/YAML/JS per `.editorconfig`.

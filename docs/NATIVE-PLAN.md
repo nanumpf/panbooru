@@ -164,7 +164,13 @@ Other boorus (design: [multi-booru](superpowers/specs/2026-12-17-multi-booru-des
   an empty result.
 - Icons are fetched once at add time (later for boorus that never had a try), stored as 32 px PNG and shown
   through `image://booru/<id>`.
-- Part 2 is not built: the merged Multi-Booru feed, its toggle, failed-booru marks and tag matching.
+- A Multi-Booru view asks every usable booru at once. `MultiFeed` (`src/app`) runs one page stream per
+  booru, and `core::FeedMerge` decides which post is placed next and merges copies with the same md5. A
+  placed post never moves. A slow or failed booru never holds up the others. A safe workspace asks
+  Gelbooru alone.
+- `TagMatcher` finds each booru's name for a typed tag: a correction, the same name, another spelling, a
+  qualifier added or removed, or a match learned from duplicates. The matches are stored per booru in
+  `tag_matches`, misses included (schema 14). `SourceService::searchMatchedOn` uses them.
 
 ---
 
