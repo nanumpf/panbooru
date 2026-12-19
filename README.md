@@ -38,6 +38,9 @@ ctest --preset dev
 open build/dev/src/app/panbooru.app # macOS
 ```
 
+Those are debug builds. For daily use, `tools/dev/release` makes an optimized build and, on macOS,
+installs it as `~/Applications/Panbooru.app`.
+
 Only one instance can use a library at a time (a lock file in the data directory).
 Dev variables: `PANBOORU_DATA_DIR` (use another data directory), `PANBOORU_SECRET_BACKEND=file`
 (force the 0600 file instead of the keychain), `PANBOORU_AUTO_WORKSPACE=1`, `PANBOORU_START_PAGE=<page>`,

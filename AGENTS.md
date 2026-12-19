@@ -85,6 +85,10 @@ Debug builds load QML from `src/app/qml` instead of the compiled-in copy, so the
 always shows the source tree. Set `PANBOORU_QML_LIVE=0` to turn this off, or
 `PANBOORU_QML_LIVE=watch` to also reload on every QML save.
 
+For daily use, `tools/dev/release` builds the `release` preset (optimized, QML compiled in) and, on
+macOS, installs it as `~/Applications/Panbooru.app`; run it again to update that copy. It opens the
+same library as the main dev app, so only one of the two can run at a time.
+
 Several agents often work at the same time. In the shared checkout, `tools/dev/reload` builds only
 the app, so another agent's unfinished test does not block it; an unfinished change of theirs under
 `src/` still can. Then wait or say so; never edit or revert their files. For a larger or longer
