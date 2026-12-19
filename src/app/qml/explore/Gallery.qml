@@ -703,6 +703,7 @@ Item {
                     onActiveFocusChanged: root._tileFocused(tile, activeFocus)
                     onClicked: mods => root._tileClicked(post, mods)
                     onLongPressed: root._tileLongPressed(post)
+                    onBetterThumbWanted: rowsModel.useBetterThumb(post.id)
                     onRevealClicked: root.revealRequested(post.id)
                     onHeartClicked: root.toggleFavorite(fullPost())
                     onAlbumClicked: anchor => root.tileAlbum(fullPost(), anchor)

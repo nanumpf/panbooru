@@ -99,6 +99,12 @@ QString ViewerLogic::externalUrl(const QVariantMap &post) const
                              actedKey(post));
 }
 
+QString ViewerLogic::externalBooru(const QVariantMap &post) const
+{
+    const QString remoteId = post.value(QStringLiteral("remoteId")).toString();
+    return PostKey::parse(remoteId.isEmpty() ? actedKey(post) : remoteId).booru;
+}
+
 bool ViewerLogic::copyLink(const QVariantMap &post) const
 {
     if (!qobject_cast<QGuiApplication *>(QCoreApplication::instance()))

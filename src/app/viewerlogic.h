@@ -20,6 +20,7 @@
 ///   wantsMore(index, count)         -> bool: ask the host to load more posts
 ///   afterRemoval(posts, removedId)  -> {nextId, direction}
 ///   downloadName(post), externalUrl(post)   of the post's acted copy (ViewerSupport.actId)
+///   externalBooru(post)             -> the id of the booru that externalUrl(post) opens
 ///   shareName(post)                 -> the name a dragged-out file gets: `downloadName` without
 ///                                   the extension (the booru's bare id, never a post key)
 ///   copyLink(post)                  -> puts externalUrl(post) on the clipboard; false when there
@@ -59,6 +60,7 @@ public:
     Q_INVOKABLE QString downloadName(const QVariantMap &post) const;
     Q_INVOKABLE QString shareName(const QVariantMap &post) const;
     Q_INVOKABLE QString externalUrl(const QVariantMap &post) const;
+    Q_INVOKABLE QString externalBooru(const QVariantMap &post) const;
     Q_INVOKABLE bool copyLink(const QVariantMap &post) const;
 
     static QStringList idsOf(const QVariantList &posts);

@@ -135,6 +135,43 @@ private slots:
         m.setGeometry(900, 190);
         QCOMPARE(m.postAt(12), post);
     }
+
+    // The thumbnail on screen failed: the tile asks for the newest copy's.
+    void failedThumbnailTakesTheNewCopys()
+    {
+        JustifiedRowsModel m;
+        m.setGeometry(1200, 190);
+        m.setPosts(posts(30));
+        const int row = m.rowForIndex(12);
+        const auto thin = [&] {
+            for (const QVariant &tile : tilesOf(m, row))
+                if (tile.toMap().value("index").toInt() == 12)
+                    return tile.toMap().value("post").toMap();
+            return QVariantMap();
+        };
+        QVERIFY(!thin().contains("betterThumb"));
+        QVariantMap post = m.postAt(12);
+        post.insert("actId", "safebooru.org:7");
+        post.insert("mediaRef", "r:better");
+        post.insert("previewRef", "r:betterPreview");
+        m.updatePosts({post});
+        QCOMPARE(thin().value("mediaRef").toString(), QString("r:12"));
+        QVERIFY(!thin().contains("previewRef"));
+        QVERIFY(thin().value("betterThumb").toBool());
+
+        QSignalSpy changed(&m, &QAbstractItemModel::dataChanged);
+        m.useBetterThumb("p12");
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(changed.first().at(0).toModelIndex().row(), row);
+        QCOMPARE(thin().value("mediaRef").toString(), QString("r:better"));
+        QCOMPARE(thin().value("previewRef").toString(), QString("r:betterPreview"));
+        QVERIFY(!thin().contains("betterThumb"));
+        // Nothing newer, or no such post: nothing to say.
+        m.useBetterThumb("p12");
+        m.useBetterThumb("p11");
+        m.useBetterThumb("unknown");
+        QCOMPARE(changed.count(), 1);
+    }
 };
 
 QTEST_GUILESS_MAIN(TstJustifiedRowsModel)

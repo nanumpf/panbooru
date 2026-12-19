@@ -151,6 +151,12 @@ private slots:
         QCOMPARE(logic.shareName(tile), QString("7"));
         QCOMPARE(logic.externalUrl(QVariantMap{{"id", "safebooru.org:12"}}),
                  QString("https://safebooru.org/index.php?page=post&s=view&id=12"));
+        // The booru that link opens.
+        QCOMPARE(logic.externalBooru(tile), QString("gelbooru"));
+        QCOMPARE(logic.externalBooru(QVariantMap{{"id", "safebooru.org:12"}}),
+                 QString("safebooru.org"));
+        QCOMPARE(logic.externalBooru(QVariantMap{{"id", "item"}, {"remoteId", "tbib.org:3"}}),
+                 QString("tbib.org"));
     }
 };
 

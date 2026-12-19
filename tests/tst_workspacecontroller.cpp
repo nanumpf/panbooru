@@ -181,9 +181,27 @@ private slots:
         post.insert("id", "safebooru.org:5");
         post.insert("md5", md5);
         list.replace(0, post);
+        // A Multi-Booru tile: saves and lookups ask by `actId`, and the file may have been saved
+        // under any copy's key.
+        const QString tileMd5 = "0123456789abcdef0123456789abcdef";
+        QVariantMap tile = list.last().toMap();
+        tile.insert("id", "safebooru.org:6");
+        tile.insert("actId", "606");
+        tile.insert("md5", tileMd5);
+        tile.insert("copies",
+                    QVariantList{QVariantMap{{"id", "606"}, {"booru", "gelbooru"}},
+                                 QVariantMap{{"id", "safebooru.org:6"}, {"booru", "safebooru.org"}},
+                                 QVariantMap{{"id", "tbib.org:66"}, {"booru", "tbib.org"}}});
+        list.replace(1, tile);
+        // Acted on by another key, without a list of copies.
+        QVariantMap bare = posts(2, 1).first().toMap();
+        bare.insert("id", "safebooru.org:8");
+        bare.insert("actId", "808");
+        bare.insert("md5", "ffffffffffffffffffffffffffffffff");
+        list.append(bare);
         workspace.storePosts(list);
         workspace.flushCheckpoint();
-        QTRY_COMPARE(stored(tb).value("cat").size(), 2);
+        QTRY_COMPARE(stored(tb).value("cat").size(), 3);
         QCOMPARE(storedViews(tb).value("cat").value("posts").toArray().first().toObject()
                      .value("md5").toString(),
                  md5);
@@ -194,6 +212,9 @@ private slots:
         workspace.openWorkspace(id);
         QTRY_COMPARE(workspace.phase(), QString("ready"));
         QCOMPARE(tb.backend->postHashes().md5("safebooru.org:5"), md5);
+        for (const char *key : {"safebooru.org:6", "606", "tbib.org:66"})
+            QCOMPARE(tb.backend->postHashes().md5(key), tileMd5);
+        QCOMPARE(tb.backend->postHashes().md5("808"), QString(32, 'f'));
     }
 
     void closedViewsComeBackWithTheirPosts()

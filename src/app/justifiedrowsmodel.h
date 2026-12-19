@@ -39,8 +39,8 @@
 ///   rowIndex, rowY (top in content px), rowHeight, firstIndex (post index of the first tile),
 ///   tiles (list of {index, id, x, width, height, post}; x is relative to the row; `post` is
 ///   the thin tile post below).
-/// Thin tile post: {id, actId, remoteId, kind, mediaType, mediaRef, previewRef, label (first 8 tags)},
-///   only the keys the post has. Enough to draw a tile and look up its favorite, selection and
+/// Thin tile post: {id, actId, remoteId, kind, mediaType, mediaRef, previewRef, label (first 8 tags),
+///   betterThumb (updatePosts)}, only the keys the post has. Enough to draw a tile and look up its favorite, selection and
 ///   album state; anything that acts on the post (favorite, album, drag) takes `postAt(index)`.
 /// maxTilesPerRow: the most tiles any row has had; it only grows, so row delegates can keep that
 ///   many tile items and a reused row keeps its tiles.
@@ -48,7 +48,10 @@
 ///   setPosts(list), appendPosts(list), clear(), setGeometry(width, targetHeight) (one reset)
 ///   updatePosts(list) -> replaces the posts with these ids in place; unknown ids are ignored. No
 ///       reset and no new layout. The tile keeps the thumbnail it shows (the thin post's
-///       mediaRef and previewRef): a new copy is the same file, which need not load again.
+///       mediaRef and previewRef): a new copy is the same file, which need not load again. When the
+///       new copy's refs differ, the thin post has `betterThumb: true`.
+///   useBetterThumb(id) -> the thumbnail shown failed: the tile takes the refs of the post's newest
+///       copy. Nothing happens when it has them already.
 ///   postAt(index) -> the original post map ({} if out of range); indexOfId(id) -> index or -1
 ///   rowForIndex(i) -> row or -1;  indexAt(x, y) -> post index at content position or -1
 ///   anchorFor(contentY) -> {id, offset} ({id: ""} when none): the first tile whose bottom is
@@ -105,6 +108,7 @@ public:
 
     Q_INVOKABLE void appendPosts(const QVariantList &posts);
     Q_INVOKABLE void updatePosts(const QVariantList &posts);
+    Q_INVOKABLE void useBetterThumb(const QString &id);
     Q_INVOKABLE void clear();
     Q_INVOKABLE void setGeometry(double width, double targetHeight);
     Q_INVOKABLE QVariantMap postAt(int index) const;

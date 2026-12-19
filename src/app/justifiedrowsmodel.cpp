@@ -223,11 +223,17 @@ void JustifiedRowsModel::updatePosts(const QVariantList &posts)
         any = true;
         m_posts[at] = post;
         QVariantMap next = thin(post);
+        bool better = false;
         for (const char *key : {"mediaRef", "previewRef"}) {
-            next.remove(QLatin1String(key));
-            if (const auto it = m_thin[at].constFind(QLatin1String(key)); it != m_thin[at].constEnd())
-                next.insert(QLatin1String(key), *it);
+            const QVariant drawn = m_thin[at].value(QLatin1String(key));
+            better = better || next.value(QLatin1String(key)) != drawn;
+            if (drawn.isValid())
+                next.insert(QLatin1String(key), drawn);
+            else
+                next.remove(QLatin1String(key));
         }
+        if (better)
+            next.insert(QStringLiteral("betterThumb"), true);
         if (next == m_thin[at])
             continue;
         m_thin[at] = next;
@@ -237,6 +243,16 @@ void JustifiedRowsModel::updatePosts(const QVariantList &posts)
         emit dataChanged(index(row), index(row), {TilesRole});
     if (any)
         emit postsChanged();
+}
+
+void JustifiedRowsModel::useBetterThumb(const QString &id)
+{
+    const int at = indexOfId(id);
+    if (at < 0 || !m_thin[at].contains(QStringLiteral("betterThumb")))
+        return;
+    m_thin[at] = thin(m_posts[at].toMap());
+    const QModelIndex row = index(rowForIndex(at));
+    emit dataChanged(row, row, {TilesRole});
 }
 
 QVariantMap JustifiedRowsModel::postAt(int index) const

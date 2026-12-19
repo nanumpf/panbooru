@@ -714,7 +714,21 @@ void WorkspaceController::rememberHashes(const QList<panbooru::core::CheckpointV
     for (const auto &view : views)
         for (const QJsonValue &value : view.posts) {
             const QJsonObject post = value.toObject();
-            hashes.remember(post.value("id").toString(), post.value("md5").toString());
+            const QString md5 = post.value("md5").toString();
+            if (md5.isEmpty())
+                continue;
+            // A Multi-Booru tile is looked up and saved by its acted copy, and its file may have
+            // been saved under any other copy's key.
+            QStringList keys{post.value("id").toString()};
+            const auto add = [&keys](const QString &key) {
+                if (!key.isEmpty() && !keys.contains(key))
+                    keys.append(key);
+            };
+            add(post.value("actId").toString());
+            for (const QJsonValue &copy : post.value("copies").toArray())
+                add(copy.toObject().value("id").toString());
+            for (const QString &key : std::as_const(keys))
+                hashes.remember(key, md5);
         }
 }
 

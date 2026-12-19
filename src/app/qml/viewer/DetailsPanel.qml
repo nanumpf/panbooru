@@ -45,10 +45,7 @@ ViewerGlass {
     /// The post's copies on other boorus, the acted one apart ([{id, booru}]).
     readonly property string actedId: post ? ViewerSupport.actId(post) : ""
     readonly property var otherCopies: post && post.copies ? post.copies.filter(c => c.id !== actedId) : []
-    readonly property string originalName: {
-        const acted = post && post.copies ? post.copies.find(c => c.id === actedId) : null;
-        return acted ? booruName(acted.booru) : "Gelbooru";
-    }
+    readonly property string originalName: post ? booruName(ViewerLogic.externalBooru(post)) : ""
     function booruName(booru) {
         BoorusController.boorus; // a renamed, added or removed booru
         return BoorusController.entry(booru).name || booru;

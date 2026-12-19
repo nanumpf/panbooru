@@ -10,7 +10,8 @@ import Panbooru
 // Dumb on purpose: Gallery decides what every gesture means and reacts to the signals.
 //
 // Retry policy (UI Decisions section 3): a failed thumbnail is retried once after 1 s; if that
-// fails too, a retry icon replaces the image so the rest of the gallery stays usable.
+// fails too, a retry icon replaces the image so the rest of the gallery stays usable. When another
+// copy of the post has come meanwhile (`post.betterThumb`), a failed one asks for that copy's.
 //
 // Tag blacklist (docs/features/tag-blacklist.md, "Albums and Favorites: blur"): `blurred` draws
 // the thumbnail decoded small, scaled up and blurred, with a small glass eye that widens to a
@@ -41,6 +42,8 @@ Item {
     readonly property point dragPressPosition: dragHandler.centroid.pressPosition
     signal hoverStarted()
     signal revealClicked()
+    /// The thumbnail failed and the post has another copy's: the gallery hands it over in `post`.
+    signal betterThumbWanted()
     signal longPressed()               // phone layout: press and hold without moving
 
     readonly property bool hovered: hover.hovered
@@ -49,6 +52,7 @@ Item {
     /// The decoded thumb (source + decode size), so the viewer's open morph reuses the cached pixmap.
     readonly property url thumbSource: image.source
     readonly property size thumbSize: image.sourceSize
+    readonly property bool thumbReady: image.status === Image.Ready
     // No hover on touch: the phone layout has the selection bar and long-press menus instead.
     readonly property bool actionsShown: !Shell.compact && (hover.hovered || activeFocus || albumButton.activeFocus)
                                          || heartButton.activeFocus
@@ -75,6 +79,21 @@ Item {
         visualFocusHint = false;
         if (activeFocus)
             focus = false;
+    }
+
+    readonly property bool _betterThumb: post.betterThumb === true
+    on_BetterThumbChanged: if (_betterThumb) Qt.callLater(_takeBetterThumb)
+    /// Runs later (never inside the binding or load that led here), so it looks again whether the
+    /// tile still shows a failed thumbnail.
+    function _takeBetterThumb() {
+        if (!_betterThumb || !(broken || retryTimer.running || image.status === Image.Error))
+            return;
+        retryTimer.stop();
+        broken = true; // no source until the new one is there
+        betterThumbWanted();
+        _retries = 0;
+        _nonce = 0;
+        broken = false;
     }
 
     readonly property real _dpr: Screen.devicePixelRatio
@@ -109,7 +128,9 @@ Item {
         onStatusChanged: {
             if (status !== Image.Error)
                 return;
-            if (root._retries === 0) {
+            if (root._betterThumb) {
+                Qt.callLater(root._takeBetterThumb);
+            } else if (root._retries === 0) {
                 root._retries = 1;
                 retryTimer.start();
             } else {
@@ -405,6 +426,7 @@ Item {
 
     // Failed twice: retry button (bottom-right) on this tile only.
     Rectangle {
+        objectName: "retryThumbnail"
         visible: root.broken
         x: parent.width - width - 8; y: parent.height - height - 8
         width: 36; height: 36; radius: 9

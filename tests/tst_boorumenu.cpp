@@ -27,6 +27,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMutex>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
@@ -43,19 +44,43 @@
 
 Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
 
-/// Stands in for the app's thumbnails and originals.
+/// Stands in for the app's thumbnails and originals; the refs in `failing` can't be loaded.
 class BlankImages : public QQuickImageProvider
 {
 public:
     BlankImages() : QQuickImageProvider(QQuickImageProvider::Image) {}
-    QImage requestImage(const QString &, QSize *size, const QSize &) override
+    QImage requestImage(const QString &id, QSize *size, const QSize &) override
     {
+        {
+            const QMutexLocker lock(&mutex); // called on the image loader's thread
+            asked << id;
+            for (const QString &ref : std::as_const(failing))
+                if (id.contains(ref))
+                    return {};
+        }
         QImage image(1, 1, QImage::Format_RGB32);
         image.fill(Qt::black);
         if (size)
             *size = image.size();
         return image;
     }
+    static void fail(const QStringList &refs)
+    {
+        const QMutexLocker lock(&mutex);
+        failing = refs;
+        asked.clear();
+    }
+    /// How often an image of `ref` was asked for since `fail`.
+    static qsizetype count(const QString &ref)
+    {
+        const QMutexLocker lock(&mutex);
+        return std::ranges::count_if(asked, [&](const QString &id) { return id.contains(ref); });
+    }
+
+private:
+    inline static QMutex mutex;
+    inline static QStringList failing;
+    inline static QStringList asked;
 };
 
 // The booru menu in the search field (SearchRow's layers icon and the booru at the field's left,
@@ -334,6 +359,7 @@ private slots:
     void cleanup()
     {
         m_made.clear();
+        BlankImages::fail({});
         m_holdGelbooru = false;
         m_gelbooruPosts = "[]";
         m_safebooruPosts.clear();
@@ -902,6 +928,59 @@ private slots:
         selection->exit("view");
     }
 
+    // A tile keeps its thumbnail only while it works: a failed one takes the better copy's.
+    void failedThumbnailTakesTheBetterCopys()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        const auto old = [](int i) { return post(QString("safebooru.org:%1").arg(i)); };
+        const auto better = [](int i) {
+            return post(QString("safebooru.org:%1").arg(i), QString::number(i));
+        };
+        const auto refOf = [](const QVariantMap &p) { return p.value("mediaRef").toString(); };
+        const auto update = [](QQuickItem *g, const QVariantMap &p) {
+            QVERIFY(QMetaObject::invokeMethod(g, "updatePosts",
+                                              Q_ARG(QVariant, QVariant(QVariantList{p}))));
+        };
+        // 901's fails until its copy comes, 902's fails after it came, 903's copy fails as well,
+        // 904's works.
+        BlankImages::fail({refOf(old(901)), refOf(old(902)), refOf(old(903)), refOf(better(903))});
+        QQuickItem *g = gallery({old(901), old(902), old(903), old(904)});
+        QTRY_VERIFY(tile(g, "safebooru.org:904"));
+        // Looked up each time: a relayout rebuilds the tiles.
+        const auto at = [&](int i) { return tile(g, QString("safebooru.org:%1").arg(i)); };
+        const auto broken = [&](int i) { return at(i) && at(i)->property("broken").toBool(); };
+        const auto shows = [&](int i, const QVariantMap &p) {
+            return at(i) && at(i)->property("thumbReady").toBool() &&
+                   at(i)->property("thumbSource").toUrl().toString().contains(refOf(p));
+        };
+        QVERIFY(!broken(902));
+        update(g, better(902)); // the old one has not failed for good yet
+        QTRY_VERIFY(shows(902, better(902)));
+        QTRY_VERIFY(broken(901));
+        QTRY_VERIFY(broken(903));
+        QTRY_VERIFY(shows(904, old(904)));
+
+        const qsizetype loads = BlankImages::count(refOf(old(904)));
+        for (int i : {901, 903, 904})
+            update(g, better(i));
+        QTRY_VERIFY(shows(901, better(901)));
+        QVERIFY(!broken(901));
+        // The copy's fails twice as well: Retry asks for the copy's again, not for the old one.
+        QTRY_VERIFY(BlankImages::count(refOf(better(903))) >= 2);
+        QTRY_VERIFY(broken(903));
+        // The working one is neither swapped nor loaded again.
+        QVERIFY(shows(904, old(904)));
+        QCOMPARE(BlankImages::count(refOf(old(904))), loads);
+        QCOMPARE(BlankImages::count(refOf(better(904))), 0);
+        BlankImages::fail({refOf(old(903))});
+        auto *retry = at(903)->findChild<QQuickItem *>("retryThumbnail");
+        QVERIFY(retry && retry->isVisible());
+        QTest::mouseClick(at(903)->window(), Qt::LeftButton, {},
+                          retry->mapToScene({retry->width() / 2, retry->height() / 2}).toPoint());
+        QTRY_VERIFY(shows(903, better(903)));
+        QCOMPARE(BlankImages::count(refOf(old(903))), 0);
+    }
+
     void detailsListTheOtherCopies()
     {
         waitForBoorus(*m_backend);
@@ -927,6 +1006,8 @@ private slots:
             return out;
         };
         const auto click = [&](QQuickItem *i) {
+            for (QQuickItem *p = i; p; p = p->parentItem())
+                p->ensurePolished(); // the new post's rows are laid out
             QTest::mouseClick(window, Qt::LeftButton, {}, i->mapToScene({4, 4}).toPoint());
         };
         QSignalSpy original(details, SIGNAL(openOriginalPost()));
@@ -937,6 +1018,11 @@ private slots:
         QCOMPARE(names(), QStringList{"Gelbooru"});
         click(links().first());
         QCOMPARE(original.count(), 1);
+        // Named after the booru its link opens.
+        details->setProperty("post", post("safebooru.org:7"));
+        QCOMPARE(names(), QStringList{"Safebooru"});
+        details->setProperty("post", post("tbib.org:3"));
+        QCOMPARE(names(), QStringList{"tbib.org"});
 
         // Acting on safebooru.org's copy of a tile first shown from Gelbooru. tbib.org is not
         // set up here: it goes by its id.
