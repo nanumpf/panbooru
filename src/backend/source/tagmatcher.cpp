@@ -282,12 +282,12 @@ bool learnFrom(QSqlDatabase &db, QSqlQuery &count, const TagMatcher::Copy &refer
              values, error))
         return false;
 
-    QStringList own, candidates; // the booru's tags that the reference lacks; those not `taken`
+    QStringList own, candidates; // the booru's tags; those not `taken` that the reference lacks
     for (const QString &tag : copy.tags) {
-        if (reference.tags.contains(tag) || own.contains(tag) || !isPlainTag(tag))
+        if (own.contains(tag) || !isPlainTag(tag))
             continue;
         own.append(tag);
-        if (!taken.contains(tag))
+        if (!reference.tags.contains(tag) && !taken.contains(tag))
             candidates.append(tag);
     }
     for (const QString &name : std::as_const(missing))

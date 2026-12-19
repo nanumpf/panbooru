@@ -1049,13 +1049,20 @@ private slots:
     }
 
     // Files with the candidate and without the tag count from before their first common file.
+    void earlierCounterexamplesCount_data()
+    {
+        QTest::addColumn<QStringList>("typed"); // on the files with the candidate alone
+        QTest::newRow("only there") << QStringList{};
+        QTest::newRow("also here") << QStringList{"neko"};
+    }
     void earlierCounterexamplesCount()
     {
+        QFETCH(QStringList, typed);
         TestBackend tb;
         store(tb, "cat", "missing");
         learnMany(tb, "first", 1, {"cat"}, {});
         learnMany(tb, "unrelated", 20, {}, {});
-        learnMany(tb, "against", 10, {}, {"neko"});
+        learnMany(tb, "against", 10, typed, {"neko"});
         learnMany(tb, "with", 19, {"cat"}, {"neko"});
         QCOMPARE(rows(tb), QStringList{"cat missing NULL"});
         QVERIFY(evidence(tb).contains("cat  20 30"));
@@ -1084,12 +1091,12 @@ private slots:
         TestBackend tb;
         store(tb, "cat", "missing");
         learn(tb, "a", {"cat", "both"}, {"neko", "neko", "", "both"});
-        QCOMPARE(baseline(tb), QStringList{"neko 1"}); // no row without a tag
+        QCOMPARE(baseline(tb), (QStringList{"both 1", "neko 1"})); // no row without a tag
         QVERIFY(correct(tb, "cat", "mine").ok);
         QCOMPARE(evidence(tb), QStringList());
         learn(tb, "b", {"dog"}, {"neko"}); // nothing is tracked any more
         QCOMPARE(evidencePosts(tb), QStringList{kBooru + " a"});
-        QCOMPARE(baseline(tb), QStringList{"neko 1"});
+        QCOMPARE(baseline(tb), (QStringList{"both 1", "neko 1"}));
     }
 
     // Whatever files the other name is on, and whenever its match was stored.

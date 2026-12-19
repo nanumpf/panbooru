@@ -44,7 +44,9 @@ const QList<Definition> &definitionList()
         {"play", "Play or pause", "Video playback"},
         {"seek-back", "Seek back", "Video backward 10 seconds"},
         {"seek-forward", "Seek forward", "Video forward 10 seconds"},
-        {"select-all", "Select all", "Select the current query, including results not loaded yet"},
+        {"select-all", "Select all",
+         "Select the current query, including results not loaded yet. In a Multi-Booru search, "
+         "only the loaded posts"},
         {"deselect", "Deselect all", "Clear the selection and keep multi-select open"},
         {"remove", "Remove from collection",
          "Album or Favorites selection, or the open image. Not available while exploring"},

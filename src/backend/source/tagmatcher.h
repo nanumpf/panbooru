@@ -81,8 +81,8 @@ public:
     ///
     /// The files with a tag of the booru but not the typed one, from before their first common
     /// file, aren't known exactly. They count as the smaller of: all files counted so far that have
-    /// the tag there and not here, and all counted without the typed tag since its first. That is
-    /// an upper bound, and 0 for a real synonym, which is there on that first file.
+    /// the tag there, and all counted without the typed tag since its first. That is an upper
+    /// bound, and 0 for a real synonym, which is there on that first file.
     ///
     /// The evidence doesn't record the reference's booru: after the default booru changes, its
     /// counts go on with the new one's tags, and a file counted before is not counted again.
