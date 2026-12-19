@@ -1,6 +1,7 @@
 #include "core/booruquery.h"
 
 #include "core/postkey.h"
+#include "core/queryitems.h"
 #include "core/querytokens.h"
 
 #include <QList>
@@ -11,75 +12,6 @@ namespace panbooru::core
 
 namespace
 {
-
-/// A term of the query or an OR group of terms.
-struct Item {
-    bool group = false;
-    QStringList terms;
-};
-
-/// Terms and groups in order; nullopt for broken syntax. Loose `~a ~b` terms form one group, at
-/// the place of the first.
-std::optional<QList<Item>> parseItems(const QString &query)
-{
-    for (const QuerySpan &span : tokenizeQuery(query)) {
-        if (span.invalid)
-            return std::nullopt;
-    }
-
-    QList<Item> items;
-    qsizetype loose = -1;
-    const QStringList pieces = queryPieces(query);
-    for (qsizetype i = 0; i < pieces.size(); ++i) {
-        const QString &piece = pieces.at(i);
-        if (piece == u"{") {
-            Item group;
-            group.group = true;
-            bool expectTerm = true;
-            for (++i; i < pieces.size() && pieces.at(i) != u"}"; ++i) {
-                const QString &inner = pieces.at(i);
-                if (inner == u"{")
-                    return std::nullopt;
-                if (inner == u"~") {
-                    if (expectTerm)
-                        return std::nullopt;
-                    expectTerm = true;
-                    continue;
-                }
-                // `{a ~b}`: a leading `~` is a separator, as with loose terms.
-                QString term = inner;
-                if (term.startsWith(u'~')) {
-                    if (expectTerm)
-                        return std::nullopt;
-                    term.remove(0, 1);
-                    if (term.startsWith(u'~'))
-                        return std::nullopt;
-                } else if (!expectTerm) {
-                    return std::nullopt;
-                }
-                expectTerm = false;
-                group.terms.append(term);
-            }
-            if (i >= pieces.size() || expectTerm)
-                return std::nullopt;
-            items.append(group);
-        } else if (piece == u"}" || piece == u"~") {
-            return std::nullopt;
-        } else if (piece.startsWith(u'~')) {
-            const QString term = piece.mid(1);
-            if (term.isEmpty() || term.startsWith(u'~'))
-                return std::nullopt;
-            if (loose < 0) {
-                loose = items.size();
-                items.append(Item{true, {}});
-            }
-            items[loose].terms.append(term);
-        } else {
-            items.append(Item{false, {piece}});
-        }
-    }
-    return items;
-}
 
 /// `term` for a profile that is not Gelbooru: a `rating:` term becomes its equivalent.
 QStringList rewriteRating(const QString &term, const BooruProfile &profile)
@@ -129,12 +61,12 @@ std::optional<QString> translateQuery(const QString &query, const BooruProfile &
     if (profile.id == kGelbooru)
         return query;
 
-    const auto items = parseItems(query);
+    const auto items = parseQueryItems(query);
     if (!items)
         return std::nullopt;
 
     QStringList out;
-    for (const Item &item : *items) {
+    for (const QueryItem &item : *items) {
         if (!item.group) {
             out.append(rewriteRating(item.terms.first(), profile));
             continue;
