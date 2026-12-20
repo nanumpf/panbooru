@@ -202,16 +202,16 @@ Item {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        height: 68
+        height: 64
         MenuButton {
             id: menuButton
             anchors.left: parent.left
-            anchors.leftMargin: 12
+            anchors.leftMargin: Shell.navInset > 0 ? 26 + Shell.navInset : 12
             anchors.verticalCenter: parent.verticalCenter
         }
         Text {
             anchors.left: menuButton.visible ? menuButton.right : parent.left
-            anchors.leftMargin: menuButton.visible ? 8 : 32
+            anchors.leftMargin: menuButton.visible ? 8 : Shell.navInset > 0 ? 26 + Shell.navInset : 32
             anchors.verticalCenter: parent.verticalCenter
             text: qsTr("Settings")
             color: Theme.text

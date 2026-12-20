@@ -424,7 +424,7 @@ FocusScope {
     Rectangle {
         id: headerBlock
         width: view.width
-        height: headerColumn.implicitHeight + 24
+        height: headerColumn.implicitHeight + headerColumn.y + 14
         y: view.headerHidden && !view.selecting ? -(height + 4) : 0
         z: 5
         color: Theme.background
@@ -434,13 +434,14 @@ FocusScope {
         ColumnLayout {
             id: headerColumn
             x: 26
-            y: 10
+            y: 15   // the title is centred on the back / forward pill
             width: parent.width - 52
             spacing: 10
 
             RowLayout {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 34
+                Layout.leftMargin: Shell.navInset
                 Text {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true

@@ -14,6 +14,14 @@ QtObject {
     readonly property bool compact: window !== null && window !== undefined
                                     && window.width < compactBreakpoint
 
+    /** The back / forward pill (NavPill) at the left of every page's top row: not on Android, which
+        has its own Back, nor in a window too narrow to fit it next to a search field. */
+    readonly property bool navPill: Qt.platform.os !== "android" && window !== null
+                                    && window !== undefined && window.width >= 480
+    readonly property int navPillWidth: 76
+    /** Room a page's top row leaves at its left for the pill. */
+    readonly property int navInset: navPill ? navPillWidth + 16 : 0
+
     /// Height of the on-screen keyboard in item units (0 when none is up). Android reports the
     /// keyboard rectangle in physical pixels.
     readonly property real keyboardHeight: {

@@ -252,10 +252,12 @@ Item {
         anchors.fill: parent
         anchors.leftMargin: 26
         anchors.rightMargin: 26
-        anchors.topMargin: 20
+        anchors.topMargin: 15
         spacing: 14
 
         RowLayout {
+            Layout.preferredHeight: 34
+            Layout.leftMargin: Shell.navInset
             spacing: 8
             MenuButton {}
             Text {

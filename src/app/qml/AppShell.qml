@@ -102,6 +102,26 @@ FocusScope {
         onForward: Shell.forward()
     }
 
+    // Two-finger trackpad swipe: back and forward. Off in the viewer (a swipe there changes the
+    // post) and while anything that Escape closes, or a popup or dialog, is open.
+    SwipeNavigation {
+        id: swipeNavigation
+        window: shell.Window.window
+        enabled: shell.ready && !Shell.viewerCovers && Layers.depth === 0 && !shell.popupFocused
+        canGoBack: Shell.canGoBack
+        canGoForward: Shell.canGoForward
+        onBack: Shell.back()
+        onForward: Shell.forward()
+    }
+    readonly property bool popupFocused: {
+        const overlay = shell.Overlay.overlay;
+        for (let item = shell.Window.activeFocusItem; item && overlay; item = item.parent) {
+            if (item === overlay)
+                return true;
+        }
+        return false;
+    }
+
     Rectangle { anchors.fill: parent; color: Theme.background }
 
     // Outside the system bars and display cutouts (Android draws the app edge to edge; on
@@ -145,6 +165,19 @@ FocusScope {
                     }
                 }
                 onLoaded: if (item && item.hasOwnProperty("params")) item.params = Qt.binding(() => Router.params)
+            }
+
+            // Centred on the pages' top rows (32 px down), at their left margin.
+            NavPill {
+                x: 26
+                y: 13
+                visible: Shell.navPill && shell.ready && !Shell.viewerCovers
+            }
+
+            SwipeArrow {
+                anchors.fill: parent
+                direction: swipeNavigation.direction
+                progress: swipeNavigation.progress
             }
 
             Spinner {

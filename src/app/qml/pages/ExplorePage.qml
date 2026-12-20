@@ -807,12 +807,12 @@ Item {
     SearchRow {
         id: search
         objectName: "searchRow"
-        x: page.rowMargin
+        x: page.rowMargin + Shell.navInset
         // Hidden: above the window's top edge, past the status bar the shell is inset from.
         y: page.searchHidden && !gallery.selecting
            ? -(height + 24 + (Overlay.overlay ? Overlay.overlay.SafeArea.margins.top : 0))
            : page.rowTop
-        width: page.width - 2 * page.rowMargin
+        width: page.width - 2 * page.rowMargin - Shell.navInset
         visible: page.ready && !page.viewerCovers
         floating: page.floating
         showDates: true

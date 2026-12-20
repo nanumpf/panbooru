@@ -613,6 +613,51 @@ private slots:
         QCOMPARE(in[3], 6.0);
     }
 
+    // ---- back / forward pill -------------------------------------------------------------------
+
+    // The buttons 4 px from every edge; they follow the history, and a press on a dimmed one does
+    // not reach what is under the pill.
+    void navPill()
+    {
+        auto *w = window("property alias pill: p\nproperty int under: 0\n"
+                         "function go(page) { Router.go(page); }\nfunction reset() { Router.reset(\"explore\"); }\n"
+                         "function page() { return Router.page; }\n"
+                         "MouseArea { anchors.fill: parent; onClicked: parent.Window.window.under++ }\n"
+                         "NavPill { id: p; x: 26; y: 13 }");
+        auto *pill = w->property("pill").value<QQuickItem *>();
+        QQuickItem *back = one(pill, "navBack");
+        QQuickItem *forward = one(pill, "navForward");
+        const auto left = insets(back, pill);
+        const auto right = insets(forward, pill);
+        QCOMPARE(left[0], 4.0);
+        QCOMPARE(left[1], 4.0);
+        QCOMPARE(left[3], 4.0);
+        QCOMPARE(right[2], 4.0);
+
+        const auto click = [&](QQuickItem *item) {
+            QTest::mouseClick(w, Qt::LeftButton, {}, item->mapToScene(item->boundingRect().center()).toPoint());
+        };
+        const auto page = [&] {
+            QVariant out;
+            QMetaObject::invokeMethod(w, "page", Q_RETURN_ARG(QVariant, out));
+            return out.toString();
+        };
+        QMetaObject::invokeMethod(w, "reset");
+        QVERIFY(!back->isEnabled());
+        QVERIFY(!forward->isEnabled());
+        click(back);
+        QCOMPARE(w->property("under").toInt(), 0);
+        QMetaObject::invokeMethod(w, "go", Q_ARG(QVariant, QStringLiteral("albums")));
+        QVERIFY(back->isEnabled());
+        click(back);
+        QCOMPARE(page(), QStringLiteral("explore"));
+        QVERIFY(!back->isEnabled());
+        QVERIFY(forward->isEnabled());
+        click(forward);
+        QCOMPARE(page(), QStringLiteral("albums"));
+        QMetaObject::invokeMethod(w, "reset");
+    }
+
     // ---- workspace chip and picker row ---------------------------------------------------------
 
     // Sidebar workspace chip: the 14 px shield 7 from the left, top and bottom, like the log-out

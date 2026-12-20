@@ -15,6 +15,7 @@ Button {
     property string tone: "default"
     property bool active: false
     property bool showTooltip: true
+    property real cornerRadius: Theme.radiusControl
 
     // Phone layout: at least the touch target (48).
     implicitWidth: Math.max(Theme.iconButtonSize, Theme.touchTarget)
@@ -26,7 +27,7 @@ Button {
     Accessible.description: shortcut
 
     background: Rectangle {
-        radius: Theme.radiusControl
+        radius: root.cornerRadius
         color: root.down ? Theme.buttonPressed
             : (root.active || root.checked) ? Theme.popupActive
             : root.hovered ? Theme.iconHover : "transparent"
