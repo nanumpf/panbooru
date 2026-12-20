@@ -14,6 +14,7 @@ namespace
 const QUrl kApi(QStringLiteral("https://gelbooru.com/index.php?page=dapi&json=1"));
 const QUrl kMedia(QStringLiteral("https://img3.gelbooru.com/images/0a/1b/x.jpg"));
 const QUrl kTbibApi(QStringLiteral("https://tbib.org/index.php?page=dapi"));
+const QUrl kTbibTag(QStringLiteral("https://tbib.org/index.php?page=dapi&s=tag&q=index&name=cat"));
 const QUrl kTbibMedia(QStringLiteral("https://tbib.org/images/9516/eaefbf.png"));
 
 panbooru::core::BooruProfile profile(const QString &id)
@@ -214,6 +215,63 @@ private slots:
         QVERIFY2(gelbooru >= 0 && gelbooru < 250, qPrintable(QString::number(gelbooru)));
         const qint64 media = timeFor(kTbibMedia, FetchKind::Media, 5);
         QVERIFY2(media >= 0 && media < 250, qPrintable(QString::number(media)));
+    }
+
+    void searchesGoBeforeWaitingTagLookups()
+    {
+        FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(200, "{}"); });
+        GelbooruFetcher f;
+        f.setDestinations(twoBoorus());
+        f.setTestHostOverride("tbib.org", QUrl(server.baseUrl()));
+        f.setTestApiPacing(100, 1, 50);
+        int done = 0;
+        const auto count = [&](const FetchResult &r) { done += r.ok() ? 1 : 0; };
+        for (int i = 0; i < 4; ++i)
+            f.fetch(kTbibTag, FetchKind::Api, this, count);
+        f.fetch(kTbibApi, FetchKind::Api, this, count);
+        QTRY_COMPARE(done, 5);
+        // The first lookup had its turn at once; the search takes the next one.
+        QVERIFY(server.requests().at(0).target.contains("s=tag"));
+        QVERIFY(!server.requests().at(1).target.contains("s=tag"));
+    }
+
+    void refusedTagLookupsDoNotHoldUpSearches()
+    {
+        FakeHttpServer server([](const FakeRequest &r) {
+            if (!r.target.contains("s=tag"))
+                return FakeResponse::json(200, "{}");
+            FakeResponse refused;
+            refused.status = 429;
+            refused.add("Retry-After", "30");
+            return refused;
+        });
+        GelbooruFetcher f;
+        f.setDestinations(twoBoorus());
+        f.setTestHostOverride("tbib.org", QUrl(server.baseUrl()));
+        QCOMPARE(run(f, kTbibTag).errorCode, QString("RATE_LIMITED"));
+        QVERIFY(run(f, kTbibApi).ok());
+        QVERIFY(!f.rateLimit(FetchKind::Api, "tbib.org").limited);
+        // The search that went through does not end the lookups' wait.
+        QCOMPARE(run(f, kTbibTag).errorCode, QString("RATE_LIMITED"));
+        QCOMPARE(server.requests().size(), 2);
+    }
+
+    void refusedSearchesHoldUpTagLookups()
+    {
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse refused;
+            refused.status = 429;
+            refused.add("Retry-After", "30");
+            return refused;
+        });
+        GelbooruFetcher f;
+        f.setDestinations(twoBoorus());
+        f.setTestHostOverride("tbib.org", QUrl(server.baseUrl()));
+        QCOMPARE(run(f, kTbibApi).errorCode, QString("RATE_LIMITED"));
+        const FetchResult r = run(f, kTbibTag);
+        QCOMPARE(r.errorCode, QString("RATE_LIMITED"));
+        QVERIFY(r.retryAfterMs > 25000);
+        QCOMPARE(server.requests().size(), 1);
     }
 
     /// xbooru.com answers too many requests with a 404: asked again, twice at most.

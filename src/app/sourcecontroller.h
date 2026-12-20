@@ -38,7 +38,8 @@
 ///       `ok` is false. Posts are the backend post objects (id, tags, width, height, rating, ...).
 ///       `code` is the backend's error code ("" when ok). `fetched`: the posts the booru's page
 ///       held before the local reply check dropped any (another booru); -1 when it does not say.
-///       `extra`: `dropped`, the md5s of the posts that check dropped.
+///       `extra`: `dropped`, the md5s of the posts that check dropped; with RATE_LIMITED
+///       `retryAfterMs`, how long the booru is not asked again.
 ///   searchMatched(query, page, ratings, blacklist, booru, matched) -> token; searchFinished
 ///       `search` with the query's tags matched for the booru (SourceService::searchMatchedOn).
 ///       `extra` gains `tagsUsed` ({typed: used}, "" for a tag left out) and `matched`, to pass
@@ -57,7 +58,7 @@
 ///       Completes the last whitespace-separated token of `value` (leading "-" ignored, at least 2
 ///       characters, otherwise an empty list is emitted at once). Suggestions: {name, category, count}.
 ///   dateBounds(from, to, booru)         -> token; dateBoundsFinished(token, ok, bounds, code)
-///       `bounds` holds `fromId` / `toId` (numbers) when resolved.
+///       `bounds` holds `fromId` / `toId` (numbers) when resolved, `retryAfterMs` with RATE_LIMITED.
 ///   lookupTags(names, booru)            -> token; tagsFinished(token, ok, tags)
 ///       ({name, category, count})
 ///   tagCategories(names, callback, booru) callback({ok, code, categories: {name: category}, tags,

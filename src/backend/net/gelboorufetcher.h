@@ -10,7 +10,9 @@
 #include <QNetworkReply>
 #include <QPointer>
 #include <atomic>
+#include <deque>
 #include <functional>
+#include <memory>
 #include <utility>
 
 namespace panbooru::backend
@@ -26,7 +28,8 @@ namespace panbooru::backend
 ///
 /// 429 and 5xx put the fetcher into a visible backoff state (per booru and `FetchKind`; icons have
 /// their own): further calls fail immediately with `RATE_LIMITED` and `retryAfterMs` until the
-/// wait has passed. It never retries by itself, so it cannot loop. Requests that were already in
+/// wait has passed. Tag lookups (`s=tag`) wait apart from a booru's other API requests: a refused
+/// lookup never holds up a search, while a refused search holds up lookups too. It never retries by itself, so it cannot loop. Requests that were already in
 /// flight together count as one failure, so a burst answered with 429s does not jump straight to
 /// the longest wait.
 ///
@@ -54,6 +57,7 @@ public:
 
     /// Takes effect at once on the fetcher's thread, else for every request made after the call.
     void setDestinations(const QList<DestinationOptions> &destinations) override;
+    /// For `FetchKind::Api`, the wait of everything but tag lookups.
     RateLimit rateLimit(FetchKind kind, const QString &booru = QStringLiteral("gelbooru")) const;
 
     /// Backoff after the n-th consecutive 429/5xx is `min(cap, base * 2^(n-1))`, or the
@@ -93,7 +97,7 @@ public:
     static constexpr qint64 kMediaConnectionBudget = 16 * 1024 * 1024;
 
     /// API requests to a booru other than Gelbooru are spaced: `kApiBurst` may go at once, then
-    /// one every `kApiPaceMs`. xbooru.com answers more than about 17 at once, or 5 a second
+    /// one every `kApiPaceMs`, tag lookups (`s=tag`) after everything else that waits. xbooru.com answers more than about 17 at once, or 5 a second
     /// after that, with a plain 404 (measured 18 December 2026); its sister sites are assumed
     /// to do the same. Such a 404 is asked again up to `kBusyRetries` times, `kBusyRetryMs`
     /// apart, before it is reported.
@@ -125,7 +129,8 @@ private:
         QPointer<QNetworkReply> reply;
         std::atomic_bool aborted = false;
         qint64 sentAtMs = 0; ///< When the request passed the rate-limit check.
-        bool hasSlot = false; ///< waited for its turn (`takeApiSlot`)
+        bool tagLookup = false; ///< set once the URL was routed: an API request with `s=tag`
+        bool hasSlot = false; ///< got its turn (`sendPaced`)
         int busyRetries = 0;  ///< times a 404 was asked again
     };
     struct State {
@@ -140,15 +145,29 @@ private:
     void send(std::shared_ptr<Job> job, const QUrl &target, const QString &pinnedHost = {});
     void finish(const std::shared_ptr<Job> &job, FetchResult result);
     void fail(const std::shared_ptr<Job> &job, const QString &code, const QString &message);
-    using StateKey = std::pair<QString, FetchKind>; ///< booru, kind
+    struct StateKey {
+        QString booru;
+        FetchKind kind = FetchKind::Api;
+        bool tagLookup = false;
+        friend bool operator==(const StateKey &, const StateKey &) = default;
+        friend size_t qHash(const StateKey &k, size_t seed = 0)
+        {
+            return qHashMulti(seed, k.booru, int(k.kind), k.tagLookup);
+        }
+    };
+    static StateKey stateKey(const Job &job) { return {job.booru, job.kind, job.tagLookup}; }
+    RateLimit rateLimit(const StateKey &key) const;
+    /// What `job` has to wait for: its own state, and for a tag lookup the API's as well.
+    RateLimit rateLimit(const Job &job) const;
     /// `sentAtMs` tells a new failure from the rest of a burst: a request that was already in
     /// flight when the last failure was counted only extends the wait, it does not double it.
     void recordFailure(const Job &job, qint64 retryAfterMs);
     void recordSuccess(const Job &job);
     /// True for an API request to a booru other than Gelbooru (once routed).
     bool paced(const Job &job) const;
-    /// Takes `booru`'s next API turn; how long the request has to wait for it.
-    qint64 takeApiSlot(const QString &booru);
+    /// Begins `booru`'s waiting API requests whose turn has come, tag lookups last, and comes
+    /// back for the rest.
+    void sendPaced(const QString &booru);
 
     /// The manager for the next media request (a manager's connections are its own). `ranged`:
     /// a request for a part of a video. Video data fills a connection, and an answer on the same
@@ -190,7 +209,13 @@ private:
     qint64 m_backoffCapMs = 5 * 60 * 1000;
     int m_timeoutMs = 30000;
     QHash<QString, QUrl> m_overrides; ///< test host overrides: host to target
-    QHash<QString, qint64> m_apiNextTurnMs; ///< per booru: when the turn after the last taken is
+    struct ApiQueue {
+        std::deque<std::shared_ptr<Job>> first;
+        std::deque<std::shared_ptr<Job>> tagLookups; ///< only when `first` is empty
+        qint64 nextTurnMs = 0; ///< when the turn after the last taken is
+        bool timed = false;    ///< a timer will call `sendPaced`
+    };
+    QHash<QString, ApiQueue> m_apiQueues; ///< per booru
     qint64 m_apiPaceMs = kApiPaceMs;
     int m_apiBurst = kApiBurst;
     qint64 m_busyRetryMs = kBusyRetryMs;

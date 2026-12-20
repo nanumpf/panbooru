@@ -39,7 +39,10 @@
 ///   booru is off, removed, or unusable in this workspace) and BOORU_UNSUPPORTED (the query can't
 ///   be written for it) are not retried: the view keeps its booru until the user changes it or
 ///   retries. A view whose search failed with BOORU_UNAVAILABLE searches again once when its
-///   booru becomes usable (BooruRegistry::usable in this workspace), and on `retryUnavailable`
+///   booru becomes usable (BooruRegistry::usable in this workspace), and on `retryUnavailable`.
+///   After RATE_LIMITED (a first or later page) `error` or `batchError` names the booru, and the
+///   request is made again when the wait is over, at most `kMaxRateLimitRetries` times in a row
+///   and only for waits up to `kMaxRateLimitWaitMs`; not for Multi-Booru views
 ///
 /// Booru: every request for a view goes to that view's booru (`Workspace` view `booru`, read with
 /// core::viewFilters), whatever booru the `filters` handed in name (their resolved ids are then
@@ -204,13 +207,17 @@ signals:
 
 private:
     using Filters = panbooru::core::SearchFilters;
+    /// Why a request failed: the backend's error code, and for RATE_LIMITED the wait.
+    struct Failure {
+        QString code;
+        qint64 retryAfterMs = 0;
+    };
     /// `fetched`: the posts the booru's page held before the reply check dropped any (the page
     /// size paging goes by); `posts.size()` when the booru does not say (Gelbooru).
     using PageHandler = std::function<void(bool ok, const QVariantList &posts, double total,
-                                           const QString &code, int fetched)>;
-    /// `code`: the backend's error code when the lookup failed.
+                                           const Failure &failure, int fetched)>;
     using WindowHandler =
-        std::function<void(bool ok, const Filters &window, const QString &code)>;
+        std::function<void(bool ok, const Filters &window, const Failure &failure)>;
     struct WindowEntry;
 
     void fetchPage(const QString &tags, int page, const Filters &filters,
@@ -221,13 +228,19 @@ private:
     bool safeMode() const;
     void resolveWindow(const Filters &filters, WindowHandler handler);
     void onSearchFinished(int token, bool ok, const QVariantList &posts, double total,
-                          const QString &code, int fetched);
+                          const Failure &failure, int fetched);
     /// The next page of the active view, without loadMore's checks (an empty view included).
     void fetchMore();
     /// A page whose every post the reply check dropped is not the end: the next one is asked for
     /// after the page gap, at most kMaxEmptyPages times in a row.
     void followEmptyPage();
     static constexpr int kMaxEmptyPages = 10;
+    /// What to show for a failed request to `booru`: `otherwise`, unless it is rate limiting.
+    /// Then this also sets the timer that asks again.
+    QString failureText(const Failure &failure, const QString &booru, const QString &otherwise);
+    void retryAfterRateLimit();
+    static constexpr int kMaxRateLimitRetries = 5;
+    static constexpr qint64 kMaxRateLimitWaitMs = 5 * 60 * 1000;
     void onDateBoundsFinished(int token, bool ok, const QVariantMap &bounds, const QString &code);
     void countHidden(const QString &viewId, const QString &tags, const Filters &filters,
                      const panbooru::core::BlacklistList &sent, double pageTotal);
@@ -315,6 +328,9 @@ private:
     QTimer m_gapTimer;
     QTimer m_emptyTimer; ///< followEmptyPage
     int m_emptyPages = 0;
+    QTimer m_rateLimitTimer; ///< retryAfterRateLimit
+    int m_rateLimitedRequest = 0; ///< `m_requestId` when it was set
+    int m_rateLimitRetries = 0;   ///< automatic ones since the last success or new search
     QHash<int, PageHandler> m_searches;               // SourceController.search token -> handler
     QHash<int, std::shared_ptr<WindowEntry>> m_bounds; // SourceController.dateBounds token -> entry
     QHash<QString, std::shared_ptr<WindowEntry>> m_windows; // windowKey -> lookup
