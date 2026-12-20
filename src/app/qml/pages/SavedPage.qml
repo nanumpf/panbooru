@@ -42,6 +42,7 @@ Item {
 
     function load() {
         SavedSearchesController.loadPage(function (r) {
+            if (!page) return; // left before the reply came
             if (!r.ok) {
                 page.errorText = r.message || qsTr("Saved searches could not be loaded");
                 page.loaded = true;
@@ -78,6 +79,7 @@ Item {
                 continue;
             const id = s.id;
             SavedSearchesController.loadPreview(s.query, s.rating || [], function (picks) {
+                if (!page) return; // left before the reply came
                 const next = Object.assign({}, page.previews);
                 next[id] = picks;
                 page.previews = next;
