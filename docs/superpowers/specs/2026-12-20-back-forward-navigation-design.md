@@ -12,6 +12,8 @@ Cmd/Ctrl+[ and ] and the View menu. Plain mice and trackpads had no direct way.
   in selection mode and with the sidebar hidden. Only an open viewer covers it. A button with
   nowhere to go is dimmed. Not on Android (it has its own Back, and the phone layout decided
   against a Forward) and not in windows under 480 px, where the search row has no room for it.
+- **Sidebar toggle:** a round button left of the pill hides and shows the sidebar (also
+  Cmd/Ctrl+\ and the View menu). Not under 700 px, where ☰ opens the sidebar.
 - **Trackpad swipe:** two fingers right goes back, left goes forward, whatever the natural-scrolling
   setting. A round arrow follows the fingers in from the page's edge and lights up once lifting
   will navigate; moving back before lifting cancels. The page does not slide.

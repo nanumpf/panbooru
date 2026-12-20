@@ -658,6 +658,25 @@ private slots:
         QMetaObject::invokeMethod(w, "reset");
     }
 
+    // The sidebar toggle: centred in its circle, and each click flips the sidebar.
+    void sidebarToggle()
+    {
+        auto *w = window("property alias toggle: t\nreadonly property bool shown: Shell.sidebarVisible\n"
+                         "Component.onCompleted: Shell.window = this\nComponent.onDestruction: Shell.window = null\n"
+                         "SidebarToggle { id: t; x: 26; y: 13 }");
+        auto *toggle = w->property("toggle").value<QQuickItem *>();
+        QQuickItem *button = one(toggle, "sidebarToggle");
+        const auto in = insets(button, toggle);
+        for (const qreal inset : in)
+            QCOMPARE(inset, 4.0);
+        const QPoint center = button->mapToScene(button->boundingRect().center()).toPoint();
+        QVERIFY(w->property("shown").toBool());
+        QTest::mouseClick(w, Qt::LeftButton, {}, center);
+        QVERIFY(!w->property("shown").toBool());
+        QTest::mouseClick(w, Qt::LeftButton, {}, center);
+        QVERIFY(w->property("shown").toBool());
+    }
+
     // ---- workspace chip and picker row ---------------------------------------------------------
 
     // Sidebar workspace chip: the 14 px shield 7 from the left, top and bottom, like the log-out

@@ -19,8 +19,10 @@ QtObject {
     readonly property bool navPill: Qt.platform.os !== "android" && window !== null
                                     && window !== undefined && window.width >= 480
     readonly property int navPillWidth: 76
-    /** Room a page's top row leaves at its left for the pill. */
-    readonly property int navInset: navPill ? navPillWidth + 16 : 0
+    /** Where the pill starts in the top row: after the sidebar toggle, which compact has not. */
+    readonly property int navPillX: compact ? 0 : 38 + 8
+    /** Room a page's top row leaves at its left for the toggle and the pill. */
+    readonly property int navInset: navPill ? navPillX + navPillWidth + 16 : 0
 
     /// Height of the on-screen keyboard in item units (0 when none is up). Android reports the
     /// keyboard rectangle in physical pixels.
