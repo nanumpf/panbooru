@@ -169,7 +169,8 @@ void SourceController::sendSearch(int token, const SearchArgs &args, int attempt
             if (!r.ok) {
                 refreshStatus();
                 QVariantMap extra;
-                for (const QString &key : {QStringLiteral("tagsUsed"), QStringLiteral("missing")})
+                for (const QString &key : {QStringLiteral("tagsUsed"), QStringLiteral("missing"),
+                                           QStringLiteral("retryAfterMs")})
                     if (r.extra.contains(key))
                         extra.insert(key, r.extra.value(key).toVariant());
                 emit searchFinished(token, false, {}, 0, r.message, r.code, -1, extra);
@@ -241,6 +242,9 @@ int SourceController::dateBounds(const QString &from, const QString &to, const Q
                                     bounds.insert("fromId", d.value("fromId").toDouble());
                                 if (r.ok && d.value("toId").isDouble())
                                     bounds.insert("toId", d.value("toId").toDouble());
+                                if (r.extra.contains("retryAfterMs"))
+                                    bounds.insert("retryAfterMs",
+                                                  r.extra.value("retryAfterMs").toDouble());
                                 emit dateBoundsFinished(token, r.ok && !r.data.isNull(), bounds,
                                                         r.code);
                             }));

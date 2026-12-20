@@ -628,6 +628,8 @@ Item {
                     textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.errorText
+                    width: Math.min(implicitWidth, list.width - 140)
+                    wrapMode: Text.WordWrap
                     color: Theme.textMuted
                     font.pixelSize: Theme.fontSize
                     font.family: Theme.fontFamily
@@ -813,6 +815,9 @@ Item {
             textFormat: Text.PlainText
             anchors.horizontalCenter: parent.horizontalCenter
             text: root.errorText !== "" ? root.errorText : root.emptyText
+            width: Math.min(implicitWidth, root.width - 48)
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignHCenter
             color: root.errorText !== "" ? Theme.text : Theme.textFaint
             font.pixelSize: 15
             font.family: Theme.fontFamily

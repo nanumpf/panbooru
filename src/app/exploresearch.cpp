@@ -3,6 +3,7 @@
 #include "booruiconprovider.h"
 #include "core/posteddate.h"
 #include "backend/source/booruregistry.h"
+#include "backend/source/sourceservice.h"
 #include "core/postedwindow.h"
 #include "core/tagmatch.h"
 #include "sourcecontroller.h"
@@ -21,7 +22,7 @@ struct ExploreSearch::WindowEntry {
     QString key;
     bool done = false;
     std::optional<SearchFilters> result; // only fromId / toId are meaningful
-    QString code;                        // the backend's code when the lookup failed
+    Failure failure;                     // when the lookup failed
     QList<WindowHandler> waiters;
 };
 
@@ -52,6 +53,9 @@ ExploreSearch::ExploreSearch(QObject *parent) : QObject(parent)
             !m_exhausted)
             fetchMore();
     });
+    m_rateLimitTimer.setSingleShot(true);
+    m_rateLimitTimer.setTimerType(Qt::PreciseTimer); // an early request would be refused
+    connect(&m_rateLimitTimer, &QTimer::timeout, this, &ExploreSearch::retryAfterRateLimit);
 }
 
 ExploreSearch::~ExploreSearch()
@@ -79,8 +83,10 @@ void ExploreSearch::setSource(SourceController *source)
     if (m_source) {
         connect(m_source, &SourceController::searchFinished, this,
                 [this](int token, bool ok, const QVariantList &posts, double total,
-                       const QString &, const QString &code, int fetched) {
-                    onSearchFinished(token, ok, posts, total, code, fetched);
+                       const QString &, const QString &code, int fetched,
+                       const QVariantMap &extra) {
+                    onSearchFinished(token, ok, posts, total,
+                                     {code, extra.value("retryAfterMs").toLongLong()}, fetched);
                 });
         connect(m_source, &SourceController::dateBoundsFinished, this,
                 &ExploreSearch::onDateBoundsFinished);
@@ -208,14 +214,14 @@ QString ExploreSearch::booruOf(const QString &viewId, const QString &fallback) c
 }
 
 void ExploreSearch::onSearchFinished(int token, bool ok, const QVariantList &posts, double total,
-                                     const QString &code, int fetched)
+                                     const Failure &failure, int fetched)
 {
     const auto it = m_searches.find(token);
     if (it == m_searches.end())
         return;
     const PageHandler handler = std::move(it.value());
     m_searches.erase(it);
-    handler(ok, posts, total, code, fetched < 0 ? int(posts.size()) : fetched);
+    handler(ok, posts, total, failure, fetched < 0 ? int(posts.size()) : fetched);
 }
 
 void ExploreSearch::cancelSearches()
@@ -239,14 +245,14 @@ void ExploreSearch::cancel()
 void ExploreSearch::resolveWindow(const Filters &f, WindowHandler handler)
 {
     if (!f.dated()) {
-        handler(true, Filters{}, QString());
+        handler(true, Filters{}, {});
         return;
     }
     if (f.resolved()) {
         Filters window;
         window.fromId = f.fromId;
         window.toId = f.toId;
-        handler(true, window, QString());
+        handler(true, window, {});
         return;
     }
     const QString key = windowKey(f);
@@ -258,11 +264,11 @@ void ExploreSearch::resolveWindow(const Filters &f, WindowHandler handler)
         m_bounds.insert(m_source->dateBounds(f.postedFrom, f.postedTo, f.booru), entry);
     }
     if (!entry) {
-        handler(false, Filters{}, QString());
+        handler(false, Filters{}, {});
         return;
     }
     if (entry->done)
-        handler(entry->result.has_value(), entry->result.value_or(Filters{}), entry->code);
+        handler(entry->result.has_value(), entry->result.value_or(Filters{}), entry->failure);
     else
         entry->waiters.append(std::move(handler));
 }
@@ -284,13 +290,13 @@ void ExploreSearch::onDateBoundsFinished(int token, bool ok, const QVariantMap &
             window.toId = qint64(to.toDouble());
         entry->result = window;
     } else {
-        entry->code = code;
+        entry->failure = {code, bounds.value("retryAfterMs").toLongLong()};
         if (m_windows.value(entry->key) == entry)
             m_windows.remove(entry->key);
     }
     const QList<WindowHandler> waiters = std::exchange(entry->waiters, {});
     for (const WindowHandler &waiter : waiters)
-        waiter(entry->result.has_value(), entry->result.value_or(Filters{}), entry->code);
+        waiter(entry->result.has_value(), entry->result.value_or(Filters{}), entry->failure);
 }
 
 void ExploreSearch::stageDates(const QString &from, const QString &to)
@@ -309,7 +315,7 @@ void ExploreSearch::stageDates(const QString &from, const QString &to)
     }
     for (const QString &booru : std::as_const(boorus)) {
         f.booru = booru;
-        resolveWindow(f, [](bool, const Filters &, const QString &) {});
+        resolveWindow(f, [](bool, const Filters &, const Failure &) {});
     }
 }
 
@@ -385,6 +391,8 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
         return;
     }
     const int id = ++m_requestId;
+    m_rateLimitTimer.stop();
+    m_rateLimitRetries = 0;
     m_emptyTimer.stop();
     m_emptyPages = 0;
     m_paging = false;
@@ -401,14 +409,14 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
 
     const QPointer<ExploreSearch> self(this);
     resolveWindow(f, [self, this, id, viewId, query, f, blacklist](
-                         bool resolved, const Filters &window, const QString &code) {
+                         bool resolved, const Filters &window, const Failure &failure) {
         if (!self || id != m_requestId)
             return;
         m_resolvingDates = false;
         if (!resolved) {
-            m_error = tr("Posted dates could not be resolved");
-            m_errorCode = code;
-            m_retryWhenUsable = code == QLatin1String("BOORU_UNAVAILABLE");
+            m_error = failureText(failure, f.booru, tr("Posted dates could not be resolved"));
+            m_errorCode = failure.code;
+            m_retryWhenUsable = failure.code == QLatin1String("BOORU_UNAVAILABLE");
             m_loading = false;
             changed();
             return;
@@ -429,18 +437,19 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
         }
         fetchPage(tags, 0, full, blacklist.sent(),
                   [this, id, viewId, query, tags, full, blacklist](
-                      bool ok, const QVariantList &list, double total, const QString &code,
+                      bool ok, const QVariantList &list, double total, const Failure &failure,
                       int fetched) {
                       if (id != m_requestId)
                           return;
                       m_loading = false;
                       if (!ok) {
-                          m_error = tr("Search failed");
-                          m_errorCode = code;
-                          m_retryWhenUsable = code == QLatin1String("BOORU_UNAVAILABLE");
+                          m_error = failureText(failure, full.booru, tr("Search failed"));
+                          m_errorCode = failure.code;
+                          m_retryWhenUsable = failure.code == QLatin1String("BOORU_UNAVAILABLE");
                           changed();
                           return;
                       }
+                      m_rateLimitRetries = 0;
                       if (m_workspace)
                           m_workspace->rememberTotal(viewId, total);
                       // No count and no posts: the search matched nothing.
@@ -529,21 +538,23 @@ void ExploreSearch::fetchMore()
     if (tags.isEmpty())
         tags = upstreamQuery(view.value("query").toString(), f);
     m_paging = true;
+    m_rateLimitTimer.stop();
     m_batchError.clear();
     changed();
     const BlacklistList blacklist = viewBlacklist(view).sent();
     fetchPage(tags, page, f, blacklist,
-              [this, id, viewId, page](bool ok, const QVariantList &list, double total,
-                                       const QString &, int fetched) {
+              [this, id, viewId, page, booru = f.booru](bool ok, const QVariantList &list, double total,
+                                       const Failure &failure, int fetched) {
         if (id != m_requestId)
             return;
         m_paging = false;
         m_lastPageAt = nowMs();
         if (!ok) {
-            m_batchError = tr("Could not load more results");
+            m_batchError = failureText(failure, booru, tr("Could not load more results"));
             changed();
             return;
         }
+        m_rateLimitRetries = 0;
         if (m_workspace)
             m_workspace->rememberTotal(viewId, total);
         if (total > 0)
@@ -573,6 +584,36 @@ void ExploreSearch::followEmptyPage()
 {
     if (++m_emptyPages <= kMaxEmptyPages)
         m_emptyTimer.start();
+}
+
+QString ExploreSearch::failureText(const Failure &failure, const QString &booru,
+                                   const QString &otherwise)
+{
+    if (failure.code != QLatin1String("RATE_LIMITED"))
+        return otherwise;
+    panbooru::backend::Backend *backend = m_source ? m_source->appBackend() : nullptr;
+    auto *source = backend ? backend->service<panbooru::backend::SourceService>() : nullptr;
+    const QString text =
+        tr("%1 is rate limiting requests.").arg(source ? source->booruName(booru) : booru);
+    if (m_rateLimitRetries >= kMaxRateLimitRetries || failure.retryAfterMs <= 0 ||
+        failure.retryAfterMs > kMaxRateLimitWaitMs)
+        return text;
+    m_rateLimitedRequest = m_requestId;
+    m_rateLimitTimer.start(int(failure.retryAfterMs) + 50);
+    if (failure.retryAfterMs <= 60'000)
+        return text + QLatin1Char(' ') + tr("Trying again in a moment.");
+    const int minutes = int((failure.retryAfterMs + 59'999) / 60'000);
+    return text + QLatin1Char(' ') + tr("Trying again in about %1 minutes.").arg(minutes);
+}
+
+void ExploreSearch::retryAfterRateLimit()
+{
+    if (m_rateLimitedRequest != m_requestId || !m_workspace || m_loading || m_paging ||
+        (m_error.isEmpty() && m_batchError.isEmpty()) || m_workspace->activeId() != m_viewId)
+        return; // another search or view since
+    const int retries = m_rateLimitRetries + 1;
+    retry();
+    m_rateLimitRetries = retries; // `load` starts over
 }
 
 void ExploreSearch::boorusChanged()
@@ -782,7 +823,10 @@ MultiFeed *ExploreSearch::startFeed(const QString &viewId, const QString &query,
     config.boorus = participants(viewId);
     config.shown = shown;
     config.resolveWindow = [this](const Filters &f, MultiFeed::WindowHandler handler) {
-        resolveWindow(f, std::move(handler));
+        resolveWindow(f, [handler = std::move(handler)](bool ok, const Filters &window,
+                                                        const Failure &failure) {
+            handler(ok, window, failure.code);
+        });
     };
     if (config.boorus.isEmpty())
         return nullptr;

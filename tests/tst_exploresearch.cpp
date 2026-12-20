@@ -936,6 +936,65 @@ private slots:
         QVERIFY(fx.search.exhausted());
     }
 
+    void rateLimitedSearchNamesTheBooruAndTriesAgain()
+    {
+        std::atomic<bool> limited{true};
+        Fixture fx([&limited](const FakeRequest &r) {
+            return limited ? FakeResponse::json(429, "{}")
+                           : FakeResponse::json(200, gelbooruPage(pidOf(r), 45));
+        });
+        qobject_cast<GelbooruFetcher *>(fx.tb.backend->fetcher())->setBackoff(400, 400);
+        QVERIFY(fx.openWorkspace());
+        const QString view = fx.workspace.activeId();
+        fx.search.restart(view, "", filters());
+        QVERIFY(fx.waitIdle());
+        const QString message =
+            "Gelbooru is rate limiting requests. Trying again in a moment.";
+        QCOMPARE(fx.search.error(), message);
+        QCOMPARE(fx.search.errorCode(), QString("RATE_LIMITED"));
+        limited = false;
+        QTRY_COMPARE(fx.search.posts().size(), 20);
+        QCOMPARE(fx.search.error(), QString());
+
+        // A later page as well.
+        limited = true;
+        QTest::qWait(300); // the page gap
+        fx.search.loadMore();
+        QTRY_COMPARE(fx.search.batchError(), message);
+        limited = false;
+        QTRY_COMPARE(fx.search.posts().size(), 40);
+        QCOMPARE(fx.search.batchError(), QString());
+    }
+
+    void rateLimitedSearchStopsTryingAgain()
+    {
+        Fixture fx([](const FakeRequest &) { return FakeResponse::json(429, "{}"); });
+        qobject_cast<GelbooruFetcher *>(fx.tb.backend->fetcher())->setBackoff(20, 20);
+        QVERIFY(fx.openWorkspace());
+        fx.search.restart(fx.workspace.activeId(), "", filters());
+        QTRY_COMPARE(fx.search.error(), QString("Gelbooru is rate limiting requests."));
+        const auto sent = fx.server.requests().size();
+        QCOMPARE(sent, 6); // the search and five more tries
+        QTest::qWait(300);
+        QCOMPARE(fx.server.requests().size(), sent);
+    }
+
+    void rateLimitRetryIsDroppedWithItsSearch()
+    {
+        Fixture fx([](const FakeRequest &r) {
+            return r.target.contains("refused") ? FakeResponse::json(429, "{}")
+                                                : FakeResponse::json(200, gelbooruPage(pidOf(r), 2));
+        });
+        qobject_cast<GelbooruFetcher *>(fx.tb.backend->fetcher())->setBackoff(300, 300);
+        QVERIFY(fx.openWorkspace());
+        fx.search.restart(fx.workspace.activeId(), "refused", filters());
+        QVERIFY(fx.waitIdle());
+        fx.search.cancel();
+        const auto sent = fx.server.requests().size();
+        QTest::qWait(600);
+        QCOMPARE(fx.server.requests().size(), sent);
+    }
+
     void newerSearchSupersedesOlder()
     {
         Fixture fx([](const FakeRequest &r) {
