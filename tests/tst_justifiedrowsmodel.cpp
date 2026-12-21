@@ -140,11 +140,12 @@ private slots:
         const QSizeF tile = tileOf(m, 20);
         QVERIFY(first.width() >= tile.width() && first.height() >= tile.height());
         const int row = m.rowForIndex(20);
-        for (int width = 1190; width >= 990; width -= 3) {
+        for (int width = 1190; width >= 860; width -= 3) {
             m.setContainerWidth(width);
             QCOMPARE(decodeOf(m, 20), first);
         }
         QVERIFY(m.rowForIndex(20) != row); // it moved, and kept its size
+        m.setContainerWidth(1200);
         m.setTargetHeight(300); // much bigger: a bigger decode
         const QSizeF bigger = decodeOf(m, 20);
         QVERIFY(bigger.height() >= tileOf(m, 20).height());

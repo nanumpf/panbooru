@@ -8,22 +8,25 @@
 namespace panbooru::core
 {
 
-bool GalleryLayout::setContainerWidth(double width)
+bool GalleryLayout::setContainerWidth(double width, int anchor)
 {
     width = std::max(width, minContainerWidth);
     if (width == m_containerWidth)
         return false;
     m_containerWidth = width;
-    relayoutFrom(0, 0);
+    if (std::abs(width / m_filledWidth - 1) > keepRowsWithin)
+        refill(anchor);
+    else
+        placeFrom(0);
     return true;
 }
 
-bool GalleryLayout::setTargetHeight(double height)
+bool GalleryLayout::setTargetHeight(double height, int anchor)
 {
     if (height == m_targetHeight)
         return false;
     m_targetHeight = height;
-    relayoutFrom(0, 0);
+    refill(anchor);
     return true;
 }
 
@@ -56,7 +59,7 @@ void GalleryLayout::setPosts(const QList<GalleryPost> &posts)
     for (const GalleryPost &post : posts)
         m_ratios.append(ratioOf(post));
     rebuildIndex();
-    relayoutFrom(0, 0);
+    refill(0);
 }
 
 void GalleryLayout::clear()
@@ -79,40 +82,108 @@ int GalleryLayout::append(const QList<GalleryPost> &posts)
             m_indexById.insert(m_posts[i].id, i);
     }
     if (m_rows.isEmpty()) {
-        relayoutFrom(0, 0);
+        refill(0);
         return 0;
     }
     // Only the last row can absorb new tiles; every earlier row is complete and unchanged.
     const int tail = int(m_rows.size()) - 1;
-    relayoutFrom(m_rows[tail].firstIndex, tail);
+    const int first = m_rows[tail].firstIndex;
+    m_rows.resize(tail);
+    fillFrom(first);
+    placeFrom(tail);
     return tail;
 }
 
-void GalleryLayout::relayoutFrom(int firstIndex, int firstRow)
+bool GalleryLayout::fills(double ratio, int count) const
+{
+    return count > 1 && ratio * m_targetHeight + thumbnailGap * (count - 1) >= m_filledWidth;
+}
+
+void GalleryLayout::refill(int anchor)
+{
+    // Rows at the top that share what is left there.
+    constexpr int topRows = 4;
+    m_filledWidth = m_containerWidth;
+    m_rows.clear();
+    // Upwards from the anchor. Too close to the top to need it: from the first post, as ever.
+    QList<int> starts;
+    int end = std::min(anchor, int(m_ratios.size()));
+    double ratio = 0;
+    for (int i = end - 1; i >= 0; --i) {
+        ratio += m_ratios[i];
+        if (!fills(ratio, end - i))
+            continue;
+        starts.append(i);
+        end = i;
+        ratio = 0;
+    }
+    if (starts.size() < topRows) {
+        fillFrom(0);
+        placeFrom(0);
+        return;
+    }
+    std::reverse(starts.begin(), starts.end());
+    if (end > 0) {
+        // Posts left over that do not fill a row: the top rows take them in, evenly.
+        const int stop = starts.size() > topRows ? starts[topRows] : anchor;
+        double total = 0;
+        for (int i = 0; i < stop; ++i)
+            total += m_ratios[i];
+        starts[0] = 0;
+        double sum = 0;
+        int row = 1;
+        for (int i = 0; i < stop && row < topRows; ++i) {
+            if (i > starts[row - 1] && sum + m_ratios[i] / 2 >= total * row / topRows)
+                starts[row++] = i;
+            sum += m_ratios[i];
+        }
+    }
+    for (qsizetype r = 0; r < starts.size(); ++r) {
+        const int next = r + 1 < starts.size() ? starts[r + 1] : anchor;
+        m_rows.append({0, 0, starts[r], next - starts[r]});
+    }
+    fillFrom(anchor);
+    placeFrom(0);
+}
+
+void GalleryLayout::fillFrom(int firstIndex)
 {
     // `justifyRows` without building its rows: the same sums in the same order, so the same
     // doubles (tst_gallerylayout compares them).
-    m_rows.resize(firstRow);
-    double y = firstRow > 0 ? m_rows.last().y + m_rows.last().height + thumbnailGap : 0;
     const double *ratios = m_ratios.constData();
     const int count = int(m_ratios.size());
     int first = firstIndex;
     double ratio = 0;
-    const auto add = [&](int end, double height) {
-        m_rows.append({y, height, first, end - first});
-        y += height + thumbnailGap;
-        first = end;
-        ratio = 0;
-    };
     for (int i = firstIndex; i < count; ++i) {
         ratio += ratios[i];
-        const int inRow = i + 1 - first;
-        const double gaps = thumbnailGap * (inRow - 1);
-        if (inRow > 1 && ratio * m_targetHeight + gaps >= m_containerWidth)
-            add(i + 1, (m_containerWidth - gaps) / ratio);
+        if (!fills(ratio, i + 1 - first))
+            continue;
+        m_rows.append({0, 0, first, i + 1 - first});
+        first = i + 1;
+        ratio = 0;
     }
     if (first < count)
-        add(count, m_targetHeight);
+        m_rows.append({0, 0, first, count - first});
+}
+
+void GalleryLayout::placeFrom(int firstRow)
+{
+    const double *ratios = m_ratios.constData();
+    double y = firstRow > 0 ? m_rows[firstRow - 1].y + m_rows[firstRow - 1].height + thumbnailGap : 0;
+    for (qsizetype r = firstRow; r < m_rows.size(); ++r) {
+        GalleryRow &row = m_rows[r];
+        double ratio = 0;
+        for (int i = row.firstIndex; i < row.firstIndex + row.count; ++i)
+            ratio += ratios[i];
+        row.y = y;
+        row.height = (m_containerWidth - thumbnailGap * (row.count - 1)) / ratio;
+        // A last row that is not full stays short, at the size of the others.
+        if (r == m_rows.size() - 1 && !fills(ratio, row.count)) {
+            const double height = m_targetHeight * (m_containerWidth / m_filledWidth);
+            row.height = m_containerWidth == m_filledWidth ? height : std::min(height, row.height);
+        }
+        y += row.height + thumbnailGap;
+    }
 }
 
 QList<GalleryTile> GalleryLayout::tiles(int row) const

@@ -206,7 +206,8 @@ void JustifiedRowsModel::setTargetHeight(double height)
     emit targetHeightChanged();
 }
 
-void JustifiedRowsModel::setGeometry(double width, double targetHeight)
+void JustifiedRowsModel::setGeometry(double width, double targetHeight,
+                                     const QString &anchorId)
 {
     const bool widthChanges =
         std::max(width, panbooru::core::GalleryLayout::minContainerWidth) != containerWidth();
@@ -214,8 +215,9 @@ void JustifiedRowsModel::setGeometry(double width, double targetHeight)
     if (!widthChanges && !heightChanges)
         return;
     reflow([&] {
-        const bool a = m_layout.setContainerWidth(width);
-        const bool b = m_layout.setTargetHeight(targetHeight);
+        const int anchor = std::max(0, indexOfId(anchorId));
+        const bool a = m_layout.setContainerWidth(width, anchor);
+        const bool b = m_layout.setTargetHeight(targetHeight, anchor);
         return a || b;
     });
     if (widthChanges)

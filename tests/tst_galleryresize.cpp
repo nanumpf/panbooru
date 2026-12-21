@@ -166,7 +166,7 @@ private slots:
         }
     }
 
-    // What is at the top stays there, and a drag back ends exactly where it began. None of it
+    // What is at the top stays there with its row, and a drag back ends exactly where it began. None of it
     // counts as scrolling (which would hide the search row).
     void resizeKeepsThePlace()
     {
@@ -180,7 +180,18 @@ private slots:
             return out.toMap();
         }();
         const int id = anchor["id"].toInt();
+        const double top = tileRect(id)["top"].toDouble();
         m_gallery->setProperty("scrolledBy", 0);
+        const double right = tileRect(id + 1)["left"].toDouble();
+        for (int width = 1400; width > 1100; width -= 7) {
+            m_gallery->setWidth(width);
+            frame();
+            QCOMPARE(tileRect(id + 1)["top"].toDouble(), tileRect(id)["top"].toDouble());
+        }
+        QVERIFY(tileRect(id + 1)["left"].toDouble() < right); // the row got smaller, not other posts
+        m_gallery->setWidth(1400);
+        frame();
+        QVERIFY(qAbs(contentY() - start) < 0.01);
         for (int width = 1400; width > 1000; width -= 7) {
             m_gallery->setWidth(width);
             frame();
@@ -189,9 +200,12 @@ private slots:
             QVERIFY(r["top"].toDouble() <= 8.01);
             QVERIFY(r["top"].toDouble() + r["height"].toDouble() >= 7.99);
         }
+        // Past 25% narrower the rows were filled anew, from that post on.
+        QVERIFY(qAbs(tileRect(id)["left"].toDouble() - 26) < 0.01);
+        checkView();
         m_gallery->setWidth(1400);
         frame();
-        QVERIFY(qAbs(contentY() - start) < 0.01);
+        QVERIFY(qAbs(tileRect(id)["top"].toDouble() - top) < 0.01);
         QCOMPARE(m_gallery->property("scrolledBy").toDouble(), 0.0);
     }
 

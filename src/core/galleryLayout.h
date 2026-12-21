@@ -17,6 +17,12 @@ namespace panbooru::core
 /// client's CSS grid/flex gap). Appending posts at an unchanged width re-justifies only from the
 /// last row (the only row that can change), so earlier rows keep their exact geometry.
 ///
+/// A new width keeps the posts of each row and only scales the rows, so nothing jumps to another
+/// row while the grid is resized. Rows are filled anew when that would make them more than
+/// `keepRowsWithin` larger or smaller, and for a new target height: outwards from the post in view
+/// (`anchor`), because filled from the first post on, every change of a row above adds up until
+/// the rows in view are entirely different ones at each step.
+///
 /// A resize lays out every post on each frame, so a row only knows which posts it has; `tiles`
 /// works out where they are for the rows that are drawn.
 
@@ -58,15 +64,20 @@ public:
     /// The anchor line sits this far below the visible top (`anchorInset` in the web client).
     static constexpr double defaultAnchorInset = 8;
 
+    /// How far a width may be from the one the rows were filled for before they are filled anew.
+    static constexpr double keepRowsWithin = 0.25;
+
     double containerWidth() const { return m_containerWidth; }
     double targetHeight() const { return m_targetHeight; }
-    /// Returns true when the layout changed (all rows are recomputed).
-    bool setContainerWidth(double width);
-    bool setTargetHeight(double height);
+    /// Return true when the layout changed (all rows are recomputed). When rows are filled anew,
+    /// post `anchor` starts one, unless it is within the first rows of the list.
+    bool setContainerWidth(double width, int anchor = 0);
+    bool setTargetHeight(double height, int anchor = 0);
 
     const QList<GalleryPost> &posts() const { return m_posts; }
     const QList<GalleryRow> &rows() const { return m_rows; }
-    /// The tiles of row `row`, exactly as `justifyRows` sizes them.
+    /// The tiles of row `row`; those of rows just filled from the first post on are exactly the ones
+    /// `justifyRows` makes.
     QList<GalleryTile> tiles(int row) const;
     /// The tile of post `index`; an `index` of -1 in it when there is none.
     GalleryTile tileAt(int index) const;
@@ -104,7 +115,10 @@ public:
                                            double topInset) const;
 
 private:
-    void relayoutFrom(int firstIndex, int firstRow);
+    void refill(int anchor);
+    void fillFrom(int firstIndex);
+    void placeFrom(int firstRow);
+    bool fills(double ratio, int count) const;
     void rebuildIndex();
 
     static double ratioOf(const GalleryPost &post);
@@ -114,6 +128,7 @@ private:
     QList<GalleryRow> m_rows;
     QHash<QString, int> m_indexById;
     double m_containerWidth = minContainerWidth;
+    double m_filledWidth = minContainerWidth; // the container width the rows were filled for
     double m_targetHeight = 190;
 };
 

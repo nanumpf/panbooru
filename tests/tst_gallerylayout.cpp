@@ -135,6 +135,93 @@ private slots:
         QVERIFY(sameRows(layout.rows(), layoutOf(posts, 1200, 90).rows()));
     }
 
+    // Resizing the width: the same posts in each row, in their own shapes, filling the width.
+    void widthKeepsTheRows()
+    {
+        const QList<GalleryPost> posts = randomPosts(400, 21);
+        GalleryLayout layout = layoutOf(posts, 1200, 150);
+        const QList<GalleryRow> before = layout.rows();
+        const auto check = [&](double width) {
+            QCOMPARE(layout.rowCount(), before.size());
+            for (int r = 0; r < before.size(); ++r) {
+                QCOMPARE(layout.rows()[r].firstIndex, before[r].firstIndex);
+                const QList<GalleryTile> tiles = layout.tiles(r);
+                for (const GalleryTile &t : tiles) {
+                    const GalleryPost &p = posts[t.index];
+                    QVERIFY(qAbs(t.width / t.height - p.width / p.height) < 1e-9);
+                }
+                const double right = tiles.last().x + tiles.last().width;
+                if (r < before.size() - 1)
+                    QVERIFY(qAbs(right - width) < 1e-6);
+                else
+                    QVERIFY(right <= width + 1e-6);
+            }
+        };
+        for (const double width : {1199.0, 1050.0, 901.0, 1300.0, 1499.0}) {
+            QVERIFY(layout.setContainerWidth(width, 200));
+            check(width);
+        }
+        // Pages that load meanwhile get rows like the others'.
+        GalleryLayout paged = layoutOf(posts.mid(0, 250), 1200, 150);
+        paged.setContainerWidth(1000);
+        paged.append(posts.mid(250));
+        layout.setContainerWidth(1000);
+        QVERIFY(sameRows(paged.rows(), layout.rows()));
+        // Back again: exactly as it was.
+        layout.setContainerWidth(1200);
+        QVERIFY(sameRows(layout.rows(), before));
+        // Too far off: filled anew.
+        layout.setContainerWidth(899);
+        QVERIFY(sameRows(layout.rows(), layoutOf(posts, 899, 150).rows()));
+    }
+
+    // Rows filled anew start at the post in view, so few posts near it change rows per step.
+    void refillsFromTheAnchor()
+    {
+        const QList<GalleryPost> posts = randomPosts(3000, 33);
+        GalleryLayout layout = layoutOf(posts, 1200, 150);
+        const int anchor = layout.rows()[layout.rowForIndex(2000)].firstIndex;
+        int moved = 0;
+        const auto rowsBelow = [&] {
+            QHash<int, int> out;
+            const int first = layout.rowForIndex(anchor);
+            for (int r = first; r < first + 6; ++r)
+                for (const GalleryTile &t : layout.tiles(r))
+                    out.insert(t.index, r - first);
+            return out;
+        };
+        QHash<int, int> last = rowsBelow();
+        for (double height = 150.5; height <= 230; height += 0.5) {
+            layout.setTargetHeight(height, anchor);
+            QCOMPARE(layout.rows()[layout.rowForIndex(anchor)].firstIndex, anchor);
+            // Every post once, in order, and no row out of size, also at the top of the list. (A
+            // very wide post makes a low row wherever the rows start.)
+            const GalleryLayout plain = layoutOf(posts, 1200, height);
+            double lowest = height;
+            for (const GalleryRow &row : plain.rows())
+                lowest = std::min(lowest, row.height);
+            int next = 0;
+            for (int r = 0; r < layout.rowCount(); ++r) {
+                const GalleryRow &row = layout.rows()[r];
+                QCOMPARE(row.firstIndex, next);
+                QVERIFY(row.count > 0);
+                next += row.count;
+                QVERIFY2(row.height > lowest * 0.75 && row.height < height * 1.6,
+                         qPrintable(QString("row %1: %2 of %3").arg(r).arg(row.height).arg(height)));
+            }
+            QCOMPARE(next, 3000);
+            const QHash<int, int> now = rowsBelow();
+            for (auto it = now.cbegin(); it != now.cend(); ++it)
+                moved += last.contains(it.key()) && last.value(it.key()) != it.value();
+            last = now;
+        }
+        // 160 steps of about 40 posts; filled from the first post it is several hundred.
+        QVERIFY2(moved < 120, qPrintable(QString::number(moved)));
+        // In the first rows of the list nothing changes: they start at the first post.
+        layout.setTargetHeight(150, 3);
+        QVERIFY(sameRows(layout.rows(), layoutOf(posts, 1200, 150).rows()));
+    }
+
     void clampsNarrowContainers()
     {
         GalleryLayout layout;

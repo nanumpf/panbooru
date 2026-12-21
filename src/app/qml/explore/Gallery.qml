@@ -145,8 +145,8 @@ Item {
             }
         }
         _relayouting = true;
-        rowsModel.setGeometry(layoutWidth, rowHeight);
         const at = _resizeAnchor;
+        rowsModel.setGeometry(layoutWidth, rowHeight, at ? at.id : "");
         if (at)
             _scrollToAnchor({ id: at.id, offset: at.offset - at.line * rowsModel.tileRect(at.id).height });
         _relayouting = false;

@@ -25,7 +25,8 @@
 ///                    (use `setPosts`/binding for a new search); extra fields are kept for
 ///                    `postAt`. Use `appendPosts` for infinite scroll.
 ///   containerWidth   layout width in px (values below 320 are raised to 320).
-///   targetHeight     row height in px.
+///   targetHeight     row height in px. A new width scales the rows, so they can be up to 25% off it
+///                    (GalleryLayout::keepRowsWithin).
 ///   anchorInset      px below the viewport top where the scroll anchor line sits (default 8).
 ///   count            number of rows. postCount: number of posts. totalHeight: content height.
 ///   rowGap           gap between tiles and rows (4).
@@ -39,7 +40,8 @@
 ///   little, in whichever row it sits, so a resize finds the thumbnail in the image cache. Enough to draw a tile and look up its favorite, selection and
 ///   album state; anything that acts on the post (favorite, album, drag) takes `postAt(index)`.
 /// Methods
-///   setPosts(list), appendPosts(list), clear(), setGeometry(width, targetHeight) (one reset)
+///   setPosts(list), appendPosts(list), clear(), setGeometry(width, targetHeight, anchorId) (one
+///       change; rows that have to be filled anew are filled outwards from post `anchorId`)
 ///   updatePosts(list) -> replaces the posts with these ids in place; unknown ids are ignored. No
 ///       reset and no new layout. The tile keeps the thumbnail it shows (the thin post's
 ///       mediaRef and previewRef): a new copy is the same file, which need not load again. When the
@@ -112,7 +114,8 @@ public:
     Q_INVOKABLE void updatePosts(const QVariantList &posts);
     Q_INVOKABLE void useBetterThumb(const QString &id);
     Q_INVOKABLE void clear();
-    Q_INVOKABLE void setGeometry(double width, double targetHeight);
+    Q_INVOKABLE void setGeometry(double width, double targetHeight,
+                                 const QString &anchorId = {});
     Q_INVOKABLE QVariantMap postAt(int index) const;
     Q_INVOKABLE int indexOfId(const QString &id) const;
     Q_INVOKABLE int rowForIndex(int index) const;
