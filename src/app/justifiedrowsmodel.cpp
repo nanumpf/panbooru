@@ -40,14 +40,19 @@ QVariant JustifiedRowsModel::data(const QModelIndex &index, int role) const
         QVariantList tiles;
         tiles.reserve(row.tiles.size());
         for (const auto &tile : row.tiles) {
+            const bool known = tile.index >= 0 && tile.index < m_thin.size();
+            QVariantMap post = known ? m_thin[tile.index] : QVariantMap();
+            // In the post, so a tile that gets another post gets its size in the same change.
+            if (known && tile.index < m_decode.size()) {
+                post.insert(QStringLiteral("decodeWidth"), m_decode[tile.index].width());
+                post.insert(QStringLiteral("decodeHeight"), m_decode[tile.index].height());
+            }
             tiles.append(QVariantMap{{"index", tile.index},
                                      {"id", tile.id},
                                      {"x", tile.x},
                                      {"width", tile.width},
                                      {"height", tile.height},
-                                     {"post", tile.index >= 0 && tile.index < m_thin.size()
-                                                  ? m_thin[tile.index]
-                                                  : QVariantMap()}});
+                                     {"post", post}});
         }
         return tiles;
     }
@@ -85,6 +90,31 @@ QVariantMap JustifiedRowsModel::thin(const QVariantMap &post)
     return out;
 }
 
+void JustifiedRowsModel::updateDecodeSizes(int fromRow)
+{
+    // Room for a tile that grows a little before its thumbnail has to be decoded again, and how
+    // far it may shrink before a smaller decode is worth it.
+    constexpr double headroom = 1.15;
+    constexpr double shrinkBelow = 0.6;
+    constexpr double step = 32;
+    m_decode.resize(m_posts.size());
+    const auto &rows = m_layout.rows();
+    for (qsizetype r = std::max(0, fromRow); r < rows.size(); ++r) {
+        for (const auto &tile : rows[r].tiles) {
+            if (tile.index < 0 || tile.index >= m_decode.size())
+                continue;
+            QSizeF &decode = m_decode[tile.index];
+            const bool fits = tile.width <= decode.width() && tile.height <= decode.height();
+            const bool tooBig = tile.width * headroom < decode.width() * shrinkBelow &&
+                                tile.height * headroom < decode.height() * shrinkBelow;
+            if (fits && !tooBig)
+                continue;
+            decode = QSizeF(std::ceil(tile.width * headroom / step) * step,
+                            std::ceil(tile.height * headroom / step) * step);
+        }
+    }
+}
+
 void JustifiedRowsModel::growTilePool()
 {
     int most = m_maxTilesPerRow;
@@ -103,6 +133,7 @@ void JustifiedRowsModel::relayout(const std::function<bool()> &change)
     beginResetModel();
     const bool changed = change();
     m_rowCount = int(m_layout.rowCount());
+    updateDecodeSizes(0);
     endResetModel();
     growTilePool();
     if (!changed)
@@ -119,6 +150,7 @@ void JustifiedRowsModel::reflow(const std::function<bool()> &change)
     const int rowsBefore = m_rowCount;
     if (!change())
         return;
+    updateDecodeSizes(0);
     // The same posts in new rows: rows that still exist change in place, so the view keeps their
     // delegates and tiles; only the rows past the end come or go.
     const int rowsAfter = int(m_layout.rowCount());
@@ -146,6 +178,7 @@ void JustifiedRowsModel::setPosts(const QVariantList &posts)
 {
     relayout([&] {
         m_posts = posts;
+        m_decode.clear();
         m_thin.clear();
         m_thin.reserve(posts.size());
         for (const QVariant &post : posts)
@@ -162,6 +195,7 @@ void JustifiedRowsModel::clear()
         return;
     relayout([&] {
         m_posts.clear();
+        m_decode.clear();
         m_thin.clear();
         m_layout.clear();
         return true;
@@ -223,6 +257,7 @@ void JustifiedRowsModel::appendPosts(const QVariantList &posts)
     for (const QVariant &post : posts)
         m_thin.append(thin(post.toMap()));
     const int firstChanged = m_layout.append(convert(posts));
+    updateDecodeSizes(firstChanged);
     growTilePool();
     const int rowsAfter = int(m_layout.rowCount());
     if (rowsAfter > rowsBefore) {

@@ -136,6 +136,46 @@ private slots:
         QCOMPARE(changed.count(), 2);
     }
 
+    // The thumbnail cache is keyed by decode size: a post keeps its size while its tile is
+    // resized a little or moves to another row, so a resize draws from the cache instead of
+    // loading (and blanking) every tile again. It grows past it, or shrinks well below it.
+    void decodeSizeStaysWhileTheTileIsResized()
+    {
+        const auto decodeOf = [](const JustifiedRowsModel &m, int post) {
+            for (const QVariant &t : tilesOf(m, m.rowForIndex(post)))
+                if (t.toMap().value("index").toInt() == post)
+                    return QSizeF(t.toMap().value("post").toMap().value("decodeWidth").toDouble(),
+                                  t.toMap().value("post").toMap().value("decodeHeight").toDouble());
+            return QSizeF();
+        };
+        const auto tileOf = [](const JustifiedRowsModel &m, int post) {
+            for (const QVariant &t : tilesOf(m, m.rowForIndex(post)))
+                if (t.toMap().value("index").toInt() == post)
+                    return QSizeF(t.toMap().value("width").toDouble(),
+                                  t.toMap().value("height").toDouble());
+            return QSizeF();
+        };
+        JustifiedRowsModel m;
+        m.setGeometry(1200, 190);
+        m.setPosts(posts(60));
+        const QSizeF first = decodeOf(m, 20);
+        const QSizeF tile = tileOf(m, 20);
+        QVERIFY(first.width() >= tile.width() && first.height() >= tile.height());
+        const int row = m.rowForIndex(20);
+        for (int width = 1190; width >= 990; width -= 3) {
+            m.setContainerWidth(width);
+            QCOMPARE(decodeOf(m, 20), first);
+        }
+        QVERIFY(m.rowForIndex(20) != row); // it moved, and kept its size
+        m.setTargetHeight(300); // much bigger: a bigger decode
+        const QSizeF bigger = decodeOf(m, 20);
+        QVERIFY(bigger.height() >= tileOf(m, 20).height());
+        QVERIFY(bigger.height() > first.height());
+        m.setTargetHeight(100); // much smaller: a smaller one
+        QVERIFY(decodeOf(m, 20).height() < bigger.height());
+        QVERIFY(decodeOf(m, 20).height() >= tileOf(m, 20).height());
+    }
+
     // A Multi-Booru tile that gained a copy: only its row says that it changed.
     void updatesPostsInPlace()
     {

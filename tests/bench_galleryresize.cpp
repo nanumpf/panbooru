@@ -14,6 +14,7 @@
 #include <QQuickWindow>
 #include <QTemporaryDir>
 
+#include <atomic>
 #include <cstdio>
 #include <memory>
 
@@ -24,12 +25,16 @@ Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
 // step must lay out and draw inside a frame (8.3 ms at 120 Hz) for the grid to follow the drag.
 // Real Panbooru QML, offscreen; thumbnails are blank.
 
+/// Thumbnail decodes so far: a resize that draws from the image cache decodes none.
+static std::atomic<int> decodes{0};
+
 class BlankImages : public QQuickImageProvider
 {
 public:
     BlankImages() : QQuickImageProvider(QQuickImageProvider::Image) {}
     QImage requestImage(const QString &, QSize *size, const QSize &requested) override
     {
+        ++decodes;
         QImage image(requested.isValid() ? requested : QSize(1, 1), QImage::Format_RGB32);
         image.fill(Qt::black);
         if (size)
@@ -124,10 +129,19 @@ private slots:
     void resize()
     {
         measure("width", 1400, -3, 5); // warm up
+        QTest::qWait(200);
+        decodes = 0;
         const double width = measure("width", 1400, -3, 100);
+        QTest::qWait(200);
+        const double widthDecodes = decodes / 100.0;
+        decodes = 0;
         const double rows = measure("rowHeight", 190, 1, 100);
+        QTest::qWait(200);
+        const double rowDecodes = decodes / 100.0;
         std::printf("galleryresize width step %6.2f ms   row height step %6.2f ms   (budget 8.3)\n",
                     width, rows);
+        std::printf("galleryresize thumbnail decodes per step: width %5.1f   row height %5.1f\n",
+                    widthDecodes, rowDecodes);
     }
 };
 

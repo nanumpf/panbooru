@@ -2,6 +2,7 @@
 
 #include <QAbstractListModel>
 #include <QQmlEngine>
+#include <QSizeF>
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
@@ -40,7 +41,9 @@
 ///   tiles (list of {index, id, x, width, height, post}; x is relative to the row; `post` is
 ///   the thin tile post below).
 /// Thin tile post: {id, actId, remoteId, copies, kind, mediaType, mediaRef, previewRef, label (first 8 tags),
-///   betterThumb (updatePosts)}, only the keys the post has. Enough to draw a tile and look up its favorite, selection and
+///   betterThumb (updatePosts)}, only the keys the post has, plus decodeWidth/decodeHeight: the
+///   size (logical px) to decode the thumbnail at. A post keeps it while its tile only changes a
+///   little, in whichever row it sits, so a resize finds the thumbnail in the image cache. Enough to draw a tile and look up its favorite, selection and
 ///   album state; anything that acts on the post (favorite, album, drag) takes `postAt(index)`.
 /// maxTilesPerRow: the most tiles any row has had; it only grows, so row delegates can keep that
 ///   many tile items and a reused row keeps its tiles.
@@ -137,10 +140,12 @@ private:
     void relayout(const std::function<bool()> &change);
     void reflow(const std::function<bool()> &change);
     void growTilePool();
+    void updateDecodeSizes(int fromRow);
 
     panbooru::core::GalleryLayout m_layout;
     QVariantList m_posts;
     QList<QVariantMap> m_thin; ///< thin tile post per post, parallel to m_posts
+    QList<QSizeF> m_decode;    ///< thumbnail decode size per post (logical px), parallel too
     int m_maxTilesPerRow = 0;
     int m_rowCount = 0;
     double m_anchorInset = panbooru::core::GalleryLayout::defaultAnchorInset;

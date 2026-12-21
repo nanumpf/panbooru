@@ -18,6 +18,7 @@ Item {
     property alias progress: img.progress
     property alias asynchronous: img.asynchronous
     property alias cache: img.cache
+    property alias retainWhileLoading: img.retainWhileLoading
     property int fillMode: Image.PreserveAspectCrop
     property real radius: Theme.squircleRadius
     property color placeholderColor: Theme.tileBg

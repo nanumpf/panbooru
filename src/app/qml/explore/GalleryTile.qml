@@ -98,14 +98,47 @@ Item {
     }
 
     readonly property real _dpr: Screen.devicePixelRatio
-    // Quantized so a relayout that changes tile sizes a little still hits the decode cache.
-    readonly property int _decodeW: Math.max(64, Math.ceil(width * _dpr * 1.15 / 64) * 64)
-    readonly property int _decodeH: Math.max(64, Math.ceil(height * _dpr * 1.15 / 64) * 64)
 
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
     Accessible.name: post.label !== undefined ? post.label : (post.tags || []).slice(0, 8).join(" ")
     Accessible.onPressAction: root.clicked({ shift: false, ctrl: false, meta: false })
+
+    /// What the thumbnail shows: Gelbooru's own thumbnail for remote posts (MediaLogic.thumbPath),
+    /// never the original, decoded at the post's decodeWidth x decodeHeight (JustifiedRowsModel
+    /// keeps that per post while the tile only changes a little, so a relayout hits the decode
+    /// cache) or, without them, a little above the tile's size. One binding, so a tile that gets
+    /// another post asks for the new post at its own size, never a mix of old and new.
+    readonly property var _thumb: {
+        const id = post.id || "";
+        const w = Math.max(64, Math.ceil((post.decodeWidth || width * 1.15) * _dpr));
+        const h = Math.max(64, Math.ceil((post.decodeHeight || height * 1.15) * _dpr));
+        if (broken || !id) // a spare tile of the row's pool has no post
+            return { id: id, source: "", width: w, height: h };
+        const path = MediaLogic.thumbPath(post, library);
+        if (!path)
+            return { id: id, source: "", width: w, height: h };
+        return { id: id, width: w, height: h,
+                 source: Api.image(_nonce > 0 ? path + (path.indexOf("?") >= 0 ? "&" : "?") + "retry=" + _nonce : path) };
+    }
+    property string _thumbPostId: ""
+    on_ThumbChanged: _applyThumb()
+    Component.onCompleted: _applyThumb()
+    /// Each change of source or size starts a load. The same post at a new size keeps its
+    /// thumbnail on screen until the new decode is there; another post never shows the old one's,
+    /// and is asked for once, at its own size.
+    function _applyThumb() {
+        const t = _thumb;
+        const same = t.id !== "" && t.id === _thumbPostId;
+        _thumbPostId = t.id;
+        image.retainWhileLoading = same;
+        const sourceChanges = String(image.source) !== String(t.source);
+        const sizeChanges = image.sourceSize.width !== t.width || image.sourceSize.height !== t.height;
+        if (sourceChanges && sizeChanges && !same)
+            image.source = "";
+        image.sourceSize = Qt.size(t.width, t.height);
+        image.source = t.source;
+    }
 
     HoverHandler {
         id: hover
@@ -116,16 +149,7 @@ Item {
         id: image
         anchors.fill: parent
         radius: Theme.tileRadius
-        // Gelbooru's own thumbnail for remote posts (MediaLogic.thumbPath), never the original.
-        source: {
-            if (root.broken || !root.post.id) // a spare tile of the row's pool has no post
-                return "";
-            const path = MediaLogic.thumbPath(root.post, root.library);
-            if (!path)
-                return "";
-            return Api.image(root._nonce > 0 ? path + (path.indexOf("?") >= 0 ? "&" : "?") + "retry=" + root._nonce : path);
-        }
-        sourceSize: Qt.size(root._decodeW, root._decodeH)
+        // source, sourceSize and retainWhileLoading are set by _applyThumb.
         onStatusChanged: {
             if (status !== Image.Error)
                 return;
