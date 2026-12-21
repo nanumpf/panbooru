@@ -16,6 +16,9 @@ namespace panbooru::core
 /// Rows are laid out top to bottom with `thumbnailGap` between rows and between tiles (the web
 /// client's CSS grid/flex gap). Appending posts at an unchanged width re-justifies only from the
 /// last row (the only row that can change), so earlier rows keep their exact geometry.
+///
+/// A resize lays out every post on each frame, so a row only knows which posts it has; `tiles`
+/// works out where they are for the rows that are drawn.
 
 struct GalleryPost {
     QString id;
@@ -35,7 +38,7 @@ struct GalleryRow {
     double y = 0;
     double height = 0;
     int firstIndex = 0; // index of the first tile's post
-    QList<GalleryTile> tiles;
+    int count = 0;      // tiles (GalleryLayout::tiles)
 };
 
 /// Scroll anchor: the first tile whose bottom is below the anchor line, and where its top sits
@@ -63,6 +66,10 @@ public:
 
     const QList<GalleryPost> &posts() const { return m_posts; }
     const QList<GalleryRow> &rows() const { return m_rows; }
+    /// The tiles of row `row`, exactly as `justifyRows` sizes them.
+    QList<GalleryTile> tiles(int row) const;
+    /// The tile of post `index`; an `index` of -1 in it when there is none.
+    GalleryTile tileAt(int index) const;
     qsizetype rowCount() const { return m_rows.size(); }
     /// Content height: last row bottom, 0 when empty.
     double totalHeight() const;
@@ -100,7 +107,10 @@ private:
     void relayoutFrom(int firstIndex, int firstRow);
     void rebuildIndex();
 
+    static double ratioOf(const GalleryPost &post);
+
     QList<GalleryPost> m_posts;
+    QList<double> m_ratios; // width / height per post
     QList<GalleryRow> m_rows;
     QHash<QString, int> m_indexById;
     double m_containerWidth = minContainerWidth;

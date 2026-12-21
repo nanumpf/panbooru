@@ -26,15 +26,8 @@ QList<GalleryPost> randomPosts(int count, unsigned seed, int firstId = 0)
 bool sameRow(const GalleryRow &a, const GalleryRow &b)
 {
     if (a.y != b.y || a.height != b.height || a.firstIndex != b.firstIndex ||
-        a.tiles.size() != b.tiles.size())
+        a.count != b.count)
         return false;
-    for (int i = 0; i < a.tiles.size(); ++i) {
-        const GalleryTile &x = a.tiles[i];
-        const GalleryTile &y = b.tiles[i];
-        if (x.index != y.index || x.id != y.id || x.x != y.x || x.width != y.width ||
-            x.height != y.height)
-            return false;
-    }
     return true;
 }
 
@@ -82,14 +75,16 @@ private slots:
             const GalleryRow &row = layout.rows()[r];
             QCOMPARE(row.y, y);
             QCOMPARE(row.firstIndex, index);
-            QCOMPARE(row.tiles.size(), expected[r].size());
+            const QList<GalleryTile> tiles = layout.tiles(r);
+            QCOMPARE(row.count, expected[r].size());
+            QCOMPARE(tiles.size(), expected[r].size());
             double x = 0;
-            for (int t = 0; t < row.tiles.size(); ++t) {
-                QCOMPARE(row.tiles[t].id, expected[r][t].id);
-                QCOMPARE(row.tiles[t].width, expected[r][t].width);
-                QCOMPARE(row.tiles[t].height, expected[r][t].height);
-                QCOMPARE(row.tiles[t].x, x);
-                QCOMPARE(row.tiles[t].index, index);
+            for (int t = 0; t < tiles.size(); ++t) {
+                QCOMPARE(tiles[t].id, expected[r][t].id);
+                QCOMPARE(tiles[t].width, expected[r][t].width);
+                QCOMPARE(tiles[t].height, expected[r][t].height);
+                QCOMPARE(tiles[t].x, x);
+                QCOMPARE(tiles[t].index, index);
                 x += expected[r][t].width + thumbnailGap;
                 ++index;
             }
@@ -154,8 +149,9 @@ private slots:
             const int row = layout.rowForIndex(i);
             QVERIFY(row >= 0);
             const GalleryRow &r = layout.rows()[row];
-            QVERIFY(i >= r.firstIndex && i < r.firstIndex + r.tiles.size());
-            const GalleryTile &tile = r.tiles[i - r.firstIndex];
+            QVERIFY(i >= r.firstIndex && i < r.firstIndex + r.count);
+            const GalleryTile tile = layout.tileAt(i);
+            QCOMPARE(tile.index, i);
             QCOMPARE(layout.indexAt(tile.x + tile.width / 2, r.y + r.height / 2), i);
             QCOMPARE(layout.indexAt(tile.x, r.y), i);
         }
@@ -168,7 +164,7 @@ private slots:
         // The gap below a row and the area right of the last row's tiles are misses.
         QCOMPARE(layout.indexAt(10, first.y + first.height + thumbnailGap / 2), -1);
         const GalleryRow &last = layout.rows().last();
-        const GalleryTile &lastTile = last.tiles.last();
+        const GalleryTile lastTile = layout.tileAt(59);
         if (lastTile.x + lastTile.width + 5 < 700)
             QCOMPARE(layout.indexAt(lastTile.x + lastTile.width + 5, last.y + 1), -1);
         // Past the end clamps into the last row but the vertical extent misses.
@@ -189,7 +185,7 @@ private slots:
             QVERIFY(r.y + r.height > y + inset);
             if (row > 0)
                 QVERIFY(layout.rows()[row - 1].y + layout.rows()[row - 1].height <= y + inset);
-            QCOMPARE(anchor.id, r.tiles.first().id);
+            QCOMPARE(anchor.id, layout.tiles(row).first().id);
             QCOMPARE(anchor.offset, r.y - (y + inset));
             QCOMPARE(*layout.contentYForAnchor(anchor.id, anchor.offset), y);
         }

@@ -7,6 +7,8 @@ import Panbooru
 // hover, and kept visible while the post is in the armed album / a favorite), state badges on the
 // image (reviewed frontier, last viewed), media-type badge, booru icon (Multi-Booru), selection
 // badge and the failed-thumbnail retry.
+// What few tiles show (badges, the reveal eye, retry) is made only when shown: a resize moves every
+// tile on each frame, and hidden items would move and lay out their text along.
 // Dumb on purpose: Gallery decides what every gesture means and reacts to the signals.
 //
 // Retry policy (UI Decisions section 3): a failed thumbnail is retried once after 1 s; if that
@@ -274,184 +276,196 @@ Item {
 
     // Blacklisted: glass eye in the middle; on hover it widens to "Show", which reveals the post
     // in place (the page keeps it revealed until it is left).
-    Rectangle {
-        id: reveal
-        visible: root.blurred && !root.broken
-        readonly property bool open: root.hovered || revealArea.activeFocus
+    Loader {
         anchors.centerIn: parent
-        height: 30
-        radius: 15
-        width: open ? revealRow.implicitWidth + 24 : 30
-        color: revealArea.containsMouse ? "#d9292e3b" : "#b3101318"
-        border.width: 1
-        border.color: "#1affffff"
-        clip: true
-        Behavior on width { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-        Accessible.role: Accessible.Button
-        Accessible.name: qsTr("Show")
-        Accessible.onPressAction: root.revealClicked()
-        Row {
-            id: revealRow
-            anchors.centerIn: parent
-            spacing: 6
-            Icon { name: "eye"; size: 15; color: Theme.text; anchors.verticalCenter: parent.verticalCenter }
-            Text {
-                visible: reveal.open
-                text: qsTr("Show")
-                color: Theme.text
-                font.pixelSize: 12
-                font.family: Theme.fontFamily
-                anchors.verticalCenter: parent.verticalCenter
+        active: root.blurred && !root.broken
+        sourceComponent: Rectangle {
+            id: reveal
+            readonly property bool open: root.hovered || revealArea.activeFocus
+            height: 30
+            radius: 15
+            width: open ? revealRow.implicitWidth + 24 : 30
+            color: revealArea.containsMouse ? "#d9292e3b" : "#b3101318"
+            border.width: 1
+            border.color: "#1affffff"
+            clip: true
+            Behavior on width { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Show")
+            Accessible.onPressAction: root.revealClicked()
+            Row {
+                id: revealRow
+                anchors.centerIn: parent
+                spacing: 6
+                Icon { name: "eye"; size: 15; color: Theme.text; anchors.verticalCenter: parent.verticalCenter }
+                Text {
+                    visible: reveal.open
+                    text: qsTr("Show")
+                    color: Theme.text
+                    font.pixelSize: 12
+                    font.family: Theme.fontFamily
+                    anchors.verticalCenter: parent.verticalCenter
+                }
             }
-        }
-        MouseArea {
-            id: revealArea
-            anchors.fill: parent
-            hoverEnabled: true
-            enabled: reveal.open || Shell.compact   // the eye reveals on tap on touch
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.revealClicked()
+            MouseArea {
+                id: revealArea
+                anchors.fill: parent
+                hoverEnabled: true
+                enabled: reveal.open || Shell.compact   // the eye reveals on tap on touch
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.revealClicked()
+            }
         }
     }
 
     // Selection badge (top-left).
-    Rectangle {
-        visible: root.selected
+    Loader {
         x: 9; y: 9
-        width: 20; height: 20; radius: 10
-        color: "#bfd3f5"
-        Icon {
-            anchors.centerIn: parent
-            name: "check"
-            size: 12
-            color: "#172238"
+        active: root.selected
+        sourceComponent: Rectangle {
+            width: 20; height: 20; radius: 10
+            color: "#bfd3f5"
+            Icon {
+                anchors.centerIn: parent
+                name: "check"
+                size: 12
+                color: "#172238"
+            }
         }
     }
 
     // The booru the post is from (top-left, right of the selection badge): its icon with rounded corners
     // right on the image, and "+N" when N other boorus have the post too. Resting the pointer on it
     // names them all.
-    Item {
-        id: booruBadge
-        objectName: "booruBadge"
-        readonly property var first: root.boorus.length > 0 ? root.boorus[0] : null
-        readonly property string names: root.boorus.map(b => b.name).join(", ")
-        visible: first !== null && !root.broken
+    Loader {
         x: root.selected ? 36 : 8
         y: 10
-        width: booruCount.visible ? booruCount.x + booruCount.implicitWidth : 18
-        height: 18
-        Accessible.role: Accessible.StaticText
-        Accessible.name: names
+        active: root.boorus.length > 0 && !root.broken
+        sourceComponent: Item {
+            id: booruBadge
+            objectName: "booruBadge"
+            readonly property var first: root.boorus.length > 0 ? root.boorus[0] : null
+            readonly property string names: root.boorus.map(b => b.name).join(", ")
+            width: booruCount.visible ? booruCount.x + booruCount.implicitWidth : 18
+            height: 18
+            Accessible.role: Accessible.StaticText
+            Accessible.name: names
 
-        // A dark rim instead of a shadow: the icon stays readable on a light image.
-        Rectangle { x: -1; y: -1; width: 20; height: 20; radius: 6; color: "#73000000" }
-        Item {
-            width: 18; height: 18
-            layer.enabled: booruBadge.visible
-            layer.smooth: true
-            layer.textureSize: Qt.size(Math.ceil(18 * root._dpr), Math.ceil(18 * root._dpr))
-            layer.effect: MultiEffect {
-                maskEnabled: true
-                maskSource: booruMask
-                maskThresholdMin: 0.5
-                maskSpreadAtMin: 1.0
+            // A dark rim instead of a shadow: the icon stays readable on a light image.
+            Rectangle { x: -1; y: -1; width: 20; height: 20; radius: 6; color: "#73000000" }
+            Item {
+                width: 18; height: 18
+                layer.enabled: true
+                layer.smooth: true
+                layer.textureSize: Qt.size(Math.ceil(18 * root._dpr), Math.ceil(18 * root._dpr))
+                layer.effect: MultiEffect {
+                    maskEnabled: true
+                    maskSource: booruMask
+                    maskThresholdMin: 0.5
+                    maskSpreadAtMin: 1.0
+                }
+                BooruIcon {
+                    size: 18
+                    name: booruBadge.first ? booruBadge.first.name : ""
+                    icon: booruBadge.first ? booruBadge.first.icon : ""
+                }
             }
-            BooruIcon {
-                size: 18
-                name: booruBadge.first ? booruBadge.first.name : ""
-                icon: booruBadge.first ? booruBadge.first.icon : ""
+            Rectangle {
+                id: booruMask
+                width: 18; height: 18; radius: 5
+                visible: false
+                layer.enabled: true
+                layer.smooth: true
             }
-        }
-        Rectangle {
-            id: booruMask
-            width: 18; height: 18; radius: 5
-            visible: false
-            layer.enabled: booruBadge.visible
-            layer.smooth: true
-        }
-        Text {
-            id: booruCount
-            objectName: "booruCount"
-            visible: root.boorus.length > 1
-            x: 23
-            anchors.verticalCenter: parent.verticalCenter
-            textFormat: Text.PlainText
-            text: "+" + (root.boorus.length - 1)
-            color: "white"
-            style: Text.Outline
-            styleColor: "#99000000"
-            font.pixelSize: 12
-            font.weight: Font.DemiBold
-            font.family: Theme.fontFamily
-        }
-        HoverHandler { id: booruHover }
-        Loader {
-            active: booruHover.hovered
-            sourceComponent: PbToolTip { text: booruBadge.names; visible: true }
+            Text {
+                id: booruCount
+                objectName: "booruCount"
+                visible: root.boorus.length > 1
+                x: 23
+                anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                text: "+" + (root.boorus.length - 1)
+                color: "white"
+                style: Text.Outline
+                styleColor: "#99000000"
+                font.pixelSize: 12
+                font.weight: Font.DemiBold
+                font.family: Theme.fontFamily
+            }
+            HoverHandler { id: booruHover }
+            Loader {
+                active: booruHover.hovered
+                sourceComponent: PbToolTip { text: booruBadge.names; visible: true }
+            }
         }
     }
 
     // Video: a play button on dark glass in the middle, readable on white thumbnails too. Not on
     // a blurred tile, whose reveal eye sits there.
-    Rectangle {
-        visible: root.kind === "film" && !root.blurred && !root.broken
+    Loader {
         anchors.centerIn: parent
-        width: Math.round(Math.min(40, root.width * 0.3)); height: width; radius: width / 2
-        color: "#b310131c"
-        Accessible.role: Accessible.StaticText
-        Accessible.name: qsTr("Video")
-        Icon {
-            anchors.centerIn: parent
-            anchors.horizontalCenterOffset: 1   // a triangle looks centered a little right of center
-            name: "play"
-            size: Math.round(parent.width * 0.4)
-            color: "white"
+        active: root.kind === "film" && !root.blurred && !root.broken
+        sourceComponent: Rectangle {
+            width: Math.round(Math.min(40, root.width * 0.3)); height: width; radius: width / 2
+            color: "#b310131c"
+            Accessible.role: Accessible.StaticText
+            Accessible.name: qsTr("Video")
+            Icon {
+                anchors.centerIn: parent
+                anchors.horizontalCenterOffset: 1   // a triangle looks centered a little right of center
+                name: "play"
+                size: Math.round(parent.width * 0.4)
+                color: "white"
+            }
         }
     }
 
     // Animated image badge (bottom-left): on the same dark glass square as the last-viewed eye.
-    Rectangle {
-        visible: root.kind === "animate" && !root.broken
+    Loader {
         x: 7; y: parent.height - height - 7
-        width: 24; height: 24; radius: 8
-        color: "#b310131c"
-        Accessible.role: Accessible.StaticText
-        Accessible.name: qsTr("Animated")
-        Icon { anchors.centerIn: parent; name: "animate"; size: 14; color: "white" }
-    }
-
-    // State badges on the image (bottom-right): reviewed frontier, last viewed.
-    Row {
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 7
-        spacing: 5
-        visible: !root.broken
-        Rectangle {
-            visible: root.frontier
-            height: 24; radius: 8
-            width: Math.min(frontierText.implicitWidth + 16, root.width - 14 - (root.lastViewed ? 29 : 0))
-            color: "#b310131c"
-            Text {
-                id: frontierText
-                anchors.centerIn: parent
-                width: Math.min(implicitWidth, parent.width - 16)
-                elide: Text.ElideRight
-                text: qsTr("Reviewed up to here")
-                color: "#e2b84a"
-                font.pixelSize: 11
-                font.weight: Font.DemiBold
-                font.family: Theme.fontFamily
-            }
-        }
-        Rectangle {
-            visible: root.lastViewed
+        active: root.kind === "animate" && !root.broken
+        sourceComponent: Rectangle {
             width: 24; height: 24; radius: 8
             color: "#b310131c"
             Accessible.role: Accessible.StaticText
-            Accessible.name: qsTr("Last viewed")
-            Icon { anchors.centerIn: parent; name: "eye"; size: 14; color: "white" }
+            Accessible.name: qsTr("Animated")
+            Icon { anchors.centerIn: parent; name: "animate"; size: 14; color: "white" }
+        }
+    }
+
+    // State badges on the image (bottom-right): reviewed frontier, last viewed.
+    Loader {
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 7
+        active: (root.frontier || root.lastViewed) && !root.broken
+        sourceComponent: Row {
+            spacing: 5
+            Rectangle {
+                visible: root.frontier
+                height: 24; radius: 8
+                width: Math.min(frontierText.implicitWidth + 16, root.width - 14 - (root.lastViewed ? 29 : 0))
+                color: "#b310131c"
+                Text {
+                    id: frontierText
+                    anchors.centerIn: parent
+                    width: Math.min(implicitWidth, parent.width - 16)
+                    elide: Text.ElideRight
+                    text: qsTr("Reviewed up to here")
+                    color: "#e2b84a"
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    font.family: Theme.fontFamily
+                }
+            }
+            Rectangle {
+                visible: root.lastViewed
+                width: 24; height: 24; radius: 8
+                color: "#b310131c"
+                Accessible.role: Accessible.StaticText
+                Accessible.name: qsTr("Last viewed")
+                Icon { anchors.centerIn: parent; name: "eye"; size: 14; color: "white" }
+            }
         }
     }
 
@@ -514,25 +528,27 @@ Item {
     }
 
     // Failed twice: retry button (bottom-right) on this tile only.
-    Rectangle {
-        objectName: "retryThumbnail"
-        visible: root.broken
+    Loader {
         x: parent.width - width - 8; y: parent.height - height - 8
-        width: 36; height: 36; radius: 9
-        color: retryArea.containsMouse ? "#d9292e3b" : "#9c10131c"
-        Accessible.role: Accessible.Button
-        Accessible.onPressAction: { root._retries = 0; root._nonce += 1; root.broken = false; }
-        Accessible.name: qsTr("Retry thumbnail")
-        Icon { anchors.centerIn: parent; name: "image"; size: 16; color: "white" }
-        MouseArea {
-            id: retryArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-                root._retries = 0;
-                root._nonce += 1;
-                root.broken = false;
+        active: root.broken
+        sourceComponent: Rectangle {
+            objectName: "retryThumbnail"
+            width: 36; height: 36; radius: 9
+            color: retryArea.containsMouse ? "#d9292e3b" : "#9c10131c"
+            Accessible.role: Accessible.Button
+            Accessible.onPressAction: { root._retries = 0; root._nonce += 1; root.broken = false; }
+            Accessible.name: qsTr("Retry thumbnail")
+            Icon { anchors.centerIn: parent; name: "image"; size: 16; color: "white" }
+            MouseArea {
+                id: retryArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    root._retries = 0;
+                    root._nonce += 1;
+                    root.broken = false;
+                }
             }
         }
     }

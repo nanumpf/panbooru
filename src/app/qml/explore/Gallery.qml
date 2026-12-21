@@ -18,8 +18,8 @@ import Panbooru
 //   `blacklisted` are drawn blurred, docs/features/tag-blacklist.md).
 // Signals: openPost(index), loadMore(), retry(), postsRemoved(ids), albumAdded(post) (the tile's
 //   album button added it to the armed album: counts as reviewed; selection clicks do not),
-//   progressRequested(post), removeRequested(ids), revealRequested(id) (a blurred tile's Show), scrolled(scrollTop, dy) (dy: the change in
-//   contentY, which unlike scrollTop does not move when rows above relayout and shift originY).
+//   progressRequested(post), removeRequested(ids), revealRequested(id) (a blurred tile's Show), scrolled(scrollTop, dy) (dy: how far it
+//   scrolled; 0 when a relayout moved scrollTop).
 // Functions: scrollToIndex(i), captureAnchor() -> {id, offset}|null, restoreAnchor(a), tileItem(id),
 //   tileRect(id) -> {left, top, width, height} in this item's coordinates (viewer morph origin),
 //   toggleSelectAll(), deselectAll(), exitSelection(), bulkAlbum(anchor), bulkFavorite(),
@@ -72,7 +72,7 @@ Item {
     readonly property bool library: source !== "gelbooru"
     readonly property bool favoritesScope: source === "favorites"
     readonly property string quickViewId: viewId !== "" ? viewId : selectionKey
-    readonly property real scrollTop: list.contentY - list.originY
+    readonly property real scrollTop: list.contentY
     readonly property alias contentY: list.contentY
     readonly property alias flick: list
     readonly property alias rows: rowsModel
@@ -121,17 +121,36 @@ Item {
 
     // ---- layout ----
 
-    function _relayout() {
-        const anchor = captureAnchor();
-        rowsModel.setGeometry(layoutWidth, rowHeight);
-        if (anchor)
-            restoreAnchor(anchor);
-    }
+    // Follows a drag of the sidebar edge or the size slider frame by frame: the tiles keep their
+    // posts and only move (GalleryTiles), and several changes before a frame lay out once.
+    onLayoutWidthChanged: if (_laidOut) tiles.requestLayout()
+    onRowHeightChanged: if (_laidOut) tiles.requestLayout()
 
-    // Follows a drag of the sidebar edge or the size slider step by step: the rows change in
-    // place (JustifiedRowsModel), and several changes before the next frame lay out once.
-    onLayoutWidthChanged: if (_laidOut) Qt.callLater(_relayout)
-    onRowHeightChanged: if (_laidOut) Qt.callLater(_relayout)
+    property bool _relayouting: false
+    /// What stays in place while the grid is resized: {id, line, offset}, the post at the anchor
+    /// line and where in its row the line is (0-1), or how far above the row (px). Kept until the
+    /// gallery scrolls, so a drag back and forth ends where it began.
+    property var _resizeAnchor: null
+
+    /// Lays out at the current width and row height; GalleryTiles asks for it once per frame.
+    function _relayout() {
+        if (rowsModel.containerWidth === layoutWidth && rowsModel.targetHeight === rowHeight)
+            return;
+        if (!_resizeAnchor) {
+            const a = captureAnchor();
+            if (a) {
+                const height = rowsModel.tileRect(a.id).height;
+                _resizeAnchor = { id: a.id, line: a.offset < 0 && height > 0 ? -a.offset / height : 0,
+                                  offset: Math.max(0, a.offset) };
+            }
+        }
+        _relayouting = true;
+        rowsModel.setGeometry(layoutWidth, rowHeight);
+        const at = _resizeAnchor;
+        if (at)
+            _scrollToAnchor({ id: at.id, offset: at.offset - at.line * rowsModel.tileRect(at.id).height });
+        _relayouting = false;
+    }
 
     function _syncPosts() {
         const list = posts || [];
@@ -190,64 +209,59 @@ Item {
     // ---- scroll anchoring ----
 
     function captureAnchor() {
-        if (rowsModel.postCount === 0)
+        const anchor = rowsModel.anchorFor(list.contentY - tiles.y);
+        if (anchor.id !== "")
+            return anchor;
+        // Below the last row: hold on to that one.
+        const last = rowsModel.postAt(rowsModel.postCount - 1);
+        if (!last.id)
             return null;
-        const line = list.contentY + rowsModel.anchorInset;
-        let idx = list.indexAt(list.width / 2, line);
-        if (idx < 0)
-            idx = line > list.contentHeight / 2 ? list.count - 1 : 0;
-        const item = list.itemAtIndex(idx);
-        if (!item)
-            return null;
-        const post = rowsModel.postAt(item.firstIndex);
-        if (!post.id)
-            return null;
-        return { id: post.id, offset: item.y - line };
+        const top = rowsModel.tileRect(last.id).y + tiles.y;
+        return { id: last.id, offset: top - list.contentY - rowsModel.anchorInset };
+    }
+
+    function _scrollToAnchor(anchor) {
+        const y = rowsModel.contentYForAnchor(anchor.id, anchor.offset);
+        if (isNaN(y))
+            return false;
+        _scrollTo(y + tiles.y);
+        return true;
+    }
+
+    function _scrollTo(y) {
+        list.contentY = Math.max(0, Math.min(list.contentHeight - list.height, y));
     }
 
     function restoreAnchor(anchor) {
         if (!anchor || !anchor.id)
             return false;
-        const index = rowsModel.indexOfId(anchor.id);
-        if (index < 0)
-            return false;
-        const row = rowsModel.rowForIndex(index);
-        if (row < 0)
-            return false;
-        list.positionViewAtIndex(row, ListView.Beginning);
-        list.forceLayout();
-        const item = list.itemAtIndex(row);
-        if (item)
-            list.contentY = item.y - rowsModel.anchorInset - anchor.offset;
-        else
-            list.contentY = list.contentY - rowsModel.anchorInset - anchor.offset;
-        return true;
+        tiles.layoutNow();
+        return _scrollToAnchor(anchor);
     }
 
     function scrollToTop() {
-        list.contentY = list.originY;
+        list.contentY = 0;
     }
 
+    /// Centers the post's row, unless all of it is in view.
     function scrollToIndex(index) {
-        const row = rowsModel.rowForIndex(index);
-        if (row < 0)
+        tiles.layoutNow();
+        const post = rowsModel.postAt(index);
+        if (!post.id)
             return;
-        const item = list.itemAtIndex(row);
-        const top = item ? item.y - list.contentY : -1;
-        const visibleTop = root.headerHeight > 0 && list.contentY > list.originY + 1 ? 0 : 0;
-        if (item && top >= visibleTop && top + item.height <= list.height)
+        const r = rowsModel.tileRect(post.id);
+        const top = r.y + tiles.y;
+        if (top >= list.contentY && top + r.height <= list.contentY + list.height)
             return;
-        list.positionViewAtIndex(row, ListView.Center);
+        _scrollTo(top + (r.height - list.height) / 2);
     }
 
     function tileItem(id) {
         const index = rowsModel.indexOfId(id);
         if (index < 0)
             return null;
-        const item = list.itemAtIndex(rowsModel.rowForIndex(index));
-        if (!item)
-            return null;
-        return item.tileFor(index);
+        tiles.layoutNow();
+        return tiles.tileFor(index);
     }
 
     /// Whether any part of the post's tile is inside the visible part of the gallery.
@@ -257,11 +271,11 @@ Item {
     }
 
     function tileRect(id) {
-        const tile = tileItem(id);
-        if (!tile)
+        const r = rowsModel.tileRect(id);
+        if (r.width <= 0)
             return null;
-        const p = tile.mapToItem(root, 0, 0);
-        return { left: p.x, top: p.y, width: tile.width, height: tile.height };
+        return { left: root.sidePadding + r.x, top: tiles.y + r.y - list.contentY,
+                 width: r.width, height: r.height };
     }
 
     // ---- infinite scroll ----
@@ -284,7 +298,6 @@ Item {
         if (loading)
             return;
         _checkWhenLoaded = false;
-        list.forceLayout();
         _checkPreload();
     }
 
@@ -579,34 +592,32 @@ Item {
 
     // ---- view ----
 
-    ListView {
+    Flickable {
         id: list
         WheelScroller { flickable: list }
         anchors.fill: parent
         clip: true
-        model: rowsModel
+        contentWidth: width
+        contentHeight: footer.y + footer.height
         boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
         // Touch drags go through the TouchScroller below; phones fling further, like Android.
         interactive: !touchScroller.enabled
         flickDeceleration: Shell.compact ? 2500 : 4000
         maximumFlickVelocity: Shell.compact ? 8000 : 6000
-        cacheBuffer: 900
-        reuseItems: true
         visible: rowsModel.postCount > 0
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
 
-        header: Item {
+        Loader {
+            id: headerLoader
+            y: root.headerHeight
             width: list.width
-            height: root.headerHeight + (headerLoader.item ? headerLoader.height : 0)
-            Loader {
-                id: headerLoader
-                y: root.headerHeight
-                width: parent.width
-                sourceComponent: root.header
-            }
+            sourceComponent: root.header
         }
 
-        footer: Item {
+        Item {
+            id: footer
+            y: tiles.y + tiles.height
             width: list.width
             height: 72
             Spinner {
@@ -637,126 +648,108 @@ Item {
         }
 
         onContentYChanged: {
-            const dy = list.contentY - root._lastContentY;
-            root._lastContentY = list.contentY;
-            if (dy !== 0)
+            // A relayout keeps what is in view in place; that is no scrolling.
+            const dy = root._relayouting ? 0 : list.contentY - root._lastContentY;
+            if (list.contentY !== root._lastContentY)
                 root._pointerMoved = false;
-            root.scrolled(list.contentY - list.originY, dy);
+            root._lastContentY = list.contentY;
+            if (!root._relayouting)
+                root._resizeAnchor = null;
+            root.scrolled(list.contentY, dy);
             root._checkPreload();
         }
         onContentHeightChanged: root._checkPreload()
         onHeightChanged: root._checkPreload()
 
-        delegate: Item {
-            id: row
-            required property int index
-            required property real rowHeight
-            required property int firstIndex
-            required property var tiles
+        GalleryTiles {
+            id: tiles
+            y: root.headerHeight + (headerLoader.item ? headerLoader.height : 0)
             width: list.width
-            height: rowHeight + rowsModel.rowGap
+            height: rowsModel.count > 0 ? rowsModel.totalHeight + rowsModel.rowGap : 0
+            rows: rowsModel
+            viewTop: list.contentY - y
+            viewHeight: list.height
+            sidePadding: root.sidePadding
+            onLayoutRequested: root._relayout()
+            delegate: GalleryTile {
+                id: tile
+                // Set by GalleryTiles: -1 while the tile is spare.
+                property int postIndex: -1
+                // A spare tile that gets another post drops what it kept for the old one.
+                readonly property string _postId: post.id || ""
+                on_PostIdChanged: resetForReuse()
+                readonly property bool isFavorite: Favorites.isFavorite(post)
+                /// The whole post, for anything that acts on it; `post` is the thin tile post.
+                function fullPost() { return rowsModel.postAt(postIndex); }
+                library: root.library && !post.mediaRef
+                dragEnabled: root.dragEnabled && !Shell.compact
+                blurred: root._blacklistedIds[post.id] === true
+                         && root.revealed[post.id] !== true
+                selecting: root.selecting
+                selected: (Selection.revision, Selection.isSelected(root.selectionKey, post.id))
+                favorite: !root.favoritesScope && isFavorite
+                heartFilled: root.favoritesScope || isFavorite
+                boorus: root.showBoorus ? root._boorusOf(post) : []
+                lastViewed: root.lastViewedId !== "" && root.lastViewedId === post.id
+                frontier: postIndex >= 0 && postIndex === root.frontierIndex
+                inTarget: root._quickTargetId !== ""
+                          && QuickAlbum.inAlbum(root._quickTargetId, ViewerSupport.actId(post))
+                targetName: root._quickTarget.name || ""
 
-            function tileFor(postIndex) {
-                for (let i = 0; i < repeater.count; ++i) {
-                    const t = repeater.itemAt(i);
-                    if (t && t.postIndex === postIndex)
-                        return t;
+                Drag.dragType: Drag.Automatic
+                Drag.supportedActions: Qt.CopyAction
+                Drag.proposedAction: Qt.CopyAction
+                Drag.onDragFinished: dropAction => {
+                    Drag.active = false;
+                    // Dropped outside the app (or nowhere) while an original was still not
+                    // on disk: shareFiles has started fetching it.
+                    if (dropAction === Qt.IgnoreAction && tile._missingFiles > 0)
+                        root.notify(qsTr("Getting the original. Drag again in a moment to drop it as a file."));
                 }
-                return null;
-            }
+                property int _missingFiles: 0
 
-            // A fixed pool of tiles per row (the most any row has), bound to this row's tiles by
-            // position, so a reused row keeps its tile items instead of building new ones.
-            Repeater {
-                id: repeater
-                model: rowsModel.maxTilesPerRow
-                delegate: GalleryTile {
-                    id: tile
-                    required property int index
-                    readonly property var slot: index < row.tiles.length ? row.tiles[index] : null
-                    readonly property int postIndex: slot ? slot.index : -1
-                    // A reused row, or a relayout, puts another post in this tile: drop what the
-                    // tile kept for the old one.
-                    readonly property string _postId: slot ? slot.id : ""
-                    on_PostIdChanged: resetForReuse()
-                    readonly property bool isFavorite: slot !== null && Favorites.isFavorite(post)
-                    /// The whole post, for anything that acts on it; `post` is the thin tile post.
-                    function fullPost() { return rowsModel.postAt(postIndex); }
-                    visible: slot !== null
-                    post: slot ? slot.post : ({})
-                    x: root.sidePadding + (slot ? slot.x : 0)
-                    width: slot ? slot.width : 0
-                    height: slot ? slot.height : 0
-                    library: root.library && !post.mediaRef
-                    dragEnabled: root.dragEnabled && !Shell.compact
-                    blurred: slot !== null && root._blacklistedIds[post.id] === true
-                             && root.revealed[post.id] !== true
-                    selecting: root.selecting
-                    selected: slot !== null && (Selection.revision, Selection.isSelected(root.selectionKey, post.id))
-                    favorite: !root.favoritesScope && isFavorite
-                    heartFilled: root.favoritesScope || isFavorite
-                    boorus: root.showBoorus && slot !== null ? root._boorusOf(post) : []
-                    lastViewed: root.lastViewedId !== "" && root.lastViewedId === post.id
-                    frontier: slot !== null && postIndex === root.frontierIndex
-                    inTarget: slot !== null && root._quickTargetId !== ""
-                              && QuickAlbum.inAlbum(root._quickTargetId, ViewerSupport.actId(post))
-                    targetName: root._quickTarget.name || ""
-
-                    Drag.dragType: Drag.Automatic
-                    Drag.supportedActions: Qt.CopyAction
-                    Drag.proposedAction: Qt.CopyAction
-                    Drag.onDragFinished: dropAction => {
-                        Drag.active = false;
-                        // Dropped outside the app (or nowhere) while an original was still not
-                        // on disk: shareFiles has started fetching it.
-                        if (dropAction === Qt.IgnoreAction && tile._missingFiles > 0)
-                            root.notify(qsTr("Getting the original. Drag again in a moment to drop it as a file."));
-                    }
-                    property int _missingFiles: 0
-
-                    onHoveredChanged: root._tileHovered(tile, hovered)
-                    onActiveFocusChanged: root._tileFocused(tile, activeFocus)
-                    onClicked: mods => root._tileClicked(post, mods)
-                    onLongPressed: root._tileLongPressed(post)
-                    onBetterThumbWanted: rowsModel.useBetterThumb(post.id)
-                    onRevealClicked: root.revealRequested(post.id)
-                    onHeartClicked: root.toggleFavorite(fullPost())
-                    onAlbumClicked: anchor => root.tileAlbum(fullPost(), anchor)
-                    onMenuRequested: (mx, my) => {
-                        const full = fullPost();
-                        root._menuPost = full;
-                        root._menuAnchor = tile;
-                        root._menuPoint = Qt.point(mx, my);
-                        menu.show(tile, mx, my, root._menuItems(full));
-                    }
-                    // The posts for albums in this app, plus their original files for other apps
-                    // (a chat, the file manager). Starts once both the drag image and the files
-                    // are ready; the files never wait for the network.
-                    onDragStarted: {
-                        const post = fullPost();
-                        const json = JSON.stringify(root.dragPayload(post));
-                        let image = "", files = null;
-                        // The drag image is the tile scaled down; it stays under the cursor where
-                        // the press grabbed it.
-                        const imageWidth = Math.min(width, 220);
-                        const scale = width > 0 ? imageWidth / width : 1;
-                        const grab = tile.dragPressPosition;
-                        const start = function () {
-                            if (image === "" || files === null)
-                                return;
-                            const data = { "application/x-panbooru-posts": json };
-                            if (files.urls.length > 0)
-                                data["text/uri-list"] = files.urls;
-                            tile._missingFiles = files.missing;
-                            tile.Drag.mimeData = data;
-                            tile.Drag.imageSource = image;
-                            tile.Drag.hotSpot = Qt.point(grab.x * scale, grab.y * scale);
-                            tile.Drag.active = true;
-                        };
-                        Api.shareFiles(root.shareItems(post), function (r) { files = r; start(); });
-                        tile.grabToImage(function (result) { image = result.url; start(); },
-                                         Qt.size(imageWidth, imageWidth * height / width));
-                    }
+                onHoveredChanged: root._tileHovered(tile, hovered)
+                onActiveFocusChanged: root._tileFocused(tile, activeFocus)
+                onClicked: mods => root._tileClicked(post, mods)
+                onLongPressed: root._tileLongPressed(post)
+                onBetterThumbWanted: rowsModel.useBetterThumb(post.id)
+                onRevealClicked: root.revealRequested(post.id)
+                onHeartClicked: root.toggleFavorite(fullPost())
+                onAlbumClicked: anchor => root.tileAlbum(fullPost(), anchor)
+                onMenuRequested: (mx, my) => {
+                    const full = fullPost();
+                    root._menuPost = full;
+                    root._menuAnchor = tile;
+                    root._menuPoint = Qt.point(mx, my);
+                    menu.show(tile, mx, my, root._menuItems(full));
+                }
+                // The posts for albums in this app, plus their original files for other apps
+                // (a chat, the file manager). Starts once both the drag image and the files
+                // are ready; the files never wait for the network.
+                onDragStarted: {
+                    const post = fullPost();
+                    const json = JSON.stringify(root.dragPayload(post));
+                    let image = "", files = null;
+                    // The drag image is the tile scaled down; it stays under the cursor where
+                    // the press grabbed it.
+                    const imageWidth = Math.min(width, 220);
+                    const scale = width > 0 ? imageWidth / width : 1;
+                    const grab = tile.dragPressPosition;
+                    const start = function () {
+                        if (image === "" || files === null)
+                            return;
+                        const data = { "application/x-panbooru-posts": json };
+                        if (files.urls.length > 0)
+                            data["text/uri-list"] = files.urls;
+                        tile._missingFiles = files.missing;
+                        tile.Drag.mimeData = data;
+                        tile.Drag.imageSource = image;
+                        tile.Drag.hotSpot = Qt.point(grab.x * scale, grab.y * scale);
+                        tile.Drag.active = true;
+                    };
+                    Api.shareFiles(root.shareItems(post), function (r) { files = r; start(); });
+                    tile.grabToImage(function (result) { image = result.url; start(); },
+                                     Qt.size(imageWidth, imageWidth * height / width));
                 }
             }
         }

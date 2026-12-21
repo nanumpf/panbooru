@@ -1553,10 +1553,10 @@ private slots:
         };
         const auto names = [&](const QString &id) { return badge(id)->property("names").toString(); };
         // A search on one booru shows none.
-        QVERIFY(!badge("202")->isVisible());
+        QVERIFY(!badge("202"));
 
         g->setProperty("showBoorus", true);
-        QTRY_VERIFY(badge("202")->isVisible());
+        QTRY_VERIFY(badge("202") && badge("202")->isVisible());
         QCOMPARE(icon("202"), QString("Gelbooru"));
         QCOMPARE(count("202"), QString());
         QCOMPARE(icon("safebooru.org:8"), QString("Safebooru"));
@@ -1566,12 +1566,13 @@ private slots:
         QCOMPARE(names("safebooru.org:7"), QString("Gelbooru, Safebooru, tbib.org"));
 
         // Right of the selection badge.
-        QCOMPARE(badge("202")->x(), 8.0);
+        const auto left = [&] { return badge("202")->mapToItem(tile(g, "202"), {0, 0}).x(); };
+        QCOMPARE(left(), 8.0);
         tile(g, "202")->setProperty("selected", true);
-        QCOMPARE(badge("202")->x(), 36.0);
+        QCOMPARE(left(), 36.0);
 
         g->setProperty("showBoorus", false);
-        QTRY_VERIFY(!badge("202")->isVisible());
+        QTRY_VERIFY(!badge("202"));
         QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::remove,
                       QString("safebooru.org")).ok);
     }

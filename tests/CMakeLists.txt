@@ -47,6 +47,7 @@ target_link_libraries(bench_viewerswipe PRIVATE panbooru_appplugin Qt6::Quick)
 target_link_libraries(bench_collection PRIVATE panbooru_appplugin Qt6::Quick)
 
 # Loads the real Panbooru QML module (gallery relayout while resizing).
+target_link_libraries(tst_galleryresize PRIVATE panbooru_appplugin Qt6::Quick)
 target_link_libraries(bench_galleryresize PRIVATE panbooru_appplugin Qt6::Quick)
 
 # Loads the real Panbooru QML module (wheel scrolling on a spring).

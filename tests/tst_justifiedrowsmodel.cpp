@@ -63,28 +63,6 @@ private slots:
                  m.postAt(tile.value("index").toInt()).value("id").toString());
     }
 
-    void tilePoolOnlyGrows()
-    {
-        JustifiedRowsModel m;
-        QSignalSpy spy(&m, &JustifiedRowsModel::maxTilesPerRowChanged);
-        m.setGeometry(1200, 190);
-        m.setPosts(posts(30, 300, 600)); // tall posts: many per row
-        const int wide = m.maxTilesPerRow();
-        QVERIFY(wide > 1);
-        int most = 0;
-        for (int r = 0; r < m.rowCount(); ++r)
-            most = std::max(most, int(tilesOf(m, r).size()));
-        QCOMPARE(wide, most);
-        const int signals_ = int(spy.count());
-        // Fewer tiles per row afterwards: the pool keeps its size and says nothing.
-        m.setPosts(posts(30, 900, 300));
-        QCOMPARE(m.maxTilesPerRow(), wide);
-        QCOMPARE(int(spy.count()), signals_);
-        // The same list again: no change either.
-        m.setPosts(posts(30, 300, 600));
-        QCOMPARE(int(spy.count()), signals_);
-    }
-
     // Dragging the sidebar edge or the size slider lays out the same posts many times a second:
     // the rows that stay change in place (the view keeps their delegates), and rows come or go
     // only at the end. A reset would rebuild every row and tile on each step.

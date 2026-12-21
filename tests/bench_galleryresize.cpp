@@ -6,14 +6,19 @@
 
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
+#include <QMutex>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScreen>
 #include <QTemporaryDir>
+#include <QTimer>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <memory>
@@ -67,22 +72,55 @@ class BenchGalleryResize : public QObject
         return out;
     }
 
-    /// One step: apply the change, lay out (called here, so the step is measured however the
-    /// gallery schedules it; a second call finds nothing to do), draw a frame. Returns ms per step over `steps` steps.
-    double measure(const char *property, double from, double step, int steps)
+    struct Times
     {
+        QList<double> layout; ///< ms for the change and what it posts (bindings)
+        QList<double> total;  ///< the same plus the frame: relayout, sync and render
+    };
+
+    static double at(QList<double> values, double quantile)
+    {
+        std::sort(values.begin(), values.end());
+        return values.isEmpty() ? 0 : values[qsizetype(quantile * double(values.size() - 1))];
+    }
+
+    static void print(const char *name, const Times &t)
+    {
+        std::printf("galleryresize %-22s change p50 %5.2f p95 %5.2f max %5.2f   "
+                    "frame p50 %5.2f p95 %5.2f max %5.2f ms   (budget 8.3)%s\n",
+                    name, at(t.layout, 0.5), at(t.layout, 0.95), at(t.layout, 1),
+                    at(t.total, 0.5), at(t.total, 0.95), at(t.total, 1),
+                    at(t.total, 0.95) > 8.3 ? "   OVER" : "");
+    }
+
+    void change(const char *property, double value)
+    {
+        if (QByteArray(property) == "width")
+            m_window->contentItem()->childItems().constFirst()->setWidth(value);
+        else
+            m_gallery->setProperty(property, value);
+    }
+
+    /// One step: apply the change, draw a frame (which lays out first).
+    Times measure(const char *property, double from, double step, int steps)
+    {
+        Times out;
         QElapsedTimer timer;
-        timer.start();
         for (int i = 0; i < steps; ++i) {
-            if (QByteArray(property) == "width")
-                m_window->setWidth(int(from + step * i));
-            else
-                m_gallery->setProperty(property, from + step * i);
-            QMetaObject::invokeMethod(m_gallery, "_relayout");
+            timer.start();
+            change(property, from + step * i);
             QCoreApplication::processEvents();
+            out.layout.append(timer.nsecsElapsed() / 1e6);
             m_window->grabWindow();
+            out.total.append(timer.nsecsElapsed() / 1e6);
         }
-        return timer.nsecsElapsed() / 1e6 / steps;
+        return out;
+    }
+
+    void scrollToMiddle()
+    {
+        QMetaObject::invokeMethod(m_gallery, "scrollToIndex", Q_ARG(QVariant, 5000));
+        QTest::qWait(300);
     }
 
 private slots:
@@ -106,14 +144,14 @@ private slots:
         component.setData("import QtQuick\nimport Panbooru\n"
                           "Window { width: 1400; height: 1000; visible: true\n"
                           "  property alias gallery: gallery\n"
-                          "  Gallery { id: gallery; anchors.fill: parent; rowHeight: 190\n"
+                          "  Gallery { id: gallery; width: 1400; height: parent.height; rowHeight: 190\n"
                           "    source: 'album' } }",
                           QUrl::fromLocalFile(m_dir.filePath("test.qml")));
         m_window.reset(qobject_cast<QQuickWindow *>(component.create()));
         QVERIFY2(m_window, qPrintable(component.errorString()));
         QVERIFY(QTest::qWaitForWindowExposed(m_window.get()));
         m_gallery = m_window->property("gallery").value<QObject *>();
-        m_gallery->setProperty("posts", posts(2000));
+        m_gallery->setProperty("posts", posts(10000));
         QTest::qWait(300);
     }
 
@@ -129,19 +167,75 @@ private slots:
     void resize()
     {
         measure("width", 1400, -3, 5); // warm up
-        QTest::qWait(200);
-        decodes = 0;
-        const double width = measure("width", 1400, -3, 100);
-        QTest::qWait(200);
-        const double widthDecodes = decodes / 100.0;
-        decodes = 0;
-        const double rows = measure("rowHeight", 190, 1, 100);
-        QTest::qWait(200);
-        const double rowDecodes = decodes / 100.0;
-        std::printf("galleryresize width step %6.2f ms   row height step %6.2f ms   (budget 8.3)\n",
-                    width, rows);
-        std::printf("galleryresize thumbnail decodes per step: width %5.1f   row height %5.1f\n",
-                    widthDecodes, rowDecodes);
+        for (const bool middle : {false, true}) {
+            if (middle)
+                scrollToMiddle();
+            QTest::qWait(200);
+            decodes = 0;
+            print(middle ? "width, scrolled" : "width, top", measure("width", 1400, -3, 100));
+            QTest::qWait(200);
+            const double widthDecodes = decodes / 100.0;
+            change("width", 1400);
+            QTest::qWait(200);
+            decodes = 0;
+            print(middle ? "row height, scrolled" : "row height, top",
+                  measure("rowHeight", 190, 1, 100));
+            QTest::qWait(200);
+            const double rowDecodes = decodes / 100.0;
+            print(middle ? "smaller rows, scrolled" : "smaller rows, top",
+                  measure("rowHeight", 290, -1.8, 100));
+            change("rowHeight", 190);
+            QTest::qWait(200);
+            std::printf("galleryresize thumbnail decodes per step: width %5.1f   row height %5.1f\n",
+                        widthDecodes, rowDecodes);
+        }
+    }
+
+    /// Real frames: a step per frame on the screen's own render loop. Offscreen has none, so run
+    /// `QT_QPA_PLATFORM=cocoa build/dev/tests/bench_galleryresize onScreen` (leave the window
+    /// uncovered: the system slows down a hidden one).
+    void onScreen()
+    {
+        if (QGuiApplication::platformName() == QLatin1String("offscreen"))
+            QSKIP("needs a screen");
+        scrollToMiddle();
+        for (const char *property : {"width", "rowHeight"}) {
+            const bool width = QByteArray(property) == "width";
+            QList<double> intervals;
+            QElapsedTimer timer;
+            QMutex mutex;
+            const auto swapped = connect(
+                m_window.get(), &QQuickWindow::frameSwapped, this,
+                [&] {
+                    const QMutexLocker lock(&mutex);
+                    if (timer.isValid())
+                        intervals.append(timer.nsecsElapsed() / 1e6);
+                    timer.start();
+                },
+                Qt::DirectConnection);
+            int step = 0;
+            const auto next = connect(m_window.get(), &QQuickWindow::afterAnimating, this, [&] {
+                const int i = step++ % 200;
+                const int back = i < 100 ? i : 200 - i;
+                change(property, width ? 1400 - 3 * back : 190 + back);
+                m_window->update();
+            });
+            m_window->update();
+            QEventLoop loop; // not qWait, which sleeps between passes
+            QTimer::singleShot(4000, &loop, &QEventLoop::quit);
+            loop.exec();
+            disconnect(next);
+            disconnect(swapped);
+            const QMutexLocker lock(&mutex);
+            const double hz = m_window->screen()->refreshRate();
+            const auto late = std::count_if(intervals.cbegin(), intervals.cend(),
+                                            [&](double ms) { return ms > 1500.0 / hz; });
+            std::printf("galleryresize on screen, %-9s %5.1f fps of %.0f   interval p50 %5.2f "
+                        "p95 %5.2f p99 %5.2f max %5.2f ms   late %d of %d\n",
+                        property, double(intervals.size()) / 4.0, hz, at(intervals, 0.5),
+                        at(intervals, 0.95), at(intervals, 0.99), at(intervals, 1), int(late),
+                        int(intervals.size()));
+        }
     }
 };
 

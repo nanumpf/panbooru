@@ -2,6 +2,7 @@
 
 #include <QAbstractListModel>
 #include <QQmlEngine>
+#include <QRectF>
 #include <QSizeF>
 #include <QVariantList>
 #include <QVariantMap>
@@ -9,23 +10,15 @@
 
 #include "core/galleryLayout.h"
 
-/// Gallery layout as a list of justified rows. Feed it posts and a width; a `ListView` of row
-/// delegates virtualizes naturally, with tiles positioned inside each row.
+/// Gallery layout as a list of justified rows. Feed it posts and a width; GalleryTiles places a
+/// tile per post in and around the view from it.
 ///
 ///   JustifiedRowsModel {
 ///       id: rows
 ///       containerWidth: Math.max(width, 320)   // clamped to >= 320 like the web client
 ///       targetHeight: 190                      // row height; the last row keeps it
 ///   }
-///   ListView {
-///       model: rows
-///       delegate: Item {
-///           y/height: from model.rowHeight; tiles via model.tiles
-///           Repeater { model: tiles
-///               Tile { x: modelData.x; width: modelData.width; height: modelData.height
-///                      post: rows.postAt(modelData.index) } }
-///       }
-///   }
+///   GalleryTiles { rows: rows; ... }
 ///
 /// Properties
 ///   posts            QVariantList of {id, width, height, ...}. Assigning replaces everything
@@ -45,8 +38,6 @@
 ///   size (logical px) to decode the thumbnail at. A post keeps it while its tile only changes a
 ///   little, in whichever row it sits, so a resize finds the thumbnail in the image cache. Enough to draw a tile and look up its favorite, selection and
 ///   album state; anything that acts on the post (favorite, album, drag) takes `postAt(index)`.
-/// maxTilesPerRow: the most tiles any row has had; it only grows, so row delegates can keep that
-///   many tile items and a reused row keeps its tiles.
 /// Methods
 ///   setPosts(list), appendPosts(list), clear(), setGeometry(width, targetHeight) (one reset)
 ///   updatePosts(list) -> replaces the posts with these ids in place; unknown ids are ignored. No
@@ -57,6 +48,7 @@
 ///       copy. Nothing happens when it has them already.
 ///   postAt(index) -> the original post map ({} if out of range); indexOfId(id) -> index or -1
 ///   rowForIndex(i) -> row or -1;  indexAt(x, y) -> post index at content position or -1
+///   tileRect(id) -> the post's tile in content coordinates (empty if unknown)
 ///   anchorFor(contentY) -> {id, offset} ({id: ""} when none): the first tile whose bottom is
 ///       below contentY + anchorInset and where its top sits relative to that line.
 ///   contentYForAnchor(id, offset) -> contentY that restores the anchor, NaN if id unknown.
@@ -65,8 +57,7 @@
 /// Anchoring recipe: before changing width/target/thumbnail size call `anchorFor(flick.contentY)`,
 /// change the model, then set `flick.contentY = contentYForAnchor(anchor.id, anchor.offset)`.
 /// Width or size changes keep the rows that stay (dataChanged) and insert or remove rows at the end
-/// only, so a view keeps its delegates; new posts (`posts`) reset the model; appends keep
-/// delegates of earlier rows.
+/// only; new posts (`posts`) reset the model; appends keep the earlier rows.
 class JustifiedRowsModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -81,7 +72,6 @@ class JustifiedRowsModel : public QAbstractListModel
     Q_PROPERTY(int postCount READ postCount NOTIFY postsChanged)
     Q_PROPERTY(double totalHeight READ totalHeight NOTIFY totalHeightChanged)
     Q_PROPERTY(double rowGap READ rowGap CONSTANT)
-    Q_PROPERTY(int maxTilesPerRow READ maxTilesPerRow NOTIFY maxTilesPerRowChanged)
 
 public:
     enum Roles {
@@ -109,7 +99,14 @@ public:
     int postCount() const { return int(m_posts.size()); }
     double totalHeight() const { return m_layout.totalHeight(); }
     double rowGap() const { return panbooru::core::thumbnailGap; }
-    int maxTilesPerRow() const { return m_maxTilesPerRow; }
+
+    // For GalleryTiles, which places the tiles.
+    const panbooru::core::GalleryLayout &layout() const { return m_layout; }
+    const QVariantMap &thinPost(int index) const { return m_thin[index]; }
+    /// The size to decode the post's thumbnail at for a tile of this size (kept per post).
+    QSizeF decodeSize(int index, const QSizeF &tile) const;
+    /// The thin tile post with its decode size, as a tile gets it.
+    QVariantMap tilePost(int index, const QSizeF &decode) const;
 
     Q_INVOKABLE void appendPosts(const QVariantList &posts);
     Q_INVOKABLE void updatePosts(const QVariantList &posts);
@@ -119,6 +116,7 @@ public:
     Q_INVOKABLE QVariantMap postAt(int index) const;
     Q_INVOKABLE int indexOfId(const QString &id) const;
     Q_INVOKABLE int rowForIndex(int index) const;
+    Q_INVOKABLE QRectF tileRect(const QString &id) const;
     Q_INVOKABLE int indexAt(double x, double y) const;
     Q_INVOKABLE QVariantMap anchorFor(double contentY) const;
     Q_INVOKABLE double contentYForAnchor(const QString &id, double offset) const;
@@ -132,21 +130,17 @@ signals:
     void anchorInsetChanged();
     void countChanged();
     void totalHeightChanged();
-    void maxTilesPerRowChanged();
 
 private:
     static QList<panbooru::core::GalleryPost> convert(const QVariantList &posts);
     static QVariantMap thin(const QVariantMap &post);
     void relayout(const std::function<bool()> &change);
     void reflow(const std::function<bool()> &change);
-    void growTilePool();
-    void updateDecodeSizes(int fromRow);
 
     panbooru::core::GalleryLayout m_layout;
     QVariantList m_posts;
     QList<QVariantMap> m_thin; ///< thin tile post per post, parallel to m_posts
-    QList<QSizeF> m_decode;    ///< thumbnail decode size per post (logical px), parallel too
-    int m_maxTilesPerRow = 0;
+    mutable QList<QSizeF> m_decode; ///< thumbnail decode size per shown post (logical px)
     int m_rowCount = 0;
     double m_anchorInset = panbooru::core::GalleryLayout::defaultAnchorInset;
 };
