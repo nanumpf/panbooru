@@ -81,7 +81,9 @@ Left to right, desktop (not compact):
    - the pinned filter items,
    - the filter button (sliders icon),
    - the search button (magnifier icon; fills with the pending color while the draft differs from
-     the applied search; same rule as today's Search button).
+     the applied search; same rule as today's Search button). A 4 px gap separates it from the
+     filter button, so the two filled circles never touch when the list is open and a search
+     is pending.
 
 Removed from the row: the "Search" text button, the "Blacklist on/off" pill, the separator, the
 gallery options button, the booru chip at the field's left, and the opaque backing behind the row
