@@ -12,6 +12,7 @@ constexpr auto advanceKey = "quick/advance";
 constexpr auto safeDefaultKey = "panbooru-safe-mode-default";
 constexpr auto squareTilesKey = "panbooru-square-tiles";
 constexpr auto developerModeKey = "panbooru-developer-mode";
+constexpr auto searchPinsKey = "panbooru-search-pins";
 
 bool isCollectionsMode(const QString &mode)
 {
@@ -26,6 +27,16 @@ int clamped(const char *key, int fallback, int lo, int hi)
     return ok ? std::clamp(v, lo, hi) : fallback;
 }
 
+/// The known filter keys in `pins`, once each, in the fixed order.
+QStringList normalisedPins(const QStringList &pins)
+{
+    QStringList out;
+    for (const QString &key : Prefs::kSearchFilterKeys)
+        if (pins.contains(key))
+            out << key;
+    return out;
+}
+
 bool flag(const char *key, bool fallback)
 {
     const QSettings s;
@@ -35,6 +46,10 @@ bool flag(const char *key, bool fallback)
     return !(v == QLatin1String("0") || v == QLatin1String("false"));
 }
 } // namespace
+
+const QStringList Prefs::kSearchFilterKeys{
+    QStringLiteral("rating"), QStringLiteral("media"), QStringLiteral("posted"),
+    QStringLiteral("order"),  QStringLiteral("booru"), QStringLiteral("blacklist")};
 
 int Prefs::rowHeight() const
 {
@@ -68,6 +83,13 @@ QString Prefs::blacklistCollectionsMode() const
 {
     const QString mode = QSettings().value(QLatin1String(kBlacklistCollectionsModeKey)).toString();
     return isCollectionsMode(mode) ? mode : QStringLiteral("blur");
+}
+QStringList Prefs::searchPins() const
+{
+    const QSettings s;
+    if (!s.contains(QLatin1String(searchPinsKey)))
+        return {QStringLiteral("rating"), QStringLiteral("order")};
+    return normalisedPins(s.value(QLatin1String(searchPinsKey)).toStringList());
 }
 
 void Prefs::setRowHeight(int v)
@@ -119,6 +141,14 @@ void Prefs::setBlacklistCollectionsMode(const QString &mode)
         return;
     set(QLatin1String(kBlacklistCollectionsModeKey), mode);
     emit blacklistCollectionsModeChanged();
+}
+void Prefs::setSearchPins(const QStringList &pins)
+{
+    const QStringList next = normalisedPins(pins);
+    if (next == searchPins())
+        return;
+    set(QLatin1String(searchPinsKey), next);
+    emit searchPinsChanged();
 }
 
 QVariant Prefs::get(const QString &key, const QVariant &fallback) const

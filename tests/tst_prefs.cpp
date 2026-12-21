@@ -1,6 +1,8 @@
 // Prefs keys that other parts of the app rely on.
 
+#include "motion.h"
 #include "prefs.h"
+#include "reducedmotion.h"
 
 #include <QSettings>
 #include <QStandardPaths>
@@ -60,6 +62,49 @@ private slots:
         QCOMPARE(spy.count(), 1);
         prefs.setDeveloperMode(false);
         QVERIFY(!prefs.developerMode());
+    }
+
+    void searchPins()
+    {
+        Prefs prefs;
+        QCOMPARE(prefs.searchPins(), QStringList({"rating", "order"}));
+        QSignalSpy spy(&prefs, &Prefs::searchPinsChanged);
+        prefs.setSearchPins({"blacklist", "nonsense", "media", "media"});
+        QCOMPARE(prefs.searchPins(), QStringList({"media", "blacklist"}));
+        prefs.setSearchPins({"blacklist", "media"});
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(QSettings().value("panbooru-search-pins").toStringList(),
+                 QStringList({"media", "blacklist"}));
+        prefs.setSearchPins({});
+        QCOMPARE(prefs.searchPins(), QStringList()); // empty is a choice, not "use the default"
+    }
+
+    void searchPinsSurviveBadStoredValues()
+    {
+        Prefs prefs;
+        QSettings().setValue("panbooru-search-pins", QStringLiteral("order"));
+        QCOMPARE(prefs.searchPins(), QStringList({"order"}));
+        QSettings().setValue("panbooru-search-pins", 42);
+        QCOMPARE(prefs.searchPins(), QStringList());
+        QSettings().setValue("panbooru-search-pins",
+                             QStringList({"order", "bogus", "rating", "order"}));
+        QCOMPARE(prefs.searchPins(), QStringList({"rating", "order"}));
+        QSettings().remove("panbooru-search-pins");
+        QCOMPARE(prefs.searchPins(), QStringList({"rating", "order"}));
+    }
+
+    void motionOffWhenReduced()
+    {
+        Motion motion;
+        QSignalSpy spy(&motion, &Motion::reducedChanged);
+        motion.setForceReduced(true);
+        motion.setForceReduced(true);
+        QVERIFY(motion.reduced());
+        QCOMPARE(motion.ms(260), 0);
+        motion.setForceReduced(false);
+        const bool system = panbooru::app::systemReducedMotion();
+        QCOMPARE(motion.ms(260), system ? 0 : 260);
+        QCOMPARE(spy.count(), system ? 0 : 2);
     }
 };
 

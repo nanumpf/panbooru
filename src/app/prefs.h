@@ -23,6 +23,9 @@
 ///     "blacklist/collectionsMode")   how albums and favorites treat blacklisted posts
 ///     (docs/features/tag-blacklist.md, "In albums and favorites"); any other stored value reads
 ///     as "blur"
+///   searchPins (list of "rating", "media", "posted", "order", "booru", "blacklist", default
+///     rating and order, "panbooru-search-pins")   filters pinned to the search pill; always
+///     known keys only, once each, in that order
 class Prefs : public QObject
 {
     Q_OBJECT
@@ -39,8 +42,12 @@ class Prefs : public QObject
         bool developerMode READ developerMode WRITE setDeveloperMode NOTIFY developerModeChanged)
     Q_PROPERTY(QString blacklistCollectionsMode READ blacklistCollectionsMode WRITE
                    setBlacklistCollectionsMode NOTIFY blacklistCollectionsModeChanged)
+    Q_PROPERTY(QStringList searchPins READ searchPins WRITE setSearchPins NOTIFY searchPinsChanged)
 public:
     static constexpr auto kBlacklistCollectionsModeKey = "blacklist/collectionsMode";
+
+    /// The filter keys, in the order they are always shown.
+    static const QStringList kSearchFilterKeys;
 
     explicit Prefs(QObject *parent = nullptr) : QObject(parent) {}
 
@@ -52,6 +59,7 @@ public:
     bool squareTiles() const;
     bool developerMode() const;
     QString blacklistCollectionsMode() const;
+    QStringList searchPins() const;
     void setRowHeight(int v);
     void setSidebarWidth(int v);
     void setAlbumsFolded(bool v);
@@ -61,6 +69,7 @@ public:
     void setDeveloperMode(bool v);
     /// Ignores anything but "blur", "hide" and "show".
     void setBlacklistCollectionsMode(const QString &mode);
+    void setSearchPins(const QStringList &pins);
 
     Q_INVOKABLE QVariant get(const QString &key, const QVariant &fallback = {}) const;
     Q_INVOKABLE void set(const QString &key, const QVariant &value);
@@ -75,4 +84,5 @@ signals:
     void squareTilesChanged();
     void developerModeChanged();
     void blacklistCollectionsModeChanged();
+    void searchPinsChanged();
 };
