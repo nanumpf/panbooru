@@ -157,22 +157,22 @@ private slots:
                     QVERIFY(right <= width + 1e-6);
             }
         };
-        for (const double width : {1199.0, 1050.0, 901.0, 1300.0, 1499.0}) {
+        for (const double width : {1199.0, 1100.0, 1021.0, 1300.0, 1379.0}) {
             QVERIFY(layout.setContainerWidth(width, 200));
             check(width);
         }
         // Pages that load meanwhile get rows like the others'.
         GalleryLayout paged = layoutOf(posts.mid(0, 250), 1200, 150);
-        paged.setContainerWidth(1000);
+        paged.setContainerWidth(1050);
         paged.append(posts.mid(250));
-        layout.setContainerWidth(1000);
+        layout.setContainerWidth(1050);
         QVERIFY(sameRows(paged.rows(), layout.rows()));
         // Back again: exactly as it was.
         layout.setContainerWidth(1200);
         QVERIFY(sameRows(layout.rows(), before));
         // Too far off: filled anew.
-        layout.setContainerWidth(899);
-        QVERIFY(sameRows(layout.rows(), layoutOf(posts, 899, 150).rows()));
+        layout.setContainerWidth(1019);
+        QVERIFY(sameRows(layout.rows(), layoutOf(posts, 1019, 150).rows()));
     }
 
     // Rows filled anew start at the post in view, so few posts near it change rows per step.

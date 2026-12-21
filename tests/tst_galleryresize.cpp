@@ -183,7 +183,7 @@ private slots:
         const double top = tileRect(id)["top"].toDouble();
         m_gallery->setProperty("scrolledBy", 0);
         const double right = tileRect(id + 1)["left"].toDouble();
-        for (int width = 1400; width > 1100; width -= 7) {
+        for (int width = 1400; width > 1210; width -= 7) {
             m_gallery->setWidth(width);
             frame();
             QCOMPARE(tileRect(id + 1)["top"].toDouble(), tileRect(id)["top"].toDouble());
@@ -200,7 +200,7 @@ private slots:
             QVERIFY(r["top"].toDouble() <= 8.01);
             QVERIFY(r["top"].toDouble() + r["height"].toDouble() >= 7.99);
         }
-        // Past 25% narrower the rows were filled anew, from that post on.
+        // Past 15% narrower the rows were filled anew, from that post on.
         QVERIFY(qAbs(tileRect(id)["left"].toDouble() - 26) < 0.01);
         checkView();
         m_gallery->setWidth(1400);

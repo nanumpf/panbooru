@@ -25,7 +25,7 @@
 ///                    (use `setPosts`/binding for a new search); extra fields are kept for
 ///                    `postAt`. Use `appendPosts` for infinite scroll.
 ///   containerWidth   layout width in px (values below 320 are raised to 320).
-///   targetHeight     row height in px. A new width scales the rows, so they can be up to 25% off it
+///   targetHeight     row height in px. A new width scales the rows, so they can be up to 15% off it
 ///                    (GalleryLayout::keepRowsWithin).
 ///   anchorInset      px below the viewport top where the scroll anchor line sits (default 8).
 ///   count            number of rows. postCount: number of posts. totalHeight: content height.

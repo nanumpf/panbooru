@@ -65,7 +65,7 @@ public:
     static constexpr double defaultAnchorInset = 8;
 
     /// How far a width may be from the one the rows were filled for before they are filled anew.
-    static constexpr double keepRowsWithin = 0.25;
+    static constexpr double keepRowsWithin = 0.15;
 
     double containerWidth() const { return m_containerWidth; }
     double targetHeight() const { return m_targetHeight; }
