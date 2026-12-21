@@ -107,3 +107,7 @@ Found independent of any feature. Two are fixed; the other four are still real (
 - Proposed in the first list but not yet discussed: followed tags with an inbox, near-duplicate
   detection (the pipeline is sketched in [visual-search](visual-search.md)), personal tags and notes,
   smart albums.
+- Noted for later (21 December 2026): a plain-language query language, where a search reads as a
+  sentence: "top scoring videos rated general, from the past week, on Gelbooru, ignoring the
+  blacklist". It came up as a design for the filter controls; the owner didn't want grammar as a GUI
+  but liked it as something to type.
