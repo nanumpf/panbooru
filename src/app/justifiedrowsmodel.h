@@ -61,7 +61,9 @@
 ///       of `id` below `topInset`, NaN if unknown (use when following the viewer's post).
 /// Anchoring recipe: before changing width/target/thumbnail size call `anchorFor(flick.contentY)`,
 /// change the model, then set `flick.contentY = contentYForAnchor(anchor.id, anchor.offset)`.
-/// Width or size changes reset the model; appends keep delegates of earlier rows.
+/// Width or size changes keep the rows that stay (dataChanged) and insert or remove rows at the end
+/// only, so a view keeps its delegates; new posts (`posts`) reset the model; appends keep
+/// delegates of earlier rows.
 class JustifiedRowsModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -133,6 +135,7 @@ private:
     static QList<panbooru::core::GalleryPost> convert(const QVariantList &posts);
     static QVariantMap thin(const QVariantMap &post);
     void relayout(const std::function<bool()> &change);
+    void reflow(const std::function<bool()> &change);
     void growTilePool();
 
     panbooru::core::GalleryLayout m_layout;

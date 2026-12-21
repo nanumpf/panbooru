@@ -85,6 +85,57 @@ private slots:
         QCOMPARE(int(spy.count()), signals_);
     }
 
+    // Dragging the sidebar edge or the size slider lays out the same posts many times a second:
+    // the rows that stay change in place (the view keeps their delegates), and rows come or go
+    // only at the end. A reset would rebuild every row and tile on each step.
+    void geometryChangesRowsInPlace()
+    {
+        JustifiedRowsModel m;
+        m.setGeometry(1200, 190);
+        m.setPosts(posts(60));
+        const int before = m.rowCount();
+        QSignalSpy reset(&m, &QAbstractItemModel::modelReset);
+        QSignalSpy removed(&m, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy inserted(&m, &QAbstractItemModel::rowsInserted);
+        QSignalSpy changed(&m, &QAbstractItemModel::dataChanged);
+        QSignalSpy count(&m, &JustifiedRowsModel::countChanged);
+
+        m.setGeometry(1200, 260); // taller rows: fewer tiles each, more rows
+        const int taller = m.rowCount();
+        QVERIFY(taller > before);
+        QCOMPARE(reset.count(), 0);
+        QCOMPARE(removed.count(), 0);
+        QCOMPARE(inserted.count(), 1);
+        QCOMPARE(inserted.first().at(1).toInt(), before);
+        QCOMPARE(inserted.first().at(2).toInt(), taller - 1);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(changed.first().at(0).toModelIndex().row(), 0);
+        QCOMPARE(changed.first().at(1).toModelIndex().row(), before - 1);
+        QCOMPARE(count.count(), 1);
+
+        m.setContainerWidth(1800); // wider: fewer rows
+        const int wider = m.rowCount();
+        QVERIFY(wider < taller);
+        QCOMPARE(reset.count(), 0);
+        QCOMPARE(removed.count(), 1);
+        QCOMPARE(removed.first().at(1).toInt(), wider);
+        QCOMPARE(removed.first().at(2).toInt(), taller - 1);
+        QCOMPARE(changed.count(), 2);
+        QCOMPARE(changed.last().at(1).toModelIndex().row(), wider - 1);
+
+        // Every post is still shown once, in order.
+        int next = 0;
+        for (int r = 0; r < m.rowCount(); ++r)
+            for (const QVariant &tile : tilesOf(m, r))
+                QCOMPARE(tile.toMap().value("index").toInt(), next++);
+        QCOMPARE(next, 60);
+
+        // Nothing changes: nothing is said.
+        m.setTargetHeight(260);
+        m.setContainerWidth(1800);
+        QCOMPARE(changed.count(), 2);
+    }
+
     // A Multi-Booru tile that gained a copy: only its row says that it changed.
     void updatesPostsInPlace()
     {

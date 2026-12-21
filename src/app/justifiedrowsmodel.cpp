@@ -113,6 +113,35 @@ void JustifiedRowsModel::relayout(const std::function<bool()> &change)
         emit totalHeightChanged();
 }
 
+void JustifiedRowsModel::reflow(const std::function<bool()> &change)
+{
+    const double heightBefore = m_layout.totalHeight();
+    const int rowsBefore = m_rowCount;
+    if (!change())
+        return;
+    // The same posts in new rows: rows that still exist change in place, so the view keeps their
+    // delegates and tiles; only the rows past the end come or go.
+    const int rowsAfter = int(m_layout.rowCount());
+    if (rowsAfter < rowsBefore) {
+        beginRemoveRows({}, rowsAfter, rowsBefore - 1);
+        m_rowCount = rowsAfter;
+        endRemoveRows();
+    }
+    growTilePool();
+    const int kept = std::min(rowsBefore, rowsAfter);
+    if (kept > 0)
+        emit dataChanged(index(0), index(kept - 1));
+    if (rowsAfter > rowsBefore) {
+        beginInsertRows({}, rowsBefore, rowsAfter - 1);
+        m_rowCount = rowsAfter;
+        endInsertRows();
+    }
+    if (rowsBefore != m_rowCount)
+        emit countChanged();
+    if (heightBefore != m_layout.totalHeight())
+        emit totalHeightChanged();
+}
+
 void JustifiedRowsModel::setPosts(const QVariantList &posts)
 {
     relayout([&] {
@@ -146,7 +175,7 @@ void JustifiedRowsModel::setContainerWidth(double width)
     // The reset only happens when the clamped width actually differs.
     if (std::max(width, panbooru::core::GalleryLayout::minContainerWidth) == before)
         return;
-    relayout([&] { return m_layout.setContainerWidth(width); });
+    reflow([&] { return m_layout.setContainerWidth(width); });
     emit containerWidthChanged();
 }
 
@@ -154,7 +183,7 @@ void JustifiedRowsModel::setTargetHeight(double height)
 {
     if (height == m_layout.targetHeight())
         return;
-    relayout([&] { return m_layout.setTargetHeight(height); });
+    reflow([&] { return m_layout.setTargetHeight(height); });
     emit targetHeightChanged();
 }
 
@@ -165,8 +194,7 @@ void JustifiedRowsModel::setGeometry(double width, double targetHeight)
     const bool heightChanges = targetHeight != m_layout.targetHeight();
     if (!widthChanges && !heightChanges)
         return;
-    relayout([&] {
-        // Both setters relayout; the model is already inside one reset.
+    reflow([&] {
         const bool a = m_layout.setContainerWidth(width);
         const bool b = m_layout.setTargetHeight(targetHeight);
         return a || b;

@@ -128,23 +128,15 @@ Item {
             restoreAnchor(anchor);
     }
 
-    Timer {
-        id: relayoutTimer
-        interval: 45
-        onTriggered: root._relayout()
-    }
-
-    onLayoutWidthChanged: if (_laidOut) relayoutTimer.restart()
-    onRowHeightChanged: if (_laidOut) relayoutTimer.restart()
+    // Follows a drag of the sidebar edge or the size slider step by step: the rows change in
+    // place (JustifiedRowsModel), and several changes before the next frame lay out once.
+    onLayoutWidthChanged: if (_laidOut) Qt.callLater(_relayout)
+    onRowHeightChanged: if (_laidOut) Qt.callLater(_relayout)
 
     function _syncPosts() {
         const list = posts || [];
         const n = list.length;
-        if (!_laidOut) {
-            _laidOut = true;
-            rowsModel.containerWidth = layoutWidth;
-            rowsModel.targetHeight = rowHeight;
-        }
+        _laidOut = true;
         if (n === 0) {
             if (_appliedCount > 0)
                 rowsModel.clear();
@@ -154,6 +146,8 @@ Item {
                 rowsModel.appendPosts(list.slice(_appliedCount));
         } else {
             const anchor = _appliedCount > 0 ? captureAnchor() : null;
+            // New posts take the current geometry, not one a relayout has yet to apply.
+            rowsModel.setGeometry(layoutWidth, rowHeight);
             rowsModel.posts = list;
             if (anchor)
                 restoreAnchor(anchor);
@@ -671,15 +665,6 @@ Item {
                 return null;
             }
 
-            // A reused row shows other posts: drop what its tiles kept for the old ones.
-            ListView.onReused: {
-                for (let i = 0; i < repeater.count; ++i) {
-                    const t = repeater.itemAt(i);
-                    if (t)
-                        t.resetForReuse();
-                }
-            }
-
             // A fixed pool of tiles per row (the most any row has), bound to this row's tiles by
             // position, so a reused row keeps its tile items instead of building new ones.
             Repeater {
@@ -690,6 +675,10 @@ Item {
                     required property int index
                     readonly property var slot: index < row.tiles.length ? row.tiles[index] : null
                     readonly property int postIndex: slot ? slot.index : -1
+                    // A reused row, or a relayout, puts another post in this tile: drop what the
+                    // tile kept for the old one.
+                    readonly property string _postId: slot ? slot.id : ""
+                    on_PostIdChanged: resetForReuse()
                     readonly property bool isFavorite: slot !== null && Favorites.isFavorite(post)
                     /// The whole post, for anything that acts on it; `post` is the thin tile post.
                     function fullPost() { return rowsModel.postAt(postIndex); }
