@@ -1,9 +1,10 @@
 import QtQuick
 import Panbooru
 
-// Back and forward in a pill of their own, at the same spot on every page (AppShell places it
+// Sidebar toggle, back and forward in one pill, at the same spot on every page (AppShell places it
 // above the page, so it stays while a page's search row scrolls away). Page rows leave
-// `Shell.navInset` free for it.
+// `Shell.navInset` free for it. No toggle in the compact layout, where ☰ (MenuButton) opens the
+// sidebar.
 Rectangle {
     id: root
 
@@ -24,8 +25,20 @@ Rectangle {
         x: root.inset
         y: root.inset
         IconButton {
+            objectName: "sidebarToggle"
+            width: height
+            height: root.height - 2 * root.inset
+            cornerRadius: height / 2
+            focusPolicy: Qt.TabFocus
+            visible: !Shell.compact
+            iconName: "panel-left"
+            label: Shell.sidebarVisible ? qsTr("Hide sidebar") : qsTr("Show sidebar")
+            shortcut: "Mod+\\"
+            onClicked: Shell.toggleSidebar()
+        }
+        IconButton {
             objectName: "navBack"
-            width: (root.width - 2 * root.inset) / 2
+            width: height
             height: root.height - 2 * root.inset
             cornerRadius: height / 2
             focusPolicy: Qt.TabFocus
@@ -37,7 +50,7 @@ Rectangle {
         }
         IconButton {
             objectName: "navForward"
-            width: (root.width - 2 * root.inset) / 2
+            width: height
             height: root.height - 2 * root.inset
             cornerRadius: height / 2
             focusPolicy: Qt.TabFocus

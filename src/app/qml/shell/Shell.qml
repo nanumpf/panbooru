@@ -14,15 +14,17 @@ QtObject {
     readonly property bool compact: window !== null && window !== undefined
                                     && window.width < compactBreakpoint
 
-    /** The back / forward pill (NavPill) at the left of every page's top row: not on Android, which
-        has its own Back, nor in a window too narrow to fit it next to a search field. */
+    /** The sidebar toggle / back / forward pill (NavPill) at the left of every page's top row: not
+        on Android, which has its own Back, nor in a window too narrow to fit it next to a search
+        field. */
     readonly property bool navPill: Qt.platform.os !== "android" && window !== null
                                     && window !== undefined && window.width >= 480
-    readonly property int navPillWidth: 76
-    /** Where the pill starts in the top row: after the sidebar toggle, which compact has not. */
-    readonly property int navPillX: compact ? 0 : 38 + 8
-    /** Room a page's top row leaves at its left for the toggle and the pill. */
-    readonly property int navInset: navPill ? navPillX + navPillWidth + 16 : 0
+    /** Three 30 px buttons, or two without the sidebar toggle (compact), and 4 px around them. */
+    readonly property int navPillWidth: compact ? 68 : 98
+    /** Where the pill starts in the top row. */
+    readonly property int navPillX: 0
+    /** Room a page's top row leaves at its left for the pill. */
+    readonly property int navInset: navPill ? navPillWidth + 6 : 0
 
     /// Height of the on-screen keyboard in item units (0 when none is up). Android reports the
     /// keyboard rectangle in physical pixels.

@@ -168,11 +168,6 @@ FocusScope {
             }
 
             // Centred on the pages' top rows (32 px down), at their left margin.
-            SidebarToggle {
-                x: 26
-                y: 13
-                visible: Shell.navPill && !Shell.compact && shell.ready && !Shell.viewerCovers
-            }
             NavPill {
                 x: 26 + Shell.navPillX
                 y: 13

@@ -615,8 +615,9 @@ private slots:
 
     // ---- back / forward pill -------------------------------------------------------------------
 
-    // The buttons 4 px from every edge; they follow the history, and a press on a dimmed one does
-    // not reach what is under the pill.
+    // Sidebar toggle, back and forward side by side, 30 px each and 4 px from every edge; back
+    // and forward follow the history, and a press on a dimmed one does not reach what is under
+    // the pill.
     void navPill()
     {
         auto *w = window("property alias pill: p\nproperty int under: 0\n"
@@ -625,14 +626,22 @@ private slots:
                          "MouseArea { anchors.fill: parent; onClicked: parent.Window.window.under++ }\n"
                          "NavPill { id: p; x: 26; y: 13 }");
         auto *pill = w->property("pill").value<QQuickItem *>();
+        QQuickItem *toggle = one(pill, "sidebarToggle");
         QQuickItem *back = one(pill, "navBack");
         QQuickItem *forward = one(pill, "navForward");
-        const auto left = insets(back, pill);
-        const auto right = insets(forward, pill);
+        QTRY_COMPARE(at(forward, pill).x(), 64.0);
+        QCOMPARE(pill->width(), 98.0);
+        for (QQuickItem *button : {toggle, back, forward}) {
+            QVERIFY(button->isVisible());
+            QCOMPARE(button->width(), 30.0);
+            QCOMPARE(button->height(), 30.0);
+        }
+        const auto left = insets(toggle, pill);
         QCOMPARE(left[0], 4.0);
         QCOMPARE(left[1], 4.0);
         QCOMPARE(left[3], 4.0);
-        QCOMPARE(right[2], 4.0);
+        QCOMPARE(insets(forward, pill)[2], 4.0);
+        QCOMPARE(at(back, pill).x(), at(toggle, pill).x() + toggle->width());
 
         const auto click = [&](QQuickItem *item) {
             QTest::mouseClick(w, Qt::LeftButton, {}, item->mapToScene(item->boundingRect().center()).toPoint());
@@ -658,23 +667,41 @@ private slots:
         QMetaObject::invokeMethod(w, "reset");
     }
 
-    // The sidebar toggle: centred in its circle, and each click flips the sidebar.
+    // The pill's sidebar toggle: each click flips the sidebar.
     void sidebarToggle()
     {
-        auto *w = window("property alias toggle: t\nreadonly property bool shown: Shell.sidebarVisible\n"
+        auto *w = window("property alias pill: p\nreadonly property bool shown: Shell.sidebarVisible\n"
                          "Component.onCompleted: Shell.window = this\nComponent.onDestruction: Shell.window = null\n"
-                         "SidebarToggle { id: t; x: 26; y: 13 }");
-        auto *toggle = w->property("toggle").value<QQuickItem *>();
-        QQuickItem *button = one(toggle, "sidebarToggle");
-        const auto in = insets(button, toggle);
-        for (const qreal inset : in)
-            QCOMPARE(inset, 4.0);
+                         "NavPill { id: p; x: 26; y: 13 }");
+        auto *pill = w->property("pill").value<QQuickItem *>();
+        QQuickItem *button = one(pill, "sidebarToggle");
         const QPoint center = button->mapToScene(button->boundingRect().center()).toPoint();
         QVERIFY(w->property("shown").toBool());
         QTest::mouseClick(w, Qt::LeftButton, {}, center);
         QVERIFY(!w->property("shown").toBool());
         QTest::mouseClick(w, Qt::LeftButton, {}, center);
         QVERIFY(w->property("shown").toBool());
+    }
+
+    // A page's top row starts 6 px after the pill, also in the compact layout, where the pill has
+    // no sidebar toggle.
+    void navInsetLeavesSixPixels()
+    {
+        auto *w = window("property alias pill: p\n"
+                         "readonly property int inset: Shell.navInset\n"
+                         "readonly property int pillWidth: Shell.navPillWidth\n"
+                         "Component.onCompleted: Shell.window = this\nComponent.onDestruction: Shell.window = null\n"
+                         "NavPill { id: p; x: 26; y: 13 }");
+        auto *pill = w->property("pill").value<QQuickItem *>();
+        QCOMPARE(w->property("pillWidth").toInt(), 98);
+        QCOMPARE(w->property("inset").toInt() - w->property("pillWidth").toInt(), 6);
+
+        w->setWidth(500);
+        QTRY_COMPARE(w->property("pillWidth").toInt(), 68);
+        QCOMPARE(w->property("inset").toInt() - w->property("pillWidth").toInt(), 6);
+        QVERIFY(!one(pill, "sidebarToggle")->isVisible());
+        QTRY_COMPARE(at(one(pill, "navBack"), pill).x(), 4.0);
+        QCOMPARE(insets(one(pill, "navForward"), pill)[2], 4.0);
     }
 
     // ---- workspace chip and picker row ---------------------------------------------------------
