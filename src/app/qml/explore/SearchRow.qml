@@ -62,7 +62,8 @@ Item {
     // A safe workspace shows only General posts: the rating popover shows the effective filter
     // (General, if the view's own filter has it) and locks the other ratings. `draftRating` keeps
     // the view's own filter; it is intersected by the backend, never rewritten here.
-    readonly property bool safeLocked: showRating && Workspace.safeMode
+    property bool safeWorkspace: Workspace.safeMode
+    readonly property bool safeLocked: showRating && safeWorkspace
     property bool showMedia: true
     property string initialQuery: ""
     property var applied: ({ rating: [], media: [], sort: "Newest" })
@@ -175,6 +176,37 @@ Item {
     readonly property int highlighted: suggestIndex < 0 ? -1 : Math.min(suggestIndex, suggestions.length - 1)
     readonly property int dateCount: (draftFrom ? 1 : 0) + (draftTo ? 1 : 0)
     readonly property bool datesInverted: MediaLogic.rangeInverted(draftFrom, draftTo)
+
+    // ---- filters: which the page has, which are pinned to the search pill, which are changed ----
+
+    /// The filters this page has, in the fixed order.
+    readonly property var filterKeys: {
+        const keys = [];
+        if (showRating && !safeWorkspace)
+            keys.push("rating");
+        if (showMedia)
+            keys.push("media");
+        if (showDates)
+            keys.push("posted");
+        keys.push("order");
+        if (showBooruChoice || showBooruChip)
+            keys.push("booru");
+        if (blacklistState !== "")
+            keys.push("blacklist");
+        return keys;
+    }
+    /// Whether the pinned filters fit in the search pill.
+    readonly property bool barRoomy: true
+    /// The filters with their own item in the search pill.
+    readonly property var barKeys: {
+        if (Shell.compact || !barRoomy)
+            return [];
+        const pins = Array.from(Prefs.searchPins);
+        return filterKeys.filter(key => pins.indexOf(key) >= 0);
+    }
+    /// Changed filters that have no item in the search pill to show it.
+    readonly property int badgeCount: filterKeys.filter(key => filterChanged(key)
+                                                               && barKeys.indexOf(key) < 0).length
 
     readonly property color pendingFill: "#7561c9"
     readonly property var categoryColors: ({
@@ -290,6 +322,69 @@ Item {
         const next = selected.indexOf(choice) >= 0 ? selected.filter(i => i !== choice)
                                                     : selected.concat([choice]);
         return listed(choices, next);
+    }
+
+    function filterChanged(key) {
+        switch (key) {
+        case "rating": return draftRating.length < ratingChoices.length;
+        case "media": return draftMedia.length < mediaChoices.length;
+        case "posted": return dateCount > 0;
+        case "order": return draftSort !== sorts[0];
+        case "booru": return multi || showBooruChip;
+        case "blacklist": return blacklistState === "off";
+        }
+        return false;
+    }
+
+    /// A filter's value in words (tooltips).
+    function filterValue(key) {
+        switch (key) {
+        case "rating":
+            return draftRating.length === ratingChoices.length ? qsTr("All") : draftRating.join(", ");
+        case "media":
+            return draftMedia.length === mediaChoices.length ? qsTr("All")
+                                                             : draftMedia.map(mediaName).join(", ");
+        case "posted": return MediaLogic.postedSummary(draftFrom, draftTo).text || qsTr("Any time");
+        case "order": return orderName(draftSort);
+        case "booru": return multi ? qsTr("Multi-Booru") : booruEntry.name;
+        case "blacklist": return blacklistState === "off" ? qsTr("Off") : qsTr("On");
+        }
+        return "";
+    }
+
+    function orderName(sort) {
+        return sort === "Highest score" ? qsTr("Top score") : sort;
+    }
+
+    function orderIcon(sort) {
+        switch (sort) {
+        case "Random": return "shuffle";
+        case "Oldest": return "up";
+        case "Highest score": return "star";
+        case "Date added": return "clock-plus";
+        default: return "sort";
+        }
+    }
+
+    function mediaName(choice) {
+        return choice === "Animated images" ? qsTr("Animated") : choice;
+    }
+
+    function togglePin(key) {
+        const pins = Array.from(Prefs.searchPins);
+        Prefs.searchPins = pins.indexOf(key) >= 0 ? pins.filter(pin => pin !== key)
+                                                  : pins.concat([key]);
+    }
+
+    /// Order applies at once, with whatever else is staged.
+    function pickOrder(name) {
+        draftSort = name;
+        submit();
+    }
+
+    function showGeneral() {
+        draftRating = listed(ratingChoices, draftRating.concat(["General"]));
+        submit();
     }
 
     function absorbRating(value, ratings) {
@@ -569,15 +664,6 @@ Item {
         queryEdited(draft, "");
         categoryTimer.restart();
         input.forceActiveFocus();
-    }
-
-    function sortIcon() {
-        switch (draftSort) {
-        case "Random": return "shuffle";
-        case "Oldest": return "up";
-        case "Highest score": return "star";
-        default: return "sort";
-        }
     }
 
     function mediaIcon() {
@@ -1025,7 +1111,7 @@ Item {
                 IconButton {
                     id: sortButton
                     visible: !Shell.compact
-                    iconName: root.sortIcon()
+                    iconName: root.orderIcon(root.draftSort)
                     label: root.draftSort
                     iconSize: 17
                     implicitWidth: 30; implicitHeight: 30

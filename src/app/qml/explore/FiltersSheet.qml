@@ -50,7 +50,7 @@ BottomSheet {
             onActivated: root.row.openFilter("date", this)
         }
         FilterRow {
-            icon: root.row.sortIcon()
+            icon: root.row.orderIcon(root.row.draftSort)
             label: qsTr("Sort")
             value: root.row.draftSort
             onActivated: root.row.openFilter("sort", this)
