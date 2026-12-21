@@ -118,7 +118,7 @@ the active fill. Items never contain text; Posted shows no label either.
 
 | Filter | In the bar | Click |
 |---|---|---|
-| Rating | shield icon, then four 8 px dots, 4 px apart, in fixed positions (General, Sensitive, Questionable, Explicit; green, yellow, orange, red). Included: filled. Excluded: faint outline. | small popover |
+| Rating | shield icon, then four 7 px dots, 3 px apart (5 px after the shield), in fixed positions (General, Sensitive, Questionable, Explicit; green, yellow, orange, red). Included: filled. Excluded: faint outline. | small popover |
 | Media | three icons in fixed positions (image, play, film). Included: normal. Excluded: faint. | small popover |
 | Posted | calendar icon; blue when a range is set | popover (presets, From, To) |
 | Order | the current order's icon, animated on change | popover: list of orders with words |
