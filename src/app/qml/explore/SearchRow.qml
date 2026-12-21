@@ -3,10 +3,16 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Panbooru
 
-// Gallery search row (UI Decisions sections 2, 24, 25): save-search button, one shared field with
-// the query input and rating / date / sort / media icon buttons at its right edge, the Search
-// button (pending highlight, no layout shift) and, after a separator, Gallery options. While a
-// multi-selection exists the sticky selection bar replaces it.
+// Gallery search row (docs/superpowers/specs/2026-12-22-search-bar-filters-design.md): one pill
+// with the save-search button, the query, the post count, the boorus that failed, the pinned
+// filters (BarItem; pins are Prefs.searchPins), the filter button with the number of changed
+// filters that have no item, and the Search button, which fills while the draft differs from the
+// applied search. While a multi-selection exists the selection pill replaces it.
+//
+// A click on an item opens its popover (Blacklist toggles at once). Rating, Media and Posted wait
+// for Search; Order, Booru and Blacklist apply at once. The query keeps 120 px: a pill too narrow
+// for everything drops the count first, then all items together. The compact layout has no items;
+// its filter button opens FiltersSheet, and Search shows only while there is something to apply.
 //
 // Collection pages (Favorites, albums) turn off the save-search button and the filters their
 // local search cannot apply: `showSaveSearch`, `showRating`, `showMedia` (and `showDates`).
@@ -33,18 +39,16 @@ import Panbooru
 // flags what the local search cannot apply.
 //
 // Booru (Explore): `booru` is the view's, `boorus` the usable ones (BoorusController.usable),
-// `defaultBooru` the default. The layers icon, the first filter icon, toggles Multi-Booru
-// (`multiToggled(on)`) on a click and opens the booru menu on a right-click, press and hold, or
-// Down while focused; it is hidden while fewer than two boorus are usable, unless `multi` is
-// on outside a safe workspace. A view on another booru than the default shows that booru's icon
-// and name at the field's left (not part of the query); a click on them opens the same menu.
-// Picking another booru emits `booruPicked(id)`.
-//
-// `multi`, `leftOut` and `booruStates` (ExploreSearch.booruStates) are the view's. With `multi` the
-// field's left shows no booru, each failed booru stands crossed out left of the layers icon (a
-// click opens the menu), suggestions and tag colors are the default booru's, and there is no
-// "select all" (it would stand for the whole search). The menu also emits
+// `defaultBooru` the default. The Booru item opens the booru menu and shows the layers icon, blue
+// with `multi`, or the view's booru when that isn't the default. There is no booru filter while
+// fewer than two boorus are usable, unless the view is on another booru than the default, or
+// `multi` is on outside a safe workspace. The menu emits `booruPicked(id)`, `multiToggled(on)`,
 // `leftOutToggled(id, leftOut)` and `booruRetried(id)`.
+//
+// `multi`, `leftOut` and `booruStates` (ExploreSearch.booruStates) are the view's. With `multi`
+// each failed booru stands crossed out left of the items (a click opens the menu), suggestions and
+// tag colors are the default booru's, and there is no "select all" (it would stand for the whole
+// search).
 //
 // `tagMatches` (ExploreSearch.tagMatches): with `multi`, resting the pointer on one of its tags in
 // the query opens TagMatchCard below it. A correction made there emits `tagMatchEdited(booru, name,
@@ -59,9 +63,8 @@ Item {
     property bool showDates: true
     property bool showSaveSearch: true
     property bool showRating: true         // also absorbs typed `rating:x` tokens into the filter
-    // A safe workspace shows only General posts: the rating popover shows the effective filter
-    // (General, if the view's own filter has it) and locks the other ratings. `draftRating` keeps
-    // the view's own filter; it is intersected by the backend, never rewritten here.
+    // A safe workspace shows only General posts and has no rating filter. `draftRating` keeps the
+    // view's own filter; it is intersected by the backend, never rewritten here.
     property bool safeWorkspace: Workspace.safeMode
     readonly property bool safeLocked: showRating && safeWorkspace
     property bool showMedia: true
@@ -102,15 +105,14 @@ Item {
     property int selectedCount: 0
     property bool allQuery: false
     property bool removable: false
-    property bool floating: false          // opaque backing fades in while scrolled
+    property bool floating: false          // set by the pages; the pill is opaque anyway
     property bool restrictedFocus: false
-    // Tag blacklist (docs/features/tag-blacklist.md). blacklistState: "" (list empty, nothing
-    // shown), "on" (the search was sent with blacklisted tags) or "off" (searched without the
-    // blacklist): a quiet eye + "Blacklist on" / "Blacklist off" before the filter buttons that
-    // emits blacklistToggleRequested. blacklistTooltip is its tooltip, StyledText (Explore lists
-    // the tags left out and the ones skipped).
-    /// Posts the applied search matches, -1 while unknown: a quiet "1,234 posts" before the
-    /// blacklist pill, "1,200/1,234 posts" when the blacklist hid some (Explore).
+    // Tag blacklist (docs/features/tag-blacklist.md). blacklistState: "" (list empty, no filter),
+    // "on" (the search was sent with blacklisted tags) or "off" (searched without the blacklist).
+    // Its item emits blacklistToggleRequested. blacklistTooltip is the item's tooltip, StyledText
+    // (Explore lists the tags left out and the ones skipped).
+    /// Posts the applied search matches, -1 while unknown: a quiet "1,234 posts" after the query,
+    /// "1,200/1,234 posts" when the blacklist hid some (Explore).
     property real resultTotal: -1
     readonly property string resultTotalLabel: {
         if (resultTotal < 0)
@@ -128,6 +130,8 @@ Item {
                                                                       : qsTr("Blacklist on")
     readonly property bool menuOpen: ratingPop.visible || sortPop.visible || mediaPop.visible
                                      || datePop.visible || optionsPop.visible || booruPop.visible
+                                     || ratingItemPop.visible || mediaItemPop.visible
+                                     || orderItemPop.visible || postedItemPop.visible
                                      || tagCard.editing
     readonly property bool fieldFocused: input.activeFocus
     readonly property bool dirty: draft.trim() !== initialQuery.trim()
@@ -151,7 +155,7 @@ Item {
     signal removeRequested()
     signal moreRequested(Item anchor)   // phone layout: the selection bar's ⋮
     signal datesStaged(string from, string to)
-    signal blacklistToggleRequested()   // "Blacklist on" / "Blacklist off" clicked
+    signal blacklistToggleRequested()   // the Blacklist item clicked
     signal booruPicked(string id)       // another booru picked in the booru menu
     signal multiToggled(bool on)
     signal leftOutToggled(string id, bool leftOut)
@@ -179,6 +183,8 @@ Item {
 
     // ---- filters: which the page has, which are pinned to the search pill, which are changed ----
 
+    /// Every filter, in the fixed order.
+    readonly property var allFilterKeys: ["rating", "media", "posted", "order", "booru", "blacklist"]
     /// The filters this page has, in the fixed order.
     readonly property var filterKeys: {
         const keys = [];
@@ -195,18 +201,48 @@ Item {
             keys.push("blacklist");
         return keys;
     }
-    /// Whether the pinned filters fit in the search pill.
-    readonly property bool barRoomy: true
-    /// The filters with their own item in the search pill.
-    readonly property var barKeys: {
-        if (Shell.compact || !barRoomy)
-            return [];
+    /// The page's filters that are pinned.
+    readonly property var pinnedKeys: {
         const pins = Array.from(Prefs.searchPins);
         return filterKeys.filter(key => pins.indexOf(key) >= 0);
     }
+    // What fits in the search pill, which is as wide as the row on desktop. The widths needed are
+    // added up from implicit sizes, never from what shows, so showing or hiding changes none.
+    readonly property int queryMinWidth: 120
+    /// The pill's width with the query at its narrowest, no count and no items.
+    readonly property real bareWidth: {
+        const gap = barLayout.spacing;
+        return barLayout.anchors.leftMargin + barLayout.anchors.rightMargin
+            + (showSaveSearch ? saveButton.implicitWidth + gap : inputFlick.Layout.leftMargin)
+            + queryMinWidth + failedBoorus.length * (failedBooruWidth + gap)
+            + gap + filterButton.implicitWidth
+            + gap + searchButton.Layout.leftMargin + searchButton.implicitWidth;
+    }
+    readonly property real pinnedWidth: {
+        let sum = 0;
+        for (let i = 0; i < barItems.count; ++i) {
+            const item = barItems.itemAt(i);
+            if (item && pinnedKeys.indexOf(item.key) >= 0)
+                sum += barLayout.spacing + item.implicitWidth;
+        }
+        return sum;
+    }
+    readonly property real countWidth: barLayout.spacing + countText.Layout.leftMargin
+                                       + countText.implicitWidth + countText.Layout.rightMargin
+    /// Whether the pinned filters fit in the search pill.
+    readonly property bool barRoomy: width >= bareWidth + pinnedWidth
+    readonly property bool countFits: width >= bareWidth + pinnedWidth + countWidth
+    /// The filters with their own item in the search pill.
+    readonly property var barKeys: Shell.compact || !barRoomy ? [] : pinnedKeys
     /// Changed filters that have no item in the search pill to show it.
     readonly property int badgeCount: filterKeys.filter(key => filterChanged(key)
                                                                && barKeys.indexOf(key) < 0).length
+
+    /// The boorus (ids) that failed this Multi-Booru search.
+    readonly property var failedBoorus: !multi || !showBooruChoice ? []
+        : (boorus || []).map(b => b.id).filter(id => (booruStates || []).some(s => s.id === id
+                                                                              && s.state === "failed"))
+    readonly property int failedBooruWidth: 24
 
     readonly property color pendingFill: "#7561c9"
     readonly property var categoryColors: ({
@@ -311,6 +347,7 @@ Item {
 
     function closeFilterPopovers() {
         ratingPop.close(); sortPop.close(); mediaPop.close(); datePop.close(); optionsPop.close();
+        ratingItemPop.close(); mediaItemPop.close(); orderItemPop.close(); postedItemPop.close();
     }
 
     function closePopovers() {
@@ -334,6 +371,18 @@ Item {
         case "blacklist": return blacklistState === "off";
         }
         return false;
+    }
+
+    function filterName(key) {
+        switch (key) {
+        case "rating": return qsTr("Rating");
+        case "media": return qsTr("Media");
+        case "posted": return qsTr("Posted");
+        case "order": return qsTr("Order");
+        case "booru": return qsTr("Booru");
+        case "blacklist": return qsTr("Blacklist");
+        }
+        return "";
     }
 
     /// A filter's value in words (tooltips).
@@ -450,20 +499,52 @@ Item {
         onDraftEdited();
     }
 
-    /// Opens the booru menu at the booru shown at the field's left, else the layers icon (the
-    /// "Choose a booru" button of an unavailable booru's empty state).
+    function barItem(key) {
+        return barItems.itemAt(allFilterKeys.indexOf(key));
+    }
+
+    /// The popover of a filter's item; null for Blacklist, which toggles at once.
+    function itemPopover(key) {
+        switch (key) {
+        case "rating": return ratingItemPop;
+        case "media": return mediaItemPop;
+        case "posted": return postedItemPop;
+        case "order": return orderItemPop;
+        case "booru": return booruPop;
+        }
+        return null;
+    }
+
+    /// Opens the popover of a filter that has its item in the bar.
+    function openItem(key) {
+        const pop = itemPopover(key);
+        if (barKeys.indexOf(key) >= 0 && pop && !pop.visible)
+            _toggleItem(key);
+    }
+
+    function _toggleItem(key) {
+        switch (key) {
+        case "blacklist": blacklistToggleRequested(); break;
+        case "booru": toggleBooruMenu(barItem(key)); break;
+        case "posted": today = MediaLogic.today(); postedItemPop.toggle(barItem(key)); break;
+        default: itemPopover(key).toggle(barItem(key));
+        }
+    }
+
+    /// Opens the booru menu at the Booru item, or at the filter button without one (the "Choose a
+    /// booru" button of an unavailable booru's empty state, a failed booru).
     function openBooruMenu() {
         if (booruPop.visible)
             return;
         dismissed = true;
-        toggleBooruMenu(booruChip.visible ? booruChip : booruButton.visible ? booruButton : shell);
+        toggleBooruMenu(barKeys.indexOf("booru") >= 0 ? barItem("booru") : filterButton);
     }
 
-    /// Opens (or closes) the booru menu at `anchor`. Escape gives focus back like the other filter
-    /// popovers: to the button that opened it, or to the query when opened from inside the field.
+    /// Opens (or closes) the booru menu at `anchor`. Escape gives focus back to the item that opened
+    /// it, like the other filter popovers, or to the query when it only stands at the filter button.
     function toggleBooruMenu(anchor) {
         if (!booruPop.visible)
-            booruPop.opener = anchor === booruChip || anchor === shell ? input : anchor;
+            booruPop.opener = anchor === filterButton ? input : anchor;
         booruPop.toggle(anchor);
     }
 
@@ -635,7 +716,10 @@ Item {
         if (showDates && datesInverted) {
             dismissed = true;
             booruPop.closeExplicit();
-            datePop.openFor(dateButton);
+            if (barKeys.indexOf("posted") >= 0)
+                openItem("posted");
+            else if (!datePop.visible)
+                datePop.openFor(filterButton);
             return;
         }
         // The booru menu stays: its switch and check marks search while it is open.
@@ -681,21 +765,6 @@ Item {
     onDraftFromChanged: if (showDates && !datesInverted) stageTimer.restart()
     onDraftToChanged: if (showDates && !datesInverted) stageTimer.restart()
 
-    // Opaque backing that fades in while the row floats over scrolled thumbnails.
-    Rectangle {
-        id: backing
-        x: -8; y: -4
-        width: parent.width + 16
-        height: parent.height + 8
-        radius: Theme.radiusToolbar
-        color: "#1d222b"
-        border.width: 1
-        border.color: Theme.toolbarBorder
-        opacity: root.floating ? 1 : 0
-        visible: opacity > 0
-        Behavior on opacity { NumberAnimation { duration: Theme.fadeMs } }
-    }
-
     // ---- search row ----
     RowLayout {
         id: searchRow
@@ -705,22 +774,12 @@ Item {
 
         MenuButton {}
 
-        IconButton {
-            visible: root.showSaveSearch
-            iconName: "saved"
-            label: root.bookmarkLabel
-            iconColor: root.saved ? Theme.blue : Theme.textMuted
-            active: root.saved
-            Accessible.checkable: true
-            Accessible.checked: root.saved
-            onClicked: root.bookmarkRequested()
-        }
-
         Rectangle {
             id: shell
+            objectName: "searchPill"
             Layout.fillWidth: true
             Layout.preferredHeight: 38
-            radius: Theme.radiusField + 3
+            radius: 19
             color: Theme.fieldBg
             border.width: 1
             border.color: input.activeFocus ? Theme.focus : Theme.fieldBorder
@@ -739,60 +798,26 @@ Item {
             }
 
             RowLayout {
+                id: barLayout
                 anchors.fill: parent
-                anchors.leftMargin: 14
+                anchors.leftMargin: 4
                 anchors.rightMargin: 4
                 spacing: 2
 
-                // The view's booru when it isn't the default: icon and name, then a hairline.
-                // Not part of the query; a click opens the booru menu.
-                Item {
-                    id: booruChip
-                    objectName: "booruChip"
-                    visible: root.showBooruChip
-                    Layout.alignment: Qt.AlignVCenter
-                    Layout.rightMargin: 8
-                    implicitWidth: booruChipRow.implicitWidth + 9
-                    implicitHeight: 26
-                    Accessible.role: Accessible.Button
-                    Accessible.name: qsTr("Booru: %1").arg(root.booruEntry.name)
-                    Accessible.onPressAction: root.openBooruMenu()
-                    Row {
-                        id: booruChipRow
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 6
-                        BooruIcon {
-                            anchors.verticalCenter: parent.verticalCenter
-                            icon: root.booruEntry.icon || ""
-                            name: root.booruEntry.name || ""
-                        }
-                        Text {
-                            objectName: "booruChipName"
-                            textFormat: Text.PlainText
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: Math.min(implicitWidth, Shell.compact ? 96 : 180)
-                            elide: Text.ElideRight
-                            text: root.booruEntry.name || ""
-                            color: booruChipArea.containsMouse || booruPop.visible ? Theme.text : Theme.textMuted
-                            font.pixelSize: Theme.fontSize
-                            font.family: Theme.fontFamily
-                        }
-                    }
-                    Rectangle {
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 1
-                        height: 18
-                        color: Theme.fieldBorder
-                    }
-                    MouseArea {
-                        id: booruChipArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onPressed: root.dismissed = true
-                        onClicked: root.toggleBooruMenu(booruChip)
-                    }
+                IconButton {
+                    id: saveButton
+                    objectName: "saveButton"
+                    visible: root.showSaveSearch
+                    iconName: "saved"
+                    label: root.bookmarkLabel
+                    iconColor: root.saved ? Theme.blue : Theme.textMuted
+                    implicitWidth: 30; implicitHeight: 30
+                    cornerRadius: 15
+                    active: root.saved
+                    focusPolicy: Qt.TabFocus
+                    Accessible.checkable: true
+                    Accessible.checked: root.saved
+                    onClicked: root.bookmarkRequested()
                 }
 
                 // A single-line TextEdit (not TextInput) so QueryHighlighter can color the query;
@@ -800,6 +825,8 @@ Item {
                 Flickable {
                     id: inputFlick
                     Layout.fillWidth: true
+                    Layout.minimumWidth: root.queryMinWidth
+                    Layout.leftMargin: root.showSaveSearch ? 0 : 10
                     Layout.alignment: Qt.AlignVCenter
                     Layout.preferredHeight: input.implicitHeight
                     clip: true
@@ -936,90 +963,18 @@ Item {
 
                 // How many posts the search matches (Explore).
                 Text {
+                    id: countText
                     textFormat: Text.PlainText
                     objectName: "resultTotal"
-                    visible: root.resultTotalLabel !== "" && !Shell.compact   // filters sheet on phones
+                    // In the filters sheet on phones.
+                    visible: root.resultTotalLabel !== "" && !Shell.compact && root.countFits
                     Layout.alignment: Qt.AlignVCenter
+                    Layout.leftMargin: 6
                     Layout.rightMargin: 8
                     text: root.resultTotalLabel
                     color: Theme.textMuted
                     font.pixelSize: 12
                     font.family: Theme.fontFamily
-                }
-
-                // Tag blacklist: "Blacklist on" / "Blacklist off" (Explore).
-                Rectangle {
-                    id: blacklistButton
-                    objectName: "blacklistPill"
-                    visible: root.blacklistState !== "" && !Shell.compact   // filters sheet on phones
-                    Layout.alignment: Qt.AlignVCenter
-                    Layout.rightMargin: 4
-                    implicitWidth: blacklistLabel.implicitWidth
-                    implicitHeight: 26
-                    radius: 7
-                    color: blacklistArea.pressed ? Theme.buttonPressed : Theme.buttonHover
-                    activeFocusOnTab: true
-                    Accessible.role: Accessible.Button
-                    Accessible.name: blacklistText.text
-                    Accessible.onPressAction: root.blacklistToggleRequested()
-                    Keys.onReturnPressed: root.blacklistToggleRequested()
-                    Keys.onSpacePressed: root.blacklistToggleRequested()
-                    // The eye sits as far from the left as from the top and bottom.
-                    Row {
-                        id: blacklistLabel
-                        anchors.verticalCenter: parent.verticalCenter
-                        leftPadding: (blacklistButton.height - 14) / 2
-                        rightPadding: 9
-                        spacing: 6
-                        Icon {
-                            objectName: "blacklistIcon"
-                            name: "eye"; size: 14
-                            color: blacklistArea.containsMouse ? Theme.text : Theme.textMuted
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                        Text {
-                            id: blacklistText
-                            textFormat: Text.PlainText
-                            text: root.blacklistLabel
-                            color: blacklistArea.containsMouse ? Theme.text : Theme.textMuted
-                            font.pixelSize: 12
-                            font.family: Theme.fontFamily
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                    }
-                    MouseArea {
-                        id: blacklistArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onPressed: root.dismissed = true
-                        onClicked: root.blacklistToggleRequested()
-                    }
-                    FocusRing { baseRadius: 7; shown: blacklistButton.activeFocus }
-                    ToolTip {
-                        id: blacklistTip
-                        visible: !Shell.compact && blacklistArea.containsMouse && !blacklistArea.pressed
-                                 && root.blacklistTooltip !== ""
-                        delay: 550
-                        timeout: -1
-                        padding: 0
-                        margins: 8
-                        contentItem: Text {
-                            leftPadding: 12; rightPadding: 12; topPadding: 8; bottomPadding: 8
-                            text: root.blacklistTooltip
-                            textFormat: Text.StyledText
-                            color: Theme.text
-                            lineHeight: 1.25
-                            font.pixelSize: 12
-                            font.family: Theme.fontFamily
-                        }
-                        background: Rectangle {
-                            radius: 8
-                            color: "#f2181b21"
-                            border.width: 1
-                            border.color: Theme.popupBorder
-                        }
-                    }
                 }
 
                 // The boorus that failed this Multi-Booru search.
@@ -1029,9 +984,9 @@ Item {
                         id: failedBooru
                         required property var modelData
                         objectName: "failedBooru"
-                        visible: (root.booruStates || []).some(s => s.id === modelData.id && s.state === "failed")
+                        visible: root.failedBoorus.indexOf(modelData.id) >= 0
                         Layout.alignment: Qt.AlignVCenter
-                        implicitWidth: 24
+                        implicitWidth: root.failedBooruWidth
                         implicitHeight: 30
                         Accessible.role: Accessible.Button
                         Accessible.name: qsTr("Booru: %1").arg(modelData.name)
@@ -1051,153 +1006,85 @@ Item {
                     }
                 }
 
-                // Embedded filters.
-                IconButton {
-                    id: booruButton
-                    objectName: "booruButton"
-                    visible: root.showBooruChoice && !Shell.compact
-                    iconName: "layers"
-                    label: qsTr("Multi-Booru (right-click for boorus)")
-                    iconSize: 17
-                    iconColor: root.multi ? Theme.blue : Theme.text
-                    implicitWidth: 30; implicitHeight: 30
-                    active: root.multi || booruPop.visible
-                    focusPolicy: Qt.TabFocus
-                    Accessible.checkable: true
-                    Accessible.checked: root.multi
-                    onPressed: root.dismissed = true
-                    onClicked: root.multiToggled(!root.multi)
-                    onPressAndHold: root.toggleBooruMenu(booruButton)
-                    Keys.onDownPressed: root.toggleBooruMenu(booruButton)
-                    Keys.onMenuPressed: root.toggleBooruMenu(booruButton)
-                    TapHandler {
-                        acceptedButtons: Qt.RightButton
-                        onTapped: {
-                            root.dismissed = true;
-                            root.toggleBooruMenu(booruButton);
+                // The pinned filters. Every filter keeps its item, shown or not, so a change of
+                // which ones there are never replaces the one just clicked.
+                Repeater {
+                    id: barItems
+                    model: root.allFilterKeys
+                    delegate: BarItem {
+                        id: barItem
+                        required property string modelData
+                        readonly property bool shown: root.barKeys.indexOf(key) >= 0
+                        key: modelData
+                        row: root
+                        visible: shown
+                        enabled: shown   // gives up the keyboard focus when it goes
+                        Layout.alignment: Qt.AlignVCenter
+                        open: {
+                            const pop = root.itemPopover(key);
+                            return pop !== null && pop.visible && pop.anchor === barItem;
                         }
+                        onActivated: root._toggleItem(key)
                     }
                 }
+
                 IconButton {
-                    id: ratingButton
-                    objectName: "ratingButton"
-                    visible: root.showRating && !Shell.compact
-                    iconName: "rating"
-                    label: qsTr("Rating")
-                    iconSize: 17
-                    implicitWidth: 30; implicitHeight: 30
-                    active: ratingPop.visible
-                    focusPolicy: Qt.TabFocus
-                    onPressed: root.dismissed = true
-                    onClicked: ratingPop.toggle(ratingButton)
-                    Badge { count: !root.safeLocked && root.draftRating.length > 1 ? root.draftRating.length : 0 }
-                }
-                IconButton {
-                    id: dateButton
-                    visible: root.showDates && !Shell.compact
-                    iconName: "calendar"
-                    label: root.dateCount ? qsTr("Posted: %1").arg(MediaLogic.postedSummary(root.draftFrom, root.draftTo).text)
-                                          : qsTr("Posted date")
-                    iconSize: 17
-                    implicitWidth: 30; implicitHeight: 30
-                    active: datePop.visible
-                    focusPolicy: Qt.TabFocus
-                    onClicked: {
-                        root.today = MediaLogic.today();
-                        datePop.toggle(dateButton);
-                    }
-                    Badge { count: root.dateCount }
-                }
-                IconButton {
-                    id: sortButton
-                    visible: !Shell.compact
-                    iconName: root.orderIcon(root.draftSort)
-                    label: root.draftSort
-                    iconSize: 17
-                    implicitWidth: 30; implicitHeight: 30
-                    active: sortPop.visible
-                    focusPolicy: Qt.TabFocus
-                    onClicked: sortPop.toggle(sortButton)
-                }
-                IconButton {
-                    id: mediaButton
-                    visible: root.showMedia && !Shell.compact
-                    iconName: root.mediaIcon()
-                    label: qsTr("Media type")
-                    iconSize: 17
-                    implicitWidth: 30; implicitHeight: 30
-                    active: mediaPop.visible
-                    focusPolicy: Qt.TabFocus
-                    onClicked: mediaPop.toggle(mediaButton)
-                    Badge { count: root.draftMedia.length > 1 ? root.draftMedia.length : 0 }
-                }
-                // Phone layout: every filter is in the filters sheet.
-                IconButton {
-                    id: filtersButton
-                    visible: Shell.compact
+                    id: filterButton
+                    objectName: "filterButton"
                     iconName: "sliders"
                     label: qsTr("Filters")
-                    implicitWidth: 40; implicitHeight: 38
+                    iconSize: 17
+                    implicitWidth: 30; implicitHeight: 30
+                    cornerRadius: 15
                     active: filtersSheet.visible
-                    onClicked: {
-                        root.dismissed = true;
-                        filtersSheet.open();
+                    focusPolicy: Qt.TabFocus
+                    onPressed: root.dismissed = true
+                    onClicked: if (Shell.compact) filtersSheet.open()
+                    Badge { objectName: "filterBadge"; count: root.badgeCount }
+                }
+
+                // Search: the pending state only changes the fill.
+                Rectangle {
+                    id: searchButton
+                    objectName: "searchButton"
+                    // Phone layout: the keyboard's Enter and the filters sheet search too.
+                    readonly property bool shown: !Shell.compact || root.dirty
+                    visible: shown
+                    enabled: shown
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.leftMargin: 2   // 4 px from the filter button, with the spacing
+                    implicitWidth: 30
+                    implicitHeight: 30
+                    radius: 15
+                    color: root.dirty ? (searchArea.containsMouse ? Qt.lighter(root.pendingFill, 1.12) : root.pendingFill)
+                                      : (searchArea.containsMouse ? Theme.iconHover : "transparent")
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.onPressAction: root.submit()
+                    Accessible.name: qsTr("Search")
+                    Icon {
+                        anchors.centerIn: parent
+                        name: "search"
+                        size: 16
+                        color: root.dirty ? "#ffffff" : Theme.text
                     }
+                    MouseArea {
+                        id: searchArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.submit()
+                    }
+                    PbToolTip {
+                        text: qsTr("Search")
+                        visible: searchArea.containsMouse && !searchArea.pressed
+                    }
+                    Keys.onReturnPressed: root.submit()
+                    Keys.onEnterPressed: root.submit()
+                    Keys.onSpacePressed: root.submit()
+                    FocusRing { baseRadius: 15; shown: searchButton.activeFocus }
                 }
             }
-        }
-
-        // Search: the pending state only changes the fill (no weight, padding or border change).
-        Rectangle {
-            id: searchButton
-            // Phone layout: the keyboard's Enter and the filters sheet search; the button only
-            // shows while there is something to apply.
-            visible: !Shell.compact || root.dirty
-            Layout.preferredWidth: 78
-            Layout.preferredHeight: 38
-            radius: Theme.radiusControl + 2
-            border.width: 1
-            border.color: root.dirty ? root.pendingFill : Theme.fieldBorder
-            color: root.dirty ? (searchArea.containsMouse ? Qt.lighter(root.pendingFill, 1.12) : root.pendingFill)
-                              : (searchArea.containsMouse ? Theme.buttonHover : Theme.buttonBg)
-            activeFocusOnTab: true
-            Accessible.role: Accessible.Button
-            Accessible.onPressAction: root.submit()
-            Accessible.name: qsTr("Search")
-            Text {
-                anchors.centerIn: parent
-                text: qsTr("Search")
-                color: root.dirty ? "#ffffff" : Theme.text
-                font.pixelSize: Theme.fontSize
-                font.weight: Font.Medium
-                font.family: Theme.fontFamily
-            }
-            MouseArea {
-                id: searchArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.submit()
-            }
-            Keys.onReturnPressed: root.submit()
-            Keys.onSpacePressed: root.submit()
-            FocusRing { baseRadius: 10; shown: searchButton.activeFocus }
-        }
-
-        Rectangle {
-            visible: !Shell.compact
-            Layout.preferredWidth: 1
-            Layout.preferredHeight: 22
-            color: Theme.separator
-        }
-
-        IconButton {
-            id: optionsButton
-            visible: !Shell.compact
-            iconName: "sliders"
-            label: qsTr("Gallery options")
-            active: optionsPop.visible
-            onClicked: optionsPop.toggle(optionsButton)
         }
     }
 
@@ -1207,76 +1094,90 @@ Item {
     }
 
     // ---- selection bar ----
-    RowLayout {
-        id: selectionBar
-        anchors.fill: parent
+    Rectangle {
+        objectName: "selectionPill"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        height: 38
         visible: root.selecting
-        spacing: 8
+        radius: 19
+        color: "#1d222b"
+        border.width: 1
+        border.color: Theme.toolbarBorder
 
-        IconButton {
-            iconName: "x"
-            label: qsTr("Exit selection")
-            shortcut: "Esc"
-            onClicked: root.exitSelection()
-        }
-        PbCheckBox {
-            objectName: "selectAll"
-            visible: !root.multi
-            tristate: true
-            checkState: root.allQuery ? Qt.Checked : (root.selectedCount > 0 ? Qt.PartiallyChecked : Qt.Unchecked)
-            nextCheckState: function () { return checkState; }
-            Accessible.name: qsTr("Select all")
-            onClicked: root.selectAllRequested()
-        }
-        Text {
-            textFormat: Text.PlainText
-            Layout.fillWidth: Shell.compact
-            elide: Text.ElideRight
-            text: Shell.compact ? String(root.selectedCount)
-                : root.allQuery ? qsTr("All %1 matching posts selected").arg(root.selectedCount)
-                                : qsTr("%1 selected").arg(root.selectedCount)
-            color: Theme.text
-            font.pixelSize: Theme.fontSize
-            font.weight: Font.Medium
-            font.family: Theme.fontFamily
-        }
-        PbButton {
-            visible: !Shell.compact   // in the ⋮ menu on phones
-            text: qsTr("Deselect all")
-            variant: "quiet"
-            implicitHeight: 30
-            onClicked: root.deselectRequested()
-        }
-        Item { Layout.fillWidth: true; visible: !Shell.compact }
-        IconButton {
-            id: bulkAlbumButton
-            iconName: "book-image"
-            label: qsTr("Add to album")
-            onClicked: root.albumRequested(bulkAlbumButton)
-        }
-        IconButton {
-            iconName: "heart"
-            label: qsTr("Favorite / unfavorite")
-            onClicked: root.favoriteRequested()
-        }
-        IconButton {
-            iconName: "download"
-            label: qsTr("Download originals")
-            onClicked: root.downloadRequested()
-        }
-        IconButton {
-            visible: root.removable
-            iconName: "trash"
-            label: qsTr("Remove from collection")
-            shortcut: "Mod+Backspace"
-            onClicked: root.removeRequested()
-        }
-        IconButton {
-            id: moreButton
-            visible: Shell.compact
-            iconName: "ellipsis-vertical"
-            label: qsTr("More")
-            onClicked: root.moreRequested(moreButton)
+        RowLayout {
+            id: selectionBar
+            anchors.fill: parent
+            anchors.leftMargin: 4
+            anchors.rightMargin: 4
+            spacing: 8
+
+            IconButton {
+                iconName: "x"
+                label: qsTr("Exit selection")
+                shortcut: "Esc"
+                onClicked: root.exitSelection()
+            }
+            PbCheckBox {
+                objectName: "selectAll"
+                visible: !root.multi
+                tristate: true
+                checkState: root.allQuery ? Qt.Checked : (root.selectedCount > 0 ? Qt.PartiallyChecked : Qt.Unchecked)
+                nextCheckState: function () { return checkState; }
+                Accessible.name: qsTr("Select all")
+                onClicked: root.selectAllRequested()
+            }
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: Shell.compact
+                elide: Text.ElideRight
+                text: Shell.compact ? String(root.selectedCount)
+                    : root.allQuery ? qsTr("All %1 matching posts selected").arg(root.selectedCount)
+                                    : qsTr("%1 selected").arg(root.selectedCount)
+                color: Theme.text
+                font.pixelSize: Theme.fontSize
+                font.weight: Font.Medium
+                font.family: Theme.fontFamily
+            }
+            PbButton {
+                visible: !Shell.compact   // in the ⋮ menu on phones
+                text: qsTr("Deselect all")
+                variant: "quiet"
+                implicitHeight: 30
+                onClicked: root.deselectRequested()
+            }
+            Item { Layout.fillWidth: true; visible: !Shell.compact }
+            IconButton {
+                id: bulkAlbumButton
+                iconName: "book-image"
+                label: qsTr("Add to album")
+                onClicked: root.albumRequested(bulkAlbumButton)
+            }
+            IconButton {
+                iconName: "heart"
+                label: qsTr("Favorite / unfavorite")
+                onClicked: root.favoriteRequested()
+            }
+            IconButton {
+                iconName: "download"
+                label: qsTr("Download originals")
+                onClicked: root.downloadRequested()
+            }
+            IconButton {
+                visible: root.removable
+                iconName: "trash"
+                label: qsTr("Remove from collection")
+                shortcut: "Mod+Backspace"
+                onClicked: root.removeRequested()
+            }
+            IconButton {
+                id: moreButton
+                visible: Shell.compact
+                iconName: "ellipsis-vertical"
+                label: qsTr("More")
+                onClicked: root.moreRequested(moreButton)
+            }
         }
     }
 
@@ -1304,87 +1205,99 @@ Item {
         }
     }
 
-    // ---- filter popovers ----
-    BooruMenu {
-        id: booruPop
-        boorus: root.boorus
-        showSwitch: root.showBooruChoice
-        current: root.booru
-        multi: root.multi
-        leftOut: root.leftOut
-        states: root.booruStates
-        onOpened: Layers.push(booruPop, function () { booruPop.closeExplicit(); })
-        onClosed: Layers.remove(booruPop)
-        onPicked: id => {
-            if (id !== root.booru)
-                root.booruPicked(id);
-        }
-        onMultiToggled: on => root.multiToggled(on)
-        onLeftOutToggled: (id, leftOut) => root.leftOutToggled(id, leftOut)
-        onRetried: id => root.booruRetried(id)
-    }
-
-    Popover {
-        id: ratingPop
-        onOpened: Layers.push(ratingPop, function () { ratingPop.closeExplicit(); })
-        onClosed: Layers.remove(ratingPop)
+    // The popover of Rating and Media: a title that turns into the name of the choice under the
+    // pointer or with keyboard focus, "Reset" while the filter is changed, and the control below.
+    component ChoicePopover: Popover {
+        id: choicePop
+        property string title
+        property string hoveredName
+        property bool changed: false
+        default property alias control: choiceSlot.data
+        signal resetRequested()
+        onOpened: Layers.push(choicePop, function () { choicePop.closeExplicit(); })
+        onClosed: Layers.remove(choicePop)
         ColumnLayout {
-            spacing: 2
-            PopoverTitle { text: qsTr("Rating"); Layout.leftMargin: 4 }
-            Repeater {
-                model: root.ratingChoices
-                delegate: Item {
-                    id: ratingRow
-                    required property string modelData
-                    readonly property bool locked: root.safeLocked && modelData !== "General"
-                    Layout.preferredWidth: 190
-                    implicitHeight: ratingBox.implicitHeight
-                    function effective() {
-                        if (locked)
-                            return false;
-                        return root.draftRating.indexOf(modelData) >= 0;
-                    }
-                    PbCheckBox {
-                        id: ratingBox
-                        anchors.fill: parent
-                        text: ratingRow.modelData
-                        enabled: !ratingRow.locked
-                        checked: ratingRow.effective()
-                        onToggled: {
-                            // Safe workspace: General can be added back to the view's filter, but
-                            // not taken out (it is the only rating there is).
-                            if (!root.safeLocked || root.draftRating.indexOf(ratingRow.modelData) < 0)
-                                root.draftRating = root.toggleChoice(root.ratingChoices, root.draftRating,
-                                                                     ratingRow.modelData);
-                            checked = Qt.binding(function () { return ratingRow.effective(); });
-                        }
-                    }
-                    HoverHandler { id: lockedHover; enabled: ratingRow.locked }
-                    PbToolTip {
-                        text: qsTr("Safe workspace")
-                        visible: ratingRow.locked && lockedHover.hovered
-                    }
+            id: choiceSlot
+            spacing: 4
+            RowLayout {
+                Layout.preferredWidth: 190
+                Layout.preferredHeight: 24   // with and without Reset
+                spacing: 8
+                PopoverTitle {
+                    objectName: "filterTitle"
+                    text: choicePop.hoveredName || choicePop.title
+                    Layout.leftMargin: 4
+                    Layout.fillWidth: true
+                }
+                PbButton {
+                    objectName: "filterReset"
+                    visible: choicePop.changed
+                    text: qsTr("Reset")
+                    variant: "quiet"
+                    implicitHeight: 24
+                    leftPadding: 8
+                    rightPadding: 8
+                    font.pixelSize: 12
+                    focusPolicy: Qt.TabFocus
+                    onClicked: choicePop.resetRequested()
                 }
             }
         }
     }
-
-    Popover {
-        id: sortPop
-        onOpened: Layers.push(sortPop, function () { sortPop.closeExplicit(); })
-        onClosed: Layers.remove(sortPop)
+    component RatingPopover: ChoicePopover {
+        id: ratingChoicePop
+        required property Item row
+        title: qsTr("Rating")
+        hoveredName: popoverDots.hoveredName
+        changed: row.filterChanged("rating")
+        onResetRequested: row.draftRating = row.ratingChoices.slice()
+        RatingDots {
+            id: popoverDots
+            Layout.leftMargin: 4
+            Layout.preferredHeight: 28
+            interactive: true
+            dot: 16
+            gap: 12
+            selected: ratingChoicePop.row.draftRating
+            onToggled: choice => ratingChoicePop.row.draftRating = ratingChoicePop.row.toggleChoice(
+                ratingChoicePop.row.ratingChoices, ratingChoicePop.row.draftRating, choice)
+        }
+    }
+    component MediaPopover: ChoicePopover {
+        id: mediaChoicePop
+        required property Item row
+        title: qsTr("Media")
+        hoveredName: row.mediaName(popoverMedia.hoveredName)
+        changed: row.filterChanged("media")
+        onResetRequested: row.draftMedia = row.mediaChoices.slice()
+        MediaToggles {
+            id: popoverMedia
+            interactive: true
+            selected: mediaChoicePop.row.draftMedia
+            onToggled: choice => mediaChoicePop.row.draftMedia = mediaChoicePop.row.toggleChoice(
+                mediaChoicePop.row.mediaChoices, mediaChoicePop.row.draftMedia, choice)
+        }
+    }
+    // The orders in words, one choice.
+    component OrderPopover: Popover {
+        id: orderPop
+        required property Item row
+        signal picked(string sort)
+        onOpened: Layers.push(orderPop, function () { orderPop.closeExplicit(); })
+        onClosed: Layers.remove(orderPop)
         ColumnLayout {
             spacing: 2
-            PopoverTitle { text: qsTr("Sorting"); Layout.leftMargin: 4 }
+            PopoverTitle { text: orderPop.row.filterName("order"); Layout.leftMargin: 4 }
             Repeater {
-                model: root.sorts
+                model: orderPop.row.sorts
                 delegate: RadioButton {
                     id: radio
                     required property string modelData
-                    text: modelData
+                    objectName: "orderRow"
+                    text: orderPop.row.orderName(modelData)
                     Layout.preferredWidth: 190
-                    checked: root.draftSort === modelData
-                    onClicked: root.draftSort = modelData
+                    checked: orderPop.row.draftSort === modelData
+                    onClicked: orderPop.picked(modelData)
                     implicitHeight: 28
                     spacing: 10
                     padding: 4
@@ -1417,28 +1330,56 @@ Item {
         }
     }
 
+    // ---- filter popovers ----
+    BooruMenu {
+        id: booruPop
+        boorus: root.boorus
+        showSwitch: root.showBooruChoice
+        current: root.booru
+        multi: root.multi
+        leftOut: root.leftOut
+        states: root.booruStates
+        onOpened: Layers.push(booruPop, function () { booruPop.closeExplicit(); })
+        onClosed: Layers.remove(booruPop)
+        onPicked: id => {
+            if (id !== root.booru)
+                root.booruPicked(id);
+        }
+        onMultiToggled: on => root.multiToggled(on)
+        onLeftOutToggled: (id, leftOut) => root.leftOutToggled(id, leftOut)
+        onRetried: id => root.booruRetried(id)
+    }
+
+    // Of the items in the bar.
+    RatingPopover { id: ratingItemPop; objectName: "ratingItemPop"; row: root }
+    MediaPopover { id: mediaItemPop; objectName: "mediaItemPop"; row: root }
+    OrderPopover {
+        id: orderItemPop
+        objectName: "orderItemPop"
+        row: root
+        onPicked: sort => {
+            closeExplicit();
+            root.pickOrder(sort);
+        }
+    }
     Popover {
-        id: mediaPop
-        onOpened: Layers.push(mediaPop, function () { mediaPop.closeExplicit(); })
-        onClosed: Layers.remove(mediaPop)
-        ColumnLayout {
-            spacing: 2
-            PopoverTitle { text: qsTr("Media type"); Layout.leftMargin: 4 }
-            Repeater {
-                model: root.mediaChoices
-                delegate: PbCheckBox {
-                    required property string modelData
-                    text: modelData
-                    Layout.preferredWidth: 190
-                    checked: root.draftMedia.indexOf(modelData) >= 0
-                    onToggled: root.draftMedia = root.toggleChoice(root.mediaChoices, root.draftMedia, modelData)
-                }
-            }
+        id: postedItemPop
+        objectName: "postedItemPop"
+        onOpened: Layers.push(postedItemPop, function () { postedItemPop.closeExplicit(); })
+        onClosed: Layers.remove(postedItemPop)
+        PostedEditor {
+            row: root
+            width: 264
         }
     }
 
+    // Of the filters sheet (phone layout). An order picked there waits for its Search button.
+    RatingPopover { id: ratingPop; objectName: "ratingPop"; row: root }
+    MediaPopover { id: mediaPop; objectName: "mediaPop"; row: root }
+    OrderPopover { id: sortPop; objectName: "sortPop"; row: root; onPicked: sort => root.draftSort = sort }
     Popover {
         id: datePop
+        objectName: "datePop"
         onOpened: Layers.push(datePop, function () { datePop.closeExplicit(); })
         onClosed: Layers.remove(datePop)
         PostedEditor {

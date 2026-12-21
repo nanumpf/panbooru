@@ -578,7 +578,7 @@ private slots:
         }
     }
 
-    // ---- toast and blacklist pill --------------------------------------------------------------
+    // ---- toast and search pill -----------------------------------------------------------------
 
     // Toast: the icon 10 from the left, top and bottom; the Undo button 5 from the right, top and
     // bottom.
@@ -599,18 +599,29 @@ private slots:
         QCOMPARE(in[3], 5.0);
     }
 
-    // Blacklist pill in the search field: the eye 6 from the left, top and bottom.
-    void blacklistPillEvenPadding()
+    // Search pill: its buttons 4 from the top and bottom, save-search 4 from the left end and Search
+    // 4 from the right end.
+    void searchPillEvenPadding()
     {
-        auto *w = window("property alias row: r\nSearchRow { id: r; x: 10; y: 10; width: 860; blacklistState: \"on\" }");
+        auto *w = window("property alias row: r\nSearchRow { id: r; x: 10; y: 10; width: 860 }");
         auto *row = w->property("row").value<QQuickItem *>();
-        QQuickItem *pill = one(row, "blacklistPill");
-        QTRY_VERIFY(pill->isVisible() && pill->width() > 0);
-        QCOMPARE(pill->height(), 26.0);
-        const auto in = insets(one(pill, "blacklistIcon"), pill);
-        QCOMPARE(in[0], 6.0);
-        QCOMPARE(in[1], 6.0);
-        QCOMPARE(in[3], 6.0);
+        QQuickItem *pill = one(row, "searchPill");
+        QTRY_COMPARE(pill->width(), 860.0);
+        QCOMPARE(pill->height(), 38.0);
+        QCOMPARE(at(pill, row).y(), 3.0);
+        QTRY_COMPARE(insets(one(row, "searchButton"), pill)[2], 4.0);
+        QCOMPARE(insets(one(row, "saveButton"), pill)[0], 4.0);
+        for (const char *name : {"saveButton", "filterButton", "searchButton"}) {
+            QQuickItem *button = one(row, name);
+            QCOMPARE(button->width(), 30.0);
+            const auto in = insets(button, pill);
+            QCOMPARE(in[1], 4.0);
+            QCOMPARE(in[3], 4.0);
+        }
+        // Without save-search the query starts 14 from the end.
+        row->setProperty("showSaveSearch", false);
+        auto *input = row->property("inputItem").value<QQuickItem *>();
+        QTRY_COMPARE(at(input, pill).x(), 14.0);
     }
 
     // ---- back / forward pill -------------------------------------------------------------------

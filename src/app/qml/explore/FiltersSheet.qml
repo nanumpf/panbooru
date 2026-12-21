@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Layouts
 import Panbooru
 
-// Phone layout: the search row's filters in a bottom sheet. Each row opens the same popover the
-// desktop button opens, so both edit the one draft in SearchRow; Search applies it as today.
+// Phone layout: the search row's filters in a bottom sheet. Each row opens its popover, which edits
+// the one draft in SearchRow; Search applies it.
 BottomSheet {
     id: root
 
@@ -34,7 +34,7 @@ BottomSheet {
             onActivated: root.row.openFilter("booru", this)
         }
         FilterRow {
-            visible: root.row.showRating
+            visible: root.row.filterKeys.indexOf("rating") >= 0
             icon: "rating"
             label: qsTr("Rating")
             value: root.row.draftRating.length === root.row.ratingChoices.length ? qsTr("All")
@@ -52,15 +52,14 @@ BottomSheet {
         FilterRow {
             icon: root.row.orderIcon(root.row.draftSort)
             label: qsTr("Sort")
-            value: root.row.draftSort
+            value: root.row.orderName(root.row.draftSort)
             onActivated: root.row.openFilter("sort", this)
         }
         FilterRow {
             visible: root.row.showMedia
             icon: root.row.mediaIcon()
             label: qsTr("Media type")
-            value: root.row.draftMedia.length === root.row.mediaChoices.length ? qsTr("All")
-                   : root.row.draftMedia.join(", ")
+            value: root.row.filterValue("media")
             onActivated: root.row.openFilter("media", this)
         }
         FilterRow {
