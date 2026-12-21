@@ -24,7 +24,7 @@ owner chose to keep in sight; everything else is one click away in a compact lis
 
 - No change to what a search sends, to query editing, autocomplete, tag colors, OR groups, the
   selection bar or the tag match card.
-- No change to the phone (compact) layout: it keeps `FiltersSheet` and today's popovers.
+- No redesign of the compact layout (window under 700 px, or a phone): see "Narrow windows".
 - The plain-language query language (noted in `docs/features/README.md`) is not part of this.
 
 ## Anti-goals
@@ -87,6 +87,24 @@ Removed from the row: the "Search" text button, the "Blacklist on/off" pill, the
 gallery options button, the booru chip at the field's left, and the opaque backing behind the row
 while it floats (the pill is its own opaque surface). Hide-on-scroll is unchanged.
 
+**Selection bar** (builder's call, not shown to the owner): during a multi-selection the bar's
+contents are replaced by today's selection controls inside the same pill shape, in the toolbar
+colors, so it is opaque over thumbnails without the old backing. Its controls and behaviour do not
+change.
+
+## Narrow windows
+
+Builder's calls, not shown to the owner in a mockup:
+
+- **Compact (under 700 px, or a phone)** uses the same pill, without pinned items. The filter
+  button opens today's `FiltersSheet`, whose rows open today's popovers; the search button shows
+  only while the draft is dirty, as today. So there is one row layout, and the old popovers stay
+  for the sheet only.
+- **A desktop window that is too narrow for everything** (a wide sidebar in a small window): the
+  query never gets narrower than 120 px. To keep that, the post count hides first, then all pinned
+  items together (the bar then behaves as if nothing were pinned, and the badge counts every
+  changed filter). No animation is needed for this width-driven change.
+
 ## Filter items in the bar
 
 Only pinned filters show in the bar. Pins are one preference for the whole app (Explore, Favorites,
@@ -96,7 +114,7 @@ Posted, Order, Booru, Blacklist.
 
 An item is 30 px high with 7 px side padding; an item that is only an icon is a 30 px circle.
 A changed filter's item gets a filled, outlined look (`set`); an item whose popover is open gets
-the active fill. No text in items, except none: Posted shows no label either.
+the active fill. Items never contain text; Posted shows no label either.
 
 | Filter | In the bar | Click |
 |---|---|---|
@@ -107,7 +125,9 @@ the active fill. No text in items, except none: Posted shows no label either.
 | Booru | layers icon; the booru's own icon when the view is on a non-default booru; blue layers when Multi-Booru | today's `BooruMenu` |
 | Blacklist | eye icon; struck through when off | toggles at once, no popover |
 
-The tooltip of each item is "<Filter>: <value in words>".
+The tooltip of each item is "<Filter>: <value in words>". The Blacklist item, and the Blacklist
+row in the list, keep today's rich tooltip instead (`blacklistTooltip`: posts left out, the tags
+left out and the ones not left out).
 
 The **small popover** of Rating and Media has a title ("Rating", "Media") over the same controls
 as the list row. Hovering or focusing a choice turns the title into that choice's name. "Reset"
@@ -163,9 +183,13 @@ always the plain sort icon.
 
 - Rating: where `showRating`. **In a safe workspace Rating is hidden completely**: no row, no bar
   item (even if pinned), not counted in the badge. Typed `rating:` tokens are still absorbed as
-  today.
+  today. One case would otherwise be stuck: a view whose own rating filter has no General shows
+  "This filter has no General ratings, and this is a safe workspace". That empty state gets a
+  "Show General" button that adds General to the view's filter and searches (builder's call).
 - Media: where `showMedia`. Posted: where `showDates`.
-- Booru: where `showBooruChoice`. Blacklist: where `blacklistState` is not empty.
+- Booru: where `showBooruChoice`, and also whenever the view is on a booru other than the default
+  (today's `showBooruChip`), so a view on a switched-off or removed booru can still be moved.
+  Blacklist: where `blacklistState` is not empty.
 - Order: always. Favorites and albums have five orders ("Date added" first, their default); it
   needs its own icon (a new Lucide icon, builder's pick) and joins the Order row and popover.
 
