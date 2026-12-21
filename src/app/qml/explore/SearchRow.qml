@@ -1218,14 +1218,6 @@ Item {
         }
     }
 
-    component PopoverTitle: Text {
-        textFormat: Text.PlainText
-        color: Theme.textMuted
-        font.pixelSize: 12
-        font.weight: Font.DemiBold
-        font.family: Theme.fontFamily
-    }
-
     // ---- filter popovers ----
     BooruMenu {
         id: booruPop
@@ -1363,105 +1355,9 @@ Item {
         id: datePop
         onOpened: Layers.push(datePop, function () { datePop.closeExplicit(); })
         onClosed: Layers.remove(datePop)
-        ColumnLayout {
+        PostedEditor {
+            row: root
             width: 264
-            spacing: 8
-            PopoverTitle { text: qsTr("Posted"); Layout.leftMargin: 4 }
-            Flow {
-                Layout.fillWidth: true
-                spacing: 6
-                Repeater {
-                    model: MediaLogic.datePresets(root.today)
-                    delegate: Rectangle {
-                        id: chip
-                        required property var modelData
-                        readonly property bool on: root.draftFrom === modelData.from && root.draftTo === modelData.to
-                        width: chipText.implicitWidth + 20
-                        height: 28
-                        radius: 14
-                        color: on ? Theme.popupActive : (chipArea.containsMouse ? Theme.popupHover : Theme.buttonBg)
-                        border.width: 1
-                        border.color: on ? Theme.accent : "transparent"
-                        Accessible.role: Accessible.Button
-                        Accessible.onPressAction: { root.draftFrom = modelData.from; root.draftTo = modelData.to; }
-                        Accessible.name: modelData.label
-                        Text {
-                            id: chipText
-                            textFormat: Text.PlainText
-                            anchors.centerIn: parent
-                            text: modelData.label
-                            color: Theme.text
-                            font.pixelSize: 12
-                            font.family: Theme.fontFamily
-                        }
-                        MouseArea {
-                            id: chipArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: { root.draftFrom = modelData.from; root.draftTo = modelData.to; }
-                        }
-                    }
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                Text { text: qsTr("From"); color: Theme.textMuted; Layout.preferredWidth: 34
-                       font.pixelSize: Theme.fontSize; font.family: Theme.fontFamily }
-                PbTextField {
-                    Layout.fillWidth: true
-                    implicitHeight: 32
-                    placeholderText: "YYYY-MM-DD"
-                    text: root.draftFrom
-                    error: text !== "" && !MediaLogic.isCivilDate(text)
-                    Accessible.name: qsTr("From day")
-                    onTextEdited: if (MediaLogic.isCivilDate(text) || text === "") root.draftFrom = text > root.today ? root.today : text
-                    onAccepted: root.submit()
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                Text { text: qsTr("To"); color: Theme.textMuted; Layout.preferredWidth: 34
-                       font.pixelSize: Theme.fontSize; font.family: Theme.fontFamily }
-                PbTextField {
-                    Layout.fillWidth: true
-                    implicitHeight: 32
-                    placeholderText: "YYYY-MM-DD"
-                    text: root.draftTo
-                    error: text !== "" && !MediaLogic.isCivilDate(text)
-                    Accessible.name: qsTr("To day")
-                    onTextEdited: if (MediaLogic.isCivilDate(text) || text === "") root.draftTo = text > root.today ? root.today : text
-                    onAccepted: root.submit()
-                }
-            }
-            Text {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                text: root.datesInverted ? qsTr("From is after To.") : MediaLogic.postedSummary(root.draftFrom, root.draftTo).text
-                color: root.datesInverted ? Theme.danger : Theme.textMuted
-                wrapMode: Text.Wrap
-                font.pixelSize: 12
-                font.family: Theme.fontFamily
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                PbButton {
-                    visible: root.dateCount > 0
-                    text: qsTr("Clear dates")
-                    variant: "quiet"
-                    implicitHeight: 30
-                    onClicked: { root.draftFrom = ""; root.draftTo = ""; }
-                }
-                Item { Layout.fillWidth: true }
-                PbButton {
-                    text: qsTr("Search")
-                    variant: "primary"
-                    implicitHeight: 30
-                    onClicked: root.submit()
-                }
-            }
         }
     }
 
