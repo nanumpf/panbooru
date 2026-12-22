@@ -4,7 +4,8 @@ import Panbooru
 
 // The Multi-Booru switch, a separator, then one row per usable booru (icon and name). Without
 // `showSwitch` the rows alone. Takes keyboard focus. The content of BooruMenu, which documents
-// how the rows behave; it only reports and leaves closing to whoever holds it.
+// how the rows behave; it only reports and leaves closing to whoever holds it. Call
+// `resetCurrent()` when showing it, so that the keys start at the current choice.
 ColumnLayout {
     id: root
 
@@ -144,6 +145,7 @@ ColumnLayout {
                 focusPolicy: Qt.NoFocus
                 checked: root.multi
                 Accessible.name: qsTr("Multi-Booru")
+                Accessible.onToggleAction: root.activate(-1)   // the default sets `checked`
                 onToggled: {
                     checked = Qt.binding(() => root.multi);
                     root.activate(-1);

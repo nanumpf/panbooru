@@ -11,8 +11,9 @@ import Panbooru
 //
 // A click on an item opens its popover (Blacklist toggles at once). Rating, Media and Posted wait
 // for Search; Order, Booru and Blacklist apply at once. The query keeps 120 px: a pill too narrow
-// for everything drops the count first, then all items together. The compact layout has no items;
-// its filter button opens FiltersSheet, and Search shows only while there is something to apply.
+// for everything drops the count first, then all items together. The filter button opens FilterList,
+// which has every filter and the pins. The compact layout has no items; its filter button opens
+// FiltersSheet, and Search shows only while there is something to apply.
 //
 // Collection pages (Favorites, albums) turn off the save-search button and the filters their
 // local search cannot apply: `showSaveSearch`, `showRating`, `showMedia` (and `showDates`).
@@ -132,7 +133,7 @@ Item {
                                      || datePop.visible || optionsPop.visible || booruPop.visible
                                      || ratingItemPop.visible || mediaItemPop.visible
                                      || orderItemPop.visible || postedItemPop.visible
-                                     || tagCard.editing
+                                     || filterList.visible || tagCard.editing
     readonly property bool fieldFocused: input.activeFocus
     readonly property bool dirty: draft.trim() !== initialQuery.trim()
         || draftRating.join("\0") !== appliedRating.join("\0")
@@ -323,8 +324,11 @@ Item {
     }
 
     function releaseFocus() {
-        if (!input.activeFocus)
-            return;
+        if (input.activeFocus)
+            handOverFocus();
+    }
+
+    function handOverFocus() {
         input.focus = false;
         focusReleased();
     }
@@ -353,6 +357,7 @@ Item {
     function closePopovers() {
         closeFilterPopovers();
         booruPop.close();
+        filterList.close();
     }
 
     function toggleChoice(choices, selected, choice) {
@@ -729,13 +734,15 @@ Item {
         if (showDates && datesInverted) {
             dismissed = true;
             booruPop.closeExplicit();
-            if (barKeys.indexOf("posted") >= 0)
+            if (filterList.opened)
+                filterList.openWith(filterButton, "posted");
+            else if (barKeys.indexOf("posted") >= 0)
                 openItem("posted");
             else if (!datePop.opened)
                 datePop.openFor(filterButton);
             return;
         }
-        // The booru menu stays: its switch and check marks search while it is open.
+        // The booru menu and the filter list stay: their choices search while they are open.
         closeFilterPopovers();
         dismissed = true;
         suggestIndex = -1;
@@ -1070,10 +1077,15 @@ Item {
                     iconSize: 17
                     implicitWidth: 30; implicitHeight: 30
                     cornerRadius: 15
-                    active: filtersSheet.visible
+                    active: filtersSheet.visible || filterList.visible
                     focusPolicy: Qt.TabFocus
                     onPressed: root.dismissed = true
-                    onClicked: if (Shell.compact) filtersSheet.open()
+                    onClicked: {
+                        if (Shell.compact)
+                            filtersSheet.open();
+                        else
+                            filterList.toggle(filterButton);
+                    }
                     Badge { objectName: "filterBadge"; count: root.badgeCount }
                 }
 
@@ -1113,9 +1125,17 @@ Item {
                         text: qsTr("Search")
                         visible: searchArea.containsMouse && !searchArea.pressed
                     }
-                    Keys.onReturnPressed: root.submit()
-                    Keys.onEnterPressed: root.submit()
-                    Keys.onSpacePressed: root.submit()
+                    Keys.onPressed: event => {
+                        switch (event.key) {
+                        case Qt.Key_Space:
+                        case Qt.Key_Return:
+                        case Qt.Key_Enter:
+                            if (!event.isAutoRepeat)
+                                root.submit();
+                            event.accepted = true;
+                            break;
+                        }
+                    }
                     FocusRing { baseRadius: 15; shown: searchButton.activeFocus }
                 }
             }
@@ -1391,6 +1411,18 @@ Item {
         onMultiToggled: on => root.multiToggled(on)
         onLeftOutToggled: (id, leftOut) => root.leftOutToggled(id, leftOut)
         onRetried: id => root.booruRetried(id)
+    }
+
+    FilterList {
+        id: filterList
+        row: root
+        onAboutToShow: {
+            root.dismissed = true;
+            root.dismissTagCard();
+            if (root.selecting)
+                root.exitSelection();
+        }
+        onSearched: root.handOverFocus()
     }
 
     // Of the items in the bar.

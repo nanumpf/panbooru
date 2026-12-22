@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls.Basic
 import Panbooru
 
 // A pinned filter in the search pill: icons only, showing the filter's value. The whole item is one
@@ -122,26 +121,8 @@ Rectangle {
         text: root.label
         visible: root.tipShown && !root.richTip
     }
-    ToolTip {
+    RichToolTip {
+        text: root.row.blacklistTooltip
         visible: root.tipShown && root.richTip
-        delay: 550
-        timeout: -1
-        padding: 0
-        margins: 8
-        contentItem: Text {
-            leftPadding: 12; rightPadding: 12; topPadding: 8; bottomPadding: 8
-            text: root.row.blacklistTooltip
-            textFormat: Text.StyledText
-            color: Theme.text
-            lineHeight: 1.25
-            font.pixelSize: 12
-            font.family: Theme.fontFamily
-        }
-        background: Rectangle {
-            radius: 8
-            color: "#f2181b21"
-            border.width: 1
-            border.color: Theme.popupBorder
-        }
     }
 }

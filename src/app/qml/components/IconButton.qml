@@ -16,6 +16,7 @@ Button {
     property bool active: false
     property bool showTooltip: true
     property real cornerRadius: Theme.radiusControl
+    property color hoverFill: Theme.iconHover
 
     // Phone layout: at least the touch target (48).
     implicitWidth: Math.max(Theme.iconButtonSize, Theme.touchTarget)
@@ -30,7 +31,7 @@ Button {
         radius: root.cornerRadius
         color: root.down ? Theme.buttonPressed
             : (root.active || root.checked) ? Theme.popupActive
-            : root.hovered ? Theme.iconHover : "transparent"
+            : root.hovered ? root.hoverFill : "transparent"
         FocusRing { baseRadius: root.cornerRadius; shown: root.visualFocus }
     }
 

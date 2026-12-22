@@ -177,6 +177,64 @@ class TstSearchBar : public QObject
         return plain(result);
     }
 
+    // ---- the filter list ---
+
+    /// A SearchRow whose list and sections take their final size at once.
+    QQuickItem *listRow()
+    {
+        QTest::failOnWarning(QRegularExpression("Error:|Binding loop|Unable to assign"));
+        return one(window("Component.onCompleted: Motion.forceReduced = true\n"
+                          "Component.onDestruction: Motion.forceReduced = false\n" + rowQml())
+                       ->contentItem(),
+                   "row");
+    }
+
+    /// Opens the filter list with a click on the filter button.
+    static QQuickItem *openList(QQuickItem *r)
+    {
+        QObject *list = popup(r, "filterList");
+        if (!drawn(r))
+            qFatal("not drawn");
+        click(one(r, "filterButton"));
+        if (!QTest::qWaitFor([list] { return opened(list); }) || !drawn(r))
+            qFatal("the filter list did not open");
+        return contentOf(list);
+    }
+    static QQuickItem *filterRow(QQuickItem *list, const char *key)
+    {
+        return one(list, QByteArray("filterRow_") + key);
+    }
+    static QQuickItem *header(QQuickItem *list, const char *key)
+    {
+        return one(filterRow(list, key), "filterRowHeader");
+    }
+    static QString rowName(QQuickItem *list, const char *key)
+    {
+        return one(filterRow(list, key), "filterRowName")->property("text").toString();
+    }
+    static QString section(QQuickItem *r)
+    {
+        return popup(r, "filterList")->property("openSection").toString();
+    }
+    static qreal yIn(QQuickItem *item, QQuickItem *outer)
+    {
+        return item->mapToItem(outer, QPointF(0, 0)).y();
+    }
+    /// A click at (x, y) inside `item`.
+    static void clickAt(QQuickItem *item, qreal x, qreal y)
+    {
+        QTest::mouseClick(item->window(), Qt::LeftButton, {}, item->mapToScene({x, y}).toPoint());
+    }
+    static void key(QQuickItem *item, Qt::Key k, Qt::KeyboardModifiers modifiers = {})
+    {
+        QTest::keyClick(item->window(), k, modifiers);
+    }
+    static QVariantList twoBoorus()
+    {
+        return {QVariantMap{{"id", "gelbooru"}, {"name", "Gelbooru"}},
+                QVariantMap{{"id", "safebooru"}, {"name", "Safebooru"}}};
+    }
+
 private slots:
     void initTestCase()
     {
@@ -486,6 +544,10 @@ private slots:
         button->forceActiveFocus();
         QTest::keyClick(r->window(), Qt::Key_Space);
         QTest::keyClick(r->window(), Qt::Key_Return);
+        QCOMPARE(spy.size(), 3);
+        // A key held down searches once.
+        QKeyEvent held(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QString(), true);
+        QCoreApplication::sendEvent(r->window(), &held);
         QCOMPARE(spy.size(), 3);
     }
 
@@ -843,6 +905,476 @@ private slots:
         QCOMPARE(accessibleName(one(r, "barItem_rating")), "Rating: All");
         r->setProperty("draftRating", QStringList{"General"});
         QCOMPARE(accessibleName(one(r, "barItem_rating")), "Rating: General");
+    }
+
+    // ---- the filter list -------------------------------------------------------------------
+
+    void listRowsFollowThePage()
+    {
+        QQuickItem *r = listRow();
+        QQuickItem *list = openList(r);
+        QVERIFY(r->property("menuOpen").toBool());
+        for (const char *key : {"rating", "media", "posted", "order"})
+            QVERIFY2(filterRow(list, key)->isVisible(), key);
+        for (const char *key : {"booru", "blacklist"}) {
+            QVERIFY2(!filterRow(list, key)->isVisible(), key);
+            QVERIFY2(!filterRow(list, key)->isEnabled(), key);
+        }
+        QCOMPARE(all(filterRow(list, "order"), "orderChoice").size(), 4);
+        // Favorites and albums.
+        r->setProperty("showDates", false);
+        r->setProperty("sorts", QStringList{"Date added", "Newest", "Oldest", "Highest score", "Random"});
+        QVERIFY(drawn(r));
+        QVERIFY(!filterRow(list, "posted")->isVisible());
+        QCOMPARE(all(filterRow(list, "order"), "orderChoice").size(), 5);
+        QCOMPARE(yIn(filterRow(list, "order"), filterRow(list, "media")), 34.0);
+        // Every order's name fits next to five icons.
+        for (QQuickItem *choice : all(filterRow(list, "order"), "orderChoice")) {
+            QTest::mouseMove(r->window(), centerOf(choice));
+            QQuickItem *name = one(filterRow(list, "order"), "filterRowName");
+            QVERIFY2(name->implicitWidth() <= name->width(),
+                     qPrintable(QStringLiteral("%1: %2 in %3").arg(rowName(list, "order"))
+                                    .arg(name->implicitWidth()).arg(name->width())));
+        }
+    }
+
+    void listEvenPadding()
+    {
+        QQuickItem *r = listRow();
+        r->setProperty("blacklistState", "on");
+        QQuickItem *list = openList(r);
+        QQuickItem *panel = list->parentItem();
+        QCOMPARE(panel->width(), 304.0);
+        const auto first = insets(one(filterRow(list, "rating"), "filterRowIcon"), panel);
+        QCOMPARE(first[0], 16.0);
+        QCOMPARE(first[1], 16.0);
+        QCOMPARE(insets(one(filterRow(list, "blacklist"), "filterRowIcon"), panel)[3], 16.0);
+        for (const char *key : {"rating", "media", "posted", "order", "blacklist"}) {
+            QQuickItem *head = header(list, key);
+            QCOMPARE(head->height(), 34.0);
+            QQuickItem *pinButton = one(head, "filterPin");
+            const auto in = insets(pinButton, head);
+            QCOMPARE(in.mid(1), QList<qreal>({3, 3, 3}));
+            QQuickItem *glyph = pinButton->property("contentItem").value<QQuickItem *>()->childItems().at(0);
+            QCOMPARE(insets(glyph, panel)[2], 16.0);
+        }
+        // Right edge on the search pill's, below the bar.
+        QCOMPARE(sceneX(panel) + panel->width(), sceneX(one(r, "searchPill")) + 860);
+        QVERIFY(panel->mapToScene({0, 0}).y() >= one(r, "filterButton")->mapToScene({0, 30}).y());
+        // The Search button: as far from the bottom as from the sides.
+        r->setProperty("draft", "x");
+        QVERIFY(drawn(r));
+        const auto search = insets(one(list, "listSearch"), panel);
+        QCOMPARE(search[0], 6.0);
+        QCOMPARE(search[2], 6.0);
+        QCOMPARE(search[3], 6.0);
+    }
+
+    void pinInTheListAddsABarItem()
+    {
+        QQuickItem *r = listRow();
+        QQuickItem *list = openList(r);
+        QQuickItem *pinButton = one(filterRow(list, "media"), "filterPin");
+        click(pinButton);
+        QVERIFY(shows(r, "barItem_media"));
+        QVERIFY(QSettings().value("panbooru-search-pins").toStringList().contains("media"));
+        click(pinButton);
+        QVERIFY(!shows(r, "barItem_media"));
+        QVERIFY(opened(popup(r, "filterList")));
+    }
+
+    void hoverNameReplacesTheRowName()
+    {
+        QQuickItem *r = listRow();
+        QQuickItem *list = openList(r);
+        QQuickItem *rating = filterRow(list, "rating");
+        QQuickItem *name = one(rating, "filterRowName");
+        const qreal x = sceneX(name);
+        const qreal width = rating->width();
+        const qreal dot = sceneX(all(rating, "ratingDot").at(0));
+        QTest::mouseMove(r->window(), centerOf(all(rating, "ratingDot").at(2)));
+        QCOMPARE(rowName(list, "rating"), "Questionable");
+        QVERIFY(name->implicitWidth() <= name->width());
+        QCOMPARE(sceneX(name), x);
+        QCOMPARE(rating->width(), width);
+        QCOMPARE(sceneX(all(rating, "ratingDot").at(0)), dot);
+        QTest::mouseMove(r->window(), {5, 600});
+        QCOMPARE(rowName(list, "rating"), "Rating");
+        QTest::mouseMove(r->window(), centerOf(all(filterRow(list, "media"), "mediaToggle").at(1)));
+        QCOMPARE(rowName(list, "media"), "Animated");
+        QTest::mouseMove(r->window(), centerOf(all(filterRow(list, "order"), "orderChoice").at(2)));
+        QCOMPARE(rowName(list, "order"), "Top score");
+    }
+
+    // From the first choice to the last the row always names one, up to the row's edges, and the
+    // name changes halfway between two.
+    void listChoicesHaveNoDeadStrip()
+    {
+        QQuickItem *r = listRow();
+        QQuickItem *list = openList(r);
+        const QList<std::tuple<const char *, const char *, QStringList>> strips{
+            {"rating", "ratingDot", {"General", "Sensitive", "Questionable", "Explicit"}},
+            {"media", "mediaToggle", {"Images", "Animated", "Videos"}},
+            {"order", "orderChoice", {"Newest", "Oldest", "Top score", "Random"}}};
+        for (const auto &[key, choice, names] : strips) {
+            const QList<QQuickItem *> choices = all(filterRow(list, key), choice);
+            QCOMPARE(choices.size(), names.size());
+            const auto middle = [&](int i) { return sceneX(choices[i]) + choices[i]->width() / 2; };
+            const qreal top = header(list, key)->mapToScene({0, 0}).y();
+            for (const qreal y : {top + 1, top + 33}) {
+                int at = 0;
+                for (int x = qRound(middle(0)); x <= qRound(middle(names.size() - 1)); ++x) {
+                    QTest::mouseMove(r->window(), {x, qRound(y)});
+                    const QString name = rowName(list, key);
+                    if (at + 1 < names.size() && name == names[at + 1]) {
+                        QVERIFY(qAbs(x - (middle(at) + middle(at + 1)) / 2) <= 1);
+                        ++at;
+                    }
+                    QCOMPARE(name, names[at]);
+                }
+                QCOMPARE(at, names.size() - 1);
+            }
+        }
+    }
+
+    // The box moves down by its space above; the row keeps its place in it, and rows above stay.
+    void sectionOpensWithoutMovingItsRow()
+    {
+        QQuickItem *r = listRow();
+        QQuickItem *list = one(openList(r), "filterListContent");
+        QQuickItem *head = header(list, "posted");
+        const qreal x = sceneX(head);
+        const qreal y = yIn(head, list);
+        const qreal mediaY = yIn(header(list, "media"), list);
+        clickAt(head, 2, 17);
+        QCOMPARE(section(r), "posted");
+        QVERIFY(drawn(r));
+        QQuickItem *box = one(filterRow(list, "posted"), "filterBox");
+        QQuickItem *clip = one(filterRow(list, "posted"), "filterSection");
+        QVERIFY(clip->height() > 100);
+        QCOMPARE(sceneX(head), x);
+        QCOMPARE(yIn(head, list), y + 6);
+        QCOMPARE(yIn(box, list), yIn(head, list));
+        QCOMPARE(yIn(header(list, "media"), list), mediaY);
+        QCOMPARE(box->height(), 34 + clip->height());
+        QCOMPARE(yIn(filterRow(list, "order"), box), box->height() + 6);
+        // Closed again from anywhere on the row, also right next to its value and chevron.
+        clickAt(head, sceneX(one(head, "filterChevron")) - sceneX(head) - 3, 2);
+        QCOMPARE(section(r), QString());
+        QVERIFY(drawn(r));
+        QCOMPARE(yIn(head, list), y);
+        QCOMPARE(clip->height(), 0.0);
+        QVERIFY(!clip->isEnabled());
+    }
+
+    void oneSectionAtATime()
+    {
+        QQuickItem *r = listRow();
+        r->setProperty("boorus", twoBoorus());
+        QQuickItem *list = openList(r);
+        click(one(filterRow(list, "posted"), "filterRowName"));
+        QCOMPARE(section(r), "posted");
+        QVERIFY(drawn(r));
+        click(one(filterRow(list, "booru"), "filterRowName"));
+        QCOMPARE(section(r), "booru");
+        QCOMPARE(one(filterRow(list, "posted"), "filterSection")->height(), 0.0);
+        QVERIFY(one(filterRow(list, "booru"), "filterSection")->height() > 0);
+        // openWith switches the section of an open list, and a new list starts with none.
+        QObject *pop = popup(r, "filterList");
+        QVERIFY(QMetaObject::invokeMethod(pop, "openWith",
+                                          Q_ARG(QVariant, QVariant::fromValue(one(r, "filterButton"))),
+                                          Q_ARG(QVariant, "posted")));
+        QCOMPARE(section(r), "posted");
+        QVERIFY(QMetaObject::invokeMethod(pop, "closeExplicit"));
+        QTRY_VERIFY(!pop->property("visible").toBool());
+        QCOMPARE(section(r), QString());
+        QVERIFY(QMetaObject::invokeMethod(pop, "openWith",
+                                          Q_ARG(QVariant, QVariant::fromValue(one(r, "filterButton"))),
+                                          Q_ARG(QVariant, "booru")));
+        QTRY_VERIFY(opened(pop));
+        QCOMPARE(section(r), "booru");
+    }
+
+    void orderInTheListSearchesAtOnce()
+    {
+        QQuickItem *r = listRow();
+        r->setProperty("draftMedia", QStringList{"Videos"});
+        r->property("inputItem").value<QQuickItem *>()->forceActiveFocus();
+        QQuickItem *list = openList(r);
+        QSignalSpy spy(r, SIGNAL(search(QString,QVariant)));
+        QSignalSpy released(r, SIGNAL(focusReleased()));
+        const QList<QQuickItem *> orders = all(filterRow(list, "order"), "orderChoice");
+        click(orders[1]);
+        QCOMPARE(spy.size(), 1);
+        QCOMPARE(plain(spy.at(0).at(1)).toMap().value("sort").toString(), "Oldest");
+        // From the keyboard: the choice keeps the focus.
+        orders[1]->forceActiveFocus(Qt::TabFocusReason);
+        key(r, Qt::Key_Right);
+        key(r, Qt::Key_Space);
+        QCOMPARE(spy.size(), 2);
+        QCOMPARE(plain(spy.at(1).at(1)).toMap().value("sort").toString(), "Highest score");
+        QTest::qWait(300);
+        QVERIFY(opened(popup(r, "filterList")));
+        QVERIFY(orders[2]->hasActiveFocus());
+        QCOMPARE(released.size(), 0);
+    }
+
+    // The gaps in and around the controls of Rating, Media and Order do nothing.
+    void clicksBesideTheControls()
+    {
+        QQuickItem *r = listRow();
+        r->setProperty("blacklistState", "on");
+        QQuickItem *list = openList(r);
+        QSignalSpy search(r, SIGNAL(search(QString,QVariant)));
+        QSignalSpy flip(r, SIGNAL(blacklistToggleRequested()));
+        for (const char *key : {"rating", "media", "order"}) {
+            QQuickItem *head = header(list, key);
+            clickAt(head, 2, 17);
+            click(one(head, "filterRowName"));
+            clickAt(head, one(head, "filterPin")->x() - 1, 17);
+        }
+        QCOMPARE(search.size() + flip.size(), 0);
+        QCOMPARE(list->window()->activeFocusItem(), one(list, "filterListContent"));
+        QVERIFY(!r->property("dirty").toBool());
+        QQuickItem *head = header(list, "blacklist");
+        clickAt(head, one(head, "filterPin")->x() - 1, 17);
+        clickAt(head, sceneX(one(head, "blacklistSwitch")) - sceneX(head) + 20, 1);
+        QCOMPARE(flip.size(), 2);
+    }
+
+    void blacklistRowFlipsOnAnyClick()
+    {
+        QQuickItem *r = listRow();
+        r->setProperty("blacklistState", "on");
+        QQuickItem *list = openList(r);
+        QQuickItem *toggle = one(list, "blacklistSwitch");
+        QSignalSpy spy(r, SIGNAL(blacklistToggleRequested()));
+        click(one(filterRow(list, "blacklist"), "filterRowName"));
+        QCOMPARE(spy.size(), 1);
+        // The switch shows what it is given, also after a click on itself.
+        click(toggle);
+        QCOMPARE(spy.size(), 2);
+        QVERIFY(toggle->property("checked").toBool());
+        r->setProperty("blacklistState", "off");
+        QVERIFY(!toggle->property("checked").toBool());
+        click(toggle);
+        QVERIFY(!toggle->property("checked").toBool());
+        r->setProperty("blacklistState", "on");
+        QVERIFY(toggle->property("checked").toBool());
+        // From the keyboard, once per press; the list and the focus stay.
+        QQuickItem *head = header(list, "blacklist");
+        head->forceActiveFocus(Qt::TabFocusReason);
+        spy.clear();
+        for (const bool repeat : {false, true}) {
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier, QString(), repeat);
+            QCoreApplication::sendEvent(r->window(), &press);
+        }
+        QCOMPARE(spy.size(), 1);
+        QVERIFY(head->hasActiveFocus());
+        QVERIFY(opened(popup(r, "filterList")));
+    }
+
+    void searchButtonAppearsWhenDirty()
+    {
+        QQuickItem *r = listRow();
+        r->property("inputItem").value<QQuickItem *>()->forceActiveFocus();
+        QQuickItem *list = openList(r);
+        QQuickItem *button = one(list, "listSearch");
+        QCOMPARE(button->parentItem()->height(), 0.0);
+        QVERIFY(!button->isEnabled());
+        click(all(filterRow(list, "rating"), "ratingDot").at(3));
+        QCOMPARE(button->parentItem()->height(), 40.0);
+        QVERIFY(drawn(r));
+        QSignalSpy spy(r, SIGNAL(search(QString,QVariant)));
+        QSignalSpy released(r, SIGNAL(focusReleased()));
+        click(button);
+        QCOMPARE(spy.size(), 1);
+        QCOMPARE(plain(spy.at(0).at(1)).toMap().value("rating").toStringList(),
+                 QStringList({"General", "Sensitive", "Questionable"}));
+        QObject *pop = popup(r, "filterList");
+        QTRY_VERIFY(!pop->property("visible").toBool());
+        // As after Search in the bar, the query is left.
+        QTRY_COMPARE(released.size(), 1);
+        QVERIFY(!r->property("fieldFocused").toBool());
+    }
+
+    // Staged choices outlive the list.
+    void closingKeepsStagedChanges()
+    {
+        QQuickItem *r = listRow();
+        QQuickItem *list = openList(r);
+        click(all(filterRow(list, "media"), "mediaToggle").at(0));
+        QTest::mouseClick(r->window(), Qt::LeftButton, {}, {5, 600});
+        QTRY_VERIFY(!popup(r, "filterList")->property("visible").toBool());
+        QCOMPARE(this->list(r, "draftMedia"), QStringList({"Animated images", "Videos"}));
+        QVERIFY(r->property("dirty").toBool());
+    }
+
+    // Searching with From after To from the list: it stays, with Posted open.
+    void invertedDatesKeepTheListOpen()
+    {
+        QQuickItem *r = listRow();
+        r->setProperty("draftFrom", "2026-02-01");
+        r->setProperty("draftTo", "2026-01-01");
+        QQuickItem *list = openList(r);
+        QSignalSpy spy(r, SIGNAL(search(QString,QVariant)));
+        click(one(list, "listSearch"));
+        QCOMPARE(section(r), "posted");
+        QTest::qWait(200);
+        QVERIFY(opened(popup(r, "filterList")));
+        QVERIFY(!opened(popup(r, "datePop")));
+        QCOMPARE(spy.size(), 0);
+        // Clear dates, then Enter in a date field searches and closes the list.
+        QVERIFY(drawn(r));
+        click(one(list, "clearDates"));
+        QCOMPARE(r->property("dateCount").toInt(), 0);
+        header(list, "posted")->forceActiveFocus(Qt::TabFocusReason);
+        key(r, Qt::Key_Tab);
+        key(r, Qt::Key_Return);
+        QCOMPARE(spy.size(), 1);
+        QTRY_VERIFY(!popup(r, "filterList")->property("visible").toBool());
+    }
+
+    void booruPicksInTheList()
+    {
+        QQuickItem *r = listRow();
+        r->setProperty("boorus", twoBoorus());
+        QQuickItem *list = openList(r);
+        QObject *pop = popup(r, "filterList");
+        click(one(filterRow(list, "booru"), "filterRowName"));
+        QVERIFY(drawn(r));
+        QQuickItem *toggle = one(list, "multiSwitch");
+        QSignalSpy multi(r, SIGNAL(multiToggled(bool)));
+        QSignalSpy leftOut(r, SIGNAL(leftOutToggled(QString,bool)));
+        QSignalSpy picked(r, SIGNAL(booruPicked(QString)));
+        // The page did not follow: the switch still shows its state.
+        click(toggle);
+        QCOMPARE(multi.size(), 1);
+        QVERIFY(!toggle->property("checked").toBool());
+        r->setProperty("multi", true);
+        QVERIFY(toggle->property("checked").toBool());
+        click(all(list, "booruRow").at(1));
+        QCOMPARE(leftOut.size(), 1);
+        // The pages search after either.
+        QVERIFY(QMetaObject::invokeMethod(r, "submit"));
+        QTest::qWait(200);
+        QVERIFY(opened(pop));
+        QCOMPARE(section(r), "booru");
+        r->setProperty("multi", false);
+        click(all(list, "booruRow").at(1));
+        QCOMPARE(picked.size(), 1);
+        QCOMPARE(picked.at(0).at(0).toString(), "safebooru");
+        QTRY_VERIFY(!pop->property("visible").toBool());
+    }
+
+    void booruSectionClosesWhenTheChoiceGoes()
+    {
+        QQuickItem *r = listRow();
+        r->setProperty("boorus", twoBoorus());
+        QQuickItem *list = openList(r);
+        header(list, "booru")->forceActiveFocus(Qt::TabFocusReason);
+        key(r, Qt::Key_Return);
+        QCOMPARE(section(r), "booru");
+        key(r, Qt::Key_Tab);
+        QVERIFY(one(filterRow(list, "booru"), "filterSection")->isAncestorOf(r->window()->activeFocusItem()));
+        r->setProperty("boorus", twoBoorus().mid(0, 1));
+        QCOMPARE(section(r), QString());
+        QVERIFY(!filterRow(list, "booru")->isVisible());
+        // The keys still work.
+        key(r, Qt::Key_Down);
+        QVERIFY(header(list, "rating")->hasActiveFocus());
+        r->setProperty("boorus", twoBoorus());
+        QVERIFY(filterRow(list, "booru")->isVisible());
+        QCOMPARE(one(filterRow(list, "booru"), "filterSection")->height(), 0.0);
+    }
+
+    void keyboardWalksTheList()
+    {
+        QQuickItem *r = listRow();
+        QVERIFY(drawn(r));
+        QObject *pop = popup(r, "filterList");
+        one(r, "filterButton")->forceActiveFocus(Qt::TabFocusReason);
+        key(r, Qt::Key_Space);
+        QTRY_VERIFY(opened(pop));
+        QQuickItem *list = contentOf(pop);
+        key(r, Qt::Key_Down);
+        key(r, Qt::Key_Down);
+        QVERIFY(header(list, "media")->hasActiveFocus());
+        QVERIFY(header(list, "media")->property("current").toBool());
+        key(r, Qt::Key_Right);
+        QCOMPARE(rowName(list, "media"), "Images");
+        key(r, Qt::Key_Space);
+        QCOMPARE(this->list(r, "draftMedia"), QStringList({"Animated images", "Videos"}));
+        // To the pin and back.
+        QQuickItem *pinButton = one(filterRow(list, "media"), "filterPin");
+        for (int i = 0; i < 4; ++i)
+            key(r, Qt::Key_Right);
+        QVERIFY(pinButton->hasActiveFocus());
+        QCOMPARE(rowName(list, "media"), "Media");
+        key(r, Qt::Key_Return);
+        QVERIFY(shows(r, "barItem_media"));
+        key(r, Qt::Key_Space);
+        QVERIFY(!shows(r, "barItem_media"));
+        key(r, Qt::Key_Left);
+        QCOMPARE(rowName(list, "media"), "Videos");
+        for (int i = 0; i < 3; ++i)
+            key(r, Qt::Key_Left);
+        QVERIFY(header(list, "media")->hasActiveFocus());
+        // Down to the Search button (the draft is changed) and around.
+        for (int i = 0; i < 3; ++i)
+            key(r, Qt::Key_Down);
+        QVERIFY(one(list, "listSearch")->hasActiveFocus());
+        key(r, Qt::Key_Down);
+        QVERIFY(header(list, "rating")->hasActiveFocus());
+        // Posted: Enter opens it, Tab goes in, Escape closes the section and then the list.
+        key(r, Qt::Key_Down);
+        key(r, Qt::Key_Down);
+        key(r, Qt::Key_Return);
+        QCOMPARE(section(r), "posted");
+        key(r, Qt::Key_Tab);
+        QVERIFY(one(filterRow(list, "posted"), "filterSection")->isAncestorOf(r->window()->activeFocusItem()));
+        key(r, Qt::Key_Escape);
+        QCOMPARE(section(r), QString());
+        QVERIFY(opened(pop));
+        QVERIFY(header(list, "posted")->hasActiveFocus());
+        // A closed section takes no focus.
+        key(r, Qt::Key_Tab);
+        QVERIFY(header(list, "order")->hasActiveFocus());
+        key(r, Qt::Key_Escape);
+        QTRY_VERIFY(!pop->property("visible").toBool());
+        QVERIFY(r->property("fieldFocused").toBool());
+    }
+
+    // Nothing of the field stays open behind the list.
+    void listClosesWhatIsOpenAtTheField()
+    {
+        QQuickItem *r = listRow();
+        r->property("inputItem").value<QQuickItem *>()->forceActiveFocus();
+        r->setProperty("suggestions", QVariantList{QVariantMap{{"name", "cat"}, {"category", "general"}, {"count", 1}}});
+        r->setProperty("dismissed", false);
+        QVERIFY(r->property("suggestOpen").toBool());
+        r->setProperty("selecting", true);
+        QSignalSpy exits(r, SIGNAL(exitSelection()));
+        QVERIFY(QMetaObject::invokeMethod(popup(r, "filterList"), "openWith",
+                                          Q_ARG(QVariant, QVariant::fromValue(one(r, "filterButton"))),
+                                          Q_ARG(QVariant, "posted")));
+        QVERIFY(!r->property("suggestOpen").toBool());
+        QVERIFY(r->property("dismissed").toBool());
+        QCOMPARE(exits.size(), 1);
+    }
+
+    void listControlsNameThemselves()
+    {
+        QQuickItem *r = listRow();
+        r->setProperty("blacklistState", "on");
+        QQuickItem *list = openList(r);
+        const QList<QQuickItem *> controls = all(list, "filterPin") + all(list, "filterRowHeader") +
+                                             all(list, "ratingDot") + all(list, "mediaToggle") +
+                                             all(list, "orderChoice") + all(list, "listSearch");
+        QCOMPARE(controls.size(), 6 + 6 + 4 + 3 + 4 + 1);
+        for (QQuickItem *control : controls)
+            QVERIFY2(!accessibleName(control).isEmpty(), qPrintable(control->objectName()));
+        QCOMPARE(accessibleName(header(list, "posted")), "Posted: Any time");
     }
 };
 

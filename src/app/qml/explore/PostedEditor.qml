@@ -10,6 +10,13 @@ ColumnLayout {
     required property Item row      // the SearchRow
     property bool showTitle: true
     property bool showSearch: true  // the Clear dates / Search button row
+    /// `row` was told to search, by Enter or the Search button.
+    signal submitted()
+
+    function submit() {
+        row.submit();
+        submitted();
+    }
 
     spacing: 8
 
@@ -64,7 +71,7 @@ ColumnLayout {
             error: text !== "" && !MediaLogic.isCivilDate(text)
             Accessible.name: qsTr("From day")
             onTextEdited: if (MediaLogic.isCivilDate(text) || text === "") root.row.draftFrom = text > root.row.today ? root.row.today : text
-            onAccepted: root.row.submit()
+            onAccepted: root.submit()
         }
     }
     RowLayout {
@@ -80,7 +87,7 @@ ColumnLayout {
             error: text !== "" && !MediaLogic.isCivilDate(text)
             Accessible.name: qsTr("To day")
             onTextEdited: if (MediaLogic.isCivilDate(text) || text === "") root.row.draftTo = text > root.row.today ? root.row.today : text
-            onAccepted: root.row.submit()
+            onAccepted: root.submit()
         }
     }
     Text {
@@ -107,7 +114,7 @@ ColumnLayout {
             text: qsTr("Search")
             variant: "primary"
             implicitHeight: 30
-            onClicked: root.row.submit()
+            onClicked: root.submit()
         }
     }
 }
