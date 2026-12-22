@@ -263,7 +263,16 @@ AGENTS.md currently says the server is a black box and its source is never read.
 - Invariants that remain: never log passwords, tokens, Gelbooru ids or API keys (one redacting logger); never commit `.env`, key files, cookies or data directories; no direct third-party URLs from QML; ported logic gets a vector case before it changes.
 - Invariants that are retired at cutover: "never send an `Origin` header" and everything about cookies.
 - New invariant: the DB is touched only from `DbThread`.
-- Back and forward: a pill at the left of every page's top row, and a two-finger trackpad swipe outside the viewer, next to the mouse side buttons and Cmd/Ctrl+[ and ]. Design: `docs/superpowers/specs/2026-12-20-back-forward-navigation-design.md`.
+- Back and forward: two buttons in the navigation pill at the left of every page's top row, and a two-finger trackpad swipe outside the viewer, next to the mouse side buttons and Cmd/Ctrl+[ and ]. Design: `docs/superpowers/specs/2026-12-20-back-forward-navigation-design.md`.
+- Search bar and filters (design: `docs/superpowers/specs/2026-12-22-search-bar-filters-design.md`):
+  - One navigation pill (`NavPill`: sidebar toggle, Back, Forward; no toggle in the compact layout), 6 px before the page's row.
+  - One search pill (`SearchRow`): save search, query, post count, failed boorus, pinned filters, filter button (its badge counts changed filters that are not in the bar) and search button. The selection controls take its place during a multi-selection.
+  - Pins are one preference for the whole app (`panbooru-search-pins`, default Rating and Order). Fixed order: Rating, Media, Posted, Order, Booru, Blacklist. Bar items are icons only (16 px).
+  - The filter list (`FilterList`) has every filter the page has, with its control and pin in the row. Posted and Booru open in place. Rating, Media and Posted wait for Search; Order, Booru and Blacklist apply at once. A click on the pinned Booru item opens the booru menu, where Multi-Booru is a switch.
+  - A safe workspace has no Rating filter at all. A view whose own rating filter has no General offers "Show General".
+  - Thumbnail size is in Settings and the View menu (Larger and Smaller thumbnails, Cmd/Ctrl + and -); the compact filters sheet keeps Gallery options.
+  - The compact layout has the same pill without pinned items; its filter button opens `FiltersSheet`. "Choose a booru" and inverted dates open that filter's own popover there.
+  - Motion, an exception to the no-animation default that the owner asked for: the list and popovers opening and closing, sections, the list's Search button, bar items and the order icon. Reduced motion turns it off. An opening section slides down 6 px with the space above it. A view switch changes the bar without animation.
 - The viewer navigates with a horizontal two-finger trackpad swipe (the post follows the fingers) and one post per mouse-wheel notch, at the initial zoom only. This supersedes the spec snapshot's "no trackpad next/previous navigation" rule, which existed because Firefox could not report gesture phases. Design: `docs/superpowers/specs/2026-12-13-trackpad-swipe-navigation-design.md`.
 
 Also update `README.md` (build and run without a server), `docs/spec/SOURCE.md` (the spec snapshot is now the only product reference), and mark `PORT-PLAN.md` sections 2, 5.1 and 5.3 as superseded.

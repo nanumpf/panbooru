@@ -106,16 +106,16 @@ drifts. Rejected: it works against the parity goal.
 
 ```
 ┌────────────────────┐
-│ ☰ [cat_ears  ⌄]  🔖│   field: full width; ⌄ opens the filters sheet
+│ ☰ [🔖 cat_ears ⚙] │   one pill; its filter button opens the filters sheet
 ├────────────────────┤
 │ rating, date, sort │   (filters sheet: rating, date, sort, media, gallery options)
 └────────────────────┘
 ```
 
-- The search row keeps one field, now taking the full width beside ☰ and the save-search button.
-  The rating, date, sort and media buttons and Gallery options move into a **filters sheet**
-  (bottom sheet) opened from a button at the field's right edge. The sheet edits the same draft
-  state as the desktop buttons; Search applies it exactly as today.
+- The search row is ☰ and the desktop's search pill, without pinned filters. Its filter button
+  opens a **filters sheet** (bottom sheet) with the filters and Gallery options. The sheet edits the
+  same draft state as the desktop's filter list; Search applies it in the same way, and the search
+  button shows only while there is something to apply.
 - Autocomplete shows above the on-screen keyboard; tapping a suggestion inserts it like Enter
   does. OR groups and highlighting are unchanged (they are keyboard-independent).
 - The gallery keeps justified rows; a smaller target row height in compact gives about three

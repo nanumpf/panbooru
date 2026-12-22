@@ -19,7 +19,7 @@ The window is invisible while it renders. Output is at the screen's pixel ratio 
 | `AppFrame` | 1440x900 window: `MockSidebar` + content area. `sidebar.views`, `sidebar.albums`, `sidebar.page`, `showSidebar`. Children go in the content area. |
 | `MockSidebar` | Static copy of the real sidebar using the real `NavRow`. Extra children go below the view list. |
 | `ExploreView` | Explore page body: `search` (a `SearchBar`) and `gallery` (a `MockGallery`). Children are overlays above both. |
-| `SearchBar` | Static copy of `explore/SearchRow.qml`. `query`, `richQuery` (StyledText for colored tags), `focused`, `dirty`, `trailing` (Component inside the field), `borderOverride`. |
+| `SearchBar` | Static copy of `explore/SearchRow.qml` as it was before the December 2026 redesign. `query`, `richQuery` (StyledText for colored tags), `focused`, `dirty`, `trailing` (Component inside the field), `borderOverride`. |
 | `MockGallery` | Justified rows. `tiles: [{a, hue, seed, light, favorite, selected, video, dimmed}]`; `sample(n, seed)` makes some. |
 | `Tile` | One squircle thumbnail of placeholder art (`hue`, `seed`, `light`, `favorite`, `selected`, `video`, `dimmed`, `radius`). |
 | `Art` | Abstract placeholder artwork (never real library content). |

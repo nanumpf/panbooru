@@ -108,13 +108,13 @@ Both lists use the same field:
 - **The query wins.** A tag the query asks for (`gore`) or a rating the view's rating filter
   selects is not sent as `-tag` for that search, so searching for a blacklisted tag shows its
   posts instead of returning nothing. A tag the query already excludes is not sent twice.
-- **"Blacklist on"**: when the search was sent with blacklisted tags, the search field shows the
-  `eye` icon with a faint "Blacklist on" before the filter buttons. Its tooltip lists the
-  tags that were left out, and the ones skipped because the query asks for them. Clicking it
-  runs the same search again **without the blacklist**, in the same view (results and progress
-  start over); it then shows "Blacklist off" in the same place, and clicking that runs the
-  search with the blacklist again. Nothing shows when the list is empty.
-- **"1,200/1,512 posts"**: the post count in the search row (before "Blacklist on") gives the
+- **Blacklist filter**: when the search was sent with blacklisted tags, the filter list has a
+  Blacklist row with a switch, and, if pinned, the search bar has an `eye` item (no text). Their
+  tooltip lists the tags that were left out, and the ones skipped because the query asks for them.
+  Switching it off runs the same search again **without the blacklist**, in the same view (results
+  and progress start over); the eye is then struck through, and switching it on runs the search
+  with the blacklist again. There is no Blacklist filter when the list is empty.
+- **"1,200/1,512 posts"**: the post count in the search bar gives the
   posts the search shows over the posts it would show without the blacklist. When the first page
   of a search that sent blacklist terms arrives, the app asks Gelbooru once more for the same
   search without the blacklist (one post, total only) and subtracts the page's total. The
@@ -205,7 +205,7 @@ appear as usual.
   - Media is not gated: blurred thumbnails load normally and are blurred in QML.
 - **App/QML**: `SettingsPage.qml` (Blacklist section: the switch, both lists edited in place,
   the collections mode), `BlacklistField.qml` (a list field with tag coloring, ignored-term
-  marks and the search autocomplete, used for both lists), `SearchRow.qml` ("Blacklist on/off" with its tooltip
+  marks and the search autocomplete, used for both lists), `SearchRow.qml` (the Blacklist filter with its tooltip
   and action), `GalleryTile.qml` blur layer (the thumbnail decoded small and scaled up, cached),
   `ViewerStage.qml` blurred state. `exploresearch` copies the current list into the
   `AppliedView` when a new search is applied.
@@ -280,7 +280,7 @@ likely but unconfirmed:
    `-highres` appended as the last term, every length returned nothing, so the last term was
    still applied at 100. Terms for tags that don't exist are dropped silently. No cap is
    planned. If the keyed API turns out to have one, the editor shows "N of M tags" and the
-   search sends the first M, and the "Blacklist on" tooltip lists the others as not applied.
+   search sends the first M, and the Blacklist tooltip lists the others as not applied.
 2. **Aliases resolve: `-alias` excludes the canonical tag.** `kneeling -on_knees` and
    `yakitate!!_japan -yakitate_japan` both return nothing, and searching for the alias alone
    returns the canonical tag's posts. So an alias line works in searches, but not in albums
