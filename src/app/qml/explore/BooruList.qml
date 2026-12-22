@@ -3,9 +3,10 @@ import QtQuick.Layouts
 import Panbooru
 
 // The Multi-Booru switch, a separator, then one row per usable booru (icon and name). Without
-// `showSwitch` the rows alone. Takes keyboard focus. The content of BooruMenu, which documents
-// how the rows behave; it only reports and leaves closing to whoever holds it. Call
-// `resetCurrent()` when showing it, so that the keys start at the current choice.
+// `showSwitch` the rows alone, or a line that says there are none. Takes keyboard focus. The
+// content of BooruMenu, which documents how the rows behave; it only reports and leaves closing to
+// whoever holds it. Call `resetCurrent()` when showing it, so that the keys start at the current
+// choice.
 ColumnLayout {
     id: root
 
@@ -35,6 +36,10 @@ ColumnLayout {
     function resetCurrent() {
         currentIndex = multi && showSwitch ? -1
                      : Math.max(0, boorus.findIndex(b => b.id === current));
+    }
+
+    function takeFocus() {
+        forceActiveFocus(Qt.TabFocusReason);
     }
 
     /// The current row's item.
@@ -190,6 +195,21 @@ ColumnLayout {
         Layout.rightMargin: 4
         implicitHeight: 1
         color: Theme.separator
+    }
+
+    Text {
+        objectName: "noBooru"
+        visible: root.boorus.length === 0 && !root.showSwitch
+        Layout.fillWidth: true
+        Layout.preferredWidth: Math.max(190, implicitWidth)
+        Layout.preferredHeight: Theme.menuRowHeight
+        leftPadding: 8
+        rightPadding: 8
+        verticalAlignment: Text.AlignVCenter
+        text: qsTr("No booru available")
+        color: Theme.textMuted
+        font.pixelSize: Theme.fontSize
+        font.family: Theme.fontFamily
     }
 
     Repeater {

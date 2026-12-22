@@ -9,6 +9,7 @@ BottomSheet {
 
     required property Item row   // the SearchRow
 
+    objectName: "filtersSheet"
     title: qsTr("Filters")
 
     ColumnLayout {
@@ -68,7 +69,7 @@ BottomSheet {
         }
         FilterRow {
             visible: root.row.blacklistState !== ""
-            icon: "eye"
+            icon: root.row.blacklistState === "off" ? "eye-off" : "eye"
             label: root.row.blacklistLabel
             value: qsTr("Tap to turn %1").arg(root.row.blacklistState === "off" ? qsTr("on") : qsTr("off"))
             onActivated: root.row.blacklistToggleRequested()

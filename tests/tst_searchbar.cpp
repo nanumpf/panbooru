@@ -819,6 +819,86 @@ private slots:
         QTRY_VERIFY(!pop->property("visible").toBool());
     }
 
+    // The order that is applied already, picked again: nothing to search, Random included. With
+    // something staged it searches.
+    void pickingTheAppliedOrderDoesNothing()
+    {
+        for (const char *sort : {"Newest", "Random"}) {
+            QQuickItem *r = listRow();
+            const QVariantMap applied{{"rating", QVariantList{}}, {"media", QVariantList{}}, {"sort", sort}};
+            QVERIFY(QMetaObject::invokeMethod(r, "reset", Q_ARG(QVariant, "cat"),
+                                              Q_ARG(QVariant, applied), Q_ARG(QVariant, QVariant())));
+            QVERIFY(drawn(r));
+            QObject *pop = popup(r, "orderItemPop");
+            QSignalSpy spy(r, SIGNAL(search(QString,QVariant)));
+            const int index = list(r, "sorts").indexOf(QLatin1String(sort));
+            const auto pick = [&] {
+                click(one(r, "barItem_order"));
+                if (!QTest::qWaitFor([&] { return opened(pop); }) || !drawn(r))
+                    return false;
+                click(all(contentOf(pop), "orderRow").at(index));
+                return QTest::qWaitFor([&] { return !pop->property("visible").toBool(); });
+            };
+            QVERIFY(pick());
+            QCOMPARE(spy.size(), 0);
+            QCOMPARE(r->property("draftSort").toString(), sort);
+            QQuickItem *rows = openList(r);
+            click(all(filterRow(rows, "order"), "orderChoice").at(index));
+            QCOMPARE(spy.size(), 0);
+            QVERIFY(QMetaObject::invokeMethod(popup(r, "filterList"), "closeExplicit"));
+            QTRY_VERIFY(!popup(r, "filterList")->property("visible").toBool());
+            r->setProperty("draftMedia", QStringList{"Videos"});
+            QVERIFY(pick());
+            QCOMPARE(spy.size(), 1);
+        }
+    }
+
+    // A search from an item's popover leaves the query, as one from the list or the bar does.
+    void searchingFromAPopoverLeavesTheField()
+    {
+        pin({"posted", "order"});
+        for (const bool motion : {true, false}) {
+            QQuickItem *r = motion ? row() : listRow();
+            auto *input = r->property("inputItem").value<QQuickItem *>();
+            QSignalSpy spy(r, SIGNAL(search(QString,QVariant)));
+            QSignalSpy released(r, SIGNAL(focusReleased()));
+            const auto open = [&](const char *key, const char *name) {
+                input->forceActiveFocus();
+                if (!drawn(r))
+                    qFatal("not drawn");
+                click(one(r, QByteArray("barItem_") + key));
+                QObject *pop = popup(r, name);
+                if (!QTest::qWaitFor([&] { return opened(pop); }) || !drawn(r))
+                    qFatal("%s did not open", name);
+                return pop;
+            };
+            QObject *orders = open("order", "orderItemPop");
+            click(all(contentOf(orders), "orderRow").at(1));
+            QTRY_VERIFY(!orders->property("visible").toBool());
+            QCOMPARE(spy.size(), 1);
+            QCOMPARE(released.size(), 1);
+            QVERIFY(!r->property("fieldFocused").toBool());
+
+            QObject *dates = open("posted", "postedItemPop");
+            click(named(contentOf(dates), "Search"));
+            QTRY_VERIFY(!dates->property("visible").toBool());
+            QCOMPARE(spy.size(), 2);
+            QCOMPARE(released.size(), 2);
+            QVERIFY(!r->property("fieldFocused").toBool());
+
+            // Without a search: Escape goes to the item, a press outside back to the query.
+            orders = open("order", "orderItemPop");
+            key(r, Qt::Key_Escape);
+            QTRY_VERIFY(!orders->property("visible").toBool());
+            QVERIFY(one(r, "barItem_order")->hasActiveFocus());
+            orders = open("order", "orderItemPop");
+            QTest::mouseClick(r->window(), Qt::LeftButton, {}, {5, 690});
+            QTRY_VERIFY(!orders->property("visible").toBool());
+            QVERIFY(r->property("fieldFocused").toBool());
+            QCOMPARE(released.size(), 2);
+        }
+    }
+
     void orderChoicesAreASingleChoice()
     {
         auto *w = window(rowQml() + "OrderChoices { objectName: \"orders\"; x: 20; y: 100; height: 34\n"
@@ -1474,8 +1554,7 @@ private slots:
         QVERIFY(drawn(r));
         click(one(list, "clearDates"));
         QCOMPARE(r->property("dateCount").toInt(), 0);
-        header(list, "posted")->forceActiveFocus(Qt::TabFocusReason);
-        key(r, Qt::Key_Tab);
+        named(list, "From day")->forceActiveFocus(Qt::TabFocusReason);
         key(r, Qt::Key_Return);
         QCOMPARE(spy.size(), 1);
         QTRY_VERIFY(!popup(r, "filterList")->property("visible").toBool());
@@ -1710,7 +1789,7 @@ private slots:
         QQuickItem *list = openList(r);
         click(one(filterRow(list, "posted"), "filterRowName"));
         QVERIFY(drawn(r));
-        key(r, Qt::Key_Tab);
+        named(list, "From day")->forceActiveFocus(Qt::TabFocusReason);
         key(r, Qt::Key_Tab);
         QPointer<QQuickItem> field = r->window()->activeFocusItem();
         QCOMPARE(accessibleName(field), "To day");
@@ -2274,6 +2353,254 @@ private slots:
         QVERIFY(drawn(r));
         QVERIFY(!clear->isVisible());
         QCOMPARE(clip->height(), height);
+    }
+
+    void quickRangesFromTheKeyboard()
+    {
+        QQuickItem *r = listRow();
+        QQuickItem *list = openList(r);
+        header(list, "posted")->forceActiveFocus(Qt::TabFocusReason);
+        key(r, Qt::Key_Return);
+        QVERIFY(drawn(r));
+        QQuickItem *clip = one(filterRow(list, "posted"), "filterSection");
+        const QList<QQuickItem *> chips = all(clip, "datePreset");
+        QCOMPARE(chips.size(), 6);
+        const auto from = [r] { return r->property("draftFrom").toString(); };
+        const auto rangeOf = [](QQuickItem *chip) {
+            return plain(chip->property("modelData")).toMap().value("from").toString();
+        };
+        key(r, Qt::Key_Tab);
+        QVERIFY(chips[0]->hasActiveFocus());
+        key(r, Qt::Key_Left); // nothing before it
+        QVERIFY(chips[0]->hasActiveFocus());
+        key(r, Qt::Key_Right);
+        key(r, Qt::Key_Tab);
+        QVERIFY(chips[2]->hasActiveFocus());
+        key(r, Qt::Key_Left);
+        QVERIFY(chips[1]->hasActiveFocus());
+        key(r, Qt::Key_Space);
+        QCOMPARE(from(), rangeOf(chips[1]));
+        QVERIFY(chips[1]->property("on").toBool());
+        key(r, Qt::Key_Right);
+        key(r, Qt::Key_Return);
+        QCOMPARE(from(), rangeOf(chips[2]));
+        QVERIFY(!chips[1]->property("on").toBool());
+        // A key held down picks once.
+        r->setProperty("draftFrom", "");
+        for (const Qt::Key held : {Qt::Key_Space, Qt::Key_Return}) {
+            QKeyEvent repeat(QEvent::KeyPress, held, Qt::NoModifier, QString(), true);
+            QCoreApplication::sendEvent(r->window(), &repeat);
+        }
+        QCOMPARE(from(), QString());
+        // The last one, then the fields.
+        for (int i = 0; i < 3; ++i)
+            key(r, Qt::Key_Right);
+        QVERIFY(chips[5]->hasActiveFocus());
+        key(r, Qt::Key_Right);
+        QVERIFY(chips[5]->hasActiveFocus());
+        key(r, Qt::Key_Tab);
+        QQuickItem *field = named(clip, "From day");
+        QVERIFY(field->hasActiveFocus());
+
+        // Hover fills only while the mouse leads.
+        r->setProperty("draftFrom", "2026-01-01");
+        QVERIFY(drawn(r));
+        QQuickItem *clear = one(clip, "clearDates");
+        const QColor hover("#303848");
+        const auto fill = [](QQuickItem *item) { return item->property("color").value<QColor>(); };
+        auto *clearFill = clear->property("background").value<QQuickItem *>();
+        for (QQuickItem *item : {chips[0], clear}) {
+            QQuickItem *filled = item == clear ? clearFill : item;
+            moveTo(item);
+            QCOMPARE(fill(filled), hover);
+            key(r, Qt::Key_Shift);
+            QVERIFY2(fill(filled) != hover, qPrintable(item->objectName()));
+            QTest::mouseMove(r->window(), centerOf(item) + QPoint(2, 0));
+            QCOMPARE(fill(filled), hover);
+        }
+        // Clear dates goes with the dates: the field before it has the focus.
+        clear->forceActiveFocus(Qt::TabFocusReason);
+        key(r, Qt::Key_Space);
+        QCOMPARE(r->property("dateCount").toInt(), 0);
+        QVERIFY(field->hasActiveFocus());
+
+        // Out of reach once the section is closed.
+        chips[3]->forceActiveFocus(Qt::TabFocusReason);
+        key(r, Qt::Key_Escape);
+        QCOMPARE(section(r), QString());
+        QVERIFY(header(list, "posted")->hasActiveFocus());
+        key(r, Qt::Key_Tab);
+        QVERIFY(header(list, "order")->hasActiveFocus());
+    }
+
+    void quickRangesOfAClosingSection()
+    {
+        NEEDS_MOTION();
+        QQuickItem *r = row();
+        QQuickItem *list = openList(r);
+        click(one(filterRow(list, "posted"), "filterRowName"));
+        QTRY_COMPARE(spread(list, "posted"), 1.0);
+        QQuickItem *clip = one(filterRow(list, "posted"), "filterSection");
+        QQuickItem *chip = all(clip, "datePreset").at(1);
+        chip->forceActiveFocus(Qt::TabFocusReason);
+        key(r, Qt::Key_Escape);
+        QVERIFY(header(list, "posted")->hasActiveFocus());
+        chip->forceActiveFocus(Qt::TabFocusReason);
+        key(r, Qt::Key_Space);
+        QVERIFY(spread(list, "posted") > 0);
+        QVERIFY(!clip->isAncestorOf(r->window()->activeFocusItem()));
+        QCOMPARE(r->property("draftFrom").toString(), QString());
+    }
+
+    // The view's booru can't be used and no other can: the list and the menu say so.
+    void noBooruAvailable()
+    {
+        for (const bool pinned : {true, false}) {
+            pin(pinned ? QStringList{"booru"} : QStringList{});
+            QQuickItem *r = listRow();
+            r->setProperty("defaultBooru", "");
+            QVERIFY(list(r, "filterKeys").contains("booru"));
+            QVERIFY(drawn(r));
+            QVERIFY(QMetaObject::invokeMethod(r, "openBooruMenu"));
+            QObject *pop = popup(r, pinned ? "booruMenu" : "filterList");
+            QTRY_VERIFY(opened(pop));
+            QVERIFY(drawn(r));
+            QQuickItem *none = one(contentOf(pop), "noBooru");
+            QVERIFY(none->isVisible());
+            QCOMPARE(none->property("text").toString(), "No booru available");
+            QVERIFY(none->width() >= none->implicitWidth());
+            for (const Qt::Key k : {Qt::Key_Tab, Qt::Key_Down, Qt::Key_End, Qt::Key_Return})
+                key(r, k);
+            r->setProperty("boorus", twoBoorus());
+            QVERIFY(!none->isVisible());
+        }
+    }
+
+    // ---- open popovers and what changes around them ------------------------------------------
+
+    void destroyedRowLeavesNoLayers()
+    {
+        auto *layers = m_engine->singletonInstance<QObject *>("Panbooru", "Layers");
+        const auto depth = [layers] { return layers->property("depth").toInt(); };
+        const int before = depth();
+        pin({"rating", "media", "posted", "order", "booru"});
+        const char *popovers[] = {"filterList", "ratingItemPop", "mediaItemPop", "postedItemPop",
+                                  "orderItemPop", "booruMenu", "ratingPop", "mediaPop", "sortPop",
+                                  "datePop", "optionsPop", "filtersSheet", "tagMatchCard"};
+        for (const char *name : popovers) {
+            QQuickItem *r = listRow();
+            r->setProperty("boorus", twoBoorus());
+            QObject *pop = popup(r, name);
+            if (pop->metaObject()->indexOfMethod("openFor(QVariant)") >= 0)
+                QVERIFY(QMetaObject::invokeMethod(
+                    pop, "openFor", Q_ARG(QVariant, QVariant::fromValue(one(r, "filterButton")))));
+            else
+                QVERIFY(QMetaObject::invokeMethod(pop, "open"));
+            QTRY_VERIFY2(opened(pop), name);
+            m_made.clear();
+            QVERIFY2(depth() == before, name);
+        }
+        QQuickItem *r = listRow();
+        r->property("inputItem").value<QQuickItem *>()->forceActiveFocus();
+        r->setProperty("suggestions", QVariantList{QVariantMap{{"name", "cat"}, {"category", "general"}, {"count", 1}}});
+        r->setProperty("dismissed", false);
+        QVERIFY(r->property("suggestOpen").toBool());
+        QCOMPARE(depth(), before + 1);
+        m_made.clear();
+        QCOMPARE(depth(), before);
+    }
+
+    void layoutChangesCloseThePopovers()
+    {
+        pin({"rating", "booru"});
+        auto *w = window("Component.onCompleted: Shell.window = this\n"
+                         "Component.onDestruction: Shell.window = null\n" + rowQml());
+        QQuickItem *r = one(w->contentItem(), "row");
+        r->setProperty("boorus", twoBoorus());
+        const std::pair<const char *, std::function<void(bool)>> changes[]{
+            {"selecting", [&](bool on) { r->setProperty("selecting", on); }},
+            {"safe", [&](bool on) { r->setProperty("safeWorkspace", on); }},
+            {"compact", [&](bool on) { w->setWidth(on ? 500 : 900); }}};
+        for (const auto &[what, change] : changes) {
+            for (const char *name : {"filterList", "ratingItemPop", "booruMenu"}) {
+                QVERIFY(drawn(r));
+                QObject *pop = popup(r, name);
+                QVERIFY(QMetaObject::invokeMethod(
+                    pop, "openFor", Q_ARG(QVariant, QVariant::fromValue(one(r, "filterButton")))));
+                QTRY_VERIFY(opened(pop));
+                change(true);
+                QTRY_VERIFY2(!pop->property("visible").toBool(), what);
+                change(false);
+            }
+        }
+        // Back from the compact layout its sheet goes too.
+        w->setWidth(500);
+        QTRY_COMPARE(list(r, "barKeys"), QStringList());
+        QObject *sheet = popup(r, "filtersSheet");
+        QVERIFY(QMetaObject::invokeMethod(sheet, "open"));
+        QTRY_VERIFY(opened(sheet));
+        w->setWidth(900);
+        QTRY_VERIFY(!sheet->property("visible").toBool());
+    }
+
+    void listFollowsTheRow()
+    {
+        auto *w = window("Item { objectName: \"page\"; width: 900; height: 700\n" + rowQml() + "}");
+        QQuickItem *r = one(w->contentItem(), "row");
+        QQuickItem *panel = openList(r)->parentItem();
+        const auto off = [&] {
+            return std::abs(sceneX(panel) + panel->width() - sceneX(r) - r->width());
+        };
+        QVERIFY(off() < 0.01);
+        r->setWidth(700);
+        QVERIFY2(off() < 0.01, QByteArray::number(off()));
+        one(w->contentItem(), "page")->setX(60);
+        QVERIFY2(off() < 0.01, QByteArray::number(off()));
+        QVERIFY(opened(popup(r, "filterList")));
+    }
+
+    // What is revealed is followed until something else scrolls, to the end too.
+    void revealFollowsUntilScrolled()
+    {
+        auto *w = window("RevealFlickable { id: flick; objectName: \"flick\"; width: 200; height: 100\n"
+                         "contentHeight: column.height\n"
+                         "function show() { reveal(target) }\n"
+                         "Column { id: column; width: 200\n"
+                         "Rectangle { objectName: \"above\"; width: 200; height: 200 }\n"
+                         "Rectangle { id: target; width: 200; height: 30 }\n"
+                         "Rectangle { objectName: \"below\"; width: 200; height: 300 } } }");
+        QQuickItem *flick = one(w->contentItem(), "flick");
+        QQuickItem *above = one(flick, "above"), *below = one(flick, "below");
+        const auto y = [flick] { return flick->property("contentY").toReal(); };
+        const auto revealed = [flick] { return flick->property("revealed").value<QQuickItem *>(); };
+        const auto show = [flick] { return QMetaObject::invokeMethod(flick, "show"); };
+        QVERIFY(drawn(flick));
+        QVERIFY(show());
+        QCOMPARE(y(), 140.0);
+        above->setHeight(250);
+        QTRY_COMPARE(y(), 190.0);
+        // The content shrinks below the view: Flickable scrolls, not the user.
+        below->setHeight(0);
+        QTRY_COMPARE(y(), 180.0);
+        QVERIFY(revealed());
+        below->setHeight(300);
+        QTRY_COMPARE(flick->property("contentHeight").toReal(), 580.0);
+        QVERIFY(revealed());
+        // By hand to the very end.
+        flick->setProperty("contentY", 480);
+        QVERIFY(!revealed());
+        above->setHeight(200);
+        QTRY_COMPARE(flick->property("contentHeight").toReal(), 530.0);
+        QTRY_COMPARE(y(), 430.0);
+        // A wheel motion under way ends where the item is shown.
+        flick->setProperty("contentY", 0);
+        QTest::wheelEvent(w, centerOf(flick), {0, -120});
+        QTRY_VERIFY(y() > 5);
+        QVERIFY(show());
+        const qreal at = y();
+        QTest::qWait(300);
+        QCOMPARE(y(), at);
+        QVERIFY(revealed());
     }
 
     // In a low window the rows scroll along with the section, without a step either way.

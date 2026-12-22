@@ -37,6 +37,11 @@ WheelHandler {
         defaultLogLevel: LoggingCategory.Warning
     }
 
+    /// Ends a running motion where it is.
+    function stop() {
+        anim.stop();
+    }
+
     function _clamp(y) {
         const f = flickable;
         const top = f.originY - f.topMargin;

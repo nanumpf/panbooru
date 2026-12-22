@@ -125,8 +125,14 @@ Popover {
     padding: 6
     lively: true
     opener: row.inputItem
-    // Its right edge on the search pill's, which ends where the row does.
-    property real rowRight: 0
+    // Its right edge on the search pill's, which ends where the row does. Added up, so that it
+    // follows the row (mapToItem does not).
+    readonly property real rowRight: {
+        let right = row.width;
+        for (let item = row; item; item = item.parent)
+            right += item.x;
+        return right;
+    }
     x: Math.max(edgeMargin, Math.min(rowRight, ow - edgeMargin) - width)
 
     function _settled() {
@@ -139,7 +145,6 @@ Popover {
         keyboard = false;
         content.pointer = null;
         scroll.contentY = 0;
-        rowRight = row.mapToItem(parent, row.width, 0).x;
         content.focus = true;   // no current row yet
     }
     onOpened: Layers.push(root, function () { root.closeExplicit(); })
@@ -438,6 +443,7 @@ Popover {
             showSearch: false
             clearInSummary: true
             onSubmitted: root._afterSearch()
+            hoverShown: !root.keyboard
             onKeyUsed: root.keyUsed()
         }
     }

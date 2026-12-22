@@ -48,9 +48,8 @@ import Panbooru
 //
 // `multi`, `leftOut` and `booruStates` (ExploreSearch.booruStates) are the view's. With `multi`
 // each failed booru stands crossed out left of the items (a click opens the booru choice),
-// suggestions and
-// tag colors are the default booru's, and there is no "select all" (it would stand for the whole
-// search).
+// suggestions and tag colors are the default booru's, and there is no "select all" (it would stand
+// for the whole search).
 //
 // What points at a filter from outside the bar calls openFilterSection(key).
 //
@@ -113,7 +112,6 @@ Item {
     property int selectedCount: 0
     property bool allQuery: false
     property bool removable: false
-    property bool floating: false          // set by the pages; the pill is opaque anyway
     property bool restrictedFocus: false
     // Tag blacklist (docs/features/tag-blacklist.md). blacklistState: "" (list empty, no filter),
     // "on" (the search was sent with blacklisted tags) or "off" (searched without the blacklist).
@@ -382,14 +380,40 @@ Item {
     }
 
     function closeFilterPopovers() {
-        ratingPop.close(); sortPop.close(); mediaPop.close(); datePop.close(); optionsPop.close();
-        ratingItemPop.close(); mediaItemPop.close(); orderItemPop.close(); postedItemPop.close();
+        _close([ratingPop, sortPop, mediaPop, datePop, optionsPop,
+                ratingItemPop, mediaItemPop, orderItemPop, postedItemPop]);
+    }
+
+    /// Explicitly: a click on the opener right after opens the popover again.
+    function _close(popovers) {
+        for (const pop of popovers)
+            if (pop.visible)
+                pop.closeExplicit();
     }
 
     function closePopovers() {
         closeFilterPopovers();
-        booruPop.close();
-        filterList.close();
+        _close([booruPop, filterList]);
+    }
+
+    // The page's layout changed: what the popovers stand at moved or went. Selecting only when it
+    // starts, since the filter list ends it as it opens.
+    onSelectingChanged: if (selecting) closePopovers()
+    onSafeWorkspaceChanged: closePopovers()
+    Connections {
+        target: Shell
+        function onCompactChanged() {
+            root.closePopovers();
+            filtersSheet.close();
+        }
+    }
+
+    // Destroyed with one open, the row gets no `closed` from it.
+    Component.onDestruction: {
+        for (const pop of [filterList, ratingItemPop, mediaItemPop, orderItemPop, postedItemPop,
+                           booruPop, filtersSheet, ratingPop, mediaPop, sortPop, datePop,
+                           optionsPop, tagCard, suggestPopup])
+            Layers.remove(pop);
     }
 
     function toggleChoice(choices, selected, choice) {
@@ -462,10 +486,12 @@ Item {
                                                   : pins.concat([key]);
     }
 
-    /// Order applies at once, with whatever else is staged.
+    /// Order applies at once, with whatever else is staged. The order that is applied already
+    /// changes nothing on its own, so the results keep their place.
     function pickOrder(name) {
         draftSort = name;
-        submit();
+        if (dirty || input.text !== draft)
+            submit();
     }
 
     function showGeneral() {
@@ -766,6 +792,17 @@ Item {
         }
     }
 
+    /// The item popover the last search was sent from. Closing gives the focus back to where it was,
+    /// so the field gives it up after that.
+    property var _searchedFrom: null
+
+    function _itemPopClosed(pop) {
+        if (_searchedFrom !== pop)
+            return;
+        _searchedFrom = null;
+        handOverFocus();
+    }
+
     function submit() {
         // Text set without keystrokes (accessibility, dictation) does not emit textEdited.
         if (input.text !== draft)
@@ -792,6 +829,7 @@ Item {
             return;
         }
         // The booru menu and the filter list stay: their choices search while they are open.
+        _searchedFrom = [orderItemPop, postedItemPop].find(pop => pop.visible) || null;
         closeFilterPopovers();
         dismissed = true;
         suggestIndex = -1;
@@ -1531,16 +1569,23 @@ Item {
         lively: true
         row: root
         onPicked: sort => {
-            closeExplicit();
             root.pickOrder(sort);
+            if (visible)   // after a search it is closing already, or gone
+                closeExplicit();
         }
+        onAboutToShow: root._searchedFrom = null
+        onClosed: root._itemPopClosed(orderItemPop)
     }
     Popover {
         id: postedItemPop
         objectName: "postedItemPop"
         lively: true
         onOpened: Layers.push(postedItemPop, function () { postedItemPop.closeExplicit(); })
-        onClosed: Layers.remove(postedItemPop)
+        onAboutToShow: root._searchedFrom = null
+        onClosed: {
+            Layers.remove(postedItemPop);
+            root._itemPopClosed(postedItemPop);
+        }
         PostedEditor {
             row: root
             width: 264
@@ -1564,6 +1609,7 @@ Item {
 
     Popover {
         id: optionsPop
+        objectName: "optionsPop"
         onOpened: Layers.push(optionsPop, function () { optionsPop.closeExplicit(); })
         onClosed: Layers.remove(optionsPop)
         ColumnLayout {

@@ -169,7 +169,7 @@ FocusScope {
 
             // Centred on the pages' top rows (32 px down), at their left margin.
             NavPill {
-                x: 26 + Shell.navPillX
+                x: 26
                 y: 13
                 visible: Shell.navPill && shell.ready && !Shell.viewerCovers
             }

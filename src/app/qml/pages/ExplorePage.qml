@@ -34,7 +34,6 @@ Item {
     readonly property var posts: results.posts
     property var progress: ({})
     property bool searchHidden: false
-    property bool floating: false
     // Saved search state of the applied query.
     property bool savedMatch: false
     property string savedId: ""
@@ -151,8 +150,8 @@ Item {
         return lines.join("<br>");
     }
 
-    /// "Blacklist on" runs the same search again in this view without the blacklist;
-    /// "Blacklist off" runs it with the current list again.
+    /// The Blacklist filter: runs the applied search again in this view without the blacklist, or
+    /// with the current list again. What is staged in the search row stays staged.
     function toggleBlacklist() {
         const v = Workspace.activeView;
         if (!v.id || blacklistIndicator.state === "")
@@ -162,8 +161,6 @@ Item {
         results.toggleBlacklist(v.id);
         gallery.scrollToTop();
         searchHidden = false;
-        floating = false;
-        syncRow();
     }
 
     Connections {
@@ -210,7 +207,6 @@ Item {
         results.restart(id, query, f);
         gallery.scrollToTop();
         searchHidden = false;
-        floating = false;
         syncRow();
         refreshSaved();
     }
@@ -363,7 +359,6 @@ Item {
                 gallery.flick.contentY = gallery.flick.originY + (v.scroll || 0);
             }
             page.lastTop = gallery.scrollTop;
-            page.floating = gallery.scrollTop > 24;
             page.acceptScroll = true;
         }
     }
@@ -661,7 +656,6 @@ Item {
             lastTop = top;
             return;
         }
-        floating = top > 24;
         const locked = search.fieldFocused || search.menuOpen || gallery.selecting;
         if (locked || top <= 100)
             searchHidden = false;
@@ -824,7 +818,6 @@ Item {
            : page.rowTop
         width: page.width - 2 * page.rowMargin - Shell.navInset
         visible: page.ready && !page.viewerCovers
-        floating: page.floating
         showDates: true
         suggestions: page.suggestions
         saved: page.savedMatch

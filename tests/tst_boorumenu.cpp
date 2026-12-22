@@ -2318,8 +2318,144 @@ private slots:
         }
     }
 
-    // The View menu's two entries, and Ctrl+= for Ctrl++ (layouts where + needs Shift). The keys of
-    // the native menu itself can't be pressed here.
+    // What a search would reset, on the page: the blacklist flipped with changes staged keeps them,
+    // and the applied order picked again keeps the posts and the place.
+    void stagedChangesAndPlaceStay()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        QSettings().setValue("panbooru-search-pins", QStringList{"order"});
+        waitForBoorus(*m_backend);
+        QFile fixture(QFileInfo(QStringLiteral(__FILE__)).absolutePath() +
+                      "/fixtures/gelbooru/posts.json");
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        QJsonObject sample = QJsonDocument::fromJson(fixture.readAll())
+                                 .object().value("post").toArray().first().toObject();
+        QJsonArray posts;
+        for (int i = 0; i < 40; ++i) {
+            const QString md5 = QString("%1").arg(i, 32, 16, QLatin1Char('0'));
+            sample.insert("id", 500 - i);
+            sample.insert("md5", md5);
+            sample.insert("width", 1000);
+            sample.insert("height", 1000);
+            for (const char *key : {"file_url", "preview_url", "sample_url"})
+                sample.insert(QLatin1String(key), "https://gelbooru.com/images/" + md5 + ".jpg");
+            posts << sample;
+        }
+        m_gelbooruPosts = QJsonDocument(QJsonObject{
+            {"@attributes", QJsonObject{{"limit", 100}, {"offset", 0}, {"count", 40}}},
+            {"post", posts}}).toJson(QJsonDocument::Compact);
+
+        WorkspaceController *workspace = m_context->workspace();
+        const QString before = workspace->currentId();
+        workspace->createWorkspace("Staged", false);
+        QTRY_VERIFY(workspace->currentId() != before && workspace->phase() == "ready");
+        if (workspace->activeId().isEmpty())
+            workspace->startSearch();
+        QTRY_COMPARE(m_backend->blacklistWorkspace(), workspace->currentId());
+        const auto noBlacklist = qScopeGuard([this] {
+            m_backend->setBlacklist(m_backend->blacklistWorkspace(), {});
+        });
+        m_backend->setBlacklist(workspace->currentId(), {{"gore"}, {}});
+        QObject *root = make("Window { width: 1200; height: 700; visible: true\n"
+                             "ExplorePage { objectName: 'page'; anchors.fill: parent } }");
+        auto *window = qobject_cast<QQuickWindow *>(root);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *page = root->findChild<QQuickItem *>("page");
+        auto *row = root->findChild<QQuickItem *>("searchRow");
+        QTRY_VERIFY(page->property("ready").toBool());
+        QVERIFY(QMetaObject::invokeMethod(
+            page, "runSearch", Q_ARG(QVariant, "cat"),
+            Q_ARG(QVariant, (QVariantMap{{"rating", QVariantList{}}, {"media", QVariantList{}},
+                                         {"sort", "Newest"}}))));
+        const auto loaded = [page] { return page->property("posts").toList().size() == 40; };
+        QTRY_VERIFY(loaded());
+        QTRY_COMPARE(row->property("blacklistState").toString(), "on");
+
+        // Scrolled down a little, the applied order picked in its popover.
+        QQuickItem *gallery = nullptr;
+        collect(page, [&](QQuickItem *i) {
+            if (QByteArray(i->metaObject()->className()).startsWith("Gallery_QMLTYPE"))
+                gallery = i;
+        });
+        QVERIFY(gallery);
+        const auto top = [gallery] { return gallery->property("scrollTop").toReal(); };
+        const qreal start = top();
+        QVERIFY(drawn(page));
+        gallery->property("flick").value<QQuickItem *>()->setProperty("contentY", start + 80);
+        QVERIFY(drawn(page));
+        const qreal place = top();
+        QVERIFY(place > start + 50);
+        const auto asked = [this] {
+            return std::ranges::count_if(m_gelbooru.requests(), [](const FakeRequest &r) {
+                return r.target.contains("s=post");
+            });
+        };
+        const auto count = asked();
+        QSignalSpy searches(row, SIGNAL(search(QString,QVariant)));
+        QObject *orders = row->findChild<QObject *>("orderItemPop");
+        click(itemNamed(row, "barItem_order"));
+        QTRY_VERIFY(orders->property("opened").toBool());
+        QVERIFY(drawn(page));
+        click(shown(contentOf(orders), "orderRow").at(0));
+        QTRY_VERIFY(!orders->property("visible").toBool());
+        QTest::qWait(100);
+        QVERIFY(loaded());
+        QCOMPARE(top(), place);
+        QCOMPARE(asked(), count);
+        QCOMPARE(searches.size(), 0);
+
+        // Another one, with the query focused: searched, and the keys are the page's again.
+        row->property("inputItem").value<QQuickItem *>()->forceActiveFocus();
+        click(itemNamed(row, "barItem_order"));
+        QTRY_VERIFY(orders->property("opened").toBool());
+        QVERIFY(drawn(page));
+        click(shown(contentOf(orders), "orderRow").at(1));
+        QTRY_VERIFY(!orders->property("visible").toBool());
+        QCOMPARE(searches.size(), 1);
+        QVERIFY(!row->property("fieldFocused").toBool());
+        QVERIFY(page->hasActiveFocus());
+        QTRY_VERIFY(loaded());
+
+        // Staged changes, then the blacklist off and on again from the list.
+        row->property("inputItem").value<QQuickItem *>()->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_X);
+        const QString typed = row->property("draft").toString();
+        QVERIFY(typed.contains('x'));
+        QObject *list = row->findChild<QObject *>("filterList");
+        QVERIFY(drawn(page));
+        click(itemNamed(row, "filterButton"));
+        QTRY_VERIFY(list->property("opened").toBool());
+        QVERIFY(drawn(page));
+        click(shown(contentOf(list), "ratingDot").at(3));
+        const QStringList rating{"General", "Sensitive", "Questionable"};
+        QCOMPARE(row->property("draftRating").toStringList(), rating);
+        for (const char *state : {"off", "on"}) {
+            QVERIFY(drawn(page));
+            click(itemNamed(contentOf(list), "blacklistSwitch"));
+            QTRY_COMPARE(row->property("blacklistState").toString(), state);
+            QTRY_VERIFY(loaded());
+            QCOMPARE(row->property("draft").toString(), typed);
+            QCOMPARE(row->property("draftRating").toStringList(), rating);
+            QVERIFY(row->property("dirty").toBool());
+            QCOMPARE(searches.size(), 1);
+        }
+    }
+
+    // Moving between albums is another view to the search row.
+    void albumsAreViewsOfTheirOwn()
+    {
+        QObject *root = make("Window { width: 1200; height: 700; visible: true\n"
+                             "CollectionView { objectName: 'page'; anchors.fill: parent\n"
+                             "  kind: 'album'; albumId: 'a' } }");
+        auto *row = root->findChild<QQuickItem *>("collectionSearch");
+        QVERIFY(row);
+        QCOMPARE(row->property("viewKey").toString(), "album:a");
+        root->findChild<QQuickItem *>("page")->setProperty("albumId", "b");
+        QCOMPARE(row->property("viewKey").toString(), "album:b");
+    }
+
+    // The View menu's two entries with their keys, and Ctrl+= for Ctrl++ (layouts where + needs
+    // Shift).
     void thumbnailViewMenuAndKeys()
     {
         waitForBoorus(*m_backend);
@@ -2373,21 +2509,32 @@ private slots:
         QCOMPARE(size(), 205);
         QVERIFY(QMetaObject::invokeMethod(smaller, "triggered"));
         QCOMPARE(size(), 190);
-        QTest::keyClick(main, Qt::Key_Equal, Qt::ControlModifier);
+        const auto press = [main](Qt::Key key) { QTest::keyClick(main, key, Qt::ControlModifier); };
+        press(Qt::Key_Equal);
         QCOMPARE(size(), 205);
+        press(Qt::Key_Plus);
+        QCOMPARE(size(), 220);
+        press(Qt::Key_Minus);
+        QCOMPARE(size(), 205);
+        const auto nothingHappens = [&] {
+            for (const Qt::Key key : {Qt::Key_Equal, Qt::Key_Plus, Qt::Key_Plus, Qt::Key_Minus}) {
+                press(key);
+                if (size() != 205)
+                    return false;
+            }
+            return true;
+        };
 
         shell->setProperty("viewerCovers", true);
         QVERIFY(!larger->property("enabled").toBool());
         QVERIFY(!smaller->property("enabled").toBool());
-        QTest::keyClick(main, Qt::Key_Equal, Qt::ControlModifier);
-        QCOMPARE(size(), 205);
+        QVERIFY(nothingHappens());
         shell->setProperty("viewerCovers", false);
 
         // Settings records a shortcut: the keys are its own.
         shortcuts->setProperty("capturing", true);
         QCOMPARE(larger->property("shortcut").toString(), QString());
-        QTest::keyClick(main, Qt::Key_Equal, Qt::ControlModifier);
-        QCOMPARE(size(), 205);
+        QVERIFY(nothingHappens());
         shortcuts->setProperty("capturing", false);
     }
 

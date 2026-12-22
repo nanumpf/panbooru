@@ -69,10 +69,13 @@ private slots:
         Prefs prefs;
         QCOMPARE(prefs.searchPins(), QStringList({"rating", "order"}));
         QSignalSpy spy(&prefs, &Prefs::searchPinsChanged);
+        QSignalSpy changed(&prefs, &Prefs::changed);
         prefs.setSearchPins({"blacklist", "nonsense", "media", "media"});
         QCOMPARE(prefs.searchPins(), QStringList({"media", "blacklist"}));
         prefs.setSearchPins({"blacklist", "media"});
         QCOMPARE(spy.count(), 1);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(changed.first().first().toString(), QString("panbooru-search-pins"));
         QCOMPARE(QSettings().value("panbooru-search-pins").toStringList(),
                  QStringList({"media", "blacklist"}));
         prefs.setSearchPins({});

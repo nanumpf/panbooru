@@ -21,8 +21,6 @@ QtObject {
                                     && window !== undefined && window.width >= 480
     /** Three 30 px buttons, or two without the sidebar toggle (compact), and 4 px around them. */
     readonly property int navPillWidth: compact ? 68 : 98
-    /** Where the pill starts in the top row. */
-    readonly property int navPillX: 0
     /** Room a page's top row leaves at its left for the pill. */
     readonly property int navInset: navPill ? navPillWidth + 6 : 0
 

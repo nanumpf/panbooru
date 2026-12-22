@@ -9,6 +9,7 @@ Button {
 
     property string variant: "plain"
     property string iconName: ""
+    property bool hoverShown: true       // fills under the pointer
 
     readonly property color fg: variant === "primary" ? Theme.primaryText
         : variant === "danger" ? Theme.danger : Theme.text
@@ -28,7 +29,7 @@ Button {
     background: Rectangle {
         radius: Theme.radiusControl
         color: {
-            const down = root.down, hov = root.hovered;
+            const down = root.down, hov = root.hovered && root.hoverShown;
             switch (root.variant) {
             case "primary": return hov || down ? Theme.primaryHover : Theme.primaryBg;
             case "danger": return down ? Theme.dangerBg : hov ? Theme.dangerHover : Theme.dangerBg;

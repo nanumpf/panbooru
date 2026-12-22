@@ -489,6 +489,7 @@ FocusScope {
             SearchRow {
                 id: searchRow
                 objectName: "collectionSearch"
+                viewKey: view.selectionKey
                 Layout.fillWidth: true
                 Layout.preferredHeight: implicitHeight
                 showSaveSearch: false

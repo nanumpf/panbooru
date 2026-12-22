@@ -7,9 +7,10 @@ import Panbooru
 // Properties: posts (array of post maps), source ("gelbooru" | "favorites" | "album"), albumId,
 //   selectionKey (view or album id owning the selection), viewId (view that may hold a target
 //   album; defaults to selectionKey), loading, exhausted, errorText, emptyText (shown instead of
-//   the grid when there are no posts and nothing is loading), emptyAction (under it), rowHeight, header (Component shown
-//   above the rows), headerHeight (blank space above the rows for an overlay, e.g. the floating
-//   search row), scope (applied query map for whole-query selection, see Selection.selectLoaded),
+//   the grid when there are no posts and nothing is loading), emptyAction (under it), rowHeight,
+//   header (Component shown above the rows), headerHeight (blank space above the rows for an
+//   overlay, e.g. the floating search row), scope (applied query map for whole-query selection, see
+//   Selection.selectLoaded),
 //   lastViewedId (tile that gets the last-viewed badge), progressTracking (an album is armed: the
 //   menu offers "Mark reviewed up to here"), frontierIndex (0-based index of the last reviewed
 //   post, -1 for none: that tile gets the "Reviewed up to here" badge), showBoorus (Multi-Booru:

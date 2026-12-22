@@ -3,7 +3,8 @@ import QtQuick.Layouts
 import Panbooru
 
 // The posted-date filter: quick ranges, From, To and a summary. It edits the draft dates of `row`
-// (the SearchRow), and Enter in a field or the Search button submits it. Set `width`.
+// (the SearchRow), and Enter in a field or the Search button submits it. Set `width`. Left and
+// Right go through the quick ranges, Space and Enter pick one.
 ColumnLayout {
     id: root
 
@@ -12,10 +13,24 @@ ColumnLayout {
     property bool showSearch: true  // the Clear dates / Search button row
     /// Clear dates stands at the right of the summary, so that it takes no height of its own.
     property bool clearInSummary: false
+    /// The quick ranges and Clear dates fill under the pointer.
+    property bool hoverShown: true
     /// `row` was told to search, by Enter or the Search button.
     signal submitted()
-    /// A key was pressed in a field.
+    /// A key was pressed in a field or on a quick range.
     signal keyUsed()
+
+    function takeFocus() {
+        chips.itemAt(0).forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    /// Clears the dates; `button`, which goes with them, hands its focus to a field.
+    function _clear(button) {
+        if (button.activeFocus)
+            fromField.forceActiveFocus(Qt.OtherFocusReason);
+        row.draftFrom = "";
+        row.draftTo = "";
+    }
 
     function submit() {
         row.submit();
@@ -29,20 +44,54 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 6
         Repeater {
+            id: chips
             model: MediaLogic.datePresets(root.row.today)
             delegate: Rectangle {
                 id: chip
                 required property var modelData
+                required property int index
                 readonly property bool on: root.row.draftFrom === modelData.from && root.row.draftTo === modelData.to
+
+                function pick() {
+                    root.row.draftFrom = modelData.from;
+                    root.row.draftTo = modelData.to;
+                }
+
+                objectName: "datePreset"
                 width: chipText.implicitWidth + 20
                 height: 28
                 radius: 14
-                color: on ? Theme.popupActive : (chipArea.containsMouse ? Theme.popupHover : Theme.buttonBg)
+                color: on ? Theme.popupActive : (chipArea.containsMouse && root.hoverShown ? Theme.popupHover : Theme.buttonBg)
                 border.width: 1
                 border.color: on ? Theme.accent : "transparent"
+                activeFocusOnTab: true
                 Accessible.role: Accessible.Button
-                Accessible.onPressAction: { root.row.draftFrom = modelData.from; root.row.draftTo = modelData.to; }
                 Accessible.name: modelData.label
+                Accessible.focusable: true
+                Accessible.checkable: true
+                Accessible.checked: on
+                Accessible.onPressAction: pick()
+                Accessible.onToggleAction: pick()
+                Keys.onPressed: event => {
+                    root.keyUsed();
+                    switch (event.key) {
+                    case Qt.Key_Left:
+                    case Qt.Key_Right: {
+                        const next = chips.itemAt(index + (event.key === Qt.Key_Right ? 1 : -1));
+                        if (next)
+                            next.forceActiveFocus(Qt.TabFocusReason);
+                        break;
+                    }
+                    case Qt.Key_Space:
+                    case Qt.Key_Return:
+                    case Qt.Key_Enter:
+                        if (!event.isAutoRepeat)
+                            pick();
+                        break;
+                    default: return;
+                    }
+                    event.accepted = true;
+                }
                 Text {
                     id: chipText
                     textFormat: Text.PlainText
@@ -57,8 +106,9 @@ ColumnLayout {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: { root.row.draftFrom = modelData.from; root.row.draftTo = modelData.to; }
+                    onClicked: chip.pick()
                 }
+                FocusRing { baseRadius: chip.radius; shown: chip.activeFocus }
             }
         }
     }
@@ -68,6 +118,7 @@ ColumnLayout {
         Text { text: qsTr("From"); color: Theme.textMuted; Layout.preferredWidth: 34
                font.pixelSize: Theme.fontSize; font.family: Theme.fontFamily }
         PbTextField {
+            id: fromField
             Layout.fillWidth: true
             implicitHeight: 32
             placeholderText: "YYYY-MM-DD"
@@ -119,18 +170,20 @@ ColumnLayout {
             leftPadding: 8
             rightPadding: 8
             font.pixelSize: 12
-            onClicked: { root.row.draftFrom = ""; root.row.draftTo = ""; }
+            hoverShown: root.hoverShown
+            onClicked: root._clear(clearButton)
         }
     }
     RowLayout {
         visible: root.showSearch
         Layout.fillWidth: true
         PbButton {
+            id: clearDatesButton
             visible: root.row.dateCount > 0
             text: qsTr("Clear dates")
             variant: "quiet"
             implicitHeight: 30
-            onClicked: { root.row.draftFrom = ""; root.row.draftTo = ""; }
+            onClicked: root._clear(clearDatesButton)
         }
         Item { Layout.fillWidth: true }
         PbButton {

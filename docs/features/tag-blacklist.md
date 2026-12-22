@@ -297,6 +297,6 @@ likely but unconfirmed:
 1. Core parser, `upstreamTerms`, matcher with tests; schema; backend `Blacklist`; `-tag` terms in
    Explore searches and imports with the list fixed per view (≈2-3 days).
 2. Settings section (switch, edit buttons, Clear with undo), editor dialog with coloring, line
-   errors, autocomplete and the alias and unknown-tag check; "Blacklist on/off" in the search field
+   errors, autocomplete and the alias and unknown-tag check; the Blacklist filter in the search row
    (≈2-3 days).
 3. Blur mode in collections, viewer blurred state, cover blurring (≈2-3 days).

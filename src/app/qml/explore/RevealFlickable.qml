@@ -12,9 +12,20 @@ Flickable {
     property Item revealed: null
     property bool _own: false
     property real _placed: 0             // where _follow scrolled to
+    property real _end: 0                // the last contentY, as of the last change of a height
 
     function reveal(item) {
+        // Only here: while it follows, a scroll that starts must be able to take over.
+        if (item && item.visible) {
+            wheel.stop();
+            cancelFlick();
+        }
         revealed = item;
+        _follow();
+    }
+
+    function _resized() {
+        _end = contentHeight - height;
         _follow();
     }
 
@@ -37,14 +48,14 @@ Flickable {
     interactive: contentHeight > height
     clip: interactive
     boundsBehavior: Flickable.StopAtBounds
-    onContentHeightChanged: _follow()
-    onHeightChanged: _follow()
-    // Scrolled by hand. At the end it may be Flickable itself, after the content shrank; it also
-    // rounds contentY when a size changes.
+    onContentHeightChanged: _resized()
+    onHeightChanged: _resized()
+    // Scrolled by hand, unless a height is just changing: Flickable then moves to the new end by
+    // itself, before it says so. It also rounds contentY.
     onContentYChanged: {
-        if (!_own && Math.abs(contentY - _placed) >= 1 && contentY < contentHeight - height - 0.5)
+        if (!_own && Math.abs(contentY - _placed) >= 1 && contentHeight - height === _end)
             revealed = null;
     }
 
-    WheelScroller { flickable: root }
+    WheelScroller { id: wheel; flickable: root }
 }

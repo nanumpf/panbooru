@@ -25,7 +25,7 @@ Item {
     property bool expandable: false
     property bool clickable: expandable
     property bool open: false
-    property Component section: null
+    property Component section: null     // has takeFocus(), for Tab from the header
     property string tooltip              // StyledText
     /// Give a control `height: parent.height` to be hit in the whole row height.
     default property alias control: controlSlot.data
@@ -137,10 +137,10 @@ Item {
                     root.activated();
                 break;
             case Qt.Key_Tab:
-                // Text fields are next in the focus chain anyway.
-                if (!root.open || !activeFocus || !sectionLoader.item.activeFocusOnTab)
+                // Said outright: Tab may only go to text fields (a macOS setting).
+                if (!root.open || !activeFocus)
                     return;
-                sectionLoader.item.forceActiveFocus(Qt.TabFocusReason);
+                sectionLoader.item.takeFocus();
                 break;
             default: return;
             }

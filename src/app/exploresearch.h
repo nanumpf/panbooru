@@ -97,7 +97,7 @@
 /// - `blacklistRevision`: changes when the current list or safe mode changes, and when a hidden
 ///   count arrives (bind to it)
 /// - `blacklistIndicator(view)`: `{state: "" | "on" | "off", leftOut: [term], skipped: [term],
-///   hidden}` for the search row's "Blacklist on" / "Blacklist off". `hidden` is how many posts
+///   hidden}` for the search row's Blacklist filter. `hidden` is how many posts
 ///   the blacklist removed from the whole search, -1 while unknown: after the first page of an
 ///   "on" search arrives, Gelbooru is asked once for the total without the blacklist
 ///   (`SourceController::countPosts`) and the page's total is subtracted. Kept per view and
