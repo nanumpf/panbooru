@@ -15,6 +15,7 @@ Item {
 
     required property string key
     required property Item row           // the SearchRow
+    required property QtObject list      // the FilterList: whether the keyboard or the mouse leads
     property string icon
     property string name
     property string hoverName
@@ -38,10 +39,16 @@ Item {
     readonly property real controlMax: controlSlot.x + controlSlot.width - nameText.x
                                        - nameText.implicitWidth - 8
 
-    /// Makes this the current row. With Qt.MouseFocusReason it isn't highlighted until a key is used.
-    function takeFocus(reason) {
-        header.quiet = reason === Qt.MouseFocusReason;
-        header.forceActiveFocus(reason);
+    /// Makes this the current row.
+    function takeFocus() {
+        header.forceActiveFocus(Qt.OtherFocusReason);
+    }
+
+    onOpenChanged: if (open) sectionLoader.active = true
+
+    Connections {
+        target: root.strip
+        function onKeyUsed() { root.list.keyUsed(); }
     }
 
     objectName: "filterRow_" + key
@@ -65,7 +72,6 @@ Item {
 
     Rectangle {
         id: header
-        property bool quiet: false
         readonly property bool current: activeFocus || pin.activeFocus
                                         || (root.strip !== null && root.strip.focusedChoice !== null)
         objectName: "filterRowHeader"
@@ -73,9 +79,9 @@ Item {
         width: parent.width
         height: 34
         radius: 10
-        color: (current && !quiet) || (hover.hovered && !root.open) ? Theme.popupHover : "transparent"
+        color: (root.list.keyboard ? current : hover.hovered && !root.open) ? Theme.popupHover
+                                                                            : "transparent"
         activeFocusOnTab: true
-        onActiveFocusChanged: if (!activeFocus) quiet = false
         Accessible.role: root.expandable ? Accessible.Button
                        : root.clickable ? Accessible.CheckBox : Accessible.Grouping
         Accessible.name: qsTr("%1: %2").arg(root.name).arg(root.row.filterValue(root.key))
@@ -86,7 +92,7 @@ Item {
         Accessible.onToggleAction: if (root.clickable) root.activated()
 
         Keys.onPressed: event => {
-            quiet = false;
+            root.list.keyUsed();
             switch (event.key) {
             case Qt.Key_Right:
                 if (activeFocus && root.strip)
@@ -124,7 +130,7 @@ Item {
             enabled: root.clickable
             cursorShape: Qt.PointingHandCursor
             onClicked: {
-                root.takeFocus(Qt.MouseFocusReason);
+                root.takeFocus();
                 root.activated();
             }
         }
@@ -184,7 +190,8 @@ Item {
             iconName: "pin"
             iconSize: 14
             iconColor: root.pinned ? Theme.blue : Theme.textMuted
-            hoverFill: Theme.buttonHover
+            hoverFill: root.list.keyboard ? "transparent" : Theme.buttonHover
+            showTooltip: !root.list.keyboard
             label: root.pinned ? qsTr("Remove from the search bar") : qsTr("Keep in the search bar")
             focusPolicy: Qt.NoFocus   // Right goes to it
             Accessible.name: qsTr("%1: keep in the search bar").arg(root.name)
@@ -192,6 +199,7 @@ Item {
             Accessible.checked: root.pinned
             onClicked: root.row.togglePin(root.key)
             Keys.onPressed: event => {
+                root.list.keyUsed();
                 if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
                     return;
                 if (!event.isAutoRepeat)
@@ -202,7 +210,7 @@ Item {
         RichToolTip {
             objectName: "filterRowTip"
             text: root.tooltip
-            visible: root.tooltip !== "" && hover.hovered && !area.pressed && !pin.hovered
+            visible: root.tooltip !== "" && !root.list.keyboard && hover.hovered && !area.pressed && !pin.hovered
         }
     }
 
@@ -221,6 +229,7 @@ Item {
             x: 10
             y: 4
             width: parent.width - 20
+            active: false   // built when first opened, then kept
             sourceComponent: root.section
         }
     }

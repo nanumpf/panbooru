@@ -200,6 +200,37 @@ class TstSearchBar : public QObject
             qFatal("the filter list did not open");
         return contentOf(list);
     }
+    /// The filled rows of the list and its booru section: at most one at any time.
+    static QStringList highlighted(QQuickItem *list)
+    {
+        QStringList out;
+        const auto filled = [](QQuickItem *item) {
+            return item->isVisible() && item->property("color").value<QColor>() == QColor("#303848");
+        };
+        for (const char *key : {"rating", "media", "posted", "order", "booru", "blacklist"})
+            if (filled(header(list, key)))
+                out << key;
+        for (QQuickItem *item : all(list, "multiRow") + all(list, "booruRow"))
+            if (filled(item))
+                out << item->objectName() + accessibleName(item);
+        return out;
+    }
+    static void moveTo(QQuickItem *item)
+    {
+        QTest::mouseMove(item->window(), centerOf(item) + QPoint(1, 0));
+        QTest::mouseMove(item->window(), centerOf(item));
+    }
+    /// Whether `item` lies inside the window with the panel's edge margin, and inside the scrolled
+    /// part of the list when it is one of its rows.
+    static bool inView(QQuickItem *item, QQuickItem *list)
+    {
+        QRectF view(12, 12, item->window()->width() - 24, item->window()->height() - 24);
+        QQuickItem *scroll = one(list, "filterListScroll");
+        if (scroll->isAncestorOf(item))
+            view &= scroll->mapRectToScene({0, 0, scroll->width(), scroll->height()});
+        return view.adjusted(-0.01, -0.01, 0.01, 0.01)
+            .contains(item->mapRectToScene({0, 0, item->width(), item->height()}));
+    }
     static QQuickItem *filterRow(QQuickItem *list, const char *key)
     {
         return one(list, QByteArray("filterRow_") + key);
@@ -1343,6 +1374,168 @@ private slots:
         key(r, Qt::Key_Escape);
         QTRY_VERIFY(!pop->property("visible").toBool());
         QVERIFY(r->property("fieldFocused").toBool());
+    }
+
+    // A low window: the rows scroll, Search stays below them.
+    void lowWindowScrollsTheRows()
+    {
+        QQuickItem *r = listRow();
+        r->setProperty("blacklistState", "on");
+        r->setProperty("boorus", twoBoorus());
+        r->setProperty("draftFrom", "2026-01-01");
+        r->window()->resize(900, 420);
+        QTRY_COMPARE(r->window()->contentItem()->height(), 420.0);
+        QQuickItem *list = openList(r);
+        QQuickItem *scroll = one(list, "filterListScroll");
+        QVERIFY(!scroll->property("interactive").toBool());
+        QVERIFY(!scroll->clip());
+        QCOMPARE(insets(one(filterRow(list, "rating"), "filterRowIcon"), list->parentItem())[1], 16.0);
+        click(one(filterRow(list, "posted"), "filterRowName"));
+        QVERIFY(drawn(r));
+        QVERIFY(scroll->property("interactive").toBool());
+        QVERIFY(inView(list->parentItem(), list));
+        QVERIFY(inView(one(list, "listSearch"), list));
+        QVERIFY(inView(one(filterRow(list, "posted"), "filterBox"), list));
+        // The keys bring what they reach into view, both ways.
+        for (int i = 0; i < 3; ++i)
+            key(r, Qt::Key_Down);
+        QVERIFY(header(list, "blacklist")->hasActiveFocus());
+        QVERIFY(inView(header(list, "blacklist"), list));
+        key(r, Qt::Key_Down);
+        QVERIFY(one(list, "listSearch")->hasActiveFocus());
+        key(r, Qt::Key_Down);
+        QVERIFY(inView(header(list, "rating"), list));
+    }
+
+    void manyBoorusScroll()
+    {
+        QQuickItem *r = listRow();
+        QVariantList boorus;
+        for (int i = 0; i < 30; ++i)
+            boorus << QVariantMap{{"id", i ? QString("b%1").arg(i) : "gelbooru"}, {"name", QString("Booru %1").arg(i)}};
+        r->setProperty("boorus", boorus);
+        r->setProperty("draft", "x");
+        QQuickItem *list = openList(r);
+        header(list, "booru")->forceActiveFocus(Qt::TabFocusReason);
+        key(r, Qt::Key_Return);
+        QVERIFY(drawn(r));
+        QVERIFY(inView(list->parentItem(), list));
+        QVERIFY(inView(one(list, "listSearch"), list));
+        QVERIFY(inView(header(list, "booru"), list));
+        key(r, Qt::Key_Tab);
+        const QList<QQuickItem *> rows = all(list, "booruRow");
+        QCOMPARE(rows.size(), 30);
+        for (int i = 1; i < rows.size(); ++i) {
+            key(r, Qt::Key_Down);
+            QCOMPARE(highlighted(list), QStringList{QString("booruRowBooru %1").arg(i)});
+            QVERIFY2(inView(rows[i], list), qPrintable(QString::number(i)));
+        }
+        // Rows that scrolled under the resting pointer took nothing over.
+        QVERIFY(drawn(r));
+        QCOMPARE(highlighted(list), QStringList{"booruRowBooru 29"});
+    }
+
+    void oneHighlightInTheList()
+    {
+        QQuickItem *r = listRow();
+        r->setProperty("boorus", twoBoorus());
+        QQuickItem *list = openList(r);
+        QCOMPARE(highlighted(list), QStringList());
+        const QList<QQuickItem *> dots = all(filterRow(list, "rating"), "ratingDot");
+        moveTo(dots.at(2));
+        QCOMPARE(highlighted(list), QStringList{"rating"});
+        QCOMPARE(rowName(list, "rating"), "Questionable");
+        // A key takes over from the resting mouse, its choice's name too.
+        key(r, Qt::Key_Down);
+        key(r, Qt::Key_Down);
+        QCOMPARE(highlighted(list), QStringList{"media"});
+        QCOMPARE(rowName(list, "rating"), "Rating");
+        key(r, Qt::Key_Right);
+        QCOMPARE(rowName(list, "media"), "Images");
+        QVERIFY(drawn(r));
+        QCOMPARE(highlighted(list), QStringList{"media"});
+        // The mouse takes over when it moves, and a key on a choice takes it back.
+        moveTo(dots.at(1));
+        QCOMPARE(highlighted(list), QStringList{"rating"});
+        QCOMPARE(rowName(list, "rating"), "Sensitive");
+        QCOMPARE(rowName(list, "media"), "Media");
+        key(r, Qt::Key_Space);
+        QCOMPARE(highlighted(list), QStringList{"media"});
+        key(r, Qt::Key_Space);
+        // Booru section: its current row only shows with the focus in it, or under the pointer.
+        click(one(filterRow(list, "booru"), "filterRowName"));
+        QVERIFY(drawn(r));
+        QCOMPARE(highlighted(list), QStringList());
+        const QList<QQuickItem *> rows = all(list, "booruRow");
+        moveTo(rows.at(1));
+        QCOMPARE(highlighted(list), QStringList{"booruRowSafebooru"});
+        key(r, Qt::Key_Tab);
+        QCOMPARE(highlighted(list), QStringList{"booruRowSafebooru"});
+        key(r, Qt::Key_Up);
+        QCOMPARE(highlighted(list), QStringList{"booruRowGelbooru"});
+        // Moving on within the row under the pointer makes that one the current row again.
+        QTest::mouseMove(r->window(), centerOf(rows.at(1)) + QPoint(3, 0));
+        QCOMPARE(highlighted(list), QStringList{"booruRowSafebooru"});
+        key(r, Qt::Key_Up);
+        QCOMPARE(highlighted(list), QStringList{"booruRowGelbooru"});
+        key(r, Qt::Key_Escape);
+        QCOMPARE(highlighted(list), QStringList{"booru"});
+    }
+
+    // Enter in a date field with From after To: the field keeps the focus to be corrected.
+    void enterWithInvertedDatesStaysInTheField()
+    {
+        QQuickItem *r = listRow();
+        r->setProperty("draftFrom", "2026-02-01");
+        r->setProperty("draftTo", "2026-01-01");
+        QQuickItem *list = openList(r);
+        click(one(filterRow(list, "posted"), "filterRowName"));
+        QVERIFY(drawn(r));
+        key(r, Qt::Key_Tab);
+        key(r, Qt::Key_Tab);
+        QPointer<QQuickItem> field = r->window()->activeFocusItem();
+        QCOMPARE(accessibleName(field), "To day");
+        QSignalSpy spy(r, SIGNAL(search(QString,QVariant)));
+        key(r, Qt::Key_Return);
+        QCOMPARE(r->window()->activeFocusItem(), field.get());
+        QCOMPARE(section(r), "posted");
+        QCOMPARE(spy.size(), 0);
+        // From another row by keyboard: Posted's header takes the focus and shows it.
+        QQuickItem *order = all(filterRow(list, "order"), "orderChoice").at(1);
+        order->forceActiveFocus(Qt::TabFocusReason);
+        key(r, Qt::Key_Space);
+        QCOMPARE(spy.size(), 0);
+        QVERIFY(header(list, "posted")->hasActiveFocus());
+        QCOMPARE(highlighted(list), QStringList{"posted"});
+    }
+
+    void listStaysInsideTheWindow()
+    {
+        QQuickItem *r = listRow();
+        r->setX(38); // ends 2 px from the window's edge
+        QQuickItem *panel = openList(r)->parentItem();
+        QCOMPARE(sceneX(panel) + panel->width(), 888.0);
+    }
+
+    void sectionsAreBuiltWhenOpened()
+    {
+        QQuickItem *r = listRow();
+        r->setProperty("boorus", twoBoorus());
+        r->setProperty("booru", "safebooru");
+        QQuickItem *list = openList(r);
+        QVERIFY(all(list, "booruRow").isEmpty());
+        QVERIFY(all(list, "clearDates").isEmpty());
+        header(list, "booru")->forceActiveFocus(Qt::TabFocusReason);
+        for (int i = 0; i < 2; ++i) { // the second time it is there already
+            key(r, Qt::Key_Return);
+            QCOMPARE(all(list, "booruRow").size(), 2);
+            QVERIFY(all(list, "clearDates").isEmpty());
+            key(r, Qt::Key_Tab);
+            QCOMPARE(highlighted(list), QStringList{"booruRowSafebooru"});
+            key(r, Qt::Key_Up);
+            key(r, Qt::Key_Escape);
+            QCOMPARE(all(list, "booruRow").size(), 2);
+        }
     }
 
     // Nothing of the field stays open behind the list.

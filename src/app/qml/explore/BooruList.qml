@@ -19,6 +19,14 @@ ColumnLayout {
     property int currentIndex: -1
     /// Keys act on the current row's Retry.
     property bool retryChosen: false
+    /// The row under the pointer, -2 for none.
+    property int hoveredIndex: -2
+    /// The row under the pointer becomes the current one.
+    property bool hoverSelects: true
+    /// The row painted as the current one, -2 for none.
+    property int highlightedIndex: currentIndex
+    /// A key was pressed; emitted before it acts.
+    signal keyUsed()
     signal picked(string id)
     signal multiToggled(bool on)
     signal leftOutToggled(string id, bool leftOut)
@@ -29,7 +37,23 @@ ColumnLayout {
                      : Math.max(0, boorus.findIndex(b => b.id === current));
     }
 
+    /// The current row's item.
+    function currentItem() {
+        return currentIndex < 0 ? multiRow : rows.itemAt(currentIndex);
+    }
+
+    function _hover(index, hovered) {
+        if (hovered)
+            hoveredIndex = index;
+        else if (hoveredIndex === index)
+            hoveredIndex = -2;
+        if (hovered && hoverSelects)
+            currentIndex = index;
+    }
+
     onCurrentIndexChanged: retryChosen = false
+    onBoorusChanged: hoveredIndex = -2
+    onHoverSelectsChanged: if (hoverSelects && hoveredIndex > -2) currentIndex = hoveredIndex
 
     function stateOf(id) {
         return (states || []).find(s => s.id === id) || null;
@@ -89,6 +113,7 @@ ColumnLayout {
     focus: true
 
     Keys.onPressed: event => {
+        root.keyUsed();
         switch (event.key) {
         case Qt.Key_Down: root._step(1); break;
         case Qt.Key_Up: root._step(-1); break;
@@ -111,15 +136,16 @@ ColumnLayout {
     }
 
     Rectangle {
+        id: multiRow
         objectName: "multiRow"
         visible: root.showSwitch
         Layout.fillWidth: true
         implicitWidth: Math.max(190, multiLayout.implicitWidth + 18)
         implicitHeight: Math.max(Theme.menuRowHeight, Theme.touchTarget)
         radius: Theme.radiusMenuItem
-        color: root.currentIndex === -1 ? Theme.popupHover : "transparent"
+        color: root.highlightedIndex === -1 ? Theme.popupHover : "transparent"
 
-        HoverHandler { onHoveredChanged: if (hovered) root.currentIndex = -1 }
+        HoverHandler { onHoveredChanged: root._hover(-1, hovered) }
         MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
@@ -167,6 +193,7 @@ ColumnLayout {
     }
 
     Repeater {
+        id: rows
         model: root.boorus
         delegate: Rectangle {
             id: row
@@ -180,13 +207,13 @@ ColumnLayout {
             implicitWidth: Math.max(190, rowLayout.implicitWidth + 18)
             implicitHeight: Math.max(Theme.menuRowHeight, Theme.touchTarget)
             radius: Theme.radiusMenuItem
-            color: root.currentIndex === index ? Theme.popupHover : "transparent"
+            color: root.highlightedIndex === index ? Theme.popupHover : "transparent"
             Accessible.role: Accessible.MenuItem
             Accessible.name: modelData.name
             Accessible.checkable: true
             Accessible.checked: isCurrent
 
-            HoverHandler { onHoveredChanged: if (hovered) root.currentIndex = row.index }
+            HoverHandler { onHoveredChanged: root._hover(row.index, hovered) }
             MouseArea {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor

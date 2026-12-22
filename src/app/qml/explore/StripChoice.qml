@@ -45,6 +45,7 @@ Item {
     }
 
     Keys.onPressed: event => {
+        strip.keyUsed();
         switch (event.key) {
         case Qt.Key_Left: root._focusNeighbour(event, -1); break;
         case Qt.Key_Right: root._focusNeighbour(event, 1); break;

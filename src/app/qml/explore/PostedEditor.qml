@@ -12,6 +12,8 @@ ColumnLayout {
     property bool showSearch: true  // the Clear dates / Search button row
     /// `row` was told to search, by Enter or the Search button.
     signal submitted()
+    /// A key was pressed in a field.
+    signal keyUsed()
 
     function submit() {
         row.submit();
@@ -72,6 +74,7 @@ ColumnLayout {
             Accessible.name: qsTr("From day")
             onTextEdited: if (MediaLogic.isCivilDate(text) || text === "") root.row.draftFrom = text > root.row.today ? root.row.today : text
             onAccepted: root.submit()
+            Keys.onPressed: root.keyUsed()
         }
     }
     RowLayout {
@@ -88,6 +91,7 @@ ColumnLayout {
             Accessible.name: qsTr("To day")
             onTextEdited: if (MediaLogic.isCivilDate(text) || text === "") root.row.draftTo = text > root.row.today ? root.row.today : text
             onAccepted: root.submit()
+            Keys.onPressed: root.keyUsed()
         }
     }
     Text {

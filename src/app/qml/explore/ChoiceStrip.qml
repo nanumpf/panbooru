@@ -23,6 +23,9 @@ Item {
     readonly property string hoveredName: hoveredChoice ? hoveredChoice.modelData
                                         : focusedChoice ? focusedChoice.modelData : ""
 
+    /// A key was pressed on a choice.
+    signal keyUsed()
+
     function choiceAt(index) {
         return repeater.itemAt(index);
     }

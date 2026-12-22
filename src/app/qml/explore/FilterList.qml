@@ -11,7 +11,10 @@ import Panbooru
 // focus, except when a single booru is picked.
 //
 // Up and Down go through the rows, Left and Right through a row's choices (see FilterListRow).
-// Escape closes the open section, then the list, and gives the focus back to the query.
+// Escape closes the open section, then the list, and gives the focus back to the query. One row is
+// highlighted: the keyboard's after a key press, the one under the pointer after the mouse moved.
+//
+// In a low window the rows scroll above the Search button.
 Popover {
     id: root
 
@@ -20,18 +23,42 @@ Popover {
     /// The list closed after searching the staged draft.
     signal searched()
 
-    /// Opens the list at `anchor` with a section open, or opens the section when it is open already.
+    /// The keyboard was used last, not the mouse.
+    property bool keyboard: false
+
+    function keyUsed() {
+        keyboard = true;
+    }
+
+    /// Opens the list at `anchor` with a section open, or opens the section when the list is open
+    /// already. A section that is open and has the focus keeps it.
     function openWith(anchor, section) {
-        if (!opened)
+        if (!opened) {
             openFor(anchor);
-        openSection = row.filterKeys.indexOf(section) >= 0 ? section : "";
-        const target = rowFor(openSection);
-        if (target)
-            target.takeFocus(Qt.MouseFocusReason);
+            keyboard = true;   // show where the focus went
+        }
+        const target = row.filterKeys.indexOf(section) >= 0 ? rowFor(section) : null;
+        if (target && (openSection !== section
+                       || _childWith(rows, content.Window.activeFocusItem) !== target))
+            target.takeFocus();
+        openSection = target ? section : "";
     }
 
     function rowFor(key) {
-        return Array.from(content.children).find(item => item.key === key) || null;
+        return Array.from(rows.children).find(item => item.key === key) || null;
+    }
+
+    /// The child of `container` that `item` is or is in, or null.
+    function _childWith(container, item) {
+        while (item && item.parent !== container)
+            item = item.parent;
+        return item || null;
+    }
+
+    /// The choice of a strip that stands in for its row's name.
+    function _choiceName(strip) {
+        const choice = keyboard ? strip.focusedChoice : strip.hoveredChoice;
+        return choice ? choice.modelData : "";
     }
 
     function _toggleSection(key) {
@@ -41,17 +68,16 @@ Popover {
     function _closeSection() {
         const target = rowFor(openSection);
         openSection = "";
-        target.takeFocus(Qt.TabFocusReason);
+        target.takeFocus();
     }
 
     function _step(dir) {
-        const stops = Array.from(content.children).filter(item => item.enabled && item.takeFocus);
-        let current = content.Window.activeFocusItem;
-        while (current && current.parent !== content)
-            current = current.parent;
-        const at = stops.indexOf(current);
+        const stops = Array.from(rows.children).concat([searchSlot])
+            .filter(item => item.enabled && item.takeFocus);
+        const focused = content.Window.activeFocusItem;
+        const at = stops.indexOf(_childWith(rows, focused) || _childWith(content, focused));
         const next = at < 0 ? (dir > 0 ? 0 : stops.length - 1) : (at + dir + stops.length) % stops.length;
-        stops[next].takeFocus(Qt.TabFocusReason);
+        stops[next].takeFocus();
     }
 
     // Told when closed: closing gives the focus back to where it was.
@@ -75,10 +101,13 @@ Popover {
     opener: row.inputItem
     // Its right edge on the search pill's, which ends where the row does.
     property real rowRight: 0
-    x: Math.max(edgeMargin, rowRight - width)
+    x: Math.max(edgeMargin, Math.min(rowRight, ow - edgeMargin) - width)
 
     onAboutToShow: {
         _searching = false;
+        keyboard = false;
+        content.pointer = null;
+        scroll.contentY = 0;
         rowRight = row.mapToItem(parent, row.width, 0).x;
         content.focus = true;   // no current row yet
     }
@@ -89,7 +118,12 @@ Popover {
         if (_searching)
             searched();
     }
-    onOpenSectionChanged: if (openSection === "posted") row.today = MediaLogic.today()
+    onOpenSectionChanged: {
+        if (openSection === "posted")
+            row.today = MediaLogic.today();
+        if (openSection !== "")
+            scroll.reveal(rowFor(openSection));
+    }
 
     Connections {
         target: root.row
@@ -99,25 +133,40 @@ Popover {
         }
     }
 
-    // What had the focus went (a row, a section, the Search button): the keys still work.
     Connections {
         target: content.Window.window
         function onActiveFocusItemChanged() {
-            if (root.opened && content.Window.activeFocusItem === root.contentItem)
+            const item = content.Window.activeFocusItem;
+            // What had the focus went (a row, a section, the Search button): the keys still work.
+            if (root.opened && item === root.contentItem)
                 content.forceActiveFocus();
+            else if (root._childWith(rows, item))
+                scroll.reveal(item.currentItem ? item.currentItem() : item);
         }
     }
 
-    Column {
+    Item {
         id: content
         objectName: "filterListContent"
         width: 292
-        // With the panel's padding: 16 px from the panel's edge to the first and last row's icons,
-        // as at the sides. The Search button is as far from the bottom as from the sides.
-        topPadding: 1.5
-        bottomPadding: 1.5 * (1 - searchSlot.reveal)
+        height: scroll.height + searchSlot.height
+
+        // Only a pointer that moved counts: rows also move under one that rests.
+        property var pointer: null
+        HoverHandler {
+            onPointChanged: {
+                if (!hovered)
+                    return;
+                const p = point.scenePosition;
+                const last = content.pointer;
+                if (last ? p.x !== last.x || p.y !== last.y : root.opened)
+                    root.keyboard = false;
+                content.pointer = Qt.point(p.x, p.y);
+            }
+        }
 
         Keys.onPressed: event => {
+            root.keyUsed();
             switch (event.key) {
             case Qt.Key_Down: root._step(1); break;
             case Qt.Key_Up: root._step(-1); break;
@@ -131,127 +180,152 @@ Popover {
             event.accepted = true;
         }
 
-        FilterListRow {
+        RevealFlickable {
+            id: scroll
+            objectName: "filterListScroll"
             width: parent.width
-            key: "rating"
-            row: root.row
-            icon: "rating"
-            name: root.row.filterName(key)
-            hoverName: ratingDots.hoveredName
-            strip: ratingDots
-            RatingDots {
-                id: ratingDots
-                height: parent.height
-                interactive: true
-                dot: 16
-                gap: 12
-                selected: root.row.draftRating
-                onToggled: choice => root.row.draftRating = root.row.toggleChoice(
-                    root.row.ratingChoices, root.row.draftRating, choice)
-            }
-        }
-        FilterListRow {
-            width: parent.width
-            key: "media"
-            row: root.row
-            icon: "image"
-            name: root.row.filterName(key)
-            hoverName: root.row.mediaName(mediaToggles.hoveredName)
-            strip: mediaToggles
-            controlMargin: 2   // the icons end where the dots do
-            MediaToggles {
-                id: mediaToggles
-                height: parent.height
-                interactive: true
-                selected: root.row.draftMedia
-                onToggled: choice => root.row.draftMedia = root.row.toggleChoice(
-                    root.row.mediaChoices, root.row.draftMedia, choice)
-            }
-        }
-        FilterListRow {
-            id: postedRow
-            width: parent.width
-            key: "posted"
-            row: root.row
-            icon: "calendar"
-            name: root.row.filterName(key)
-            expandable: true
-            open: root.openSection === key
-            section: postedSection
-            onActivated: root._toggleSection(key)
-            ValueText {
-                width: Math.min(implicitWidth, postedRow.controlMax)
-                text: root.row.filterValue("posted")
-            }
-        }
-        FilterListRow {
-            width: parent.width
-            key: "order"
-            row: root.row
-            icon: "sort"
-            name: root.row.filterName(key)
-            hoverName: root.row.orderName(orderChoices.hoveredName)
-            strip: orderChoices
-            controlMargin: 2   // the icons end where the dots do
-            OrderChoices {
-                id: orderChoices
-                height: parent.height
-                row: root.row
-                sorts: root.row.sorts
-                current: root.row.draftSort
-                onPicked: sort => root.row.pickOrder(sort)
-            }
-        }
-        FilterListRow {
-            id: booruRow
-            width: parent.width
-            key: "booru"
-            row: root.row
-            icon: "layers"
-            name: root.row.filterName(key)
-            expandable: true
-            open: root.openSection === key
-            section: booruSection
-            onActivated: root._toggleSection(key)
-            Icon {
-                visible: root.row.multi
-                anchors.verticalCenter: parent.verticalCenter
-                name: "layers"
-                size: 16
-                color: Theme.blue
-            }
-            BooruIcon {
-                visible: !root.row.multi
-                anchors.verticalCenter: parent.verticalCenter
-                icon: root.row.booruEntry.icon || ""
-                name: root.row.booruEntry.name || ""
-            }
-            ValueText {
-                x: 22
-                width: Math.min(implicitWidth, booruRow.controlMax - x)
-                text: root.row.filterValue("booru")
-            }
-        }
-        FilterListRow {
-            width: parent.width
-            key: "blacklist"
-            row: root.row
-            icon: root.row.blacklistState === "off" ? "eye-off" : "eye"
-            name: root.row.filterName(key)
-            clickable: true
-            tooltip: root.row.blacklistTooltip
-            onActivated: root.row.blacklistToggleRequested()
-            PbSwitch {
-                id: blacklistSwitch
-                objectName: "blacklistSwitch"
-                anchors.verticalCenter: parent.verticalCenter
-                animated: false
-                focusPolicy: Qt.NoFocus
-                checked: root.row.blacklistState === "on"
-                Accessible.ignored: true   // the row is the check box
-                onToggled: {
-                    checked = Qt.binding(() => root.row.blacklistState === "on");
-                    root.row.blacklistToggleRequested();
+            height: Math.min(contentHeight, root.oh - 2 * root.edgeMargin - 2 * root.padding
+                                            - searchSlot.height)
+            contentHeight: rows.height
+
+            Column {
+                id: rows
+                width: parent.width
+                // With the panel's padding: 16 px from the panel's edge to the first and last row's
+                // icons, as at the sides. The Search button is as far from the bottom as from the
+                // sides.
+                topPadding: 1.5
+                bottomPadding: 1.5 * (1 - searchSlot.reveal)
+
+                FilterListRow {
+                    width: parent.width
+                    key: "rating"
+                    row: root.row
+                    list: root
+                    icon: "rating"
+                    name: root.row.filterName(key)
+                    hoverName: root._choiceName(ratingDots)
+                    strip: ratingDots
+                    RatingDots {
+                        id: ratingDots
+                        height: parent.height
+                        interactive: true
+                        dot: 16
+                        gap: 12
+                        selected: root.row.draftRating
+                        onToggled: choice => root.row.draftRating = root.row.toggleChoice(
+                            root.row.ratingChoices, root.row.draftRating, choice)
+                    }
+                }
+                FilterListRow {
+                    width: parent.width
+                    key: "media"
+                    row: root.row
+                    list: root
+                    icon: "image"
+                    name: root.row.filterName(key)
+                    hoverName: root.row.mediaName(root._choiceName(mediaToggles))
+                    strip: mediaToggles
+                    controlMargin: 2   // the icons end where the dots do
+                    MediaToggles {
+                        id: mediaToggles
+                        height: parent.height
+                        interactive: true
+                        selected: root.row.draftMedia
+                        onToggled: choice => root.row.draftMedia = root.row.toggleChoice(
+                            root.row.mediaChoices, root.row.draftMedia, choice)
+                    }
+                }
+                FilterListRow {
+                    id: postedRow
+                    width: parent.width
+                    key: "posted"
+                    row: root.row
+                    list: root
+                    icon: "calendar"
+                    name: root.row.filterName(key)
+                    expandable: true
+                    open: root.openSection === key
+                    section: postedSection
+                    onActivated: root._toggleSection(key)
+                    ValueText {
+                        width: Math.min(implicitWidth, postedRow.controlMax)
+                        text: root.row.filterValue("posted")
+                    }
+                }
+                FilterListRow {
+                    width: parent.width
+                    key: "order"
+                    row: root.row
+                    list: root
+                    icon: "sort"
+                    name: root.row.filterName(key)
+                    hoverName: root.row.orderName(root._choiceName(orderChoices))
+                    strip: orderChoices
+                    controlMargin: 2   // the icons end where the dots do
+                    OrderChoices {
+                        id: orderChoices
+                        height: parent.height
+                        row: root.row
+                        sorts: root.row.sorts
+                        current: root.row.draftSort
+                        onPicked: sort => root.row.pickOrder(sort)
+                    }
+                }
+                FilterListRow {
+                    id: booruRow
+                    width: parent.width
+                    key: "booru"
+                    row: root.row
+                    list: root
+                    icon: "layers"
+                    name: root.row.filterName(key)
+                    expandable: true
+                    open: root.openSection === key
+                    section: booruSection
+                    onActivated: root._toggleSection(key)
+                    Icon {
+                        visible: root.row.multi
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "layers"
+                        size: 16
+                        color: Theme.blue
+                    }
+                    BooruIcon {
+                        visible: !root.row.multi
+                        anchors.verticalCenter: parent.verticalCenter
+                        icon: root.row.booruEntry.icon || ""
+                        name: root.row.booruEntry.name || ""
+                    }
+                    ValueText {
+                        x: 22
+                        width: Math.min(implicitWidth, booruRow.controlMax - x)
+                        text: root.row.filterValue("booru")
+                    }
+                }
+                FilterListRow {
+                    width: parent.width
+                    key: "blacklist"
+                    row: root.row
+                    list: root
+                    icon: root.row.blacklistState === "off" ? "eye-off" : "eye"
+                    name: root.row.filterName(key)
+                    clickable: true
+                    tooltip: root.row.blacklistTooltip
+                    onActivated: root.row.blacklistToggleRequested()
+                    PbSwitch {
+                        id: blacklistSwitch
+                        objectName: "blacklistSwitch"
+                        anchors.verticalCenter: parent.verticalCenter
+                        animated: false
+                        focusPolicy: Qt.NoFocus
+                        checked: root.row.blacklistState === "on"
+                        Accessible.ignored: true   // the row is the check box
+                        onToggled: {
+                            checked = Qt.binding(() => root.row.blacklistState === "on");
+                            root.row.blacklistToggleRequested();
+                        }
+                    }
                 }
             }
         }
@@ -259,9 +333,10 @@ Popover {
         Item {
             id: searchSlot
             readonly property real reveal: root.row.dirty ? 1 : 0
-            function takeFocus(reason) {
-                searchButton.forceActiveFocus(reason);
+            function takeFocus() {
+                searchButton.forceActiveFocus(Qt.OtherFocusReason);
             }
+            y: scroll.height
             width: parent.width
             height: 40 * reveal
             visible: reveal > 0
@@ -274,12 +349,13 @@ Popover {
                 width: parent.width
                 height: 34
                 radius: 10
-                color: searchArea.containsMouse ? Qt.lighter(root.row.pendingFill, 1.12) : root.row.pendingFill
+                color: searchArea.containsMouse && !root.keyboard ? Qt.lighter(root.row.pendingFill, 1.12) : root.row.pendingFill
                 activeFocusOnTab: true
                 Accessible.role: Accessible.Button
                 Accessible.name: qsTr("Search")
                 Accessible.onPressAction: root._search()
                 Keys.onPressed: event => {
+                    root.keyUsed();
                     if ([Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter].indexOf(event.key) < 0)
                         return;
                     event.accepted = true;
@@ -317,6 +393,7 @@ Popover {
                 showTitle: false
                 showSearch: false
                 onSubmitted: root._afterSearch()
+                onKeyUsed: root.keyUsed()
             }
             PbButton {
                 objectName: "clearDates"
@@ -333,6 +410,11 @@ Popover {
         BooruList {
             readonly property bool shown: root.openSection === "booru"
             onShownChanged: if (shown) resetCurrent()
+            Component.onCompleted: resetCurrent()
+            highlightedIndex: !root.keyboard ? hoveredIndex : activeFocus ? currentIndex : -2
+            hoverSelects: !root.keyboard
+            onKeyUsed: root.keyUsed()
+            onCurrentIndexChanged: if (activeFocus && root.keyboard) scroll.reveal(currentItem())
             activeFocusOnTab: true
             boorus: root.row.boorus
             showSwitch: root.row.showBooruChoice
