@@ -293,6 +293,20 @@ private slots:
         }
     }
 
+    /// The mouse has a right button for the menu: a long press of the left one is a click.
+    void longMousePressOpensAlbum()
+    {
+        for (int width : {411, 1280}) {
+            PhoneScene scene(kRows, {width, 800});
+            const QPoint at = PhoneScene::center(scene.item("albumRow")).toPoint();
+            QTest::mousePress(scene.window(), Qt::LeftButton, {}, at);
+            QTest::qWait(QGuiApplication::styleHints()->mousePressAndHoldInterval() + 150);
+            QTest::mouseRelease(scene.window(), Qt::LeftButton, {}, at);
+            PhoneScene::settle();
+            QCOMPARE(scene.window()->property("log").toStringList(), QStringList{"open"});
+        }
+    }
+
     void holdThenLiftOnViewRow()
     {
         PhoneScene scene(kRows);

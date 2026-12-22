@@ -169,7 +169,7 @@ ColumnLayout {
         Column {
             id: textCol
             width: Shell.compact ? parent.width : holder.x - 16
-            y: Shell.compact ? 8 : (parent.height - height) / 2
+            y: Shell.compact ? 8 : Theme.centred(parent.height, height)
             spacing: 2
             Text { textFormat: Text.PlainText; width: parent.width; text: fr.label; color: Theme.text; font.pixelSize: Theme.fontSize; wrapMode: Text.Wrap }
             Text { textFormat: Text.PlainText; width: parent.width; visible: fr.hint !== ""; text: fr.hint; color: Theme.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap }
@@ -178,7 +178,7 @@ ColumnLayout {
             id: holder
             // In the phone layout under the label and as wide as the row, for fields to fill.
             x: Shell.compact ? 0 : parent.width - width
-            y: Shell.compact ? textCol.y + textCol.height + 8 : (parent.height - height) / 2
+            y: Shell.compact ? textCol.y + textCol.height + 8 : Theme.centred(parent.height, height)
             width: Shell.compact ? parent.width : childrenRect.width
             height: childrenRect.height
         }

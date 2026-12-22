@@ -49,8 +49,9 @@ constexpr const char *kScene = R"(
     }
 )";
 
-/// Seven library items with a decodable original on disk; returns their ids.
-QStringList storeImages(TestBackend &tb)
+/// Seven library items with a decodable original on disk, post 5 a real video if `clip`; returns
+/// their ids.
+QStringList storeImages(TestBackend &tb, bool clip)
 {
     const QString data = tb.dir.path() + "/data/";
     const QString path = "originals/still.png";
@@ -59,14 +60,20 @@ QStringList storeImages(TestBackend &tb)
     image.fill(QColor(90, 120, 160));
     if (!image.save(data + path))
         qFatal("cannot store the test image");
-    const qint64 bytes = QFileInfo(data + path).size();
+    const QString video = "originals/clip.mp4";
+    if (!QFile::copy(QStringLiteral(VECTORS_DIR "/../fixtures/video/clip.mp4"), data + video))
+        qFatal("cannot store the test video");
     QStringList items;
     for (int i = 0; i < 7; ++i)
         items << makeItem(tb, QString::number(900 + i), QString("still%1.jpg").arg(i));
     tb.backend->db().runBlocking([&](QSqlDatabase &db) {
-        for (const QString &item : std::as_const(items))
-            panbooru::backend::OriginalStore::recordOriginal(db, item, "hash-" + item, path,
-                                                             "image/png", bytes);
+        for (int i = 0; i < 7; ++i) {
+            const bool isVideo = clip && i == 5;
+            const QString file = isVideo ? video : path;
+            panbooru::backend::OriginalStore::recordOriginal(db, items[i], "hash-" + items[i], file,
+                                                             isVideo ? "video/mp4" : "image/png",
+                                                             QFileInfo(data + file).size());
+        }
     });
     return items;
 }
@@ -74,12 +81,13 @@ QStringList storeImages(TestBackend &tb)
 class ViewerScene : public PhoneScene
 {
 public:
-    explicit ViewerScene(int index = 2, QSize size = pixel, int blacklisted = -1)
+    explicit ViewerScene(int index = 2, QSize size = pixel, int blacklisted = -1,
+                         bool clip = false)
         : PhoneScene((QByteArray(kScene) + kInsets)
                          .replace("index: 2", "index: " + QByteArray::number(index)),
                      size)
     {
-        QMetaObject::invokeMethod(window(), "fill", Q_ARG(QVariant, storeImages(backend())),
+        QMetaObject::invokeMethod(window(), "fill", Q_ARG(QVariant, storeImages(backend(), clip)),
                                   Q_ARG(QVariant, blacklisted));
         if (!QTest::qWaitFor([this] { return viewer()->property("chromeIn").toBool(); }))
             qFatal("the viewer did not open");
@@ -280,6 +288,35 @@ private slots:
         scene.swipe({300, 460}, {80, 460});
         QTRY_COMPARE(scene.index(), 3);
         QVERIFY(scene.controls());
+    }
+
+    /// The pointer position Qt makes up for a touch on a button is no mouse movement.
+    void buttonTapKeepsControls()
+    {
+        ViewerScene scene;
+        scene.setControls(false);
+        scene.singleTap(kMiddle);
+        QVERIFY(scene.controls());
+        scene.tap(scene.item("viewerDetails"));
+        QTRY_VERIFY(scene.sheetOpen());
+        QTest::qWait(2600);
+        QVERIFY(scene.controls());
+    }
+
+    /// Controls that stay over a picture still leave a video that starts to play.
+    void controlsLeavePlayingVideo()
+    {
+        ViewerScene scene(4, PhoneScene::pixel, -1, true);
+        scene.setControls(false);
+        scene.singleTap(kMiddle);
+        QTest::qWait(2600);
+        QVERIFY(scene.controls());
+        scene.swipe({300, 460}, {80, 460});
+        QTRY_COMPARE(scene.index(), 5);
+        QObject *surface = scene.viewer()->property("stage").value<QObject *>()
+                               ->property("videoSurface").value<QObject *>();
+        QTRY_VERIFY(surface->property("playing").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!scene.controls(), 4000);
     }
 
     void noteTapKeepsControls()

@@ -222,6 +222,34 @@ private slots:
         QVERIFY2(y > 64 && y < 900, qPrintable(QString::number(y)));
     }
 
+    /// Rows centre their contents as anchors do, on whole pixels.
+    void desktopRowsOnWholePixels()
+    {
+        SettingsScene scene({1280, 900});
+        QStringList off;
+        walk(scene.page(), [&](QQuickItem *item) {
+            const qreal y = item->mapToScene({0, 0}).y();
+            if ((isControl(item) || item->inherits("QQuickText")) && y != std::floor(y))
+                off << describe(item);
+        });
+        QCOMPARE(off.join('\n'), QString());
+    }
+    void centredLikeAnchors()
+    {
+        PhoneScene scene(R"(
+            property string wrong: ""
+            Item { id: box; Item { id: inner; anchors.verticalCenter: parent.verticalCenter } }
+            function check() {
+                for (const outer of [44, 47, 48, 64])
+                    for (const h of [18, 28, 30.5, 31, 35, 36]) {
+                        box.height = outer; inner.height = h;
+                        if (inner.y !== Theme.centred(outer, h)) wrong += outer + "/" + h + " ";
+                    }
+            })", {1280, 800});
+        QMetaObject::invokeMethod(scene.window(), "check");
+        QCOMPARE(scene.window()->property("wrong").toString(), QString());
+    }
+
     void desktopUnchanged()
     {
         SettingsScene scene({1280, 900});

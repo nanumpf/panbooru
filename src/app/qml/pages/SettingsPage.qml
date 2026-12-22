@@ -171,7 +171,7 @@ Item {
         Column {
             id: textCol
             width: Shell.compact ? parent.width : holder.x - 16
-            y: Shell.compact ? 8 : (parent.height - height) / 2
+            y: Shell.compact ? 8 : Theme.centred(parent.height, height)
             spacing: 2
             Text { textFormat: Text.PlainText; width: parent.width; text: sr.label; color: Theme.text; font.pixelSize: Theme.fontSize; wrapMode: Text.Wrap }
             Text { textFormat: Text.PlainText; width: parent.width; visible: sr.hint !== ""; text: sr.hint; color: Theme.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap }
@@ -180,7 +180,7 @@ Item {
             id: holder
             // In the phone layout under the label and as wide as the row, for fields to fill.
             x: Shell.compact ? 0 : parent.width - width
-            y: Shell.compact ? textCol.y + textCol.height + 8 : (parent.height - height) / 2
+            y: Shell.compact ? textCol.y + textCol.height + 8 : Theme.centred(parent.height, height)
             width: Shell.compact ? parent.width : childrenRect.width
             height: childrenRect.height
         }
@@ -251,14 +251,14 @@ Item {
         MenuButton {
             id: menuButton
             x: header.leadX
-            y: (64 - height) / 2
+            y: Theme.centred(64, height)
             visible: Shell.compact && !Shell.navPill && !page.phoneDeep
         }
         IconButton {
             id: backButton
             objectName: "settingsBack"
             x: header.leadX
-            y: (64 - height) / 2
+            y: Theme.centred(64, height)
             visible: page.phoneDeep
             iconName: "left"
             label: qsTr("All settings")
@@ -269,7 +269,7 @@ Item {
             textFormat: Text.PlainText
             x: menuButton.visible || backButton.visible ? menuButton.x + menuButton.width + 8
                                                         : Shell.navInset > 0 ? header.leadX : Shell.compact ? 12 : 32
-            y: (64 - height) / 2
+            y: Theme.centred(64, height)
             // The saved mark at the right has its room.
             width: Shell.compact ? Math.min(implicitWidth, parent.width - x - 60) : implicitWidth
             elide: Text.ElideRight
@@ -283,7 +283,7 @@ Item {
             id: searchField
             visible: !Shell.compact || header.searchRow
             x: Shell.compact ? 12 : parent.width - 32 - width
-            y: Shell.compact ? 64 : (64 - height) / 2
+            y: Shell.compact ? 64 : Theme.centred(64, height)
             width: Shell.compact ? parent.width - 24 : 260
             leadingIcon: "search"
             placeholderText: qsTr("Search settings")
@@ -301,7 +301,7 @@ Item {
         Text {
             textFormat: Text.PlainText
             x: (Shell.compact ? parent.width - 12 : searchField.x - 16) - width
-            y: (64 - height) / 2
+            y: Theme.centred(64, height)
             width: Shell.compact ? Math.min(implicitWidth, parent.width - 24 - pageTitle.x - pageTitle.width - 8)
                                  : implicitWidth
             wrapMode: Shell.compact ? Text.Wrap : Text.NoWrap
@@ -932,7 +932,7 @@ Item {
         Column {
             id: info
             width: Shell.compact ? parent.width : controls.x - 12
-            y: Shell.compact ? 8 : (parent.height - height) / 2
+            y: Shell.compact ? 8 : Theme.centred(parent.height, height)
             spacing: 2
             Text { textFormat: Text.PlainText; width: parent.width; text: sc.label; color: Theme.text; font.pixelSize: Theme.fontSize }
             Text { textFormat: Text.PlainText; width: parent.width; text: sc.detail; color: Theme.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap }
@@ -961,7 +961,7 @@ Item {
             // One row beside the label; under it in the phone layout, where four do not fit.
             columns: Shell.compact && sc.userscript ? 2 : 4
             x: Shell.compact ? 0 : parent.width - width
-            y: Shell.compact ? info.y + info.height + 8 : (parent.height - height) / 2
+            y: Shell.compact ? info.y + info.height + 8 : Theme.centred(parent.height, height)
             spacing: 6
 
             FocusScope {

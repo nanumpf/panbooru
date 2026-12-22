@@ -779,16 +779,18 @@ FocusScope {
             return;
         }
         revealControls();
-        if (!(stage.videoPlayable && stage.videoSurface.playing))
+        if (!videoRuns)
             hideTimer.stop();
     }
+    readonly property bool videoRuns: stage.videoPlayable && stage.videoSurface.playing
+    onVideoRunsChanged: if (Shell.compact && videoRuns && controlsShown) hideTimer.restart()
     Timer {
         id: hideTimer
         interval: 2200
         onTriggered: {
             // A finger leaves the pointer where it last touched, so resting there says nothing.
             const over = !Shell.compact && (chrome.pointerOverControls || videoBar.hovered);
-            if (root.albumOpen || over || videoBar.scrubbing)
+            if (root.albumOpen || over || Shell.compact && videoBar.scrubbing)
                 hideTimer.restart();
             else
                 root.controlsShown = false;
@@ -804,7 +806,10 @@ FocusScope {
             if (p.x === last.x && p.y === last.y)
                 return;
             last = p;
-            if (!Shell.compact || !stage.touchExplains(p))
+            // Controls that a tap left up stay so: a touch on one of their buttons, which the
+            // stage does not see, gives a pointer position too.
+            const staying = root.controlsShown && !hideTimer.running;
+            if (!Shell.compact || !staying && !stage.touchExplains(p))
                 root.revealControls();
         }
     }

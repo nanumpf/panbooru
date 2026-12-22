@@ -40,6 +40,12 @@ QtObject {
     /// Minimum height of anything tappable in the compact (phone) layout; 0 otherwise, so
     /// `Math.max(height, Theme.touchTarget)` leaves desktop sizes alone.
     readonly property int touchTarget: Shell.compact ? 48 : 0
+    /// The y that centres `inner` in `outer` as anchors.verticalCenter does (on whole
+    /// pixels), for items that are only centred in one of the two layouts.
+    function centred(outer, inner) {
+        const half = v => Math.ceil(Math.floor(v) / 2);
+        return half(outer) - half(inner);
+    }
     readonly property int thumbnailGap: 4
     readonly property int iconSize: 18
 

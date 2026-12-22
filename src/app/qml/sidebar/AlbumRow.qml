@@ -141,10 +141,14 @@ FocusScope {
         anchors.rightMargin: closeBtn.shown ? closeBtn.width : 0
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         cursorShape: Qt.PointingHandCursor
-        onPressed: root.focusReason = Qt.MouseFocusReason
+        property bool byTouch: false
+        onPressed: mouse => {
+            root.focusReason = Qt.MouseFocusReason;
+            byTouch = mouse.source !== Qt.MouseEventNotSynthesized; // only right in the press itself
+        }
         // The right-click of a finger. A long mouse press still clicks.
         onPressAndHold: mouse => {
-            if (mouse.source !== Qt.MouseEventNotSynthesized && mouse.button === Qt.LeftButton)
+            if (byTouch && mouse.button === Qt.LeftButton)
                 root.contextRequested(mouse.x, mouse.y);
             else
                 mouse.accepted = false;

@@ -29,7 +29,7 @@ Rectangle {
         id: rowText
         objectName: "rowText"
         x: root.inset
-        y: Shell.compact ? root.inset : (root.height - height) / 2
+        y: Shell.compact ? root.inset : Theme.centred(root.height, height)
         width: (Shell.compact ? root.width - root.inset : buttons.x - 6) - x
         spacing: 2
         RowLayout {
@@ -69,7 +69,7 @@ Rectangle {
         objectName: "rowButtons"
         anchors.right: parent.right
         anchors.rightMargin: Shell.compact ? 6 : root.inset
-        y: Shell.compact ? root.height - height - 6 : (root.height - height) / 2
+        y: Shell.compact ? root.height - height - 6 : Theme.centred(root.height, height)
         height: root.buttonHeight
         spacing: 6
         PbButton {
