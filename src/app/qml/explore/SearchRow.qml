@@ -934,15 +934,14 @@ Item {
                 anchors.rightMargin: 4
                 spacing: 2
 
-                IconButton {
+                PillButton {
                     id: saveButton
+                    Layout.margins: -reach
                     objectName: "saveButton"
                     visible: root.showSaveSearch
                     iconName: "saved"
                     label: root.bookmarkLabel
                     iconColor: root.saved ? Theme.blue : Theme.textMuted
-                    implicitWidth: 30; implicitHeight: 30
-                    cornerRadius: 15
                     active: root.saved
                     focusPolicy: Qt.TabFocus
                     Accessible.checkable: true
@@ -1145,12 +1144,15 @@ Item {
                     id: barEnd
                     readonly property real slack: width - barRow.width
                     Layout.alignment: Qt.AlignVCenter
+                    Layout.leftMargin: -filterButton.reach
+                    Layout.rightMargin: -filterButton.reach
                     implicitWidth: barRow.width
                     implicitHeight: 30
 
                     Row {
                         id: barRow
                         anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
 
                         // Every filter keeps its item, shown or not, so a change of which ones there
                         // are never replaces the one just clicked. The space after an item is part of
@@ -1202,14 +1204,12 @@ Item {
                             }
                         }
 
-                        IconButton {
+                        PillButton {
                             id: filterButton
                             objectName: "filterButton"
                             iconName: "sliders"
                             label: qsTr("Filters")
                             iconSize: 17
-                            implicitWidth: 30; implicitHeight: 30
-                            cornerRadius: 15
                             active: filtersSheet.visible || filterList.visible
                             focusPolicy: Qt.TabFocus
                             onPressed: root.dismissed = true
@@ -1219,7 +1219,12 @@ Item {
                                 else
                                     filterList.toggle(filterButton);
                             }
-                            Badge { objectName: "filterBadge"; count: root.badgeCount }
+                            Badge {
+                                objectName: "filterBadge"
+                                count: root.badgeCount
+                                anchors.rightMargin: filterButton.reach
+                                anchors.topMargin: filterButton.reach
+                            }
                         }
                     }
                 }
@@ -1252,6 +1257,7 @@ Item {
                     MouseArea {
                         id: searchArea
                         anchors.fill: parent
+                        anchors.margins: -Math.max(0, (Theme.touchTarget - 30) / 2)
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: root.submit()
@@ -1376,6 +1382,18 @@ Item {
 
     // ---- small helpers ----
     // Phone layout: the button keeps its touch size, but its fill stays inside the pill.
+    // A round button in the search pill, drawn 30 wide. In the phone layout a finger hits it up to
+    // `reach` past that on each side; the layout does not count the reach.
+    component PillButton: IconButton {
+        readonly property real reach: (width - 30) / 2
+        implicitWidth: Math.max(30, Theme.touchTarget)
+        implicitHeight: implicitWidth
+        cornerRadius: 15
+        leftInset: reach
+        rightInset: reach
+        topInset: reach
+        bottomInset: reach
+    }
     component SelectionButton: IconButton {
         topInset: Shell.compact ? (height - 30) / 2 : 0
         bottomInset: topInset

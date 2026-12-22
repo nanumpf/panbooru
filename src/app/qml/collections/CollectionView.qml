@@ -443,14 +443,14 @@ FocusScope {
 
         ColumnLayout {
             id: headerColumn
-            x: 26
+            x: Shell.compact ? 12 : 26
             y: 15   // the title is centred on the back / forward pill
-            width: parent.width - 52
+            width: parent.width - 2 * x
             spacing: 10
 
             RowLayout {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 34
+                Layout.preferredHeight: Math.max(34, Theme.touchTarget)
                 Layout.leftMargin: Shell.navInset
                 Text {
                     textFormat: Text.PlainText
@@ -478,10 +478,16 @@ FocusScope {
                     onToggled: view.setShownInSafeMode(checked)
                 }
                 PbButton {
-                    visible: view.isAlbum && view.album !== null
+                    visible: view.isAlbum && view.album !== null && !Shell.compact
                     text: qsTr("Delete album")
                     variant: "quiet"
                     iconName: "trash"
+                    onClicked: confirmDelete.open()
+                }
+                IconButton {
+                    visible: view.isAlbum && view.album !== null && Shell.compact
+                    iconName: "trash"
+                    label: qsTr("Delete album")
                     onClicked: confirmDelete.open()
                 }
             }
