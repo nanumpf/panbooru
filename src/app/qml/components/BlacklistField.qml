@@ -346,9 +346,9 @@ Rectangle {
         id: suggestPopup
         parent: root
         readonly property rect caret: area.cursorRectangle
-        x: Math.min(caret.x, root.width - width)
+        x: Math.max(0, Math.min(caret.x, root.width - width))
         y: caret.y + caret.height + root.lineGap / 2 + 4
-        width: 290
+        width: Shell.compact ? Math.min(290, root.width) : 290
         padding: 6
         visible: root.suggestOpen
         focus: false
@@ -370,7 +370,7 @@ Rectangle {
                 required property var modelData
                 required property int index
                 width: ListView.view.width
-                height: 32
+                height: Math.max(32, Theme.touchTarget)
                 radius: Theme.radiusMenuItem
                 color: index === root.suggestIndex ? Theme.popupActive
                     : sArea.containsMouse ? Theme.popupHover : "transparent"

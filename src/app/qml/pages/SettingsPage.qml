@@ -6,6 +6,7 @@ import Panbooru
 
 // Settings (UI Decisions section 14): one scrolling page with a compact sticky section nav.
 // Preferences save automatically; credentials save only after a successful Validate.
+// Phone layout: a list of the sections, each opening as a screen of its own (`openSection`).
 Item {
     id: page
     property var params: ({})
@@ -24,6 +25,39 @@ Item {
         { id: "boorus", label: qsTr("Boorus") }
     ]
     property string activeSection: "appearance"
+
+    /// Phone layout: the section shown as a screen, "" for the list.
+    property string openSection: ""
+    readonly property bool listShown: Shell.compact && openSection === "" && !searching
+    /// Something Back leaves: an open section or a search.
+    readonly property bool phoneDeep: Shell.compact && !listShown
+    /// The list's order: shortcuts matter least without a keyboard.
+    readonly property var phoneSections: sections.filter(s => s.id !== "shortcuts")
+                                                 .concat(sections.filter(s => s.id === "shortcuts"))
+    function goBack() {
+        if (searching)
+            searchField.text = "";
+        else
+            openSection = "";
+    }
+    onOpenSectionChanged: flick.contentY = 0
+    onPhoneDeepChanged: {
+        if (phoneDeep) Layers.push(page, () => page.goBack());
+        else Layers.remove(page);
+    }
+    Component.onDestruction: Layers.remove(page)
+    Connections {
+        target: Shell
+        // Wide again: the page goes on at the section that was open.
+        function onCompactChanged() {
+            const id = page.openSection;
+            if (Shell.compact || id === "")
+                return;
+            page.openSection = "";
+            Qt.callLater(page.jumpTo, id);
+        }
+    }
+
     property string jumpTarget: ""
     property bool savedFlash: false
     property string prefError: ""
@@ -87,6 +121,11 @@ Item {
     function jumpTo(id, attempt) {
         const item = sectionItem(id);
         if (!item) return;
+        if (Shell.compact) {
+            searchField.text = "";
+            openSection = id;
+            return;
+        }
         // Opened straight onto a section (at start-up): wait until the sections are laid out.
         if (item.y <= 0 && id !== sections[0].id && (attempt || 0) < 20) {
             jumpRetry.target = id;
@@ -127,22 +166,22 @@ Item {
         default property alias control: holder.data
         visible: sectionHit || page.matches(searchText)
         Layout.fillWidth: true
-        implicitHeight: Math.max(44, textCol.implicitHeight + 16)
+        implicitHeight: Shell.compact ? textCol.implicitHeight + (holder.height > 0 ? 8 + holder.height : 0) + 16
+                                      : Math.max(44, textCol.implicitHeight + 16)
         Column {
             id: textCol
-            anchors.left: parent.left
-            anchors.right: holder.left
-            anchors.rightMargin: 16
-            anchors.verticalCenter: parent.verticalCenter
+            width: Shell.compact ? parent.width : holder.x - 16
+            y: Shell.compact ? 8 : (parent.height - height) / 2
             spacing: 2
             Text { textFormat: Text.PlainText; width: parent.width; text: sr.label; color: Theme.text; font.pixelSize: Theme.fontSize; wrapMode: Text.Wrap }
             Text { textFormat: Text.PlainText; width: parent.width; visible: sr.hint !== ""; text: sr.hint; color: Theme.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap }
         }
         Item {
             id: holder
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            width: childrenRect.width
+            // In the phone layout under the label and as wide as the row, for fields to fill.
+            x: Shell.compact ? 0 : parent.width - width
+            y: Shell.compact ? textCol.y + textCol.height + 8 : (parent.height - height) / 2
+            width: Shell.compact ? parent.width : childrenRect.width
             height: childrenRect.height
         }
     }
@@ -173,13 +212,16 @@ Item {
                 if (kids[i].searchText !== undefined && page.matches(kids[i].searchText)) return true;
             return false;
         }
-        visible: anyHit
+        visible: anyHit && (!Shell.compact || page.searching || page.openSection === sectionId)
+        // An open section's name is the page title.
+        readonly property bool headed: !Shell.compact || page.searching
         default property alias body: bodyCol.data
         width: parent ? parent.width : 600
-        implicitHeight: bodyCol.implicitHeight + 70
+        implicitHeight: bodyCol.implicitHeight + (headed ? 70 : 12)
         height: implicitHeight
         Text {
             id: head
+            visible: sec.headed
             textFormat: Text.PlainText
             text: sec.title
             color: "#e4e8f0"
@@ -187,10 +229,10 @@ Item {
             font.weight: Font.Medium
             y: 8
         }
-        Rectangle { y: 44; width: parent.width; height: 1; color: Theme.separator; opacity: 0.6 }
+        Rectangle { visible: sec.headed; y: 44; width: parent.width; height: 1; color: Theme.separator; opacity: 0.6 }
         ColumnLayout {
             id: bodyCol
-            y: 58
+            y: sec.headed ? 58 : 0
             width: parent.width
             spacing: 4
         }
@@ -202,28 +244,47 @@ Item {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        height: 64
+        // Phone layout: the search field is a second row, on the list and during a search.
+        readonly property bool searchRow: Shell.compact && page.openSection === ""
+        readonly property real leadX: Shell.navInset > 0 ? (Shell.compact ? 12 : 26) + Shell.navInset : 12
+        height: 64 + (searchRow ? searchField.height + 8 : 0)
         MenuButton {
             id: menuButton
-            anchors.left: parent.left
-            anchors.leftMargin: Shell.navInset > 0 ? 26 + Shell.navInset : 12
-            anchors.verticalCenter: parent.verticalCenter
+            x: header.leadX
+            y: (64 - height) / 2
+            visible: Shell.compact && !Shell.navPill && !page.phoneDeep
+        }
+        IconButton {
+            id: backButton
+            objectName: "settingsBack"
+            x: header.leadX
+            y: (64 - height) / 2
+            visible: page.phoneDeep
+            iconName: "left"
+            label: qsTr("All settings")
+            onClicked: page.goBack()
         }
         Text {
-            anchors.left: menuButton.visible ? menuButton.right : parent.left
-            anchors.leftMargin: menuButton.visible ? 8 : Shell.navInset > 0 ? 26 + Shell.navInset : 32
-            anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("Settings")
+            id: pageTitle
+            textFormat: Text.PlainText
+            x: menuButton.visible || backButton.visible ? menuButton.x + menuButton.width + 8
+                                                        : Shell.navInset > 0 ? header.leadX : Shell.compact ? 12 : 32
+            y: (64 - height) / 2
+            // The saved mark at the right has its room.
+            width: Shell.compact ? Math.min(implicitWidth, parent.width - x - 60) : implicitWidth
+            elide: Text.ElideRight
+            text: Shell.compact && page.openSection !== ""
+                  ? (page.sections.find(s => s.id === page.openSection) || { label: "" }).label : qsTr("Settings")
             color: Theme.text
             font.pixelSize: 22
             font.weight: Font.DemiBold
         }
         PbTextField {
             id: searchField
-            anchors.right: parent.right
-            anchors.rightMargin: 32
-            anchors.verticalCenter: parent.verticalCenter
-            width: 260
+            visible: !Shell.compact || header.searchRow
+            x: Shell.compact ? 12 : parent.width - 32 - width
+            y: Shell.compact ? 64 : (64 - height) / 2
+            width: Shell.compact ? parent.width - 24 : 260
             leadingIcon: "search"
             placeholderText: qsTr("Search settings")
             Accessible.name: qsTr("Search settings")
@@ -239,9 +300,13 @@ Item {
         }
         Text {
             textFormat: Text.PlainText
-            anchors.right: searchField.left
-            anchors.rightMargin: 16
-            anchors.verticalCenter: parent.verticalCenter
+            x: (Shell.compact ? parent.width - 12 : searchField.x - 16) - width
+            y: (64 - height) / 2
+            width: Shell.compact ? Math.min(implicitWidth, parent.width - 24 - pageTitle.x - pageTitle.width - 8)
+                                 : implicitWidth
+            wrapMode: Shell.compact ? Text.Wrap : Text.NoWrap
+            maximumLineCount: 3
+            elide: Shell.compact ? Text.ElideRight : Text.ElideNone
             text: page.prefError !== "" ? page.prefError : qsTr("Saved")
             color: page.prefError !== "" ? Theme.red : Theme.green
             opacity: page.prefError !== "" || page.savedFlash ? 1 : 0
@@ -253,6 +318,7 @@ Item {
     // ---------- sticky nav ----------
     Item {
         id: nav
+        visible: !Shell.compact
         anchors.top: header.bottom
         anchors.left: parent.left
         anchors.leftMargin: 24
@@ -303,18 +369,83 @@ Item {
         }
     }
 
+    // ---------- phone layout: the list of sections ----------
+    Flickable {
+        id: sectionList
+        objectName: "settingsList"
+        visible: page.listShown
+        anchors.top: header.bottom
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        contentWidth: width
+        contentHeight: listColumn.height + 24
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar {}
+        Column {
+            id: listColumn
+            x: 12
+            y: 8
+            width: parent.width - 24
+            Repeater {
+                model: Shell.compact ? page.phoneSections : []
+                delegate: Rectangle {
+                    id: listRow
+                    required property var modelData
+                    objectName: "settingsRow"
+                    width: listColumn.width
+                    height: Theme.touchTarget
+                    radius: 8
+                    color: listTap.pressed ? "#252a35" : listHover.hovered ? "#1b1e25" : "transparent"
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.label
+                    Accessible.onPressAction: page.jumpTo(listRow.modelData.id)
+                    Keys.onReturnPressed: page.jumpTo(modelData.id)
+                    Keys.onSpacePressed: page.jumpTo(modelData.id)
+                    Text {
+                        textFormat: Text.PlainText
+                        anchors.left: parent.left
+                        anchors.leftMargin: 8
+                        anchors.right: chevron.left
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: listRow.modelData.label
+                        elide: Text.ElideRight
+                        color: Theme.text
+                        font.pixelSize: Theme.fontSize + 1
+                    }
+                    Icon {
+                        id: chevron
+                        anchors.right: parent.right
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "chevron-right"
+                        size: 14
+                        color: Theme.textMuted
+                    }
+                    FocusRing { shown: listRow.activeFocus; baseRadius: 8 }
+                    HoverHandler { id: listHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { id: listTap; onTapped: page.jumpTo(listRow.modelData.id) }
+                }
+            }
+        }
+    }
+
     // ---------- content ----------
     Flickable {
         id: flick
+        visible: !page.listShown
         WheelScroller { flickable: flick }
         anchors.top: header.bottom
         anchors.bottom: parent.bottom
-        anchors.left: nav.right
-        anchors.leftMargin: 28
+        anchors.left: Shell.compact ? parent.left : nav.right
+        anchors.leftMargin: Shell.compact ? 12 : 28
         anchors.right: parent.right
-        anchors.rightMargin: 24
+        anchors.rightMargin: Shell.compact ? 12 : 24
         contentWidth: width
-        contentHeight: sectionColumn.height + 120
+        contentHeight: sectionColumn.height + (Shell.compact ? 24 : 120)
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         onContentYChanged: page.updateActive()
@@ -327,7 +458,7 @@ Item {
 
             Text {
                 textFormat: Text.PlainText
-                visible: !page.anyShown
+                visible: page.searching && !page.anyShown
                 width: parent.width
                 topPadding: 24
                 text: qsTr("No settings match “%1”.").arg(page.query.trim())
@@ -469,12 +600,17 @@ Item {
                             Text {
                                 textFormat: Text.PlainText
                                 anchors.verticalCenter: parent.verticalCenter
+                                // Beside the switch, however long the name is.
+                                width: Shell.compact ? Math.min(implicitWidth, parent.parent.width - useGlobal.width - 10)
+                                                     : implicitWidth
+                                wrapMode: Shell.compact ? Text.Wrap : Text.NoWrap
                                 text: qsTr("Use in %1").arg(Workspace.currentName)
                                 color: Theme.textMuted
                                 font.pixelSize: Theme.fontSize
                                 font.family: Theme.fontFamily
                             }
                             PbSwitch {
+                                id: useGlobal
                                 checked: blacklist.useGlobal
                                 enabled: blacklist.loaded
                                 Accessible.name: qsTr("Use global blacklist in %1").arg(Workspace.currentName)
@@ -759,7 +895,8 @@ Item {
         property int hi: 100
         signal saved()
         implicitWidth: 110
-        horizontalAlignment: TextInput.AlignRight
+        width: Shell.compact && parent ? parent.width : implicitWidth
+        horizontalAlignment: Shell.compact ? TextInput.AlignLeft : TextInput.AlignRight
         inputMethodHints: Qt.ImhDigitsOnly
         validator: IntValidator { bottom: nf.lo; top: nf.hi }
         text: String(Prefs.get(prefKey, fallback))
@@ -788,15 +925,14 @@ Item {
         readonly property int rev: Shortcuts.revision
         readonly property var chordList: { rev; return Shortcuts.chords(shortcutId); }
 
-        implicitHeight: Math.max(48, info.implicitHeight + 14)
+        implicitHeight: Shell.compact ? info.implicitHeight + 8 + controls.height + 16
+                                      : Math.max(48, info.implicitHeight + 14)
         Accessible.name: label
 
         Column {
             id: info
-            anchors.left: parent.left
-            anchors.right: controls.left
-            anchors.rightMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
+            width: Shell.compact ? parent.width : controls.x - 12
+            y: Shell.compact ? 8 : (parent.height - height) / 2
             spacing: 2
             Text { textFormat: Text.PlainText; width: parent.width; text: sc.label; color: Theme.text; font.pixelSize: Theme.fontSize }
             Text { textFormat: Text.PlainText; width: parent.width; text: sc.detail; color: Theme.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap }
@@ -820,16 +956,18 @@ Item {
             }
         }
 
-        Row {
+        Grid {
             id: controls
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
+            // One row beside the label; under it in the phone layout, where four do not fit.
+            columns: Shell.compact && sc.userscript ? 2 : 4
+            x: Shell.compact ? 0 : parent.width - width
+            y: Shell.compact ? info.y + info.height + 8 : (parent.height - height) / 2
             spacing: 6
 
             FocusScope {
                 id: capture
                 width: Math.max(110, chordText.implicitWidth + 28)
-                height: 30
+                height: Math.max(30, Theme.touchTarget)
                 activeFocusOnTab: true
                 Accessible.role: Accessible.Button
                 Accessible.onPressAction: { capture.forceActiveFocus(); sc.startCapture(); }
@@ -877,7 +1015,7 @@ Item {
                 visible: sc.userscript
                 text: sc.copied ? qsTr("Copied") : qsTr("Copy userscript")
                 quiet: true
-                height: 30
+                height: Math.max(30, Theme.touchTarget)
                 onClicked: {
                     sc.copied = Shortcuts.copyUserscript(sc.shortcutId);
                     if (sc.copied) copiedReset.restart();
@@ -888,14 +1026,14 @@ Item {
                 text: qsTr("Clear")
                 quiet: true
                 visible: sc.chordList.length > 0
-                height: 30
+                height: Math.max(30, Theme.touchTarget)
                 onClicked: { sc.conflictId = ""; Shortcuts.clear(sc.shortcutId); page.flashSaved(); }
             }
             TaskButton {
                 text: qsTr("Reset")
                 quiet: true
                 visible: Shortcuts.isCustom(sc.shortcutId) && sc.rev >= 0
-                height: 30
+                height: Math.max(30, Theme.touchTarget)
                 onClicked: {
                     sc.conflictId = "";
                     // Resetting must not create a duplicate binding.

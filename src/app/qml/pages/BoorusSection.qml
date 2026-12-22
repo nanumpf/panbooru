@@ -93,10 +93,12 @@ ColumnLayout {
         font.weight: Font.Medium
     }
     RowLayout {
+        Layout.fillWidth: Shell.compact
         spacing: 8
         PbTextField {
             id: addressField
             Layout.preferredWidth: 320
+            Layout.fillWidth: Shell.compact
             placeholderText: qsTr("Booru address")
             inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
             enabled: !BoorusController.busy
@@ -162,22 +164,22 @@ ColumnLayout {
         property string hint
         default property alias control: holder.data
         Layout.fillWidth: true
-        implicitHeight: Math.max(44, textCol.implicitHeight + 16)
+        implicitHeight: Shell.compact ? textCol.implicitHeight + (holder.height > 0 ? 8 + holder.height : 0) + 16
+                                      : Math.max(44, textCol.implicitHeight + 16)
         Column {
             id: textCol
-            anchors.left: parent.left
-            anchors.right: holder.left
-            anchors.rightMargin: 16
-            anchors.verticalCenter: parent.verticalCenter
+            width: Shell.compact ? parent.width : holder.x - 16
+            y: Shell.compact ? 8 : (parent.height - height) / 2
             spacing: 2
             Text { textFormat: Text.PlainText; width: parent.width; text: fr.label; color: Theme.text; font.pixelSize: Theme.fontSize; wrapMode: Text.Wrap }
             Text { textFormat: Text.PlainText; width: parent.width; visible: fr.hint !== ""; text: fr.hint; color: Theme.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap }
         }
         Item {
             id: holder
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            width: childrenRect.width
+            // In the phone layout under the label and as wide as the row, for fields to fill.
+            x: Shell.compact ? 0 : parent.width - width
+            y: Shell.compact ? textCol.y + textCol.height + 8 : (parent.height - height) / 2
+            width: Shell.compact ? parent.width : childrenRect.width
             height: childrenRect.height
         }
     }
@@ -210,7 +212,7 @@ ColumnLayout {
             hint: qsTr("Stored credentials are never shown")
             PbTextField {
                 id: userIdField
-                width: 240
+                width: Shell.compact ? parent.width : 240
                 enabled: !kf.busy
                 placeholderText: kf.configured ? qsTr("Enter to replace") : qsTr("User ID")
                 inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
@@ -224,10 +226,12 @@ ColumnLayout {
             label: qsTr("API key")
             hint: qsTr("Validated before it is saved. The stored key cannot be viewed")
             RowLayout {
+                width: Shell.compact ? parent.width : implicitWidth
                 spacing: 6
                 PbTextField {
                     id: apiKeyField
                     Layout.preferredWidth: 240
+                    Layout.fillWidth: Shell.compact
                     enabled: !kf.busy
                     echoMode: showKey.checked ? TextInput.Normal : TextInput.Password
                     placeholderText: kf.configured ? qsTr("Enter to replace") : qsTr("API key")
@@ -322,6 +326,8 @@ ColumnLayout {
         Text {
             textFormat: Text.PlainText
             visible: cf.credStatus !== ""
+            Layout.fillWidth: Shell.compact
+            wrapMode: Shell.compact ? Text.Wrap : Text.NoWrap
             text: cf.credStatus
             color: cf.credStatusError ? Theme.red : Theme.green
             font.pixelSize: Theme.fontSize
@@ -384,10 +390,12 @@ ColumnLayout {
             lineHeight: 1.35
         }
         RowLayout {
+            Layout.fillWidth: Shell.compact
             spacing: 8
             PbTextField {
                 id: favAccount
                 Layout.preferredWidth: 200
+                Layout.fillWidth: Shell.compact
                 placeholderText: qsTr("User ID")
                 inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData
                 enabled: fi.credConfigured && !fi.favoriteRunning
@@ -405,6 +413,8 @@ ColumnLayout {
         }
         Text {
             visible: !fi.credConfigured
+            Layout.fillWidth: Shell.compact
+            wrapMode: Shell.compact ? Text.Wrap : Text.NoWrap
             text: qsTr("Validate Gelbooru credentials above to import favorites.")
             color: Theme.textMuted
             font.pixelSize: 12
@@ -412,6 +422,8 @@ ColumnLayout {
         Text {
             textFormat: Text.PlainText
             visible: fi.importError !== ""
+            Layout.fillWidth: Shell.compact
+            wrapMode: Shell.compact ? Text.Wrap : Text.NoWrap
             text: fi.importError
             color: Theme.red
             font.pixelSize: 12
@@ -441,6 +453,15 @@ ColumnLayout {
         }
     }
 
+    component MakeDefault: PbButton {
+        property string booruId
+        enabled: !BoorusController.busy
+        text: qsTr("Make default")
+        variant: "quiet"
+        implicitHeight: Math.max(30, Theme.touchTarget)
+        onClicked: BoorusController.setDefault(booruId)
+    }
+
     // One booru: the row, and its disclosure (open from the start for Gelbooru, whose
     // credentials and import Settings always showed).
     component BooruRow: ColumnLayout {
@@ -448,6 +469,7 @@ ColumnLayout {
         property var booru: ({})
         readonly property bool isGelbooru: booru.id === "gelbooru"
         readonly property bool hasDetails: isGelbooru || booru.needsKey === true || booru.removable === true
+        readonly property bool canBeDefault: booru.enabled === true && booru.isDefault !== true
         property bool expanded: isGelbooru
         spacing: 0
 
@@ -465,7 +487,7 @@ ColumnLayout {
                 rotation: br.expanded ? 90 : 0
                 label: br.expanded ? qsTr("Hide details") : qsTr("Show details")
                 showTooltip: false
-                implicitWidth: 28; implicitHeight: 28
+                implicitWidth: Math.max(28, Theme.touchTarget); implicitHeight: implicitWidth
                 Accessible.name: qsTr("%1 details").arg(br.booru.name)
                 onClicked: br.expanded = !br.expanded
             }
@@ -492,14 +514,7 @@ ColumnLayout {
             }
             // Row actions wait while a booru is being added, so a failure is always told where
             // it belongs (the add's under the address field, the others as a toast).
-            PbButton {
-                visible: br.booru.enabled === true && br.booru.isDefault !== true
-                enabled: !BoorusController.busy
-                text: qsTr("Make default")
-                variant: "quiet"
-                implicitHeight: 30
-                onClicked: BoorusController.setDefault(br.booru.id)
-            }
+            MakeDefault { booruId: br.booru.id || ""; visible: br.canBeDefault && !Shell.compact }
             PbSwitch {
                 checked: br.booru.enabled === true
                 enabled: br.booru.isDefault !== true && !BoorusController.busy
@@ -511,9 +526,16 @@ ColumnLayout {
             }
         }
 
+        // Phone layout: a line of its own, under the name.
+        MakeDefault {
+            booruId: br.booru.id || ""
+            visible: br.canBeDefault && Shell.compact
+            Layout.leftMargin: 44
+        }
+
         Loader {
             Layout.fillWidth: true
-            Layout.leftMargin: 38
+            Layout.leftMargin: Shell.compact ? 12 : 38
             Layout.bottomMargin: 8
             active: br.expanded && br.hasDetails
             visible: active
@@ -535,7 +557,7 @@ ColumnLayout {
                     Layout.topMargin: 6
                     text: qsTr("Remove")
                     variant: "danger"
-                    implicitHeight: 30
+                    implicitHeight: Math.max(30, Theme.touchTarget)
                     onClicked: {
                         section.removeId = br.booru.id;
                         confirmRemove.open();

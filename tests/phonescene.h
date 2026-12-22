@@ -181,13 +181,20 @@ void walk(QQuickItem *item, const Check &check)
         walk(child, check);
 }
 
+/// Text fields and areas are not QQuickControls.
+inline bool isControl(const QQuickItem *item)
+{
+    return item->inherits("QQuickControl") || item->inherits("QQuickTextField")
+        || item->inherits("QQuickTextArea");
+}
+
 /// Controls and texts that reach past the left or right edge of the window, one per line.
 inline QString outside(QQuickItem *root)
 {
     QStringList found;
     const qreal width = root->window()->width();
     walk(root, [&](QQuickItem *item) {
-        if (!item->inherits("QQuickControl") && !item->inherits("QQuickText"))
+        if (!isControl(item) && !item->inherits("QQuickText"))
             return;
         const QRectF r = item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
         if (r.width() > 0 && r.height() > 0 && (r.left() < -0.5 || r.right() > width + 0.5))
@@ -201,7 +208,7 @@ inline QString overflowing(QQuickItem *box)
 {
     QStringList found;
     walk(box, [&](QQuickItem *item) {
-        if (!item->inherits("QQuickControl") && !item->inherits("QQuickText"))
+        if (!isControl(item) && !item->inherits("QQuickText"))
             return;
         const QRectF r = item->mapRectToItem(box, QRectF(0, 0, item->width(), item->height()));
         if (r.width() > 0 && r.height() > 0 && (r.left() < -0.5 || r.right() > box->width() + 0.5))

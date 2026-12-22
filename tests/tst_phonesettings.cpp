@@ -1,0 +1,255 @@
+// Settings in the compact (phone) layout: a list of sections that each open as a screen
+// (docs/superpowers/specs/2026-12-22-phone-screens-design.md). Real SettingsPage.qml, offscreen.
+
+#include "phonescene.h"
+
+#include <QQmlExtensionPlugin>
+
+Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
+
+using namespace phone;
+
+namespace
+{
+constexpr const char *kPage = R"(
+    property alias page: page
+    readonly property int layers: Layers.depth
+    readonly property string workspace: Workspace.currentName
+    function closeTop() { return Layers.closeTop(); }
+    function open(id) { page.params = { section: id }; }
+    function name(text) { Workspace.createWorkspace(text, false); }
+    SettingsPage { id: page; anchors.fill: parent }
+)";
+
+const QStringList kSections{"appearance", "gallery",    "viewer", "playback",  "downloads", "blacklist",
+                            "workspaces", "backup",     "developer", "boorus", "shortcuts"};
+
+class SettingsScene : public PhoneScene
+{
+public:
+    explicit SettingsScene(QSize size = pixel) : PhoneScene(kPage, size) {}
+    QQuickItem *page() const { return window()->property("page").value<QQuickItem *>(); }
+    QString openSection() const { return page()->property("openSection").toString(); }
+    int layers() const { return window()->property("layers").toInt(); }
+    void open(const QString &id)
+    {
+        QMetaObject::invokeMethod(window(), "open", Q_ARG(QVariant, id));
+        settle();
+    }
+    void search(const QString &text)
+    {
+        walk(page(), [&](QQuickItem *item) {
+            if (item->property("placeholderText").toString() == "Search settings")
+                item->setProperty("text", text);
+        });
+        settle();
+    }
+    /// The visible sections' ids.
+    QStringList shown() const
+    {
+        QStringList ids;
+        walk(page(), [&](QQuickItem *item) {
+            if (!item->property("sectionId").toString().isEmpty())
+                ids << item->property("sectionId").toString();
+        });
+        return ids;
+    }
+    QString title() const
+    {
+        QString text;
+        walk(page(), [&](QQuickItem *item) {
+            if (item->inherits("QQuickText") && item->property("font").value<QFont>().pixelSize() == 22)
+                text = item->property("text").toString();
+        });
+        return text;
+    }
+    QQuickItem *text(const QString &saying) const
+    {
+        QQuickItem *hit = nullptr;
+        walk(page(), [&](QQuickItem *item) {
+            if (item->inherits("QQuickText") && item->property("text").toString() == saying)
+                hit = item;
+        });
+        return hit;
+    }
+};
+} // namespace
+
+class TstPhoneSettings : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_settingsDir;
+
+private slots:
+    void initTestCase() { isolateSettings(m_settingsDir); }
+    void init() { QTest::failOnWarning(QRegularExpression("Error:|Binding loop|Unable to assign")); }
+
+    void listFirst()
+    {
+        SettingsScene scene;
+        QCOMPARE(scene.shown(), QStringList());
+        QCOMPARE(scene.title(), QString("Settings"));
+        QVERIFY(!scene.item("settingsBack"));
+        QStringList ids;
+        QQuickItem *list = scene.item("settingsList");
+        QVERIFY(list);
+        walk(list, [&](QQuickItem *item) {
+            if (item->objectName() != "settingsRow")
+                return;
+            ids << item->property("modelData").toMap().value("id").toString();
+            QCOMPARE(item->height(), 48.0);
+        });
+        QCOMPARE(ids, kSections);
+        QCOMPARE(outside(scene.window()->contentItem()), QString());
+        QCOMPARE(smallTargets(scene.window()->contentItem()), QString());
+        scene.shot("settings");
+    }
+
+    void openAndBack()
+    {
+        SettingsScene scene;
+        const auto openViewer = [&] {
+            QVERIFY(scene.text("Viewer"));
+            scene.tap(scene.text("Viewer"));
+            PhoneScene::settle();
+            QCOMPARE(scene.openSection(), QString("viewer"));
+            QCOMPARE(scene.shown(), QStringList{"viewer"});
+            QCOMPARE(scene.title(), QString("Viewer"));
+            QVERIFY(!scene.item("settingsList"));
+            QCOMPARE(scene.layers(), 1);
+        };
+        openViewer();
+        scene.tap(scene.item("settingsBack"));
+        PhoneScene::settle();
+        QCOMPARE(scene.openSection(), QString());
+        QVERIFY(scene.item("settingsList"));
+        QCOMPARE(scene.layers(), 0);
+        openViewer();
+        QMetaObject::invokeMethod(scene.window(), "closeTop");
+        PhoneScene::settle();
+        QVERIFY(scene.item("settingsList"));
+        QCOMPARE(scene.layers(), 0);
+    }
+
+    void paramsOpenSection()
+    {
+        SettingsScene scene;
+        scene.open("blacklist");
+        QCOMPARE(scene.shown(), QStringList{"blacklist"});
+        QCOMPARE(scene.title(), QString("Blacklist"));
+    }
+
+    void searchFindsRows()
+    {
+        SettingsScene scene;
+        scene.search("thumbnail");
+        QVERIFY(scene.shown().contains("gallery"));
+        QVERIFY(scene.text("Thumbnail size"));
+        QVERIFY(!scene.item("settingsList"));
+        QCOMPARE(outside(scene.window()->contentItem()), QString());
+        scene.shot("settings-search");
+        scene.search("");
+        QCOMPARE(scene.shown(), QStringList());
+        QVERIFY(scene.item("settingsList"));
+        // Back ends a search too.
+        scene.search("thumbnail");
+        QMetaObject::invokeMethod(scene.window(), "closeTop");
+        PhoneScene::settle();
+        QVERIFY(scene.item("settingsList"));
+        scene.search("no such setting");
+        QVERIFY(scene.text(QString("No settings match “no such setting”.")));
+    }
+
+    void sectionsFit_data()
+    {
+        QTest::addColumn<QString>("section");
+        QTest::addColumn<int>("width");
+        for (const QString &section : kSections)
+            for (int width : {411, 360})
+                QTest::addRow("%s %d", qPrintable(section), width) << section << width;
+    }
+    void sectionsFit()
+    {
+        QFETCH(QString, section);
+        QFETCH(int, width);
+        SettingsScene scene({width, 918});
+        const QString name = QString("A workspace with a long name ").repeated(3).left(80);
+        QMetaObject::invokeMethod(scene.window(), "name", Q_ARG(QVariant, name));
+        QTRY_COMPARE(scene.window()->property("workspace").toString(), name.trimmed());
+        scene.open(section);
+        QCOMPARE(scene.shown(), QStringList{section});
+        QCOMPARE(outside(scene.window()->contentItem()), QString());
+        QCOMPARE(smallTargets(scene.window()->contentItem()), QString());
+        scene.shot("settings-" + section);
+    }
+
+    void labelsAboveControls()
+    {
+        SettingsScene scene;
+        scene.open("viewer");
+        int checked = 0;
+        for (const char *label : {"Enlarge from width", "Viewer image size", "Next after add"}) {
+            QQuickItem *text = scene.text(label);
+            QVERIFY(text);
+            QQuickItem *row = text->parentItem()->parentItem();
+            const qreal bottom = text->mapToScene({0, text->height()}).y();
+            walk(row, [&](QQuickItem *item) {
+                if (!isControl(item))
+                    return;
+                ++checked;
+                QVERIFY2(item->mapToScene({0, 0}).y() >= bottom, qPrintable(describe(item)));
+                QVERIFY2(item->mapToScene({0, 0}).x() <= text->mapToScene({0, 0}).x() + 1, qPrintable(describe(item)));
+            });
+        }
+        QVERIFY(checked >= 3);
+    }
+
+    void wideningKeepsSection()
+    {
+        SettingsScene scene;
+        scene.open("backup");
+        scene.resize({1280, 900});
+        QTRY_COMPARE(scene.page()->property("activeSection").toString(), QString("backup"));
+        QTest::qWait(500);
+        QCOMPARE(scene.page()->property("activeSection").toString(), QString("backup"));
+        QCOMPARE(scene.layers(), 0);
+        QCOMPARE(scene.shown().size(), kSections.size());
+        QCOMPARE(scene.title(), QString("Settings"));
+        QVERIFY(!scene.item("settingsBack"));
+        // The section itself is in sight.
+        const qreal y = scene.text("Back up library")->mapToScene({0, 0}).y();
+        QVERIFY2(y > 64 && y < 900, qPrintable(QString::number(y)));
+    }
+
+    void desktopUnchanged()
+    {
+        SettingsScene scene({1280, 900});
+        QCOMPARE(scene.shown().size(), kSections.size());
+        QVERIFY(!scene.item("settingsList"));
+        QQuickItem *field = nullptr;
+        walk(scene.page(), [&](QQuickItem *item) {
+            if (item->property("placeholderText").toString() == "Search settings")
+                field = item;
+        });
+        QVERIFY(field);
+        QCOMPARE(field->mapRectToScene(QRectF(0, 0, field->width(), field->height())), QRectF(988, 14, 260, 36));
+        QQuickItem *navLabel = nullptr;
+        walk(scene.page(), [&](QQuickItem *item) {
+            if (item->inherits("QQuickText") && item->property("text").toString() == "Gallery" && !navLabel)
+                navLabel = item;
+        });
+        QVERIFY(navLabel);
+        QCOMPARE(navLabel->parentItem()->width(), 180.0);
+        QCOMPARE(navLabel->parentItem()->height(), 32.0);
+        QQuickItem *label = scene.text("Thumbnail size");
+        QVERIFY(label);
+        walk(label->parentItem()->parentItem(), [&](QQuickItem *item) {
+            if (item->inherits("QQuickSlider"))
+                QVERIFY(item->mapToScene({0, 0}).x() > label->mapToScene({label->width(), 0}).x());
+        });
+    }
+};
+
+QTEST_MAIN(TstPhoneSettings)
+#include "tst_phonesettings.moc"
