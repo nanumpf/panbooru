@@ -71,3 +71,6 @@ endif()
 
 # Loads the real Panbooru QML module (opening an album from the Albums page).
 target_link_libraries(tst_albumpage PRIVATE panbooru_appplugin Qt6::Quick)
+
+# The same: the sidebar sliding out and in (AppShell).
+target_link_libraries(tst_sidebarslide PRIVATE panbooru_appplugin Qt6::Quick)

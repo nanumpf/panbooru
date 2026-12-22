@@ -136,14 +136,22 @@ FocusScope {
 
         // Desktop: the sidebar's place in the row. In compact the same Sidebar moves into the
         // drawer below, so its state (scroll, album section height) carries over.
+        // Hidden and shown like the viewer's info panel: `open` runs from 0 to 1, the page follows
+        // the slot's width and the sidebar slides with its right edge. A drag of that edge is
+        // followed at once.
         Item {
             id: sidebarSlot
+            objectName: "sidebarSlot"
+            property real open: Shell.sidebarVisible ? 1 : 0
+            Behavior on open {
+                NumberAnimation { duration: Motion.reduced ? 0 : 200; easing.type: Easing.OutCubic }
+            }
             Layout.fillHeight: true
-            Layout.preferredWidth: Prefs.sidebarWidth
+            Layout.preferredWidth: Math.round(Prefs.sidebarWidth * open)
             // Above the content: the sidebar's width handle reaches 6 px past its edge, and under
             // the content that half showed the resize cursor but the press went to the page.
             z: 1
-            visible: !Shell.compact && Shell.sidebarVisible && shell.ready
+            visible: !Shell.compact && open > 0 && shell.ready
         }
 
         Item {
@@ -189,8 +197,13 @@ FocusScope {
 
     Sidebar {
         id: sidebar
+        objectName: "sidebar"
         parent: Shell.compact ? drawer.contentItem : sidebarSlot
-        anchors.fill: parent
+        // Its full width at any point of the slide, so nothing in it is laid out again. Not placed
+        // by the slot's width, which follows a drag of the edge only with the next layout.
+        x: Shell.compact ? 0 : sidebarSlot.Layout.preferredWidth - Prefs.sidebarWidth
+        width: Shell.compact && parent ? parent.width : Prefs.sidebarWidth
+        height: parent ? parent.height : 0
         visible: shell.ready
         // Under the viewer on desktop; the compact drawer opens above it.
         enabled: Shell.compact || !Shell.viewerCovers

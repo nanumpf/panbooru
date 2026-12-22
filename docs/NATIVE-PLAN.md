@@ -265,7 +265,7 @@ AGENTS.md currently says the server is a black box and its source is never read.
 - New invariant: the DB is touched only from `DbThread`.
 - Back and forward: two buttons in the navigation pill at the left of every page's top row, and a two-finger trackpad swipe outside the viewer, next to the mouse side buttons and Cmd/Ctrl+[ and ]. Design: `docs/superpowers/specs/2026-12-20-back-forward-navigation-design.md`.
 - Search bar and filters (design: `docs/superpowers/specs/2026-12-22-search-bar-filters-design.md`):
-  - One navigation pill (`NavPill`: sidebar toggle, Back, Forward; no toggle in the compact layout), 6 px before the page's row.
+  - One navigation pill (`NavPill`: sidebar toggle, Back, Forward; no toggle in the compact layout), 6 px before the page's row. Hiding or showing the sidebar slides it like the viewer's info panel (200 ms, instant with reduced motion).
   - One search pill (`SearchRow`): save search, query, post count, failed boorus, pinned filters, filter button (its badge counts changed filters that are not in the bar) and search button. The selection controls take its place during a multi-selection.
   - Pins are one preference for the whole app (`panbooru-search-pins`, default Rating and Order). Fixed order: Rating, Media, Posted, Order, Booru, Blacklist. Bar items are icons only (16 px).
   - The filter list (`FilterList`) has every filter the page has, with its control and pin in the row. Posted and Booru open in place. Rating, Media and Posted wait for Search; Order, Booru and Blacklist apply at once. A click on the pinned Booru item opens the booru menu, where Multi-Booru is a switch.
