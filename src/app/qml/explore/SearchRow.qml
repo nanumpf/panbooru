@@ -885,7 +885,7 @@ Item {
         // thumbnails. It keeps its touch size, which is larger.
         Rectangle {
             objectName: "menuCircle"
-            visible: Shell.compact   // as MenuButton
+            visible: Shell.compact && !Shell.navPill   // as MenuButton
             Layout.alignment: Qt.AlignVCenter
             implicitWidth: 38
             implicitHeight: 38

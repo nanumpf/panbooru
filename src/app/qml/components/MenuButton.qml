@@ -1,11 +1,12 @@
 import QtQuick
 import Panbooru
 
-// ☰ at the left of a page's first row in the compact (phone) layout: opens the sidebar drawer.
-// Hidden (and taking no room in a layout) at desktop widths.
+// Opens the sidebar drawer where the navigation pill, which has the sidebar toggle, is not shown:
+// at the left of a page's first row on phones and in windows under 480 px. Hidden (and taking no
+// room in a layout) otherwise.
 IconButton {
-    iconName: "menu"
-    label: qsTr("Menu")
-    visible: Shell.compact
+    iconName: "panel-left"
+    label: qsTr("Show sidebar")
+    visible: Shell.compact && !Shell.navPill
     onClicked: Shell.openDrawer()
 }

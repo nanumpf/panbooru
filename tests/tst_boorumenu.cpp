@@ -2140,10 +2140,11 @@ private slots:
         QVERIFY(shown(booruItem(row), "booruIcon").size() == 1);
         QMetaObject::invokeMethod(g, "toggleSelectAll");
         QVERIFY(!selection->selectionQuery(workspace->activeId()).isNull());
-        // Toggled with dates that can't be searched: the whole selection goes all the same.
+        // Toggled with dates that can't be searched: the whole selection goes all the same. (By the
+        // menu's signal: the selection controls are in the bar's place.)
         row->setProperty("draftFrom", "2026-02-01");
         row->setProperty("draftTo", "2026-01-01");
-        QVERIFY(toggle());
+        QVERIFY(QMetaObject::invokeMethod(row, "multiToggled", Q_ARG(bool, true)));
         QCOMPARE(view().value("multi").toBool(), true);
         QVERIFY(selection->selectionQuery(workspace->activeId()).isNull());
         QMetaObject::invokeMethod(g, "toggleSelectAll");

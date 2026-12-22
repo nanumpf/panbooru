@@ -106,7 +106,7 @@ ApplicationWindow {
             }
             Platform.MenuSeparator {}
             Platform.MenuItem {
-                text: Shell.sidebarVisible ? qsTr("Hide Sidebar") : qsTr("Show Sidebar")
+                text: Shell.sidebarShown ? qsTr("Hide Sidebar") : qsTr("Show Sidebar")
                 shortcut: window.accel("Ctrl+\\")
                 enabled: window.menuReady
                 onTriggered: Shell.toggleSidebar()

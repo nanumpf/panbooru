@@ -678,10 +678,11 @@ private slots:
         QMetaObject::invokeMethod(w, "reset");
     }
 
-    // The pill's sidebar toggle: each click flips the sidebar.
+    // The pill's sidebar toggle: each click flips the sidebar, in a narrow window its drawer.
     void sidebarToggle()
     {
-        auto *w = window("property alias pill: p\nreadonly property bool shown: Shell.sidebarVisible\n"
+        auto *w = window("property alias pill: p\nreadonly property bool shown: Shell.sidebarShown\n"
+                         "readonly property bool drawer: Shell.drawerOpen\n"
                          "Component.onCompleted: Shell.window = this\nComponent.onDestruction: Shell.window = null\n"
                          "NavPill { id: p; x: 26; y: 13 }");
         auto *pill = w->property("pill").value<QQuickItem *>();
@@ -692,15 +693,24 @@ private slots:
         QVERIFY(!w->property("shown").toBool());
         QTest::mouseClick(w, Qt::LeftButton, {}, center);
         QVERIFY(w->property("shown").toBool());
+
+        w->setWidth(500);
+        QTRY_VERIFY(!w->property("shown").toBool()); // the drawer is closed
+        QTest::mouseClick(w, Qt::LeftButton, {}, center);
+        QVERIFY(w->property("drawer").toBool());
+        QVERIFY(w->property("shown").toBool());
+        QTest::mouseClick(w, Qt::LeftButton, {}, center);
+        QVERIFY(!w->property("drawer").toBool());
     }
 
-    // A page's top row starts 6 px after the pill, also in the compact layout, where the pill has
-    // no sidebar toggle.
+    // A page's top row starts 6 px after the pill, also in the compact layout, where the pill
+    // is the same.
     void navInsetLeavesSixPixels()
     {
         auto *w = window("property alias pill: p\n"
                          "readonly property int inset: Shell.navInset\n"
                          "readonly property int pillWidth: Shell.navPillWidth\n"
+                         "readonly property bool compact: Shell.compact\n"
                          "Component.onCompleted: Shell.window = this\nComponent.onDestruction: Shell.window = null\n"
                          "NavPill { id: p; x: 26; y: 13 }");
         auto *pill = w->property("pill").value<QQuickItem *>();
@@ -708,10 +718,12 @@ private slots:
         QCOMPARE(w->property("inset").toInt() - w->property("pillWidth").toInt(), 6);
 
         w->setWidth(500);
-        QTRY_COMPARE(w->property("pillWidth").toInt(), 68);
+        QTRY_VERIFY(w->property("compact").toBool());
+        QCOMPARE(w->property("pillWidth").toInt(), 98);
         QCOMPARE(w->property("inset").toInt() - w->property("pillWidth").toInt(), 6);
-        QVERIFY(!one(pill, "sidebarToggle")->isVisible());
-        QTRY_COMPARE(at(one(pill, "navBack"), pill).x(), 4.0);
+        QVERIFY(one(pill, "sidebarToggle")->isVisible());
+        QCOMPARE(at(one(pill, "sidebarToggle"), pill).x(), 4.0);
+        QCOMPARE(at(one(pill, "navBack"), pill).x(), 34.0);
         QCOMPARE(insets(one(pill, "navForward"), pill)[2], 4.0);
     }
 

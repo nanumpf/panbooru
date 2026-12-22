@@ -209,8 +209,9 @@ FocusScope {
         enabled: Shell.compact || !Shell.viewerCovers
     }
 
-    // Compact (phone) layout: the sidebar slides in from the left, from ☰ (MenuButton) or a swipe
-    // from the left edge. Shell.drawerOpen is the state; Back and Escape close it through Layers.
+    // Compact (phone) layout: the sidebar slides in from the left, from the pill's toggle, a
+    // MenuButton or a swipe from the left edge. Shell.drawerOpen is the state; Back and Escape
+    // close it through Layers.
     Drawer {
         id: drawer
         edge: Qt.LeftEdge

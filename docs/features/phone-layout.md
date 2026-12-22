@@ -85,8 +85,10 @@ drifts. Rejected: it works against the parity goal.
 ```
 
 - In compact, `AppShell` hosts the existing `Sidebar` in a `Drawer` from the left (85% of the
-  width, at most 360) instead of the row. It opens from a ☰ button at the left of each page's top
-  row, or by swiping in from the left edge. The sidebar content is the same component.
+  width, at most 360) instead of the row. It opens from the sidebar toggle, by swiping in from the
+  left edge or with the toggle's shortcut. The toggle is the desktop's, first in the navigation
+  pill; in windows under 480 px, which have no pill, a button with the same icon (☰ in the
+  sketches) stands at the left of each page's top row. The sidebar content is the same component.
 - Choosing anything in the drawer (a search, an album, a destination) navigates and closes it.
 - `Shell.sidebarVisible` and the "toggle sidebar" shortcut keep working at desktop width; in
   compact the shortcut opens or closes the drawer.
@@ -112,7 +114,8 @@ drifts. Rejected: it works against the parity goal.
 └────────────────────┘
 ```
 
-- The search row is ☰ and the desktop's search pill, without pinned filters. Its filter button
+- The search row is the sidebar button (without a navigation pill) and the desktop's search pill, without
+  pinned filters. Its filter button
   opens a **filters sheet** (bottom sheet) with the filters and Gallery options. The sheet edits the
   same draft state as the desktop's filter list; Search applies it in the same way, and the search
   button shows only while there is something to apply.

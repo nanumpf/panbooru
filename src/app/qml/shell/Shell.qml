@@ -19,8 +19,8 @@ QtObject {
         field. */
     readonly property bool navPill: Qt.platform.os !== "android" && window !== null
                                     && window !== undefined && window.width >= 480
-    /** Three 30 px buttons, or two without the sidebar toggle (compact), and 4 px around them. */
-    readonly property int navPillWidth: compact ? 68 : 98
+    /** Three 30 px buttons and 4 px around them. */
+    readonly property int navPillWidth: 98
     /** Room a page's top row leaves at its left for the pill. */
     readonly property int navInset: navPill ? navPillWidth + 6 : 0
 
@@ -37,6 +37,8 @@ QtObject {
     }
     /** Compact only: the sidebar is in a drawer (AppShell), open while this is true. */
     property bool drawerOpen: false
+    /** What the sidebar toggle hides: the sidebar in its place, or its drawer. */
+    readonly property bool sidebarShown: compact ? drawerOpen : sidebarVisible
     onCompactChanged: if (!compact) drawerOpen = false
 
     function openDrawer() { if (compact) drawerOpen = true; }

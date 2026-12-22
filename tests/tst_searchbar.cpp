@@ -1239,7 +1239,7 @@ private slots:
         auto *w = window("Component.onCompleted: Shell.window = this\n"
                          "Component.onDestruction: Shell.window = null\n" + rowQml());
         QQuickItem *r = one(w->contentItem(), "row");
-        // The menu button's circle takes no room on desktop.
+        // The menu button's circle takes no room where the navigation pill has the toggle.
         QQuickItem *circle = one(r, "menuCircle");
         QVERIFY(drawn(r));
         QVERIFY(!circle->isVisible());
@@ -1258,8 +1258,14 @@ private slots:
         QVERIFY(search->isVisible());
         QVERIFY(drawn(r));
         QCOMPARE(insets(search, one(r, "searchPill"))[2], 4.0);
-        // The menu button stands on an opaque circle, like the navigation pill, and keeps its touch
-        // size; its own fill stays inside.
+        QVERIFY(!circle->isVisible());
+        QCOMPARE(insets(one(r, "searchPill"), r)[0], 0.0);
+        // Too narrow for the navigation pill: the menu button stands on an opaque circle like it,
+        // and keeps its touch size; its own fill stays inside.
+        w->setWidth(470);
+        r->setWidth(450);
+        QTRY_VERIFY(circle->isVisible());
+        QVERIFY(drawn(r));
         QVERIFY(circle->isVisible());
         QCOMPARE(insets(circle, r)[0], 0.0);
         QCOMPARE(circle->width(), 38.0);
