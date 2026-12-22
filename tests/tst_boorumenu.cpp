@@ -2385,12 +2385,17 @@ private slots:
         QVERIFY(drawn(page));
         const qreal place = top();
         QVERIFY(place > start + 50);
+        // Searches started: their first pages. The gallery may load a page ahead at any time, and
+        // limit=1 only counts what the blacklist hid.
         const auto asked = [this] {
             return std::ranges::count_if(m_gelbooru.requests(), [](const FakeRequest &r) {
-                return r.target.contains("s=post");
+                const QByteArray target = r.target + '&';
+                return target.contains("s=post&") && target.contains("&pid=0&") &&
+                       !target.contains("&limit=1&");
             });
         };
         const auto count = asked();
+        QVERIFY(count > 0);
         QSignalSpy searches(row, SIGNAL(search(QString,QVariant)));
         QObject *orders = row->findChild<QObject *>("orderItemPop");
         click(itemNamed(row, "barItem_order"));

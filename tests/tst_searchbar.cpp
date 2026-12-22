@@ -23,6 +23,10 @@
 
 Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
 
+#define NEEDS_MOTION()                                                                             \
+    if (motion()->property("reduced").toBool())                                                    \
+    QSKIP("the system asks for reduced motion")
+
 // The search row's filters (pins, the search pill's bar, the filter list), from the real Panbooru
 // module (offscreen), with an empty scratch library behind the AppContext.
 class TstSearchBar : public QObject
@@ -896,6 +900,96 @@ private slots:
             QTRY_VERIFY(!orders->property("visible").toBool());
             QVERIFY(r->property("fieldFocused").toBool());
             QCOMPARE(released.size(), 2);
+        }
+    }
+
+    // So does picking another booru, from its item's menu and from the list. The page searches after
+    // a pick and after a tick.
+    void pickingABooruLeavesTheField()
+    {
+        NEEDS_MOTION();
+        for (const bool pinned : {true, false}) {
+            pin(pinned ? QStringList{"booru", "posted"} : QStringList{"posted"});
+            QQuickItem *r = row();
+            r->setProperty("boorus", twoBoorus());
+            QVERIFY(connect(r, SIGNAL(booruPicked(QString)), r, SLOT(submit())));
+            QVERIFY(connect(r, SIGNAL(leftOutToggled(QString,bool)), r, SLOT(submit())));
+            QTRY_VERIFY(atRest(r, pinned ? QStringList{"posted", "booru"} : QStringList{"posted"}));
+            QSignalSpy spy(r, SIGNAL(search(QString,QVariant)));
+            QSignalSpy released(r, SIGNAL(focusReleased()));
+            QObject *pop = popup(r, pinned ? "booruMenu" : "filterList");
+            const auto open = [&] {
+                r->property("inputItem").value<QQuickItem *>()->forceActiveFocus();
+                if (!drawn(r))
+                    return false;
+                if (pinned) {
+                    click(one(r, "barItem_booru"));
+                } else {
+                    openList(r);
+                    click(one(filterRow(contentOf(pop), "booru"), "filterRowName"));
+                    if (!QTest::qWaitFor([&] { return spread(contentOf(pop), "booru") == 1; }))
+                        return false;
+                }
+                return QTest::qWaitFor([&] { return opened(pop); }) && drawn(r);
+            };
+            const auto pick = [&](int index) { click(all(contentOf(pop), "booruRow").at(index)); };
+            const auto closed = [&] {
+                return QTest::qWaitFor([&] { return !pop->property("visible").toBool(); });
+            };
+
+            // The current one searches nothing: back to the query.
+            QVERIFY(open());
+            pick(0);
+            QVERIFY(closed());
+            QCOMPARE(spy.size(), 0);
+            QVERIFY(r->property("fieldFocused").toBool());
+
+            QVERIFY(open());
+            pick(1);
+            if (!pinned) { // the Search button doesn't slide in on the way out
+                QQuickItem *slot = one(contentOf(pop), "listSearch")->parentItem();
+                qreal highest = slot->height();
+                QVERIFY(sampleUntil(r->window(), [&] { highest = qMax(highest, slot->height()); },
+                                    [&] { return !pop->property("visible").toBool(); }));
+                QCOMPARE(highest, 0.0);
+            }
+            QVERIFY(closed());
+            QCOMPARE(spy.size(), 1);
+            QCOMPARE(released.size(), 1);
+            QVERIFY(!r->property("fieldFocused").toBool());
+
+            // Escape, and a tick with Multi-Booru on, which leaves it open.
+            r->setProperty("multi", true);
+            QVERIFY(open());
+            pick(1);
+            QCOMPARE(spy.size(), 2);
+            QVERIFY(opened(pop));
+            key(r, Qt::Key_Escape);
+            if (!pinned)
+                key(r, Qt::Key_Escape);
+            QVERIFY(closed());
+            QCOMPARE(released.size(), 1);
+            QVERIFY(pinned ? one(r, "barItem_booru")->hasActiveFocus()
+                           : r->property("fieldFocused").toBool());
+            QVERIFY(open());
+            pick(1);
+            QTest::mouseClick(r->window(), Qt::LeftButton, {}, {5, 690});
+            QVERIFY(closed());
+            QCOMPARE(released.size(), 1);
+            QVERIFY(r->property("fieldFocused").toBool());
+            r->setProperty("multi", false);
+            QTest::qWait(450); // for that long the item takes a click for the press that closed it
+
+            // From after To: nothing is searched, and the dates that open keep the keys.
+            r->setProperty("draftFrom", "2026-02-01");
+            r->setProperty("draftTo", "2026-01-01");
+            QVERIFY(open());
+            pick(1);
+            QObject *dates = popup(r, "postedItemPop");
+            QVERIFY(QTest::qWaitFor([&] { return opened(dates); }) && closed());
+            QCOMPARE(released.size(), 1);
+            QVERIFY(contentOf(dates)->hasActiveFocus() ||
+                    contentOf(dates)->isAncestorOf(r->window()->activeFocusItem()));
         }
     }
 
@@ -1926,10 +2020,6 @@ private slots:
     }
 
     // ---- motion ----------------------------------------------------------------------------
-
-#define NEEDS_MOTION()                                                                             \
-    if (motion()->property("reduced").toBool())                                                    \
-    QSKIP("the system asks for reduced motion")
 
     void barItemLeavesWithoutAJump()
     {

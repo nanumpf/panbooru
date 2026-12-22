@@ -20,7 +20,7 @@ Popover {
 
     required property Item row
     property string openSection: ""      // "", "posted" or "booru"
-    /// The list closed after searching the staged draft.
+    /// The list closed after a search: of the staged draft, or for the booru picked.
     signal searched()
 
     /// What opens now is there at once: the list is closed, or only just opening.
@@ -104,6 +104,8 @@ Popover {
     // Told when closed: closing gives the focus back to where it was. The Search button stays till
     // then.
     property bool _searching: false
+    // A booru was picked, which searches too, but is no reason for the Search button to show.
+    property bool _booruPicked: false
 
     function _search() {
         _searching = true;
@@ -141,6 +143,7 @@ Popover {
 
     onAboutToShow: {
         _searching = false;
+        _booruPicked = false;
         Qt.callLater(_settled);
         keyboard = false;
         content.pointer = null;
@@ -152,8 +155,9 @@ Popover {
         Layers.remove(root);
         instant = true;
         openSection = "";
-        if (_searching) {
+        if (_searching || _booruPicked) {
             _searching = false;
+            _booruPicked = false;
             searched();
         }
     }
@@ -465,8 +469,10 @@ Popover {
             leftOut: root.row.leftOut
             states: root.row.booruStates
             onPicked: id => {
+                const other = id !== root.row.booru;
+                root._booruPicked = other;
                 root.closeExplicit();
-                if (id !== root.row.booru)
+                if (other)
                     root.row.booruPicked(id);
             }
             onMultiToggled: on => root.row.multiToggled(on)

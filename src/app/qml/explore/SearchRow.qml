@@ -792,15 +792,16 @@ Item {
         }
     }
 
-    /// The item popover the last search was sent from. Closing gives the focus back to where it was,
-    /// so the field gives it up after that.
+    /// The popover the last search was sent from while it closes. Closing gives the focus back to
+    /// where it was, so the field gives it up after that, unless another popover has it by then.
     property var _searchedFrom: null
 
     function _itemPopClosed(pop) {
         if (_searchedFrom !== pop)
             return;
         _searchedFrom = null;
-        handOverFocus();
+        if (!menuOpen)
+            handOverFocus();
     }
 
     function submit() {
@@ -829,7 +830,7 @@ Item {
             return;
         }
         // The booru menu and the filter list stay: their choices search while they are open.
-        _searchedFrom = [orderItemPop, postedItemPop].find(pop => pop.visible) || null;
+        _searchedFrom = [orderItemPop, postedItemPop].find(pop => pop.visible) || _searchedFrom;
         closeFilterPopovers();
         dismissed = true;
         suggestIndex = -1;
@@ -1538,10 +1539,18 @@ Item {
         leftOut: root.leftOut
         states: root.booruStates
         onOpened: Layers.push(booruPop, function () { booruPop.closeExplicit(); })
-        onClosed: Layers.remove(booruPop)
+        onAboutToShow: root._searchedFrom = null
+        onClosed: {
+            Layers.remove(booruPop);
+            root._itemPopClosed(booruPop);
+        }
         onPicked: id => {
-            if (id !== root.booru)
-                root.booruPicked(id);
+            if (id === root.booru)
+                return;
+            // The page searches. A tick or the switch does too, but leaves the menu open.
+            if (visible)
+                root._searchedFrom = booruPop;
+            root.booruPicked(id);
         }
         onMultiToggled: on => root.multiToggled(on)
         onLeftOutToggled: (id, leftOut) => root.leftOutToggled(id, leftOut)
@@ -1557,7 +1566,7 @@ Item {
             if (root.selecting)
                 root.exitSelection();
         }
-        onSearched: root.handOverFocus()
+        onSearched: if (!root.menuOpen) root.handOverFocus()
     }
 
     // Of the items in the bar.
