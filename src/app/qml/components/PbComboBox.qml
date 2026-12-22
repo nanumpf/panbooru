@@ -6,7 +6,7 @@ import Panbooru
 ComboBox {
     id: root
 
-    implicitHeight: Theme.controlHeight
+    implicitHeight: Math.max(Theme.controlHeight, Theme.touchTarget)
     implicitWidth: 180
     leftPadding: 12
     rightPadding: 34
@@ -44,7 +44,7 @@ ComboBox {
         required property var model
         required property int index
         width: ListView.view ? ListView.view.width : root.width
-        height: 32
+        height: Math.max(32, Theme.touchTarget)
         padding: 0
         leftPadding: 10
         rightPadding: 10

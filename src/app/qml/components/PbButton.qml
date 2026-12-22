@@ -14,11 +14,13 @@ Button {
     readonly property color fg: variant === "primary" ? Theme.primaryText
         : variant === "danger" ? Theme.danger : Theme.text
 
-    implicitHeight: Theme.controlHeight
+    implicitHeight: Math.max(Theme.controlHeight, Theme.touchTarget)
     implicitWidth: Math.max(implicitHeight, contentItem.implicitWidth + leftPadding + rightPadding)
-    // A leading icon sits as far from the left as from the top and bottom; text keeps 16.
+    // A leading icon sits as far from the left as from the top and bottom; text keeps 16. In the
+    // phone layout only the height grows, not the icon's place beside a text.
     readonly property bool hasIcon: iconName.length > 0
-    leftPadding: hasIcon ? (height - 16) / 2 : 16
+    leftPadding: !hasIcon ? 16
+        : ((Shell.compact && text.length > 0 ? Math.min(height, Theme.controlHeight) : height) - 16) / 2
     rightPadding: hasIcon && text.length === 0 ? leftPadding : 16
     hoverEnabled: true
     opacity: enabled ? 1 : 0.35

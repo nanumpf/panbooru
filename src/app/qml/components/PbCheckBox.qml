@@ -6,11 +6,11 @@ import Panbooru
 CheckBox {
     id: root
 
-    implicitHeight: Math.max(28, contentItem.implicitHeight + 8)
+    implicitHeight: Math.max(28, contentItem.implicitHeight + 8, Theme.touchTarget)
     spacing: 10
     padding: 4
     // The box sits as far from the left as from the top and bottom.
-    leftPadding: (height - 18) / 2
+    leftPadding: Shell.compact ? 5 : (height - 18) / 2
     hoverEnabled: true
     opacity: enabled ? 1 : 0.35
     font.pixelSize: Theme.fontSize

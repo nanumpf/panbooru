@@ -7,7 +7,7 @@ Switch {
 
     property bool animated: true
 
-    implicitHeight: 28
+    implicitHeight: Math.max(28, Theme.touchTarget)
     spacing: 10
     padding: 4
     hoverEnabled: true

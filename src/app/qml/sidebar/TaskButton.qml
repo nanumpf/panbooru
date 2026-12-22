@@ -6,7 +6,7 @@ import Panbooru
 Button {
     id: root
     property bool quiet: false
-    implicitHeight: 24
+    implicitHeight: Math.max(24, Theme.touchTarget)
     leftPadding: 9
     rightPadding: 9
     hoverEnabled: true

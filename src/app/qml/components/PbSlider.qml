@@ -6,7 +6,7 @@ Slider {
     id: root
 
     implicitWidth: 180
-    implicitHeight: 24
+    implicitHeight: Math.max(24, Theme.touchTarget)
     hoverEnabled: true
     opacity: enabled ? 1 : 0.35
     Accessible.name: "Slider"

@@ -9,7 +9,7 @@ TextField {
     property bool error: false
     property string leadingIcon: ""
 
-    implicitHeight: 36
+    implicitHeight: Math.max(36, Theme.touchTarget)
     // The leading icon sits as far from the left as from the top and bottom.
     readonly property real iconInset: (height - 16) / 2
     leftPadding: leadingIcon.length > 0 ? iconInset + 16 + 8 : 12
