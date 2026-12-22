@@ -54,6 +54,7 @@ CheckBox {
         verticalAlignment: Text.AlignVCenter
         leftPadding: root.indicator.width + root.spacing
         elide: Text.ElideRight
+        wrapMode: Shell.compact ? Text.Wrap : Text.NoWrap
     }
 
     HoverHandler { cursorShape: Qt.PointingHandCursor }

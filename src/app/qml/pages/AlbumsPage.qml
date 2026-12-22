@@ -215,12 +215,15 @@ Item {
             { id: "cover", label: qsTr("Edit cover"), icon: "image" },
             { id: "pin", label: album.pinned ? qsTr("Unpin") : qsTr("Pin"), icon: "pin" }
         ];
+        if (Shell.compact)   // a finger has no modifier click
+            items.splice(1, 0, { id: "select", label: qsTr("Select"), icon: "check" });
         if (!Workspace.safeMode)
             items.push({ id: "safe", label: qsTr("Show in safe mode"), icon: "shield",
                          checked: !!album.showInSafeMode });
         items.push({ id: "delete", label: qsTr("Delete"), icon: "trash", danger: true, separator: true });
         menu.show(card, x, y, items, function (action) {
             if (action === "open") page.open(album.id);
+            else if (action === "select") page.clickCard(album.id, Qt.ControlModifier);
             else if (action === "safe") page.setShownInSafeMode(album.id, !album.showInSafeMode);
             else if (action === "rename") page.renameId = album.id;
             else if (action === "cover") page.editCover(album.id);
@@ -249,13 +252,13 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: 26
-        anchors.rightMargin: 26
+        anchors.leftMargin: Shell.compact ? 12 : 26
+        anchors.rightMargin: anchors.leftMargin
         anchors.topMargin: 15
         spacing: 14
 
         RowLayout {
-            Layout.preferredHeight: 34
+            Layout.preferredHeight: Math.max(34, Theme.touchTarget)
             Layout.leftMargin: Shell.navInset
             spacing: 8
             MenuButton {}
@@ -272,7 +275,7 @@ Item {
         // Tools / selection bar
         Item {
             Layout.fillWidth: true
-            implicitHeight: 38
+            implicitHeight: Math.max(38, Theme.touchTarget)
             visible: page.loaded && (page.albums.length > 0)
 
             RowLayout {
@@ -284,7 +287,7 @@ Item {
                     id: searchField
                     Layout.fillWidth: true
                     Layout.maximumWidth: 460
-                    implicitHeight: 38
+                    implicitHeight: Math.max(38, Theme.touchTarget)
                     placeholderText: qsTr("Search albums…")
                     leadingIcon: "search"
                     Accessible.name: qsTr("Album search")
@@ -298,9 +301,23 @@ Item {
                         CollectionData.albumSorts.map(m => ({ id: m, label: m, icon: m === page.sortMode ? "check" : "" })),
                         function (id) { page.sortMode = id; })
                 }
-                Item { Layout.fillWidth: true }
-                PbButton { text: qsTr("Import download…"); variant: "quiet"; onClicked: importDownload.choose() }
-                PbButton { text: qsTr("Create album"); iconName: "plus"; onClicked: createDialog.ask(qsTr("Create album"), "") }
+                Item { visible: !Shell.compact; Layout.fillWidth: true }
+                PbButton { visible: !Shell.compact; text: qsTr("Import download…"); variant: "quiet"; onClicked: importDownload.choose() }
+                IconButton {
+                    visible: Shell.compact
+                    iconName: "plus"
+                    label: qsTr("Create album")
+                    onClicked: createDialog.ask(qsTr("Create album"), "")
+                }
+                IconButton {
+                    id: moreButton
+                    visible: Shell.compact
+                    iconName: "ellipsis-vertical"
+                    label: qsTr("More")
+                    onClicked: moreMenu.show(moreButton, moreButton.width, moreButton.height,
+                        [{ id: "import", label: qsTr("Import download…") }], () => importDownload.choose())
+                }
+                PbButton { visible: !Shell.compact; text: qsTr("Create album"); iconName: "plus"; onClicked: createDialog.ask(qsTr("Create album"), "") }
             }
 
             RowLayout {
@@ -315,7 +332,7 @@ Item {
                     font.pixelSize: Theme.fontSize
                     font.family: Theme.fontFamily
                 }
-                PbButton { text: qsTr("Deselect all"); variant: "quiet"; onClicked: page.clearSelection() }
+                PbButton { visible: !Shell.compact; text: qsTr("Deselect all"); variant: "quiet"; onClicked: page.clearSelection() }
                 Item { Layout.fillWidth: true }
                 IconButton { iconName: "pin"; label: qsTr("Pin or unpin"); onClicked: page.pinSelection() }
                 IconButton {
@@ -342,7 +359,8 @@ Item {
             visible: page.albums.length > 0 && page.visibleAlbums.length > 0
             clip: true
             model: page.visibleAlbums
-            readonly property int columns: Math.max(1, Math.floor(width / 190))
+            readonly property int columns: Shell.compact ? Math.max(2, Math.floor(width / 168))
+                                                         : Math.max(1, Math.floor(width / 190))
             cellWidth: Math.floor(width / columns)
             cellHeight: 286
             boundsBehavior: Flickable.StopAtBounds
@@ -393,6 +411,7 @@ Item {
     }
 
     ContextMenu { id: sortMenu }
+    ContextMenu { id: moreMenu }
 
     TextPromptDialog {
         id: createDialog

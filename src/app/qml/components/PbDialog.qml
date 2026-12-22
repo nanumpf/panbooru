@@ -39,6 +39,10 @@ Popup {
     // Phone layout: the window width minus 32.
     width: Shell.compact ? (parent ? parent.width : dialogWidth) - 32
                          : Math.min(dialogWidth, (parent ? parent.width : dialogWidth) - 40)
+    // There it is never taller than the window: the body scrolls, the buttons stay in sight.
+    height: Shell.compact ? Math.min(implicitHeight, _room - 32) : implicitHeight
+    readonly property real _room: parent ? _oh - Shell.keyboardHeight - parent.SafeArea.margins.top
+                                           - parent.SafeArea.margins.bottom : 0
     property bool _accepted: false
 
     function accept() {
@@ -109,12 +113,24 @@ Popup {
                 Accessible.role: Accessible.Heading
             }
 
-            Item {
-                id: bodyHolder
+            Flickable {
+                id: bodyFlick
                 Layout.fillWidth: true
+                Layout.fillHeight: true
                 Layout.topMargin: 16
-                implicitHeight: childrenRect.height
-                visible: children.length > 0
+                Layout.minimumHeight: 0
+                implicitHeight: bodyHolder.height
+                visible: bodyHolder.children.length > 0
+                contentWidth: width
+                contentHeight: bodyHolder.height
+                interactive: contentHeight > height + 1
+                clip: interactive
+                boundsBehavior: Flickable.StopAtBounds
+                Item {
+                    id: bodyHolder
+                    width: bodyFlick.width
+                    height: childrenRect.height
+                }
             }
 
             RowLayout {

@@ -238,7 +238,7 @@ PbDialog {
             contentWidth: width
             contentHeight: candGrid.height
             clip: true
-            interactive: false
+            interactive: Shell.compact   // by finger; a tap places an image there
             boundsBehavior: Flickable.StopAtBounds
 
             WheelHandler {
@@ -281,6 +281,7 @@ PbDialog {
                         }
                         TapHandler { onTapped: root.place(cand.modelData) }
                         DragHandler {
+                            enabled: !Shell.compact
                             target: null
                             cursorShape: Qt.OpenHandCursor
                             onActiveChanged: {

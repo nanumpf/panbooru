@@ -212,6 +212,7 @@ Item {
     function showMenu(card, x, y, s) {
         menu.show(card, x, y, [
             { id: "open", label: qsTr("Open"), icon: "search" },
+            { id: "select", label: qsTr("Select"), icon: "check" },
             { id: "rename", label: qsTr("Rename"), icon: "pencil" },
             { id: "cover", label: qsTr("Edit cover"), icon: "image" },
             { id: "type", label: qsTr("Change type"), icon: "sliders" },
@@ -219,8 +220,11 @@ Item {
             { id: "download", label: qsTr("Download…"), icon: "download" },
             { id: "delete", label: qsTr("Delete"), icon: "trash", danger: true, separator: true }
             // A Multi-Booru search has no whole-search actions: they would run on one booru only.
-        ].filter(item => !s.multi || (item.id !== "album" && item.id !== "download")), function (action) {
+        ].filter(item => (!s.multi || (item.id !== "album" && item.id !== "download"))
+                         && (item.id !== "select" || Shell.compact)), function   // a finger has no modifier click
+         (action) {
             if (action === "open") page.openSearch(s.id);
+            else if (action === "select") page.clickCard(s.id, Qt.ControlModifier);
             else if (action === "rename") page.renameId = s.id;
             else if (action === "cover") page.editCover(s.id);
             else if (action === "type") { page.typeId = s.id; typeBox.currentIndex = ["search", "artist", "character"].indexOf(s.type); typeDialog.open(); }
@@ -252,13 +256,13 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: 26
-        anchors.rightMargin: 26
+        anchors.leftMargin: Shell.compact ? 12 : 26
+        anchors.rightMargin: anchors.leftMargin
         anchors.topMargin: 15
         spacing: 14
 
         RowLayout {
-            Layout.preferredHeight: 34
+            Layout.preferredHeight: Math.max(34, Theme.touchTarget)
             Layout.leftMargin: Shell.navInset
             spacing: 8
             MenuButton {}
@@ -274,7 +278,7 @@ Item {
 
         Item {
             Layout.fillWidth: true
-            implicitHeight: 38
+            implicitHeight: Math.max(38, Theme.touchTarget)
             visible: page.loaded && page.searches.length > 0
 
             RowLayout {
@@ -285,7 +289,7 @@ Item {
                     id: searchField
                     Layout.fillWidth: true
                     Layout.maximumWidth: 460
-                    implicitHeight: 38
+                    implicitHeight: Math.max(38, Theme.touchTarget)
                     placeholderText: qsTr("Search saved searches…")
                     leadingIcon: "search"
                     Accessible.name: qsTr("Saved search")
@@ -300,7 +304,7 @@ Item {
                         page.typeFilters.map(t => ({ id: t, label: t === "All" ? qsTr("All") : page.typeLabel(t.toLowerCase()), icon: t === page.typeFilter ? "check" : "" })),
                         function (id) { page.typeFilter = id; })
                 }
-                Item { Layout.fillWidth: true }
+                Item { visible: !Shell.compact; Layout.fillWidth: true }
             }
             RowLayout {
                 anchors.fill: parent
@@ -314,7 +318,7 @@ Item {
                     font.pixelSize: Theme.fontSize
                     font.family: Theme.fontFamily
                 }
-                PbButton { text: qsTr("Deselect all"); variant: "quiet"; onClicked: page.clearSelection() }
+                PbButton { visible: !Shell.compact; text: qsTr("Deselect all"); variant: "quiet"; onClicked: page.clearSelection() }
                 Item { Layout.fillWidth: true }
                 IconButton { iconName: "trash"; label: qsTr("Delete saved searches"); tone: "danger"
                     onClicked: { page.pendingDeleteId = "*"; confirmDelete.open(); } }
@@ -338,7 +342,8 @@ Item {
             visible: page.visibleSearches.length > 0
             clip: true
             model: page.visibleSearches
-            readonly property int columns: Math.max(1, Math.floor(width / 190))
+            readonly property int columns: Shell.compact ? Math.max(2, Math.floor(width / 168))
+                                                         : Math.max(1, Math.floor(width / 190))
             cellWidth: Math.floor(width / columns)
             cellHeight: 286
             boundsBehavior: Flickable.StopAtBounds

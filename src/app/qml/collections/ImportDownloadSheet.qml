@@ -100,11 +100,14 @@ PbDialog {
             }
         }
 
-        RowLayout {
+        GridLayout {
             Layout.fillWidth: true
-            spacing: 10
+            columns: Shell.compact ? 1 : 2
+            columnSpacing: 10
+            rowSpacing: 10
             PbComboBox {
                 id: destination
+                Layout.fillWidth: Shell.compact
                 model: [qsTr("Favorites"), qsTr("Album")]
                 Accessible.name: qsTr("Import into")
             }

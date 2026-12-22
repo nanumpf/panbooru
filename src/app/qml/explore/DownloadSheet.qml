@@ -133,8 +133,9 @@ PbDialog {
 
     component Label: Text {
         textFormat: Text.PlainText
-        Layout.alignment: Qt.AlignTop | Qt.AlignRight
-        Layout.topMargin: 6
+        // Above its control in the phone layout, else beside it.
+        Layout.alignment: Shell.compact ? Qt.AlignTop | Qt.AlignLeft : Qt.AlignTop | Qt.AlignRight
+        Layout.topMargin: Shell.compact ? 8 : 6
         color: Theme.textDim
         font.pixelSize: Theme.fontSize
         font.family: Theme.fontFamily
@@ -155,9 +156,9 @@ PbDialog {
 
         GridLayout {
             Layout.fillWidth: true
-            columns: 2
+            columns: Shell.compact ? 1 : 2
             columnSpacing: 14
-            rowSpacing: 14
+            rowSpacing: Shell.compact ? 4 : 14
 
             Label { text: qsTr("File names") }
             ColumnLayout {
@@ -200,6 +201,7 @@ PbDialog {
 
             Label { text: qsTr("Tag files") }
             ColumnLayout {
+                Layout.fillWidth: Shell.compact
                 spacing: 6
                 RowLayout {
                     spacing: 16
@@ -210,6 +212,7 @@ PbDialog {
                 // Photos and similar apps read keywords only from inside the file.
                 PbCheckBox {
                     id: embedBox
+                    Layout.fillWidth: Shell.compact
                     text: qsTr("Embed tags in JPEG, PNG, GIF and MP4 files")
                     checked: true
                 }

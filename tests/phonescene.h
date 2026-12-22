@@ -196,6 +196,20 @@ inline QString outside(QQuickItem *root)
     return found.join('\n');
 }
 
+/// Controls and texts inside `box` that reach past its left or right edge, one per line.
+inline QString overflowing(QQuickItem *box)
+{
+    QStringList found;
+    walk(box, [&](QQuickItem *item) {
+        if (!item->inherits("QQuickControl") && !item->inherits("QQuickText"))
+            return;
+        const QRectF r = item->mapRectToItem(box, QRectF(0, 0, item->width(), item->height()));
+        if (r.width() > 0 && r.height() > 0 && (r.left() < -0.5 || r.right() > box->width() + 0.5))
+            found << describe(item);
+    });
+    return found.join('\n');
+}
+
 /// Enabled buttons, boxes and fields that are less than 48 high, one per line.
 inline QString smallTargets(QQuickItem *root)
 {
