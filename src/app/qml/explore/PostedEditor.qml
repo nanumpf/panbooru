@@ -10,6 +10,8 @@ ColumnLayout {
     required property Item row      // the SearchRow
     property bool showTitle: true
     property bool showSearch: true  // the Clear dates / Search button row
+    /// Clear dates stands at the right of the summary, so that it takes no height of its own.
+    property bool clearInSummary: false
     /// `row` was told to search, by Enter or the Search button.
     signal submitted()
     /// A key was pressed in a field.
@@ -95,13 +97,30 @@ ColumnLayout {
         }
     }
     Text {
+        objectName: "postedSummary"
         textFormat: Text.PlainText
         Layout.fillWidth: true
+        rightPadding: root.clearInSummary ? clearButton.width + 8 : 0
         text: root.row.datesInverted ? qsTr("From is after To.") : MediaLogic.postedSummary(root.row.draftFrom, root.row.draftTo).text
         color: root.row.datesInverted ? Theme.danger : Theme.textMuted
-        wrapMode: Text.Wrap
+        wrapMode: root.clearInSummary ? Text.NoWrap : Text.Wrap
+        elide: root.clearInSummary ? Text.ElideRight : Text.ElideNone
         font.pixelSize: 12
         font.family: Theme.fontFamily
+        PbButton {
+            id: clearButton
+            objectName: "clearDates"
+            visible: root.clearInSummary && root.row.dateCount > 0
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            text: qsTr("Clear dates")
+            variant: "quiet"
+            implicitHeight: 24
+            leftPadding: 8
+            rightPadding: 8
+            font.pixelSize: 12
+            onClicked: { root.row.draftFrom = ""; root.row.draftTo = ""; }
+        }
     }
     RowLayout {
         visible: root.showSearch

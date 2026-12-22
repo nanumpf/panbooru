@@ -13,6 +13,7 @@
 #include <QQuickWindow>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStyleHints>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -323,6 +324,28 @@ class TstSearchBar : public QObject
         return true;
     }
 
+    /// The opacity `item` is drawn with, relative to that of `outer`.
+    static qreal opacityIn(QQuickItem *item, QQuickItem *outer)
+    {
+        qreal opacity = 1;
+        for (; item && item != outer; item = item->parentItem())
+            opacity *= item->opacity();
+        return opacity;
+    }
+    static QQuickItem *named(QQuickItem *root, const char *accessible)
+    {
+        QQuickItem *found = nullptr;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+            if (!found && it->isVisible() && accessibleName(it) == QLatin1String(accessible))
+                found = it;
+            for (QQuickItem *child : it->childItems())
+                walk(child);
+        };
+        walk(root);
+        if (!found)
+            qFatal("nothing named %s", accessible);
+        return found;
+    }
     static qreal spread(QQuickItem *list, const char *key)
     {
         return filterRow(list, key)->property("spread").toReal();
@@ -1812,6 +1835,7 @@ private slots:
         r->setVisible(true);
         QVERIFY(rests("sort"));
         // Hidden in the middle of a change, it is back at rest.
+        QVERIFY(drawn(r));
         r->setProperty("draftSort", "Random");
         if (animated) {
             QTRY_VERIFY(glyph->property("progress").toReal() > 0);
@@ -1970,6 +1994,31 @@ private slots:
         QVERIFY(atRest(r, {"rating"}));
     }
 
+    // Another view's order is there at once too, whichever changes first.
+    void switchingTheViewSwapsTheOrderIcon()
+    {
+        NEEDS_MOTION();
+        pin({"order"});
+        QQuickItem *r = row();
+        r->setProperty("viewKey", "a");
+        QVERIFY(drawn(r));
+        QQuickItem *icon = one(r, "orderIconRest"), *glyph = one(r, "orderIconGlyph");
+        const auto rests = [&](const char *name) {
+            return icon->isVisible() && !glyph->isVisible() && icon->property("name").toString() == name;
+        };
+        r->setProperty("viewKey", "b");
+        r->setProperty("draftSort", "Random");
+        QVERIFY(rests("shuffle"));
+        QVERIFY(drawn(r));
+        r->setProperty("draftSort", "Oldest");
+        r->setProperty("viewKey", "a");
+        QVERIFY(rests("up"));
+        QVERIFY(drawn(r));
+        QVERIFY(rests("up"));
+        r->setProperty("draftSort", "Newest"); // in the same view it plays
+        QVERIFY(glyph->isVisible());
+    }
+
     void leavingItemGivesUpTheFocus()
     {
         QQuickItem *r = row();
@@ -2077,6 +2126,154 @@ private slots:
             [&] { return spread(list, "booru") == 1 && spread(list, "posted") == 0; }));
         QVERIFY2(worst < 0.01, QByteArray::number(worst));
         QVERIFY2(glides(panel), text(panel));
+    }
+
+    // A closing section looks as it did open, and nothing in it can be used any more.
+    void closingSectionKeepsItsLook()
+    {
+        NEEDS_MOTION();
+        QQuickItem *r = row();
+        r->setProperty("boorus", twoBoorus());
+        r->setProperty("draftFrom", "2026-01-01");
+        QQuickItem *list = one(openList(r), "filterListContent");
+        const struct { const char *key, *control, *press, *next; } sections[]{
+            {"posted", "From day", "Clear dates", "order"},
+            {"booru", "", "", ""}};
+        for (const auto &[name, control, press, next] : sections) {
+            const bool posted = qstrcmp(name, "posted") == 0;
+            click(one(filterRow(list, name), "filterRowName"));
+            QTRY_COMPARE(spread(list, name), 1.0);
+            QVERIFY(drawn(r));
+            QQuickItem *clip = one(filterRow(list, name), "filterSection");
+            QQuickItem *shown = posted ? named(clip, control) : one(clip, "multiSwitch");
+            QQuickItem *button = posted ? named(clip, press) : shown;
+            QCOMPARE(opacityIn(shown, clip), 1.0);
+            QSignalSpy multi(r, SIGNAL(multiToggled(bool)));
+            // Closed with the focus inside: the row's header takes it.
+            if (posted)
+                shown->forceActiveFocus(Qt::TabFocusReason);
+            popup(r, "filterList")->setProperty("openSection", "");
+            if (posted)
+                QVERIFY(header(list, name)->hasActiveFocus());
+            click(button);
+            QTest::wheelEvent(r->window(), centerOf(shown), {0, -120});
+            QCOMPARE(r->property("draftFrom").toString(), "2026-01-01");
+            QCOMPARE(multi.size(), 0);
+            QVERIFY(!clip->isAncestorOf(r->window()->activeFocusItem()));
+            // Tab goes past it, both ways.
+            header(list, name)->forceActiveFocus(Qt::TabFocusReason);
+            key(r, Qt::Key_Tab);
+            QVERIFY(posted ? header(list, next)->hasActiveFocus()
+                           : one(list, "listSearch")->hasActiveFocus());
+            key(r, Qt::Key_Backtab);
+            QVERIFY(header(list, name)->hasActiveFocus());
+            QVERIFY(spread(list, name) > 0);
+            QList<qreal> opacities;
+            QVERIFY(sampleUntil(
+                r->window(),
+                [&] {
+                    if (spread(list, name) > 0)
+                        opacities << opacityIn(shown, clip) << opacityIn(button, clip);
+                },
+                [&] { return spread(list, name) == 0; }));
+            QVERIFY(opacities.size() > 4);
+            QVERIFY2(opacities.count(1.0) == opacities.size(), text(opacities));
+            QVERIFY(!clip->isEnabled());
+        }
+    }
+
+    // Where Tab only goes to text fields (a macOS setting), the closing section has the only ones.
+    void tabPastAClosingSectionWithTextFieldsOnly()
+    {
+        NEEDS_MOTION();
+        const auto before = QGuiApplication::styleHints()->tabFocusBehavior();
+        const auto restore = qScopeGuard([&] { QGuiApplication::styleHints()->setTabFocusBehavior(before); });
+        QQuickItem *r = row();
+        QQuickItem *list = openList(r);
+        click(one(filterRow(list, "posted"), "filterRowName"));
+        QTRY_COMPARE(spread(list, "posted"), 1.0);
+        QGuiApplication::styleHints()->setTabFocusBehavior(Qt::TabFocusTextControls);
+        popup(r, "filterList")->setProperty("openSection", "");
+        header(list, "posted")->forceActiveFocus(Qt::TabFocusReason);
+        key(r, Qt::Key_Tab);
+        QVERIFY(spread(list, "posted") > 0);
+        QVERIFY(header(list, "posted")->hasActiveFocus());
+    }
+
+    // Nor does what else fades out turn pale first.
+    void closingPopoverKeepsItsLook()
+    {
+        NEEDS_MOTION();
+        pin({"posted"});
+        QQuickItem *r = row();
+        r->setProperty("draftFrom", "2026-01-01");
+        QVERIFY(drawn(r));
+        QObject *pop = popup(r, "postedItemPop");
+        click(one(r, "barItem_posted"));
+        QTRY_VERIFY(opened(pop));
+        QQuickItem *content = contentOf(pop);
+        QQuickItem *field = named(content, "From day"), *button = named(content, "Search");
+        QVERIFY(QMetaObject::invokeMethod(pop, "closeExplicit"));
+        QList<qreal> opacities;
+        QVERIFY(sampleUntil(
+            r->window(),
+            [&] {
+                if (pop->property("visible").toBool())
+                    opacities << opacityIn(field, content) << opacityIn(button, content);
+            },
+            [&] { return !pop->property("visible").toBool(); }));
+        QVERIFY2(!opacities.isEmpty() && opacities.count(1.0) == opacities.size(), text(opacities));
+    }
+
+    // Toggled with the mouse, the header's hover fill and the box fade into each other.
+    void hoverFillFadesIntoTheBox()
+    {
+        NEEDS_MOTION();
+        QQuickItem *r = row();
+        QQuickItem *list = openList(r);
+        QQuickItem *head = header(list, "posted"), *box = one(filterRow(list, "posted"), "filterBox");
+        moveTo(one(head, "filterRowName"));
+        const auto fill = [head] { return qreal(head->property("color").value<QColor>().alphaF()); };
+        QCOMPARE(fill(), 1.0);
+        for (const bool open : {true, false}) {
+            click(one(head, "filterRowName"));
+            QList<qreal> sums{fill() + box->opacity()};
+            QVERIFY(sampleUntil(r->window(), [&] { sums << fill() + box->opacity(); },
+                                [&] { return spread(list, "posted") == (open ? 1 : 0); }));
+            QVERIFY2(std::ranges::all_of(sums, [](qreal v) { return std::abs(v - 1) < 0.01; }), text(sums));
+            QCOMPARE(fill(), open ? 0.0 : 1.0);
+        }
+    }
+
+    // Setting or clearing dates leaves the section's height alone.
+    void clearDatesHasItsPlace()
+    {
+        QQuickItem *r = listRow();
+        QQuickItem *list = openList(r);
+        click(one(filterRow(list, "posted"), "filterRowName"));
+        QVERIFY(drawn(r));
+        QQuickItem *clip = one(filterRow(list, "posted"), "filterSection");
+        QQuickItem *clear = one(clip, "clearDates");
+        const qreal height = clip->height();
+        QVERIFY(!clear->isVisible());
+        const std::pair<const char *, const char *> ranges[]{
+            {"2026-12-20", ""}, {"", "2026-12-20"}, {"2025-12-20", "2026-11-20"}, {"2026-11-20", "2026-10-20"}};
+        for (const auto &[from, to] : ranges) {
+            r->setProperty("draftFrom", from);
+            r->setProperty("draftTo", to);
+            QVERIFY(drawn(r));
+            QVERIFY(clear->isVisible());
+            QCOMPARE(clip->height(), height);
+            QQuickItem *summary = one(clip, "postedSummary");
+            QVERIFY(!summary->property("truncated").toBool());
+            QVERIFY(clear->x() >= summary->property("contentWidth").toReal());
+            QVERIFY(inView(clear, list));
+        }
+        click(clear);
+        QCOMPARE(r->property("dateCount").toInt(), 0);
+        QVERIFY(drawn(r));
+        QVERIFY(!clear->isVisible());
+        QCOMPARE(clip->height(), height);
     }
 
     // In a low window the rows scroll along with the section, without a step either way.

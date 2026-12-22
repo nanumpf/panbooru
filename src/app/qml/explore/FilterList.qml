@@ -83,6 +83,24 @@ Popover {
         stops[next].takeFocus();
     }
 
+    property Item _lastFocus: null
+
+    /// Tab went to `item` in the closing section of `row`: on to what comes after it, or back to the
+    /// row's header.
+    function _passSection(row, item) {
+        let next = null;
+        if (_childWith(rows, _lastFocus) === row) {
+            next = item.nextItemInFocusChain(true);
+            // Where Tab only goes to text fields (a macOS setting) there may be no others.
+            while (next && next !== item && row.isLeaving(next))
+                next = next.nextItemInFocusChain(true);
+        }
+        if (next && next !== item)
+            next.forceActiveFocus(Qt.TabFocusReason);
+        else
+            row.takeFocus();
+    }
+
     // Told when closed: closing gives the focus back to where it was. The Search button stays till
     // then.
     property bool _searching: false
@@ -153,10 +171,16 @@ Popover {
         target: content.Window.window
         function onActiveFocusItemChanged() {
             const item = content.Window.activeFocusItem;
+            const row = root._childWith(rows, item);
+            if (root.opened && row && row.isLeaving(item)) {
+                root._passSection(row, item);
+                return;
+            }
+            root._lastFocus = item;
             // What had the focus went (a row, a section, the Search button): the keys still work.
             if (root.opened && item === root.contentItem)
                 content.forceActiveFocus();
-            else if (root._childWith(rows, item))
+            else if (row)
                 scroll.reveal(item.currentItem ? item.currentItem() : item);
         }
     }
@@ -408,24 +432,13 @@ Popover {
     // ---- sections ----
     Component {
         id: postedSection
-        ColumnLayout {
-            spacing: 8
-            PostedEditor {
-                Layout.fillWidth: true
-                row: root.row
-                showTitle: false
-                showSearch: false
-                onSubmitted: root._afterSearch()
-                onKeyUsed: root.keyUsed()
-            }
-            PbButton {
-                objectName: "clearDates"
-                visible: root.row.dateCount > 0
-                text: qsTr("Clear dates")
-                variant: "quiet"
-                implicitHeight: 30
-                onClicked: { root.row.draftFrom = ""; root.row.draftTo = ""; }
-            }
+        PostedEditor {
+            row: root.row
+            showTitle: false
+            showSearch: false
+            clearInSummary: true
+            onSubmitted: root._afterSearch()
+            onKeyUsed: root.keyUsed()
         }
     }
     Component {

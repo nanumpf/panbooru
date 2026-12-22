@@ -45,7 +45,23 @@ Item {
         header.forceActiveFocus(Qt.OtherFocusReason);
     }
 
-    onOpenChanged: if (open) sectionLoader.active = true
+    /// Whether `item` is in the section while that closes: it can still be seen, but not used.
+    function isLeaving(item) {
+        return !open && _inSection(item);
+    }
+
+    function _inSection(item) {
+        while (item && item !== sectionClip)
+            item = item.parent;
+        return item === sectionClip;
+    }
+
+    onOpenChanged: {
+        if (open)
+            sectionLoader.active = true;
+        else if (shown && _inSection(root.Window.activeFocusItem))
+            takeFocus();
+    }
 
     Spread {
         id: slide
@@ -86,8 +102,9 @@ Item {
         width: parent.width
         height: 34
         radius: 10
-        color: (root.list.keyboard ? current : hover.hovered && !root.open) ? Theme.popupHover
-                                                                            : "transparent"
+        // Under the mouse the fill fades into the box of an open section, and back.
+        color: root.list.keyboard ? (current ? Theme.popupHover : "transparent")
+             : hover.hovered ? Qt.alpha(Theme.popupHover, 1 - root.spread) : "transparent"
         activeFocusOnTab: true
         Accessible.role: root.expandable ? Accessible.Button
                        : root.clickable ? Accessible.CheckBox : Accessible.Grouping
@@ -229,7 +246,7 @@ Item {
         // 4 px below the header, 10 px from the box on the other sides.
         height: root.section ? (sectionLoader.implicitHeight + 14) * root.spread : 0
         visible: root.spread > 0
-        enabled: root.open
+        enabled: root.open || root.spread > 0   // disabled, its controls would turn pale at once
         clip: root.spread < 1   // open, focus rings may stick out
         Loader {
             id: sectionLoader
@@ -238,6 +255,14 @@ Item {
             width: parent.width - 20
             active: false   // built when first opened, then kept
             sourceComponent: root.section
+        }
+        // Closing, it takes no clicks; FilterList keeps the focus out.
+        MouseArea {
+            anchors.fill: parent
+            visible: !root.open
+            acceptedButtons: Qt.AllButtons
+            hoverEnabled: true
+            onWheel: wheel => wheel.accepted = true
         }
     }
 }

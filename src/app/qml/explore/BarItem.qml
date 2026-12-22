@@ -84,7 +84,7 @@ Rectangle {
     }
     Component {
         id: orderContent
-        OrderIcon { objectName: "barIcon"; iconName: root.row.orderIcon(root.row.draftSort); size: 16 }
+        OrderIcon { objectName: "barIcon"; iconName: root.row.orderIcon(root.row.draftSort); size: 16; instant: root.row.barInstant }
     }
     Component {
         id: booruContent

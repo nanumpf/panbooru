@@ -55,7 +55,7 @@ import Panbooru
 // What points at a filter from outside the bar calls openFilterSection(key).
 //
 // An item that comes or goes with its pin, or with what the page has, slides. The page sets
-// `viewKey`, the view it shows: another view's items are there at once.
+// `viewKey`, the view it shows: another view's items and order icon are there at once.
 //
 // `tagMatches` (ExploreSearch.tagMatches): with `multi`, resting the pointer on one of its tags in
 // the query opens TagMatchCard below it. A correction made there emits `tagMatchEdited(booru, name,
@@ -254,14 +254,15 @@ Item {
     /// The filters with their own item in the search pill.
     readonly property var barKeys: barShows ? pinnedKeys : []
     readonly property bool barShows: !Shell.compact && barRoomy
-    /// The items take their places at once: the room for them, the view or the layout changed.
-    property bool _barInstant: true
+    /// The items take their places at once, and the order icon changes at once: the room for them,
+    /// the view or the layout changed.
+    property bool barInstant: true
     function _settleBar() {
-        _barInstant = true;
+        barInstant = true;
         Qt.callLater(_releaseBar);   // after everything that changes with it
     }
     function _releaseBar() {
-        _barInstant = false;
+        barInstant = false;
     }
     onBarShowsChanged: _settleBar()
     onViewKeyChanged: _settleBar()
@@ -1141,7 +1142,7 @@ Item {
 
                                 Spread {
                                     id: slide
-                                    instant: root._barInstant || !searchRow.visible
+                                    instant: root.barInstant || !searchRow.visible
                                 }
                                 BarItem {
                                     id: barItem
