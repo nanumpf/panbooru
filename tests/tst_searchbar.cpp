@@ -1695,6 +1695,55 @@ private slots:
             QVERIFY2(!accessibleName(control).isEmpty(), qPrintable(control->objectName()));
         QCOMPARE(accessibleName(header(list, "posted")), "Posted: Any time");
     }
+
+    // ---- the order icon --------------------------------------------------------------------
+
+    void orderIconRestsAsAPlainIcon()
+    {
+        pin({"order"});
+        QQuickItem *r = listRow(); // reduced motion
+        QVERIFY(drawn(r));
+        QQuickItem *item = one(r, "barItem_order");
+        QQuickItem *icon = one(item, "orderIconRest"), *glyph = one(item, "orderIconGlyph");
+        const auto rests = [&](const char *name) {
+            return icon->isVisible() && icon->property("name").toString() == name &&
+                   !glyph->isVisible();
+        };
+        QVERIFY(rests("sort"));
+        r->setProperty("draftSort", "Random");
+        QVERIFY(rests("shuffle"));
+
+        auto *motion = m_engine->singletonInstance<QObject *>("Panbooru", "Motion");
+        QVERIFY(motion);
+        motion->setProperty("forceReduced", false);
+        const bool animated = !motion->property("reduced").toBool(); // the system's setting
+        r->setProperty("draftSort", "Highest score");
+        if (animated) {
+            QVERIFY(glyph->isVisible());
+            QVERIFY(!icon->isVisible());
+            QCOMPARE(glyph->property("from").toString(), "shuffle");
+            QCOMPARE(glyph->property("to").toString(), "star");
+            QCOMPARE(glyph->property("progress").toReal(), 0.0);
+            // In the plain icon's exact place.
+            QCOMPARE(glyph->mapRectToScene(glyph->boundingRect()),
+                     icon->mapRectToScene(icon->boundingRect()));
+            // A change on the way starts over from the icon that was the target.
+            QTRY_VERIFY(glyph->property("progress").toReal() > 0);
+            r->setProperty("draftSort", "Oldest");
+            QCOMPARE(glyph->property("from").toString(), "star");
+            QCOMPARE(glyph->property("to").toString(), "up");
+            QCOMPARE(glyph->property("progress").toReal(), 0.0);
+        } else {
+            r->setProperty("draftSort", "Oldest");
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(rests("up"), 2000);
+
+        // Nothing plays for an item out of sight.
+        r->setVisible(false);
+        r->setProperty("draftSort", "Newest");
+        r->setVisible(true);
+        QVERIFY(rests("sort"));
+    }
 };
 
 QTEST_MAIN(TstSearchBar)
