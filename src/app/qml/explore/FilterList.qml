@@ -151,15 +151,17 @@ Popover {
         width: 292
         height: scroll.height + searchSlot.height
 
-        // Only a pointer that moved counts: rows also move under one that rests.
+        // Only a pointer that moved inside the panel counts: rows also move under one that rests,
+        // and the panel can grow over it.
         property var pointer: null
         HoverHandler {
+            onHoveredChanged: if (!hovered) content.pointer = null
             onPointChanged: {
                 if (!hovered)
                     return;
                 const p = point.scenePosition;
                 const last = content.pointer;
-                if (last ? p.x !== last.x || p.y !== last.y : root.opened)
+                if (last && (p.x !== last.x || p.y !== last.y))
                     root.keyboard = false;
                 content.pointer = Qt.point(p.x, p.y);
             }

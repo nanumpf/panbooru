@@ -1422,6 +1422,10 @@ private slots:
         QVERIFY(inView(list->parentItem(), list));
         QVERIFY(inView(one(list, "listSearch"), list));
         QVERIFY(inView(header(list, "booru"), list));
+        // The panel grew over the resting mouse: that is no mouse movement.
+        QVERIFY(list->parentItem()->contains(list->parentItem()->mapFromScene(centerOf(one(r, "filterButton")))));
+        QTest::qWait(100);
+        QCOMPARE(highlighted(list), QStringList{"booru"});
         key(r, Qt::Key_Tab);
         const QList<QQuickItem *> rows = all(list, "booruRow");
         QCOMPARE(rows.size(), 30);
