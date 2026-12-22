@@ -274,6 +274,7 @@ AGENTS.md currently says the server is a black box and its source is never read.
   - The compact layout has the same pill without pinned items; its filter button opens `FiltersSheet`. "Choose a booru" and inverted dates open that filter's own popover there.
   - Motion, an exception to the no-animation default that the owner asked for: the list and popovers opening and closing, sections, the list's Search button, bar items and the order icon. Reduced motion turns it off. An opening section slides down 6 px with the space above it. A view switch changes the bar without animation.
 - The viewer navigates with a horizontal two-finger trackpad swipe (the post follows the fingers) and one post per mouse-wheel notch, at the initial zoom only. This supersedes the spec snapshot's "no trackpad next/previous navigation" rule, which existed because Firefox could not report gesture phases. Design: `docs/superpowers/specs/2026-12-13-trackpad-swipe-navigation-design.md`.
+- Compact layout (window under 700 px, `Shell.compact`): every screen has one, with touch targets of at least 48 px and gestures by touch; at 700 px and wider nothing changes. As built: `docs/features/phone-layout.md`. Design: `docs/superpowers/specs/2026-12-22-phone-screens-design.md`.
 
 Also update `README.md` (build and run without a server), `docs/spec/SOURCE.md` (the spec snapshot is now the only product reference), and mark `PORT-PLAN.md` sections 2, 5.1 and 5.3 as superseded.
 

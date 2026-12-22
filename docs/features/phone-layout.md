@@ -3,6 +3,10 @@
 > **Status (22 December 2026):** the Android build was removed. The compact layout described here
 > stays: the desktop app uses it in windows narrower than 700 pixels. The Android parts below (system
 > bars, Back leaving the app, platform gaps) are kept as a record only.
+>
+> **Status (23 December 2026):** every screen now has its compact layout; the viewer, collections and
+> settings sections below describe it as built. Fit and gestures are tested offscreen at 411 x 918
+> and 360 wide with a simulated finger. How the gestures feel has not been tried on a phone.
 
 Panbooru builds and runs on Android (the `android` preset, AGENTS.md), but it shows the desktop
 layout: on a phone in portrait the sidebar takes about 60% of the screen and pages are cut off.
@@ -145,28 +149,38 @@ viewer. Drag stays enabled at desktop width (DeX, mouse).
 
 ### Viewer
 
-- Chrome shows on tap and hides on the next tap (instead of on pointer movement). The icon bar,
-  back button and video bar are the existing ones with touch-size targets.
-- Swipe left/right: next/previous post (the existing `move(±1)`). Swipe down: close the viewer.
-  Pinch and drag to zoom and pan keep the existing handlers; double-tap toggles fit/100%.
-- Keyboard-only viewer actions (favorite W, remove, quick-add) are buttons in the icon bar or
-  its ⋮ overflow in compact.
-- The details and tag panels open as a bottom sheet instead of a side panel.
+- A tap shows the controls and the next tap hides them. They stay up until then, except over a playing
+  video, where they hide by themselves. Tapping a video does this too; Play is in the video bar.
+- Swipe left or right: next or previous post, which follows the finger. A short swipe springs back.
+  Swipe down: close the viewer. Swiping works at the first zoom, and always on videos and
+  blacklisted posts; a zoomed image pans instead.
+- Pinch or double-tap zooms. A second finger during a swipe turns it into a pinch.
+- The icon bar holds album, favorite, download, details and ⋮. The ⋮ menu has Choose album (with a
+  quick-add album set), Open booru page, Edit on booru, Copy booru link, Copy MD5 (developer mode),
+  Notes (if the post has any), Fullscreen and Remove (in an album or Favorites).
+- Details and tags open as a bottom sheet. Holding a tag opens its menu; choosing one closes the
+  sheet. Widening the window swaps the sheet for the side panel.
+- The video bar has no volume slider, only mute.
 
 ### Collections, saved searches, tasks
 
-- Albums, album, favorites and saved-searches pages reflow to one column of cards or a narrower
-  grid. Right-click menus open on long-press; reordering that uses drag uses long-press-then-drag
-  (Qt `DragHandler` with a press delay) or explicit Move up/down menu items where drag would
-  fight scrolling.
+- Albums and Saved searches show two columns of cards, 12 px from the edges. The Albums tools are
+  search, sort, Create album and a ⋮ menu with Import download.
+- Holding a card or a sidebar row opens the menu that right-click opens on desktop. The card menu
+  has "Select", which starts a selection; after that a tap adds or removes a card. Albums move with
+  Move up and Move down in the menu, or by holding a sidebar row and dragging it.
+- Dialogs taller than the window scroll their content and keep their buttons in sight. In the
+  cover editor a tap places a picture; the four slots can still be dragged.
 - Tasks (the sidebar task bar and list) live in the drawer as on desktop.
+- In the workspace picker each row's buttons sit on a second line. Long toasts wrap.
 
 ### Settings
 
-- Compact shows the list of sections as the first screen; tapping one opens that section full
-  screen with a back arrow (and Back). The section content is the existing section content, laid
-  out in one column: labels above controls instead of beside them.
-- Keyboard shortcuts stays (hardware keyboards and DeX), but it is the last section.
+- The list of sections is the first screen; tapping one opens it full screen with a back arrow
+  (and Back). The search field covers all sections; the back arrow and Back clear it first.
+- Labels and hints sit above their controls. Text and number fields fill the width.
+- Widening the window goes to the open section in the desktop page.
+- Keyboard shortcuts stay (hardware keyboards and DeX), as the last section.
 
 ### Popovers, menus and dialogs
 
