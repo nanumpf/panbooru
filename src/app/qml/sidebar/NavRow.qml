@@ -19,7 +19,8 @@ FocusScope {
     property string toolTipText: label
     readonly property bool hovered: hover.hovered
     // Rows that can be reordered by dragging: with the mouse past a small threshold, by touch
-    // after a press-and-hold. `dragMoved` reports the pointer in `root` coordinates.
+    // after a press-and-hold. `dragMoved` reports the pointer in `root` coordinates. In the phone
+    // layout a hold that never moves asks for the context menu when it is let go.
     property bool draggable: false
     readonly property bool dragging: rowArea.dragging
     readonly property real pressY: rowArea.pressY   // where in the row the drag was picked up
@@ -31,7 +32,7 @@ FocusScope {
     signal dragMoved(real x, real y)
     signal dragEnded()
 
-    height: 33
+    height: Math.max(33, Theme.touchTarget)
     width: parent ? parent.width : 200
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
@@ -124,9 +125,9 @@ FocusScope {
         id: closeBtn
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        width: root.closable ? 30 : 8
+        width: root.closable ? Math.max(30, Theme.touchTarget) : 8
         height: parent.height
-        visible: root.closable && (hover.hovered || root.activeFocus || closeArea.containsMouse)
+        visible: root.closable && (Shell.compact || hover.hovered || root.activeFocus || closeArea.containsMouse)
         Icon {
             anchors.centerIn: parent
             name: "x"
@@ -151,29 +152,50 @@ FocusScope {
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
         // Touch keeps flicking the list until a press-and-hold picks the row up.
-        preventStealing: root.draggable && (!Shell.compact || dragging)
+        preventStealing: held || root.draggable && (!Shell.compact || dragging)
         property bool dragging: false
         property bool dragged: false        // the press became a drag: no click on release
+        property bool held: false           // held in the phone layout and not moved since
         property real pressY: 0
         onPressed: mouse => {
             root.focusReason = Qt.MouseFocusReason;
             pressY = mouse.y;
-            dragged = false;
+            dragged = held = false;
         }
         onPressAndHold: mouse => {
-            if (root.draggable && Shell.compact && mouse.button === Qt.LeftButton)
+            if (!Shell.compact || mouse.button !== Qt.LeftButton)
+                return;
+            held = true;
+            if (root.draggable)
                 dragging = dragged = true;
         }
         onPositionChanged: mouse => {
+            if (Math.abs(mouse.y - pressY) >= Qt.styleHints.startDragDistance)
+                held = false;
             if (!root.draggable || !(mouse.buttons & Qt.LeftButton))
                 return;
             if (!dragging && !Shell.compact && Math.abs(mouse.y - pressY) >= Qt.styleHints.startDragDistance)
                 dragging = dragged = true;
-            if (dragging)
+            if (dragging && !held)
                 root.dragMoved(mouse.x, mouse.y);
         }
-        onReleased: if (dragging) { dragging = false; root.dragEnded(); }
-        onCanceled: if (dragging) { dragging = false; root.dragEnded(); }
+        onReleased: mouse => {
+            endDrag();
+            if (held) {
+                held = false;
+                root.contextRequested(mouse.x, mouse.y);
+            }
+        }
+        onCanceled: {
+            endDrag();
+            held = false;
+        }
+        function endDrag() {
+            if (dragging) {
+                dragging = false;
+                root.dragEnded();
+            }
+        }
         onClicked: mouse => {
             if (dragged) return;
             if (mouse.button === Qt.MiddleButton) root.middleClicked();

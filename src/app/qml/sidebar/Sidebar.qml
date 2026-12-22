@@ -20,7 +20,7 @@ Item {
     readonly property int fixedBelow: dock.height + dock.Layout.topMargin + (Library.taskVisible ? 50 : 0)
     // The album section is as tall as its albums, up to 8 rows or 40% of the sidebar, and never
     // so tall that the views get less than their minimum; past that it scrolls.
-    readonly property int albumRowPitch: 35          // AlbumRow height plus the list's spacing
+    readonly property int albumRowPitch: Math.max(33, Theme.touchTarget) + 2   // AlbumRow height plus the list's spacing
     readonly property real albumCap: Math.max(albumRowPitch - 2,
                                               Math.min(8 * albumRowPitch - 2, Math.floor(height * 0.4),
                                                        height - 250 - fixedBelow))

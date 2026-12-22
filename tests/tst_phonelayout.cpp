@@ -37,6 +37,43 @@ constexpr const char *kCollections = R"(
     }
 )";
 
+constexpr const char *kRows = R"(
+    property var log: []
+    function note(what) { log = log.concat(what); }
+    Column {
+        width: 280
+        CollectionCard {
+            objectName: "card"
+            width: 168; height: 200
+            title: "Cats"
+            onActivated: window.note("open")
+            onMenuRequested: window.note("menu")
+        }
+        AlbumRow {
+            objectName: "albumRow"
+            label: "Cats"
+            closable: true
+            onActivated: window.note("open")
+            onContextRequested: window.note("menu")
+        }
+        NavRow {
+            objectName: "navRow"
+            label: "cat_ears"
+            closable: true
+            draggable: true
+            onActivated: window.note("open")
+            onContextRequested: window.note("menu")
+            onDragMoved: window.note("drag")
+        }
+        NavRow {
+            objectName: "onlyRow"
+            label: "dog_ears"
+            onActivated: window.note("open")
+            onContextRequested: window.note("menu")
+        }
+    }
+)";
+
 /// Width of the shown page heading `text`, 0 when there is none.
 qreal titleWidth(const PhoneScene &scene, const QString &text)
 {
@@ -99,6 +136,65 @@ private slots:
             QCOMPARE(smallTargets(scene.window()->contentItem()), QString());
             QVERIFY2(titleWidth(scene, name) >= 120, qPrintable(QString::number(titleWidth(scene, name))));
             scene.shot("album");
+        }
+    }
+
+    void holdOpensMenuOnly()
+    {
+        for (const char *name : {"card", "albumRow", "onlyRow"}) {
+            PhoneScene scene(kRows);
+            scene.hold(scene.item(name));
+            PhoneScene::settle();
+            QCOMPARE(scene.window()->property("log").toStringList(), QStringList{"menu"});
+            QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+            scene.tap(scene.item(name));
+            PhoneScene::settle();
+            const QString log = scene.window()->property("log").toStringList().join(' ');
+            QVERIFY2(log == "menu open", qPrintable(QString("%1: %2").arg(name, log)));
+        }
+        // By touch in a wide window too, for what cannot be dragged there.
+        for (const char *name : {"card", "albumRow"}) {
+            PhoneScene scene(kRows, {1280, 800});
+            scene.hold(scene.item(name));
+            PhoneScene::settle();
+            QCOMPARE(scene.window()->property("log").toStringList(), QStringList{"menu"});
+        }
+    }
+
+    void holdThenLiftOnViewRow()
+    {
+        PhoneScene scene(kRows);
+        scene.hold(scene.item("navRow"));
+        PhoneScene::settle();
+        QCOMPARE(scene.window()->property("log").toStringList(), QStringList{"menu"});
+
+        scene.window()->setProperty("log", QStringList());
+        const QPointF at = PhoneScene::center(scene.item("navRow"));
+        scene.press(at);
+        QTest::qWait(QGuiApplication::styleHints()->mousePressAndHoldInterval() + 150);
+        for (int y = 10; y <= 60; y += 10)
+            scene.move(at + QPointF(0, y));
+        scene.release(at + QPointF(0, 60));
+        PhoneScene::settle();
+        const QStringList log = scene.window()->property("log").toStringList();
+        QVERIFY(log.contains("drag"));
+        QVERIFY2(!log.contains("menu") && !log.contains("open"), qPrintable(log.join(' ')));
+    }
+
+    void rowsAreTouchSize()
+    {
+        for (int width : {411, 1280}) {
+            PhoneScene scene(kRows, {width, 918});
+            const bool compact = width < 700;
+            for (const char *name : {"albumRow", "navRow"}) {
+                QCOMPARE(scene.item(name)->height(), compact ? 48.0 : 33.0);
+                bool cross = false;
+                walk(scene.item(name), [&](QQuickItem *item) {
+                    cross = cross || item->property("name").toString() == "x";
+                });
+                QCOMPARE(cross, compact);
+            }
+            scene.shot("rows");
         }
     }
 };

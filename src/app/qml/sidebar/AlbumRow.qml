@@ -34,7 +34,7 @@ FocusScope {
     signal middleClicked()
     signal contextRequested(real x, real y)
 
-    height: 33
+    height: Math.max(33, Theme.touchTarget)
     width: parent ? parent.width : 200
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
@@ -113,10 +113,10 @@ FocusScope {
         id: closeBtn
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        width: root.closable ? 30 : 10
+        width: root.closable ? Math.max(30, Theme.touchTarget) : 10
         height: parent.height
         visible: root.closable // keeps its place for the label either way; hidden from screen readers
-        readonly property bool shown: root.closable && (hover.hovered || root.activeFocus || closeArea.containsMouse)
+        readonly property bool shown: root.closable && (Shell.compact || hover.hovered || root.activeFocus || closeArea.containsMouse)
         Icon {
             visible: closeBtn.shown
             anchors.centerIn: parent
@@ -142,6 +142,13 @@ FocusScope {
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         cursorShape: Qt.PointingHandCursor
         onPressed: root.focusReason = Qt.MouseFocusReason
+        // The right-click of a finger. A long mouse press still clicks.
+        onPressAndHold: mouse => {
+            if (mouse.source !== Qt.MouseEventNotSynthesized && mouse.button === Qt.LeftButton)
+                root.contextRequested(mouse.x, mouse.y);
+            else
+                mouse.accepted = false;
+        }
         onClicked: mouse => {
             if (mouse.button === Qt.MiddleButton) root.middleClicked();
             else if (mouse.button === Qt.RightButton) root.contextRequested(mouse.x, mouse.y);

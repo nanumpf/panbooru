@@ -57,9 +57,13 @@ Item {
         acceptedButtons: Qt.LeftButton
         gesturePolicy: TapHandler.ReleaseWithinBounds
         onTapped: (point, button) => { root.forceActiveFocus(); root.activated(Number(point.modifiers)); }
+        // The right-click of a finger; no tap follows it.
+        onLongPressed: if (point.device && point.device.type === PointerDevice.TouchScreen)
+            root.menuRequested(point.position.x, point.position.y)
     }
     TapHandler {
         acceptedButtons: Qt.RightButton
+        acceptedDevices: PointerDevice.AllDevices & ~PointerDevice.TouchScreen // a touch has no button
         onTapped: (point) => root.menuRequested(point.position.x, point.position.y)
     }
 
@@ -116,7 +120,7 @@ Item {
             id: nameField
             visible: root.renaming
             width: parent.width
-            implicitHeight: 30
+            implicitHeight: Math.max(30, Theme.touchTarget)
             horizontalAlignment: TextInput.AlignHCenter
             maximumLength: 80
             onAccepted: {
@@ -150,7 +154,7 @@ Item {
         Icon { anchors.centerIn: parent; name: "check"; size: 12; color: "#172238" }
     }
 
-    // Hover actions
+    // Hover actions (in the menu on phones)
     Row {
         id: actions
         anchors.top: parent.top
@@ -158,7 +162,7 @@ Item {
         anchors.margins: 8
         spacing: 4
         opacity: (root.hovered || root.activeFocus) && !root.renaming ? 1 : 0
-        visible: opacity > 0
+        visible: opacity > 0 && !Shell.compact
         Behavior on opacity { NumberAnimation { duration: Theme.hoverMs } }
         HoverHandler { id: actionsHover }
         IconButton {
