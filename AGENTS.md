@@ -22,7 +22,7 @@ native services, but it is never modified, never built or run from here, and nev
 - `tools/export-vectors/` — regenerates vectors from a server checkout (`PANBOORU_DIR`).
 - `packaging/` — launcher entry, Arch package, macOS `Info.plist.in` and the app icon. `icon/Panbooru.icon`
   is the source (open it in Icon Composer). After changing it, update `icon/Panbooru.icns` (copy it from
-  `build/dev/src/app/icon/`), the flat `icon/panbooru.svg` (Linux and the sidebar logo) and `compose/app/src/main/res/drawable/ic_launcher_*.xml`.
+  `build/dev/src/app/icon/`) and the flat `icon/panbooru.svg` (Linux and the sidebar logo).
 - `docs/spec/` — snapshot of product docs; `docs/spec/SOURCE.md` records the source commit.
 - `docs/NATIVE-PLAN.md` is the current plan. `docs/PORT-PLAN.md` and `docs/WORK-PACKAGES.md` are historical.
 
@@ -119,27 +119,6 @@ Import a legacy library (read-only against the source; run against a copy first)
 ```bash
 ./build/dev/tools/import-legacy/import-legacy --from <legacy data dir> --to <new data dir> [--verify-only] [--copy]
 ```
-
-## Compose app (experiment)
-
-`compose/` is a separate Gradle project: a pure Kotlin/Jetpack Compose Android app with no Qt and
-no C++ (design: `docs/superpowers/specs/2026-12-08-compose-app-design.md`). Modules: `core` (pure
-Kotlin ports of `src/core`, no Android imports), `store` (bundled SQLite, the migrations copied from
-`src/store/migrations.cpp`, one writer and one reader; no Compose; its test reads the C++ source via
-the `qtSourceDir` Gradle property), `backend` (network, secrets, Gelbooru source,
-media; no Compose), `app` (Compose UI). Its ports run the same `tests/vectors/*.json`; a failing
-vector is a bug in the port. It needs `JAVA_HOME` (JDK 21) and the Android SDK in
-`compose/local.properties` (`sdk.dir=...`, not committed):
-
-```bash
-cd compose && ./gradlew :core:test :store:testDebugUnitTest :backend:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
-```
-
-The library lives in the app's `filesDir`: `library.sqlite`, `originals/` and `cover-previews/`, as
-on desktop. App unit tests run offline (`OfflineTestApp`): any network lookup fails the test.
-
-Install with `adb install -r compose/app/build/outputs/apk/debug/app-debug.apk` (package
-`org.panbooru.compose`, installable next to the Qt build).
 
 ## Invariants
 
