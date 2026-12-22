@@ -397,6 +397,15 @@ FocusScope {
     }
 
     Component {
+        id: showGeneralButton
+        PbButton {
+            objectName: "showGeneral"
+            text: qsTr("Show General")
+            onClicked: searchRow.showGeneral()
+        }
+    }
+
+    Component {
         id: galleryComponent
         Gallery {
             posts: view.posts
@@ -411,6 +420,7 @@ FocusScope {
             revealed: view.revealed
             onRevealRequested: id => view.reveal(id)
             emptyText: view.emptyText
+            emptyAction: view.safeFilterEmpty ? showGeneralButton : null
             onOpenPost: i => view.openViewer(i)
             onRetry: view.reload()
             onScrolled: (top, dy) => view.onScrolled(top, dy)
@@ -478,6 +488,7 @@ FocusScope {
 
             SearchRow {
                 id: searchRow
+                objectName: "collectionSearch"
                 Layout.fillWidth: true
                 Layout.preferredHeight: implicitHeight
                 showSaveSearch: false

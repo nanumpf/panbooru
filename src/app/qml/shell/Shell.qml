@@ -79,6 +79,11 @@ QtObject {
             sidebarVisible = !sidebarVisible;
     }
 
+    /** Larger (positive) or smaller thumbnails, in steps of 15 px within Settings' range. */
+    function resizeThumbnails(steps) {
+        Prefs.rowHeight = Math.max(110, Math.min(300, Prefs.rowHeight + 15 * steps));
+    }
+
     function newSearch() {
         closeDrawer();
         Workspace.startSearch();

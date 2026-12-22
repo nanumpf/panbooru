@@ -742,21 +742,23 @@ private slots:
         QCOMPARE(orders->property("hoveredName").toString(), "Highest score");
     }
 
-    // Until the filter list exists: the item's popover, or one at the filter button.
+    // Posted's editor shows the message: the item's popover when pinned, else the list's section.
     void invertedDatesOpenPosted()
     {
         for (const bool pinned : {true, false}) {
             pin(pinned ? QStringList{"posted"} : QStringList{});
-            QQuickItem *r = row();
+            QQuickItem *r = listRow();
             r->setProperty("draftFrom", "2026-02-01");
             r->setProperty("draftTo", "2026-01-01");
             QVERIFY(drawn(r));
             QSignalSpy spy(r, SIGNAL(search(QString,QVariant)));
             QVERIFY(QMetaObject::invokeMethod(r, "submit"));
-            QObject *pop = popup(r, pinned ? "postedItemPop" : "datePop");
+            QObject *pop = popup(r, pinned ? "postedItemPop" : "filterList");
             QTRY_VERIFY(opened(pop));
             QCOMPARE(pop->property("anchor").value<QQuickItem *>(),
                      one(r, pinned ? "barItem_posted" : "filterButton"));
+            QCOMPARE(section(r), pinned ? QString() : QString("posted"));
+            QVERIFY(!opened(popup(r, "datePop")));
             QCOMPARE(spy.size(), 0);
         }
     }
@@ -771,7 +773,7 @@ private slots:
             r->setProperty("draftFrom", "2026-02-01");
             r->setProperty("draftTo", "2026-01-01");
             QVERIFY(drawn(r));
-            QObject *pop = popup(r, pinned ? "postedItemPop" : "datePop");
+            QObject *pop = popup(r, pinned ? "postedItemPop" : "filterList");
             QQuickItem *search = one(r, "searchButton");
             click(search);
             QTRY_VERIFY(opened(pop));
@@ -798,6 +800,126 @@ private slots:
         QTRY_VERIFY(opened(menu));
         QTest::keyClick(r->window(), Qt::Key_Escape);
         QVERIFY(one(r, "barItem_booru")->hasActiveFocus());
+    }
+
+    // ---- entry points ----------------------------------------------------------------------
+
+    void chooseABooruOpensTheSection()
+    {
+        for (const bool pinned : {true, false}) {
+            pin(pinned ? QStringList{"booru"} : QStringList{});
+            QQuickItem *r = listRow();
+            r->setProperty("boorus", twoBoorus());
+            QVERIFY(drawn(r));
+            QVERIFY(QMetaObject::invokeMethod(r, "openBooruMenu"));
+            QObject *pop = popup(r, pinned ? "booruMenu" : "filterList");
+            QTRY_VERIFY(opened(pop));
+            QCOMPARE(section(r), pinned ? QString() : QString("booru"));
+            QCOMPARE(opened(popup(r, "booruMenu")), pinned);
+            // Escape gives the focus back.
+            QVERIFY(drawn(r));
+            key(r, Qt::Key_Escape);
+            if (!pinned)
+                key(r, Qt::Key_Escape);
+            QTRY_VERIFY(!pop->property("visible").toBool());
+            QVERIFY(pinned ? one(r, "barItem_booru")->hasActiveFocus()
+                           : r->property("inputItem").value<QQuickItem *>()->hasActiveFocus());
+        }
+    }
+
+    void failedBooruOpensTheSection()
+    {
+        for (const bool pinned : {true, false}) {
+            pin(pinned ? QStringList{"booru"} : QStringList{});
+            QQuickItem *r = listRow();
+            r->setProperty("boorus", twoBoorus());
+            r->setProperty("multi", true);
+            r->setProperty("booruStates",
+                           QVariantList{QVariantMap{{"id", "safebooru"}, {"state", "failed"}}});
+            QVERIFY(drawn(r));
+            QQuickItem *failed = nullptr;
+            for (QQuickItem *item : all(r, "failedBooru"))
+                if (item->isVisible())
+                    failed = item;
+            QVERIFY(failed);
+            QObject *pop = popup(r, pinned ? "booruMenu" : "filterList");
+            click(failed);
+            QTRY_VERIFY(opened(pop));
+            QCOMPARE(section(r), pinned ? QString() : QString("booru"));
+            // Again right after a press beside the panel closed it.
+            QTest::mouseClick(r->window(), Qt::LeftButton, {}, {5, 690});
+            QVERIFY(!opened(pop));
+            QTRY_VERIFY(!pop->property("visible").toBool()); // faded out, well within 400 ms
+            click(failed);
+            QTRY_VERIFY(opened(pop));
+            QCOMPARE(section(r), pinned ? QString() : QString("booru"));
+        }
+    }
+
+    // No booru filter (the view's booru is the default and the only usable one): "Choose a booru"
+    // still shows what there is; other missing filters open nothing.
+    void missingFiltersOpenNothingElse()
+    {
+        QQuickItem *r = listRow();
+        r->setProperty("showDates", false);
+        QVERIFY(drawn(r));
+        const auto open = [r](const char *key) {
+            QVERIFY(QMetaObject::invokeMethod(r, "openFilterSection", Q_ARG(QVariant, key)));
+        };
+        open("posted");
+        open("booru"); // no boorus at all
+        QVERIFY(!r->property("menuOpen").toBool());
+        r->setProperty("boorus", twoBoorus().mid(0, 1));
+        QVERIFY(!list(r, "filterKeys").contains("booru"));
+        open("booru");
+        QTRY_VERIFY(opened(popup(r, "booruMenu")));
+        QVERIFY(!opened(popup(r, "filterList")));
+    }
+
+    void compactEntryPointsOpenPopovers()
+    {
+        pin({"booru", "posted"});
+        auto *w = window("Component.onCompleted: Shell.window = this\n"
+                         "Component.onDestruction: Shell.window = null\n" + rowQml());
+        QQuickItem *r = one(w->contentItem(), "row");
+        w->setWidth(500);
+        r->setWidth(480);
+        QTRY_COMPARE(list(r, "barKeys"), QStringList());
+        r->setProperty("boorus", twoBoorus());
+        QVERIFY(drawn(r));
+        QVERIFY(QMetaObject::invokeMethod(r, "openBooruMenu"));
+        QObject *menu = popup(r, "booruMenu");
+        QTRY_VERIFY(opened(menu));
+        QCOMPARE(menu->property("anchor").value<QQuickItem *>(), one(r, "filterButton"));
+        QVERIFY(QMetaObject::invokeMethod(menu, "closeExplicit"));
+        r->setProperty("draftFrom", "2026-02-01");
+        r->setProperty("draftTo", "2026-01-01");
+        QVERIFY(QMetaObject::invokeMethod(r, "submit"));
+        QObject *dates = popup(r, "datePop");
+        QTRY_VERIFY(opened(dates));
+        QCOMPARE(dates->property("anchor").value<QQuickItem *>(), one(r, "filterButton"));
+        QVERIFY(!opened(popup(r, "filterList")));
+    }
+
+    // ---- thumbnail size --------------------------------------------------------------------
+
+    void thumbnailStepsStayInRange()
+    {
+        auto *w = window("function step(rowHeight: int, steps: int): int {\n"
+                         "    Prefs.rowHeight = rowHeight; Shell.resizeThumbnails(steps);\n"
+                         "    return Prefs.rowHeight }\n");
+        const auto step = [w](int rowHeight, int steps) {
+            int result = 0;
+            if (!QMetaObject::invokeMethod(w, "step", Q_RETURN_ARG(int, result),
+                                           Q_ARG(int, rowHeight), Q_ARG(int, steps)))
+                qFatal("cannot call step");
+            return result;
+        };
+        QCOMPARE(step(190, 1), 205);
+        QCOMPARE(step(190, -1), 175);
+        QCOMPARE(step(295, 1), 300);
+        QCOMPARE(step(110, -1), 110);
+        step(190, 0);
     }
 
     void narrowBarHidesCountThenItems()

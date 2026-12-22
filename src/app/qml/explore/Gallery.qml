@@ -7,7 +7,7 @@ import Panbooru
 // Properties: posts (array of post maps), source ("gelbooru" | "favorites" | "album"), albumId,
 //   selectionKey (view or album id owning the selection), viewId (view that may hold a target
 //   album; defaults to selectionKey), loading, exhausted, errorText, emptyText (shown instead of
-//   the grid when there are no posts and nothing is loading), rowHeight, header (Component shown
+//   the grid when there are no posts and nothing is loading), emptyAction (under it), rowHeight, header (Component shown
 //   above the rows), headerHeight (blank space above the rows for an overlay, e.g. the floating
 //   search row), scope (applied query map for whole-query selection, see Selection.selectLoaded),
 //   lastViewedId (tile that gets the last-viewed badge), progressTracking (an album is armed: the
@@ -48,6 +48,8 @@ Item {
     property bool exhausted: false
     property string errorText: ""
     property string emptyText: ""
+    /// Shown under emptyText: a button that leads out of the empty state.
+    property Component emptyAction: null
     property int rowHeight: Prefs.rowHeight
     property Component header: null
     property real headerHeight: 0
@@ -803,6 +805,12 @@ Item {
             color: root.errorText !== "" ? Theme.text : Theme.textFaint
             font.pixelSize: 15
             font.family: Theme.fontFamily
+        }
+        Loader {
+            anchors.horizontalCenter: parent.horizontalCenter
+            active: root.errorText === "" && root.emptyAction !== null
+            visible: active
+            sourceComponent: root.emptyAction
         }
         PbButton {
             visible: root.errorText !== ""

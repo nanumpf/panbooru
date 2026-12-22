@@ -47,9 +47,12 @@ import Panbooru
 // `leftOutToggled(id, leftOut)` and `booruRetried(id)`.
 //
 // `multi`, `leftOut` and `booruStates` (ExploreSearch.booruStates) are the view's. With `multi`
-// each failed booru stands crossed out left of the items (a click opens the menu), suggestions and
+// each failed booru stands crossed out left of the items (a click opens the booru choice),
+// suggestions and
 // tag colors are the default booru's, and there is no "select all" (it would stand for the whole
 // search).
+//
+// What points at a filter from outside the bar calls openFilterSection(key).
 //
 // `tagMatches` (ExploreSearch.tagMatches): with `multi`, resting the pointer on one of its tags in
 // the query opens TagMatchCard below it. A correction made there emits `tagMatchEdited(booru, name,
@@ -543,19 +546,42 @@ Item {
         }
     }
 
-    /// Opens the booru menu at the Booru item, or at the filter button without one (the "Choose a
-    /// booru" button of an unavailable booru's empty state, a failed booru).
-    function openBooruMenu() {
-        if (booruPop.opened)
-            return;
+    /// Shows where a filter is set, for what points at it from outside the bar (a failed booru,
+    /// an empty state, inverted dates): its item's popover, else its section of the filter list. In
+    /// the compact layout, which has no list, its popover at the filter button.
+    function openFilterSection(key) {
         dismissed = true;
-        if (barKeys.indexOf("booru") >= 0) {
-            openItem("booru");
+        if (filterKeys.indexOf(key) < 0) {
+            // No booru filter (the view is on the default, the only usable booru): the menu still
+            // shows what there is to choose.
+            if (key === "booru" && (boorus || []).length > 0)
+                _openAtFilterButton(booruPop);
+        } else if (filterList.opened) {
+            filterList.openWith(filterButton, key);
+        } else if (barKeys.indexOf(key) >= 0) {
+            openItem(key);
+        } else if (Shell.compact) {
+            if (key === "posted")
+                today = MediaLogic.today();
+            _openAtFilterButton({ rating: ratingPop, media: mediaPop, posted: datePop,
+                                  order: sortPop, booru: booruPop }[key]);   // not Blacklist
         } else {
-            // It only stands at the filter button: Escape gives focus back to the query.
-            booruPop.opener = input;
-            booruPop.openFor(filterButton);
+            filterList.openWith(filterButton, key);
         }
+    }
+
+    function _openAtFilterButton(pop) {
+        if (!pop || pop.opened)
+            return;
+        // The booru menu only stands at the filter button: Escape gives focus back to the query.
+        if (pop === booruPop)
+            booruPop.opener = input;
+        pop.openFor(filterButton);
+    }
+
+    /// The "Choose a booru" button of an unavailable booru's empty state, and a failed booru.
+    function openBooruMenu() {
+        openFilterSection("booru");
     }
 
     /// Opens (or closes) the booru menu at `anchor`, which opened it and gets the focus back on
@@ -732,14 +758,8 @@ Item {
             draft = value;
         }
         if (showDates && datesInverted) {
-            dismissed = true;
             booruPop.closeExplicit();
-            if (filterList.opened)
-                filterList.openWith(filterButton, "posted");
-            else if (barKeys.indexOf("posted") >= 0)
-                openItem("posted");
-            else if (!datePop.opened)
-                datePop.openFor(filterButton);
+            openFilterSection("posted");
             return;
         }
         // The booru menu and the filter list stay: their choices search while they are open.

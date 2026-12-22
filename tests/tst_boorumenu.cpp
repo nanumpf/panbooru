@@ -33,6 +33,7 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
+#include <QQmlListReference>
 #include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -689,16 +690,20 @@ private slots:
 
     void escapeFromTheFieldReturnsToTheQuery()
     {
-        // Opened by the page ("Choose a booru") with nothing pinned, it stands at the filter button:
+        // Asked by the page ("Choose a booru") with nothing pinned, the filter list opens at Booru:
         // focus goes back to the query.
         QQuickItem *r = row(threeBoorus(), "rule34.xxx");
         QVERIFY(QMetaObject::invokeMethod(r, "togglePin", Q_ARG(QVariant, "booru")));
         QVERIFY(!booruItem(r)->isVisible());
         QVERIFY(drawn(r));
-        open(r);
-        QCOMPARE(menuOf(r)->property("anchor").value<QQuickItem *>(), itemNamed(r, "filterButton"));
+        QObject *list = r->findChild<QObject *>("filterList");
+        QVERIFY(QMetaObject::invokeMethod(r, "openBooruMenu"));
+        QTRY_VERIFY(list->property("opened").toBool());
+        QCOMPARE(list->property("openSection").toString(), "booru");
+        QVERIFY(drawn(r));
+        QTest::keyClick(r->window(), Qt::Key_Escape); // the section
         QTest::keyClick(r->window(), Qt::Key_Escape);
-        QTRY_VERIFY(!menuOf(r)->property("visible").toBool());
+        QTRY_VERIFY(!list->property("visible").toBool());
         QVERIFY(r->property("inputItem").value<QQuickItem *>()->hasActiveFocus());
         // The booru item after it: back to the item.
         QVERIFY(QMetaObject::invokeMethod(r, "togglePin", Q_ARG(QVariant, "booru")));
@@ -2251,6 +2256,135 @@ private slots:
 
         m_made.clear();
         QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("tbib.org")).ok);
+    }
+
+    // A safe workspace and a view whose own rating filter has no General: the empty state offers
+    // to add it, on Explore and in a collection.
+    void showGeneralLeavesTheEmptySafeFilter()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        waitForBoorus(*m_backend);
+        WorkspaceController *workspace = m_context->workspace();
+        const QString before = workspace->currentId();
+        workspace->createWorkspace("Safe filter", true);
+        QTRY_VERIFY(workspace->currentId() != before && workspace->phase() == "ready");
+        const QVariantMap explicitOnly{{"rating", QStringList{"Explicit"}},
+                                       {"media", QVariantList{}},
+                                       {"sort", "Newest"}};
+        for (const bool explore : {true, false}) {
+            QObject *root = make(
+                "Window { width: 1200; height: 900; visible: true\n" +
+                QByteArray(explore ? "ExplorePage { objectName: 'page'; anchors.fill: parent } }"
+                                   : "Component.onCompleted: Router.go('favorites', {})\n"
+                                     "CollectionView { objectName: 'page'; anchors.fill: parent\n"
+                                     "  kind: 'favorites'; route: Router.params } }"));
+            auto *window = qobject_cast<QQuickWindow *>(root);
+            QVERIFY(QTest::qWaitForWindowExposed(window));
+            auto *page = root->findChild<QQuickItem *>("page");
+            auto *row = root->findChild<QQuickItem *>(explore ? "searchRow" : "collectionSearch");
+            QVERIFY(row);
+            if (explore) {
+                QTRY_VERIFY(page->property("ready").toBool());
+                QVERIFY(QMetaObject::invokeMethod(page, "runSearch", Q_ARG(QVariant, "narwhal"),
+                                                  Q_ARG(QVariant, explicitOnly)));
+            } else {
+                QVERIFY(QMetaObject::invokeMethod(
+                    page, "search", Q_ARG(QVariant, ""), Q_ARG(QVariant, "Date added"),
+                    Q_ARG(QVariant, QStringList{"Explicit"}), Q_ARG(QVariant, QVariantList{})));
+            }
+            const QString message = "This filter has no General ratings, and this is a safe workspace.";
+            QTRY_VERIFY(shownTexts(page).contains(message));
+            const auto button = [page] {
+                QQuickItem *found = nullptr;
+                collect(page, [&](QQuickItem *i) {
+                    if (i->objectName() == QLatin1String("showGeneral") && i->isVisible())
+                        found = i;
+                });
+                return found;
+            };
+            QTRY_VERIFY(button());
+            QCOMPARE(button()->property("text").toString(), "Show General");
+            QVERIFY(drawn(page));
+            click(button());
+            QTRY_VERIFY(!button());
+            QTRY_VERIFY(!shownTexts(page).contains(message));
+            QCOMPARE(row->property("draftRating").toStringList(),
+                     (QStringList{"General", "Explicit"}));
+            m_made.clear();
+        }
+    }
+
+    // The View menu's two entries, and Ctrl+= for Ctrl++ (layouts where + needs Shift). The keys of
+    // the native menu itself can't be pressed here.
+    void thumbnailViewMenuAndKeys()
+    {
+        waitForBoorus(*m_backend);
+        // Offscreen has no native menu; the items are still there.
+        QTest::ignoreMessage(QtCriticalMsg, QRegularExpression("No native Menu implementation"));
+        QQmlComponent component(m_engine.get());
+        component.loadFromModule("Panbooru", "Main");
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *main = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(main);
+        main->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(main));
+        WorkspaceController *workspace = m_context->workspace();
+        if (workspace->phase() != "ready")
+            workspace->createWorkspace("Keys", false);
+        QTRY_COMPARE(workspace->phase(), "ready");
+
+        const auto singleton = [this](const char *name) {
+            auto *found = m_engine->singletonInstance<QObject *>("Panbooru", name);
+            if (!found)
+                qFatal("no %s", name);
+            return found;
+        };
+        QObject *prefs = singleton("Prefs");
+        QObject *shell = singleton("Shell");
+        QObject *shortcuts = singleton("Shortcuts");
+        const auto size = [prefs] { return prefs->property("rowHeight").toInt(); };
+        const auto item = [&](const QString &text) {
+            for (QObject *bar : object->findChildren<QObject *>()) {
+                if (!bar->inherits("QQuickLabsPlatformMenuBar"))
+                    continue;
+                const QQmlListReference menus(bar, "menus");
+                for (qsizetype m = 0; m < menus.count(); ++m) {
+                    const QQmlListReference items(menus.at(m), "items");
+                    for (qsizetype i = 0; i < items.count(); ++i)
+                        if (items.at(i)->property("text").toString() == text)
+                            return items.at(i);
+                }
+            }
+            qFatal("no menu item %s", qPrintable(text));
+        };
+        QObject *larger = item("Larger thumbnails");
+        QObject *smaller = item("Smaller thumbnails");
+
+        prefs->setProperty("rowHeight", 190);
+        QCOMPARE(larger->property("shortcut").toString(), "Ctrl++");
+        QCOMPARE(smaller->property("shortcut").toString(), "Ctrl+-");
+        QTRY_VERIFY(larger->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(larger, "triggered"));
+        QCOMPARE(size(), 205);
+        QVERIFY(QMetaObject::invokeMethod(smaller, "triggered"));
+        QCOMPARE(size(), 190);
+        QTest::keyClick(main, Qt::Key_Equal, Qt::ControlModifier);
+        QCOMPARE(size(), 205);
+
+        shell->setProperty("viewerCovers", true);
+        QVERIFY(!larger->property("enabled").toBool());
+        QVERIFY(!smaller->property("enabled").toBool());
+        QTest::keyClick(main, Qt::Key_Equal, Qt::ControlModifier);
+        QCOMPARE(size(), 205);
+        shell->setProperty("viewerCovers", false);
+
+        // Settings records a shortcut: the keys are its own.
+        shortcuts->setProperty("capturing", true);
+        QCOMPARE(larger->property("shortcut").toString(), QString());
+        QTest::keyClick(main, Qt::Key_Equal, Qt::ControlModifier);
+        QCOMPARE(size(), 205);
+        shortcuts->setProperty("capturing", false);
     }
 
     // A tag corrected on its card: stored, and the view is searched again with it at once.

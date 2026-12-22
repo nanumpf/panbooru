@@ -695,6 +695,7 @@ Item {
         emptyText: page.booruProblem ? "" : results.settledKey !== page.viewId + ":" + Workspace.activeView.query ? ""
                    : page.safeFilterEmpty ? qsTr("This filter has no General ratings, and this is a safe workspace.")
                    : qsTr("No results")
+        emptyAction: page.safeFilterEmpty ? showGeneralButton : null
         headerHeight: page.rowTop + search.height + 14
         lastViewedId: page.viewerCovers ? "" : page.lastViewedId
         progressTracking: page.tracking
@@ -714,6 +715,15 @@ Item {
     }
 
     DownloadSheet { id: downloadSheet }
+
+    Component {
+        id: showGeneralButton
+        PbButton {
+            objectName: "showGeneral"
+            text: qsTr("Show General")
+            onClicked: search.showGeneral()
+        }
+    }
 
     // The view's booru can't search (switched off, removed, unusable here) or can't run this
     // search: the normal empty state says so, with a way to pick another booru. A safe workspace

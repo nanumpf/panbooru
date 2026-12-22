@@ -26,6 +26,15 @@ ApplicationWindow {
     // select-all/undo.
     readonly property bool menuReady: booted && Workspace.phase === "ready"
 
+    readonly property bool thumbnailsResizable: menuReady && !Shell.viewerCovers
+
+    // "+" needs Shift on many layouts: Ctrl+= is Ctrl++ too (a menu item takes one shortcut).
+    Shortcut {
+        sequence: "Ctrl+="
+        enabled: window.thumbnailsResizable && !Shortcuts.capturing
+        onActivated: Shell.resizeThumbnails(1)
+    }
+
     // While Settings records a shortcut, the menu gives up its accelerators: a native key
     // equivalent fires before any QML key handler and would swallow the combination.
     function accel(sequence) {
@@ -102,6 +111,20 @@ ApplicationWindow {
                 enabled: window.menuReady
                 onTriggered: Shell.toggleSidebar()
             }
+            Platform.MenuSeparator {}
+            Platform.MenuItem {
+                text: qsTr("Larger thumbnails")
+                shortcut: window.accel("Ctrl++")
+                enabled: window.thumbnailsResizable
+                onTriggered: Shell.resizeThumbnails(1)
+            }
+            Platform.MenuItem {
+                text: qsTr("Smaller thumbnails")
+                shortcut: window.accel("Ctrl+-")
+                enabled: window.thumbnailsResizable
+                onTriggered: Shell.resizeThumbnails(-1)
+            }
+            Platform.MenuSeparator {}
             Platform.MenuItem {
                 text: window.visibility === Window.FullScreen ? qsTr("Exit Full Screen") : qsTr("Enter Full Screen")
                 shortcut: window.accel(Qt.platform.os === "osx" ? "Ctrl+Meta+F" : "F11")
