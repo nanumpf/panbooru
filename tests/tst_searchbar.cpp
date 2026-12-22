@@ -16,6 +16,7 @@
 #include <QTemporaryDir>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <memory>
 
@@ -260,6 +261,72 @@ class TstSearchBar : public QObject
     {
         QTest::keyClick(item->window(), k, modifiers);
     }
+    // ---- motion ---
+
+    QObject *motion() { return m_engine->singletonInstance<QObject *>("Panbooru", "Motion"); }
+
+    /// Calls `sample` after every frame, up to and including the first one after which `done`.
+    static bool sampleUntil(QQuickWindow *w, const std::function<void()> &sample,
+                            const std::function<bool()> &done)
+    {
+        // In the signal: this is what the frame shows, before animations go on (basic render loop).
+        bool finished = false;
+        const auto connection = QObject::connect(w, &QQuickWindow::frameSwapped, w, [&] {
+            if (finished)
+                return;
+            sample();
+            finished = done();
+            w->update();
+        });
+        w->update();
+        const bool ok = QTest::qWaitFor([&] { return finished; }, 3000);
+        QObject::disconnect(connection);
+        return ok;
+    }
+    /// `values` go one way only (within `back`), stop in at least `stops` places in between, and end
+    /// without a step: the last one that differs from the final value is less than 1 px from it.
+    static bool glides(const QList<qreal> &values, int stops = 3, qreal back = 0.01)
+    {
+        const qreal from = values.first(), to = values.last();
+        const qreal dir = to > from ? 1 : -1;
+        int between = 0;
+        qreal before = from;
+        qreal lastMoving = from;
+        for (const qreal v : values) {
+            if ((v - before) * dir < -back)
+                return false;
+            before = v;
+            if (std::abs(v - to) > 0.001) {
+                lastMoving = v;
+                between += std::abs(v - from) > 0.001;
+            }
+        }
+        return between >= stops && std::abs(lastMoving - to) < 1;
+    }
+    static QByteArray text(const QList<qreal> &values)
+    {
+        QByteArray out;
+        for (const qreal v : values)
+            out += QByteArray::number(v, 'g', 10) + ' ';
+        return out;
+    }
+    /// Whether every item of the bar is at rest: `keys` at full width, the others gone.
+    static bool atRest(QQuickItem *r, const QStringList &keys)
+    {
+        for (const char *key : {"rating", "media", "posted", "order", "booru", "blacklist"}) {
+            QQuickItem *item = one(r, QByteArray("barItem_") + key);
+            const qreal full = keys.contains(QLatin1String(key)) ? item->implicitWidth() : 0;
+            if (item->width() != full || item->isVisible() != (full > 0) ||
+                item->isEnabled() != (full > 0) || (full == 0 && item->parentItem()->width() != 0))
+                return false;
+        }
+        return true;
+    }
+
+    static qreal spread(QQuickItem *list, const char *key)
+    {
+        return filterRow(list, key)->property("spread").toReal();
+    }
     static QVariantList twoBoorus()
     {
         return {QVariantMap{{"id", "gelbooru"}, {"name", "Gelbooru"}},
@@ -269,6 +336,7 @@ class TstSearchBar : public QObject
 private slots:
     void initTestCase()
     {
+        qputenv("QSG_RENDER_LOOP", "basic"); // frames on this thread, see sampleUntil
         // Keep the pins out of the user's settings.
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
@@ -451,6 +519,7 @@ private slots:
             QVERIFY(all(r, gone).isEmpty());
         // The filters keep their fixed order, then the filter button and Search.
         call(r, "togglePin", "media");
+        QTRY_VERIFY(atRest(r, {"rating", "media", "order"}));
         QVERIFY(drawn(r));
         const QList<QQuickItem *> order{one(r, "barItem_rating"), one(r, "barItem_media"),
                                         one(r, "barItem_order"), one(r, "filterButton"),
@@ -587,6 +656,7 @@ private slots:
         pin({"rating", "order", "blacklist"});
         QQuickItem *r = row();
         r->setProperty("blacklistState", "on");
+        QTRY_VERIFY(atRest(r, {"rating", "order", "blacklist"}));
         QVERIFY(drawn(r));
         QQuickItem *item = one(r, "barItem_blacklist");
         QCOMPARE(one(item, "barIcon")->property("name").toString(), "eye");
@@ -1713,10 +1783,8 @@ private slots:
         r->setProperty("draftSort", "Random");
         QVERIFY(rests("shuffle"));
 
-        auto *motion = m_engine->singletonInstance<QObject *>("Panbooru", "Motion");
-        QVERIFY(motion);
-        motion->setProperty("forceReduced", false);
-        const bool animated = !motion->property("reduced").toBool(); // the system's setting
+        motion()->setProperty("forceReduced", false);
+        const bool animated = !motion()->property("reduced").toBool(); // the system's setting
         r->setProperty("draftSort", "Highest score");
         if (animated) {
             QVERIFY(glyph->isVisible());
@@ -1752,6 +1820,501 @@ private slots:
         r->setVisible(false);
         r->setVisible(true);
         QVERIFY(rests("shuffle"));
+    }
+
+    // ---- motion ----------------------------------------------------------------------------
+
+#define NEEDS_MOTION()                                                                             \
+    if (motion()->property("reduced").toBool())                                                    \
+    QSKIP("the system asks for reduced motion")
+
+    void barItemLeavesWithoutAJump()
+    {
+        NEEDS_MOTION();
+        QQuickItem *r = row();
+        r->setProperty("resultTotal", 42);
+        QVERIFY(drawn(r));
+        QQuickItem *order = one(r, "barItem_order"), *rating = one(r, "barItem_rating");
+        QQuickItem *filters = one(r, "filterButton"), *count = one(r, "resultTotal");
+        const qreal filtersX = sceneX(filters), ratingX = sceneX(rating), countX = sceneX(count);
+        r->setProperty("draftSort", "Random"); // counts in the badge at once
+        call(r, "togglePin", "order");
+        QCOMPARE(r->property("badgeCount").toInt(), 1);
+        QVERIFY(order->isVisible());
+        QVERIFY(!order->isEnabled());
+        QList<qreal> filterXs, ratingXs, countXs;
+        QVERIFY(sampleUntil(
+            r->window(),
+            [&] {
+                filterXs << sceneX(filters);
+                ratingXs << sceneX(rating);
+                countXs << sceneX(count);
+            },
+            [&] { return !order->isVisible(); }));
+        ratingXs.prepend(ratingX);
+        countXs.prepend(countX);
+        for (const qreal x : filterXs)
+            QVERIFY2(std::abs(x - filtersX) < 0.01, text(filterXs));
+        QVERIFY2(glides(ratingXs), text(ratingXs));
+        QVERIFY2(glides(countXs), text(countXs));
+        QCOMPARE(ratingXs.last(), ratingX + 32);
+        QCOMPARE(countXs.last(), countX + 32);
+        QVERIFY(drawn(r)); // that was the resting layout
+        QCOMPARE(sceneX(rating), ratingXs.last());
+        QCOMPARE(sceneX(count), countXs.last());
+    }
+
+    void barItemEntersFromZero()
+    {
+        NEEDS_MOTION();
+        QQuickItem *r = row();
+        QVERIFY(drawn(r));
+        QQuickItem *media = one(r, "barItem_media"), *rating = one(r, "barItem_rating");
+        const qreal ratingX = sceneX(rating);
+        QList<qreal> widths, ratingXs;
+        call(r, "togglePin", "media");
+        QVERIFY(media->width() < 1);
+        QVERIFY(sampleUntil(
+            r->window(), [&] { widths << media->width(); ratingXs << sceneX(rating); },
+            [&] { return media->width() == media->implicitWidth(); }));
+        QVERIFY(media->implicitWidth() > 30);
+        widths.prepend(0);
+        ratingXs.prepend(ratingX);
+        QVERIFY2(glides(widths), text(widths));
+        QVERIFY2(glides(ratingXs), text(ratingXs));
+        QCOMPARE(ratingXs.last(), ratingX - media->implicitWidth() - 2);
+        QCOMPARE(media->parentItem()->opacity(), 1.0);
+        QVERIFY(!media->clip());
+    }
+
+    void narrowingIsInstant()
+    {
+        QQuickItem *r = row();
+        QVERIFY(drawn(r));
+        QVERIFY(atRest(r, {"rating", "order"}));
+        r->setWidth(260);
+        QCOMPARE(list(r, "barKeys"), QStringList());
+        QVERIFY(atRest(r, {}));
+        r->setWidth(860);
+        QVERIFY(atRest(r, {"rating", "order"}));
+        // Also in the middle of a change.
+        QVERIFY(drawn(r));
+        call(r, "togglePin", "media");
+        r->setWidth(260);
+        QVERIFY(atRest(r, {}));
+    }
+
+    // One pin too many for the row: all items go at once, and are back at once.
+    void pinThatDoesNotFitIsInstant()
+    {
+        QQuickItem *r = row();
+        r->setWidth(r->property("bareWidth").toReal() + r->property("pinnedWidth").toReal() + 10);
+        QVERIFY(drawn(r));
+        QVERIFY(atRest(r, {"rating", "order"}));
+        call(r, "togglePin", "media");
+        QVERIFY(atRest(r, {}));
+        QVERIFY(drawn(r));
+        call(r, "togglePin", "media");
+        QVERIFY(atRest(r, {"rating", "order"}));
+    }
+
+    // The query keeps its 120 px while an item goes; the count comes when there is room for it.
+    void countWaitsForTheLeavingItem()
+    {
+        NEEDS_MOTION();
+        QQuickItem *r = row();
+        r->setProperty("resultTotal", 42);
+        r->setWidth(r->property("bareWidth").toReal() + r->property("pinnedWidth").toReal() +
+                    r->property("countWidth").toReal() - 1);
+        QVERIFY(drawn(r));
+        QQuickItem *count = one(r, "resultTotal"), *order = one(r, "barItem_order");
+        QQuickItem *query = r->property("inputItem").value<QQuickItem *>()->parentItem()->parentItem();
+        QVERIFY(!count->isVisible());
+        call(r, "togglePin", "order");
+        QList<qreal> widths;
+        QList<bool> shown;
+        QVERIFY(sampleUntil(
+            r->window(), [&] { widths << query->width(); shown << (count->isVisible() && order->isVisible()); },
+            [&] { return !order->isVisible(); }));
+        QVERIFY2(*std::ranges::min_element(widths) >= 120, text(widths));
+        QVERIFY(!shown.contains(true));
+        QVERIFY(count->isVisible());
+    }
+
+    // Another view's filters are there at once; a filter that comes in the same view slides in.
+    void switchingTheViewIsInstant()
+    {
+        pin({"rating", "blacklist"});
+        QQuickItem *r = row();
+        r->setProperty("viewKey", "a");
+        QVERIFY(drawn(r));
+        QVERIFY(atRest(r, {"rating"}));
+        for (const bool viewFirst : {true, false}) {
+            const char *state = viewFirst ? "on" : "";
+            if (viewFirst)
+                r->setProperty("viewKey", "b");
+            r->setProperty("blacklistState", state);
+            if (!viewFirst)
+                r->setProperty("viewKey", "a");
+            QVERIFY(atRest(r, viewFirst ? QStringList{"rating", "blacklist"} : QStringList{"rating"}));
+            QVERIFY(drawn(r));
+        }
+        NEEDS_MOTION();
+        r->setProperty("blacklistState", "on");
+        QVERIFY(one(r, "barItem_blacklist")->width() < 30);
+        QTRY_VERIFY(atRest(r, {"rating", "blacklist"}));
+        // Out of sight (a selection stands in the row's place) nothing moves.
+        r->setProperty("selecting", true);
+        r->setProperty("blacklistState", "");
+        r->setProperty("selecting", false);
+        QVERIFY(atRest(r, {"rating"}));
+    }
+
+    void leavingItemGivesUpTheFocus()
+    {
+        QQuickItem *r = row();
+        QVERIFY(drawn(r));
+        QQuickItem *order = one(r, "barItem_order"), *filters = one(r, "filterButton");
+        order->forceActiveFocus(Qt::TabFocusReason);
+        const QPoint place = centerOf(order);
+        call(r, "togglePin", "order");
+        QVERIFY(filters->hasActiveFocus());
+        QTest::mouseClick(r->window(), Qt::LeftButton, {}, place);
+        QVERIFY(!opened(popup(r, "orderItemPop")) && !r->property("menuOpen").toBool());
+        QTRY_VERIFY(!order->isVisible());
+        // It had the focus before the list opened: the list keeps the keys, then the button has it.
+        QQuickItem *rating = one(r, "barItem_rating");
+        rating->forceActiveFocus(Qt::TabFocusReason);
+        QQuickItem *list = openList(r);
+        click(one(filterRow(list, "rating"), "filterPin"));
+        QVERIFY(list->isAncestorOf(r->window()->activeFocusItem()));
+        QVERIFY(QMetaObject::invokeMethod(popup(r, "filterList"), "closeExplicit"));
+        QTRY_VERIFY(!popup(r, "filterList")->property("visible").toBool());
+        QVERIFY(filters->hasActiveFocus());
+    }
+
+    void sectionAnimatesAsOne()
+    {
+        NEEDS_MOTION();
+        QQuickItem *r = row();
+        QQuickItem *list = one(openList(r), "filterListContent");
+        QQuickItem *head = header(list, "posted"), *next = filterRow(list, "order");
+        QQuickItem *box = one(filterRow(list, "posted"), "filterBox");
+        QQuickItem *clip = one(filterRow(list, "posted"), "filterSection");
+        QQuickItem *chevron = one(head, "filterChevron");
+        const qreal x = sceneX(head), y = yIn(head, list), nextY = yIn(next, list);
+        const qreal mediaY = yIn(header(list, "media"), list);
+        const qreal ratingY = yIn(header(list, "rating"), list);
+        const qreal top = list->mapToScene({0, 0}).y();
+        // The first time its contents are only just made; then closing, and opening again.
+        for (const bool open : {true, false, true}) {
+            QList<qreal> spreads{spread(list, "posted")}, nextYs{yIn(next, list)}, panel{list->height()};
+            QList<qreal> contents;
+            QByteArray wrong;
+            click(one(head, "filterRowName"));
+            QCOMPARE(section(r), open ? "posted" : "");
+            QVERIFY(std::abs(spread(list, "posted") - spreads.first()) < 0.5);
+            QVERIFY(sampleUntil(
+                r->window(),
+                [&] {
+                    const qreal s = spread(list, "posted");
+                    spreads << s;
+                    nextYs << yIn(next, list);
+                    panel << list->height();
+                    if (s > 0)
+                        contents << clip->height() / s;
+                    if (std::abs(yIn(head, list) - (y + 6 * s)) > 0.5)
+                        wrong += "header y ";
+                    if (sceneX(head) != x)
+                        wrong += "header x ";
+                    if (std::abs(yIn(box, list) - yIn(head, list)) > 0.01)
+                        wrong += "box top ";
+                    if (std::abs(box->opacity() - s) > 0.01 ||
+                        std::abs(chevron->rotation() - 180 * s) > 0.01)
+                        wrong += "box or chevron ";
+                    if (std::abs(yIn(next, list) - (nextY + 12 * s + clip->height())) > 0.01)
+                        wrong += "next row ";
+                    if (yIn(header(list, "media"), list) != mediaY ||
+                        yIn(header(list, "rating"), list) != ratingY ||
+                        list->mapToScene({0, 0}).y() != top)
+                        wrong += "rows above ";
+                },
+                [&] { return spread(list, "posted") == (open ? 1 : 0); }));
+            QVERIFY2(wrong.isEmpty(), wrong);
+            QVERIFY2(glides(nextYs), text(nextYs));
+            QVERIFY2(glides(panel), text(panel));
+            QVERIFY(spreads.size() > 4);
+            // The contents have their size from the first frame on.
+            for (const qreal h : contents)
+                QVERIFY2(std::abs(h - contents.first()) < 0.01, text(contents));
+            const qreal last = nextYs.last(), height = panel.last();
+            QVERIFY(open ? clip->height() > 100 : clip->height() == 0);
+            QVERIFY(drawn(r));
+            QCOMPARE(yIn(next, list), last);
+            QCOMPARE(list->height(), height);
+        }
+    }
+
+    // One section closes while the other opens, and the panel goes straight to its new height.
+    void switchingSectionsIsOneMovement()
+    {
+        NEEDS_MOTION();
+        QQuickItem *r = row();
+        r->setProperty("boorus", twoBoorus());
+        QQuickItem *list = one(openList(r), "filterListContent");
+        click(one(filterRow(list, "posted"), "filterRowName"));
+        QTRY_COMPARE(spread(list, "posted"), 1.0);
+        QVERIFY(drawn(r));
+        QList<qreal> panel{list->height()};
+        qreal worst = 0;
+        click(one(filterRow(list, "booru"), "filterRowName"));
+        QVERIFY(sampleUntil(
+            r->window(),
+            [&] {
+                panel << list->height();
+                worst = qMax(worst, std::abs(spread(list, "posted") + spread(list, "booru") - 1));
+            },
+            [&] { return spread(list, "booru") == 1 && spread(list, "posted") == 0; }));
+        QVERIFY2(worst < 0.01, QByteArray::number(worst));
+        QVERIFY2(glides(panel), text(panel));
+    }
+
+    // In a low window the rows scroll along with the section, without a step either way.
+    void sectionGlidesInALowWindow()
+    {
+        NEEDS_MOTION();
+        QQuickItem *r = row();
+        r->setProperty("blacklistState", "on");
+        r->setProperty("boorus", twoBoorus());
+        r->window()->resize(900, 300);
+        QTRY_COMPARE(r->window()->contentItem()->height(), 300.0);
+        QQuickItem *list = openList(r);
+        QQuickItem *scroll = one(list, "filterListScroll");
+        header(list, "booru")->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(drawn(r));
+        for (const bool open : {true, false}) {
+            QList<qreal> ys{scroll->property("contentY").toReal()};
+            key(r, open ? Qt::Key_Return : Qt::Key_Escape);
+            QVERIFY(sampleUntil(
+                r->window(), [&] { ys << scroll->property("contentY").toReal(); },
+                [&] { return spread(list, "booru") == (open ? 1 : 0); }));
+            // Flickable rounds on the way. Closing, the rows fit again long before the end.
+            QVERIFY2(open ? glides(ys, 3, 0.5) : std::ranges::is_sorted(ys, std::greater<qreal>()),
+                     text(ys));
+            QCOMPARE(ys.last(), open ? 50.5 : 0.0);
+            QVERIFY(drawn(r));
+            QCOMPARE(scroll->property("contentY").toReal(), ys.last());
+            QVERIFY(inView(header(list, "booru"), list));
+        }
+    }
+
+    // The booru menu fades out while the dates' message opens: that one has the keyboard.
+    void nextPopoverKeepsTheFocus()
+    {
+        pin({"posted", "booru"});
+        QQuickItem *r = row();
+        r->setProperty("boorus", twoBoorus());
+        r->setProperty("draftFrom", "2026-02-01");
+        r->setProperty("draftTo", "2026-01-01");
+        QVERIFY(drawn(r));
+        QObject *menu = popup(r, "booruMenu"), *dates = popup(r, "postedItemPop");
+        QVERIFY(QMetaObject::invokeMethod(r, "openBooruMenu"));
+        QTRY_VERIFY(opened(menu));
+        QVERIFY(QMetaObject::invokeMethod(r, "submit"));
+        QTRY_VERIFY(opened(dates) && !menu->property("visible").toBool());
+        QVERIFY(contentOf(dates)->hasActiveFocus() ||
+                contentOf(dates)->isAncestorOf(r->window()->activeFocusItem()));
+        key(r, Qt::Key_Escape);
+        QTRY_VERIFY(!dates->property("visible").toBool());
+        QVERIFY(one(r, "barItem_posted")->hasActiveFocus());
+    }
+
+    void searchButtonSlidesIn()
+    {
+        NEEDS_MOTION();
+        QQuickItem *r = row();
+        QQuickItem *list = one(openList(r), "filterListContent");
+        QQuickItem *slot = one(list, "listSearch")->parentItem();
+        QList<qreal> panel{list->height()};
+        click(all(filterRow(list, "rating"), "ratingDot").at(3));
+        QVERIFY(slot->isEnabled());
+        QVERIFY(sampleUntil(r->window(), [&] { panel << list->height(); },
+                            [&] { return slot->height() == 40; }));
+        QVERIFY2(glides(panel), text(panel));
+        // It stays while the list fades out after its search, and is gone when it opens again.
+        QObject *pop = popup(r, "filterList");
+        click(one(list, "listSearch"));
+        QVERIFY(QMetaObject::invokeMethod(r, "reset", Q_ARG(QVariant, QString()),
+                                          Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QVariant())));
+        QVERIFY(!r->property("dirty").toBool());
+        QList<qreal> heights;
+        QVERIFY(sampleUntil(
+            r->window(),
+            [&] {
+                if (pop->property("visible").toBool())
+                    heights << slot->height();
+            },
+            [&] { return !pop->property("visible").toBool(); }));
+        QVERIFY2(!heights.isEmpty() && heights.count(40.0) == heights.size(), text(heights));
+        openList(r);
+        QCOMPARE(slot->height(), 0.0);
+    }
+
+    // A list opened for a section grows as a whole; one closed with a section open forgets it.
+    void sectionsAreSetWhenTheListOpens()
+    {
+        QQuickItem *r = row();
+        QVERIFY(drawn(r));
+        QObject *pop = popup(r, "filterList");
+        QVERIFY(QMetaObject::invokeMethod(pop, "openWith",
+                                          Q_ARG(QVariant, QVariant::fromValue(one(r, "filterButton"))),
+                                          Q_ARG(QVariant, "posted")));
+        QQuickItem *list = one(contentOf(pop), "filterListContent");
+        QCOMPARE(spread(list, "posted"), 1.0);
+        QTRY_VERIFY(opened(pop));
+        QVERIFY(QMetaObject::invokeMethod(pop, "closeExplicit"));
+        QTRY_VERIFY(!pop->property("visible").toBool());
+        QCOMPARE(spread(list, "posted"), 0.0);
+    }
+
+    void livelyPopoversGrowFromTheOpener()
+    {
+        NEEDS_MOTION();
+        pin({"rating", "media", "posted", "order", "booru"});
+        QQuickItem *r = row();
+        r->setProperty("boorus", twoBoorus());
+        QVERIFY(drawn(r));
+        const QList<QPair<const char *, const char *>> popovers{
+            {"filterList", "filterButton"},    {"ratingItemPop", "barItem_rating"},
+            {"mediaItemPop", "barItem_media"}, {"postedItemPop", "barItem_posted"},
+            {"orderItemPop", "barItem_order"}, {"booruMenu", "barItem_booru"}};
+        for (const auto &[name, opener] : popovers) {
+            QObject *pop = popup(r, name);
+            click(one(r, opener));
+            QVERIFY2(pop->property("visible").toBool(), name);
+            QVERIFY2(pop->property("lively").toBool(), name);
+            const auto place = [pop] {
+                return QRectF(pop->property("x").toReal(), pop->property("y").toReal(),
+                              pop->property("width").toReal(), pop->property("height").toReal());
+            };
+            QList<QRectF> places;
+            QList<int> origins;
+            QQuickItem *panel = contentOf(pop)->parentItem();
+            QList<qreal> opacities, scales, tops;
+            QVERIFY(sampleUntil(
+                r->window(),
+                [&] {
+                    places << place();
+                    origins << pop->property("transformOrigin").toInt();
+                    opacities << panel->opacity();
+                    scales << panel->scale();
+                    tops << pop->property("background").value<QQuickItem *>()->mapToScene({0, 0}).y();
+                },
+                [&] { return opened(pop); }));
+            QVERIFY2(opacities.first() < 1, text(opacities));
+            opacities.prepend(0);
+            QVERIFY2(glides(opacities), text(opacities));
+            // QQuickItem ignores a change of its scale this small.
+            QVERIFY2(scales.first() < 1 && qFuzzyCompare(scales.last(), 1.0), text(scales));
+            // x and y are the resting place from the first frame on.
+            const QRectF at = places.last();
+            QCOMPARE(places.count(at), places.size());
+            const bool right = centerOf(one(r, opener)).x() > at.center().x();
+            QCOMPARE(origins.count(right ? QQuickItem::TopRight : QQuickItem::TopLeft), origins.size());
+            tops.prepend(at.y() + 6);
+            QVERIFY2(glides(tops), text(tops));
+            QCOMPARE(tops.last(), at.y());
+            // Out by an outside press.
+            QTest::mouseClick(r->window(), Qt::LeftButton, {}, {5, 690});
+            QVERIFY(r->property("menuOpen").toBool());
+            qreal smallest = 1;
+            QVERIFY(sampleUntil(r->window(), [&] { smallest = qMin(smallest, panel->scale()); },
+                                [&] { return !pop->property("visible").toBool(); }));
+            QVERIFY(!r->property("menuOpen").toBool());
+            QVERIFY2(smallest < 1 && smallest >= 0.98, QByteArray::number(smallest));
+        }
+    }
+
+    // Opened again while it fades out, a popover goes on from where it is.
+    void reopeningGoesOnFromWhereItIs()
+    {
+        NEEDS_MOTION();
+        pin({"booru"});
+        QQuickItem *r = row();
+        r->setProperty("boorus", twoBoorus());
+        QVERIFY(drawn(r));
+        QObject *menu = popup(r, "booruMenu");
+        QVERIFY(QMetaObject::invokeMethod(r, "openBooruMenu"));
+        QTRY_VERIFY(opened(menu));
+        QQuickItem *panel = contentOf(menu)->parentItem();
+        QVERIFY(QMetaObject::invokeMethod(menu, "closeExplicit"));
+        QTRY_VERIFY(panel->opacity() < 0.9);
+        const qreal opacity = panel->opacity();
+        QVERIFY(QMetaObject::invokeMethod(r, "openBooruMenu"));
+        QVERIFY(panel->opacity() >= opacity - 0.01);
+        QTRY_VERIFY(opened(menu));
+        QCOMPARE(panel->opacity(), 1.0);
+        // Closed in the middle of opening, it is whole when it opens without motion.
+        QVERIFY(QMetaObject::invokeMethod(menu, "closeExplicit"));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(r, "openBooruMenu"));
+        QTRY_VERIFY(panel->opacity() > 0);
+        QVERIFY(QMetaObject::invokeMethod(menu, "closeExplicit"));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(menu, "openFor",
+                                          Q_ARG(QVariant, QVariant::fromValue(one(r, "filterButton")))));
+        QVERIFY(!menu->property("lively").toBool());
+        QVERIFY(opened(menu));
+        QCOMPARE(panel->opacity(), 1.0);
+        QCOMPARE(panel->scale(), 1.0);
+        QCOMPARE(menu->property("background").value<QQuickItem *>()->mapToScene({0, 0}).y(),
+                 menu->property("y").toReal());
+    }
+
+    void reducedMotionIsInstant()
+    {
+        QQuickItem *r = listRow();
+        QVERIFY(drawn(r));
+        QObject *pop = popup(r, "filterList");
+        click(one(r, "filterButton"));
+        QCoreApplication::processEvents();
+        QVERIFY(opened(pop));
+        QQuickItem *list = one(contentOf(pop), "filterListContent");
+        QCOMPARE(contentOf(pop)->parentItem()->opacity(), 1.0);
+        QVERIFY(drawn(r));
+        click(one(filterRow(list, "media"), "filterPin"));
+        click(one(filterRow(list, "posted"), "filterRowName"));
+        QCoreApplication::processEvents();
+        QVERIFY(atRest(r, {"rating", "media", "order"}));
+        QCOMPARE(spread(list, "posted"), 1.0);
+        // The first frame shows it in full.
+        QQuickItem *clip = one(filterRow(list, "posted"), "filterSection");
+        QList<qreal> heights;
+        QVERIFY(sampleUntil(r->window(), [&] { heights << clip->height(); },
+                            [&] { return heights.size() == 5; }));
+        QVERIFY2(heights.first() > 100 && heights.count(heights.first()) == 5, text(heights));
+        QVERIFY(QMetaObject::invokeMethod(pop, "closeExplicit"));
+        QCoreApplication::processEvents();
+        QVERIFY(!pop->property("visible").toBool());
+    }
+
+    // Durations that are bindings follow the setting.
+    void fadesFollowReducedMotion()
+    {
+        NEEDS_MOTION();
+        QQuickItem *r = row();
+        QVERIFY(drawn(r));
+        QQuickItem *fill = all(one(r, "barItem_rating"), "ratingDot").at(3)->childItems().last();
+        const auto alpha = [fill] { return fill->property("color").value<QColor>().alphaF(); };
+        QCOMPARE(alpha(), 1.0f);
+        motion()->setProperty("forceReduced", true);
+        r->setProperty("draftRating", QStringList{"General"});
+        const float at = alpha();
+        motion()->setProperty("forceReduced", false);
+        QCOMPARE(at, 0.0f);
+        r->setProperty("draftRating", QStringList{"General", "Explicit"});
+        QVERIFY(alpha() < 1);
+        QTRY_COMPARE(alpha(), 1.0f);
     }
 };
 

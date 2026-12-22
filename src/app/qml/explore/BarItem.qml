@@ -10,6 +10,7 @@ Rectangle {
     required property string key
     required property Item row       // the SearchRow
     property bool open: false        // its popover is open
+    property real spread: 1          // part of the full width, `implicitWidth`, while it comes or goes
     readonly property bool changed: row.filterChanged(key)
     readonly property string label: qsTr("%1: %2").arg(row.filterName(key)).arg(row.filterValue(key))
     readonly property bool richTip: key === "blacklist" && row.blacklistTooltip !== ""
@@ -19,6 +20,8 @@ Rectangle {
     objectName: "barItem_" + key
     implicitWidth: Math.max(30, content.implicitWidth + 14)
     implicitHeight: 30
+    width: implicitWidth * spread
+    clip: spread < 1   // at rest, the focus ring sticks out
     radius: 15
     color: open ? Theme.popupActive : area.containsMouse ? Theme.buttonHover
          : changed ? "#232b39" : "transparent"
@@ -43,6 +46,7 @@ Rectangle {
     Loader {
         id: content
         anchors.centerIn: parent
+        anchors.alignWhenCentered: false   // whole pixels would make it tremble on the way
         sourceComponent: {
             switch (root.key) {
             case "rating": return ratingContent;

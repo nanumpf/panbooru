@@ -23,6 +23,9 @@ Popover {
     /// The list closed after searching the staged draft.
     signal searched()
 
+    /// What opens now is there at once: the list is closed, or only just opening.
+    property bool instant: true
+
     /// The keyboard was used last, not the mouse.
     property bool keyboard: false
 
@@ -80,31 +83,41 @@ Popover {
         stops[next].takeFocus();
     }
 
-    // Told when closed: closing gives the focus back to where it was.
+    // Told when closed: closing gives the focus back to where it was. The Search button stays till
+    // then.
     property bool _searching: false
 
     function _search() {
+        _searching = true;
         row.submit();
         _afterSearch();
     }
 
     /// From after To searches nothing: the list then stays, with Posted open.
     function _afterSearch() {
-        if (row.showDates && row.datesInverted)
+        if (row.showDates && row.datesInverted) {
+            _searching = false;
             return;
+        }
         _searching = true;
         closeExplicit();
     }
 
     objectName: "filterList"
     padding: 6
+    lively: true
     opener: row.inputItem
     // Its right edge on the search pill's, which ends where the row does.
     property real rowRight: 0
     x: Math.max(edgeMargin, Math.min(rowRight, ow - edgeMargin) - width)
 
+    function _settled() {
+        instant = !visible;
+    }
+
     onAboutToShow: {
         _searching = false;
+        Qt.callLater(_settled);
         keyboard = false;
         content.pointer = null;
         scroll.contentY = 0;
@@ -114,9 +127,12 @@ Popover {
     onOpened: Layers.push(root, function () { root.closeExplicit(); })
     onClosed: {
         Layers.remove(root);
+        instant = true;
         openSection = "";
-        if (_searching)
+        if (_searching) {
+            _searching = false;
             searched();
+        }
     }
     onOpenSectionChanged: {
         if (openSection === "posted")
@@ -334,7 +350,12 @@ Popover {
 
         Item {
             id: searchSlot
-            readonly property real reveal: root.row.dirty ? 1 : 0
+            readonly property real reveal: searchSlide.value
+            Spread {
+                id: searchSlide
+                on: root.row.dirty || root._searching
+                instant: root.instant
+            }
             function takeFocus() {
                 searchButton.forceActiveFocus(Qt.OtherFocusReason);
             }

@@ -15,7 +15,8 @@ Item {
 
     required property string key
     required property Item row           // the SearchRow
-    required property QtObject list      // the FilterList: whether the keyboard or the mouse leads
+    required property QtObject list      // the FilterList: whether the keyboard or the mouse leads,
+                                         // and whether a section opens at once (`instant`)
     property string icon
     property string name
     property string hoverName
@@ -33,7 +34,7 @@ Item {
     readonly property bool shown: row.filterKeys.indexOf(key) >= 0
     readonly property bool changed: row.filterChanged(key)
     readonly property bool pinned: Array.from(Prefs.searchPins).indexOf(key) >= 0
-    readonly property real spread: open ? 1 : 0
+    readonly property real spread: slide.value
     readonly property real boxMargin: 6 * spread
     /// The room for a control next to the row's name.
     readonly property real controlMax: controlSlot.x + controlSlot.width - nameText.x
@@ -45,6 +46,12 @@ Item {
     }
 
     onOpenChanged: if (open) sectionLoader.active = true
+
+    Spread {
+        id: slide
+        on: root.open
+        instant: root.list.instant || !root.visible
+    }
 
     Connections {
         target: root.strip

@@ -11,6 +11,7 @@ Flickable {
     property real margin: 10
     property Item revealed: null
     property bool _own: false
+    property real _placed: 0             // where _follow scrolled to
 
     function reveal(item) {
         revealed = item;
@@ -28,7 +29,8 @@ Flickable {
         if (top < y)
             y = top;
         _own = true;
-        contentY = Math.max(0, Math.min(y, contentHeight - height));
+        _placed = Math.max(0, Math.min(y, contentHeight - height));
+        contentY = _placed;
         _own = false;
     }
 
@@ -37,8 +39,12 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     onContentHeightChanged: _follow()
     onHeightChanged: _follow()
-    // Scrolled by hand. At the end it may be Flickable itself, after the content shrank.
-    onContentYChanged: if (!_own && contentY < contentHeight - height - 0.5) revealed = null
+    // Scrolled by hand. At the end it may be Flickable itself, after the content shrank; it also
+    // rounds contentY when a size changes.
+    onContentYChanged: {
+        if (!_own && Math.abs(contentY - _placed) >= 1 && contentY < contentHeight - height - 0.5)
+            revealed = null;
+    }
 
     WheelScroller { flickable: root }
 }

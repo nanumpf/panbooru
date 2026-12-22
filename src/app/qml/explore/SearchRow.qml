@@ -54,6 +54,9 @@ import Panbooru
 //
 // What points at a filter from outside the bar calls openFilterSection(key).
 //
+// An item that comes or goes with its pin, or with what the page has, slides. The page sets
+// `viewKey`, the view it shows: another view's items are there at once.
+//
 // `tagMatches` (ExploreSearch.tagMatches): with `multi`, resting the pointer on one of its tags in
 // the query opens TagMatchCard below it. A correction made there emits `tagMatchEdited(booru, name,
 // match)`; the page names the save with `tagMatchSaving(token)` at once and answers it with
@@ -72,6 +75,7 @@ Item {
     property bool safeWorkspace: Workspace.safeMode
     readonly property bool safeLocked: showRating && safeWorkspace
     property bool showMedia: true
+    property string viewKey: ""
     property string initialQuery: ""
     property var applied: ({ rating: [], media: [], sort: "Newest" })
     property var dates: ({ from: "", to: "" })
@@ -211,7 +215,8 @@ Item {
         return filterKeys.filter(key => pins.indexOf(key) >= 0);
     }
     // What fits in the search pill, which is as wide as the row on desktop. The widths needed are
-    // added up from implicit sizes, never from what shows, so showing or hiding changes none.
+    // added up from implicit sizes, never from what shows, so showing or hiding changes none, and
+    // an item that slides counts in full.
     readonly property int queryMinWidth: 120
     /// The pill's width with the query at its narrowest, no count and no items.
     readonly property real bareWidth: {
@@ -225,9 +230,19 @@ Item {
     readonly property real pinnedWidth: {
         let sum = 0;
         for (let i = 0; i < barItems.count; ++i) {
-            const item = barItems.itemAt(i);
-            if (item && pinnedKeys.indexOf(item.key) >= 0)
-                sum += barLayout.spacing + item.implicitWidth;
+            const slot = barItems.itemAt(i);
+            if (slot && pinnedKeys.indexOf(slot.key) >= 0)
+                sum += slot.fullWidth;
+        }
+        return sum;
+    }
+    /// The full width of the items on their way out, which still need their room.
+    readonly property real leavingWidth: {
+        let sum = 0;
+        for (let i = 0; i < barItems.count; ++i) {
+            const slot = barItems.itemAt(i);
+            if (slot && slot.visible && pinnedKeys.indexOf(slot.key) < 0)
+                sum += slot.fullWidth;
         }
         return sum;
     }
@@ -235,9 +250,22 @@ Item {
                                        + countText.implicitWidth + countText.Layout.rightMargin
     /// Whether the pinned filters fit in the search pill.
     readonly property bool barRoomy: width >= bareWidth + pinnedWidth
-    readonly property bool countFits: width >= bareWidth + pinnedWidth + countWidth
+    readonly property bool countFits: width >= bareWidth + pinnedWidth + leavingWidth + countWidth
     /// The filters with their own item in the search pill.
-    readonly property var barKeys: Shell.compact || !barRoomy ? [] : pinnedKeys
+    readonly property var barKeys: barShows ? pinnedKeys : []
+    readonly property bool barShows: !Shell.compact && barRoomy
+    /// The items take their places at once: the room for them, the view or the layout changed.
+    property bool _barInstant: true
+    function _settleBar() {
+        _barInstant = true;
+        Qt.callLater(_releaseBar);   // after everything that changes with it
+    }
+    function _releaseBar() {
+        _barInstant = false;
+    }
+    onBarShowsChanged: _settleBar()
+    onViewKeyChanged: _settleBar()
+    Component.onCompleted: _settleBar()
     /// Changed filters that have no item in the search pill to show it.
     readonly property int badgeCount: filterKeys.filter(key => filterChanged(key)
                                                                && barKeys.indexOf(key) < 0).length
@@ -508,7 +536,7 @@ Item {
     }
 
     function barItem(key) {
-        return barItems.itemAt(allFilterKeys.indexOf(key));
+        return barItems.itemAt(allFilterKeys.indexOf(key)).item;
     }
 
     /// The popover of a filter's item; null for Blacklist, which toggles at once.
@@ -810,6 +838,7 @@ Item {
         id: searchRow
         anchors.fill: parent
         visible: !root.selecting
+        onVisibleChanged: root._settleBar()
         spacing: 8
 
         // The menu button on an opaque circle, like the navigation pill: the row floats over
@@ -1032,6 +1061,7 @@ Item {
                     Layout.alignment: Qt.AlignVCenter
                     Layout.leftMargin: 6
                     Layout.rightMargin: 8
+                    transform: Translate { x: barEnd.slack }
                     text: root.resultTotalLabel
                     color: Theme.textMuted
                     font.pixelSize: 12
@@ -1046,6 +1076,7 @@ Item {
                         required property var modelData
                         objectName: "failedBooru"
                         visible: root.failedBoorus.indexOf(modelData.id) >= 0
+                        transform: Translate { x: barEnd.slack }
                         Layout.alignment: Qt.AlignVCenter
                         implicitWidth: root.failedBooruWidth
                         implicitHeight: 30
@@ -1067,46 +1098,90 @@ Item {
                     }
                 }
 
-                // The pinned filters. Every filter keeps its item, shown or not, so a change of
-                // which ones there are never replaces the one just clicked.
-                Repeater {
-                    id: barItems
-                    model: root.allFilterKeys
-                    delegate: BarItem {
-                        id: barItem
-                        required property string modelData
-                        readonly property bool shown: root.barKeys.indexOf(key) >= 0
-                        key: modelData
-                        row: root
-                        visible: shown
-                        enabled: shown   // gives up the keyboard focus when it goes
-                        Layout.alignment: Qt.AlignVCenter
-                        open: {
-                            const pop = root.itemPopover(key);
-                            return pop !== null && pop.visible && pop.anchor === barItem;
-                        }
-                        onActivated: root._toggleItem(key)
-                    }
-                }
+                // The pinned filters and the filter button. The layout places on whole pixels; in here
+                // sliding items are exactly where they should be, and what stands left of them
+                // follows by `slack`.
+                Item {
+                    id: barEnd
+                    readonly property real slack: width - barRow.width
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitWidth: barRow.width
+                    implicitHeight: 30
 
-                IconButton {
-                    id: filterButton
-                    objectName: "filterButton"
-                    iconName: "sliders"
-                    label: qsTr("Filters")
-                    iconSize: 17
-                    implicitWidth: 30; implicitHeight: 30
-                    cornerRadius: 15
-                    active: filtersSheet.visible || filterList.visible
-                    focusPolicy: Qt.TabFocus
-                    onPressed: root.dismissed = true
-                    onClicked: {
-                        if (Shell.compact)
-                            filtersSheet.open();
-                        else
-                            filterList.toggle(filterButton);
+                    Row {
+                        id: barRow
+                        anchors.right: parent.right
+
+                        // Every filter keeps its item, shown or not, so a change of which ones there
+                        // are never replaces the one just clicked. The space after an item is part of
+                        // its slot and goes with it.
+                        Repeater {
+                            id: barItems
+                            model: root.allFilterKeys
+                            delegate: Item {
+                                id: slot
+                                required property string modelData
+                                readonly property string key: modelData
+                                readonly property bool shown: root.barKeys.indexOf(key) >= 0
+                                readonly property alias item: barItem
+                                readonly property real fullWidth: barItem.implicitWidth + barLayout.spacing
+
+                                width: fullWidth * slide.value
+                                height: barItem.height
+                                visible: shown || slide.value > 0
+                                opacity: slide.value
+                                enabled: false
+                                onShownChanged: {
+                                    // Before it is disabled, which would drop the focus.
+                                    if (!shown && barItem.activeFocus)
+                                        filterButton.forceActiveFocus(Qt.TabFocusReason);
+                                    enabled = shown;
+                                    slide.on = shown;
+                                }
+
+                                Spread {
+                                    id: slide
+                                    instant: root._barInstant || !searchRow.visible
+                                }
+                                BarItem {
+                                    id: barItem
+                                    key: slot.key
+                                    row: root
+                                    spread: slide.value
+                                    open: {
+                                        const pop = root.itemPopover(key);
+                                        return pop !== null && pop.visible && pop.anchor === barItem;
+                                    }
+                                    onActivated: root._toggleItem(key)
+                                    // A popover that closes gives the focus back to where it was.
+                                    onFocusChanged: {
+                                        if (focus && !slot.shown)
+                                            filterButton.forceActiveFocus(Qt.TabFocusReason);
+                                    }
+                                }
+                            }
+                        }
+
+                        IconButton {
+                            id: filterButton
+                            objectName: "filterButton"
+                            iconName: "sliders"
+                            label: qsTr("Filters")
+                            iconSize: 17
+                            implicitWidth: 30; implicitHeight: 30
+                            cornerRadius: 15
+                            active: filtersSheet.visible || filterList.visible
+                            focusPolicy: Qt.TabFocus
+                            onPressed: root.dismissed = true
+                            onClicked: {
+                                if (Shell.compact)
+                                    filtersSheet.open();
+                                else
+                                    filterList.toggle(filterButton);
+                            }
+                            Badge { objectName: "filterBadge"; count: root.badgeCount }
+                        }
                     }
-                    Badge { objectName: "filterBadge"; count: root.badgeCount }
                 }
 
                 // Search: the pending state only changes the fill.
@@ -1416,6 +1491,7 @@ Item {
     // ---- filter popovers ----
     BooruMenu {
         id: booruPop
+        lively: anchor !== null && anchor === root.barItem("booru")
         boorus: root.boorus
         showSwitch: root.showBooruChoice
         current: root.booru
@@ -1446,11 +1522,12 @@ Item {
     }
 
     // Of the items in the bar.
-    RatingPopover { id: ratingItemPop; objectName: "ratingItemPop"; row: root }
-    MediaPopover { id: mediaItemPop; objectName: "mediaItemPop"; row: root }
+    RatingPopover { id: ratingItemPop; objectName: "ratingItemPop"; row: root; lively: true }
+    MediaPopover { id: mediaItemPop; objectName: "mediaItemPop"; row: root; lively: true }
     OrderPopover {
         id: orderItemPop
         objectName: "orderItemPop"
+        lively: true
         row: root
         onPicked: sort => {
             closeExplicit();
@@ -1460,6 +1537,7 @@ Item {
     Popover {
         id: postedItemPop
         objectName: "postedItemPop"
+        lively: true
         onOpened: Layers.push(postedItemPop, function () { postedItemPop.closeExplicit(); })
         onClosed: Layers.remove(postedItemPop)
         PostedEditor {

@@ -30,7 +30,7 @@ ChoiceStrip {
             visible: root.interactive
             radius: 7
             color: choice.included ? Theme.popupActive : Qt.alpha(Theme.popupActive, 0)
-            Behavior on color { ColorAnimation { duration: Motion.ms(120); easing.type: Easing.OutQuint } }
+            Behavior on color { ColorAnimation { duration: Motion.reduced ? 0 : 120; easing.type: Easing.OutQuint } }
         }
         Icon {
             anchors.centerIn: parent
@@ -38,7 +38,7 @@ ChoiceStrip {
             size: root.iconSize
             // Not included: Theme.textFaint raised to 3:1 on an open or hovered bar item.
             color: choice.included || choice.hovered ? Theme.text : "#848d9e"
-            Behavior on color { ColorAnimation { duration: Motion.ms(120); easing.type: Easing.OutQuint } }
+            Behavior on color { ColorAnimation { duration: Motion.reduced ? 0 : 120; easing.type: Easing.OutQuint } }
         }
     }
 }

@@ -33,8 +33,8 @@ ChoiceStrip {
             border.width: 1.5
             // The faintest ring that keeps every tone at 3:1, also on an open or hovered bar item.
             border.color: choice.included ? choice.tone : Qt.alpha(choice.tone, 0.8)
-            Behavior on color { ColorAnimation { duration: Motion.ms(120); easing.type: Easing.OutQuint } }
-            Behavior on border.color { ColorAnimation { duration: Motion.ms(120); easing.type: Easing.OutQuint } }
+            Behavior on color { ColorAnimation { duration: Motion.reduced ? 0 : 120; easing.type: Easing.OutQuint } }
+            Behavior on border.color { ColorAnimation { duration: Motion.reduced ? 0 : 120; easing.type: Easing.OutQuint } }
         }
     }
 }

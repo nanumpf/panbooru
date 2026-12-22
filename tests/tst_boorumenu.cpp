@@ -553,6 +553,7 @@ private slots:
         r->setProperty("leftOut", QStringList{"gelbooru"});
         QQuickItem *button = booruItem(r);
         QVERIFY(button->isVisible());
+        QTRY_COMPARE(button->width(), 30.0); // slid in
         QVERIFY(drawn(r));
         QSignalSpy toggled(r, SIGNAL(multiToggled(bool)));
         QSignalSpy leftOut(r, SIGNAL(leftOutToggled(QString, bool)));
@@ -570,7 +571,7 @@ private slots:
         // Off: there is nothing to switch any more.
         r->setProperty("multi", false);
         QTRY_VERIFY(!menu->property("visible").toBool());
-        QVERIFY(!button->isVisible());
+        QTRY_VERIFY(!button->isVisible());
 
         // None usable: the switch alone.
         r->setProperty("boorus", QVariantList());
@@ -694,7 +695,7 @@ private slots:
         // focus goes back to the query.
         QQuickItem *r = row(threeBoorus(), "rule34.xxx");
         QVERIFY(QMetaObject::invokeMethod(r, "togglePin", Q_ARG(QVariant, "booru")));
-        QVERIFY(!booruItem(r)->isVisible());
+        QTRY_VERIFY(!booruItem(r)->isVisible());
         QVERIFY(drawn(r));
         QObject *list = r->findChild<QObject *>("filterList");
         QVERIFY(QMetaObject::invokeMethod(r, "openBooruMenu"));
@@ -708,6 +709,7 @@ private slots:
         // The booru item after it: back to the item.
         QVERIFY(QMetaObject::invokeMethod(r, "togglePin", Q_ARG(QVariant, "booru")));
         QQuickItem *button = booruItem(r);
+        QTRY_COMPARE(button->width(), 30.0); // slid in
         QVERIFY(drawn(r));
         click(button);
         QTRY_VERIFY(menuOf(r)->property("opened").toBool());
@@ -2240,6 +2242,7 @@ private slots:
         QTRY_VERIFY(shownTexts(page).contains("No results"));
         QVERIFY(!none->isVisible() && button->isVisible());
         QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!menuOf(row)->property("visible").toBool()); // faded out, clicks go to the page
 
         // Switched off instead: the view's own booru is searched at once.
         workspace->setViewLeftOut(viewId, {"gelbooru"});
@@ -2251,7 +2254,8 @@ private slots:
         QCOMPARE(workspace->activeViewMap().value("multi").toBool(), false);
         QTRY_VERIFY(asked() > count);
         QTRY_VERIFY(shownTexts(page).contains("No results"));
-        QVERIFY(!none->isVisible() && !button->isVisible());
+        QVERIFY(!none->isVisible());
+        QTRY_VERIFY(!button->isVisible());
         QTRY_VERIFY(!menuOf(row)->property("visible").toBool());
 
         m_made.clear();

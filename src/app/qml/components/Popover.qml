@@ -11,6 +11,7 @@ import Panbooru
 //   Popover { id: pop }                       Button { onClicked: pop.toggle(this) }
 //
 // toggle() makes a second click on the opener close the popover instead of reopening it.
+// `lively`: it grows from the corner next to its anchor, and shrinks a little as it goes.
 Popup {
     id: root
 
@@ -20,6 +21,7 @@ Popup {
     property real gap: 6
     property real edgeMargin: 12
     property bool arrow: false          // small pointer toward the anchor
+    property bool lively: false
     property alias surface: surface
 
     // Anchor rectangle or cursor point in overlay coordinates, captured when opened.
@@ -142,24 +144,60 @@ Popup {
     onOpened: if (Shell.compact) Layers.push(root, () => root.closeExplicit())
 
     onClosed: {
+        _leaving = false;
         Layers.remove(root);
         closedAt = Date.now();
         closedByOutside = !_explicit;
         _explicit = false;
     }
 
-    enter: Transition {
+    // How far below its place a lively popover is while it opens. Moved by transforms: x and y stay
+    // the resting place, whatever changes size meanwhile.
+    property real _rise: 0
+    property bool _leaving: false
+    transformOrigin: {
+        if (!lively)
+            return Popup.Center;
+        const right = ax + aw / 2 > x + width / 2;
+        return flipY ? (right ? Popup.BottomRight : Popup.BottomLeft)
+                     : (right ? Popup.TopRight : Popup.TopLeft);
+    }
+    onAboutToShow: {
+        // Opened again while it goes: on from where it is.
+        if (!lively || !_leaving) {
+            opacity = lively ? 0 : 1;
+            scale = lively ? 0.95 : 1;
+            _rise = lively ? 6 : 0;
+        }
+        _leaving = false;
+    }
+    onAboutToHide: _leaving = true
+
+    readonly property Transition livelyEnter: Transition {
+        NumberAnimation { property: "opacity"; to: 1; duration: Motion.reduced ? 0 : 220; easing.type: Easing.OutQuint }
+        NumberAnimation { property: "scale"; to: 1; duration: Motion.reduced ? 0 : 220; easing.type: Easing.OutQuint }
+        NumberAnimation { target: root; property: "_rise"; to: 0; duration: Motion.reduced ? 0 : 220; easing.type: Easing.OutQuint }
+    }
+    readonly property Transition livelyExit: Transition {
+        NumberAnimation { property: "opacity"; to: 0; duration: Motion.reduced ? 0 : 110; easing.type: Easing.OutQuint }
+        NumberAnimation { property: "scale"; to: 0.98; duration: Motion.reduced ? 0 : 110; easing.type: Easing.OutQuint }
+    }
+
+    enter: lively ? livelyEnter : _plainEnter
+    exit: lively ? livelyExit : _plainExit
+    readonly property Transition _plainEnter: Transition {
         ParallelAnimation {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.popoverMs; easing.type: Easing.OutCubic }
             NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: Theme.popoverMs; easing.type: Easing.OutCubic }
         }
     }
-    exit: Transition {
+    readonly property Transition _plainExit: Transition {
         NumberAnimation { property: "opacity"; to: 0; duration: Theme.popoverMs * 0.6 }
     }
 
     background: PopupSurface {
         id: surface
+        transform: Translate { y: root._rise }
         Rectangle {
             visible: root.arrow && !root.pointMode && !root.sheet
             width: 10; height: 10; rotation: 45
@@ -175,6 +213,7 @@ Popup {
     contentItem: FocusScope {
         id: scope
         focus: true
+        transform: Translate { y: root._rise }
         implicitWidth: holder.childrenRect.width
         implicitHeight: holder.childrenRect.height
 

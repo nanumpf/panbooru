@@ -21,7 +21,8 @@ public:
     bool forceReduced() const { return m_forceReduced; }
     void setForceReduced(bool v);
 
-    /// `duration` in milliseconds, or 0 under reduced motion.
+    /// `duration` in milliseconds, or 0 under reduced motion. For code that starts an animation: a
+    /// binding does not follow a change of `reduced` through it and reads `reduced` itself.
     Q_INVOKABLE int ms(int duration) const { return reduced() ? 0 : duration; }
 
 signals:

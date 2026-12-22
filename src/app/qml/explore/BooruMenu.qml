@@ -3,7 +3,7 @@ import Panbooru
 
 // The booru menu of the search field: the Multi-Booru switch, a separator, then one row per usable
 // booru (icon and name). Without `showSwitch` the rows alone; the menu closes when it goes.
-// Without animation.
+// Without animation, unless it is `lively` (Popover).
 //
 // - `multi` off: the rows are one choice with a check mark on `current`; picking one closes the
 //   menu and emits `picked`.
@@ -37,8 +37,9 @@ Popover {
     signal retried(string id)
 
     objectName: "booruMenu"
-    enter: Transition {}
-    exit: Transition {}
+    enter: lively ? livelyEnter : _none
+    exit: lively ? livelyExit : _none
+    readonly property Transition _none: Transition {}
 
     onAboutToShow: list.resetCurrent()
     onShowSwitchChanged: if (!showSwitch && opened) closeExplicit()

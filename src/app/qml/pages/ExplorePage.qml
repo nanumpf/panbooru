@@ -835,6 +835,7 @@ Item {
         z: 5
         Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
+        viewKey: page.viewId
         booru: Workspace.activeView.booru || ""
         boorus: BoorusController.usable
         defaultBooru: BoorusController.defaultBooru
