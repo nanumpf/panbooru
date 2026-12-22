@@ -218,7 +218,8 @@ FocusScope {
         width: Math.min(shell.width * 0.85, 360)
         // Full window: the paddings below keep the content off the system bars.
         height: parent ? parent.height : shell.height
-        interactive: Shell.compact && shell.ready
+        // Not over the viewer: a swipe from its left edge goes to the previous post.
+        interactive: Shell.compact && shell.ready && !Shell.viewerCovers
         topPadding: parent ? parent.SafeArea.margins.top : 0 // the overlay's; the drawer's own would loop
         bottomPadding: parent ? parent.SafeArea.margins.bottom : 0
         leftPadding: parent ? parent.SafeArea.margins.left : 0

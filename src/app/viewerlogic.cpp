@@ -1,5 +1,6 @@
 #include "viewerlogic.h"
 
+#include <cmath>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QRegularExpression>
@@ -67,6 +68,11 @@ QVariantMap ViewerLogic::neighbors(const QJSValue &posts, const QString &current
     }
     return {{QStringLiteral("previous"), viewerStepSkipping(ids, skipped, currentId, -1)},
             {QStringLiteral("next"), viewerStepSkipping(ids, skipped, currentId, 1)}};
+}
+
+bool ViewerLogic::swipeCloses(double dx, double dy) const
+{
+    return dy >= 120 && dy > 1.5 * std::abs(dx);
 }
 
 bool ViewerLogic::wantsMore(int index, int count) const

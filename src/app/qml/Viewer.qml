@@ -208,7 +208,8 @@ FocusScope {
         direction = delta > 0 ? 1 : -1;
         stage.direction = direction;
         goTo(target, fromSwipe === true);
-        hideControls();
+        if (!(fromSwipe && Shell.compact))
+            hideControls();
     }
     function goTo(i, noHold) {
         showIndex(i, noHold);
@@ -278,8 +279,9 @@ FocusScope {
         id: swipe
         // The distance to the neighbor's landing spot (a post width plus the gap).
         width: root.swipeSpan
-        // Trackpad travel is a fraction of the screen: the post moves 2x the fingers.
-        gain: 2
+        // Trackpad travel is a fraction of the screen: the post moves 2x the fingers. A finger on
+        // the screen holds the post itself.
+        gain: root.touchSwiping ? 1 : 2
         // From a caught post both ways are open here: `dragShown` gives way where no post is.
         canPrevious: root.neighborIndices.previous >= 0 || root.swipeBase !== 0
         canNext: root.neighborIndices.next >= 0 || root.swipeBase !== 0
@@ -338,6 +340,28 @@ FocusScope {
             return x;
         const open = x > 0 ? neighborIndices.previous >= 0 : neighborIndices.next >= 0;
         return Math.max(-swipeSpan, Math.min(swipeSpan, open ? x : x * 0.3));
+    }
+    // Phone layout: a finger on the stage drives the same swipe as the trackpad; a steep way down
+    // closes the viewer on lift-off.
+    property bool touchSwiping: false
+    property point touchWay
+    function handleTouchDrag(phase, dx, dy) {
+        if (phase === Qt.ScrollBegin) {
+            touchSwiping = true;
+            touchWay = Qt.point(0, 0);
+        }
+        touchWay = Qt.point(touchWay.x + dx, touchWay.y + dy);
+        const sideways = swipe.dragging;
+        swipe.feed(phase, dx, dy, true, Date.now());
+        if (phase !== Qt.ScrollEnd)
+            return;
+        touchSwiping = false;
+        if (!sideways && ViewerLogic.swipeCloses(touchWay.x, touchWay.y))
+            requestClose();
+    }
+    function cancelTouchDrag() {
+        touchSwiping = false;
+        cancelSwipe();
     }
     function handleWheel(event) {
         if (event.phase === Qt.NoScrollPhase) {
@@ -719,6 +743,16 @@ FocusScope {
         controlsShown = false;
         hideTimer.stop();
     }
+    /// Phone layout: a tap on the picture. Shown this way they stay, except over a playing video.
+    function toggleControls() {
+        if (controlsShown) {
+            hideControls();
+            return;
+        }
+        revealControls();
+        if (!(stage.videoPlayable && stage.videoSurface.playing))
+            hideTimer.stop();
+    }
     Timer {
         id: hideTimer
         interval: 2200
@@ -731,6 +765,7 @@ FocusScope {
     }
     // Only real pointer movement reveals: the hover updates Qt sends when the content under a
     // still pointer changes (a new post, a click on an edge arrow) must not undo a hide.
+    // A finger on a phone toggles them with a tap instead.
     HoverHandler {
         property point last: Qt.point(-1, -1)
         onPointChanged: {
@@ -738,10 +773,10 @@ FocusScope {
             if (p.x === last.x && p.y === last.y)
                 return;
             last = p;
-            root.revealControls();
+            if (!Shell.compact || !stage.touchExplains(p))
+                root.revealControls();
         }
     }
-
     // --- keyboard ------------------------------------------------------------------------------------
     function focusedText() {
         const f = Window.activeFocusItem;
@@ -1180,6 +1215,13 @@ FocusScope {
         cursorHidden: !root.controlsShown && !chrome.pointerOverControls
         slideX: root.shownX
         onNavigateWheel: event => root.handleWheel(event)
+        onTouchDrag: (phase, dx, dy) => root.handleTouchDrag(phase, dx, dy)
+        onTouchDragCanceled: root.cancelTouchDrag()
+        onTapped: position => {
+            // A note's box takes the tap (NotesLayer pins its bubble).
+            if (!notesLayer.visible || notesLayer.indexAt(position) < 0)
+                root.toggleControls();
+        }
         onFullscreenToggle: root.toggleFullscreen()
         onInteracted: root.revealControls()
     }
@@ -1268,6 +1310,7 @@ FocusScope {
     // at once when the viewer closes.
     NotesLayer {
         id: notesLayer
+        objectName: "notesLayer"
         anchors.fill: stage
         readonly property bool flying: root.morphPhase === "enter" && morphLayer.visible
         enabled: !flying // its touch TapHandler would let a press through (see the bottom MouseArea)

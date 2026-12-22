@@ -1,0 +1,309 @@
+// The viewer in the compact (phone) layout, touched with a finger: swipes, taps, the icon bar and
+// the details sheet (docs/superpowers/specs/2026-12-22-phone-screens-design.md). Real Viewer.qml,
+// offscreen, over synthetic posts (no media, no network).
+
+#include "phonescene.h"
+#include "backend/jobs/originalstore.h"
+#include "viewerlogic.h"
+
+#include <QImage>
+
+#include <QQmlExtensionPlugin>
+
+Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
+
+using namespace phone;
+
+namespace
+{
+/// Seven posts: 0 to 4 are stills, 5 is a video, 6 a still.
+constexpr const char *kScene = R"(
+    property alias viewer: viewer
+    property var posts: []
+    property int closed: 0
+    readonly property real scale: viewer.stage.zoom.scale
+    readonly property real imageLeft: viewer.stage.zoom.imageLeft
+    readonly property int layers: Layers.depth
+    function closeTop() { return Layers.closeTop(); }
+    Viewer {
+        id: viewer
+        anchors.fill: parent
+        posts: window.posts
+        index: 2
+        source: "favorites"
+        viewKey: "phone"
+        onCloseRequested: window.closed += 1
+    }
+    function fill(items, blacklisted) {
+        const out = [];
+        for (let i = 0; i < 7; ++i)
+            out.push({ id: items[i], remoteId: "" + (900 + i), width: 2000, height: 3000, tags: ["a_tag"],
+                       mediaRef: "i:" + items[i], hasNotes: false, rating: "general", score: 10,
+                       kind: i === 5 ? "video" : "image", mediaType: i === 5 ? "video/mp4" : "image/jpeg",
+                       blacklisted: i === blacklisted, blacklistTag: "a_tag", postedAt: 1700000000 });
+        posts = out;
+    }
+)";
+
+/// Seven library items with a decodable original on disk; returns their ids.
+QStringList storeImages(TestBackend &tb)
+{
+    const QString data = tb.dir.path() + "/data/";
+    const QString path = "originals/still.png";
+    QDir(data).mkpath("originals");
+    QImage image(200, 300, QImage::Format_RGB32);
+    image.fill(QColor(90, 120, 160));
+    if (!image.save(data + path))
+        qFatal("cannot store the test image");
+    const qint64 bytes = QFileInfo(data + path).size();
+    QStringList items;
+    for (int i = 0; i < 7; ++i)
+        items << makeItem(tb, QString::number(900 + i), QString("still%1.jpg").arg(i));
+    tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+        for (const QString &item : std::as_const(items))
+            panbooru::backend::OriginalStore::recordOriginal(db, item, "hash-" + item, path,
+                                                             "image/png", bytes);
+    });
+    return items;
+}
+
+class ViewerScene : public PhoneScene
+{
+public:
+    explicit ViewerScene(int index = 2, QSize size = pixel, int blacklisted = -1)
+        : PhoneScene(QByteArray(kScene)
+                         .replace("index: 2", "index: " + QByteArray::number(index)),
+                     size)
+    {
+        QMetaObject::invokeMethod(window(), "fill", Q_ARG(QVariant, storeImages(backend())),
+                                  Q_ARG(QVariant, blacklisted));
+        if (!QTest::qWaitFor([this] { return viewer()->property("chromeIn").toBool(); }))
+            qFatal("the viewer did not open");
+        settle();
+    }
+    /// Waits until the open still is decoded (a double-tap zooms only then).
+    bool ready() const
+    {
+        return QTest::qWaitFor([this] {
+            return viewer()->property("stage").value<QObject *>()->property("ready").toBool()
+                && viewer()->property("morphPhase").toString().isEmpty();
+        });
+    }
+    QQuickItem *viewer() const { return window()->property("viewer").value<QQuickItem *>(); }
+    int index() const { return viewer()->property("index").toInt(); }
+    qreal slideX() const { return viewer()->property("slideX").toReal(); }
+    bool controls() const { return viewer()->property("controlsShown").toBool(); }
+    void setControls(bool on) { QMetaObject::invokeMethod(viewer(), on ? "revealControls" : "hideControls"); }
+    /// A tap, waited for past the double-tap interval.
+    void singleTap(QPointF at)
+    {
+        tap(at);
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 100);
+    }
+    void doubleTap(QPointF at)
+    {
+        tap(at);
+        QTest::qWait(30);
+        tap(at);
+    }
+};
+constexpr QPointF kMiddle{205, 460};
+} // namespace
+
+class TstPhoneViewer : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_settingsDir;
+
+private slots:
+    void initTestCase() { isolateSettings(m_settingsDir); }
+    void init()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop|Unable to assign"));
+    }
+
+    void swipeLeftIsNext()
+    {
+        ViewerScene scene;
+        scene.swipe({300, 460}, {80, 465});
+        QTRY_COMPARE(scene.index(), 3);
+        QTRY_COMPARE(scene.slideX(), 0.0);
+        QVERIFY(!scene.viewer()->property("closing").toBool());
+    }
+
+    void swipeRightIsPrevious()
+    {
+        ViewerScene scene;
+        scene.swipe({80, 460}, {300, 465});
+        QTRY_COMPARE(scene.index(), 1);
+    }
+
+    void postFollowsTheFinger()
+    {
+        ViewerScene scene;
+        scene.swipe({300, 460}, {200, 460}, 200, false);
+        QVERIFY2(qAbs(scene.slideX() + 100) <= 12, qPrintable(QString::number(scene.slideX())));
+        scene.release({200, 460});
+    }
+
+    void shortSwipeSpringsBack()
+    {
+        ViewerScene scene;
+        scene.swipe({250, 460}, {210, 460}, 400);
+        QTRY_COMPARE(scene.slideX(), 0.0);
+        QCOMPARE(scene.index(), 2);
+    }
+
+    void lastPostGivesWay()
+    {
+        ViewerScene scene(6);
+        scene.swipe({300, 460}, {100, 460}, 200, false);
+        QVERIFY(scene.slideX() < -20);
+        QVERIFY2(scene.slideX() > -100, qPrintable(QString::number(scene.slideX())));
+        scene.release({100, 460});
+        QTRY_COMPARE(scene.slideX(), 0.0);
+        QCOMPARE(scene.index(), 6);
+    }
+
+    void blurredAndVideoSwipe()
+    {
+        {
+            ViewerScene scene(2, PhoneScene::pixel, 2);
+            QVERIFY(scene.viewer()->property("blurred").toBool());
+            scene.swipe({300, 760}, {80, 760});
+            QTRY_COMPARE(scene.index(), 3);
+        }
+        ViewerScene scene(5);
+        scene.swipe({300, 460}, {80, 460});
+        QTRY_COMPARE(scene.index(), 6);
+    }
+
+    void swipeDownCloses()
+    {
+        ViewerScene scene;
+        scene.swipe(kMiddle, kMiddle + QPointF(10, 200));
+        QVERIFY(scene.viewer()->property("closing").toBool());
+        QTRY_COMPARE(scene.window()->property("closed").toInt(), 1);
+        QCOMPARE(scene.index(), 2);
+    }
+
+    void zoomedDragPans()
+    {
+        ViewerScene scene;
+        QVERIFY(scene.ready());
+        const qreal fit = scene.window()->property("scale").toReal();
+        scene.doubleTap(kMiddle);
+        QTRY_VERIFY(scene.window()->property("scale").toReal() > fit * 1.5);
+        QTest::qWait(600); // the zoom's spring
+        const qreal left = scene.window()->property("imageLeft").toReal();
+        scene.swipe({300, 460}, {200, 460});
+        QCOMPARE(scene.index(), 2);
+        QCOMPARE(scene.slideX(), 0.0);
+        QVERIFY(scene.window()->property("imageLeft").toReal() < left - 50);
+    }
+
+    void secondFingerDropsTheSwipe()
+    {
+        ViewerScene scene;
+        QVERIFY(scene.ready());
+        const qreal fit = scene.window()->property("scale").toReal();
+        scene.swipe({260, 460}, {200, 460}, 150, false);
+        QVERIFY(scene.slideX() < -30);
+        scene.touch().stationary(0).press(1, QPoint(300, 500), scene.window());
+        for (int i = 1; i <= 10; ++i) {
+            QTest::qWait(15);
+            scene.touch().move(0, QPoint(200 - 12 * i, 460 - 12 * i), scene.window())
+                .move(1, QPoint(300 + 8 * i, 500 + 12 * i), scene.window());
+        }
+        scene.touch().release(0, QPoint(80, 340), scene.window()).release(1, QPoint(380, 620), scene.window());
+        QTest::qWait(500);
+        QCOMPARE(scene.index(), 2);
+        QCOMPARE(scene.slideX(), 0.0);
+        QVERIFY(!scene.viewer()->property("closing").toBool());
+        const qreal scale = scene.window()->property("scale").toReal();
+        QVERIFY2(scale > fit * 1.2, qPrintable(QString("%1 from %2").arg(scale).arg(fit)));
+    }
+
+    void pinchZooms()
+    {
+        ViewerScene scene;
+        QVERIFY(scene.ready());
+        const qreal fit = scene.window()->property("scale").toReal();
+        scene.touch().press(0, QPoint(200, 460), scene.window()).press(1, QPoint(260, 500), scene.window());
+        for (int i = 1; i <= 10; ++i) {
+            QTest::qWait(15);
+            scene.touch().move(0, QPoint(200 - 12 * i, 460 - 12 * i), scene.window())
+                .move(1, QPoint(260 + 8 * i, 500 + 12 * i), scene.window());
+        }
+        scene.touch().release(0, QPoint(80, 340), scene.window()).release(1, QPoint(340, 620), scene.window());
+        QVERIFY(scene.window()->property("scale").toReal() > fit * 1.2);
+        QCOMPARE(scene.index(), 2);
+        QCOMPARE(scene.slideX(), 0.0);
+    }
+
+    void tapTogglesControls()
+    {
+        for (int index : {2, 5}) { // a still and a video
+            ViewerScene scene(index);
+            scene.setControls(false);
+            scene.singleTap(kMiddle);
+            QVERIFY(scene.controls());
+            scene.singleTap(kMiddle);
+            QVERIFY(!scene.controls());
+        }
+    }
+
+    void doubleTapLeavesControls()
+    {
+        ViewerScene scene;
+        QVERIFY(scene.ready());
+        scene.setControls(false);
+        scene.doubleTap(kMiddle);
+        QTest::qWait(600);
+        QVERIFY(!scene.controls());
+    }
+
+    void controlsStayUp()
+    {
+        ViewerScene scene;
+        scene.setControls(false);
+        scene.singleTap(kMiddle);
+        QTest::qWait(2600);
+        QVERIFY(scene.controls());
+        // A swipe leaves them as they are.
+        scene.swipe({300, 460}, {80, 460});
+        QTRY_COMPARE(scene.index(), 3);
+        QVERIFY(scene.controls());
+    }
+
+    void noteTapKeepsControls()
+    {
+        ViewerScene scene;
+        scene.viewer()->setProperty("notes", QVariantList{QVariantMap{
+            {"id", "1"}, {"x", 800}, {"y", 1300}, {"width", 400}, {"height", 400}, {"body", "A note"}}});
+        QVERIFY(scene.ready());
+        QQuickItem *layer = scene.item("notesLayer");
+        QVERIFY(layer);
+        scene.setControls(false);
+        scene.singleTap(kMiddle);
+        QCOMPARE(layer->property("pinnedIndex").toInt(), 0);
+        QVERIFY(!scene.controls());
+    }
+
+    void desktopTouchUnchanged()
+    {
+        ViewerScene scene(2, {1280, 900});
+        scene.singleTap({640, 450});
+        QVERIFY(scene.controls());
+        scene.singleTap({640, 450});
+        QVERIFY(scene.controls()); // no toggling: a touch shows them, as before
+        scene.swipe({800, 450}, {400, 450});
+        QTest::qWait(400);
+        QCOMPARE(scene.index(), 2);
+        QCOMPARE(scene.slideX(), 0.0);
+    }
+};
+
+QTEST_MAIN(TstPhoneViewer)
+#include "tst_phoneviewer.moc"

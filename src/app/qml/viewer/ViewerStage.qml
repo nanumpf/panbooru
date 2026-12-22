@@ -28,6 +28,13 @@ Item {
     property real slideX: 0
     /// A plain wheel event at the initial zoom (or on a video / blurred post): swipe or step.
     signal navigateWheel(var event)
+    /// Phone layout: one tap (never the first of a double tap).
+    signal tapped(point position)
+    /// Phone layout: one finger dragged over the stage where it does not pan. `phase` as in a
+    /// trackpad gesture (ScrollBegin, ScrollUpdate, ScrollEnd), `dx`, `dy` since the last call.
+    signal touchDrag(int phase, real dx, real dy)
+    /// The drag ended without a lift-off (a second finger, a grab taken away).
+    signal touchDragCanceled()
     /// Box of the displayed artwork in this item's coordinates (the morph lands on it).
     function displayRect() {
         return { left: zoomCtl.imageLeft, top: zoomCtl.imageTop,
@@ -386,7 +393,8 @@ Item {
         DragHandler {
             id: drag
             target: null
-            enabled: zoomCtl.canPan
+            // At the first zoom a finger on a phone swipes to another post instead.
+            enabled: zoomCtl.canPan && !(Shell.compact && zoomCtl.atBaseline)
             property real lastX: 0
             property real lastY: 0
             // The controller follows the pointer, gives way past an edge, and on release lets
@@ -425,6 +433,99 @@ Item {
         WheelHandler {
             acceptedModifiers: Qt.ControlModifier
             onWheel: event => zoomCtl.wheel(point.position.x, point.position.y, -event.angleDelta.y)
+        }
+    }
+    // --- phone layout: taps and swipes, on every kind of post -------------------------------
+    TapHandler {
+        enabled: Shell.compact && !root.mediaHidden
+        exclusiveSignals: TapHandler.SingleTap | TapHandler.DoubleTap
+        onSingleTapped: eventPoint => root.tapped(eventPoint.position)
+        onDoubleTapped: if (root.isVideo) root.fullscreenToggle()
+    }
+    // Qt also sends hover handlers a mouse position for each touch, during it and with the frame
+    // after it, and does not say so.
+    function touchExplains(scenePoint) {
+        return finger.active || Date.now() - finger.liftedAt < 300
+            || Math.abs(scenePoint.x - finger.last.x) < 1 && Math.abs(scenePoint.y - finger.last.y) < 1;
+    }
+    PointHandler {
+        id: finger
+        property point last: Qt.point(-1, -1)
+        property real liftedAt: 0
+        acceptedDevices: PointerDevice.TouchScreen
+        onPointChanged: if (active) last = point.scenePosition
+        property bool swiped: false
+        onActiveChanged: {
+            swiped = false;
+            if (!active)
+                liftedAt = Date.now();
+        }
+    }
+    // A finger that already swipes, joined by a second one: PinchHandler does not take up a finger
+    // another handler holds, so the zoom follows the two from here.
+    PointHandler {
+        id: secondFinger
+        property real spread: 0
+        acceptedDevices: PointerDevice.TouchScreen
+        // Only from a swipe on: earlier it would track the first finger.
+        enabled: finger.swiped && input.enabled
+        onActiveChanged: spread = 0
+        onPointChanged: zoomBySpread()
+        function zoomBySpread() {
+            if (!active || !finger.active)
+                return;
+            const a = finger.point.position, b = point.position;
+            const now = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+            if (spread > 0)
+                zoomCtl.pinchBy((a.x + b.x) / 2, (a.y + b.y) / 2, now / spread);
+            spread = now;
+        }
+    }
+    Connections {
+        target: finger
+        function onPointChanged() { secondFinger.zoomBySpread(); }
+    }
+    DragHandler {
+        id: touchSwipe
+        target: null
+        acceptedDevices: PointerDevice.TouchScreen
+        enabled: Shell.compact && !root.mediaHidden
+                 && (active || root.isVideo || root.blurred || zoomCtl.atBaseline)
+        property point last
+        property bool following: false
+        onActiveChanged: {
+            if (!active) {
+                Qt.callLater(finish, false); // when no grab change told how it ended
+                return;
+            }
+            following = true;
+            finger.swiped = true;
+            last = centroid.pressPosition;
+            root.touchDrag(Qt.ScrollBegin, 0, 0);
+            follow();
+        }
+        // A second finger ends the drag too: only the finger's own lift-off is a release.
+        onGrabChanged: (transition, eventPoint) => {
+            if (transition === PointerDevice.UngrabExclusive || transition === PointerDevice.CancelGrabExclusive)
+                finish(eventPoint.state === EventPoint.Released);
+        }
+        function finish(lifted) {
+            if (!following || active)
+                return;
+            following = false;
+            if (lifted)
+                root.touchDrag(Qt.ScrollEnd, 0, 0);
+            else
+                root.touchDragCanceled();
+        }
+        onCentroidChanged: if (active) follow()
+        function follow() {
+            const p = centroid.position;
+            if (p.x === last.x && p.y === last.y)
+                return;
+            const dx = p.x - last.x, dy = p.y - last.y;
+            last = p;
+            root.touchDrag(Qt.ScrollUpdate, dx, dy);
         }
     }
     HoverHandler {

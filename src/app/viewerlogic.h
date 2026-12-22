@@ -27,6 +27,8 @@
 ///                                   is no clipboard (no GUI application)
 ///   copyMd5(post)                   -> puts the post's `md5` on the clipboard; false when it has
 ///                                   none or there is no clipboard
+///   swipeCloses(dx, dy)             -> whether a finger's way over the picture (px, + = down)
+///                                   closes the viewer: down at least 120, and steeply
 ///   noteText(body)                  -> Gelbooru note body as Qt StyledText: keeps b i u s br,
 ///                                   shows <tn> (translator's note) as small italic on its own
 ///                                   line, drops every other tag (keeping its text), escapes the
@@ -51,6 +53,7 @@ public:
                                   const QVariantMap &revealed) const;
     Q_INVOKABLE QVariantMap neighbors(const QJSValue &posts, const QString &currentId,
                                       const QJSValue &revealed) const;
+    Q_INVOKABLE bool swipeCloses(double dx, double dy) const;
     Q_INVOKABLE QString noteText(const QString &body) const;
     Q_INVOKABLE QVariantMap noteBubble(const QVariantMap &box, double bubbleWidth,
                                        double bubbleHeight, double areaWidth, double areaHeight,

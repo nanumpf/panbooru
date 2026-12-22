@@ -164,7 +164,8 @@ Item {
         }
     }
     TapHandler {
-        enabled: !root.holdPlayback
+        // On phones a tap is for the controls (ViewerStage); the bar has Play.
+        enabled: !root.holdPlayback && !Shell.compact
         onTapped: (point, button) => {
             if (tapCount === 1)
                 clickTimer.restart();

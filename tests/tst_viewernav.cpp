@@ -95,6 +95,15 @@ private slots:
         QCOMPARE(logic.neighbors(holes, "c", QJSValue()).value("previous").toInt(),
                  logic.stepUnblurred(withHole, "c", -1, {}));
     }
+    void swipeCloses()
+    {
+        ViewerLogic logic;
+        QVERIFY(logic.swipeCloses(5, 150));
+        QVERIFY(!logic.swipeCloses(5, 119));   // too short
+        QVERIFY(!logic.swipeCloses(110, 150)); // diagonal
+        QVERIFY(!logic.swipeCloses(0, -200));  // up
+    }
+
     void loadsMoreNearTheEnd()
     {
         QVERIFY(!viewerWantsMore(0, 0));

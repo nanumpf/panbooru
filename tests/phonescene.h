@@ -2,7 +2,10 @@
 
 #include "apibridge.h"
 #include "appcontext.h"
+#include "backend/net/gelboorufetcher.h"
+#include "fakehttpserver.h"
 #include "librarytestutil.h"
+#include "mediaimageprovider.h"
 
 #include <QDir>
 #include <QPointingDevice>
@@ -28,7 +31,11 @@ public:
     explicit PhoneScene(const QByteArray &body, QSize size = pixel)
         : m_bridge(m_backend.backend.get()), m_context(m_backend.backend.get(), &m_bridge)
     {
+        // Whatever a scene asks Gelbooru (tag kinds) gets an empty answer from here.
+        qobject_cast<panbooru::backend::GelbooruFetcher *>(m_backend.backend->fetcher())
+            ->setTestHostOverride("gelbooru.com", QUrl(m_server.baseUrl()));
         panbooru::app::AppContext::attach(&m_engine, &m_context);
+        m_engine.addImageProvider("api", new MediaImageProvider(m_backend.backend.get()));
         QQmlComponent component(&m_engine);
         component.setData("import QtQuick\nimport QtQuick.Controls.Basic\nimport Panbooru\n"
                           "ApplicationWindow {\n id: window\n width: "
@@ -131,6 +138,7 @@ private:
     }
 
     QTemporaryDir m_dir;
+    FakeHttpServer m_server{[](const FakeRequest &) { return FakeResponse::json(200, "[]"); }};
     TestBackend m_backend;
     ApiBridge m_bridge;
     panbooru::app::AppContext m_context;

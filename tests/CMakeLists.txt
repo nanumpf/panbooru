@@ -77,3 +77,4 @@ target_link_libraries(tst_sidebarslide PRIVATE panbooru_appplugin Qt6::Quick)
 
 # Loads the real Panbooru QML module (the phone layout: tests/phonescene.h).
 target_link_libraries(tst_phonelayout PRIVATE panbooru_appplugin Qt6::Quick)
+target_link_libraries(tst_phoneviewer PRIVATE panbooru_appplugin Qt6::Quick)
