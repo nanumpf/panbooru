@@ -69,7 +69,10 @@ FocusScope {
     property bool panelOpen: false
     property real panelWidth: 310
     property bool resizing: false
-    property real reserved: panelOpen ? panelWidth : 0
+    /// Width the details panel takes from the stage; on a phone it is a sheet over it instead.
+    property real reserved: panelOpen && !Shell.compact ? panelWidth : 0
+    readonly property bool detailsAsSheet: panelOpen && Shell.compact
+    onDetailsAsSheetChanged: detailsAsSheet ? detailsSheet.open() : detailsSheet.close()
     property var tagGroups: []
     property real probedSize: -1
     property bool albumOpen: false
@@ -694,6 +697,32 @@ FocusScope {
         Prefs.set("viewer/notes", notesShown);
         return true;
     }
+    /// The ⋮ menu of the phone layout: what the icon bar has no room for or only a key does.
+    function moreItems() {
+        return [
+            { id: "picker", label: qsTr("Choose album…"), icon: "book-image", when: quickTargetId !== "" },
+            { id: "external", label: qsTr("Open booru page"), icon: "external" },
+            { id: "edit", label: qsTr("Edit on booru"), icon: "pencil" },
+            { id: "link", label: qsTr("Copy booru link"), icon: "link" },
+            { id: "md5", label: qsTr("Copy MD5"), icon: "hash", when: Prefs.developerMode && !!current && !!current.md5 },
+            { id: "notes", label: qsTr("Notes"), icon: "notes", checked: notesShown, when: notes.length > 0 },
+            { id: "fullscreen", label: qsTr("Fullscreen"), icon: "full", checked: fullscreen },
+            { id: "remove", label: source === "album" ? qsTr("Remove from album") : qsTr("Remove from favorites"),
+              icon: "trash", danger: true, separator: true, when: library }
+        ].filter(it => it.when !== false);
+    }
+    function moreAction(id) {
+        switch (id) {
+        case "picker": toggleAlbum(true); break;
+        case "external": openExternal(false); break;
+        case "edit": openExternal(true); break;
+        case "link": copyLink(); break;
+        case "md5": copyMd5(); break;
+        case "notes": toggleNotes(); break;
+        case "fullscreen": toggleFullscreen(); break;
+        case "remove": removeCurrent(); break;
+        }
+    }
     function toggleDetails() {
         panelOpen = !panelOpen;
     }
@@ -757,7 +786,9 @@ FocusScope {
         id: hideTimer
         interval: 2200
         onTriggered: {
-            if (root.albumOpen || chrome.pointerOverControls || videoBar.hovered)
+            // A finger leaves the pointer where it last touched, so resting there says nothing.
+            const over = !Shell.compact && (chrome.pointerOverControls || videoBar.hovered);
+            if (root.albumOpen || over || videoBar.scrubbing)
                 hideTimer.restart();
             else
                 root.controlsShown = false;
@@ -1496,7 +1527,10 @@ FocusScope {
         hasNotes: root.notes.length > 0
         notesShown: root.notesShown
         onNotesClicked: root.toggleNotes()
+        onMoreClicked: anchor => moreMenu.show(anchor, anchor.width, anchor.height, root.moreItems(),
+                                               id => root.moreAction(id))
     }
+    ContextMenu { id: moreMenu }
 
     SidePanel {
         id: side
@@ -1505,13 +1539,26 @@ FocusScope {
         fileSize: root.probedSize
         panelWidth: root.panelWidth
         reserved: root.reserved
-        open: root.panelOpen
+        open: root.panelOpen && !Shell.compact
         opacity: root.morphPhase !== "" || root.closing ? 0 : 1
         Behavior on opacity { MorphNumber {} }
         onTagActivated: (tag, mode, anchor) => root.tagActivated(tag, mode, anchor)
         onOpenOriginalPost: root.openExternal(false)
         onOpenCopy: id => root.openCopy(id)
         onWidthEdited: w => { root.resizing = true; root.setPanelWidth(w); resizeDone.restart(); }
+    }
+    DetailsSheet {
+        id: detailsSheet
+        post: root.current
+        tagGroups: root.tagGroups
+        fileSize: root.probedSize
+        // Closed by widening the window past the phone layout, it goes on as the side panel.
+        onAboutToHide: if (Shell.compact) root.panelOpen = false
+        onClosed: root.forceActiveFocus()
+        // The sheet goes, so what the tag opens (or the toast about it) is seen.
+        onTagActivated: (tag, mode) => { root.panelOpen = false; root.tagActivated(tag, mode, null); }
+        onOpenOriginalPost: root.openExternal(false)
+        onOpenCopy: id => root.openCopy(id)
     }
     Timer { id: resizeDone; interval: 200; onTriggered: root.resizing = false }
 
@@ -1521,9 +1568,10 @@ FocusScope {
         visible: stage.videoPlayable && opacity > 0.01 && !root.blurred
         surface: stage.videoSurface
         shown: (root.controlsShown || !stage.videoSurface.playing) && root.morphPhase === "" && !root.closing
-        width: Math.min(760, parent.width - root.reserved - 48)
+        objectName: "videoBar"
+        width: Shell.compact ? parent.width - 24 : Math.min(760, parent.width - root.reserved - 48)
         x: (parent.width - root.reserved - width) / 2
-        y: parent.height - height - 20
+        y: parent.height - height - 20 - root.SafeArea.margins.bottom
         HoverHandler { id: barHover }
     }
 
@@ -1533,7 +1581,7 @@ FocusScope {
         property bool shown: false
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.horizontalCenterOffset: -root.reserved / 2
-        y: parent.height - 48
+        y: parent.height - 48 - root.SafeArea.margins.bottom
         width: badgeText.implicitWidth + 22
         height: 26
         radius: 8

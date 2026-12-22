@@ -6,6 +6,7 @@
 #include "backend/jobs/originalstore.h"
 #include "viewerlogic.h"
 
+#include <QClipboard>
 #include <QImage>
 
 #include <QQmlExtensionPlugin>
@@ -25,6 +26,9 @@ constexpr const char *kScene = R"(
     readonly property real imageLeft: viewer.stage.zoom.imageLeft
     readonly property int layers: Layers.depth
     function closeTop() { return Layers.closeTop(); }
+    function arm() { Selection.setQuickTarget("phone", "a1", "Cats"); }
+    function developer(on) { Prefs.developerMode = on; }
+    function moreIds() { return viewer.moreItems().map(it => it.id); }
     Viewer {
         id: viewer
         anchors.fill: parent
@@ -40,7 +44,7 @@ constexpr const char *kScene = R"(
             out.push({ id: items[i], remoteId: "" + (900 + i), width: 2000, height: 3000, tags: ["a_tag"],
                        mediaRef: "i:" + items[i], hasNotes: false, rating: "general", score: 10,
                        kind: i === 5 ? "video" : "image", mediaType: i === 5 ? "video/mp4" : "image/jpeg",
-                       blacklisted: i === blacklisted, blacklistTag: "a_tag", postedAt: 1700000000 });
+                       blacklisted: i === blacklisted, blacklistTag: "a_tag", md5: "0f" + i, postedAt: 1700000000 });
         posts = out;
     }
 )";
@@ -94,6 +98,7 @@ public:
     qreal slideX() const { return viewer()->property("slideX").toReal(); }
     bool controls() const { return viewer()->property("controlsShown").toBool(); }
     void setControls(bool on) { QMetaObject::invokeMethod(viewer(), on ? "revealControls" : "hideControls"); }
+    bool sheetOpen() const { return item("detailsSheet") != nullptr; }
     /// A tap, waited for past the double-tap interval.
     void singleTap(QPointF at)
     {
@@ -289,6 +294,146 @@ private slots:
         scene.singleTap(kMiddle);
         QCOMPARE(layer->property("pinnedIndex").toInt(), 0);
         QVERIFY(!scene.controls());
+    }
+
+    void barFits()
+    {
+        for (int width : {411, 360}) {
+            ViewerScene scene(2, {width, 918});
+            QQuickItem *bar = scene.item("viewerBar");
+            QQuickItem *back = scene.item("viewerBack");
+            QVERIFY(bar && back);
+            QCOMPARE(outside(scene.window()->contentItem()), QString());
+            QCOMPARE(smallTargets(scene.window()->contentItem()), QString());
+            const QRectF barRect = bar->mapRectToScene(bar->boundingRect());
+            const QRectF backRect = back->mapRectToScene(back->boundingRect());
+            QVERIFY2(!barRect.intersects(backRect), qPrintable(describe(bar)));
+            QVERIFY2(barRect.right() <= width && barRect.left() >= 0, qPrintable(describe(bar)));
+            QVERIFY(backRect.width() >= 48 && backRect.height() >= 48);
+            int buttons = 0;
+            walk(bar, [&](QQuickItem *item) {
+                if (item->property("iconName").isNull())
+                    return;
+                ++buttons;
+                QVERIFY2(item->width() >= 48 && item->height() >= 48, qPrintable(describe(item)));
+            });
+            QCOMPARE(buttons, 5);
+            scene.shot("viewer");
+        }
+    }
+
+    void moreMenuItems()
+    {
+        ViewerScene scene;
+        const auto ids = [&] {
+            QVariant out;
+            QMetaObject::invokeMethod(scene.window(), "moreIds", Q_RETURN_ARG(QVariant, out));
+            return out.toStringList();
+        };
+        scene.viewer()->setProperty("source", "gelbooru");
+        QCOMPARE(ids(), QStringList({"external", "edit", "link", "fullscreen"}));
+        scene.viewer()->setProperty("source", "favorites");
+        QMetaObject::invokeMethod(scene.window(), "arm");
+        QMetaObject::invokeMethod(scene.window(), "developer", Q_ARG(QVariant, true));
+        scene.viewer()->setProperty("notes", QVariantList{QVariantMap{
+            {"id", "1"}, {"x", 10}, {"y", 10}, {"width", 40}, {"height", 40}, {"body", "A note"}}});
+        const QStringList all = ids();
+        QMetaObject::invokeMethod(scene.window(), "developer", Q_ARG(QVariant, false));
+        QCOMPARE(all, QStringList({"picker", "external", "edit", "link", "md5", "notes", "fullscreen",
+                                   "remove"}));
+    }
+
+    void moreMenuActs()
+    {
+        ViewerScene scene;
+        scene.tap(scene.item("viewerMore"));
+        QTRY_VERIFY(scene.item("menuEntry"));
+        QTest::qWait(300);
+        QCOMPARE(outside(scene.window()->contentItem()), QString());
+        scene.shot("viewer-more");
+        QQuickItem *copy = nullptr;
+        walk(scene.window()->contentItem(), [&](QQuickItem *item) {
+            if (item->objectName() == "menuLabel" && item->property("text").toString() == "Copy booru link")
+                copy = item;
+        });
+        QVERIFY(copy);
+        QGuiApplication::clipboard()->clear();
+        scene.tap(copy);
+        QTRY_VERIFY(QGuiApplication::clipboard()->text().contains("902"));
+        QTRY_VERIFY(!scene.item("menuEntry"));
+    }
+
+    void detailsOpenAsSheet()
+    {
+        ViewerScene scene;
+        scene.tap(scene.item("viewerDetails"));
+        QTRY_VERIFY(scene.sheetOpen());
+        QTest::qWait(300);
+        QVERIFY(scene.viewer()->property("panelOpen").toBool());
+        QCOMPARE(scene.viewer()->property("reserved").toReal(), 0.0);
+        QVERIFY(scene.item("tagRow"));
+        QCOMPARE(outside(scene.window()->contentItem()), QString());
+        walk(scene.window()->contentItem(), [&](QQuickItem *item) {
+            if (item->objectName() == "tagRow" || item->objectName() == "postLink")
+                QVERIFY2(item->height() >= 48, qPrintable(describe(item)));
+        });
+        scene.shot("viewer-details");
+        QMetaObject::invokeMethod(scene.window(), "closeTop");
+        QTRY_VERIFY(!scene.sheetOpen());
+        QVERIFY(!scene.viewer()->property("panelOpen").toBool());
+        QCOMPARE(scene.window()->property("closed").toInt(), 0);
+    }
+
+    void wideningSwapsSheetForPanel()
+    {
+        ViewerScene scene;
+        scene.tap(scene.item("viewerDetails"));
+        QTRY_VERIFY(scene.sheetOpen());
+        QTest::qWait(300);
+        scene.resize({1280, 900});
+        QTRY_VERIFY(!scene.sheetOpen());
+        QVERIFY(scene.viewer()->property("panelOpen").toBool());
+        QTRY_COMPARE(scene.viewer()->property("reserved").toReal(),
+                     scene.viewer()->property("panelWidth").toReal());
+        QMetaObject::invokeMethod(scene.window(), "closeTop");
+        QTRY_COMPARE(scene.window()->property("closed").toInt(), 1);
+    }
+
+    void tagHoldOpensMenu()
+    {
+        ViewerScene scene;
+        scene.tap(scene.item("viewerDetails"));
+        QTRY_VERIFY(scene.item("tagRow"));
+        QTest::qWait(300);
+        scene.hold(scene.item("tagRow"));
+        QTRY_VERIFY(scene.item("menuLabel"));
+        QStringList labels;
+        walk(scene.window()->contentItem(), [&](QQuickItem *item) {
+            if (item->objectName() == "menuLabel")
+                labels << item->property("text").toString();
+        });
+        QCOMPARE(labels, QStringList({"Search", "Append to search", "Open in background"}));
+    }
+
+    void videoBarFits()
+    {
+        for (int width : {411, 360}) {
+            ViewerScene scene(5, {width, 918});
+            QQuickItem *bar = scene.item("videoBar");
+            QVERIFY(bar);
+            QCOMPARE(bar->width(), qreal(width - 24));
+            QCOMPARE(outside(bar), QString());
+            QCOMPARE(smallTargets(bar), QString());
+            int sliders = 0;
+            walk(bar, [&](QQuickItem *item) {
+                if (!item->inherits("QQuickSlider"))
+                    return;
+                ++sliders;
+                QVERIFY2(item->width() >= 100, qPrintable(describe(item)));
+            });
+            QCOMPARE(sliders, 1); // the timeline; mute stays, the volume slider goes
+            scene.shot("viewer-video");
+        }
     }
 
     void desktopTouchUnchanged()

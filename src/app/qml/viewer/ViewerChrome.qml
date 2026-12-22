@@ -45,18 +45,20 @@ Item {
     signal fullscreenClicked()
     signal panelClicked()
     signal notesClicked()
+    /// Phone layout: the ⋮ button, which holds what the narrow bar has no room for.
+    signal moreClicked(var anchor)
 
     // Over-the-edge hover zones (previous / next).
     Item {
         id: prevZone
         x: 0; width: 75; y: parent.height * 0.18; height: parent.height * 0.64
-        HoverHandler { id: prevHover }
+        HoverHandler { id: prevHover; enabled: !Shell.compact }
     }
     Item {
         id: nextZone
         x: parent.width - root.reservedRight - 75; width: 75
         y: parent.height * 0.18; height: parent.height * 0.64
-        HoverHandler { id: nextHover }
+        HoverHandler { id: nextHover; enabled: !Shell.compact }
     }
 
     component EdgeButton: Rectangle {
@@ -90,7 +92,7 @@ Item {
         id: prevBtn
         x: 22; y: root.height / 2 - 22
         iconName: "left"; label: qsTr("Previous post")
-        enabled: root.canPrev
+        enabled: root.canPrev && !Shell.compact
         wanted: prevHover.hovered || hovered
         onClicked: root.prevClicked()
     }
@@ -98,7 +100,7 @@ Item {
         id: nextBtn
         x: root.width - root.reservedRight - 22 - 44; y: root.height / 2 - 22
         iconName: "right"; label: qsTr("Next post")
-        enabled: root.canNext
+        enabled: root.canNext && !Shell.compact
         wanted: nextHover.hovered || hovered
         onClicked: root.nextClicked()
     }
@@ -112,7 +114,10 @@ Item {
     // Back button, top-left.
     Rectangle {
         id: back
-        x: 20; y: 20 + (root.chromeIn ? 0 : -36); width: 44; height: 44; radius: 22
+        objectName: "viewerBack"
+        x: Shell.compact ? 8 : 20
+        y: (Shell.compact ? 8 : 20) + (root.chromeIn ? 0 : -36)
+        width: Math.max(44, Theme.touchTarget); height: width; radius: width / 2
         color: Theme.viewerGlass; border.width: 1; border.color: Theme.glassBorder
         opacity: root.chromeIn && root.controlsShown ? 1 : 0
         visible: opacity > 0.01
@@ -129,12 +134,13 @@ Item {
     // the post has some), panel.
     Rectangle {
         id: bar
+        objectName: "viewerBar"
         anchors.top: parent.top
         anchors.right: parent.right
         anchors.topMargin: 8 + (root.chromeIn ? 0 : -36)
         anchors.rightMargin: 8
-        width: row.width + 10
-        height: 38 + 10
+        width: row.width + (Shell.compact ? 4 : 10)
+        height: Math.max(38, Theme.touchTarget) + (Shell.compact ? 0 : 10)
         radius: 14
         color: Theme.viewerGlass; border.width: 1; border.color: Theme.glassBorder
         opacity: root.chromeIn && (root.controlsShown || root.panelOpen) ? 1 : 0
@@ -149,7 +155,7 @@ Item {
             property bool active: false
             property color tint: "white"
             signal clicked()
-            width: 38; height: 38; radius: 9
+            width: Math.max(38, Theme.touchTarget); height: width; radius: 9
             color: bma.containsMouse ? "#14ffffff" : "transparent"
             Accessible.role: Accessible.Button
             Accessible.onPressAction: bb.clicked()
@@ -168,7 +174,7 @@ Item {
         Row {
             id: row
             anchors.centerIn: parent
-            spacing: 2
+            spacing: Shell.compact ? 0 : 2
             BarButton {
                 id: albumBtn
                 iconName: "book-image"
@@ -179,12 +185,20 @@ Item {
             }
             BarButton { iconName: root.favorite ? "heart-fill" : "heart"; label: qsTr("Favorite"); tint: root.favorite ? "#ff899c" : "white"; onClicked: root.favoriteClicked() }
             BarButton { iconName: "download"; label: qsTr("Download original"); onClicked: root.downloadClicked() }
-            BarButton { iconName: "external"; label: qsTr("Open Gelbooru page"); onClicked: root.externalClicked() }
-            BarButton { iconName: "link"; label: qsTr("Copy Gelbooru link"); onClicked: root.copyLinkClicked() }
-            BarButton { iconName: "hash"; label: qsTr("Copy MD5"); visible: root.canCopyMd5; onClicked: root.copyMd5Clicked() }
-            BarButton { iconName: "full"; label: qsTr("Fullscreen"); active: root.fullscreen; onClicked: root.fullscreenClicked() }
-            BarButton { iconName: "notes"; label: qsTr("Notes"); visible: root.hasNotes; active: root.notesShown; tint: root.notesShown ? "white" : "#99ffffff"; onClicked: root.notesClicked() }
-            BarButton { iconName: "panel"; label: qsTr("Details and tags"); active: root.panelOpen; onClicked: root.panelClicked() }
+            BarButton { iconName: "external"; label: qsTr("Open Gelbooru page"); visible: !Shell.compact; onClicked: root.externalClicked() }
+            BarButton { iconName: "link"; label: qsTr("Copy Gelbooru link"); visible: !Shell.compact; onClicked: root.copyLinkClicked() }
+            BarButton { iconName: "hash"; label: qsTr("Copy MD5"); visible: root.canCopyMd5 && !Shell.compact; onClicked: root.copyMd5Clicked() }
+            BarButton { iconName: "full"; label: qsTr("Fullscreen"); visible: !Shell.compact; active: root.fullscreen; onClicked: root.fullscreenClicked() }
+            BarButton { iconName: "notes"; label: qsTr("Notes"); visible: root.hasNotes && !Shell.compact; active: root.notesShown; tint: root.notesShown ? "white" : "#99ffffff"; onClicked: root.notesClicked() }
+            BarButton { objectName: "viewerDetails"; iconName: "panel"; label: qsTr("Details and tags"); active: root.panelOpen; onClicked: root.panelClicked() }
+            BarButton {
+                id: moreBtn
+                objectName: "viewerMore"
+                visible: Shell.compact
+                iconName: "ellipsis-vertical"
+                label: qsTr("More")
+                onClicked: root.moreClicked(moreBtn)
+            }
         }
     }
 

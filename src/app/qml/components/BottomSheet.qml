@@ -31,6 +31,7 @@ Popup {
     height: Math.min(implicitHeight, _oh * 0.85 - _keyboard)
     y: _oh - height - _keyboard + handle.offset
 
+    onAboutToShow: flick.contentY = 0
     onOpened: Layers.push(root, () => root.close())
     onClosed: Layers.remove(root)
 

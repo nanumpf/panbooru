@@ -38,7 +38,7 @@ ViewerGlass {
                 id: group
                 required property var modelData
                 width: col.width
-                spacing: 5
+                spacing: Shell.compact ? 0 : 5 // its rows are tall enough there
                 Text {
                     textFormat: Text.PlainText
                     text: group.modelData.label
@@ -51,13 +51,14 @@ ViewerGlass {
                     model: group.modelData.tags
                     delegate: Item {
                         id: row
+                        objectName: "tagRow"
                         required property var modelData
                         width: group.width
-                        height: label.implicitHeight + 4
+                        height: Math.max(label.implicitHeight + 4, Theme.touchTarget)
                         Text {
                             id: label
                             textFormat: Text.PlainText
-                            y: 2
+                            y: (parent.height - height) / 2
                             width: parent.width - countText.implicitWidth - 12
                             text: row.modelData.display
                             wrapMode: Text.Wrap
@@ -70,7 +71,7 @@ ViewerGlass {
                             id: countText
                             textFormat: Text.PlainText
                             anchors.right: parent.right
-                            y: 4
+                            y: label.y + 2
                             text: row.modelData.count === null ? "" : Number(row.modelData.count).toLocaleString(Qt.locale(), "f", 0)
                             color: "#6e7887"
                             font.pixelSize: 10
@@ -93,6 +94,14 @@ ViewerGlass {
                                     root.tagActivated(tag, "branch", label);
                                 else if (mods & Qt.ShiftModifier)
                                     root.tagActivated(tag, "append", label);
+                            }
+                            // The right-click of a finger. Not accepted elsewhere: the click then
+                            // still follows a long press.
+                            onPressAndHold: mouse => {
+                                if (Shell.compact)
+                                    root.openMenu(row.modelData.name, label, area, mouse.x, mouse.y);
+                                else
+                                    mouse.accepted = false;
                             }
                             onDoubleClicked: mouse => {
                                 if (mouse.button === Qt.LeftButton && mouse.modifiers === Qt.NoModifier)

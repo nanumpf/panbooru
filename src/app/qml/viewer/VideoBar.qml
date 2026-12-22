@@ -8,6 +8,7 @@ ViewerGlass {
 
     required property var surface      // VideoSurface
     property bool shown: true
+    readonly property bool scrubbing: seek.pressed
 
     radius: 16
     height: 52
@@ -31,6 +32,7 @@ ViewerGlass {
         spacing: 8
 
         IconButton {
+            id: playButton
             anchors.verticalCenter: parent.verticalCenter
             iconName: root.surface.playing ? "pause" : "play"
             label: root.surface.playing ? qsTr("Pause") : qsTr("Play")
@@ -49,7 +51,9 @@ ViewerGlass {
         PbSlider {
             id: seek
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - 32 - 40 - 40 - 32 - 90 - 5 * 8
+            // The rest of the row; the phone layout has no volume slider.
+            width: parent.width - playButton.width - 40 - 40 - muteButton.width
+                   - (volume.visible ? volume.width + 8 : 0) - 4 * 8
             focusPolicy: Qt.TabFocus
             from: 0
             to: Math.max(1, root.player.duration)
@@ -66,6 +70,7 @@ ViewerGlass {
             width: 40
         }
         IconButton {
+            id: muteButton
             anchors.verticalCenter: parent.verticalCenter
             iconName: root.surface.muted || root.surface.volume === 0 ? "volume-off" : "volume"
             label: root.surface.muted ? qsTr("Unmute") : qsTr("Mute")
@@ -74,6 +79,8 @@ ViewerGlass {
             onClicked: root.surface.toggleMute()
         }
         PbSlider {
+            id: volume
+            visible: !Shell.compact // a phone has volume buttons
             anchors.verticalCenter: parent.verticalCenter
             width: 90
             focusPolicy: Qt.TabFocus

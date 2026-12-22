@@ -55,6 +55,8 @@ ViewerGlass {
         id: link
         objectName: "postLink"
         signal activated()
+        height: Math.max(implicitHeight, Theme.touchTarget)
+        verticalAlignment: Text.AlignVCenter
         textFormat: Text.PlainText
         color: "#abbfdc"
         font.pixelSize: 12
@@ -82,6 +84,8 @@ ViewerGlass {
                 required property var modelData
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
+                // Beside the taller link of the phone layout.
+                Layout.alignment: Shell.compact ? Qt.AlignTop : Qt.AlignVCenter
                 spacing: 3
                 Text { textFormat: Text.PlainText; text: modelData.k; color: "#87909d"; font.pixelSize: 10; font.family: Theme.fontFamily }
                 Text { textFormat: Text.PlainText; text: modelData.v; color: Theme.text; font.pixelSize: 12; font.family: Theme.fontFamily }

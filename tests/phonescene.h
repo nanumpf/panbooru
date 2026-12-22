@@ -78,7 +78,13 @@ public:
         release(at);
         QCoreApplication::processEvents();
     }
-    void tap(const QQuickItem *item) { tap(center(item)); }
+    void tap(const QQuickItem *item)
+    {
+        if (item)
+            tap(center(item));
+        else
+            QTest::qFail("nothing to tap", __FILE__, __LINE__);
+    }
     void hold(QPointF at)
     {
         press(at);
@@ -86,7 +92,13 @@ public:
         release(at);
         QCoreApplication::processEvents();
     }
-    void hold(const QQuickItem *item) { hold(center(item)); }
+    void hold(const QQuickItem *item)
+    {
+        if (item)
+            hold(center(item));
+        else
+            QTest::qFail("nothing to hold", __FILE__, __LINE__);
+    }
     /// Finger down at `from`, ten moves to `to` over `ms`, up unless `lift` is false.
     void swipe(QPointF from, QPointF to, int ms = 150, bool lift = true)
     {
