@@ -1,5 +1,9 @@
 # Phone layout
 
+> **Status (22 December 2026):** the Android build was removed. The compact layout described here
+> stays: the desktop app uses it in windows narrower than 700 pixels. The Android parts below (system
+> bars, Back leaving the app, platform gaps) are kept as a record only.
+
 Panbooru builds and runs on Android (the `android` preset, AGENTS.md), but it shows the desktop
 layout: on a phone in portrait the sidebar takes about 60% of the screen and pages are cut off.
 This design makes the same app comfortable on a phone without a second UI.

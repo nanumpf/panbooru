@@ -35,22 +35,6 @@
 			"cacheVariables": {
 				"PANBOORU_SANITIZE": "address,undefined"
 			}
-		},
-		{
-			"name": "android",
-			"displayName": "Android arm64 Debug (Ninja)",
-			"description": "Needs QT_ANDROID_ROOT (Qt for android_arm64_v8a), QT_HOST_PATH (desktop Qt of the same version), ANDROID_SDK_ROOT and ANDROID_NDK_ROOT.",
-			"generator": "Ninja",
-			"binaryDir": "${sourceDir}/build/android",
-			"toolchainFile": "$env{QT_ANDROID_ROOT}/lib/cmake/Qt6/qt.toolchain.cmake",
-			"cacheVariables": {
-				"CMAKE_BUILD_TYPE": "Debug",
-				"QT_HOST_PATH": "$env{QT_HOST_PATH}",
-				"ANDROID_SDK_ROOT": "$env{ANDROID_SDK_ROOT}",
-				"ANDROID_NDK_ROOT": "$env{ANDROID_NDK_ROOT}",
-				"PANBOORU_ANDROID_OPENSSL": "${sourceDir}/build/android_openssl",
-				"PANBOORU_WERROR": "ON"
-			}
 		}
 	],
 	"buildPresets": [
@@ -65,11 +49,6 @@
 		{
 			"name": "asan",
 			"configurePreset": "asan"
-		},
-		{
-			"name": "android",
-			"configurePreset": "android",
-			"targets": ["apk"]
 		}
 	],
 	"testPresets": [

@@ -51,21 +51,6 @@ and `library.sqlite-shm`, and copy the backup over `library.sqlite`. The dev app
 library unless `PANBOORU_DATA_DIR` says otherwise: try a new migration on a copy first
 (`tools/dev/worktree-data <dir>`, then `PANBOORU_DATA_DIR=<dir> tools/dev/reload`).
 
-Android (experimental, arm64 only; tests and tools are not built). Needs Qt for
-`android_arm64_v8a` plus a desktop Qt of the same version (e.g. `aqt install-qt all_os android 6.12.0
-android_arm64_v8a -m qtmultimedia qtshadertools qtimageformats --autodesktop`, then add
-`qtshadertools` to the desktop Qt), and the NDK version Qt was built with (`ndk_version` in the
-Android Qt's `modules/Core.json`). Set `QT_ANDROID_ROOT`, `QT_HOST_PATH`, `ANDROID_SDK_ROOT`,
-`ANDROID_NDK_ROOT` and `JAVA_HOME`. HTTPS needs KDAB's prebuilt OpenSSL, which the preset expects in
-`build/android_openssl` (`PANBOORU_ANDROID_OPENSSL` points elsewhere). Logs go to logcat
-(`adb logcat -s panbooru`). Then:
-
-```bash
-git clone --depth 1 https://github.com/KDAB/android_openssl.git build/android_openssl
-cmake --preset android && cmake --build --preset android
-adb install -r build/android/src/app/android-build/panbooru.apk
-```
-
 Live reload while developing. When you finish a change (not after every edit), run:
 
 ```bash

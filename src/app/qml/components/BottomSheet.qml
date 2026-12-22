@@ -5,7 +5,7 @@ import Panbooru
 
 // Full-width sheet that slides up from the bottom of the window (phone layout). At most 85% of
 // the window high; its content scrolls past that. Closes on a scrim tap, on dragging the handle
-// down, on Escape and on Android Back (through Layers). Stays above the on-screen keyboard.
+// down, on Escape and on Back (through Layers). Stays above the on-screen keyboard.
 //
 //   BottomSheet { id: sheet; title: qsTr("Filters"); ColumnLayout { ... } }   sheet.open()
 Popup {

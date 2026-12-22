@@ -88,9 +88,9 @@ FocusScope {
         event.accepted = true;
     }
 
-    // Mouse side buttons and Android's Back key. Back first closes the top layer (the viewer, a
+    // Mouse side buttons and a keyboard's Back key. Back first closes the top layer (the viewer, a
     // popover), like Escape, and only then goes back; Forward always goes forward. With nothing to
-    // close or go back to, Android's Back is left to Android (the app goes to the background).
+    // close or go back to, the Back key passes through.
     MouseNavigation {
         window: shell.Window.window
         enabled: shell.ready
@@ -124,8 +124,8 @@ FocusScope {
 
     Rectangle { anchors.fill: parent; color: Theme.background }
 
-    // Outside the system bars and display cutouts (Android draws the app edge to edge; on
-    // desktop the margins are 0).
+    // Outside the system bars and display cutouts (the margins are 0
+    // on an ordinary desktop window).
     RowLayout {
         anchors.fill: parent
         anchors.topMargin: shell.SafeArea.margins.top

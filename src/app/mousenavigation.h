@@ -10,8 +10,8 @@
 /// any item, including ones whose MouseArea accepts every button; the press and its release are
 /// consumed and never reach an item.
 ///
-/// Android's Back key (Qt::Key_Back) also emits `back()`, but only while `backAvailable`: with
-/// nothing to close or go back to, the key passes through so Android's own handling runs.
+/// A keyboard's Back key (Qt::Key_Back) also emits `back()`, but only while `backAvailable`: with
+/// nothing to close or go back to, the key passes through untouched.
 ///
 ///   MouseNavigation { window: window; backAvailable: Shell.canGoBack
 ///                     onBack: Shell.back(); onForward: Shell.forward() }

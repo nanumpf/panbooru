@@ -6,12 +6,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Android builds only the app: tests, benchmarks and the desktop tools are left out.
-set(PANBOORU_QT_COMPONENTS Core Gui Qml Quick QuickControls2 Network Multimedia Svg ShaderTools Sql)
-if(NOT ANDROID)
-    list(APPEND PANBOORU_QT_COMPONENTS Test)
-endif()
-find_package(Qt6 6.8 REQUIRED COMPONENTS ${PANBOORU_QT_COMPONENTS})
+find_package(Qt6 6.8 REQUIRED COMPONENTS
+    Core Gui Qml Quick QuickControls2 Network Multimedia Svg ShaderTools Sql Test)
 qt_standard_project_setup(REQUIRES 6.8)
 
 # Warnings for every target. PANBOORU_WERROR (on in the dev preset) turns them into errors.
@@ -37,10 +33,6 @@ add_subdirectory(src/core)
 add_subdirectory(src/store)
 add_subdirectory(src/backend)
 add_subdirectory(src/app)
-
-if(ANDROID)
-    return()
-endif()
 
 enable_testing()
 add_subdirectory(tests)

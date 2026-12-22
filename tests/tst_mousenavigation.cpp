@@ -6,7 +6,7 @@
 #include <QQuickWindow>
 
 // Mouse side buttons: a press emits back()/forward() and the whole click is consumed, so an item
-// that accepts every button never sees it. Other buttons pass through. Android's Back key
+// that accepts every button never sees it. Other buttons pass through. A keyboard's Back key
 // (Qt::Key_Back) emits back() only while `backAvailable`; otherwise it reaches the items untouched.
 class TstMouseNavigation : public QObject
 {
@@ -99,7 +99,7 @@ private slots:
         QCOMPARE(sink->presses, 2);
     }
 
-    void androidBackWhenAvailable()
+    void keyBackWhenAvailable()
     {
         Fixture f;
         QVERIFY(QTest::qWaitForWindowExposed(&f.window));
@@ -111,8 +111,8 @@ private slots:
     }
 
     // Going back can empty the history, so `backAvailable` turns false before the release
-    // arrives; the release still belongs to the consumed press and must not reach Android.
-    void androidBackReleaseFollowsPress()
+    // arrives; the release still belongs to the consumed press and must not reach the items.
+    void keyBackReleaseFollowsPress()
     {
         Fixture f;
         QVERIFY(QTest::qWaitForWindowExposed(&f.window));
@@ -120,17 +120,17 @@ private slots:
         QObject::connect(&f.nav, &MouseNavigation::back, [&] { f.nav.setBackAvailable(false); });
         f.pressBack();
         QCOMPARE(f.sink->keys, 0);
-        QCOMPARE(f.sink->releases, 0); // the release never reaches the items (nor Android)
+        QCOMPARE(f.sink->releases, 0); // the release never reaches the items
     }
 
-    void androidBackPassesThrough()
+    void keyBackPassesThrough()
     {
         Fixture f;
         QVERIFY(QTest::qWaitForWindowExposed(&f.window));
         QSignalSpy back(&f.nav, &MouseNavigation::back);
         f.pressBack();
         QCOMPARE(back.count(), 0);
-        QCOMPARE(f.sink->keys, 1); // reached the item, so Android's default handling still runs
+        QCOMPARE(f.sink->keys, 1); // reached the item
     }
 
     void mouseBackIgnoresAvailability()
