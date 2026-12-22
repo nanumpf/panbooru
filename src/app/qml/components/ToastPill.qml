@@ -14,15 +14,18 @@ PopupSurface {
     readonly property color accent: tone === "info" ? Theme.toastInfoAccent : Theme.toastSuccessAccent
     readonly property bool hot: hover.hovered || actionArea.activeFocus
 
-    radius: height / 2
+    radius: Math.min(height / 2, 18)
     color: tone === "info" ? Theme.toastInfoBg : Theme.toastSuccessBg
     border.color: tone === "info" ? Theme.toastInfoBorder : Theme.toastSuccessBorder
     shadowStrength: 0.5
-    implicitHeight: 36
+    // Phone layout: no wider than this, a long message wraps.
+    property real maxWidth: Infinity
+    width: Math.min(implicitWidth, maxWidth)
+    implicitHeight: Shell.compact ? Math.max(36, messageText.implicitHeight + 20) : 36
     // The icon sits as far from the left as from the top and bottom, and so does the action
-    // button from the right; a message without an action ends 12 from the edge.
-    readonly property real iconInset: (height - 16) / 2
-    readonly property real actionInset: (height - 26) / 2
+    // button from the right (of a one-line toast, 36 high); a message without an action ends 12 from the edge.
+    readonly property real iconInset: (36 - 16) / 2
+    readonly property real actionInset: (36 - 26) / 2
     readonly property real endInset: actionLabel.length > 0 ? actionInset : 12
     implicitWidth: row.implicitWidth + iconInset + endInset
 
@@ -41,7 +44,9 @@ PopupSurface {
 
         Icon { objectName: "toastIcon"; name: "check"; size: 16; color: root.accent }
         Text {
+            id: messageText
             textFormat: Text.PlainText
+            wrapMode: Shell.compact ? Text.Wrap : Text.NoWrap
             text: root.message
             color: "#e8ecf4"
             font.pixelSize: 13
@@ -72,6 +77,7 @@ PopupSurface {
             MouseArea {
                 id: actionArea
                 anchors.fill: parent
+                anchors.margins: -Math.max(0, (Theme.touchTarget - 26) / 2)
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 activeFocusOnTab: true

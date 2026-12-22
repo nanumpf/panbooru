@@ -64,7 +64,10 @@ Rectangle {
     }
     FocusRing { shown: root.activeFocus; baseRadius: 8 }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-    TapHandler { onTapped: root.activated() }
+    TapHandler {
+        margin: Math.max(0, (Theme.touchTarget - root.height) / 2)
+        onTapped: root.activated()
+    }
     PbToolTip {
         visible: hover.hovered
         text: root.safe ? qsTr("Close safe workspace") : qsTr("Close workspace")

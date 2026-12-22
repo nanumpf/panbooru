@@ -152,6 +152,60 @@ QList<QQuickItem *> cards(const PhoneScene &scene)
     return out;
 }
 
+/// The whole app: the shell with its drawer and pages, the toasts and the task cards.
+constexpr const char *kApp = R"(
+    readonly property bool ready: Workspace.phase === "ready"
+    property bool toastRan: false
+    function start() { Router.go("explore"); Workspace.createWorkspace("Phone", false); }
+    function go(page) { Router.go(page); }
+    function drawer(on) { if (on) Shell.openDrawer(); else Shell.closeDrawer(); }
+    function workspaces() { Workspace.switchWorkspace(); }
+    function toast() {
+        Toasts.show("A message that is long enough to need more than one line on a phone, truly",
+                    { id: "t", action: { label: "Open", run: function () { window.toastRan = true; } } });
+    }
+    function tasks() {
+        const v = logic.update({
+            jobs: [{ id: "d1", state: "leased", progress: 0.4, error: "", itemId: "i1", postId: null },
+                   { id: "d2", state: "failed", progress: 0, error: "The server closed the connection", itemId: "i2", postId: null }],
+            transfer: { loaded: 40e6, total: 90e6, bytesPerSecond: 2e6 },
+            imports: [{ id: "a1", state: "leased", operation: "add", source: "query", albumId: "a",
+                        destinationName: "An album with quite a long name for one line", destinationKind: "album",
+                        addedCount: 710, examined: 1000, total: 1840 }] });
+        list.t = v;
+        taskPop.openAt(window.contentItem, 100, 100);
+    }
+    function pick() { picker.openFor(corner, [{ remoteId: "1", tags: [], width: 10, height: 10 }], {}); }
+    TaskLogic { id: logic }
+    AppShell { anchors.fill: parent }
+    Toaster {}
+    Item { id: corner; x: parent.width - 48; y: 60; width: 48; height: 48 }
+    AlbumPicker { id: picker }
+    Popover {
+        id: taskPop
+        TaskList { id: list; objectName: "taskList"; width: Math.min(320, window.width - 20) }
+    }
+)";
+
+class AppScene : public PhoneScene
+{
+public:
+    explicit AppScene(QSize size = pixel) : PhoneScene(QByteArray(kApp) + kInsets, size)
+    {
+        call("start");
+        if (!QTest::qWaitFor([this] { return window()->property("ready").toBool(); }))
+            qFatal("no workspace");
+        QTest::qWait(300);
+    }
+    void call(const char *function) { QMetaObject::invokeMethod(window(), function); }
+    void call(const char *function, const QVariant &value)
+    {
+        QMetaObject::invokeMethod(window(), function, Q_ARG(QVariant, value));
+        QTest::qWait(400);
+    }
+    QQuickItem *root() const { return window()->contentItem(); }
+};
+
 /// Width of the shown page heading `text`, 0 when there is none.
 qreal titleWidth(const PhoneScene &scene, const QString &text)
 {
@@ -389,6 +443,98 @@ private slots:
         QVERIFY2(cancel->mapToScene({0, cancel->height()}).y() <= size.height() - 16, qPrintable(describe(cancel)));
         QVERIFY(dialogBox(scene)->mapToScene({0, 0}).y() >= 0);
         scene.shot("dialog-" + QString(QTest::currentDataTag()).replace(' ', '-'));
+    }
+
+    void restOfAppFits_data()
+    {
+        QTest::addColumn<int>("width");
+        QTest::newRow("411") << 411;
+        QTest::newRow("360") << 360;
+    }
+    void restOfAppFits()
+    {
+        QFETCH(int, width);
+        const auto fits = [](AppScene &scene, const char *shot) {
+            QTest::qWait(400);
+            scene.shot(shot);
+            QCOMPARE(outside(scene.root()), QString());
+            QCOMPARE(smallTargets(scene.root()), QString());
+        };
+        {
+            AppScene scene({width, 918});
+            fits(scene, "explore");
+            scene.tap(scene.item("filterButton"));
+            fits(scene, "filters");
+            QVERIFY(label(scene, "Rating"));
+        }
+        {
+            AppScene scene({width, 918});
+            scene.call("drawer", true);
+            QVERIFY(scene.item("newSearch"));
+            fits(scene, "drawer");
+        }
+        {
+            AppScene scene({width, 918});
+            scene.call("pick");
+            QTRY_VERIFY(scene.item("pickerCreate") || scene.item("pickerFind"));
+            fits(scene, "picker");
+        }
+        {
+            AppScene scene({width, 918});
+            scene.call("tasks");
+            QTRY_VERIFY(scene.item("taskList"));
+            fits(scene, "tasks");
+        }
+        {
+            AppScene scene({width, 918});
+            scene.call("toast");
+            QTest::qWait(400);
+            QTRY_VERIFY(scene.item("toastAction"));
+            fits(scene, "toast");
+        }
+        {
+            AppScene scene({width, 918});
+            scene.call("workspaces");
+            QTRY_VERIFY(scene.item("rowText"));
+            fits(scene, "workspaces");
+        }
+    }
+
+    /// Controls that are no Qt Quick control: a finger 9 px beside what is drawn still hits them.
+    void smallControlsTakeTouches()
+    {
+        AppScene scene;
+        scene.call("toast");
+        QTRY_VERIFY(scene.item("toastAction"));
+        QTest::qWait(400);
+        const QQuickItem *action = scene.item("toastAction");
+        scene.tap(action->mapToScene({action->width() / 2, -9}));
+        QTRY_VERIFY(scene.window()->property("toastRan").toBool());
+        scene.call("drawer", true);
+        QCOMPARE(scene.item("newSearch")->height(), 48.0);
+        const QQuickItem *chip = scene.item("workspaceChip");
+        QVERIFY(chip);
+        scene.tap(chip->mapToScene({chip->width() / 2, -9}));
+        QTRY_VERIFY(scene.item("rowText")); // the workspace picker
+    }
+
+    void insetsAreClear()
+    {
+        AppScene scene;
+        QVERIFY(!underInsets(scene.root()).isEmpty()); // without them something is up there
+        scene.call("inset");
+        for (const char *page : {"explore", "favorites", "albums", "saved", "settings"}) {
+            scene.call("go", page);
+            QVERIFY2(underInsets(scene.root()).isEmpty(), qPrintable(QString("%1: %2").arg(page, underInsets(scene.root()))));
+        }
+        scene.call("go", "explore");
+        scene.tap(scene.item("filterButton"));
+        QTest::qWait(400);
+        QCOMPARE(underInsets(scene.root()), QString());
+        AppScene drawer;
+        drawer.call("inset");
+        drawer.call("drawer", true);
+        QCOMPARE(underInsets(drawer.root(), {"dock", "newSearch"}), QString());
     }
 };
 

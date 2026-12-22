@@ -1,7 +1,8 @@
 import QtQuick
 import Panbooru
 
-// The sidebar's New search button: as tall as a row's highlight, its icon on the sidebar grid
+// The sidebar's New search button: as tall as a row's highlight (touch size in the
+// phone layout), its icon on the sidebar grid
 // (Theme.nav*) with the same 8 px on the left, top and bottom as every row icon.
 Rectangle {
     id: root
@@ -11,7 +12,7 @@ Rectangle {
     readonly property Item iconItem: icon
     readonly property Item labelItem: label
 
-    height: 31
+    height: Math.max(31, Theme.touchTarget)
     radius: 8
     color: hover.hovered ? "#22252d" : "#1b1d24"
     activeFocusOnTab: true

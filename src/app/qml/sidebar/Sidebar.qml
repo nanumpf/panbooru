@@ -278,6 +278,7 @@ Item {
 
             WorkspaceChip {
                 id: workspaceChip
+                objectName: "workspaceChip"
                 visible: Workspace.currentName !== ""
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter

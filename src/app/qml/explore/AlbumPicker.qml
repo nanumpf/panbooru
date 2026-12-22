@@ -306,7 +306,7 @@ Popover {
             id: findField
             objectName: "pickerFind"
             Layout.fillWidth: true
-            implicitHeight: 28
+            implicitHeight: Math.max(28, Theme.touchTarget)
             placeholderText: qsTr("Find or create album")
             Accessible.name: placeholderText
             leadingIcon: "search"

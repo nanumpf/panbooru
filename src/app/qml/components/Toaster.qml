@@ -42,6 +42,7 @@ Item {
             ToastPill {
                 id: pill
                 anchors.horizontalCenter: parent.horizontalCenter
+                maxWidth: Shell.compact ? root.width - 24 : Infinity
                 tid: cell.tid
                 message: cell.message
                 tone: cell.tone
@@ -71,6 +72,7 @@ Item {
         model: Toasts.anchored
         delegate: ToastPill {
             id: anchoredPill
+            maxWidth: Shell.compact ? root.width - 24 : Infinity
             required property int index
             required property real anchorLeft
             required property real anchorTop

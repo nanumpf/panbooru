@@ -75,7 +75,7 @@ class ViewerScene : public PhoneScene
 {
 public:
     explicit ViewerScene(int index = 2, QSize size = pixel, int blacklisted = -1)
-        : PhoneScene(QByteArray(kScene)
+        : PhoneScene((QByteArray(kScene) + kInsets)
                          .replace("index: 2", "index: " + QByteArray::number(index)),
                      size)
     {
@@ -433,6 +433,22 @@ private slots:
             });
             QCOMPARE(sliders, 1); // the timeline; mute stays, the volume slider goes
             scene.shot("viewer-video");
+        }
+    }
+
+    void insetsAreClear()
+    {
+        for (int index : {2, 5}) {
+            ViewerScene scene(index);
+            const QStringList bars{"viewerBar", "viewerBack", "videoBar"};
+            QVERIFY(!underInsets(scene.window()->contentItem(), bars).isEmpty());
+            QMetaObject::invokeMethod(scene.window(), "inset");
+            PhoneScene::settle();
+            QCOMPARE(underInsets(scene.window()->contentItem(), bars), QString());
+            scene.tap(scene.item("viewerDetails"));
+            QTRY_VERIFY(scene.sheetOpen());
+            QTest::qWait(300);
+            QCOMPARE(underInsets(scene.window()->contentItem(), {"tagRow", "postLink"}), QString());
         }
     }
 

@@ -701,6 +701,7 @@ private slots:
         QVERIFY(w->property("shown").toBool());
         QTest::mouseClick(w, Qt::LeftButton, {}, center);
         QVERIFY(!w->property("drawer").toBool());
+        w->setWidth(900); // later tests measure the desktop layout
     }
 
     // A page's top row starts 6 px after the pill, also in the compact layout, where the pill
@@ -725,6 +726,8 @@ private slots:
         QCOMPARE(at(one(pill, "sidebarToggle"), pill).x(), 4.0);
         QCOMPARE(at(one(pill, "navBack"), pill).x(), 34.0);
         QCOMPARE(insets(one(pill, "navForward"), pill)[2], 4.0);
+        w->setWidth(900); // later tests measure the desktop layout
+        QTRY_VERIFY(!w->property("compact").toBool());
     }
 
     // ---- workspace chip and picker row ---------------------------------------------------------

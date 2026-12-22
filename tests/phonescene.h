@@ -123,9 +123,20 @@ public:
     void shot(const QString &name) const
     {
         const QString dir = qEnvironmentVariable("PANBOORU_SHOT_DIR");
-        if (!dir.isEmpty())
-            window()->grabWindow().save(
-                QDir(dir).filePath(QString("%1-%2.png").arg(name).arg(window()->width())));
+        if (dir.isEmpty())
+            return;
+        // The offscreen renderer draws nothing of a surface with a shadow (a layer effect).
+        QList<QQuickItem *> items{window()->contentItem()};
+        while (items.first()->parentItem())
+            items.first() = items.first()->parentItem();
+        while (!items.isEmpty()) {
+            QQuickItem *item = items.takeLast();
+            if (item->property("shadowStrength").isValid())
+                item->setProperty("shadow", false);
+            items += item->childItems();
+        }
+        window()->grabWindow().save(
+            QDir(dir).filePath(QString("%1-%2.png").arg(name).arg(window()->width())));
     }
 
     /// For several fingers at once: one sequence names every finger that is down.
@@ -227,6 +238,40 @@ inline QString smallTargets(QQuickItem *root)
         for (const char *type : {"QQuickAbstractButton", "QQuickComboBox", "QQuickTextField", "QQuickSlider"})
             if (item->inherits(type))
                 found << describe(item);
+    });
+    return found.join('\n');
+}
+
+/// Room for a camera cutout and a gesture bar, as a phone reports it.
+constexpr qreal kTopInset = 50;
+constexpr qreal kBottomInset = 24;
+/// QML for a scene's window: `inset()` sets them.
+constexpr const char *kInsets = R"(
+    function inset() {
+        for (const item of [window.contentItem, window.contentItem.Overlay.overlay]) {
+            item.SafeArea.additionalMargins.top = 50;
+            item.SafeArea.additionalMargins.bottom = 24;
+        }
+    }
+)";
+
+/// Controls (and items named in `also`) that show in the insets, one per line.
+inline QString underInsets(QQuickItem *root, const QStringList &also = {})
+{
+    QStringList found;
+    const qreal height = root->window()->height();
+    walk(root, [&](QQuickItem *item) {
+        if (!isControl(item) && !also.contains(item->objectName()))
+            return;
+        if (item->inherits("QQuickPage") || item->inherits("QQuickPopupItem")
+            || item->objectName() == "ApplicationWindowContentControl")
+            return; // surfaces reach the edges, what is on them does not
+        QRectF r = item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+        for (QQuickItem *in = item->parentItem(); in; in = in->parentItem())
+            if (in->clip())
+                r = r.intersected(in->mapRectToScene(QRectF(0, 0, in->width(), in->height())));
+        if (r.width() > 1 && r.height() > 1 && (r.top() < kTopInset - 0.5 || r.bottom() > height - kBottomInset + 0.5))
+            found << describe(item);
     });
     return found.join('\n');
 }
