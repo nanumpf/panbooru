@@ -1743,6 +1743,15 @@ private slots:
         r->setProperty("draftSort", "Newest");
         r->setVisible(true);
         QVERIFY(rests("sort"));
+        // Hidden in the middle of a change, it is back at rest.
+        r->setProperty("draftSort", "Random");
+        if (animated) {
+            QTRY_VERIFY(glyph->property("progress").toReal() > 0);
+            QVERIFY(glyph->isVisible());
+        }
+        r->setVisible(false);
+        r->setVisible(true);
+        QVERIFY(rests("shuffle"));
     }
 };
 

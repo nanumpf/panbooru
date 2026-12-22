@@ -187,6 +187,18 @@ private slots:
         QVERIFY(std::abs(std::hypot(end.x(), end.y()) - 10) < 0.02);
     }
 
+    void arrowHeadOpensFromItsTip()
+    {
+        // Newest arriving at p = 0.675: its head is half open.
+        const QList<Stroke> strokes = frame(TopScore, Newest, unwarp(0.2 + 0.8 * 0.675));
+        const QPainterPath head = strokes.at(1).path;
+        QCOMPARE(head.elementCount(), 3);
+        const QPointF left = head.elementAt(0), tip = head.elementAt(1), right = head.elementAt(2);
+        QCOMPARE(tip, QPointF(7, 20));
+        QVERIFY(QLineF(left, QPointF(5, 18)).length() < 0.01);
+        QVERIFY(QLineF(right, QPointF(9, 18)).length() < 0.01);
+    }
+
     void flipPassesThroughFlat()
     {
         const auto lines = [](qreal u) {

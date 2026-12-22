@@ -25,8 +25,10 @@ Item {
             return;
         glyph.from = from;
         glyph.to = iconName;
+        change.duration = Motion.ms(glyph.duration);   // read now: a binding would not follow it
         change.start();
     }
+    onVisibleChanged: if (!visible) change.stop()
 
     Icon {
         objectName: "orderIconRest"
@@ -49,7 +51,6 @@ Item {
         property: "progress"
         from: 0
         to: 1
-        duration: Motion.ms(glyph.duration)
         easing.type: Easing.Linear
     }
 }
