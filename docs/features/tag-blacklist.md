@@ -113,7 +113,9 @@ Both lists use the same field:
   tooltip lists the tags that were left out, and the ones skipped because the query asks for them.
   Switching it off runs the same search again **without the blacklist**, in the same view (results
   and progress start over); the eye is then struck through, and switching it on runs the search
-  with the blacklist again. There is no Blacklist filter when the list is empty.
+  with the blacklist again. The switch belongs to the tab: once off, it stays off for the tab's
+  later searches, whatever their query or filters, and after a restart, until it is switched on
+  again. A new tab starts with the blacklist on. There is no Blacklist filter when the list is empty.
 - **"1,200/1,512 posts"**: the post count in the search bar gives the
   posts the search shows over the posts it would show without the blacklist. When the first page
   of a search that sent blacklist terms arrives, the app asks Gelbooru once more for the same

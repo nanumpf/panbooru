@@ -94,6 +94,7 @@
 /// (`restart`, or `load` of a view with no applied search for its query) copies the current
 /// effective list into the view's applied map; its later pages, a reload and the checkpoint keep
 /// that list, and each page request sends it (an empty list for a view searched without it).
+/// Switched off in a view, the blacklist stays off for that view's later searches.
 /// - `blacklistRevision`: changes when the current list or safe mode changes, and when a hidden
 ///   count arrives (bind to it)
 /// - `blacklistIndicator(view)`: `{state: "" | "on" | "off", leftOut: [term], skipped: [term],

@@ -300,6 +300,11 @@ ViewBlacklist viewBlacklist(const QVariantMap &view)
     return out;
 }
 
+bool blacklistSwitchedOff(const QVariantMap &view)
+{
+    return view.value("applied").toMap().value("blacklistOff").toBool();
+}
+
 UpstreamTerms searchBlacklistTerms(const QString &tags, const QStringList &ratings,
                                    const BlacklistList &list, bool safe)
 {

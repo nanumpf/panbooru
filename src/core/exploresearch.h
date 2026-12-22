@@ -119,6 +119,9 @@ struct ViewBlacklist {
 /// From a `Workspace` view map: its `applied` map's blacklist when that belongs to the view's
 /// current query (like `viewFilters`).
 ViewBlacklist viewBlacklist(const QVariantMap &view);
+/// Whether the blacklist is switched off in the view, whichever query it was last applied to: its
+/// next search keeps it off.
+bool blacklistSwitchedOff(const QVariantMap &view);
 
 /// The `-term`s `SourceService::search` sends for `list`, given the tags and the rating
 /// restriction it was called with (`ratings`: any case, empty or all four = no restriction).

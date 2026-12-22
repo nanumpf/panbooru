@@ -324,10 +324,12 @@ void ExploreSearch::stageDates(const QString &from, const QString &to)
 void ExploreSearch::restart(const QString &viewId, const QString &query, const QVariantMap &filters)
 {
     // A new search: it takes the current blacklist and keeps it (docs/features/tag-blacklist.md).
+    // Switched off in this view, the blacklist stays off.
     const Filters requested = filtersFromMap(filters);
+    const bool off = m_workspace && blacklistSwitchedOff(m_workspace->viewById(viewId));
     restartWith(viewId, query, filters,
                 appliedMap(query, filtersOnBooru(requested, booruOf(viewId, requested.booru)),
-                           currentBlacklist()));
+                           currentBlacklist(), off));
 }
 
 void ExploreSearch::toggleBlacklist(const QString &viewId)
@@ -373,7 +375,8 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
     m_viewId = viewId;
     updateTagMatches();
     // The view's fixed blacklist. A view with no applied search for this query (a new or
-    // branched view) is searched for the first time: it takes the current list now.
+    // branched view) is searched for the first time: it takes the current list now, and keeps the
+    // blacklist off if it was switched off in this view.
     ViewBlacklist blacklist;
     if (m_workspace) {
         QVariantMap view = m_workspace->viewById(viewId);
@@ -381,8 +384,9 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
         blacklist = viewBlacklist(view);
         if (!blacklist.applied) {
             blacklist.list = currentBlacklist();
+            blacklist.off = blacklistSwitchedOff(view);
             blacklist.applied = true;
-            m_workspace->setApplied(viewId, appliedMap(query, f, blacklist.list));
+            m_workspace->setApplied(viewId, appliedMap(query, f, blacklist.list, blacklist.off));
         }
     }
     forgetHidden(viewId);

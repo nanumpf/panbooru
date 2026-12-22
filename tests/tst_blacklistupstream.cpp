@@ -420,6 +420,61 @@ private slots:
             QString("on"));
     }
 
+    void switchedOffStaysOffForTheViewsLaterSearches()
+    {
+        Fixture fx;
+        QVERIFY(fx.openWorkspace());
+        fx.setBlacklist(list({"gore"}));
+        fx.run("cat");
+        QVERIFY(fx.waitIdle());
+        const QString viewId = fx.workspace.activeId();
+        const auto state = [&fx] {
+            return fx.search.blacklistIndicator(fx.workspace.activeViewMap())
+                .value("state")
+                .toString();
+        };
+        fx.search.toggleBlacklist(viewId);
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("cat"));
+
+        // Another query, then the same one with another filter.
+        fx.run("dog");
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("dog"));
+        QCOMPARE(state(), QString("off"));
+        core::SearchFilters oldest = core::defaultSearchFilters();
+        oldest.sort = QStringLiteral("Oldest");
+        fx.search.restart(viewId, "dog", filters(oldest));
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("dog sort:id:asc"));
+        QCOMPARE(state(), QString("off"));
+
+        // A query changed while the view wasn't shown is searched by load().
+        fx.workspace.replaceTag("bird");
+        fx.search.load(viewId, "bird", filters());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("bird"));
+        QCOMPARE(state(), QString("off"));
+
+        // A new tab starts with the blacklist; the first one keeps its switch.
+        const QString other = fx.workspace.newView("fish", false);
+        fx.search.load(other, "fish", filters());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("fish -gore"));
+        QCOMPARE(state(), QString("on"));
+        fx.workspace.chooseView(viewId);
+        QCOMPARE(state(), QString("off"));
+
+        // Switched on again, it stays on.
+        fx.search.toggleBlacklist(viewId);
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("bird -gore"));
+        fx.run("cat");
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("cat -gore"));
+        QCOMPARE(state(), QString("on"));
+    }
+
     void listSurvivesTheCheckpoint()
     {
         Fixture fx;
