@@ -506,6 +506,16 @@ private slots:
         QCOMPARE(one(r, "barItem_blacklist"), item);
         QCOMPARE(one(item, "barIcon")->property("name").toString(), "eye-off");
         QVERIFY(item->property("changed").toBool());
+        // A key held down toggles once.
+        item->forceActiveFocus();
+        for (const Qt::Key key : {Qt::Key_Space, Qt::Key_Return}) {
+            spy.clear();
+            for (const bool repeat : {false, true, true}) {
+                QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, QString(), repeat);
+                QCoreApplication::sendEvent(r->window(), &press);
+            }
+            QCOMPARE(spy.size(), 1);
+        }
     }
 
     void ratingPopoverStaysOpen()
@@ -658,6 +668,45 @@ private slots:
         }
     }
 
+    // The press on Search that closes the popover is swallowed; a second one right after opens it
+    // again.
+    void searchReopensInvertedDatesAtOnce()
+    {
+        for (const bool pinned : {true, false}) {
+            pin(pinned ? QStringList{"posted"} : QStringList{});
+            QQuickItem *r = row();
+            r->setProperty("draftFrom", "2026-02-01");
+            r->setProperty("draftTo", "2026-01-01");
+            QVERIFY(drawn(r));
+            QObject *pop = popup(r, pinned ? "postedItemPop" : "datePop");
+            QQuickItem *search = one(r, "searchButton");
+            click(search);
+            QTRY_VERIFY(opened(pop));
+            click(search);
+            QVERIFY(!opened(pop));
+            QTRY_VERIFY(!pop->property("visible").toBool()); // faded out, well within 400 ms
+            click(search);
+            QTRY_VERIFY(opened(pop));
+        }
+    }
+
+    void openBooruMenuRightAfterAnOutsidePress()
+    {
+        pin({"booru"});
+        QQuickItem *r = row();
+        r->setProperty("booru", "safebooru.org");
+        QVERIFY(drawn(r));
+        QObject *menu = popup(r, "booruMenu");
+        QVERIFY(QMetaObject::invokeMethod(r, "openBooruMenu"));
+        QTRY_VERIFY(opened(menu));
+        QTest::mouseClick(r->window(), Qt::LeftButton, {}, {5, 600});
+        QVERIFY(!opened(menu));
+        QVERIFY(QMetaObject::invokeMethod(r, "openBooruMenu"));
+        QTRY_VERIFY(opened(menu));
+        QTest::keyClick(r->window(), Qt::Key_Escape);
+        QVERIFY(one(r, "barItem_booru")->hasActiveFocus());
+    }
+
     void narrowBarHidesCountThenItems()
     {
         QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
@@ -708,6 +757,11 @@ private slots:
         auto *w = window("Component.onCompleted: Shell.window = this\n"
                          "Component.onDestruction: Shell.window = null\n" + rowQml());
         QQuickItem *r = one(w->contentItem(), "row");
+        // The menu button's circle takes no room on desktop.
+        QQuickItem *circle = one(r, "menuCircle");
+        QVERIFY(drawn(r));
+        QVERIFY(!circle->isVisible());
+        QCOMPARE(insets(one(r, "searchPill"), r)[0], 0.0);
         w->setWidth(500);
         r->setWidth(480);
         QTRY_COMPARE(list(r, "barKeys"), QStringList());
@@ -722,6 +776,29 @@ private slots:
         QVERIFY(search->isVisible());
         QVERIFY(drawn(r));
         QCOMPARE(insets(search, one(r, "searchPill"))[2], 4.0);
+        // The menu button stands on an opaque circle, like the navigation pill, and keeps its touch
+        // size; its own fill stays inside.
+        QVERIFY(circle->isVisible());
+        QCOMPARE(insets(circle, r)[0], 0.0);
+        QCOMPARE(circle->width(), 38.0);
+        QCOMPARE(circle->height(), 38.0);
+        QCOMPARE(circle->property("radius").toReal(), 19.0);
+        QCOMPARE(circle->property("color").value<QColor>(), QColor("#1d222b"));
+        QCOMPARE(sceneX(one(r, "searchPill")) - sceneX(circle) - circle->width(), 8.0);
+        QQuickItem *menu = one(circle, "menuButton");
+        QCOMPARE(menu->width(), 48.0);
+        QCOMPARE(insets(menu->property("background").value<QQuickItem *>(), circle),
+                 QList<qreal>({4, 4, 4, 4}));
+        // So do the selection buttons' fills in their pill.
+        r->setProperty("selecting", true);
+        QVERIFY(drawn(r));
+        QQuickItem *exit = one(r, "exitSelection");
+        QCOMPARE(exit->height(), 48.0);
+        const auto fill = insets(exit->property("background").value<QQuickItem *>(), one(r, "selectionPill"));
+        QCOMPARE(fill[1], 4.0);
+        QCOMPARE(fill[3], 4.0);
+        r->setProperty("selecting", false);
+        QVERIFY(drawn(r));
         click(filters);
         QObject *sheet = nullptr;
         for (QObject *o : r->findChildren<QObject *>())

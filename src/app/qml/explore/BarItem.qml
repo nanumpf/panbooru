@@ -29,9 +29,17 @@ Rectangle {
     Accessible.role: Accessible.Button
     Accessible.name: label
     Accessible.onPressAction: root.activated()
-    Keys.onSpacePressed: root.activated()
-    Keys.onReturnPressed: root.activated()
-    Keys.onEnterPressed: root.activated()
+    Keys.onPressed: event => {
+        switch (event.key) {
+        case Qt.Key_Space:
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+            if (!event.isAutoRepeat)
+                root.activated();
+            event.accepted = true;
+            break;
+        }
+    }
 
     Loader {
         id: content

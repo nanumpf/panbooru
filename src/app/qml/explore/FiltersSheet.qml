@@ -37,8 +37,7 @@ BottomSheet {
             visible: root.row.filterKeys.indexOf("rating") >= 0
             icon: "rating"
             label: qsTr("Rating")
-            value: root.row.draftRating.length === root.row.ratingChoices.length ? qsTr("All")
-                   : root.row.draftRating.join(", ")
+            value: root.row.filterValue("rating")
             onActivated: root.row.openFilter("rating", this)
         }
         FilterRow {
@@ -51,14 +50,14 @@ BottomSheet {
         }
         FilterRow {
             icon: root.row.orderIcon(root.row.draftSort)
-            label: qsTr("Sort")
+            label: qsTr("Order")
             value: root.row.orderName(root.row.draftSort)
             onActivated: root.row.openFilter("sort", this)
         }
         FilterRow {
             visible: root.row.showMedia
             icon: root.row.mediaIcon()
-            label: qsTr("Media type")
+            label: qsTr("Media")
             value: root.row.filterValue("media")
             onActivated: root.row.openFilter("media", this)
         }

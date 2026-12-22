@@ -31,7 +31,7 @@ Button {
         color: root.down ? Theme.buttonPressed
             : (root.active || root.checked) ? Theme.popupActive
             : root.hovered ? Theme.iconHover : "transparent"
-        FocusRing { shown: root.visualFocus }
+        FocusRing { baseRadius: root.cornerRadius; shown: root.visualFocus }
     }
 
     contentItem: Item {

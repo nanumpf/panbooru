@@ -515,13 +515,20 @@ Item {
         return null;
     }
 
-    /// Opens the popover of a filter that has its item in the bar.
+    /// Opens the popover of a filter that has its item in the bar, also right after an outside press
+    /// closed it (which `toggle` ignores).
     function openItem(key) {
         const pop = itemPopover(key);
-        if (barKeys.indexOf(key) >= 0 && pop && !pop.visible)
-            _toggleItem(key);
+        if (barKeys.indexOf(key) < 0 || !pop || pop.opened)
+            return;
+        if (key === "posted")
+            today = MediaLogic.today();
+        if (key === "booru")
+            booruPop.opener = barItem(key);
+        pop.openFor(barItem(key));
     }
 
+    /// A click on a filter's item.
     function _toggleItem(key) {
         switch (key) {
         case "blacklist": blacklistToggleRequested(); break;
@@ -534,17 +541,23 @@ Item {
     /// Opens the booru menu at the Booru item, or at the filter button without one (the "Choose a
     /// booru" button of an unavailable booru's empty state, a failed booru).
     function openBooruMenu() {
-        if (booruPop.visible)
+        if (booruPop.opened)
             return;
         dismissed = true;
-        toggleBooruMenu(barKeys.indexOf("booru") >= 0 ? barItem("booru") : filterButton);
+        if (barKeys.indexOf("booru") >= 0) {
+            openItem("booru");
+        } else {
+            // It only stands at the filter button: Escape gives focus back to the query.
+            booruPop.opener = input;
+            booruPop.openFor(filterButton);
+        }
     }
 
-    /// Opens (or closes) the booru menu at `anchor`. Escape gives focus back to the item that opened
-    /// it, like the other filter popovers, or to the query when it only stands at the filter button.
+    /// Opens (or closes) the booru menu at `anchor`, which opened it and gets the focus back on
+    /// Escape, like the other filter popovers.
     function toggleBooruMenu(anchor) {
         if (!booruPop.visible)
-            booruPop.opener = anchor === filterButton ? input : anchor;
+            booruPop.opener = anchor;
         booruPop.toggle(anchor);
     }
 
@@ -718,7 +731,7 @@ Item {
             booruPop.closeExplicit();
             if (barKeys.indexOf("posted") >= 0)
                 openItem("posted");
-            else if (!datePop.visible)
+            else if (!datePop.opened)
                 datePop.openFor(filterButton);
             return;
         }
@@ -772,7 +785,28 @@ Item {
         visible: !root.selecting
         spacing: 8
 
-        MenuButton {}
+        // The menu button on an opaque circle, like the navigation pill: the row floats over
+        // thumbnails. It keeps its touch size, which is larger.
+        Rectangle {
+            objectName: "menuCircle"
+            visible: Shell.compact   // as MenuButton
+            Layout.alignment: Qt.AlignVCenter
+            implicitWidth: 38
+            implicitHeight: 38
+            radius: 19
+            color: "#1d222b"
+            border.width: 1
+            border.color: Theme.toolbarBorder
+            MenuButton {
+                objectName: "menuButton"
+                anchors.centerIn: parent
+                cornerRadius: 15
+                leftInset: (width - 30) / 2
+                rightInset: leftInset
+                topInset: (height - 30) / 2
+                bottomInset: topInset
+            }
+        }
 
         Rectangle {
             id: shell
@@ -1108,12 +1142,16 @@ Item {
 
         RowLayout {
             id: selectionBar
-            anchors.fill: parent
+            // Not `fill`: the taller touch targets of the phone layout would hang from the top.
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.right: parent.right
             anchors.leftMargin: 4
             anchors.rightMargin: 4
             spacing: 8
 
-            IconButton {
+            SelectionButton {
+                objectName: "exitSelection"
                 iconName: "x"
                 label: qsTr("Exit selection")
                 shortcut: "Esc"
@@ -1148,30 +1186,30 @@ Item {
                 onClicked: root.deselectRequested()
             }
             Item { Layout.fillWidth: true; visible: !Shell.compact }
-            IconButton {
+            SelectionButton {
                 id: bulkAlbumButton
                 iconName: "book-image"
                 label: qsTr("Add to album")
                 onClicked: root.albumRequested(bulkAlbumButton)
             }
-            IconButton {
+            SelectionButton {
                 iconName: "heart"
                 label: qsTr("Favorite / unfavorite")
                 onClicked: root.favoriteRequested()
             }
-            IconButton {
+            SelectionButton {
                 iconName: "download"
                 label: qsTr("Download originals")
                 onClicked: root.downloadRequested()
             }
-            IconButton {
+            SelectionButton {
                 visible: root.removable
                 iconName: "trash"
                 label: qsTr("Remove from collection")
                 shortcut: "Mod+Backspace"
                 onClicked: root.removeRequested()
             }
-            IconButton {
+            SelectionButton {
                 id: moreButton
                 visible: Shell.compact
                 iconName: "ellipsis-vertical"
@@ -1182,6 +1220,11 @@ Item {
     }
 
     // ---- small helpers ----
+    // Phone layout: the button keeps its touch size, but its fill stays inside the pill.
+    component SelectionButton: IconButton {
+        topInset: Shell.compact ? (height - 30) / 2 : 0
+        bottomInset: topInset
+    }
     component Badge: Rectangle {
         property int count: 0
         visible: count > 0
