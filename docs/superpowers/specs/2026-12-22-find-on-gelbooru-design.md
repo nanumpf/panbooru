@@ -33,6 +33,10 @@ and SauceNAO does the matching. Everything marked **(call)** below is a proposal
 - **Find on Gelbooru** in the tile menu, for posts from other boorus only. **(call)** A Gelbooru post
   already is the answer.
 
+![An image dragged over the page area](../../features/img/find-on-gelbooru-drop.png)
+
+![The tile menu of a post from another booru](../../features/img/find-on-gelbooru-menu.png)
+
 Only image data and files count. A dragged web address is not fetched, so an image dragged from a
 browser works only when the browser passes the image itself; "Copy image" is the way around that.
 Links to Gelbooru posts stay reserved for the drop-a-link feature.
@@ -42,20 +46,14 @@ Links to Gelbooru posts stay reserved for the drop-a-link feature.
 A small window opens over the page at once **(call)**, instead of a new view in the sidebar, because
 most lookups end by opening a post:
 
-```
-+----------------------------------------------------+
-|  Find on Gelbooru                                  |
-|                                                    |
-|  +----------+   Possible matches                   |
-|  |          |                                      |
-|  |  your    |   [thumb]  78%   1200 x 1700         |
-|  |  image   |   [thumb]  71%   1000 x 1414         |
-|  |          |   [thumb]  64%    850 x 1200         |
-|  +----------+                                      |
-|                                                    |
-|  61 SauceNAO searches left today            Close  |
-+----------------------------------------------------+
-```
+![Possible matches as pictures beside your image](../../features/img/find-on-gelbooru-matches-tiles.png)
+
+**Pictures (call, recommended):** the matches are large enough to compare with your image, which is
+what decides here. The alternative is rows, narrower but with small pictures:
+
+![The same matches as rows](../../features/img/find-on-gelbooru-matches-list.png)
+
+![Every other state of the window](../../features/img/find-on-gelbooru-states.png)
 
 While it works, the right side says what is happening: **Checking Gelbooru for this file**, then
 **Asking SauceNAO**. No animation beyond the usual spinner. Escape or Close cancels.
@@ -64,14 +62,14 @@ While it works, the right side says what is happening: **Checking Gelbooru for t
 |---|---|
 | Exact file on Gelbooru | The window closes and the post opens in the viewer, in a new view. |
 | One strong match | The same. |
-| Several strong matches, or only weaker ones | The list above, at most five, best first. A click opens the post. |
+| Several strong matches, or only weaker ones | The matches above, at most four, best first. A click opens the post. |
 | Nothing | "No match found." |
 | No SauceNAO key and no exact file | "This exact file isn't on Gelbooru. To search by image, add a SauceNAO key." with **Open Settings**. |
 | Limit reached | "SauceNAO's search limit is used up. Try again in 20 s." or "... tomorrow." |
 | Key refused | "SauceNAO refused the key." with **Open Settings**. |
 | Network or service error | "SauceNAO can't be reached." (or Gelbooru) with **Retry**. |
 | Unreadable image | "This file can't be read as an image." |
-| A video without an exact match | "Videos are only found when the exact file is on Gelbooru." |
+| A video without an exact match | "No match found. Videos are only found when the exact file is on Gelbooru." |
 
 A second drop or paste replaces the running lookup. Nothing is added to the library until you save
 the opened post as usual.
@@ -82,6 +80,8 @@ A new section, **Image lookup** **(call)**: a masked field for the SauceNAO key 
 a link to SauceNAO's site to get one, and the searches left, once a lookup has told us. Below it:
 "SauceNAO is a separate service. It receives a small copy of an image when you look it up and
 Gelbooru doesn't have the exact file. Without a key, no image is sent."
+
+![Settings, with a key saved](../../features/img/find-on-gelbooru-settings.png)
 
 The key is not tested on Save, because a test could use up a search. A bad key shows on the first
 lookup.
@@ -127,7 +127,7 @@ lookup.
   as it is. The DNS checks, pinning, no redirects, size cap (1 MB reply) and backoff all apply.
 - **Key:** `saucenao.api_key` in `SecretStore`, sent only to SauceNAO, in the form body rather than
   the address. It never returns to QML and is never logged; neither are file names, hashes or replies.
-- **Request:** `output_type=2`, `dbmask=33554432` (Gelbooru), `numres=5`, `hide=0`. The limits are read
+- **Request:** `output_type=2`, `dbmask=33554432` (Gelbooru), `numres=4`, `hide=0`. The limits are read
   from each reply, never hard-coded.
 - **Gelbooru side:** `SourceService::searchOn` for the MD5 without a blacklist, `postById` for
   matches (it already applies safe mode), `WorkspaceController::newPostView` to open one. Its
