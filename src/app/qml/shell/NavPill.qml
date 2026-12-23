@@ -6,6 +6,7 @@ import Panbooru
 // `Shell.navInset` free for it. In the compact layout the toggle opens the sidebar's drawer.
 Rectangle {
     id: root
+    objectName: "navPill"
 
     readonly property int inset: 4
 

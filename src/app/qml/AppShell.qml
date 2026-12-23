@@ -177,7 +177,7 @@ FocusScope {
 
             // Centred on the pages' top rows (32 px down), at their left margin.
             NavPill {
-                x: 26
+                x: Shell.pageMargin
                 y: 13
                 visible: Shell.navPill && shell.ready && !Shell.viewerCovers
             }
@@ -226,14 +226,33 @@ FocusScope {
         rightPadding: 0
         background: Rectangle { color: Theme.background }
 
-        onAboutToShow: Shell.drawerOpen = true
-        onAboutToHide: Shell.drawerOpen = false
+        // The same slide as the desktop sidebar's (sidebarSlot).
+        component Slide: NumberAnimation {
+            property: "position"
+            duration: Motion.reduced ? 0 : 200
+            easing.type: Easing.OutCubic
+        }
+        enter: Transition { Slide {} }
+        exit: Transition { Slide {} }
+
+        // Set while the drawer itself reports a change (a click beside it, a swipe): a second
+        // open() or close() from here would end its slide at once.
+        property bool reporting: false
+        function report(open) {
+            reporting = true;
+            Shell.drawerOpen = open;
+            reporting = false;
+        }
+        onAboutToShow: report(true)
+        onAboutToHide: report(false)
         onOpened: Layers.push(drawer, () => Shell.closeDrawer())
         onClosed: Layers.remove(drawer)
 
         Connections {
             target: Shell
             function onDrawerOpenChanged() {
+                if (drawer.reporting)
+                    return;
                 if (Shell.drawerOpen && !drawer.visible) drawer.open();
                 else if (!Shell.drawerOpen && drawer.visible) drawer.close();
             }

@@ -141,7 +141,7 @@ Item {
         anchors.rightMargin: 8
         width: row.width + (Shell.compact ? 4 : 10)
         height: Math.max(38, Theme.touchTarget) + (Shell.compact ? 0 : 10)
-        radius: 14
+        radius: Shell.compact ? height / 2 : 14
         color: Theme.viewerGlass; border.width: 1; border.color: Theme.glassBorder
         opacity: root.chromeIn && (root.controlsShown || root.panelOpen) ? 1 : 0
         visible: opacity > 0.01
@@ -155,7 +155,7 @@ Item {
             property bool active: false
             property color tint: "white"
             signal clicked()
-            width: Math.max(38, Theme.touchTarget); height: width; radius: 9
+            width: Math.max(38, Theme.touchTarget); height: width; radius: Shell.compact ? width / 2 : 9
             color: bma.containsMouse ? "#14ffffff" : "transparent"
             Accessible.role: Accessible.Button
             Accessible.onPressAction: bb.clicked()

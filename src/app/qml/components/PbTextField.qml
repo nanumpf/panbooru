@@ -11,9 +11,12 @@ TextField {
 
     implicitHeight: Math.max(36, Theme.touchTarget)
     // The leading icon sits as far from the left as from the top and bottom.
-    readonly property real iconInset: (height - 16) / 2
-    leftPadding: leadingIcon.length > 0 ? iconInset + 16 + 8 : 12
-    rightPadding: 12
+    readonly property real iconInset: (height - topInset - bottomInset - 16) / 2
+    leftPadding: leadingIcon.length > 0 ? iconInset + 16 + 8 : rightPadding
+    rightPadding: Shell.compact ? 16 : 12
+    // Phone layout: a pill in the touch height, as PbButton.
+    topInset: Shell.compact ? Math.max(0, (height - Theme.touchFill) / 2) : 0
+    bottomInset: topInset
     font.pixelSize: Theme.fontSize
     font.family: Theme.fontFamily
     color: Theme.text
@@ -26,7 +29,7 @@ TextField {
     opacity: enabled ? 1 : 0.35
 
     background: Rectangle {
-        radius: Theme.radiusField
+        radius: Shell.compact ? height / 2 : Theme.radiusField
         color: Theme.fieldBg
         border.width: 1
         border.color: root.error ? Theme.red : root.activeFocus ? Theme.focus

@@ -37,6 +37,7 @@ Popup {
     // (full width, scrim, grab handle, above the keyboard). Decided when it opens.
     property bool sheet: false
     readonly property real _keyboard: sheet ? Shell.keyboardHeight : 0
+    property real _slide: 1             // how far up the sheet is, 0 to 1 (as BottomSheet)
 
     parent: Overlay.overlay
     // Modal, so what is behind it is shielded: no hover effects or cursor shapes there, no
@@ -49,7 +50,14 @@ Popup {
     bottomPadding: sheet && _keyboard === 0 && parent ? padding + parent.SafeArea.margins.bottom : padding // overlay's: own would loop
     width: sheet ? ow : implicitWidth
     height: sheet ? Math.min(implicitHeight, oh * 0.85 - _keyboard) : implicitHeight
-    Overlay.modal: Rectangle { color: root.sheet ? Theme.scrim : "transparent" }
+    Overlay.modal: Rectangle {
+        color: root.sheet ? Theme.scrim : "transparent"
+        Behavior on opacity { SheetSlide {} }
+    }
+    component SheetSlide: NumberAnimation {
+        duration: Motion.reduced ? 0 : 200
+        easing.type: Easing.OutCubic
+    }
     closePolicy: Popup.CloseOnPressOutside
 
     readonly property real ow: Overlay.overlay ? Overlay.overlay.width : 0
@@ -69,7 +77,7 @@ Popup {
     }
     y: {
         if (sheet)
-            return oh - height - _keyboard + sheetHandle.offset;
+            return oh - (height + _keyboard) * _slide + sheetHandle.offset;
         let v = pointMode ? (flipY ? ay - height - 4 : ay + 4)
                           : (flipY ? ay - height - gap : ay + ah + gap);
         return Math.max(edgeMargin, Math.min(v, oh - height - edgeMargin));
@@ -163,8 +171,11 @@ Popup {
                      : (right ? Popup.TopRight : Popup.TopLeft);
     }
     onAboutToShow: {
-        // Opened again while it goes: on from where it is.
-        if (!lively || !_leaving) {
+        sheetHandle.offset = 0;
+        if (sheet) {
+            opacity = scale = 1;
+            _rise = 0;
+        } else if (!lively || !_leaving) {   // else opened again while it goes: on from where it is
             opacity = lively ? 0 : 1;
             scale = lively ? 0.95 : 1;
             _rise = lively ? 6 : 0;
@@ -183,8 +194,14 @@ Popup {
         NumberAnimation { property: "scale"; to: 0.98; duration: Motion.reduced ? 0 : 110; easing.type: Easing.OutQuint }
     }
 
-    enter: lively ? livelyEnter : _plainEnter
-    exit: lively ? livelyExit : _plainExit
+    enter: sheet ? _sheetEnter : lively ? livelyEnter : _plainEnter
+    exit: sheet ? _sheetExit : lively ? livelyExit : _plainExit
+    readonly property Transition _sheetEnter: Transition {
+        SheetSlide { target: root; property: "_slide"; from: 0; to: 1 }
+    }
+    readonly property Transition _sheetExit: Transition {
+        SheetSlide { target: root; property: "_slide"; to: 0 }
+    }
     readonly property Transition _plainEnter: Transition {
         ParallelAnimation {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.popoverMs; easing.type: Easing.OutCubic }

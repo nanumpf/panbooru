@@ -28,8 +28,12 @@ Button {
     font.family: Theme.fontFamily
     Accessible.name: text
 
+    // Phone layout: a 40 px pill in the middle of the touch height.
+    topInset: Shell.compact ? Math.max(0, (height - Theme.touchFill) / 2) : 0
+    bottomInset: topInset
+
     background: Rectangle {
-        radius: Theme.radiusControl
+        radius: Shell.compact ? height / 2 : Theme.radiusControl
         color: {
             const down = root.down, hov = root.hovered && root.hoverShown;
             switch (root.variant) {
@@ -39,27 +43,34 @@ Button {
             default: return down ? Theme.buttonPressed : hov ? Theme.buttonHover : Theme.buttonBg;
             }
         }
-        FocusRing { shown: root.visualFocus }
+        FocusRing { baseRadius: parent.radius; shown: root.visualFocus }
     }
 
-    contentItem: Row {
-        spacing: 8
-        Icon {
-            objectName: "buttonIcon"
-            visible: root.hasIcon
-            name: root.iconName
-            size: 16
-            color: root.fg
-            anchors.verticalCenter: parent.verticalCenter
-        }
-        Text {
-            textFormat: Text.PlainText
-            visible: root.text.length > 0
-            text: root.text
-            font: root.font
-            color: root.fg
-            elide: Text.ElideRight
-            anchors.verticalCenter: parent.verticalCenter
+    // In the middle, also of a button that is wider than its text.
+    contentItem: Item {
+        implicitWidth: label.implicitWidth
+        implicitHeight: label.implicitHeight
+        Row {
+            id: label
+            anchors.centerIn: parent
+            spacing: 8
+            Icon {
+                objectName: "buttonIcon"
+                visible: root.hasIcon
+                name: root.iconName
+                size: 16
+                color: root.fg
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Text {
+                textFormat: Text.PlainText
+                visible: root.text.length > 0
+                text: root.text
+                font: root.font
+                color: root.fg
+                elide: Text.ElideRight
+                anchors.verticalCenter: parent.verticalCenter
+            }
         }
     }
 

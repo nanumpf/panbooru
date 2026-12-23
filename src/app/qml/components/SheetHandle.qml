@@ -2,7 +2,7 @@ import QtQuick
 import Panbooru
 
 // Grab handle at the top of a bottom sheet. Dragging it moves the sheet down by `offset`;
-// letting go past `threshold` emits dismissed(), otherwise the sheet springs back.
+// letting go past `threshold` emits dismissed() (`offset` stays), otherwise the sheet springs back.
 Item {
     id: root
 
@@ -29,10 +29,11 @@ Item {
         onActiveChanged: {
             if (active)
                 return;
-            const past = root.offset > root.threshold;
-            root.offset = 0;
-            if (past)
+            // Dismissed: the sheet leaves from where the finger let go of it.
+            if (root.offset > root.threshold)
                 root.dismissed();
+            else
+                root.offset = 0;
         }
     }
 }

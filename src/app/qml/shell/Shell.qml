@@ -22,6 +22,10 @@ QtObject {
     readonly property int navPillWidth: 98
     /** Room a page's top row leaves at its left for the pill. */
     readonly property int navInset: navPill ? navPillWidth + 6 : 0
+    /** The same for a title: text needs more room beside the pill than a field or a button. */
+    readonly property int titleInset: navPill ? navPillWidth + 14 : 0
+    /** Left and right margin of a page's top row; the pill starts there too. */
+    readonly property int pageMargin: compact ? 12 : 26
 
     /// Height of the on-screen keyboard in item units (0 when none is up).
     readonly property real keyboardHeight: Qt.inputMethod.visible

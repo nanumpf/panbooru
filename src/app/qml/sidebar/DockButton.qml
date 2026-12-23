@@ -1,7 +1,7 @@
 import QtQuick
 import Panbooru
 
-// One destination in the sidebar's dock: an icon in an equal-width cell, with `shortLabel` beside
+// One destination in the sidebar's dock: an icon in an equal-width cell, with `shortLabel` beside (phone layout: under)
 // it when the sidebar decides there is room (`showLabel`); the full name and shortcut in a tooltip. Same row looks as NavRow (active, hover, drop target), on the dock's surface.
 FocusScope {
     id: root
@@ -19,7 +19,9 @@ FocusScope {
     signal activated()
     signal middleClicked()
 
-    implicitHeight: 30
+    // Phone layout: a larger icon with its label under it.
+    readonly property bool stacked: Shell.compact
+    implicitHeight: stacked ? 54 : 30
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
     Accessible.name: label
@@ -42,23 +44,25 @@ FocusScope {
         border.color: "#90a9c5"
         FocusRing { shown: root.visualFocus; baseRadius: 7 }
     }
-    Row {
+    Grid {
         anchors.centerIn: parent
-        spacing: 5
+        columns: root.stacked ? 1 : 2
+        spacing: root.stacked ? 4 : 5
+        horizontalItemAlignment: Grid.AlignHCenter
+        verticalItemAlignment: Grid.AlignVCenter
         Icon {
-            anchors.verticalCenter: parent.verticalCenter
+            objectName: "dockIcon"
             name: root.iconName
-            size: 15
+            size: root.stacked ? 22 : 15
             color: root.active || root.hovered ? "#f1f1f7" : "#8f939e"
         }
         Text {
             textFormat: Text.PlainText
             objectName: "dockLabel"
             visible: root.showLabel
-            anchors.verticalCenter: parent.verticalCenter
             text: root.shortLabel
             color: root.active || root.hovered ? "#f1f1f7" : "#a5a9b4"
-            font.pixelSize: 11   // Sidebar.dockFont measures this
+            font.pixelSize: root.stacked ? 12 : 11   // Sidebar.dockFont measures this
             font.family: Theme.fontFamily
         }
     }

@@ -7,16 +7,20 @@ Button {
     id: root
     property bool quiet: false
     implicitHeight: Math.max(24, Theme.touchTarget)
-    leftPadding: 9
-    rightPadding: 9
+    leftPadding: Shell.compact ? 14 : 9
+    rightPadding: leftPadding
     hoverEnabled: true
     font.pixelSize: 11
+    // Phone layout: a pill in the touch height, as PbButton.
+    topInset: Shell.compact ? Math.max(0, (height - 32) / 2) : 0
+    bottomInset: topInset
+
     background: Rectangle {
-        radius: 6
+        radius: Shell.compact ? height / 2 : 6
         color: root.hovered ? Theme.popupHover : root.quiet ? "transparent" : Theme.taskButtonBg
         border.width: root.quiet ? 0 : 1
         border.color: Theme.taskButtonBorder
-        FocusRing { shown: root.visualFocus; baseRadius: 6 }
+        FocusRing { shown: root.visualFocus; baseRadius: parent.radius }
     }
     contentItem: Text {
         textFormat: Text.PlainText

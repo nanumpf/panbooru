@@ -8,17 +8,21 @@ ComboBox {
 
     implicitHeight: Math.max(Theme.controlHeight, Theme.touchTarget)
     implicitWidth: 180
-    leftPadding: 12
+    leftPadding: Shell.compact ? 16 : 12
     rightPadding: 34
     hoverEnabled: true
     opacity: enabled ? 1 : 0.35
     font.pixelSize: Theme.fontSize
     font.family: Theme.fontFamily
 
+    // Phone layout: a pill in the touch height, as PbButton.
+    topInset: Shell.compact ? Math.max(0, (height - Theme.touchFill) / 2) : 0
+    bottomInset: topInset
+
     background: Rectangle {
-        radius: Theme.radiusControl
+        radius: Shell.compact ? height / 2 : Theme.radiusControl
         color: root.down ? Theme.buttonPressed : root.hovered ? Theme.buttonHover : Theme.buttonBg
-        FocusRing { shown: root.visualFocus }
+        FocusRing { baseRadius: parent.radius; shown: root.visualFocus }
     }
 
     contentItem: Text {
@@ -31,7 +35,7 @@ ComboBox {
     }
 
     indicator: Icon {
-        x: root.width - width - 10
+        x: root.width - width - (Shell.compact ? 14 : 10)
         y: (root.height - height) / 2
         name: "right"
         size: 14

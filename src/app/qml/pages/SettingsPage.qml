@@ -246,7 +246,7 @@ Item {
         anchors.right: parent.right
         // Phone layout: the search field is a second row, on the list and during a search.
         readonly property bool searchRow: Shell.compact && page.openSection === ""
-        readonly property real leadX: Shell.navInset > 0 ? (Shell.compact ? 12 : 26) + Shell.navInset : 12
+        readonly property real leadX: Shell.navInset > 0 ? Shell.pageMargin + Shell.navInset : 12
         height: 64 + (searchRow ? searchField.height + 8 : 0)
         MenuButton {
             id: menuButton
@@ -266,9 +266,10 @@ Item {
         }
         Text {
             id: pageTitle
+            objectName: "pageTitle"
             textFormat: Text.PlainText
             x: menuButton.visible || backButton.visible ? menuButton.x + menuButton.width + 8
-                                                        : Shell.navInset > 0 ? header.leadX : Shell.compact ? 12 : 32
+                                                        : Shell.navPill ? Shell.pageMargin + Shell.titleInset : Shell.compact ? 12 : 32
             y: Theme.centred(64, height)
             // The saved mark at the right has its room.
             width: Shell.compact ? Math.min(implicitWidth, parent.width - x - 60) : implicitWidth
@@ -994,11 +995,13 @@ Item {
                 onActiveFocusChanged: if (!activeFocus && sc.capturing) sc.stopCapture()
                 Rectangle {
                     anchors.fill: parent
-                    radius: 7
+                    anchors.topMargin: Shell.compact ? (parent.height - Theme.touchFill) / 2 : 0
+                    anchors.bottomMargin: anchors.topMargin
+                    radius: Shell.compact ? height / 2 : 7
                     color: sc.capturing ? Theme.popupActive : capHover.hovered ? Theme.buttonHover : Theme.buttonBg
                     border.width: 1
                     border.color: sc.conflictId !== "" ? Theme.red : sc.capturing ? Theme.focus : "#3a4252"
-                    FocusRing { shown: capture.activeFocus && !sc.capturing; baseRadius: 7 }
+                    FocusRing { shown: capture.activeFocus && !sc.capturing; baseRadius: parent.radius }
                 }
                 Text {
                     id: chordText

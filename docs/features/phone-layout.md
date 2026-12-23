@@ -68,7 +68,8 @@ drifts. Rejected: it works against the parity goal.
   DeX window gets the desktop layout and a narrow desktop window gets the phone layout.
 - Components read `Shell.compact`; nothing else decides layout. Size constants that differ
   (touch targets, paddings, tile height) live in `Theme` as values chosen by `Shell.compact`.
-- Touch-target minimum in compact: 48 logical pixels for anything tappable.
+- Touch-target minimum in compact: 48 logical pixels for anything tappable. Buttons, select boxes
+  and single-line fields are drawn as 40 pixel pills inside it, icon buttons as circles.
 
 ### Window and system bars (Android)
 
@@ -97,6 +98,9 @@ drifts. Rejected: it works against the parity goal.
   left edge or with the toggle's shortcut. The toggle is the desktop's, first in the navigation
   pill; in windows under 480 px, which have no pill, a button with the same icon (☰ in the
   sketches) stands at the left of each page's top row. The sidebar content is the same component.
+- The drawer and every bottom sheet slide in and out as the desktop sidebar does (200 ms, OutCubic;
+  at once under reduced motion).
+- The dock's buttons have a larger icon with the label under it.
 - Choosing anything in the drawer (a search, an album, a destination) navigates and closes it.
 - `Shell.sidebarVisible` and the "toggle sidebar" shortcut keep working at desktop width; in
   compact the shortcut opens or closes the drawer.
@@ -218,7 +222,6 @@ Parity also needs these, which are not about width:
 
 - Exact breakpoint tuning around 700 if a page needs it, compact paddings and tile height.
 - Which ⋮ overflow holds which viewer action.
-- Sheet and drawer animation details.
 - The order of work, as long as every step leaves desktop unchanged.
 
 ## Calls made without the owner (check these)

@@ -670,7 +670,7 @@ Item {
 
     // ---- layout ----
 
-    readonly property real rowMargin: 26
+    readonly property real rowMargin: Shell.pageMargin
     readonly property real rowTop: 10
 
     Gallery {

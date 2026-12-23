@@ -15,7 +15,7 @@ Button {
     property string tone: "default"
     property bool active: false
     property bool showTooltip: true
-    property real cornerRadius: Theme.radiusControl
+    property real cornerRadius: Shell.compact ? Math.min(width, height, Theme.touchFill) / 2 : Theme.radiusControl
     property color hoverFill: Theme.iconHover
 
     // Phone layout: at least the touch target (48).
@@ -26,6 +26,12 @@ Button {
     opacity: enabled ? 1 : 0.35
     Accessible.name: label
     Accessible.description: shortcut
+
+    // Phone layout: drawn as a 40 px circle in the middle of the touch size.
+    topInset: Shell.compact ? Math.max(0, (height - Theme.touchFill) / 2) : 0
+    bottomInset: topInset
+    leftInset: Shell.compact ? Math.max(0, (width - Theme.touchFill) / 2) : 0
+    rightInset: leftInset
 
     background: Rectangle {
         radius: root.cornerRadius

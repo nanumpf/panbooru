@@ -10,7 +10,8 @@ ViewerGlass {
     property bool shown: true
     readonly property bool scrubbing: seek.pressed
 
-    radius: 16
+    // Phone layout: a pill around the round buttons, 6 px from its ends as from its top.
+    radius: Shell.compact ? height / 2 : 16
     height: 52
     opacity: shown ? 1 : 0
     visible: opacity > 0.01
@@ -27,8 +28,8 @@ ViewerGlass {
 
     Row {
         anchors.fill: parent
-        anchors.leftMargin: 10
-        anchors.rightMargin: 14
+        anchors.leftMargin: Shell.compact ? 2 : 10
+        anchors.rightMargin: Shell.compact ? 2 : 14
         spacing: 8
 
         IconButton {

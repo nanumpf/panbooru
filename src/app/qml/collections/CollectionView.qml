@@ -443,16 +443,17 @@ FocusScope {
 
         ColumnLayout {
             id: headerColumn
-            x: Shell.compact ? 12 : 26
-            y: 15   // the title is centred on the back / forward pill
+            x: Shell.pageMargin
+            y: Shell.compact ? 8 : 15   // the title is centred on the back / forward pill
             width: parent.width - 2 * x
             spacing: 10
 
             RowLayout {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.max(34, Theme.touchTarget)
-                Layout.leftMargin: Shell.navInset
+                Layout.leftMargin: Shell.titleInset
                 Text {
+                    objectName: "pageTitle"
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: view.heading

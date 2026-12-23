@@ -5,7 +5,10 @@
 
 #include "backend/library/albumservice.h"
 
+#include <QElapsedTimer>
 #include <QQmlExtensionPlugin>
+
+#include <functional>
 
 Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
 
@@ -105,6 +108,50 @@ constexpr const char *kLibrary = R"(
                               "cat_ears dog_ears a_long_search_that_goes_on_and_on", []);
     }
 )";
+
+constexpr const char *kShell = R"(
+    property bool ready: Workspace.phase === "ready"
+    function create() { Workspace.createWorkspace("Test", true); }
+    function toggle() { Shell.toggleSidebar(); }
+    function go(page) { Router.go(page); }
+    AppShell { anchors.fill: parent }
+)";
+
+constexpr const char *kSheet = R"(
+    function openSheet() { sheet.open(); }
+    function closeSheet() { sheet.close(); }
+    BottomSheet {
+        id: sheet
+        title: "Filters"
+        Item { objectName: "sheetBody"; width: parent.width; height: 200 }
+    }
+)";
+
+/// The places `at` was seen at during the next `ms`, each once.
+QList<qreal> places(const std::function<qreal()> &at, int ms = 450)
+{
+    QList<qreal> seen{at()};
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < ms) {
+        QTest::qWait(5);
+        if (at() != seen.last())
+            seen << at();
+    }
+    return seen;
+}
+/// How many of `seen` lie between `a` and `b`.
+int between(const QList<qreal> &seen, qreal a, qreal b)
+{
+    return int(std::count_if(seen.begin(), seen.end(), [&](qreal v) {
+        return v > std::min(a, b) + 1 && v < std::max(a, b) - 1; }));
+}
+QByteArray print(const QList<qreal> &seen)
+{
+    QString out;
+    QDebug(&out) << seen;
+    return out.toUtf8();
+}
 
 /// The dialog's box, title and buttons included.
 QQuickItem *dialogBox(const PhoneScene &scene)
@@ -227,6 +274,171 @@ class TstPhoneLayout : public QObject
 private slots:
     void initTestCase() { isolateSettings(m_settingsDir); }
     void init() { QTest::failOnWarning(QRegularExpression("Error:|Binding loop|Unable to assign")); }
+
+    // It slides in and out, every time it is opened.
+    void sheetSlidesEveryTime()
+    {
+        PhoneScene scene(kSheet);
+        QQuickItem *body = nullptr;
+        qreal rest = 0;
+        for (int round = 0; round < 3; ++round) {
+            QMetaObject::invokeMethod(scene.window(), "openSheet");
+            QTRY_VERIFY(body = scene.item("sheetBody"));
+            const auto top = [&] { return body->isVisible() ? body->mapToScene(QPointF()).y() : 2000; };
+            const auto in = places(top);
+            if (round == 0)
+                rest = in.last();
+            QVERIFY2(rest < 918 - 200, print(in));
+            QVERIFY2(in.last() == rest, print(in));
+            QVERIFY2(between(in, 918, rest) >= 3, print(in));
+            QMetaObject::invokeMethod(scene.window(), "closeSheet");
+            const auto out = places(top);
+            QVERIFY2(between(out, rest, 918) >= 3, print(out));
+            QVERIFY(!scene.item("sheetBody"));
+        }
+    }
+
+    // So does a popover that opens as a sheet.
+    void popoverSheetSlidesEveryTime()
+    {
+        PhoneScene scene(R"(
+            function openIt() { pop.openAt(window.contentItem, 10, 10); }
+            function closeIt() { pop.closeExplicit(); }
+            Popover { id: pop; Item { objectName: "popBody"; width: 400; implicitWidth: 400; height: 200 } }
+        )");
+        QQuickItem *body = nullptr;
+        for (int round = 0; round < 2; ++round) {
+            QMetaObject::invokeMethod(scene.window(), "openIt");
+            QTRY_VERIFY(body = scene.item("popBody"));
+            const auto top = [&] { return body->isVisible() ? body->mapToScene(QPointF()).y() : 2000; };
+            const auto in = places(top);
+            QVERIFY2(in.last() < 918 - 200, print(in));
+            QVERIFY2(between(in, 918, in.last()) >= 3, print(in));
+            QMetaObject::invokeMethod(scene.window(), "closeIt");
+            const auto out = places(top);
+            QVERIFY2(between(out, in.last(), 918) >= 3, print(out));
+        }
+    }
+
+    // The drawer slides both ways.
+    void drawerSlidesBothWays()
+    {
+        PhoneScene scene(kShell);
+        QMetaObject::invokeMethod(scene.window(), "create");
+        QTRY_VERIFY(scene.window()->property("ready").toBool());
+        QMetaObject::invokeMethod(scene.window(), "toggle");
+        QQuickItem *sidebar = nullptr;
+        QTRY_VERIFY(sidebar = scene.item("sidebar"));
+        const auto left = [&] { return sidebar->isVisible() ? sidebar->mapToScene(QPointF()).x() : -1000; };
+        const auto in = places(left);
+        QCOMPARE(in.last(), 0.0);
+        QVERIFY2(between(in, -sidebar->width(), 0) >= 3, print(in));
+        QMetaObject::invokeMethod(scene.window(), "toggle");
+        const auto out = places(left);
+        QVERIFY2(between(out, 0, -sidebar->width()) >= 3, print(out));
+        QVERIFY(!scene.item("sidebar"));
+
+        // By a click beside it (more than once), by choosing a page in it, and before it is all open.
+        for (const char *way : {"outside", "outside", "page", "early"}) {
+            QMetaObject::invokeMethod(scene.window(), "toggle");
+            if (way == QByteArray("early")) {
+                QTRY_VERIFY(left() > -sidebar->width() / 2);
+                const qreal from = left();
+                QMetaObject::invokeMethod(scene.window(), "toggle");
+                const auto closing = places(left);
+                QVERIFY2(between(closing, from, -sidebar->width()) >= 2, print(closing));
+                continue;
+            }
+            QTRY_COMPARE(left(), 0.0);
+            QTest::qWait(300);
+            const QPoint at = way == QByteArray("page") ? PhoneScene::center(scene.item("dockIcon")).toPoint()
+                                                        : QPoint(405, 600);
+            QTest::mouseClick(scene.window(), Qt::LeftButton, {}, at);
+            const auto closing = places(left);
+            QVERIFY2(between(closing, 0, -sidebar->width()) >= 3, print(closing));
+            QVERIFY(!scene.item("sidebar"));
+        }
+    }
+
+    // Titles start clear of the navigation pill, on its middle line.
+    void titlesClearThePill_data()
+    {
+        QTest::addColumn<QString>("page");
+        QTest::addColumn<int>("width");
+        for (const char *page : {"albums", "saved", "settings", "favorites"})
+            for (int width : {500, 1280})
+                QTest::addRow("%s %d", page, width) << QString(page) << width;
+    }
+    void titlesClearThePill()
+    {
+        QFETCH(QString, page);
+        QFETCH(int, width);
+        PhoneScene scene(kShell, {width, 900});
+        QMetaObject::invokeMethod(scene.window(), "create");
+        QTRY_VERIFY(scene.window()->property("ready").toBool());
+        QMetaObject::invokeMethod(scene.window(), "go", Q_ARG(QVariant, page));
+        QTRY_VERIFY(scene.item("pageTitle"));
+        scene.settle();
+        const QQuickItem *title = scene.item("pageTitle");
+        const QQuickItem *pill = scene.item("navPill");
+        QVERIFY(pill);
+        QCOMPARE(title->mapToScene(QPointF()).x() - pill->mapToScene(QPointF(pill->width(), 0)).x(), 14.0);
+        QVERIFY(qAbs(PhoneScene::center(title).y() - PhoneScene::center(pill).y()) <= 1);
+        scene.shot("title-" + page);
+    }
+
+    // The sidebar's dock: touch size, its label under a larger icon.
+    void dockIsTouchSize()
+    {
+        for (int width : {411, 360}) {
+            PhoneScene scene(kShell, {width, 800});
+            QMetaObject::invokeMethod(scene.window(), "create");
+            QTRY_VERIFY(scene.window()->property("ready").toBool());
+            QMetaObject::invokeMethod(scene.window(), "toggle");
+            QTRY_VERIFY(scene.item("dock"));
+            QTest::qWait(300);
+            int labels = 0;
+            walk(scene.item("dock"), [&](QQuickItem *item) {
+                if (QByteArray(item->metaObject()->className()).startsWith("DockButton"))
+                    QVERIFY2(item->height() >= 48, qPrintable(describe(item)));
+                if (item->objectName() == "dockIcon")
+                    QVERIFY(item->width() >= 20);
+                if (item->objectName() == "dockLabel") {
+                    ++labels;
+                    QVERIFY(item->width() <= item->parentItem()->parentItem()->width());
+                }
+            });
+            QCOMPARE(labels, 4);
+            scene.shot("drawer");
+        }
+    }
+
+    // Buttons are drawn as 40 px pills in their 48 px touch area, their text in the middle.
+    void buttonsArePills()
+    {
+        PhoneScene scene(R"(
+            Column {
+                PbButton { objectName: "wide"; width: 300; text: "Search"; variant: "primary" }
+                IconButton { objectName: "round"; iconName: "play"; label: "Play" }
+                PbTextField { objectName: "text"; width: 200; leadingIcon: "search" }
+                PbComboBox { objectName: "choice"; model: ["One"] }
+            })");
+        for (const char *name : {"wide", "round", "text", "choice"}) {
+            const QQuickItem *button = scene.item(name);
+            const auto *fill = button->property("background").value<QQuickItem *>();
+            QCOMPARE(button->height(), 48.0);
+            QCOMPARE(fill->height(), 40.0);
+            QCOMPARE(fill->y(), 4.0);
+            QCOMPARE(fill->property("radius").toReal(), 20.0);
+        }
+        QQuickItem *text = nullptr;
+        walk(scene.item("wide"), [&](QQuickItem *item) { if (item->inherits("QQuickText")) text = item; });
+        QVERIFY(text);
+        QVERIFY(qAbs(PhoneScene::center(text).x() - 150) <= 1);
+        scene.resize({1000, 918});
+        QCOMPARE(scene.item("wide")->property("background").value<QQuickItem *>()->property("radius").toReal(), 8.0);
+        QCOMPARE(scene.item("round")->property("background").value<QQuickItem *>()->height(), 32.0);
+    }
 
     void controlsAreTouchSize()
     {

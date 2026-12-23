@@ -252,17 +252,18 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: Shell.compact ? 12 : 26
+        anchors.leftMargin: Shell.pageMargin
         anchors.rightMargin: anchors.leftMargin
-        anchors.topMargin: 15
+        anchors.topMargin: Shell.compact ? 8 : 15   // the title is centred on the navigation pill
         spacing: 14
 
         RowLayout {
             Layout.preferredHeight: Math.max(34, Theme.touchTarget)
-            Layout.leftMargin: Shell.navInset
+            Layout.leftMargin: Shell.titleInset
             spacing: 8
             MenuButton {}
             Text {
+                objectName: "pageTitle"
                 text: qsTr("Albums")
                 color: Theme.text
                 font.pixelSize: 22

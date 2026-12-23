@@ -29,20 +29,30 @@ Popup {
     x: 0
     width: _ow
     height: Math.min(implicitHeight, _oh * 0.85 - _keyboard)
-    y: _oh - height - _keyboard + handle.offset
+    // How far it is up, 0 to 1. The transitions move this and not `y`, whose binding they would
+    // leave at the window's bottom edge after the first close.
+    property real slide: 0
+    y: _oh - (height + _keyboard) * slide + handle.offset
 
-    onAboutToShow: flick.contentY = 0
+    onAboutToShow: {
+        flick.contentY = 0;
+        handle.offset = 0;
+    }
     onOpened: Layers.push(root, () => root.close())
     onClosed: Layers.remove(root)
 
-    Overlay.modal: Rectangle { color: Theme.scrim }
+    Overlay.modal: Rectangle {
+        color: Theme.scrim
+        Behavior on opacity { Slide {} }
+    }
 
-    enter: Transition {
-        NumberAnimation { property: "y"; from: root._oh; duration: Theme.popoverMs * 1.5; easing.type: Easing.OutCubic }
+    // As the sidebar slides (AppShell).
+    component Slide: NumberAnimation {
+        duration: Motion.reduced ? 0 : 200
+        easing.type: Easing.OutCubic
     }
-    exit: Transition {
-        NumberAnimation { property: "y"; to: root._oh; duration: Theme.popoverMs; easing.type: Easing.InCubic }
-    }
+    enter: Transition { Slide { target: root; property: "slide"; from: 0; to: 1 } }
+    exit: Transition { Slide { target: root; property: "slide"; to: 0 } }
 
     background: Rectangle {
         color: Theme.popupBg
