@@ -387,6 +387,47 @@ private slots:
         scene.shot("title-" + page);
     }
 
+    // New search in the drawer: once the drawer has gone, the search field still has the keyboard.
+    void newSearchKeepsTheKeyboard()
+    {
+        AppScene scene;
+        scene.call("drawer", true);
+        QTest::qWait(300);
+        scene.tap(scene.item("newSearch"));
+        QTest::qWait(500);
+        QQuickItem *focus = scene.window()->activeFocusItem();
+        QVERIFY(focus);
+        QVERIFY2(focus->inherits("QQuickTextEdit"), focus->metaObject()->className());
+        QVERIFY(scene.item("searchRow")->isAncestorOf(focus));
+    }
+
+    // Enter on an on-screen keyboard arrives as a typed line break, not as a key: it searches. Line
+    // breaks in pasted text still become spaces.
+    void screenKeyboardEnterSearches()
+    {
+        AppScene scene;
+        QQuickItem *row = scene.item("searchRow");
+        QVERIFY(QMetaObject::invokeMethod(row, "focusInput"));
+        QQuickItem *input = scene.window()->activeFocusItem();
+        QVERIFY(input && input->inherits("QQuickTextEdit"));
+        QSignalSpy searches(row, SIGNAL(search(QString,QVariant)));
+        QVERIFY(searches.isValid());
+        const auto type = [&](const QString &preedit, const QString &commit) {
+            QInputMethodEvent event(preedit, {});
+            event.setCommitString(commit);
+            QCoreApplication::sendEvent(input, &event);
+        };
+        type({}, "a\nb");
+        QCOMPARE(input->property("text").toString(), "a b");
+        QCOMPARE(searches.count(), 0);
+        type(" cats", {});
+        type({}, " cats");
+        type({}, "\n");
+        QCOMPARE(searches.count(), 1);
+        QCOMPARE(searches[0][0].toString(), "a b cats");
+        QCOMPARE(input->property("text").toString().trimmed(), "a b cats");
+    }
+
     // Too narrow for the pill: the sidebar button is at the same spot left of every page's title,
     // and only there.
     void sidebarButtonLeadsTheTitle_data()

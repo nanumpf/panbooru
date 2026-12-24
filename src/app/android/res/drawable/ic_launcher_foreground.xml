@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The shapes of packaging/icon/panbooru.svg on its 1024 grid. The hill runs on past the grid, so
+     it fills whatever shape the launcher cuts out of the middle 72 of 108. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="16"
+        android:translateY="16"
+        android:scaleX="0.07421875"
+        android:scaleY="0.07421875">
+        <path
+            android:fillColor="#ffffff"
+            android:pathData="M589.45,373.41a146,146 0 1,0 292,0a146,146 0 1,0 -292,0z" />
+        <path
+            android:fillColor="#ffffff"
+            android:pathData="M1454,16.89L916.47,554.43A256,256 0 0,1 554.43,554.43L469.57,469.57A256,256 0 0,0 107.53,469.57L-430,1007.11V1454H1454Z" />
+        <path
+            android:fillColor="#ffb224"
+            android:pathData="M142.55,650.59a146,146 0 1,0 292,0a146,146 0 1,0 -292,0z" />
+    </group>
+</vector>

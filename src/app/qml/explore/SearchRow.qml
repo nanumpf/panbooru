@@ -988,7 +988,25 @@ Item {
                         inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                         Accessible.name: qsTr("Tags")
                         text: root.draft
+                        // The edit added one line break and nothing else: Enter on an on-screen
+                        // keyboard, which types it instead of sending a key.
+                        property bool enterTyped: false
+                        function enter() {
+                            if (root.suggestOpen && root.highlighted >= 0)
+                                root.insertSuggestion(root.suggestions[root.highlighted]);
+                            else
+                                root.submit();
+                        }
                         onTextEdited: {
+                            if (enterTyped) {
+                                enterTyped = false;
+                                const at = cursorPosition;
+                                root.writeText(text.replace("\n", ""));
+                                cursorPosition = Math.max(0, at - 1);
+                                root.onDraftEdited();
+                                enter();
+                                return;
+                            }
                             // Pasted line breaks become spaces: the query is one line.
                             if (/[\r\n]/.test(text)) {
                                 const pos = cursorPosition;
@@ -1000,6 +1018,8 @@ Item {
                         onTextChanged: {
                             // Also emitted when only the colors change.
                             if (text !== root.lastText) {
+                                enterTyped = text.length === root.lastText.length + 1
+                                          && text.replace("\n", "") === root.lastText;
                                 root.lastText = text;
                                 // A search run again may tidy the text under an edit.
                                 if (!tagCard.editing || QuerySyntax.tags(text).indexOf(tagCard.tag) < 0)
@@ -1071,12 +1091,8 @@ Item {
                                     next.forceActiveFocus(event.key === Qt.Key_Tab ? Qt.TabFocusReason
                                                                                    : Qt.BacktabFocusReason);
                                 event.accepted = true;
-                            } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-                                       && root.suggestOpen && root.highlighted >= 0) {
-                                root.insertSuggestion(root.suggestions[root.highlighted]);
-                                event.accepted = true;
                             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                                root.submit();
+                                input.enter();
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Escape && (root.menuOpen || root.suggestOpen)) {
                                 root.closePopovers();

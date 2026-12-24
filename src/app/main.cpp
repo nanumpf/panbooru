@@ -28,6 +28,7 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QStyleHints>
 #include <QTimer>
 
 #include <algorithm>
@@ -135,6 +136,10 @@ int main(int argc, char *argv[])
 
     // The UI is fully custom-themed on top of the Basic style (see docs/PORT-PLAN.md, D5).
     QQuickStyle::setStyle("Basic");
+#ifdef Q_OS_ANDROID
+    // The app is always dark: light status and navigation bar icons whatever the system setting.
+    QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+#endif
 
     const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QDir().mkpath(dataDir);

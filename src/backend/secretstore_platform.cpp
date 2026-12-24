@@ -14,6 +14,10 @@
 #ifdef Q_OS_MACOS
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#elif defined(Q_OS_ANDROID)
+#include <QCoreApplication>
+#include <QJniEnvironment>
+#include <QJniObject>
 #endif
 
 #include <QHash>
@@ -122,6 +126,55 @@ private:
     }
 };
 
+#elif defined(Q_OS_ANDROID)
+
+/// Android Keystore through org.panbooru.app.SecretVault (src/app/android): AES-GCM with a
+/// Keystore-held key, ciphertext in the app's private SharedPreferences.
+class AndroidKeystoreSecretStore : public SecretStore
+{
+public:
+    bool set(const QString &key, const QString &value) override
+    {
+        const jboolean ok = QJniObject::callStaticMethod<jboolean>(
+            kClass, "set", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z",
+            context().object(), QJniObject::fromString(key).object<jstring>(),
+            QJniObject::fromString(value).object<jstring>());
+        return !clearException() && ok;
+    }
+
+    QString get(const QString &key) const override { return read(key).value_or(QString()); }
+
+    std::optional<QString> read(const QString &key) const override
+    {
+        const QJniObject value = QJniObject::callStaticObjectMethod(
+            kClass, "get", "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+            context().object(), QJniObject::fromString(key).object<jstring>());
+        if (clearException() || !value.isValid())
+            return std::nullopt; // the vault answers null when the value could not be read
+        return value.toString();
+    }
+
+    bool remove(const QString &key) override
+    {
+        const jboolean ok = QJniObject::callStaticMethod<jboolean>(
+            kClass, "remove", "(Landroid/content/Context;Ljava/lang/String;)Z", context().object(),
+            QJniObject::fromString(key).object<jstring>());
+        return !clearException() && ok;
+    }
+
+private:
+    static constexpr const char *kClass = "org/panbooru/app/SecretVault";
+
+    static QJniObject context() { return QNativeInterface::QAndroidApplication::context(); }
+
+    /// True when the call threw (e.g. the class is missing); the exception is cleared.
+    static bool clearException()
+    {
+        QJniEnvironment env;
+        return env.checkAndClearExceptions(QJniEnvironment::OutputMode::Silent);
+    }
+};
+
 #else
 
 /// libsecret through the `secret-tool` CLI (attributes: service=panbooru, account=<key>).
@@ -226,6 +279,8 @@ std::unique_ptr<SecretStore> makePlatformSecretStore()
     std::unique_ptr<SecretStore> primary;
 #ifdef Q_OS_MACOS
     primary = std::make_unique<KeychainSecretStore>();
+#elif defined(Q_OS_ANDROID)
+    primary = std::make_unique<AndroidKeystoreSecretStore>();
 #else
     const QString exe = QStandardPaths::findExecutable(QStringLiteral("secret-tool"));
     if (!exe.isEmpty())

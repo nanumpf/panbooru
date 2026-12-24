@@ -22,7 +22,8 @@ native services, but it is never modified, never built or run from here, and nev
 - `tools/export-vectors/` — regenerates vectors from a server checkout (`PANBOORU_DIR`).
 - `packaging/` — launcher entry, Arch package, macOS `Info.plist.in` and the app icon. `icon/Panbooru.icon`
   is the source (open it in Icon Composer). After changing it, update `icon/Panbooru.icns` (copy it from
-  `build/dev/src/app/icon/`) and the flat `icon/panbooru.svg` (Linux and the sidebar logo).
+  `build/dev/src/app/icon/`) and the flat `icon/panbooru.svg` (Linux and the sidebar logo) and, by hand,
+  the same shapes in `src/app/android/res/drawable/ic_launcher_foreground.xml` (Android).
 - `docs/spec/` — snapshot of product docs; `docs/spec/SOURCE.md` records the source commit.
 - `docs/NATIVE-PLAN.md` is the current plan. `docs/PORT-PLAN.md` and `docs/WORK-PACKAGES.md` are historical.
 
@@ -50,6 +51,28 @@ it (N: the schema version it had). To undo an upgrade, quit the app, delete `lib
 and `library.sqlite-shm`, and copy the backup over `library.sqlite`. The dev app opens the real
 library unless `PANBOORU_DATA_DIR` says otherwise: try a new migration on a copy first
 (`tools/dev/worktree-data <dir>`, then `PANBOORU_DATA_DIR=<dir> tools/dev/reload`).
+
+Android (arm64; tests and tools are not built): `tools/dev/android` builds the optimized app, signs it
+with this machine's Android debug key (`~/.android/debug.keystore`), and installs and starts it on the
+connected phone or running emulator (`--device <serial>` when there are several, `--no-install` to only
+build `build/android/panbooru.apk`). Judge speed only on this build, never on a debug one. Logs go to
+logcat (`adb logcat -s panbooru`). It needs, once:
+
+- Qt for `android_arm64_v8a` with qtmultimedia, qtshadertools and qtimageformats (WebP), next to a
+  desktop Qt of the same version with qtshadertools, in the main checkout's `build/qt-android/<version>/`:
+  `aqt install-qt all_os android 6.12.0 android_arm64_v8a -m qtmultimedia qtshadertools qtimageformats
+  --autodesktop -O build/qt-android`.
+- The Android SDK with the NDK version Qt was built with (`ndk_version` in the Android Qt's
+  `modules/Core.json`), and JDK 21.
+- KDAB's prebuilt OpenSSL for HTTPS: `git clone --depth 1 https://github.com/KDAB/android_openssl.git
+  build/android_openssl` in the main checkout.
+
+Two faults of the API 37 emulator on macOS are not the app's: with its default graphics every icon is a
+solid square (start it with `-gpu swiftshader`), and no app can play a video (its decoder is denied its
+own memory). Check videos on a phone.
+
+`QT_ANDROID_ROOT`, `QT_HOST_PATH`, `ANDROID_SDK_ROOT`, `ANDROID_NDK_ROOT`, `JAVA_HOME` and
+`PANBOORU_ANDROID_OPENSSL` point it elsewhere.
 
 Live reload while developing. When you finish a change (not after every edit), run:
 

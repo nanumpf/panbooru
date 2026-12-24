@@ -72,7 +72,7 @@ size: the Compose milestones added 17,000 lines in about the time gesture physic
 | `network` | Adds a host to the destination policy or a new kind of request | Review the policy change on its own |
 | `dependency` | Adds a library or a model download | Owner approves the size and packaging |
 | `live` | Behavior of an outside service is unverified (Gelbooru, SauceNAO, Hydrus, Komga) | Check against the real service before building on it |
-| `platform` | macOS- or Linux-specific code | Build and run on each platform it touches |
+| `platform` | macOS-, Linux- or Android-specific code | Build and run on each platform it touches |
 | `invariant` | Touches an AGENTS.md invariant (safe mode, secrets, QML and URLs, TypeScript parity) | A separate review agent |
 
 ## Problems in the current code found along the way

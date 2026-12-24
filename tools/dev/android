@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Build the optimized Android app (arm64), and install and start it on a phone or emulator.
+#
+#   tools/dev/android                    build; install and start it on the one connected device
+#   tools/dev/android --device <serial>  the same on that device (`adb devices` lists them)
+#   tools/dev/android --no-install       only build build/android/panbooru.apk
+#
+# The app is signed with this machine's Android debug key, so an update keeps the app's data only
+# when it was built on the same machine. What it needs, and the variables that name other places
+# for it: AGENTS.md, Commands.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+install=1
+device="${ANDROID_SERIAL:-}"
+while (($#)); do
+	case "$1" in
+	--no-install) install=0 ;;
+	--device) device="${2:?android: --device needs a serial}"; shift ;;
+	-h | --help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	*) echo "android: unknown option $1" >&2; exit 2 ;;
+	esac
+	shift
+done
+fail() { echo "android: $*" >&2; exit 1; }
+
+cd "$root"
+# The kits are shared by all worktrees: they are in the main checkout.
+main="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
+if [[ -z "${QT_ANDROID_ROOT:-}" ]]; then
+	for kit in "$main"/build/qt-android/*/android_arm64_v8a; do QT_ANDROID_ROOT="$kit"; done
+fi
+[[ -d "$QT_ANDROID_ROOT" ]] || fail "no Qt for Android in $main/build/qt-android (see AGENTS.md)"
+if [[ -z "${QT_HOST_PATH:-}" ]]; then
+	for host in macos gcc_64; do
+		[[ -d "$QT_ANDROID_ROOT/../$host" ]] && QT_HOST_PATH="$(cd "$QT_ANDROID_ROOT/../$host" && pwd)"
+	done
+fi
+[[ -d "${QT_HOST_PATH:-}" ]] || fail "no desktop Qt next to $QT_ANDROID_ROOT"
+if [[ -z "${ANDROID_SDK_ROOT:-}" ]]; then
+	for sdk in "${ANDROID_HOME:-}" "$HOME/Library/Android/sdk" "$HOME/Android/Sdk"; do
+		[[ -n "$sdk" && -d "$sdk" ]] && { ANDROID_SDK_ROOT="$sdk"; break; }
+	done
+fi
+[[ -d "${ANDROID_SDK_ROOT:-}" ]] || fail "no Android SDK (set ANDROID_SDK_ROOT)"
+ndk="$(sed -n 's/.*"ndk_version": *"\([^"]*\)".*/\1/p' "$QT_ANDROID_ROOT/modules/Core.json" | head -n 1)"
+ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-$ANDROID_SDK_ROOT/ndk/$ndk}"
+[[ -d "$ANDROID_NDK_ROOT" ]] || fail "no NDK $ndk in $ANDROID_SDK_ROOT/ndk; Qt was built with it"
+if [[ -z "${JAVA_HOME:-}" && -x /usr/libexec/java_home ]]; then
+	JAVA_HOME="$(/usr/libexec/java_home)"
+fi
+PANBOORU_ANDROID_OPENSSL="${PANBOORU_ANDROID_OPENSSL:-$main/build/android_openssl}"
+[[ -f "$PANBOORU_ANDROID_OPENSSL/android_openssl.cmake" ]] \
+	|| fail "no OpenSSL in $PANBOORU_ANDROID_OPENSSL; HTTPS would fail (see AGENTS.md)"
+export QT_ANDROID_ROOT QT_HOST_PATH ANDROID_SDK_ROOT ANDROID_NDK_ROOT PANBOORU_ANDROID_OPENSSL
+[[ -z "${JAVA_HOME:-}" ]] || export JAVA_HOME
+
+mkdir -p build
+log=build/android-build.log
+[[ -f build/android/build.ninja ]] || cmake --preset android >"$log" 2>&1 \
+	|| { tail -n 40 "$log" >&2; fail "configuring failed"; }
+cmake --build --preset android >"$log" 2>&1 \
+	|| { grep -v '^\[' "$log" | tail -n 60 >&2; fail "build failed; all of it: $log"; }
+
+# Qt leaves a release package unsigned, and Android installs only signed ones.
+key="$HOME/.android/debug.keystore"
+if [[ ! -f "$key" ]]; then
+	mkdir -p "$HOME/.android"
+	"${JAVA_HOME:+$JAVA_HOME/bin/}keytool" -genkeypair -keystore "$key" -storepass android \
+		-keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+		-dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+fi
+tools=""
+for dir in "$ANDROID_SDK_ROOT"/build-tools/*; do tools="$dir"; done
+apk=build/android/panbooru.apk
+"$tools/zipalign" -f -P 16 4 build/android/src/app/android-build/panbooru.apk "$apk.aligned"
+"$tools/apksigner" sign --ks "$key" --ks-pass pass:android --out "$apk" "$apk.aligned"
+rm -f "$apk.aligned" "$apk.idsig"
+echo "android: built $root/$apk"
+((install)) || exit 0
+
+adb="$ANDROID_SDK_ROOT/platform-tools/adb"
+if [[ -z "$device" ]]; then
+	devices="$("$adb" devices | awk 'NR > 1 && $2 == "device" { print $1 }')"
+	case "$(grep -c . <<<"$devices" || true)" in
+	0) fail "no phone or emulator is connected (USB debugging on?); the app is built" ;;
+	1) device="$devices" ;;
+	*) fail "several devices; pick one with --device:"$'\n'"$devices" ;;
+	esac
+fi
+"$adb" -s "$device" install -r "$apk" >/dev/null || fail "installing on $device failed"
+"$adb" -s "$device" shell am start -S -n org.panbooru.app/.PanbooruActivity >/dev/null
+echo "android: running on $device"

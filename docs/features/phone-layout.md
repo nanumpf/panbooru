@@ -1,8 +1,8 @@
 # Phone layout
 
-> **Status (22 December 2026):** the Android build was removed. The compact layout described here
-> stays: the desktop app uses it in windows narrower than 700 pixels. The Android parts below (system
-> bars, Back leaving the app, platform gaps) are kept as a record only.
+> **Status (24 December 2026):** the Android build is back, optimised by default (`tools/dev/android`,
+> [design](../superpowers/specs/2026-12-24-android-build-design.md)). "Platform gaps" below is
+> still to be built.
 >
 > **Status (23 December 2026):** every screen now has its compact layout; the viewer, collections and
 > settings sections below describe it as built. Fit and gestures are tested offscreen at 411 x 918

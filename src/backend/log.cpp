@@ -3,6 +3,10 @@
 #include <QRegularExpression>
 #include <cstdio>
 
+#ifdef Q_OS_ANDROID
+#include <android/log.h>
+#endif
+
 namespace panbooru::backend
 {
 
@@ -60,8 +64,31 @@ const QList<Rule> &rules()
 void handler(QtMsgType type, const QMessageLogContext &context, const QString &message)
 {
     const QString text = qFormatLogMessage(type, context, redact(message));
+#ifdef Q_OS_ANDROID
+    // Android discards stderr: write to logcat instead.
+    int priority = ANDROID_LOG_INFO;
+    switch (type) {
+    case QtDebugMsg:
+        priority = ANDROID_LOG_DEBUG;
+        break;
+    case QtInfoMsg:
+        priority = ANDROID_LOG_INFO;
+        break;
+    case QtWarningMsg:
+        priority = ANDROID_LOG_WARN;
+        break;
+    case QtCriticalMsg:
+        priority = ANDROID_LOG_ERROR;
+        break;
+    case QtFatalMsg:
+        priority = ANDROID_LOG_FATAL;
+        break;
+    }
+    __android_log_write(priority, "panbooru", qPrintable(text));
+#else
     std::fprintf(stderr, "%s\n", qPrintable(text));
     std::fflush(stderr);
+#endif
     if (type == QtFatalMsg)
         std::abort();
 }

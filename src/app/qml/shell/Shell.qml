@@ -8,8 +8,8 @@ QtObject {
     id: root
 
     property bool sidebarVisible: true
-    /** Phone layout below this window width (logical pixels); width only, never the platform.
-        docs/features/phone-layout.md */
+    /** Phone layout below this window width (logical pixels); width only, never the platform,
+        so a wide Android window (DeX, tablet) keeps the desktop layout. docs/features/phone-layout.md */
     readonly property int compactBreakpoint: 700
     readonly property bool compact: window !== null && window !== undefined
                                     && window.width < compactBreakpoint
@@ -27,9 +27,17 @@ QtObject {
     /** Left and right margin of a page's top row; the pill starts there too. */
     readonly property int pageMargin: compact ? 12 : 26
 
-    /// Height of the on-screen keyboard in item units (0 when none is up).
-    readonly property real keyboardHeight: Qt.inputMethod.visible
-                                           ? Qt.inputMethod.keyboardRectangle.height : 0
+    /// Height of the on-screen keyboard in item units (0 when none is up). Android reports the
+    /// keyboard rectangle in physical pixels.
+    readonly property real keyboardHeight: {
+        if (!Qt.inputMethod.visible)
+            return 0;
+        const h = Qt.inputMethod.keyboardRectangle.height;
+        if (Qt.platform.os !== "android")
+            return h;
+        const screen = window && window.screen ? window.screen : null;
+        return screen ? h / screen.devicePixelRatio : h;
+    }
     /** Compact only: the sidebar is in a drawer (AppShell), open while this is true. */
     property bool drawerOpen: false
     /** What the sidebar toggle hides: the sidebar in its place, or its drawer. */

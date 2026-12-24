@@ -148,7 +148,7 @@ Popup {
         close();
     }
 
-    // Back closes it (Escape already does through Keys).
+    // Android Back closes it (Escape already does through Keys).
     onOpened: if (Shell.compact) Layers.push(root, () => root.closeExplicit())
 
     onClosed: {

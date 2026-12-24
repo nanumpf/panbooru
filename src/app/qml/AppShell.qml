@@ -88,9 +88,9 @@ FocusScope {
         event.accepted = true;
     }
 
-    // Mouse side buttons and a keyboard's Back key. Back first closes the top layer (the viewer, a
+    // Mouse side buttons and Android's Back key. Back first closes the top layer (the viewer, a
     // popover), like Escape, and only then goes back; Forward always goes forward. With nothing to
-    // close or go back to, the Back key passes through.
+    // close or go back to, Android's Back is left to Android (the app goes to the background).
     MouseNavigation {
         window: shell.Window.window
         enabled: shell.ready
@@ -124,8 +124,8 @@ FocusScope {
 
     Rectangle { anchors.fill: parent; color: Theme.background }
 
-    // Outside the system bars and display cutouts (the margins are 0
-    // on an ordinary desktop window).
+    // Outside the system bars and display cutouts (Android draws the app edge to edge; on
+    // desktop the margins are 0).
     RowLayout {
         anchors.fill: parent
         anchors.topMargin: shell.SafeArea.margins.top
@@ -246,7 +246,25 @@ FocusScope {
         onAboutToShow: report(true)
         onAboutToHide: report(false)
         onOpened: Layers.push(drawer, () => Shell.closeDrawer())
-        onClosed: Layers.remove(drawer)
+        onClosed: {
+            Layers.remove(drawer);
+            const item = focusTaken;
+            focusTaken = null;
+            if (item)
+                item.forceActiveFocus();
+        }
+
+        // What took the focus while the drawer slid out (New search's field). Once it is out, Qt
+        // gives the focus back to what had it before the drawer opened; onClosed undoes that.
+        property Item focusTaken: null
+        Connections {
+            target: shell.Window.window
+            function onActiveFocusItemChanged() {
+                const item = shell.Window.window.activeFocusItem;
+                if (drawer.visible && !Shell.drawerOpen && !drawer.activeFocus)
+                    drawer.focusTaken = item !== shell.Window.window.contentItem ? item : null;
+            }
+        }
 
         Connections {
             target: Shell

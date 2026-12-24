@@ -82,6 +82,27 @@ set_target_properties(panbooru PROPERTIES
     MACOSX_BUNDLE ON
     WIN32_EXECUTABLE ON
 )
+if(ANDROID)
+    set_target_properties(panbooru PROPERTIES
+        QT_ANDROID_PACKAGE_NAME org.panbooru.app
+        QT_ANDROID_APP_NAME Panbooru
+        QT_ANDROID_APP_ICON "@mipmap/ic_launcher"
+        QT_ANDROID_VERSION_NAME ${PROJECT_VERSION}
+        # Java sources (android/src): SecretVault backs the secret store with the Android Keystore.
+        QT_ANDROID_PACKAGE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/android
+    )
+    # Android has no system OpenSSL for Qt to load: bundle KDAB's prebuilt libraries
+    # (https://github.com/KDAB/android_openssl), or every HTTPS request fails.
+    set(PANBOORU_ANDROID_OPENSSL "" CACHE PATH "Checkout of KDAB/android_openssl")
+    if(EXISTS "${PANBOORU_ANDROID_OPENSSL}/android_openssl.cmake")
+        include("${PANBOORU_ANDROID_OPENSSL}/android_openssl.cmake")
+        add_android_openssl_libraries(panbooru)
+    else()
+        message(WARNING "PANBOORU_ANDROID_OPENSSL does not point at a KDAB/android_openssl checkout; "
+                        "the APK will have no TLS and HTTPS requests will fail.")
+    endif()
+endif()
+
 # App icon. macOS: packaging/icon/Panbooru.icon (edit it in Icon Composer) compiled to Assets.car
 # plus an .icns for older systems. That needs Xcode 26's actool; without it the bundle gets only
 # the committed .icns, which actool made from the same file. Linux: the flat SVG as the window icon
@@ -118,7 +139,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     add_custom_command(TARGET panbooru POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E touch "$<TARGET_BUNDLE_DIR:panbooru>"
         VERBATIM)
-elseif(UNIX)
+elseif(UNIX AND NOT ANDROID)
     target_compile_definitions(panbooru PRIVATE PANBOORU_WINDOW_ICON)
 endif()
 
@@ -165,18 +186,21 @@ if(APPLE)
 endif()
 
 # Dev only: debug builds load QML from the source tree and take reload/quit commands from
-# build/<preset>/dev-reload/ (src/app/devreload.h, tools/dev/reload).
-target_compile_definitions(panbooru_app PUBLIC
-    $<$<CONFIG:Debug>:PANBOORU_DEV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}">
-    $<$<CONFIG:Debug>:PANBOORU_DEV_RELOAD_DIR="${CMAKE_BINARY_DIR}/dev-reload">
-)
-# Dev only: a build from a linked git worktree (its .git is a file, not a folder) is labelled
-# with the worktree's folder name, so apps from several worktrees running side by side can be
-# told apart: window title, Dock icon (main.cpp) and the macOS app name (menu bar, Dock).
-if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT IS_DIRECTORY "${PROJECT_SOURCE_DIR}/.git"
-   AND EXISTS "${PROJECT_SOURCE_DIR}/.git")
-    get_filename_component(PANBOORU_DEV_LABEL "${PROJECT_SOURCE_DIR}" NAME)
-    target_compile_definitions(panbooru PRIVATE PANBOORU_DEV_LABEL="${PANBOORU_DEV_LABEL}")
-    set_target_properties(panbooru PROPERTIES
-        MACOSX_BUNDLE_BUNDLE_NAME "Panbooru ${PANBOORU_DEV_LABEL}")
+# build/<preset>/dev-reload/ (src/app/devreload.h, tools/dev/reload). Not on Android, where the
+# app cannot see the host's source tree.
+if(NOT ANDROID)
+    target_compile_definitions(panbooru_app PUBLIC
+        $<$<CONFIG:Debug>:PANBOORU_DEV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}">
+        $<$<CONFIG:Debug>:PANBOORU_DEV_RELOAD_DIR="${CMAKE_BINARY_DIR}/dev-reload">
+    )
+    # Dev only: a build from a linked git worktree (its .git is a file, not a folder) is labelled
+    # with the worktree's folder name, so apps from several worktrees running side by side can be
+    # told apart: window title, Dock icon (main.cpp) and the macOS app name (menu bar, Dock).
+    if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT IS_DIRECTORY "${PROJECT_SOURCE_DIR}/.git"
+       AND EXISTS "${PROJECT_SOURCE_DIR}/.git")
+        get_filename_component(PANBOORU_DEV_LABEL "${PROJECT_SOURCE_DIR}" NAME)
+        target_compile_definitions(panbooru PRIVATE PANBOORU_DEV_LABEL="${PANBOORU_DEV_LABEL}")
+        set_target_properties(panbooru PROPERTIES
+            MACOSX_BUNDLE_BUNDLE_NAME "Panbooru ${PANBOORU_DEV_LABEL}")
+    endif()
 endif()
