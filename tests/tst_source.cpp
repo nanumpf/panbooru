@@ -18,6 +18,8 @@
 #include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QSqlQuery>
+#include <QScopeGuard>
+#include <QSemaphore>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QUrlQuery>
@@ -889,6 +891,70 @@ private slots:
         QCOMPARE(r.code, QString("SECRET_UNAVAILABLE"));
         QCOMPARE(fb.values.value(gelbooru_keys::userId), kUser);
         QCOMPARE(fb.values.value(gelbooru_keys::apiKey), kKey);
+    }
+
+    // G20: a request made while new credentials are being written (the keychain may ask before
+    // the second value) goes out with the old pair or the new one, never with half of each.
+    void requestDuringASaveNeverMixesTwoAccounts()
+    {
+        struct Prompt {
+            std::atomic<bool> on = false;
+            QSemaphore shown, answered;
+        };
+        struct PromptingStore : FileSecretStore {
+            using FileSecretStore::FileSecretStore;
+            std::shared_ptr<Prompt> prompt;
+            bool set(const QString &k, const QString &v) override
+            {
+                if (prompt->on && k == gelbooru_keys::apiKey) {
+                    prompt->shown.release();
+                    prompt->answered.acquire();
+                }
+                return FileSecretStore::set(k, v);
+            }
+        };
+        QTemporaryDir dir;
+        auto keychain = std::make_unique<PromptingStore>(dir.path() + "/s.json");
+        const auto prompt = std::make_shared<Prompt>();
+        keychain->prompt = prompt;
+        QVERIFY(keychain->set(gelbooru_keys::userId, kUser));
+        QVERIFY(keychain->set(gelbooru_keys::apiKey, kKey));
+        Backend backend(DataPaths{dir.path() + "/data", dir.path() + "/cache"},
+                        makeCachedSecretStore(std::unique_ptr<SecretStore>(std::move(keychain)),
+                                              {gelbooru_keys::userId, gelbooru_keys::apiKey,
+                                               gelbooru_keys::validated}));
+        QString err;
+        QVERIFY2(backend.open(&err), qPrintable(err));
+        waitForBoorus(backend);
+        FakeHttpServer server([](const FakeRequest &) {
+            return FakeResponse::json(200, fixture("posts.json"));
+        });
+        qobject_cast<GelbooruFetcher *>(backend.fetcher())
+            ->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        QTRY_VERIFY(backend.secrets().readable(gelbooru_keys::apiKey));
+
+        prompt->on = true;
+        auto answer = qScopeGuard([prompt] { prompt->answered.release(); });
+        auto *source = backend.service<SourceService>();
+        std::optional<Result> saved;
+        source->validateSettings("77", "OTHERKEY1234",
+                                 Reply([&](const Result &r) { saved = r; }));
+        QTRY_COMPARE(prompt->shown.available(), 1); // the user id is stored, the key is not yet
+        std::optional<UpstreamResult> asked;
+        source->client().request({{"s", "post"}, {"q", "index"}, {"tags", "during"}}, source,
+                                 [&](UpstreamResult u) { asked = std::move(u); });
+        answer.dismiss();
+        prompt->answered.release();
+        QTRY_VERIFY(saved);
+        QVERIFY2(saved->ok, qPrintable(saved->message));
+        QTRY_VERIFY(asked);
+        for (const FakeRequest &r : server.requests()) {
+            if (tagsSent(r) != "during")
+                continue;
+            const QString user = queryOf(r).queryItemValue("user_id");
+            QCOMPARE(queryOf(r).queryItemValue("api_key"),
+                     user == kUser ? kKey : QString("OTHERKEY1234"));
+        }
     }
 
     void cachedStoreTreatsFailedReadAsUnknown()
