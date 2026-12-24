@@ -162,6 +162,7 @@ DestinationOptions DestinationOptions::forProfile(const core::BooruProfile &prof
     o.extraApiPaths = {QStringLiteral("/autocomplete.php")};
     o.iconHost = profile.siteHost;
     o.numberedMediaDirs = true;
+    o.apiPerMinute = profile.apiPerMinute;
     return o;
 }
 

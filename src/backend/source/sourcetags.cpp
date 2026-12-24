@@ -387,6 +387,134 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
         });
 }
 
+bool SourceService::hasPostTagInfo(const QString &id)
+{
+    const std::shared_ptr<Booru> b = usable(id) ? booru(id) : nullptr;
+    return b && b->client->profile().postTagInfo;
+}
+
+void SourceService::storePostTags(const QString &id, const Params &params, QObject *context,
+                                  std::function<void(bool ok)> done)
+{
+    QObject *ctx = context ? context : this;
+    const std::shared_ptr<Booru> b = usable(id) ? booru(id) : nullptr;
+    if (!b || !b->client->profile().postTagInfo) {
+        QMetaObject::invokeMethod(ctx, [done] { done(false); }, Qt::QueuedConnection);
+        return;
+    }
+    b->client->requestTagInfo(params, ctx, [this, id, ctx, done](UpstreamResult u) {
+        if (!u.ok) {
+            done(false);
+            return;
+        }
+        const QList<gelbooru::Tag> tags = gelbooru::postTagInfo(u.json);
+        if (tags.isEmpty()) {
+            done(true);
+            return;
+        }
+        backend().db().run([id, tags](QSqlDatabase &db) { storeTags(db, id, tags); }, ctx,
+                           [done] { done(true); });
+    });
+}
+
+void SourceService::finishPostTags(Booru::PostTags job, bool ok)
+{
+    for (const auto &[context, done] : job.waiters)
+        if (context)
+            QMetaObject::invokeMethod(context.data(), [done, ok] { done(ok); },
+                                      Qt::QueuedConnection);
+}
+
+void SourceService::cachePostTags(const QString &postKey, const QStringList &names, bool ahead,
+                                  QObject *context, std::function<void(bool ok)> done)
+{
+    QObject *ctx = context ? context : this;
+    const core::PostKey key = core::PostKey::parse(postKey);
+    if (key.id.isEmpty() || !hasPostTagInfo(key.booru)) {
+        QMetaObject::invokeMethod(ctx, [done] { done(false); }, Qt::QueuedConnection);
+        return;
+    }
+    // Asked only when a name is missing or stale in the cache.
+    auto fresh = std::make_shared<int>(0);
+    const qint64 since = QDateTime::currentMSecsSinceEpoch() - kTagTtlMs;
+    backend().db().read(
+        [booru = key.booru, names, since, fresh](QSqlDatabase &db) {
+            if (names.isEmpty())
+                return;
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("select count(*) from source_tags where source = ? and "
+                                     "fetched_at >= ? and name in (") +
+                      placeholders(int(names.size())) + QLatin1Char(')'));
+            q.addBindValue(booru);
+            q.addBindValue(since);
+            for (const QString &n : names)
+                q.addBindValue(n);
+            if (q.exec() && q.next())
+                *fresh = q.value(0).toInt();
+        },
+        ctx,
+        [this, key, names, ahead, ctx, fresh, done = std::move(done)]() mutable {
+            const QSet<QString> unique(names.cbegin(), names.cend());
+            if (*fresh >= unique.size()) {
+                done(true);
+                return;
+            }
+            const std::shared_ptr<Booru> b = usable(key.booru) ? booru(key.booru) : nullptr;
+            if (!b) {
+                done(false);
+                return;
+            }
+            auto &queue = b->postTagQueue;
+            auto same = std::find_if(queue.begin(), queue.end(),
+                                     [&](const Booru::PostTags &j) { return j.id == key.id; });
+            if (same == queue.end()) {
+                queue.push_back({key.id, ahead, {}});
+                same = std::prev(queue.end());
+            } else if (!ahead) {
+                // Asked for itself now: it moves up among the newest.
+                Booru::PostTags job = std::move(*same);
+                queue.erase(same);
+                job.ahead = false;
+                queue.push_back(std::move(job));
+                same = std::prev(queue.end());
+            }
+            same->waiters.push_back({QPointer<QObject>(ctx), std::move(done)});
+            while (queue.size() > size_t(kMaxWaitingPostTags)) {
+                auto oldest = std::find_if(queue.begin(), queue.end(),
+                                           [](const Booru::PostTags &j) { return j.ahead; });
+                if (oldest == queue.end())
+                    oldest = queue.begin();
+                Booru::PostTags job = std::move(*oldest);
+                queue.erase(oldest);
+                finishPostTags(std::move(job), false);
+            }
+            sendPostTags(b);
+        });
+}
+
+void SourceService::sendPostTags(const std::shared_ptr<Booru> &b)
+{
+    if (b->postTagsOut || b->dropped || b->postTagQueue.empty())
+        return;
+    auto &queue = b->postTagQueue;
+    // The newest asked for itself, else the newest neighbour.
+    auto next = std::find_if(queue.rbegin(), queue.rend(),
+                             [](const Booru::PostTags &j) { return !j.ahead; });
+    if (next == queue.rend())
+        next = queue.rbegin();
+    Booru::PostTags job = std::move(*next);
+    queue.erase(std::next(next).base());
+    b->postTagsOut = true;
+    const QString id = b->client->profile().id;
+    const QString postId = job.id;
+    storePostTags(id, {{"s", "post"}, {"q", "index"}, {"id", postId}}, this,
+                  [this, b, job = std::move(job)](bool ok) mutable {
+                      b->postTagsOut = false;
+                      finishPostTags(std::move(job), ok);
+                      sendPostTags(b);
+                  });
+}
+
 void SourceService::tagOn(const QString &id, const QString &name, QObject *context,
                           std::function<void(bool ok, std::optional<gelbooru::Tag>)> done,
                           InBackground background)

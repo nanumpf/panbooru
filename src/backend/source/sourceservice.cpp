@@ -119,6 +119,11 @@ void SourceService::drop(const std::shared_ptr<Booru> &b)
         b->tagQueue.pop_front();
         finishTagLookup(b, request, gone);
     }
+    while (!b->postTagQueue.empty()) {
+        Booru::PostTags job = std::move(b->postTagQueue.front());
+        b->postTagQueue.pop_front();
+        finishPostTags(std::move(job), false);
+    }
 }
 
 std::shared_ptr<SourceService::Booru> SourceService::booru(const QString &id)

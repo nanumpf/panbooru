@@ -71,7 +71,13 @@ const QList<BooruProfile> &knownBoorus()
         known("tbib.org", "TBIB", OrStyle::None, true),
         known("xbooru.com", "Xbooru", OrStyle::Parens, false),
         known("hypnohub.net", "HypnoHub", OrStyle::Parens, false),
-        known("rule34.xxx", "Rule34.xxx", OrStyle::Parens, false, "api.rule34.xxx", true),
+        [] {
+            BooruProfile p =
+                known("rule34.xxx", "Rule34.xxx", OrStyle::Parens, false, "api.rule34.xxx", true);
+            p.postTagInfo = true;
+            p.apiPerMinute = 60;
+            return p;
+        }(),
     };
     return list;
 }
@@ -87,6 +93,8 @@ QJsonObject profileToJson(const BooruProfile &profile)
         {QStringLiteral("hasGeneral"), profile.hasGeneral},
         {QStringLiteral("needsKey"), profile.needsKey},
         {QStringLiteral("jsonRatings"), profile.jsonRatings},
+        {QStringLiteral("postTagInfo"), profile.postTagInfo},
+        {QStringLiteral("apiPerMinute"), profile.apiPerMinute},
     };
 }
 
@@ -119,6 +127,13 @@ std::optional<BooruProfile> profileFromJson(const QString &id, const QJsonObject
     p.hasGeneral = json.value(QStringLiteral("hasGeneral")).toBool(false);
     p.needsKey = json.value(QStringLiteral("needsKey")).toBool(false);
     p.jsonRatings = json.value(QStringLiteral("jsonRatings")).toBool(false);
+    // Stored before these were known: the site's own values.
+    BooruProfile site;
+    for (const BooruProfile &k : knownBoorus())
+        if (k.id == id)
+            site = k;
+    p.postTagInfo = json.value(QStringLiteral("postTagInfo")).toBool(site.postTagInfo);
+    p.apiPerMinute = qMax(0, json.value(QStringLiteral("apiPerMinute")).toInt(site.apiPerMinute));
     return p;
 }
 

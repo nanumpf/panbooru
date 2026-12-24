@@ -96,6 +96,17 @@ void GelbooruClient::requestXml(const Params &params, QObject *context,
     send(params, Format::Xml, context, std::move(done), override, maxBytes);
 }
 
+void GelbooruClient::requestTagInfo(const Params &params, QObject *context,
+                                    std::function<void(UpstreamResult)> done)
+{
+    m_lastForegroundMs = QDateTime::currentMSecsSinceEpoch();
+    Params all = params;
+    if (m_profile.xml)
+        all.push_back({QStringLiteral("json"), QStringLiteral("1")});
+    all.push_back({QStringLiteral("fields"), QStringLiteral("tag_info")});
+    send(all, Format::TagInfo, context, std::move(done), nullptr);
+}
+
 namespace
 {
 
@@ -221,7 +232,7 @@ void GelbooruClient::send(const Params &params, Format format, QObject *context,
     Params all = params;
     appendCredentials(all, credentials);
     const QUrl url = buildUrl(all);
-    if (!m_profile.jsonRatings || !isPostQuery(params)) {
+    if (!m_profile.jsonRatings || !isPostQuery(params) || format == Format::TagInfo) {
         fetch(url, format, context, std::move(done), maxBytes);
         return;
     }
@@ -355,6 +366,17 @@ void GelbooruClient::fetch(const QUrl &url, Format format, QObject *context,
             r.reason = Reason::Invalid;
         } else {
             r = parseBody(fr.body, format == Format::Xml, xmlBooru);
+            if (format == Format::TagInfo) {
+                // No post is an empty body; anything but a list of posts is no answer.
+                if (fr.body.trimmed().isEmpty()) {
+                    r = UpstreamResult();
+                    r.ok = true;
+                    r.json = QJsonArray();
+                } else if (r.ok && !r.json.isArray()) {
+                    r.ok = false;
+                    r.reason = Reason::Invalid;
+                }
+            }
         }
         done(r);
     };

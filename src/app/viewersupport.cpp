@@ -79,13 +79,42 @@ QVariantMap ViewerSupport::tagMeta(const QStringList &names, const QString &post
     return out;
 }
 
-void ViewerSupport::ensureTags(const QStringList &names, const QString &postKey)
+void ViewerSupport::ensureTags(const QStringList &names, const QString &postKey, bool ahead)
 {
     auto *source = service<panbooru::backend::SourceService>();
     if (!source)
         return;
     const QString booru = tagBooru(postKey);
     const auto batches = m_caches[booru].planFetch(names);
+    if (batches.isEmpty())
+        return;
+    QPointer<ViewerSupport> self(this);
+    if (!source->hasPostTagInfo(booru)) {
+        fetchTags(booru, batches);
+        return;
+    }
+    // One request for the post's tags fills the cache the lookups read: they ask for none.
+    QStringList all;
+    for (const QStringList &batch : batches)
+        all << batch;
+    source->cachePostTags(postKey, all, ahead, this, [self, booru, batches](bool ok) {
+        if (!self)
+            return;
+        if (ok) {
+            self->fetchTags(booru, batches);
+            return;
+        }
+        // Like a failed lookup: nothing announced, the next post or reopen asks again.
+        for (const QStringList &batch : batches)
+            self->m_caches[booru].finishBatch(batch);
+    });
+}
+
+void ViewerSupport::fetchTags(const QString &booru, const QList<QStringList> &batches)
+{
+    auto *source = service<panbooru::backend::SourceService>();
+    if (!source)
+        return;
     for (const QStringList &batch : batches) {
         QPointer<ViewerSupport> self(this);
         source->tagsOn(

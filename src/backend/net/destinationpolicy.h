@@ -42,6 +42,8 @@ struct DestinationOptions {
     bool numberedMediaDirs = false;
     /// Only media is allowed: a switched-off booru whose saved posts still download.
     bool mediaOnly = false;
+    /// `BooruProfile::apiPerMinute`: the fetcher keeps the booru's API requests under it.
+    int apiPerMinute = 0;
 
     bool operator==(const DestinationOptions &) const = default;
 

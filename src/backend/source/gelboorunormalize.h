@@ -40,6 +40,9 @@ using core::decodeEntities;
 std::optional<qint64> totalCount(const QJsonValue &json);
 /// Gelbooru tag `type` code to category name ("unknown" for anything else).
 QString tagCategory(const QString &type);
+/// The tags of every post in a reply asked with `fields=tag_info` (a JSON array of posts, each
+/// with `tag_info: [{tag, count, type}]`, `type` spelled out: "tag" is general), each name once.
+QList<Tag> postTagInfo(const QJsonValue &json);
 /// Lenient: `post` may be an array, a single object or missing. For a booru other than Gelbooru
 /// the ratings are spelled out (`normalizeBooruRating`), queries are stripped from media URLs, and
 /// a media URL whose host is neither the profile's site host nor a subdomain of it is cleared, so

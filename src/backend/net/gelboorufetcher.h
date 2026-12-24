@@ -28,7 +28,7 @@ namespace panbooru::backend
 ///
 /// 429 and 5xx put the fetcher into a visible backoff state (per booru and `FetchKind`; icons have
 /// their own): further calls fail immediately with `RATE_LIMITED` and `retryAfterMs` until the
-/// wait has passed. Tag lookups (`s=tag`) wait apart from a booru's other API requests: a refused
+/// wait has passed. Tag lookups (`s=tag`, `fields=tag_info`) wait apart from a booru's other API requests: a refused
 /// lookup never holds up a search, while a refused search holds up lookups too. It never retries by itself, so it cannot loop. Requests that were already in
 /// flight together count as one failure, so a burst answered with 429s does not jump straight to
 /// the longest wait.
@@ -83,6 +83,13 @@ public:
         m_apiBurst = burst;
         m_busyRetryMs = busyRetryMs;
     }
+    /// A booru with `apiPerMinute` gets that many per `ms` instead of per minute (and waits `ms`
+    /// after a 429); its requests to overridden hosts are paced too.
+    void setTestBudgetWindowMs(qint64 ms)
+    {
+        m_budgetTest = true;
+        m_budgetWindowMs = ms;
+    }
     /// How many times media moved to a fresh manager.
     int testMediaGeneration() const { return m_mediaGeneration; }
     /// Media managers alive: current ones, successors opened ahead and retired ones with
@@ -101,8 +108,17 @@ public:
     /// after that, with a plain 404 (measured 18 December 2026); its sister sites are assumed
     /// to do the same. Such a 404 is asked again up to `kBusyRetries` times, `kBusyRetryMs`
     /// apart, before it is reported.
+    ///
+    /// A booru with a known budget (`DestinationOptions::apiPerMinute`) is paced to
+    /// `kBudgetShare` percent of it instead: `kBudgetBurst` at once, then evenly spread, so that
+    /// no minute ever holds more. Its 429 means the minute's budget is spent: every API request
+    /// to it, tag lookups and searches alike, waits a whole minute (or the Retry-After when
+    /// longer), since asking sooner only gets more 429s.
     static constexpr qint64 kApiPaceMs = 250;
     static constexpr int kApiBurst = 8;
+    static constexpr int kBudgetShare = 90;
+    static constexpr int kBudgetBurst = 4;
+    static constexpr qint64 kBudgetWindowMs = 60 * 1000;
     static constexpr int kBusyRetries = 2;
     static constexpr qint64 kBusyRetryMs = 1000;
 
@@ -129,7 +145,9 @@ private:
         QPointer<QNetworkReply> reply;
         std::atomic_bool aborted = false;
         qint64 sentAtMs = 0; ///< When the request passed the rate-limit check.
-        bool tagLookup = false; ///< set once the URL was routed: an API request with `s=tag`
+        /// Set once the URL was routed: an API request with `s=tag`, or one that asks only for
+        /// posts' tags (`fields=tag_info`).
+        bool tagLookup = false;
         bool hasSlot = false; ///< got its turn (`sendPaced`)
         int busyRetries = 0;  ///< times a 404 was asked again
     };
@@ -161,7 +179,15 @@ private:
     RateLimit rateLimit(const Job &job) const;
     /// `sentAtMs` tells a new failure from the rest of a burst: a request that was already in
     /// flight when the last failure was counted only extends the wait, it does not double it.
-    void recordFailure(const Job &job, qint64 retryAfterMs);
+    void recordFailure(const StateKey &key, qint64 sentAtMs, qint64 retryAfterMs);
+    /// `DestinationOptions::apiPerMinute` of `booru`; 0 when it has none.
+    int apiPerMinute(const QString &booru) const;
+    struct Pace {
+        qint64 paceMs = kApiPaceMs;
+        int burst = kApiBurst;
+    };
+    /// How `booru`'s API requests are spaced (`sendPaced`).
+    Pace pace(const QString &booru) const;
     void recordSuccess(const Job &job);
     /// True for an API request to a booru other than Gelbooru (once routed).
     bool paced(const Job &job) const;
@@ -220,6 +246,8 @@ private:
     int m_apiBurst = kApiBurst;
     qint64 m_busyRetryMs = kBusyRetryMs;
     bool m_paceOverridden = false;
+    qint64 m_budgetWindowMs = kBudgetWindowMs;
+    bool m_budgetTest = false;
     std::function<QList<QHostAddress>(const QString &)> m_resolver;
 };
 

@@ -227,12 +227,12 @@ GelbooruFetcher::RateLimit GelbooruFetcher::rateLimit(const StateKey &key) const
     return r;
 }
 
-void GelbooruFetcher::recordFailure(const Job &job, qint64 retryAfterMs)
+void GelbooruFetcher::recordFailure(const StateKey &key, qint64 sentAtMs, qint64 retryAfterMs)
 {
-    const FetchKind kind = job.kind;
-    State &s = m_state[stateKey(job)];
+    const FetchKind kind = key.kind;
+    State &s = m_state[key];
     const qint64 now = nowMs();
-    if (s.failures > 0 && job.sentAtMs <= s.lastFailureMs) {
+    if (s.failures > 0 && sentAtMs <= s.lastFailureMs) {
         // Sent before the failure that started this wait: same episode, don't escalate.
         const qint64 until = now + retryAfterMs;
         if (until > s.nextAllowedMs) {
@@ -269,7 +269,28 @@ void GelbooruFetcher::recordSuccess(const Job &job)
 bool GelbooruFetcher::paced(const Job &job) const
 {
     return job.kind == FetchKind::Api && job.booru != core::kGelbooru &&
-           (m_paceOverridden || !m_overrides.contains(job.url.host()));
+           (m_paceOverridden || (m_budgetTest && apiPerMinute(job.booru) > 0) ||
+            !m_overrides.contains(job.url.host()));
+}
+
+int GelbooruFetcher::apiPerMinute(const QString &booru) const
+{
+    for (const DestinationOptions &d : m_destinations)
+        if (d.booru == booru)
+            return d.apiPerMinute;
+    return 0;
+}
+
+GelbooruFetcher::Pace GelbooruFetcher::pace(const QString &booru) const
+{
+    const int perMinute = apiPerMinute(booru);
+    if (perMinute <= 0)
+        return {m_apiPaceMs, m_apiBurst};
+    // `burst` at once and one every `paceMs` after that: at most burst + window / paceMs in any
+    // window, which stays within the share of the budget.
+    const int budget = perMinute * kBudgetShare / 100;
+    const int burst = qBound(1, budget / 2, kBudgetBurst);
+    return {m_budgetWindowMs / qMax(1, budget - burst), burst};
 }
 
 void GelbooruFetcher::sendPaced(const QString &booru)
@@ -279,10 +300,11 @@ void GelbooruFetcher::sendPaced(const QString &booru)
         auto &waiting = queue.first.empty() ? queue.tagLookups : queue.first;
         if (waiting.empty())
             return;
-        // Turns are `m_apiPaceMs` apart; an idle booru has saved up `m_apiBurst` of them.
+        // Turns are `paceMs` apart; an idle booru has saved up `burst` of them.
+        const Pace turns = pace(booru);
         const qint64 now = nowMs();
         const qint64 next = qMax(queue.nextTurnMs, now);
-        if (const qint64 wait = next - now - (m_apiBurst - 1) * m_apiPaceMs; wait > 0) {
+        if (const qint64 wait = next - now - (turns.burst - 1) * turns.paceMs; wait > 0) {
             if (!std::exchange(queue.timed, true)) {
                 QTimer::singleShot(wait, this, [this, booru] {
                     m_apiQueues[booru].timed = false;
@@ -291,7 +313,7 @@ void GelbooruFetcher::sendPaced(const QString &booru)
             }
             return;
         }
-        queue.nextTurnMs = next + m_apiPaceMs;
+        queue.nextTurnMs = next + turns.paceMs;
         const std::shared_ptr<Job> job = waiting.front();
         waiting.pop_front();
         job->hasSlot = true;
@@ -392,8 +414,11 @@ void GelbooruFetcher::begin(std::shared_ptr<Job> job)
         return;
     }
     job->booru = routed.booru;
-    job->tagLookup = job->kind == FetchKind::Api &&
-                     QUrlQuery(job->url).queryItemValue(QStringLiteral("s")) == QLatin1String("tag");
+    if (job->kind == FetchKind::Api) {
+        const QUrlQuery query(job->url);
+        job->tagLookup = query.queryItemValue(QStringLiteral("s")) == QLatin1String("tag") ||
+                         query.queryItemValue(QStringLiteral("fields")) == QLatin1String("tag_info");
+    }
     const RateLimit limit = rateLimit(*job);
     if (limit.limited) {
         FetchResult r;
@@ -620,9 +645,14 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
         }
         if (status == 429 || (status >= 500 && status < 600)) {
             discardPartial();
-            const qint64 retryAfter =
-                parseRetryAfter(reply->rawHeader("Retry-After"));
-            recordFailure(*job, retryAfter);
+            qint64 retryAfter = parseRetryAfter(reply->rawHeader("Retry-After"));
+            StateKey key = stateKey(*job);
+            if (status == 429 && job->kind == FetchKind::Api && apiPerMinute(job->booru) > 0) {
+                // The minute's budget is spent, for every API request to this booru.
+                retryAfter = qMax(retryAfter, m_budgetWindowMs);
+                key.tagLookup = false;
+            }
+            recordFailure(key, job->sentAtMs, retryAfter);
             r.retryAfterMs = rateLimit(*job).retryAfterMs;
             r.errorCode = QStringLiteral("RATE_LIMITED");
             r.error = QStringLiteral("Upstream busy (HTTP %1)").arg(status);

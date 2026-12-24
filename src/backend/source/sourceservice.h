@@ -179,6 +179,25 @@ public:
     void tagOn(const QString &booru, const QString &name, QObject *context,
                std::function<void(bool ok, std::optional<gelbooru::Tag>)> done,
                InBackground background = {});
+    /// Whether `booru` can be asked and its posts tell their tags in one request
+    /// (`BooruProfile::postTagInfo`).
+    bool hasPostTagInfo(const QString &booru);
+    /// For a `postTagInfo` booru: asks the post query `params` (`s=post`) once more for its posts'
+    /// tags (`GelbooruClient::requestTagInfo`) and stores them in the tag cache, so that lookups of
+    /// those names need no request of their own. `done(ok)` on `context`'s thread; false when it
+    /// could not be asked or failed (nothing stored).
+    void storePostTags(const QString &booru, const Params &params, QObject *context,
+                       std::function<void(bool ok)> done);
+    /// Brings the tags `names` of the post `postKey` on a `postTagInfo` booru into the tag cache:
+    /// one request for the whole post, unless every name is cached and fresh. One such request
+    /// per booru is out at once; of those waiting, the newest goes first, those asked `ahead` (the
+    /// neighbours a viewer warms) after the others, and beyond `kMaxWaitingPostTags` the oldest
+    /// (`ahead` first) are dropped. `done(ok)` on `context`'s thread; false when the post could
+    /// not be asked (not such a booru, failed, dropped). Names the post no longer has stay
+    /// uncached: `lookupTagsOn` asks for them one by one.
+    void cachePostTags(const QString &postKey, const QStringList &names, bool ahead,
+                       QObject *context, std::function<void(bool ok)> done);
+    static constexpr int kMaxWaitingPostTags = 6;
     /// Names starting with `prefix`, most posts first (autocomplete.php; Gelbooru:
     /// `name_pattern=<prefix>%`, limit 20). `complete` false: the reply was as long as the site's
     /// limit, there may be more. Shares the queue of the single-tag lookups.
@@ -257,6 +276,13 @@ private:
         int tagRequests = 0;                            ///< tag requests out
         QHash<TagRequest, QList<TagWaiter>> tagLookups; ///< queued or out
         std::deque<TagRequest> tagQueue;                ///< waiting to be sent
+        struct PostTags {
+            QString id; ///< the booru's own post id
+            bool ahead = true;
+            QList<QPair<QPointer<QObject>, std::function<void(bool)>>> waiters;
+        };
+        std::deque<PostTags> postTagQueue; ///< `cachePostTags` waiting, oldest first
+        bool postTagsOut = false;
     };
     /// One booru's date walk state: resolved instants (ids never move once assigned) and the
     /// newest post. Kept for the whole session.
@@ -286,6 +312,9 @@ private:
     /// Sends what waits in the booru's queue while there is room, background requests last.
     void sendQueuedTagLookups(const std::shared_ptr<Booru> &booru);
     void sendTagLookup(const std::shared_ptr<Booru> &booru, const TagRequest &request);
+    /// Sends the next `cachePostTags` request of `booru` unless one is out.
+    void sendPostTags(const std::shared_ptr<Booru> &booru);
+    static void finishPostTags(Booru::PostTags job, bool ok);
     static void finishTagLookup(const std::shared_ptr<Booru> &booru, const TagRequest &request,
                                 const UpstreamResult &upstream);
     /// `tags`/`autocomplete` reply JSON; a negative count is null.

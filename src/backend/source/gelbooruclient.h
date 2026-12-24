@@ -108,6 +108,12 @@ public:
     /// user request in `lastForegroundRequestMs`.
     void requestInBackground(const Params &params, QObject *context,
                              std::function<void(UpstreamResult)> done);
+    /// The post query `params` (`s=post`) asked with `json=1&fields=tag_info`, also on an XML
+    /// booru (`BooruProfile::postTagInfo`): success with the reply's JSON array of posts, each
+    /// with its `tag_info`; an empty body (no post) is an empty array. Credentials as for
+    /// `request`.
+    void requestTagInfo(const Params &params, QObject *context,
+                        std::function<void(UpstreamResult)> done);
     /// GET https://<apiHost>/autocomplete.php?q=<text>, never with credentials. Success when the
     /// reply is JSON (`[{label, value}]`). For the boorus other than Gelbooru: on Gelbooru's
     /// client nothing is sent and `done` gets Reason::Invalid.
@@ -130,7 +136,7 @@ public:
     static QString redactedUrl(const QUrl &url);
 
 private:
-    enum class Format { Json, Xml };
+    enum class Format { Json, Xml, TagInfo };
     void send(const Params &params, Format format, QObject *context,
               std::function<void(UpstreamResult)> done, const Credentials *override,
               qint64 maxBytes = 0);

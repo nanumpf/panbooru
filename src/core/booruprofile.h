@@ -24,6 +24,14 @@ struct BooruProfile {
     /// tbib.org); the JSON reply names the rating, so a page's `q` posts are asked again there. Measured when
     /// the booru is added; the known sites' table leaves it false.
     bool jsonRatings = false;
+    /// A post reply asked with `json=1&fields=tag_info` lists each post's tags with their
+    /// category and count (rule34.xxx), so one request answers a whole post's tags instead of one
+    /// `name=` request per tag. Only in JSON, which has no total count: searches stay as they are.
+    bool postTagInfo = false;
+    /// API requests the booru allows per minute before it answers 429 until the minute is over,
+    /// tag lookups included; 0 when unknown. rule34.xxx: 60 (measured 21 December 2026; its 429
+    /// has no Retry-After, and refused requests don't lengthen the wait).
+    int apiPerMinute = 0;
     bool operator==(const BooruProfile &) const = default;
 };
 
@@ -34,7 +42,9 @@ const QList<BooruProfile> &knownBoorus();
 QJsonObject profileToJson(const BooruProfile &profile);
 /// Nullopt when `id`, the name or a host is empty or not a plain host name, the API host is
 /// neither the site host nor a subdomain of it, or the OR style is unknown. Missing `xml` reads
-/// as true, a missing `apiHost` as the site host, a missing `jsonRatings` as false.
+/// as true, a missing `apiHost` as the site host, a missing `jsonRatings` as false, and a
+/// missing `postTagInfo` or `apiPerMinute` as the known site's value (`knownBoorus`), else
+/// false and 0.
 std::optional<BooruProfile> profileFromJson(const QString &id, const QJsonObject &json);
 
 struct BooruAddress {
