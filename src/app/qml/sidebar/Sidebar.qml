@@ -219,7 +219,7 @@ Item {
     // label is under the icon), so a short label
     // takes less room than a long one. Otherwise all of them show icons only, in equal cells.
     FontMetrics { id: dockFont; font.pixelSize: Shell.compact ? 12 : 11; font.family: Theme.fontFamily }
-    function dockNeed(short) { return (Shell.compact ? 4 : 4 + 15 + 5) + Math.ceil(dockFont.advanceWidth(short)) + 4; }
+    function dockNeed(label) { return (Shell.compact ? 4 : 4 + 15 + 5) + Math.ceil(dockFont.advanceWidth(label)) + 4; }
     readonly property bool dockLabels: {
         let total = dockRow.spacing * (destinations.length - 1);
         for (const d of destinations)
