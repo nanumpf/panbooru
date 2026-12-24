@@ -2639,6 +2639,29 @@ private slots:
         QTRY_VERIFY(!sheet->property("visible").toBool());
     }
 
+    // The sheet's Blacklist row says its state; the desktop tooltip's text is not repeated there.
+    void sheetHasNoBlacklistText()
+    {
+        auto *w = window(rowQml());
+        w->setWidth(411);
+        QQuickItem *r = one(w->contentItem(), "row");
+        r->setProperty("blacklistState", "on");
+        r->setProperty("blacklistTooltip", "Left out: cat");
+        QObject *sheet = popup(r, "filtersSheet");
+        QVERIFY(QMetaObject::invokeMethod(sheet, "open"));
+        QTRY_VERIFY(opened(sheet));
+        QStringList texts;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+            if (item->isVisible() && item->inherits("QQuickText"))
+                texts << item->property("text").toString();
+            for (QQuickItem *child : item->childItems())
+                walk(child);
+        };
+        walk(sheet->property("contentItem").value<QQuickItem *>());
+        QVERIFY2(texts.contains("Tap to turn off"), qPrintable(texts.join("|")));
+        QVERIFY2(!texts.contains("Left out: cat"), qPrintable(texts.join("|")));
+    }
+
     void listFollowsTheRow()
     {
         auto *w = window("Item { objectName: \"page\"; width: 900; height: 700\n" + rowQml() + "}");

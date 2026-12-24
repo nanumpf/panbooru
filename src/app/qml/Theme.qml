@@ -30,11 +30,12 @@ QtObject {
     // Sidebar grid: the list sits sidebarInset from the edge. In every row the icon (or cover)
     // column starts at navIconX and is navIconSlot wide, and text starts at navTextX. A 25 px
     // cover sits 3 px from the row's highlight on every side; a 15 px icon centred in the same
-    // column sits 8 px from it on every side.
+    // column sits 8 px from it on every side. The compact layout's taller rows move both columns
+    // in by 8 px, so a cover has 11 px on every side there.
     readonly property int sidebarInset: 8
-    readonly property int navIconX: 3
+    readonly property int navIconX: Shell.compact ? 11 : 3
     readonly property int navIconSlot: 25
-    readonly property int navTextX: 36
+    readonly property int navTextX: Shell.compact ? 44 : 36
     readonly property int rightPanelWidth: 310
     readonly property int rowHeight: Shell.compact ? 120 : 190
     /// Minimum height of anything tappable in the compact (phone) layout; 0 otherwise, so

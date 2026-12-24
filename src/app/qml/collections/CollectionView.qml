@@ -452,6 +452,8 @@ FocusScope {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.max(34, Theme.touchTarget)
                 Layout.leftMargin: Shell.titleInset
+                spacing: Shell.compact ? 8 : 5
+                MenuButton {}
                 Text {
                     objectName: "pageTitle"
                     textFormat: Text.PlainText
@@ -500,6 +502,7 @@ FocusScope {
                 Layout.fillWidth: true
                 Layout.preferredHeight: implicitHeight
                 showSaveSearch: false
+                showMenuButton: false
                 showDates: false
                 // Rating and media filter the loaded items locally; posted dates stay off.
                 sorts: CollectionData.sorts

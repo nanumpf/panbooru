@@ -97,7 +97,8 @@ drifts. Rejected: it works against the parity goal.
   width, at most 360) instead of the row. It opens from the sidebar toggle, by swiping in from the
   left edge or with the toggle's shortcut. The toggle is the desktop's, first in the navigation
   pill; in windows under 480 px, which have no pill, a button with the same icon (☰ in the
-  sketches) stands at the left of each page's top row. The sidebar content is the same component.
+  sketches) stands at the left of each page's title, or of the search row on Explore, which has no
+  title. The sidebar content is the same component.
 - The drawer and every bottom sheet slide in and out as the desktop sidebar does (200 ms, OutCubic;
   at once under reduced motion).
 - The dock's buttons have a larger icon with the label under it.

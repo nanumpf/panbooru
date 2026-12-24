@@ -74,19 +74,6 @@ BottomSheet {
             value: qsTr("Tap to turn %1").arg(root.row.blacklistState === "off" ? qsTr("on") : qsTr("off"))
             onActivated: root.row.blacklistToggleRequested()
         }
-        // What the desktop shows in the blacklist tooltip.
-        Text {
-            visible: root.row.blacklistState !== "" && root.row.blacklistTooltip !== ""
-            Layout.fillWidth: true
-            Layout.leftMargin: 44
-            Layout.bottomMargin: 8
-            text: root.row.blacklistTooltip
-            textFormat: Text.StyledText
-            wrapMode: Text.Wrap
-            color: Theme.textMuted
-            font.pixelSize: 12
-            font.family: Theme.fontFamily
-        }
 
         PbButton {
             Layout.fillWidth: true

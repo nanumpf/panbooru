@@ -387,6 +387,48 @@ private slots:
         scene.shot("title-" + page);
     }
 
+    // Too narrow for the pill: the sidebar button is at the same spot left of every page's title,
+    // and only there.
+    void sidebarButtonLeadsTheTitle_data()
+    {
+        QTest::addColumn<QString>("page");
+        for (const char *page : {"albums", "saved", "settings", "favorites"})
+            QTest::addRow("%s", page) << QString(page);
+    }
+    void sidebarButtonLeadsTheTitle()
+    {
+        QFETCH(QString, page);
+        PhoneScene scene(kShell, {411, 900});
+        QMetaObject::invokeMethod(scene.window(), "create");
+        QTRY_VERIFY(scene.window()->property("ready").toBool());
+        QMetaObject::invokeMethod(scene.window(), "go", Q_ARG(QVariant, page));
+        QTRY_VERIFY(scene.item("pageTitle"));
+        scene.settle();
+        QList<QQuickItem *> buttons;
+        walk(scene.window()->contentItem(), [&](QQuickItem *item) {
+            if (item->inherits("QQuickAbstractButton") && item->property("label").toString() == "Show sidebar")
+                buttons << item;
+        });
+        QCOMPARE(buttons.size(), 1);
+        const QQuickItem *title = scene.item("pageTitle");
+        QCOMPARE(buttons[0]->mapToScene(QPointF()), QPointF(12, 8));
+        QCOMPARE(title->mapToScene(QPointF()).x(), 12.0 + 48 + 8);
+        QVERIFY(qAbs(PhoneScene::center(title).y() - PhoneScene::center(buttons[0]).y()) <= 1);
+        scene.shot("menu-" + page);
+    }
+
+    // An album's cover has the same room at its left as above and below it.
+    void albumCoverPadsEvenly()
+    {
+        PhoneScene scene("AlbumRow { objectName: \"row\"; width: 300; label: \"Yuri\" }");
+        QQuickItem *row = scene.item("row");
+        QVERIFY(row);
+        const auto *cover = row->property("coverItem").value<QQuickItem *>();
+        const QPointF at = cover->mapToItem(row, QPointF());
+        QVERIFY2(qAbs(at.x() - at.y()) <= 1, qPrintable(QString("%1 %2").arg(at.x()).arg(at.y())));
+        QVERIFY(row->property("labelItem").value<QQuickItem *>()->x() >= at.x() + cover->width() + 8);
+    }
+
     // The sidebar's dock: touch size, its label under a larger icon.
     void dockIsTouchSize()
     {

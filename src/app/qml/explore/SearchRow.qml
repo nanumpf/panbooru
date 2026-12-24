@@ -68,6 +68,7 @@ Item {
     property var sorts: ["Newest", "Oldest", "Highest score", "Random"]
     property bool showDates: true
     property bool showSaveSearch: true
+    property bool showMenuButton: true     // off on pages with a title, which has it at its left
     property bool showRating: true         // also absorbs typed `rating:x` tokens into the filter
     // A safe workspace shows only General posts and has no rating filter. `draftRating` keeps the
     // view's own filter; it is intersected by the backend, never rewritten here.
@@ -885,7 +886,7 @@ Item {
         // thumbnails. It keeps its touch size, which is larger.
         Rectangle {
             objectName: "menuCircle"
-            visible: Shell.compact && !Shell.navPill   // as MenuButton
+            visible: root.showMenuButton && Shell.compact && !Shell.navPill   // as MenuButton
             Layout.alignment: Qt.AlignVCenter
             implicitWidth: 38
             implicitHeight: 38
