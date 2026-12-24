@@ -212,6 +212,26 @@ private slots:
         QVERIFY(!await([&](auto cb) { saved.createSaved({{"query", "x"}, {"multi", "yes"}}, cb); }).ok);
     }
 
+    // G65: the posts offered for a cover carry post keys, "<booru>:<id>" on any booru but Gelbooru,
+    // and a cover of them is saved.
+    void coverTakesPostsOfAnyBooru()
+    {
+        TestBackend tb;
+        SavedSearchesController saved(tb.backend.get());
+        const Result created = await([&](auto cb) {
+            saved.createSaved({{"query", "sky"}, {"booru", "safebooru.org"}}, cb);
+        });
+        QVERIFY(created.ok);
+        const QString id = created.data.toObject().value("id").toString();
+        const Result cover = await([&](auto cb) {
+            saved.setCover(id, {"safebooru.org:555", QVariant(), QVariant(), QVariant()}, cb);
+        });
+        QVERIFY2(cover.ok, qPrintable(cover.message));
+        QCOMPARE(cover.data.toObject().value("cover").toObject().value("slots").toArray().first()
+                     .toObject().value("itemId").toString(),
+                 QString("safebooru.org:555"));
+    }
+
     void invalidInput()
     {
         TestBackend tb;

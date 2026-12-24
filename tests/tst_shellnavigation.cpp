@@ -166,6 +166,17 @@ QtObject {
         return steps.join(" ");
     }
 
+    // The album between two visits of the Albums page was closed.
+    function backSkipsSamePage() {
+        start();
+        Router.go("albums");
+        Router.go("album", { id: "x" });
+        Router.go("albums");
+        Library.albums = {};
+        Shell.back(); at();
+        return steps.join(" ");
+    }
+
     // Forward skips an album deleted meanwhile.
     function deletedAlbum() {
         start();
@@ -236,6 +247,9 @@ QtObject {
     }
     void closeLeavesPage() { QCOMPARE(run("closeLeavesPage"), "explore/:a"); }
     void backSkipsDeleted() { QCOMPARE(run("backSkipsDeleted"), "explore/:a"); }
+    // G62: Back over an album closed meanwhile leaves the page: it does not land on the page
+    // already shown.
+    void backSkipsSamePage() { QCOMPARE(run("backSkipsSamePage"), "explore/:a"); }
     void deletedAlbum() { QCOMPARE(run("deletedAlbum"), "explore/:a settings/:a"); }
 };
 

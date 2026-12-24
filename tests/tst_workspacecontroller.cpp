@@ -235,6 +235,33 @@ private slots:
         QCOMPARE(workspace.closedCount(), 0);
     }
 
+    // G59: Back never writes another view's query into the active view: the search open there stays
+    // (docs/spec/Panbooru-Specification.md 4.3: each history entry identifies its view).
+    void backLeavesTheOtherViewsSearch_data()
+    {
+        QTest::addColumn<bool>("close");
+        QTest::newRow("switched") << false;
+        QTest::newRow("closed") << true;
+    }
+    void backLeavesTheOtherViewsSearch()
+    {
+        QFETCH(bool, close);
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        const QString cat = workspace.newView("cat");
+        workspace.storePosts(posts(0, 20));
+        const QString other = workspace.newView("bird");
+        workspace.replaceTag("dog");
+        if (close)
+            workspace.removeView(other);
+        else
+            workspace.chooseView(cat);
+        QCOMPARE(workspace.activeId(), cat);
+        workspace.back();
+        QCOMPARE(workspace.viewById(cat).value("query").toString(), QString("cat"));
+    }
+
     void movedViewsKeepTheirRowsAndOrder()
     {
         TestBackend tb;
