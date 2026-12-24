@@ -1431,7 +1431,7 @@ private slots:
         QVERIFY(runOn(*tb.backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
         QVERIFY(!source->clientFor("safebooru.org"));
         QVERIFY(!source->clientFor("nowhere.example"));
-        for (const QString &booru : {"safebooru.org", "nowhere.example", "rule34.xxx"}) {
+        for (const QString booru : {"safebooru.org", "nowhere.example", "rule34.xxx"}) {
             // Off, never added, and needing a key that isn't stored.
             const Result r = searchOn(tb, booru, "a");
             QCOMPARE(r.code, QString("BOORU_UNAVAILABLE"));
