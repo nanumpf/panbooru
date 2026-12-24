@@ -47,12 +47,12 @@ struct TagSite {
     {
         return QUrlQuery(QUrl(QString::fromUtf8(r.target)).query());
     }
-    /// The names starting with `prefix`, most posts first.
+    /// The names starting with `prefix` (in any case), most posts first.
     static QStringList startingWith(const QHash<QString, SiteTag> &tags, const QString &prefix)
     {
         QStringList names;
         for (auto it = tags.cbegin(); it != tags.cend(); ++it)
-            if (it.key().startsWith(prefix))
+            if (it.key().startsWith(prefix, Qt::CaseInsensitive))
                 names << it.key();
         std::sort(names.begin(), names.end(), [&](const QString &a, const QString &b) {
             return tags[a].count > tags[b].count;
@@ -371,6 +371,21 @@ private slots:
         QCOMPARE(resolve(tb, {"rin_(x)"}).matches.value("rin_(x)"),
                  (core::TagMatch{How::Qualifier, "rin"}));
         QVERIFY(!site.asked().contains("q:rin"));
+    }
+
+    // G29: a name typed with a capital letter is the booru's lower-case tag, also when more popular
+    // names crowd that one out of the suggestions.
+    void caseIsIgnoredWithoutSuggestions()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"blue", {0, 5}}};
+        for (int i = 0; i < 12; ++i)
+            site.tags.insert(QStringLiteral("blue_%1").arg(i), {0, 100 + i});
+        join(tb, site);
+        const Answer a = resolve(tb, {"Blue"});
+        QVERIFY(a.ok);
+        QCOMPARE(a.matches.value("Blue").name, QString("blue"));
     }
 
     void unrelatedNamesDoNotCrowdTheCandidates()

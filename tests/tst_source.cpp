@@ -1,8 +1,11 @@
 #include "backend/log.h"
 #include "svccall.h"
+#include "backend/library/safesql.h"
+#include "backend/media/mediaref.h"
 #include "backend/net/gelboorufetcher.h"
 #include "backend/net/destinationpolicy.h"
 #include "backend/source/gelbooruclient.h"
+#include "backend/source/tagmatcher.h"
 #include "backendtestutil.h"
 #include "core/blacklist.h"
 #include "core/booruprofile.h"
@@ -311,6 +314,18 @@ class TstSource : public QObject
             q.addBindValue(match.isEmpty() ? "missing" : "folded");
             q.addBindValue(QDateTime::currentMSecsSinceEpoch());
             QVERIFY(q.exec());
+        });
+    }
+    /// Makes the stored match of `name` old enough to be looked up anew.
+    static void age(TestBackend &tb, const QString &name)
+    {
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("update tag_matches set checked_at = checked_at - ? where name = ?");
+            q.addBindValue(TagMatcher::kMatchTtlMs + 1000);
+            q.addBindValue(name);
+            QVERIFY(q.exec());
+            QCOMPARE(q.numRowsAffected(), 1);
         });
     }
     static int stored(TestBackend &tb)
@@ -1546,6 +1561,58 @@ private slots:
                  QString("i:fine"));
     }
 
+    // G33: what a safe workspace's search hands out can be loaded there. The post was saved while
+    // it was rated Sensitive and is General now; the media layer goes by the saved rating.
+    void safeWorkspaceSearchHandsOutNoRefusedMedia()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &r) {
+            if (queryOf(r).queryItemValue("s") != "post")
+                return FakeResponse::json(200, R"({"@attributes":{"count":0}})");
+            QJsonObject p = QJsonDocument::fromJson(fixture("posts.json"))
+                                .object()
+                                .value("post")
+                                .toArray()
+                                .first()
+                                .toObject();
+            p.insert("id", 3);
+            p.insert("rating", "general");
+            return FakeResponse::json(
+                200, QJsonDocument(QJsonObject{{"@attributes", QJsonObject{{"count", 1}}},
+                                               {"post", QJsonArray{p}}})
+                         .toJson(QJsonDocument::Compact));
+        });
+        attach(tb, server);
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("insert into saved_items (id, metadata_hash, hash_version, saved_at, "
+                           "snapshot_id, source, remote_id, retention_state) values "
+                           "('mine','h3',1,0,'snap-mine','gelbooru','3','kept')"));
+            QVERIFY(q.exec("insert into post_snapshots (id, item_id, snapshot, source, remote_id, "
+                           "fetched_at) values "
+                           "('snap-mine','mine','{\"rating\":\"sensitive\"}','gelbooru','3',0)"));
+        });
+        const auto loads = [&](const QString &ref) {
+            const MediaRef parsed = MediaRef::parse(ref);
+            if (parsed.kind != MediaRef::Kind::Item)
+                return tb.backend->ratings().isSafeRef(ref);
+            bool safe = false;
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                safe = panbooru::backend::library::isSafeItem(db, parsed.itemId);
+            });
+            return safe;
+        };
+        tb.backend->setSafeMode(true);
+        const Result r = searchOn(tb, "gelbooru", "sky");
+        QVERIFY2(r.ok, qPrintable(r.message));
+        // Left out or shown from the reply's own files: both are fine, a refused tile is not.
+        for (const QJsonValue &v : r.data.toObject().value("posts").toArray())
+            for (const char *key : {"mediaRef", "previewRef"}) {
+                const QString ref = v.toObject().value(QLatin1String(key)).toString();
+                QVERIFY2(loads(ref), qPrintable(QLatin1String(key) + " is refused: " + ref));
+            }
+    }
+
     void ratingsAreCheckedLocally()
     {
         TestBackend tb;
@@ -1766,6 +1833,100 @@ private slots:
         // The query asks for a blacklisted tag: it wins under the booru's name too.
         QVERIFY(searchMatched(tb, "gore", list).ok);
         QCOMPARE(site.searches().last(), QString("blood -new"));
+    }
+
+    // G27: a blacklisted tag's stored match goes on hiding its posts once it is due for a new
+    // lookup.
+    void blacklistKeepsHidingWhileItsMatchIsRefreshed()
+    {
+        TestBackend tb;
+        MatchSite site;
+        const QString kSite = "safebooru.org";
+        site.tags = {{"cat", 5}, {"blood_splatter", 5}};
+        const QByteArray cat = xmlPost(kSite, 1, "g", "cat", QString(32, '1'));
+        const QByteArray blood = xmlPost(kSite, 2, "g", "cat blood_splatter", QString(32, '2'));
+        site.posts = {{"cat -blood_splatter", xmlPosts(1, {cat})},
+                      {"cat -blood_splatter -blood-splatter", xmlPosts(1, {cat})},
+                      {"cat -blood-splatter -blood_splatter", xmlPosts(1, {cat})},
+                      {"cat -blood-splatter", xmlPosts(2, {cat, blood})}};
+        addBooru(tb, site.server, kSite);
+        know(tb, "cat", "cat");
+        know(tb, "blood-splatter", "blood_splatter");
+        const panbooru::core::BlacklistList list{{"blood-splatter"}, {}};
+        QCOMPARE(postIds(searchMatched(tb, "cat", list)), QStringList{"safebooru.org:1"});
+        age(tb, "blood-splatter");
+        const Result r = searchMatched(tb, "cat", list);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(postIds(r), QStringList{"safebooru.org:1"});
+    }
+
+    // G28: a stored match that is due for a new lookup stays in use while the tag API is down.
+    void knownMatchOutlivesAFailedRefresh_data()
+    {
+        QTest::addColumn<QString>("query");
+        QTest::newRow("required") << "hatsune-miku";
+        QTest::newRow("excluded") << "cat -hatsune-miku";
+    }
+    void knownMatchOutlivesAFailedRefresh()
+    {
+        QFETCH(QString, query);
+        TestBackend tb;
+        MatchSite site;
+        const QString kSite = "safebooru.org";
+        const QByteArray cat = xmlPost(kSite, 1, "g", "cat", QString(32, '1'));
+        const QByteArray miku = xmlPost(kSite, 2, "g", "cat hatsune_miku", QString(32, '2'));
+        // The site has no tag hatsune-miku: requiring it finds nothing, excluding it does nothing.
+        site.posts = {{"hatsune_miku", xmlPosts(1, {miku})},
+                      {"cat -hatsune_miku", xmlPosts(1, {cat})},
+                      {"cat -hatsune-miku", xmlPosts(2, {cat, miku})}};
+        addBooru(tb, site.server, kSite);
+        know(tb, "cat", "cat");
+        know(tb, "hatsune-miku", "hatsune_miku");
+        const QStringList before = postIds(searchMatched(tb, query));
+        QCOMPARE(before.size(), 1);
+        age(tb, "hatsune-miku");
+        site.tagStatus = 404;
+        const Result r = searchMatched(tb, query);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(postIds(r), before);
+    }
+
+    // G30: `-tag` or `rating:` as one alternative of an OR group doesn't exclude or ask for it on
+    // every post, so the blacklist stays on.
+    void alternativesDoNotSwitchTheBlacklistOff_data()
+    {
+        QTest::addColumn<QString>("query");
+        QTest::addColumn<bool>("matched");
+        QTest::addColumn<QStringList>("tags");
+        QTest::addColumn<QStringList>("ratings");
+        QTest::newRow("excluded tag") << "{cat ~ -gore}" << false << QStringList{"gore"}
+                                      << QStringList();
+        QTest::newRow("excluded tag, matched")
+            << "{cat ~ -gore ~ dog}" << true << QStringList{"gore"} << QStringList();
+        QTest::newRow("rating") << "{rating:general ~ cat}" << false << QStringList()
+                                << QStringList{"explicit"};
+    }
+    void alternativesDoNotSwitchTheBlacklistOff()
+    {
+        QFETCH(QString, query);
+        QFETCH(bool, matched);
+        QFETCH(QStringList, tags);
+        QFETCH(QStringList, ratings);
+        const QString kSite = "safebooru.org";
+        TestBackend tb;
+        FakeHttpServer server([&](const FakeRequest &) {
+            // Both posts fit the query; the second one is blacklisted by tag and by rating.
+            return xmlResponse(xmlPosts(2, {xmlPost(kSite, 1, "s", "cat", QString(32, '1')),
+                                            xmlPost(kSite, 2, "e", "cat gore", QString(32, '2'))}));
+        });
+        addBooru(tb, server, kSite);
+        for (const char *tag : {"cat", "gore", "dog"})
+            know(tb, tag, tag);
+        const panbooru::core::BlacklistList list{tags, ratings};
+        const Result r = matched ? searchMatched(tb, query, list)
+                                 : searchOn(tb, kSite, query, {}, list);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(postIds(r), QStringList{"safebooru.org:1"});
     }
 
     // Only a typed tag wins over the blacklist: one the query has through a match stays hidden.

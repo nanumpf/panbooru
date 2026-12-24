@@ -115,6 +115,60 @@ private slots:
         QCOMPARE(stored(tb).value("cat").last(), QString("39"));
     }
 
+    // G31: after a restart the posts of a safe workspace's views load their images again: those of
+    // an open view, and those of a closed one that is reopened.
+    void reopenedViewLoadsItsImagesAfterRestart()
+    {
+        using namespace panbooru::backend;
+        TestBackend tb;
+        QString id, openView, closedView;
+        {
+            WorkspaceController workspace(tb.backend.get());
+            workspace.createWorkspace("Safe", true);
+            QTRY_COMPARE(workspace.phase(), QString("ready"));
+            id = workspace.currentId();
+            const auto show = [&](const QString &query, int post) {
+                const QString view = workspace.newView(query);
+                QVariantList list = posts(post, 1);
+                QVariantMap map = list.first().toMap();
+                for (const char *key : {"mediaRef", "previewRef"})
+                    map.insert(key, tb.backend->remoteMedia().remember(QUrl(
+                                        QStringLiteral("https://img3.gelbooru.com/%1/%2.png")
+                                            .arg(QLatin1String(key), query))));
+                workspace.storePosts({map});
+                return view;
+            };
+            openView = show("cat", 1);
+            closedView = show("sky", 2);
+            workspace.removeView(closedView);
+            workspace.closeForQuit();
+        }
+        const DataPaths paths = tb.backend->paths();
+        tb.backend.reset();
+        tb.backend = std::make_unique<Backend>(paths);
+        QVERIFY(tb.backend->open());
+        waitForBoorus(*tb.backend);
+
+        WorkspaceController workspace(tb.backend.get());
+        workspace.openWorkspace(id);
+        QTRY_COMPARE(workspace.phase(), QString("ready"));
+        QVERIFY(tb.backend->safeMode());
+        QCOMPARE(workspace.reopenClosed().value("id").toString(), closedView);
+        for (const QString &view : {openView, closedView}) {
+            const QVariantList shown = workspace.postsFor(view);
+            QCOMPARE(shown.size(), 1);
+            for (const char *key : {"mediaRef", "previewRef"}) {
+                const QString ref = shown.first().toMap().value(key).toString();
+                QVERIFY(tb.backend->remoteMedia().url(ref).isValid());
+                // What the media layer asks before it serves a remote ref in a safe workspace.
+                QVERIFY2(tb.backend->ratings().isSafeRef(ref),
+                         qPrintable(QStringLiteral("%1 of the %2 view is refused")
+                                        .arg(QLatin1String(key),
+                                             view == openView ? "open" : "reopened")));
+            }
+        }
+    }
+
     // A Multi-Booru feed writes to its own view, whichever is active.
     void viewPostsAreWrittenById()
     {
