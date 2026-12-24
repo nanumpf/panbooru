@@ -16,6 +16,11 @@
 #include <atomic>
 #include <optional>
 
+#ifdef Q_OS_UNIX
+#include <csignal>
+#include <sys/resource.h>
+#endif
+
 using namespace panbooru;
 
 namespace
@@ -222,6 +227,65 @@ private slots:
         QSqlDatabase::removeDatabase("backup-check");
     }
 
+    // G1: an upgrade that ran out of disk space finishes on a later start with room again. The
+    // file size limit stands for the full disk: the version-12 rows no longer fit into the write
+    // ahead log, which shows at the commit, while the small step after it would still fit.
+    void upgradeInterruptedByAFullDiskFinishesLater()
+    {
+#ifndef Q_OS_UNIX
+        QSKIP("Needs a file size limit");
+#else
+        QTemporaryDir dir;
+        const QString path = dir.filePath("library.sqlite");
+        QString err;
+        {
+            QSqlDatabase db = store::openConnection(path, "full-disk");
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            undoVersion12(db);
+            QVERIFY(db.transaction());
+            for (int i = 0; i < 4000; ++i)
+                saveV11Item(db, QStringLiteral("item-%1").arg(i), "gelbooru", QString::number(i + 1),
+                            QStringLiteral("https://img4.gelbooru.com/images/aa/bb/%1.jpg")
+                                .arg(i, 32, 16, QLatin1Char('0')),
+                            1000.0 + i);
+            QVERIFY(db.commit());
+            db.close(); // empties the write ahead log
+        }
+        QSqlDatabase::removeDatabase("full-disk");
+
+        bool upgraded = false;
+        {
+            QSqlDatabase db = store::openConnection(path, "full-disk");
+            rlimit before{};
+            QCOMPARE(getrlimit(RLIMIT_FSIZE, &before), 0);
+            const auto handler = std::signal(SIGXFSZ, SIG_IGN); // the write fails instead
+            rlimit full = before;
+            full.rlim_cur = 256 * 1024;
+            QCOMPARE(setrlimit(RLIMIT_FSIZE, &full), 0);
+            upgraded = store::migrate(db, &err);
+            QCOMPARE(setrlimit(RLIMIT_FSIZE, &before), 0);
+            std::signal(SIGXFSZ, handler);
+            db.close();
+        }
+        QSqlDatabase::removeDatabase("full-disk");
+        QVERIFY(!upgraded);
+
+        // The next start, with free space.
+        {
+            QSqlDatabase db = store::openConnection(path, "full-disk");
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select count(*) from saved_items where posted_at is not null and md5 is "
+                           "not null"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toInt(), 4000);
+            q.finish();
+            db.close();
+        }
+        QSqlDatabase::removeDatabase("full-disk");
+#endif
+    }
+
     // Schema 14: saved searches gain `multi` and `left_out`; rows keep their content and identity.
     void v14AddsMultiBooruToSavedSearches()
     {
@@ -363,6 +427,21 @@ private slots:
                         .contains("saved_items_remote"));
             QVERIFY(plan("select 1 from album_items where item_id = 'x'").contains("album_items_item"));
         });
+    }
+    // G4: purging removed items asks for each original whether another item still uses it
+    // (library::unretainedPaths, and the foreign key check of the deleted media row). That may not
+    // read the whole library per item: the writer is blocked meanwhile.
+    void itemsOfAnOriginalAreFoundByIndex()
+    {
+        TestBackend tb;
+        QString plan;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("explain query plan select 1 from saved_items where media_id = 'x'"));
+            while (q.next())
+                plan += q.value(3).toString() + QLatin1Char('\n');
+        });
+        QVERIFY2(plan.contains("SEARCH saved_items"), qPrintable(plan));
     }
     void blacklistListsComeWithVersion6()
     {

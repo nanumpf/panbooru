@@ -66,7 +66,8 @@ QString writeFile(const QString &path, const QByteArray &bytes)
 
 /// A Panbooru download folder: `<id>.bin` per post (bytes `body(id)`) and `.panbooru.json`.
 QString downloadFolder(const QString &path, const QList<int> &ids, const QString &name = "blue_sky",
-                       const QHash<int, QString> &ratings = {}, const QHash<int, QString> &files = {})
+                       const QHash<int, QString> &ratings = {}, const QHash<int, QString> &files = {},
+                       const QString &source = "gelbooru")
 {
     QDir().mkpath(path);
     panbooru::core::DownloadManifest m;
@@ -75,7 +76,7 @@ QString downloadFolder(const QString &path, const QList<int> &ids, const QString
     for (int id : ids) {
         const QByteArray bytes = body(id);
         panbooru::core::DownloadedPost p;
-        p.source = "gelbooru";
+        p.source = source;
         p.id = QString::number(id);
         p.md5 = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Md5).toHex());
         p.sha256 = sha(bytes);
@@ -304,6 +305,51 @@ private slots:
         QCOMPARE(scalar(b, "select count(*) from saved_items where remote_id = '2'").toInt(), 1);
         QCOMPARE(scalar(b, "select count(*) from album_items ai join saved_items si on si.id = ai.item_id "
                            "where si.remote_id = '2'").toInt(), 1);
+    }
+
+    // G6: the same file saved from another booru is the same item (multi-booru design, "Post
+    // identity"): a folder downloaded from Safebooru joins the post saved from Gelbooru.
+    void downloadFolderJoinsTheSameFileOfAnotherBooru()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        b.setFetcher(std::make_unique<FakeFetcher>());
+        const QString md5 =
+            QString::fromLatin1(QCryptographicHash::hash(body(1), QCryptographicHash::Md5).toHex());
+        QVERIFY(svc::addFavorite(svc::be(b), QJsonObject{{"remoteId", "900"},
+                                                         {"tags", QJsonArray{"x"}},
+                                                         {"width", 640},
+                                                         {"height", 480},
+                                                         {"fileUrl", "https://img3.gelbooru.com/images/aa/bb/" + md5 + ".jpg"}})
+                    .ok);
+        const QString folder =
+            downloadFolder(data.dir.path() + "/other", {1}, "blue_sky", {}, {}, "safebooru.org");
+        const DownloadFolderPreview p = previewFolder(b, folder);
+        const ArchiveImportResult r = importFolder(b, folder, "favorites");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.skipped, 0);
+        QCOMPARE(scalar(b, "select count(*) from favorites").toInt(), 1);
+        QCOMPARE(scalar(b, "select count(*) from saved_items").toInt(), 1);
+        QCOMPARE(r.imported, 0);
+        QCOMPARE(r.existing, 1);
+        QCOMPARE(p.existing, 1);
+    }
+
+    // G12: an album made in a safe workspace is meant to be seen there (docs/SAFE-MODE-PLAN.md
+    // section 4), also when a folder import makes it.
+    void downloadFolderAlbumShowsInItsSafeWorkspace()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        b.setSafeMode(true);
+        const ArchiveImportResult r = importFolder(b, downloadFolder(data.dir.path() + "/safe-album", {1, 2}), "album");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.imported, 2);
+        QCOMPARE(r.touchedAlbums.size(), 1);
+        const Result album = svc::album(svc::be(b), r.touchedAlbums.first());
+        QVERIFY2(album.ok, qPrintable(album.code + ": " + album.message));
     }
 
     void downloadFolderSafeWorkspaceSkipsNonGeneral()

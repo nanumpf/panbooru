@@ -243,6 +243,41 @@ private slots:
         QCOMPARE(scalar(*backend, "select added_count from collection_imports").toInt(), 20);
     }
 
+    // G13: removing a whole search takes the posts its hearts show as saved, also those whose file
+    // was saved from another booru.
+    void removesPostsSavedFromAnotherBooru()
+    {
+        DataDir data;
+        auto backend = data.open();
+        addBooru(*backend, "safebooru.org");
+        install(*backend, searchHandler(5));
+        const QString saved = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, saved), QString("succeeded"), 10000);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 5);
+
+        // The same five files on Safebooru (one md5 per id), under other ids there.
+        install(*backend, [](const QUrlQuery &) -> std::optional<QByteArray> {
+            QList<QByteArray> posts;
+            for (int id = 1000; id < 1005; ++id)
+                posts.append(booruPostXml("safebooru.org", id)
+                                 .replace("id=\"" + QByteArray::number(id) + "\"",
+                                          "id=\"" + QByteArray::number(id + 7000) + "\""));
+            return booruPostsXml(5, posts);
+        });
+        // Adding the search finds every post already in Favorites.
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("booru", "safebooru.org");
+        const QString add = create(*backend, body);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, add), QString("succeeded"), 10000);
+        QCOMPARE(scalar(*backend, "select added_count from collection_imports where id = '" + add + "'").toInt(), 0);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 5);
+
+        body.insert("operation", "remove");
+        const QString removal = create(*backend, body);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, removal), QString("succeeded"), 10000);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 0);
+    }
+
     // Excluded posts arrive as keys: only those of the import's booru count, as bare ids.
     void excludedKeysAreBare()
     {
@@ -525,6 +560,34 @@ private slots:
         QVERIFY(svc::importAction(*backend, id, "retry").ok);
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 5);
+    }
+
+    // G8: a failed import that a newer attempt replaced leaves the task list.
+    void newerAttemptReplacesTheFailedImport()
+    {
+        DataDir data;
+        auto backend = data.open();
+        auto broken = std::make_shared<bool>(true);
+        install(*backend, [broken](const QUrlQuery &q) -> std::optional<QByteArray> {
+            if (*broken)
+                return QByteArray("<html>nope</html>");
+            return postsPage(q.queryItemValue("pid").toInt(), 5);
+        });
+        const auto listed = [&] {
+            QStringList states;
+            for (const QJsonValue &v : svc::jobs(*backend).data.toObject().value("imports").toArray())
+                states << v.toObject().value("state").toString();
+            return states;
+        };
+        const QString failed = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, failed), QString("failed"), 10000);
+        QCOMPARE(listed(), QStringList{"failed"});
+        exec(*backend, "update collection_imports set created_at = 1");
+
+        *broken = false;
+        const QString again = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, again), QString("succeeded"), 10000);
+        QTRY_COMPARE(listed(), QStringList());
     }
 
     void crashAndResumeAddsEachPostOnce()

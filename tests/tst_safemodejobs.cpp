@@ -5,6 +5,7 @@
 #include "backend/jobs/exportservice.h"
 #include "backend/jobs/zipwriter.h"
 #include "backendtestutil.h"
+#include "jobsfakes.h"
 #include "safemodefixture.h"
 #include "svccall.h"
 
@@ -41,6 +42,32 @@ QStringList labels(const QList<Item> &items)
         out.append(label(it));
     out.sort();
     return out;
+}
+
+/// Gelbooru answering every search with `posts` (id and rating); one that asks for General posts
+/// only gets those.
+void answerSearches(Backend &b, const QList<std::pair<QString, QString>> &posts)
+{
+    auto fake = std::make_unique<FakeFetcher>();
+    fake->handler = [posts](const QUrlQuery &q) -> std::optional<QByteArray> {
+        const bool generalOnly =
+            q.queryItemValue("tags", QUrl::FullyDecoded).split(' ').contains("rating:general");
+        QJsonArray list;
+        for (const auto &[id, rating] : posts) {
+            if (generalOnly && rating != "general")
+                continue;
+            QJsonObject p = jobstest::gelbooruPost(1);
+            p.insert("id", id.toLongLong());
+            p.insert("md5", QString::fromLatin1(
+                                QCryptographicHash::hash(id.toUtf8(), QCryptographicHash::Md5).toHex()));
+            p.insert("file_url", QStringLiteral("https://img3.gelbooru.com/images/aa/bb/%1.png").arg(id));
+            p.insert("rating", rating);
+            list.append(p);
+        }
+        return QJsonDocument(QJsonObject{{"@attributes", QJsonObject{{"count", list.size()}}}, {"post", list}})
+            .toJson(QJsonDocument::Compact);
+    };
+    b.setFetcher(std::move(fake));
 }
 } // namespace
 
@@ -229,6 +256,46 @@ private slots:
 
         tb.backend->setSafeMode(false);
         QVERIFY(create(fromUnmarked).ok);
+    }
+
+    // G10: Explore's select all, then the heart, in a safe workspace: only the posts it shows are
+    // unfavorited (docs/SAFE-MODE-PLAN.md, rule 8 and "Removals ... only target visible items").
+    void wholeSearchUnfavoritesOnlyVisible()
+    {
+        TestBackend tb;
+        const Library L = buildLibrary(*tb.backend);
+        answerSearches(*tb.backend, {{L.g1.remoteId, "general"}, {L.e.remoteId, "explicit"}});
+        tb.backend->setSafeMode(true);
+        const Result r = svc::createImport(
+            *tb.backend, QJsonObject{{"operation", "remove"}, {"destination", "favorite"},
+                                     {"source", "gelbooru"}, {"query", "shared_tag"}});
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QTRY_COMPARE_WITH_TIMEOUT(scalar(*tb.backend, "select state from collection_imports").toString(),
+                                  QString("succeeded"), 10000);
+        const auto favorite = [&](const Item &it) {
+            return scalar(*tb.backend, "select count(*) from favorites where item_id = ?", {it.id}).toInt();
+        };
+        QCOMPARE(favorite(L.g1), 0);
+        QCOMPARE(favorite(L.e), 1);
+    }
+
+    // G11: Explore's select all, then the heart, in a safe workspace: only the posts it shows are
+    // added (docs/SAFE-MODE-PLAN.md, rule 8).
+    void wholeSearchAddsOnlyVisible()
+    {
+        TestBackend tb;
+        answerSearches(*tb.backend, {{"501", "general"}, {"502", "explicit"}, {"503", "sensitive"}});
+        tb.backend->setSafeMode(true);
+        const Result r = svc::createImport(
+            *tb.backend, QJsonObject{{"operation", "add"}, {"destination", "favorite"},
+                                     {"source", "gelbooru"}, {"query", "shared_tag"}});
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QTRY_COMPARE_WITH_TIMEOUT(scalar(*tb.backend, "select state from collection_imports").toString(),
+                                  QString("succeeded"), 10000);
+        QCOMPARE(scalar(*tb.backend, "select group_concat(remote_id) from (select remote_id from saved_items "
+                                     "order by remote_id)")
+                     .toString(),
+                 QString("501"));
     }
 
     void removeImportedFavoritesOnlyVisible()

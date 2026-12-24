@@ -5,8 +5,15 @@
 #include "svccall.h"
 
 #include <QFile>
+#include <QGuiApplication>
+#include <QProcess>
 #include <QSettings>
 #include <QtTest>
+
+#ifdef Q_OS_UNIX
+#include <thread>
+#include <unistd.h>
+#endif
 
 using namespace panbooru::backend;
 using namespace panbooru::backend::jobs;
@@ -41,6 +48,25 @@ BackupResult runBackup(Backend &b, const QString &destination)
         qFatal("backup did not finish");
     return out;
 }
+
+#ifdef Q_OS_UNIX
+const char *const kRestoreAndDie = "PANBOORU_TEST_RESTORE_AND_DIE";
+
+/// Another process of this test: applies the pending restore of the data folder `root` and ends
+/// at once, like a killed app, while the library is moved aside.
+int restoreAndDie(const QString &root)
+{
+    const DataPaths paths{root, root + QStringLiteral("-cache")};
+    const QByteArray database = QFile::encodeName(paths.database());
+    std::thread([database] {
+        while (::access(database.constData(), F_OK) == 0) {
+        }
+        ::_exit(0);
+    }).detach();
+    applyPendingRestore(paths);
+    return 0;
+}
+#endif
 } // namespace
 
 class TstBackup : public QObject
@@ -261,6 +287,90 @@ private slots:
         QCOMPARE(scalar(*backend, "select count(*) from workspaces where name = 'Mine'").toInt(), 1);
     }
 
+    // G2: `originals` can be a folder that cannot be renamed (a mount point, or no write
+    // permission on the folder itself). The restore then stops, and nothing is deleted.
+    void restoreThatCannotMoveOriginalsKeepsThem()
+    {
+#ifndef Q_OS_UNIX
+        QSKIP("Needs Unix permissions");
+#else
+        if (::geteuid() == 0)
+            QSKIP("Permissions do not stop root");
+        DataDir app;
+        const QString originals = app.paths().originals();
+        const QString mine = originals + "/ab/cd/mine.bin";
+        {
+            auto backend = app.open();
+            backend->setFetcher(std::make_unique<FakeFetcher>());
+            populate(*backend);
+            writeFile(mine, "mine");
+            QTemporaryDir target;
+            const BackupResult r = runBackup(*backend, target.path());
+            QVERIFY2(r.ok, qPrintable(r.error));
+            QVERIFY(QDir().rename(r.folder, app.dir.path() + "/kept"));
+            QVERIFY(scheduleRestore(app.dir.path() + "/kept", app.paths()).ok);
+        }
+        const auto writable = QFile::permissions(originals);
+        QVERIFY(QFile::setPermissions(originals, QFile::ReadOwner | QFile::ExeOwner));
+        BackupResult restored;
+        const bool applied = applyPendingRestore(app.paths(), &restored);
+        QFile::setPermissions(originals, writable);
+        QVERIFY(applied);
+        QVERIFY(!restored.ok);
+        QVERIFY2(restored.error.contains("could not be moved aside"), qPrintable(restored.error));
+        QCOMPARE(readFile(mine), QByteArray("mine"));
+#endif
+    }
+
+    // G5: the app ends (killed, power loss) while a scheduled restore replaces the library. The
+    // next start has the previous library or the restored one, never an empty one.
+    void interruptedRestoreNeverLeavesAnEmptyLibrary()
+    {
+#ifndef Q_OS_UNIX
+        QSKIP("Needs a second process");
+#else
+        DataDir source;
+        const QString backupFolder = source.dir.path() + "/kept";
+        {
+            auto backend = source.open();
+            backend->setFetcher(std::make_unique<FakeFetcher>());
+            populate(*backend);
+            for (int i = 0; i < 500; ++i) // the copy takes a while
+                writeFile(backend->paths().originals() + QString("/many/%1.bin").arg(i), "bytes");
+            QTemporaryDir target;
+            const BackupResult r = runBackup(*backend, target.path());
+            QVERIFY2(r.ok, qPrintable(r.error));
+            QVERIFY(QDir().rename(r.folder, backupFolder));
+        }
+        DataDir app;
+        {
+            auto backend = app.open();
+            QVERIFY(runOn(*backend, &panbooru::backend::WorkspaceService::create, QString("Mine"), false).ok);
+            QVERIFY(scheduleRestore(backupFolder, app.paths()).ok);
+        }
+        QProcess process;
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        environment.insert(kRestoreAndDie, app.paths().root);
+        process.setProcessEnvironment(environment);
+        process.start(QCoreApplication::applicationFilePath(), QStringList());
+        QVERIFY(process.waitForFinished(60000));
+        QCOMPARE(process.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(process.exitCode(), 0);
+
+        // The next start, as main.cpp does it.
+        if (restorePending(app.paths()))
+            applyPendingRestore(app.paths());
+        auto backend = app.open();
+        const int mine = scalar(*backend, "select count(*) from workspaces where name = 'Mine'").toInt();
+        const int restored = scalar(*backend, "select count(*) from saved_items").toInt();
+        QVERIFY2(mine == 1 || restored == 5,
+                 qPrintable(QString("The library is empty: %1 workspaces 'Mine', %2 items; in the data folder: %3")
+                                .arg(mine)
+                                .arg(restored)
+                                .arg(QDir(app.paths().root).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).join(", "))));
+#endif
+    }
+
     void restoreRefusesNewerSchemasAndDamage()
     {
         DataDir source;
@@ -376,5 +486,17 @@ private slots:
     }
 };
 
-QTEST_MAIN(TstBackup)
+int main(int argc, char **argv)
+{
+#ifdef Q_OS_UNIX
+    if (qEnvironmentVariableIsSet(kRestoreAndDie)) {
+        QCoreApplication app(argc, argv);
+        return restoreAndDie(qEnvironmentVariable(kRestoreAndDie));
+    }
+#endif
+    QGuiApplication app(argc, argv);
+    TstBackup test;
+    QTEST_SET_MAIN_SOURCE_PATH
+    return QTest::qExec(&test, argc, argv);
+}
 #include "tst_backup.moc"
