@@ -2,6 +2,7 @@
 
 #include "backend/jobs/zipwriter.h"
 #include "backend/downloader.h"
+#include "backend/media/derivativeservice.h"
 
 #include <QThreadPool>
 
@@ -206,6 +207,77 @@ private slots:
         const QString shown = listed ? d->name() : QString();
         d->cancel();
         QVERIFY2(!listed, qPrintable("still listed in safe mode as: " + shown));
+    }
+
+    // G39: a video that is already streaming in the viewer is downloaded once; the download the
+    // user starts meanwhile still shows how far it is.
+    void downloadOfAStreamingVideoShowsProgress()
+    {
+        using panbooru::backend::DerivativeService;
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/streaming.mp4";
+        env.fetcher->files[url] = QByteArray(4 * 1024 * 1024, 'v');
+        env.fetcher->rangeBytes = 64 * 1024;
+        env.fetcher->rangeTickMs = 5;
+        const QString ref = env.backend->remoteMedia().remember(QUrl(url));
+        QTemporaryDir out;
+        Downloader downloader(env.backend.get());
+        downloader.setDirectory(out.path());
+
+        // As ApiBridge::openStream asks when the viewer opens the video.
+        bool streamed = false;
+        DerivativeService::Request req;
+        req.ref = ref;
+        req.stream = [](const QUrl &) {};
+        QObject viewer;
+        env.svc<DerivativeService>()->request(
+            req, &viewer, [&](const DerivativeService::Result &) { streamed = true; });
+        QTRY_COMPARE(env.fetcher->rangeOffsets.size(), 1);
+
+        Download *d = downloader.get("/api/media/" + ref, "streaming");
+        QVERIFY(d);
+        // Only while the network part runs: the copy into the folder afterwards has its own.
+        QList<double> shown;
+        connect(d, &Download::changed, &viewer, [&] {
+            if (!streamed && d->isActive() && d->progress() >= 0)
+                shown << d->progress();
+        });
+        QVERIFY(waitFinished(d));
+        QCOMPARE(d->state(), Download::State::Finished);
+        QCOMPARE(env.fetcher->rangeOffsets.size(), 1); // it joined
+        QVERIFY2(!shown.isEmpty(), "no progress was reported while the video was downloading");
+    }
+
+    // G42: a second export started while the first still runs gets a file of its own.
+    void exportsAtTheSameTimeKeepTheirOwnZip()
+    {
+        Env env(newDir());
+        const QByteArray one = encode(gradient(30, 30), "png");
+        const QByteArray two = encode(gradient(60, 20), "png");
+        const QString i1 = env.seedItem("https://img.example/images/aa/bb/one.png");
+        const QString i2 = env.seedItem("https://img.example/images/aa/bb/two.png");
+        env.storeOriginal(i1, one, "png");
+        env.storeOriginal(i2, two, "png");
+        QTemporaryDir out;
+        Downloader downloader(env.backend.get());
+        downloader.setDirectory(out.path());
+        Download *a = downloader.exportItems(QJsonObject{{"itemIds", QJsonArray{i1}}}, "panbooru.zip");
+        Download *b = downloader.exportItems(QJsonObject{{"itemIds", QJsonArray{i2}}}, "panbooru.zip");
+        QVERIFY(a && b);
+        QVERIFY(waitFinished(a));
+        QVERIFY(waitFinished(b));
+        QCOMPARE(a->state(), Download::State::Finished);
+        QCOMPARE(b->state(), Download::State::Finished);
+        const auto names = [](const QString &path) {
+            QStringList out;
+            panbooru::backend::ZipReader zip;
+            if (zip.open(path))
+                for (const auto &e : zip.entries())
+                    out << e.name;
+            return out;
+        };
+        QCOMPARE(names(a->path()), QStringList{"one.png"});
+        QCOMPARE(names(b->path()), QStringList{"two.png"});
     }
 };
 

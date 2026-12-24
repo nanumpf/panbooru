@@ -239,6 +239,32 @@ private slots:
         QCOMPARE(env.fetcher->fetches, 0);
     }
 
+    // G38: the thumbnail of a saved original too large to render comes from the upstream preview.
+    // Once made it is on disk, and the next run shows it without the network.
+    void thumbOfAnOversizedOriginalIsKeptAcrossRestarts()
+    {
+        const QString dir = newDir();
+        const QString preview = "https://img.example/thumbnails/aa/bb/thumbnail_huge.jpg";
+        QString item;
+        {
+            Env env(dir);
+            env.fetcher->files[preview] = encode(gradient(250, 125), "jpg");
+            item = env.seedItem("https://img.example/images/aa/bb/huge.png", preview);
+            QImage huge(5000, 4000, QImage::Format_RGB32);
+            huge.fill(Qt::red);
+            env.storeOriginal(item, encode(huge, "png"), "png");
+            const auto r = derive(env, MediaRef::item(item), Recipe::Thumb);
+            QVERIFY2(r.ok, qPrintable(r.code + r.error));
+            QCOMPARE(sizeOf(r.path), QSize(250, 125)); // the preview, not the original
+            QCOMPARE(env.fetcher->fetches, 1);
+        }
+        Env env(dir); // restarted, and the booru no longer has the preview
+        const auto r = derive(env, MediaRef::item(item), Recipe::Thumb);
+        QVERIFY2(r.ok, qPrintable(r.code + ": " + r.error));
+        QCOMPARE(sizeOf(r.path), QSize(250, 125));
+        QCOMPARE(env.fetcher->fetches, 0);
+    }
+
     void remoteRawIsCachedOnDisk()
     {
         Env env(newDir());

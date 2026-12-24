@@ -146,6 +146,31 @@ private slots:
         QVERIFY(qAbs(p.position() - 2000) < 50);
     }
 
+    // G37: a skip repeated to the same place before its picture is there (J twice near the start,
+    // a scrub that goes back a pixel) still plays on from there.
+    void aRepeatedSkipToOnePlacePlaysOn()
+    {
+        Output output;
+        VideoPlayback p;
+        p.setMuted(true);
+        p.setVideoOutput(&output);
+        p.load(QUrl::fromLocalFile(kClip), 0, true);
+        QTRY_VERIFY(p.position() > 300);
+        p.seek(0); // once is fine
+        QTRY_VERIFY(p.position() > 300);
+        for (int i = 0; i < 10; ++i) { // the picture has to come within kSeekIntervalMs
+            p.seek(0);
+            p.seek(0);
+            QVERIFY(p.playing());
+            QVERIFY2(QTest::qWaitFor([&] { return p.position() > 300; }, 5000),
+                     qPrintable(QStringLiteral("repeat %1: at %2 ms after 5 s, player %3, stalled %4")
+                                    .arg(i).arg(p.position())
+                                    .arg(p.testPlayer()->playbackState() == QMediaPlayer::PausedState
+                                             ? "paused" : "playing")
+                                    .arg(p.stalled())));
+        }
+    }
+
     void scrubbingEndsWhereItStopped()
     {
         VideoPlayback p;

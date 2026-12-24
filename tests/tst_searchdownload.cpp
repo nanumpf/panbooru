@@ -307,6 +307,28 @@ int rowCount(Backend &b)
     return jobstest::scalar(b, "select count(*) from search_downloads").toInt();
 }
 
+backend::FetchResult rateLimited(qint64 retryAfterMs)
+{
+    backend::FetchResult r;
+    r.status = 429;
+    r.errorCode = QStringLiteral("RATE_LIMITED");
+    r.error = QStringLiteral("Too many requests");
+    r.retryAfterMs = retryAfterMs;
+    return r;
+}
+
+/// Answers every API request with a rate limit of a minute.
+class RateLimitedApi : public FakeFetcher
+{
+public:
+    int asked = 0;
+    void fetch(const QUrl &, backend::FetchKind, QObject *context, Done done, qint64) override
+    {
+        ++asked;
+        QTimer::singleShot(0, context, [done = std::move(done)] { done(rateLimited(60000)); });
+    }
+};
+
 SearchDownloadService *service(Backend &b)
 {
     return b.service<SearchDownloadService>();
@@ -791,6 +813,35 @@ private slots:
                  QStringLiteral("[\"1003\"]"));
     }
 
+    // G40: a download on another booru goes on while a safe workspace is held (or none is, at
+    // launch and between two workspaces), and so do its tag lookups: names, sidecars and the
+    // manifest keep the categories.
+    void tagCategoriesSurviveASafeWorkspace()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.host = "safebooru.org";
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        fake->holdIf = [](const QUrlQuery &q) { return q.queryItemValue("s") == "post"; };
+        const QString folder = m_out.path() + "/safe-switch";
+        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"},
+                                                      {"template", "{character}_{id}.{ext}"},
+                                                      {"sidecars", QJsonArray{"json"}}}));
+        QTRY_COMPARE(fake->pending.size(), 1);
+        b->setSafeMode(true);
+        fake->holdIf = nullptr;
+        fake->flush();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(mediaFiles(folder),
+                 QStringList({"cat_1000.jpg", "cat_1001.jpg", "cat_1002.jpg"}));
+        const QJsonObject sidecar =
+            QJsonDocument::fromJson(readAll(folder + "/cat_1002.jpg.json")).object();
+        QCOMPARE(sidecar.value("tags_character").toString(), QStringLiteral("cat"));
+    }
+
     // A saved original is copied only for that post or the same file from another booru, never
     // for another booru's post with the same number.
     void savedOriginalOfTheSameFileOnly()
@@ -1229,6 +1280,67 @@ private slots:
         QVERIFY(QFile::exists(folder + "/1001.jpg"));
         QCOMPARE(fake->downloadsOf("1001.jpg"), 2);
         QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 0);
+    }
+
+    // G41: a cancel ends a download that only waits out a rate limit at once, not when the wait
+    // is over (up to an hour with a Retry-After).
+    void cancelEndsARateLimitWait_data()
+    {
+        QTest::addColumn<bool>("files");
+        QTest::newRow("files") << true;
+        QTest::newRow("batch request") << false;
+    }
+    void cancelEndsARateLimitWait()
+    {
+        QFETCH(bool, files);
+        bool replied = false;
+        Result reply;
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        if (files)
+            fake->mediaResult = [](const QUrl &) { return std::optional(rateLimited(60000)); };
+        else
+            b->setFetcher(std::make_unique<RateLimitedApi>());
+        service(*b)->setRetryDelayMs(10);
+        const QString id = create(*b, request(m_out.path() + "/cancel-wait-" +
+                                              QLatin1String(QTest::currentDataTag())));
+        if (files)
+            QTRY_COMPARE(fake->downloads.size(), 3);
+        else
+            QTRY_VERIFY(static_cast<RateLimitedApi *>(b->fetcher())->asked > 0);
+        QTest::qWait(100); // the answers are in, the download waits
+        service(*b)->cancel(id, [&](const Result &r) {
+            replied = true;
+            reply = r;
+        });
+        QVERIFY2(QTest::qWaitFor([&] { return replied; }, 5000),
+                 "5 s after the cancel the download still waits out the rate limit");
+        QVERIFY2(reply.ok, qPrintable(reply.message));
+        QCOMPARE(rowCount(*b), 0);
+    }
+
+    // G41: a paused download that was waiting out a rate limit does not hold up the next one.
+    void pausedRateLimitWaitLetsTheNextDownloadStart()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        fake->mediaResult = [](const QUrl &) { return std::optional(rateLimited(60000)); };
+        const QString first = create(*b, request(m_out.path() + "/pause-wait"));
+        QTRY_COMPARE(fake->downloads.size(), 3);
+        QTest::qWait(100);
+        fake->mediaResult = nullptr; // the host answers again
+        const QString second = create(*b, request(m_out.path() + "/pause-next"));
+        QCOMPARE(stateOf(*b, second), QStringLiteral("queued"));
+        QVERIFY(runOn(*b, &SearchDownloadService::pause, first).ok);
+        QCOMPARE(stateOf(*b, first), QStringLiteral("paused"));
+        QVERIFY2(QTest::qWaitFor([&] { return stateOf(*b, second) == "done"; }, 5000),
+                 qPrintable("5 s after the pause the next download is " + stateOf(*b, second)));
     }
 
     void pauseAndResume()

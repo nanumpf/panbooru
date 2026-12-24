@@ -1,6 +1,7 @@
 #include "backendtestutil.h"
 #include "jobsfakes.h"
 #include "backend/source/booruregistry.h"
+#include "savedsearchescontroller.h"
 #include "searchdownloadscontroller.h"
 
 #include <QJSEngine>
@@ -137,6 +138,32 @@ private slots:
         QVERIFY(!raw->urls.isEmpty());
         for (const QUrl &url : raw->urls)
             QCOMPARE(url.host(), QStringLiteral("safebooru.org"));
+    }
+
+    // G44: the Saved page hands the sheet a saved search's loaded preview posts: the names shown
+    // are those posts' names, as they are for Explore's posts.
+    void previewNamesOfASavedSearchsPosts()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        for (const auto &profile : core::knownBoorus())
+            if (profile.id == "safebooru.org")
+                QVERIFY(runOn(*b, &backend::BooruRegistry::add, profile, QByteArray()).ok);
+        auto fake = std::make_unique<FakeFetcher>();
+        fake->handler = [](const QUrlQuery &) {
+            return std::optional<QByteArray>(jobstest::booruPostsXml(
+                2, {jobstest::booruPostXml("safebooru.org", 12).replace("/12.jpg", "/12.webm"),
+                    jobstest::booruPostXml("safebooru.org", 11)}));
+        };
+        b->setFetcher(std::move(fake));
+        SavedSearchesController saved(b.get());
+        QVariantList picks;
+        saved.loadPreview("cat", {}, [&](const QVariantList &p) { picks = p; }, "safebooru.org");
+        QTRY_COMPARE(picks.size(), 2);
+        SearchDownloadsController c(b.get());
+        const QVariantMap r = c.previewNames("{id}.{ext}", picks);
+        QVERIFY(r.value("ok").toBool());
+        QCOMPARE(r.value("names").toStringList(), QStringList({"12.webm", "11.jpg"}));
     }
 
     void viewRequestCarriesTheViewsFilters()
