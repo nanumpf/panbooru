@@ -3,6 +3,7 @@
 
 #include "phonescene.h"
 
+#include "backend/jobs/originalstore.h"
 #include "backend/library/albumservice.h"
 
 #include <QElapsedTimer>
@@ -564,6 +565,49 @@ private slots:
             QVERIFY2(titleWidth(scene, name) >= 120, qPrintable(QString::number(titleWidth(scene, name))));
             scene.shot("album");
         }
+    }
+
+    void collectionSelectionBarFits_data()
+    {
+        QTest::addColumn<int>("width");
+        QTest::addRow("411") << 411;
+        QTest::addRow("360") << 360;
+    }
+    // G87: with a selection in Favorites, the bar's buttons stay inside it and the window, and it
+    // says how many posts are selected.
+    void collectionSelectionBarFits()
+    {
+        QFETCH(int, width);
+        PhoneScene scene(kCollections, {width, 918});
+        const QString item = makeItem(scene.backend(), "100", "a.jpg");
+        scene.backend().backend->db().runBlocking([&](QSqlDatabase &db) {
+            panbooru::backend::OriginalStore::recordOriginal(db, item, "hash", "originals/a.jpg", "image/jpeg", 1);
+        });
+        const auto tile = [&] {
+            QQuickItem *hit = nullptr;
+            walk(scene.window()->contentItem(), [&](QQuickItem *i) {
+                if (i->property("postIndex").isValid() && i->property("postIndex").toInt() == 0)
+                    hit = i;
+            });
+            return hit;
+        };
+        QTRY_VERIFY(tile());
+        PhoneScene::settle();
+        scene.hold(tile());
+        QTRY_VERIFY(scene.item("selectionPill"));
+        PhoneScene::settle();
+        QQuickItem *pill = scene.item("selectionPill");
+        scene.shot("selection");
+        QStringList wrong{outside(scene.window()->contentItem()), overflowing(pill)};
+        QQuickItem *count = nullptr;
+        walk(pill, [&](QQuickItem *i) {
+            if (i->inherits("QQuickText") && i->property("text").toString() == "1")
+                count = i;
+        });
+        if (!count || count->width() < count->implicitWidth())
+            wrong << QString("the count is %1 wide").arg(count ? count->width() : -1);
+        wrong.removeAll(QString());
+        QCOMPARE(wrong.join('\n'), QString());
     }
 
     void holdOpensMenuOnly()
