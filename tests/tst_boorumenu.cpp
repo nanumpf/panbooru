@@ -26,6 +26,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -112,8 +113,13 @@ class TstBooruMenu : public QObject
     QByteArray m_gelbooruPosts = "[]";
     bool m_holdGelbooru = false; ///< its searches wait for `release`
     QByteArray m_safebooruPosts;
+    /// Gelbooru's answer to a tag lookup, and its status.
+    QByteArray m_gelbooruTags = "[]";
+    int m_gelbooruTagStatus = 200;
     /// Every booru the Explore tests reach: nothing goes out.
     FakeHttpServer m_gelbooru{[this](const FakeRequest &r) {
+        if (r.target.contains("s=tag"))
+            return FakeResponse::json(m_gelbooruTagStatus, m_gelbooruTags);
         if (!r.target.contains("s=post"))
             return FakeResponse::json(200, "[]");
         FakeResponse page = FakeResponse::json(200, m_gelbooruPosts);
@@ -522,6 +528,8 @@ private slots:
         BlankImages::fail({});
         m_holdGelbooru = false;
         m_gelbooruPosts = "[]";
+        m_gelbooruTags = "[]";
+        m_gelbooruTagStatus = 200;
         m_safebooruPosts.clear();
         QSettings().remove("panbooru-search-pins");
     }
@@ -2652,6 +2660,55 @@ private slots:
         m_made.clear();
         QVERIFY(correct(""));
         QVERIFY(runOn(*m_backend, &BooruRegistry::remove, QString("safebooru.org")).ok);
+    }
+
+    // G52: a failed lookup says nothing about the tag: searching again asks again and colors it.
+    void failedTagLookupIsAskedAgain()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        waitForBoorus(*m_backend);
+        WorkspaceController *workspace = m_context->workspace();
+        const QString before = workspace->currentId();
+        workspace->createWorkspace("Colors", false);
+        QTRY_VERIFY(workspace->currentId() != before && workspace->phase() == "ready");
+        // `watch` counts the row's lookups that were answered.
+        QObject *root = make("Window { width: 1200; height: 900; visible: true\n"
+                             "property int answered: 0\n"
+                             "function watch(row) {\n"
+                             "    const lookup = row.categoryLookup;\n"
+                             "    row.categoryLookup = (names, done) => lookup(names, (...found) => {\n"
+                             "        done(...found);\n"
+                             "        ++answered;\n"
+                             "    });\n"
+                             "}\n"
+                             "ExplorePage { objectName: 'page'; anchors.fill: parent } }");
+        QVERIFY(QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(root)));
+        auto *page = root->findChild<QQuickItem *>("page");
+        auto *row = root->findChild<QQuickItem *>("searchRow");
+        QVERIFY(page && row);
+        QTRY_VERIFY(page->property("ready").toBool());
+        const auto search = [page] {
+            QVERIFY(QMetaObject::invokeMethod(
+                page, "runSearch", Q_ARG(QVariant, "quokka_girl"),
+                Q_ARG(QVariant, (QVariantMap{{"rating", QVariantList{}}, {"media", QVariantList{}},
+                                             {"sort", "Newest"}}))));
+        };
+        QVERIFY(QMetaObject::invokeMethod(root, "watch",
+                                          Q_ARG(QVariant, QVariant::fromValue<QObject *>(row))));
+        m_gelbooruTagStatus = 403;
+        search();
+        QTRY_VERIFY_WITH_TIMEOUT(root->property("answered").toInt() > 0, 20'000);
+
+        m_gelbooruTagStatus = 200;
+        m_gelbooruTags = R"({"tag": [{"id": 7, "name": "quokka_girl", "count": 10, "type": 4}]})";
+        search();
+        const auto category = [row] {
+            QVariant map = row->property("tagCategories");
+            if (map.metaType() == QMetaType::fromType<QJSValue>())
+                map = map.value<QJSValue>().toVariant();
+            return map.toMap().value("quokka_girl").toString();
+        };
+        QTRY_COMPARE(category(), QString("character"));
     }
 
     void sidebarOffersNoDownloadOfAMultiBooruView()
