@@ -277,6 +277,8 @@ private slots:
         QTest::newRow("array") << 200 << QByteArray("[]");
         QTest::newRow("message") << 200 << QByteArray(R"({"success":false,"message":"down"})");
         QTest::newRow("count without posts") << 200 << QByteArray(R"({"@attributes":{"count":4}})");
+        // Doesn't say that Gelbooru doesn't have the file.
+        QTest::newRow("no count") << 200 << QByteArray(R"({"@attributes":{"limit":1}})");
         QTest::newRow("another post")
             << 200
             << QByteArray(R"({"@attributes":{"count":9},"post":[{"id":5,"md5":"00"}]})");

@@ -82,8 +82,8 @@ Found independent of any feature. Two are fixed; the other four are still real (
 - Fixed (`f107fba`): `ViewerSupport::warm()` was a no-op ("Cache warming went with the HTTP
   layer"), so every step to a remote post fetched cold. The viewer preloads neighbors again.
   ([smart-prefetch](smart-prefetch.md))
-- `gelboorunormalize.cpp` `totalCount()` drops `count == 0`, so a real zero looks the same as a missing
-  count. ([search-field](search-field.md))
+- Fixed: `gelboorunormalize.cpp` `totalCount()` dropped `count == 0`, so a real zero looked the same as
+  a missing count. ([search-field](search-field.md))
 - `gelboorunormalize.cpp` drops `parent_id` and `has_children`. ([related-posts-and-reading](related-posts-and-reading.md))
 - Saving the same post again after its tags changed on Gelbooru creates a second item, because the
   metadata hash includes the tags (`itemstore.cpp`). ([metadata-refresh](metadata-refresh.md))

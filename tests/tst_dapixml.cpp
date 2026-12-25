@@ -189,7 +189,48 @@ private slots:
         const QJsonObject json = convert(fixture("boorus/" + booru + "/empty.xml"));
         QCOMPARE(json.value("@attributes").toObject().value("count").toInteger(), 0);
         QVERIFY(gelbooru::normalizePosts(json, profile(booru)).isEmpty());
-        QVERIFY(!gelbooru::totalCount(json));
+        QCOMPARE(gelbooru::totalCount(json), std::optional<qint64>(0));
+    }
+
+    void totalCount_data()
+    {
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<std::optional<qint64>>("total");
+        const auto count = [](const QByteArray &value, const QByteArray &rest = {}) {
+            return R"({"@attributes":{"count":)" + value + "}" + rest + "}";
+        };
+        const std::optional<qint64> none;
+        QTest::newRow("some") << count("45") << std::optional<qint64>(45);
+        QTest::newRow("text") << count(R"("45")") << std::optional<qint64>(45);
+        QTest::newRow("zero") << count("0") << std::optional<qint64>(0);
+        QTest::newRow("zero as text") << count(R"("0")") << std::optional<qint64>(0);
+        QTest::newRow("zero, empty list") << count("0", R"(,"post":[])") << std::optional<qint64>(0);
+        // The reply contradicts itself: the count is not known.
+        QTest::newRow("zero with a post") << count("0", R"(,"post":[{"id":1}])") << none;
+        QTest::newRow("zero with a bare post") << count("0", R"(,"post":{"id":1})") << none;
+        QTest::newRow("zero with a favorite")
+            << count("0", R"(,"favorite":[{"favorite":"1"}])") << none;
+        QTest::newRow("no attributes") << QByteArray(R"({"post":[]})") << none;
+        QTest::newRow("no count") << QByteArray(R"({"@attributes":{"limit":1}})") << none;
+        QTest::newRow("null") << count("null") << none;
+        QTest::newRow("empty text") << count(R"("")") << none;
+        QTest::newRow("words") << count(R"("many")") << none;
+        QTest::newRow("negative") << count("-1") << none;
+        QTest::newRow("fraction") << count("0.5") << none;
+        QTest::newRow("not a number") << count(R"("nan")") << none;
+        QTest::newRow("infinite") << count(R"("inf")") << none;
+        QTest::newRow("too large") << count("1e300") << none;
+        QTest::newRow("array") << QByteArray("[]") << none;
+    }
+    void totalCount()
+    {
+        QFETCH(QByteArray, body);
+        QFETCH(std::optional<qint64>, total);
+        const QJsonDocument doc = QJsonDocument::fromJson(body);
+        QVERIFY(!doc.isNull());
+        QCOMPARE(gelbooru::totalCount(doc.isArray() ? QJsonValue(doc.array())
+                                                    : QJsonValue(doc.object())),
+                 total);
     }
 
     void errorsAreAuth()
