@@ -86,6 +86,9 @@ void ImageLookupController::refresh()
         m_message = message;
         m_action = action;
     };
+    // In a safe workspace the file may be there and hidden, which must not show either way.
+    const QString noSuchFile = appBackend()->safeMode() ? tr("No match found.")
+                                                        : tr("This exact file isn't on Gelbooru.");
     const QString retry = QStringLiteral("retry"), settings = QStringLiteral("settings");
     switch (status.state) {
     case State::Idle:
@@ -120,7 +123,7 @@ void ImageLookupController::refresh()
     case State::NoKey:
         m_action = settings;
         if (status.exactChecked) {
-            m_message = tr("This exact file isn't on Gelbooru.");
+            m_message = noSuchFile;
             m_detail = tr("To search by image, add a SauceNAO key.");
         } else {
             m_message = tr("To search by image, add a SauceNAO key.");
@@ -150,7 +153,7 @@ void ImageLookupController::refresh()
         failed(tr("This file can't be read as an image."), {});
         break;
     case State::TooLarge:
-        m_message = tr("This exact file isn't on Gelbooru.");
+        m_message = noSuchFile;
         m_detail = tr("The image is too large to search by image.");
         break;
     }

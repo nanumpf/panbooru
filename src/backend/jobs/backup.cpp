@@ -8,9 +8,11 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
+#include <QSaveFile>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTimer>
@@ -373,10 +375,11 @@ QString pendingFile(const DataPaths &paths)
 {
     return paths.root + QStringLiteral("/restore-pending.json");
 }
+/// Written whole and flushed to the disk before it replaces the old file.
 bool writeJson(const QString &path, const QJsonObject &o)
 {
-    QFile f(path);
-    return f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(o).toJson()) >= 0;
+    QSaveFile f(path);
+    return f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(o).toJson()) >= 0 && f.commit();
 }
 /// What a restore replaces, relative to the data root.
 QStringList libraryEntries()
@@ -384,6 +387,37 @@ QStringList libraryEntries()
     return {QStringLiteral("library.sqlite"), QStringLiteral("library.sqlite-wal"),
             QStringLiteral("library.sqlite-shm"), QStringLiteral("originals"),
             QStringLiteral("derivatives"), QStringLiteral("cover-previews")};
+}
+/// Also true for a link whose target is missing.
+bool present(const QString &path)
+{
+    const QFileInfo info(path);
+    return info.exists() || info.isSymLink();
+}
+/// Undoes a restore that moved the library to `aside`: every entry that got there moves back over
+/// what the restore wrote. `entries` are those the library had before; one that is not in `aside`
+/// was never moved and stays. Can be repeated after an interruption. False when something could
+/// not be moved back; it is still in `aside` then.
+bool putBack(const QDir &root, const QString &aside, const QStringList &entries)
+{
+    const QDir from(aside);
+    if (!from.exists())
+        return true; // nothing was moved yet, or everything is back
+    bool ok = true;
+    for (const QString &entry : libraryEntries()) {
+        const bool moved = present(from.filePath(entry));
+        if (!moved && entries.contains(entry))
+            continue;
+        const QString target = root.filePath(entry);
+        if (const QFileInfo info(target); info.isDir() && !info.isSymLink())
+            QDir(target).removeRecursively();
+        else
+            QFile::remove(target);
+        if (moved && !QFile::rename(from.filePath(entry), target))
+            ok = false;
+    }
+    root.rmdir(aside); // only when it is empty
+    return ok;
 }
 } // namespace
 
@@ -408,60 +442,53 @@ bool applyPendingRestore(const DataPaths &paths, BackupResult *outcome, QSetting
     QFile pending(pendingFile(paths));
     if (!pending.open(QIODevice::ReadOnly))
         return false;
-    const QString folder = QJsonDocument::fromJson(pending.readAll()).object().value("folder").toString();
+    const QJsonObject recorded = QJsonDocument::fromJson(pending.readAll()).object();
     pending.close();
-    // Gone before anything moves: a crash below never restores twice on the next start.
-    QFile::remove(pendingFile(paths));
-
+    const QString folder = recorded.value("folder").toString();
     const QDir root(paths.root);
-    QString name = QStringLiteral("Replaced-library-") +
-                   QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
-    QString aside = root.filePath(name);
-    for (int n = 2; QFileInfo::exists(aside); ++n)
-        aside = root.filePath(name + QStringLiteral("-%1").arg(n));
-
     BackupResult result;
-    QStringList moved;
-    const auto putBack = [&] {
-        for (const QString &entry : libraryEntries()) {
-            const QString target = root.filePath(entry);
-            if (QFileInfo(target).isDir())
-                QDir(target).removeRecursively();
-            else
-                QFile::remove(target);
-        }
-        for (const QString &entry : std::as_const(moved))
-            QFile::rename(QDir(aside).filePath(entry), root.filePath(entry));
-        QDir(aside).removeRecursively(); // empty once everything went back
+    const auto fail = [&](const QString &error, const QString &aside, const QStringList &entries) {
+        const bool back = putBack(root, aside, entries);
+        result = failure(error);
+        if (!back)
+            result.replaced = aside;
     };
-    if (!QDir().mkpath(aside)) {
-        result = failure(QStringLiteral("The current library could not be moved aside"));
+
+    if (const QString started = recorded.value("aside").toString(); !started.isEmpty()) {
+        // The app ended during this restore. It is undone, never tried again.
+        fail(QStringLiteral("Panbooru was closed before it was done."), root.filePath(started),
+             recorded.value("entries").toVariant().toStringList());
     } else {
-        bool ok = true;
-        for (const QString &entry : libraryEntries()) {
-            const QString from = root.filePath(entry);
-            if (!QFileInfo::exists(from))
-                continue;
-            if (!QFile::rename(from, QDir(aside).filePath(entry))) {
-                ok = false;
-                break;
-            }
-            moved.append(entry);
-        }
+        const QString base = QStringLiteral("Replaced-library-") +
+                             QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+        QString name = base;
+        for (int n = 2; present(root.filePath(name)); ++n)
+            name = base + QStringLiteral("-%1").arg(n);
+        const QString aside = root.filePath(name);
+        QStringList entries;
+        for (const QString &entry : libraryEntries())
+            if (present(root.filePath(entry)))
+                entries.append(entry);
+        // Recorded before anything moves, so that the next start can undo an interrupted restore.
+        bool ok = writeJson(pendingFile(paths), {{"folder", folder},
+                                                 {"aside", name},
+                                                 {"entries", QJsonArray::fromStringList(entries)}}) &&
+                  root.mkpath(name);
+        for (const QString &entry : std::as_const(entries))
+            ok = ok && QFile::rename(root.filePath(entry), QDir(aside).filePath(entry));
         if (!ok) {
-            putBack();
-            result = failure(QStringLiteral("The current library could not be moved aside"));
+            fail(QStringLiteral("The current library could not be moved aside."), aside, entries);
         } else {
             result = restoreBackup(folder, paths, settings);
-            if (result.ok) {
-                result.replaced = moved.isEmpty() ? QString() : aside;
-                if (moved.isEmpty())
-                    QDir(aside).removeRecursively();
-            } else {
-                putBack();
-            }
+            if (!result.ok)
+                fail(result.error, aside, entries);
+            else if (entries.isEmpty())
+                root.rmdir(aside);
+            else
+                result.replaced = aside;
         }
     }
+    QFile::remove(pendingFile(paths));
     result.folder = folder;
     if (outcome)
         *outcome = result;

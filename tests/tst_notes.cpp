@@ -401,6 +401,52 @@ private slots:
         QCOMPARE(up.noteRequests, 0);
         QVERIFY(!stored(tb, item).has_value());
     }
+    // G34: the copy of a saved post's file on another booru says nothing about the saved post's own
+    // notes.
+    void anotherBoorusCopyDoesNotSettleTheNotes()
+    {
+        TestBackend tb;
+        Upstream up;
+        connect(tb, up);
+        const QString item = makeItem(tb, "15465356", "a.png");
+        // A search result of another booru whose file is the saved one, as the viewer sends it.
+        svc::notes(svc::be(tb), QJsonObject{{"id", "rule34.xxx:5"},
+                                            {"mediaRef", "i:" + item},
+                                            {"hasNotes", false}});
+        const auto r = svc::notes(svc::be(tb), QJsonObject{{"id", item},
+                                                           {"remoteId", "15465356"},
+                                                           {"mediaRef", "i:" + item}});
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(notesOf(r).size(), 2);
+    }
+
+    // G32: a safe workspace asks no booru but Gelbooru, for the notes of a saved post neither. A
+    // normal one does so later.
+    void safeWorkspaceAsksNoOtherBooruForNotes()
+    {
+        TestBackend tb;
+        Upstream gel;
+        connect(tb, gel);
+        Upstream safe;
+        for (const auto &p : panbooru::core::knownBoorus())
+            if (p.id == "safebooru.org")
+                QVERIFY(runOn(*tb.backend, &BooruRegistry::add, p, QByteArray()).ok);
+        qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
+            ->setTestHostOverride("safebooru.org", QUrl(safe.server->baseUrl()));
+        const QString item = makeItem(tb, "15465356", "s.png"); // rated General
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("update saved_items set source = 'safebooru.org' where id = '" + item + "'"));
+        });
+        const QJsonObject post{{"id", item}, {"mediaRef", "i:" + item}};
+        tb.backend->setSafeMode(true);
+        svc::notes(svc::be(tb), post);
+        QCOMPARE(safe.noteRequests, 0);
+        tb.backend->setSafeMode(false);
+        QCOMPARE(notesOf(svc::notes(svc::be(tb), post)).size(), 2);
+        QCOMPARE(safe.noteRequests, 1);
+    }
+
     // Another booru's posts ask that booru, by their own id; a post of a booru that is gone or
     // switched off has no notes and asks nothing.
     void otherBoorusAskTheirOwnSite()

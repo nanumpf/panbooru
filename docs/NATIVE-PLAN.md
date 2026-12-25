@@ -17,7 +17,7 @@ Sources for this plan: the client in this repo, `docs/spec/`, and a read of the 
 | N1 | Backend placement | In-process C++ library, called directly by the UI layer. No loopback HTTP (one exception: video streaming, N6). | Removes serialization, cookies, polling latency and the stream proxy. |
 | N2 | Storage | SQLite (Qt Sql or sqlite3) in the app data dir, WAL mode. Schema derived from the current one (section 4), minus auth. | Same shape means the importer is a table copy and the domain model is already proven. |
 | N3 | Authentication | None. The OS user account is the boundary. | Single local user. Deletes login, setup, sessions, rate limiting, argon2, `Origin` rules. |
-| N4 | Gelbooru credentials | OS keychain (Keychain on macOS, libsecret on Linux), via QtKeychain or a thin wrapper. Fallback: `0600` file. | Replaces the AES-GCM key file. Never logged. |
+| N4 | Gelbooru credentials | OS keychain (Keychain on macOS, libsecret on Linux), via QtKeychain or a thin wrapper. Fallback: `0600` file. A value the keychain refuses goes there too and is used until the keychain takes one again. | Replaces the AES-GCM key file. Never logged. |
 | N5 | Media identity | Posts are addressed by `(source, remoteId)` / item id. No sealed "media ref" tokens. | The refs existed so the browser never saw upstream URLs. In-process, QML never receives them. |
 | N6 | Originals and video | Originals are plain files on disk; video plays from `file://` through `QMediaPlayer`. A remote video that is still downloading plays from `MediaStreamServer` (13 Dec 2026): 127.0.0.1 only, one random 128-bit token per file, GET/HEAD with Range, serving only the cache file that `SafeFetcher` is writing. Since 17 Dec 2026 that file is fetched in ranges (`RangeDownload`): what the player waits for comes first, so a skip ahead or an index at the end of the file does not wait for everything before it; leaving the video stops the download and keeps its bytes for coming back. A skip is one request from where its picture can start, and it goes over a second connection that is kept open for it, so it does not wait behind the data still arriving for the place left (18 Dec 2026). Each video gets a player of its own (`VideoPlayback`), because Qt's macOS backend crashes when one is reused or deleted while it loads. | The old `RangeDevice`/`StreamProxy` stay deleted. The loopback server came back because playback waited for the whole download, and Qt's macOS backend cannot stream from a growing `QIODevice`: it reads the device on the main thread and spins on short reads, so video stalls. |
 | N7 | Image derivatives | Qt image I/O (`QImageReader` scaling, WebP via `qtimageformats`), cached on disk. Fall back to libvips only if quality or format gaps show up (section 5). | Acceptance test is "looks as good as now". |
@@ -137,7 +137,8 @@ Rules carried over:
 - Direct HTTPS from the app with `QNetworkAccessManager` on a network thread. Endpoints used today: post search, post by id, tag lookup, autocomplete, count and date bounds, favorites listing for import.
 - Security rules moved from `media/policy.ts`, applied to every outbound fetch (API and media):
   - HTTPS only, no userinfo, no fragment, no explicit port, no query on media URLs, no IP literals.
-  - Host allow-list (the configured Gelbooru and media hosts).
+  - Host allow-list (the configured Gelbooru and media hosts, and SauceNAO's one search address for
+    its own request kind).
   - Media path pattern check; reject `..`.
   - Resolve DNS, reject loopback, private, link-local, CGNAT and documentation ranges, for IPv4 and IPv6.
   - Redirects are refused.
@@ -152,7 +153,8 @@ Other boorus (design: [multi-booru](superpowers/specs/2026-12-17-multi-booru-des
   is the only owner of the network allow-list: each booru has its own API host, media hosts and icon host,
   and a URL goes only to the booru that owns its host. The list grows only through `BooruSetup`, which
   probes a typed address (at most eight requests) before anything is stored. A switched-off booru keeps
-  media-only destinations so saved posts still download; a removed one gets none.
+  media-only destinations so saved posts still download (its key can't be checked either); a removed one
+  gets none.
 - `SourceService` keeps one `GelbooruClient` per booru and translates Gelbooru query syntax to the booru's
   (`core::translateQuery`). XML replies are converted to the JSON shape the one normalizer reads. The
   replies of other boorus are checked locally for rating and blacklist.

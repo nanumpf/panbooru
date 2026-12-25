@@ -40,7 +40,9 @@ struct BackupResult {
     qint64 bytes = 0;
     int schemaVersion = 0;
     qint64 createdAt = 0;  ///< Backup time (ms since epoch), from its description.
-    QString replaced;      ///< applyPendingRestore: where the previous library was moved.
+    /// applyPendingRestore: where the previous library was moved. After a failed restore only set
+    /// when (part of) it could not be moved back.
+    QString replaced;
 };
 
 class BackupService : public Service
@@ -101,6 +103,8 @@ bool restorePending(const DataPaths &paths);
 /// At startup, before a Backend opens `paths`: performs a scheduled restore. The current library
 /// (database, originals, derivatives, cover previews) is moved into a new `Replaced-library-...`
 /// folder inside `paths.root` first and put back when the restore fails; `outcome` says which.
+/// The schedule is kept until then: a restore the app did not survive is not tried again, the next
+/// start puts the previous library back and reports the failure.
 /// Returns false (and leaves everything alone) when nothing was scheduled.
 bool applyPendingRestore(const DataPaths &paths, BackupResult *outcome = nullptr,
                          QSettings *settings = nullptr);

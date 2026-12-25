@@ -81,6 +81,9 @@ public:
     /// This booru's credentials from the secret store, read at call time. Empty when not
     /// configured.
     Credentials storedCredentials() const;
+    /// Whether both are stored. False while they are still being read; never waits for them, so
+    /// the GUI thread can ask at any time.
+    bool hasStoredCredentials() const;
 
     /// GET /index.php?page=dapi[&json=1]&<params>[&user_id&api_key] (`json=1` only for a JSON
     /// booru; an XML booru's reply is converted to the JSON shape). Credentials come from

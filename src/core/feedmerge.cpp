@@ -2,6 +2,8 @@
 
 #include "core/postkey.h"
 
+#include <QRegularExpression>
+
 #include <algorithm>
 
 namespace panbooru::core
@@ -14,6 +16,28 @@ FeedOrder feedOrder(const QString &sort)
     if (sort == QLatin1String("Oldest"))
         return FeedOrder::Oldest;
     return FeedOrder::Turns;
+}
+
+FeedOrder feedOrder(const QString &query, const QString &sort)
+{
+    static const QRegularExpression space(QStringLiteral("\\s+"));
+    static const QLatin1String key("sort:");
+    std::optional<FeedOrder> asked;
+    if (sort != QLatin1String("Newest")) // sends no term
+        asked = feedOrder(sort);
+    for (const QString &term : query.toLower().split(space, Qt::SkipEmptyParts)) {
+        if (!term.startsWith(key))
+            continue;
+        const QString by = term.sliced(key.size());
+        const FeedOrder typed = by == QLatin1String("id:asc") ? FeedOrder::Oldest
+                                : by == QLatin1String("id") || by == QLatin1String("id:desc")
+                                    ? FeedOrder::Newest
+                                    : FeedOrder::Turns;
+        if (asked.value_or(typed) != typed)
+            return FeedOrder::Turns;
+        asked = typed;
+    }
+    return asked.value_or(FeedOrder::Newest);
 }
 
 FeedMerge::FeedMerge(const QStringList &boorus, FeedOrder order, int pageSize)

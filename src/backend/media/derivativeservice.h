@@ -86,6 +86,7 @@ private:
         Done done;
         Recipe recipe = Recipe::None; ///< for the failure log
         std::function<void(const QUrl &)> stream;
+        std::function<void(qint64, qint64)> progress;
     };
     /// A raw remote download that can already be played while it runs.
     struct Stream {
@@ -100,6 +101,8 @@ private:
     void parkVideo(const QString &key);
     /// Hands the flight's stream URL to each of `ids` that asked for one (once per waiter).
     void offerStream(const QString &key, const QList<quint64> &ids);
+    /// Tells everyone who waits for the flight now, those who joined it later too.
+    void reportProgress(const QString &key, qint64 got, qint64 total);
     void begin(quint64 id, const Request &req);
     void execute(const std::shared_ptr<Plan> &plan, const QString &key);
     void renderLocal(const std::shared_ptr<Plan> &plan, const QString &key);
@@ -118,7 +121,6 @@ private:
     QHash<QString, QString> m_live;           ///< identity -> flight new requests may join
     quint64 m_flightSeq = 0;
     QHash<QString, std::shared_ptr<std::atomic_bool>> m_abort;
-    QHash<QString, std::function<void(qint64, qint64)>> m_progress;
     QHash<QString, Stream> m_streams;         ///< flight key -> stream of its raw download
     struct Video {
         QString file; ///< final path in the cache

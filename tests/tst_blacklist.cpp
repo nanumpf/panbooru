@@ -117,6 +117,29 @@ private slots:
         QCOMPARE(tilde.skipped, QStringList{"blood"});
     }
 
+    // One alternative of an OR group says nothing about the posts the others find.
+    void upstreamAlternatives()
+    {
+        const BlacklistList list{{"gore"}, {"explicit"}};
+        const QStringList both{"-gore", "-rating:explicit"};
+        for (const char *query :
+             {"{cat ~ -gore}", "{cat ~ -gore ~ dog}", "~cat ~-gore", "{rating:general ~ cat}",
+              "{cat ~ -rating:explicit}", "~cat ~rating:general", "{cat ~-gore"}) {
+            const UpstreamTerms t = upstreamTerms(list, query, {}, false);
+            QVERIFY2(t.terms == both, query);
+            QVERIFY2(t.skipped.isEmpty(), query);
+        }
+        // Asked for by name: the query wins, for that rating only.
+        UpstreamTerms t =
+            upstreamTerms({{}, {"explicit", "questionable"}}, "{rating:e ~ cat}", {}, false);
+        QCOMPARE(t.terms, QStringList{"-rating:questionable"});
+        QCOMPARE(t.skipped, QStringList{"rating:explicit"});
+        // A group of one term is that term.
+        t = upstreamTerms(list, "{-gore} {rating:general}", {}, false);
+        QVERIFY(t.terms.isEmpty());
+        QVERIFY(t.skipped.isEmpty());
+    }
+
     void upstreamRatings()
     {
         const BlacklistList list{{"gore"}, {"explicit", "questionable"}};

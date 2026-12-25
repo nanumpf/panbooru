@@ -15,7 +15,7 @@ follow. They use abstract placeholder art, never library content.
 |---|---|---|---|
 | [For you](for-you.md) | Not started | A shelf at the top of a blank New search view, grouped as artists, characters, tag combinations and "from your albums". Every card gives one reason ("You've saved 41 posts by wlop"). Scored by how much more often you save a tag than Gelbooru has it, weighted toward recent saves. | 5 |
 | [Visual search](visual-search.md) | Not started | A "Similar" card in the viewer panel and a Similar view. Quiet album suggestions and dropping an image to search by it. ONNX Runtime on a low-priority worker; brute-force search over fp16 vectors. | 9 |
-| [Find on Gelbooru](../superpowers/specs/2026-12-22-find-on-gelbooru-design.md) | Design, waiting for approval | Drop or paste an image to find its Gelbooru post: first by the exact file, then through SauceNAO with your own key. | 6 |
+| [Find on Gelbooru](../superpowers/specs/2026-12-22-find-on-gelbooru-design.md) | Built (25 December 2026) | Drop or paste an image to find its Gelbooru post: first by the exact file, then through SauceNAO with your own key. Recent posts are missing from SauceNAO and found only by the exact file; heavy crops and screenshots are not found. | 6 |
 | [Search field](search-field.md) | Partly built: colored tags and OR groups. Live count and zero-result hints are left. | Tags colored by category as plain text (no pills). A live count beside the query. For zero results, "No posts" in the count plus a wavy underline on the tag that causes it, with a hover explanation. | 6 |
 | [Command palette](command-palette.md) | Not started | Cmd+K over views (open and recently closed), albums (Tab searches inside one), saved searches, settings and context actions. `>` filters to actions; shortcut caps follow the user's bindings. | 5 |
 | [View lineage](view-lineage.md) | Not started | Children are indented under their parent, and connecting lines show only while a family is hovered. Close branch, Close others and "close stale views". Closing a parent moves its children up. | 4 |
@@ -96,7 +96,8 @@ Found independent of any feature. Two are fixed; the other four are still real (
 
 - **Cmd+K** belongs to the command palette. View lineage's "Go to view" becomes the palette's
   Views section.
-- Several designs need **new hosts** in the destination policy (SauceNAO; Hugging Face for model
+- SauceNAO has its own request kind that reaches one address ([Find on
+  Gelbooru](../superpowers/specs/2026-12-22-find-on-gelbooru-design.md)). Other designs still need **new hosts** in the destination policy (Hugging Face for model
   downloads, which redirects to a CDN). Decide once: allow one rechecked redirect hop, or host the
   pinned model files ourselves.
 - **ONNX Runtime** is shared by visual search and the local tagger: one dependency, one worker, one

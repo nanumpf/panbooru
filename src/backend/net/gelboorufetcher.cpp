@@ -36,8 +36,11 @@ qint64 parseRetryAfter(const QByteArray &value)
     if (ok) {
         ms = seconds * 1000;
     } else {
-        const QDateTime when = QDateTime::fromString(QString::fromLatin1(value.trimmed()),
-                                                     Qt::RFC2822Date);
+        // An HTTP date is always in "GMT", which Qt reads only as an offset.
+        QString date = QString::fromLatin1(value.trimmed());
+        if (date.endsWith(QLatin1String("GMT")))
+            date.replace(date.size() - 3, 3, QStringLiteral("+0000"));
+        const QDateTime when = QDateTime::fromString(date, Qt::RFC2822Date);
         if (when.isValid())
             ms = when.toMSecsSinceEpoch() - nowMs();
     }
@@ -139,6 +142,11 @@ void GelbooruFetcher::warm(QNetworkAccessManager *nam)
     request.setRawHeader("Range", "bytes=0-0");
     QNetworkReply *reply = nam->get(request);
     connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+    // A server without range support sends the whole file: not for one byte.
+    connect(reply, &QNetworkReply::readyRead, reply, [reply] {
+        if (reply->bytesAvailable() > 1)
+            reply->abort();
+    });
 }
 
 void GelbooruFetcher::mediaReceived(QNetworkAccessManager *nam, qint64 bytes)

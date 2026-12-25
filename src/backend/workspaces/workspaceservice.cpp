@@ -13,6 +13,7 @@
 #include <QUuid>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace panbooru::backend
 {
@@ -58,12 +59,17 @@ template <class F> void runDb(Backend &backend, QObject *context, Reply reply, F
                      [out, reply = std::move(reply)] { reply(*out); });
 }
 
-/// The checkpoint's posts were handed out by the source service in an earlier run, with their
-/// ratings; remembering them lets restored remote thumbnails through the safe-mode media gate
-/// (docs/SAFE-MODE-PLAN.md). A post without a General rating stays unsafe.
+/// The checkpoint's posts, those of closed views too, were handed out by the source service in an
+/// earlier run, with their ratings; remembering them lets restored remote thumbnails through the
+/// safe-mode media gate (docs/SAFE-MODE-PLAN.md). A post without a General rating stays unsafe.
 void rememberCheckpointRatings(RatingRegistry &ratings, const QJsonValue &checkpoint)
 {
-    for (const QJsonValue &view : checkpoint.toObject().value("views").toArray()) {
+    QJsonArray views = checkpoint.toObject().value("views").toArray();
+    // Last closed first, and the last rating remembered wins: older ones go before newer ones. A
+    // closed album has no view.
+    for (const QJsonValue &closed : checkpoint.toObject().value("closed").toArray())
+        views.prepend(closed.toObject().value("view"));
+    for (const QJsonValue &view : std::as_const(views)) {
         for (const QJsonValue &item : view.toObject().value("posts").toArray()) {
             const QJsonObject post = item.toObject();
             const QString rating = post.value("rating").toString();

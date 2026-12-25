@@ -94,6 +94,16 @@ private slots:
                  (TagMatch{How::Qualifier, "saber_(fate)"}));
         QCOMPARE(pickTagMatch("saber_(fate)", "general", false, bare), missing());
     }
+    void qualifierIgnoresCase()
+    {
+        QCOMPARE(pickTagMatch("Saber", "character", false, {{"saber_(fate)", "character", 1}}),
+                 (TagMatch{How::Qualifier, "saber_(fate)"}));
+        QCOMPARE(pickTagMatch("Saber_(Fate)", "character", false, {{"saber", "character", 1}}),
+                 (TagMatch{How::Qualifier, "saber"}));
+        QCOMPARE(pickTagMatch("Saber_(Fate)", "character", false,
+                              {{"saber_(weapon)", "character", 1}}),
+                 missing());
+    }
     void qualifierNeedsKnownCategory()
     {
         const QList<TagCandidate> one = {{"saber_(fate)", "", 9}};
@@ -197,6 +207,12 @@ private slots:
             QVERIFY2(everyPostHas(query, names), query);
         for (const char *query : {"", "c", "-a", "{a ~ c}", "{a ~ -b}", "a*", "{a ~ b", "rating:a"})
             QVERIFY2(!everyPostHas(query, names), query);
+    }
+    void excludedOnEveryPost()
+    {
+        QCOMPARE(excludedTags("a -B {c ~ -d ~ e} ~-f ~g {-h} -rating:general"),
+                 (QSet<QString>{"b", "h", "rating:general"}));
+        QVERIFY(excludedTags("-a {b ~ c").isEmpty());
     }
     void applyBroken()
     {

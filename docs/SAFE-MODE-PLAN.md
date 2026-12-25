@@ -73,7 +73,8 @@ stores the rating it was given.
 - **Rating registry** (`src/backend/ratingregistry.{h,cpp}`, `backend.ratings()`): remote media refs
   are opaque URLs, so the source service remembers the rating of every post and `r:` ref it hands
   out (bounded, thread-safe; unknown = unsafe). Claiming a workspace also seeds it from the posts
-  stored in the checkpoint, so restored thumbnails still load after a restart.
+  stored in the checkpoint, closed views included, so restored thumbnails still load after a
+  restart.
 - **Switching workspaces** already tears down and rebuilds the views. With safe mode the switch also:
   updates `SafeMode`, cancels in-flight source searches and prefetches, clears the QML pixmap cache
   for media URLs (or bumps a generation in `Api.image`), then emits `changed("albums" | "items" |
@@ -96,8 +97,13 @@ posts. There is no mid-session flip to clean up.
   suggested.
 - Every display caller sets `safeOnly = backend.safeMode()`: the Favorites page, album pages,
   saved-search content and collection-view search.
-- Collection imports and jobs don't set it. They write to the library rather than show it, so a
-  safe workspace can still run an import, and its results show according to these rules.
+- Collection imports and jobs that add posts don't set it. They write to the library rather than
+  show it, so a safe workspace can still run an import, and its results show according to these
+  rules.
+- Collection imports that remove posts (Explore's select all, then the heart) do: queued in a safe
+  workspace, they search for General posts only, and drop every reply and saved item that is not
+  General. The import row keeps the flag (`collection_imports.safe`), so one resumed under another
+  workspace still removes only what was visible.
 
 ### Albums (`library/album.cpp`, `albumservice.cpp`)
 
@@ -112,7 +118,7 @@ In a safe workspace:
 | Stored cover slots | A slot that points at an unsafe item shows as `null`. If no stored slot survives, fall back to safe first items |
 | `albumLookup`, `albumMemberships`, album picker, QuickAlbum choices | Unmarked albums left out; unsafe items have no memberships |
 | Pin order | Worked out over the visible albums. Hidden albums keep their stored `pin_order` |
-| Create album | Created with `show_in_safe_mode = 1`: an album made in a safe workspace is meant to be seen there. Created anywhere else it gets `0` |
+| Create album | Created with `show_in_safe_mode = 1`: an album made in a safe workspace is meant to be seen there, also one made by importing a download folder. Created anywhere else it gets `0` |
 | Delete album | Only visible albums can be deleted. Deleting releases hidden members too, so in a safe workspace the confirm dialog says so in one generic sentence (no count of hidden posts) |
 | Marking | Not possible in a safe workspace (that would be a way to reveal albums) |
 
@@ -156,7 +162,9 @@ changes stored covers.
   without calling Gelbooru. Otherwise `compileRatingTags` adds `rating:general`, so Gelbooru does
   the filtering and pages stay full.
 - **Post-filter.** After normalizing, drop any post that isn't safe. This catches query syntax we
-  didn't think of; a page can come back short, which the gallery already handles.
+  didn't think of; a page can come back short, which the gallery already handles (the reply's
+  `fetched` is the page's size before the drops). A post whose file is saved, from any booru, under
+  a stricter rating than General is dropped too, also when it is General on Gelbooru by now.
 - **Single post** (`GET /api/source/gelbooru/posts/:id`, used for deep links and workspace
   restore): an unsafe post returns `404`.
 - **Remote media refs.** `SourceService` records the rating of every `r:` ref it hands out, in a
@@ -240,5 +248,5 @@ Phases 2 and 3 are independent and can run in parallel after phase 1.
 - Fail-closed before the first claim is done by the app at boot, not by the `Backend` default.
 - The delete-album dialog doesn't show a count of hidden members (that would hint at hidden
   content); it carries one generic sentence instead.
-- The legacy importer accepts a legacy database without the three new columns; copied rows take
-  the defaults.
+- The legacy importer accepts a legacy database without the columns added since the legacy schema
+  (migration 1); copied rows take the defaults.

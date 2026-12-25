@@ -280,9 +280,9 @@ void SourceService::annotate(const QString &booru, const QList<gelbooru::Post> &
     // Keys whose item is that very post (not the same file from another booru): only those take
     // this page's preview URL into their snapshot.
     auto ownItem = std::make_shared<QSet<QString>>();
-    // In a safe workspace: keys whose file is saved from another booru under a rating other than
-    // General. The media layer would refuse that item, and a post any copy of which fails safe
-    // mode is left out.
+    // In a safe workspace: keys whose file is saved, from this or another booru, under a rating
+    // other than General. The media layer would refuse that item, and a post any copy of which
+    // fails safe mode is left out.
     auto unsafeCopy = std::make_shared<QSet<QString>>();
     const bool safe = backend().safeMode();
     Backend *be = &backend();
@@ -380,7 +380,7 @@ void SourceService::annotate(const QString &booru, const QList<gelbooru::Post> &
                 return;
             const QSet<QString> safeItems = library::safeItemIds(db, items);
             for (auto it = saved->cbegin(); it != saved->cend(); ++it)
-                if (!ownItem->contains(it.key()) && !safeItems.contains(*it))
+                if (!safeItems.contains(*it))
                     unsafeCopy->insert(it.key());
         },
         this, finish);
@@ -449,10 +449,12 @@ void SourceService::searchPosts(const QString &id, const QString &query, const Q
                 reply(failureFor(u));
                 return;
             }
+            const QList<gelbooru::Post> page = gelbooru::normalizePosts(u.json);
             const auto total = gelbooru::totalCount(u.json);
-            annotate(core::kGelbooru, gelbooru::normalizePosts(u.json),
-                     [reply, total](QJsonArray posts) {
-                         QJsonObject data{{"posts", posts}};
+            // A safe workspace may leave posts out: the page's own size says whether it was full.
+            annotate(core::kGelbooru, page,
+                     [reply, total, fetched = page.size()](QJsonArray posts) {
+                         QJsonObject data{{"posts", posts}, {"fetched", qint64(fetched)}};
                          if (total)
                              data.insert(QStringLiteral("total"), *total);
                          reply(Result::success(data));
@@ -511,7 +513,7 @@ struct SourceService::MatchedSearch {
     Reply reply;
     std::function<bool()> wanted;
     TagMatcher::Matches blacklistMatches; ///< of the blacklist's tags, the known ones
-    QStringList unknownBlacklist;         ///< its tags without one
+    QStringList unknownBlacklist;         ///< its tags to look up: without one, or an old one
 
     bool abandoned() const { return wanted && !wanted(); }
 };
@@ -598,14 +600,21 @@ void SourceService::searchMatchedOn(const QString &id, const QString &query,
     m_tagMatcher.cached(
         id, names + blacklistNames, this,
         [this, search, names, blacklistNames, send](const TagMatcher::Matches &known,
-                                                    const QStringList &) {
+                                                    const QStringList &,
+                                                    const TagMatcher::Matches &stale) {
             if (search->abandoned())
                 return;
             for (const QString &tag : blacklistNames) {
-                if (const auto it = known.constFind(tag); it != known.constEnd())
-                    search->blacklistMatches.insert(tag, *it);
-                else
+                // Nothing waits for these, so a match past its age goes on hiding posts until the
+                // lookup after this search replaces it.
+                if (const auto old = stale.constFind(tag); old != stale.constEnd()) {
+                    search->blacklistMatches.insert(tag, *old);
                     search->unknownBlacklist.append(tag);
+                } else if (const auto it = known.constFind(tag); it != known.constEnd()) {
+                    search->blacklistMatches.insert(tag, *it);
+                } else {
+                    search->unknownBlacklist.append(tag);
+                }
             }
             QStringList unknown;
             for (const QString &name : names)

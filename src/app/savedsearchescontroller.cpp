@@ -4,6 +4,7 @@
 #include "backend/library/albumservice.h"
 #include "backend/source/sourceservice.h"
 #include "backendaccess.h"
+#include "core/exploresearch.h"
 #include "removalscontroller.h"
 
 #include <QJsonArray>
@@ -99,6 +100,13 @@ void SavedSearchesController::createSaved(const QVariantMap &body, const QJSValu
     createSaved(body, library::jsDone(this, callback));
 }
 
+QVariantMap SavedSearchesController::viewBody(const QVariantMap &view) const
+{
+    using namespace panbooru::core;
+    return savedSearchPayload(view.value("query").toString(), viewFilters(view), viewMulti(view),
+                              viewLeftOut(view));
+}
+
 void SavedSearchesController::update(const QString &id, const QVariantMap &body, Done done)
 {
     albumService()->updateSavedSearch(id, optionalField(body, "name"), optionalField(body, "type"),
@@ -174,17 +182,19 @@ void SavedSearchesController::loadPage(const QJSValue &callback)
     loadPage(library::jsDone(this, callback));
 }
 
-void SavedSearchesController::loadPreview(const QString &query, const QStringList &ratings,
-                                          std::function<void(const QVariantList &)> done,
-                                          const QString &booru)
+void SavedSearchesController::loadPreview(const QVariantMap &search,
+                                          std::function<void(const QVariantList &)> done)
 {
+    const panbooru::core::SearchFilters filters = panbooru::core::filtersFromMap(search);
+    const QString query =
+        panbooru::core::upstreamQuery(search.value("query").toString(), filters);
     QStringList lower;
-    for (const QString &rating : ratings)
+    for (const QString &rating : filters.rating)
         lower.append(rating.toLower());
     auto *source = service<backend::SourceService>();
     if (!source)
         return;
-    source->searchOn(booru, query, lower, 0, std::nullopt,
+    source->searchOn(filters.booru, query, lower, 0, std::nullopt,
                      replyOn(this, [done = std::move(done)](const Result &r) {
                  QVariantList picks;
                  if (r.ok) {
@@ -196,28 +206,31 @@ void SavedSearchesController::loadPreview(const QString &query, const QStringLis
                              continue;
                          seen.append(id);
                          const QString ref = p.value("mediaRef").toString();
-                         picks.append(QVariantMap{
+                         QVariantMap pick{
                              {"itemId", id},
                              {"src", ref.isEmpty() ? QVariant()
                                                    : QVariant(QStringLiteral("/api/media/") + ref
                                                               + QStringLiteral("?recipe=thumb"))},
                              {"available", !ref.isEmpty()},
-                             {"tags", p.value("tags").toArray().toVariantList()}});
+                             {"tags", p.value("tags").toArray().toVariantList()}};
+                         // What the download sheet's example file names are made of.
+                         for (const char *key :
+                              {"id", "mediaType", "md5", "rating", "score", "width", "height"})
+                             if (p.contains(QLatin1String(key)))
+                                 pick.insert(QLatin1String(key),
+                                             p.value(QLatin1String(key)).toVariant());
+                         picks.append(pick);
                      }
                  }
                  done(picks);
              }));
 }
 
-void SavedSearchesController::loadPreview(const QString &query, const QStringList &ratings,
-                                          const QJSValue &callback, const QString &booru)
+void SavedSearchesController::loadPreview(const QVariantMap &search, const QJSValue &callback)
 {
-    loadPreview(
-        query, ratings,
-        [this, callback](const QVariantList &picks) {
-            library::callJs(this, callback, {QVariant(picks)});
-        },
-        booru);
+    loadPreview(search, [this, callback](const QVariantList &picks) {
+        library::callJs(this, callback, {QVariant(picks)});
+    });
 }
 
 backend::AlbumService *SavedSearchesController::albumService() const

@@ -266,6 +266,11 @@ class TstSearchBar : public QObject
     {
         QTest::keyClick(item->window(), k, modifiers);
     }
+    static void typeText(QQuickItem *item, const char *text)
+    {
+        for (; *text; ++text)
+            QTest::keyClick(item->window(), *text);
+    }
     // ---- motion ---
 
     QObject *motion() { return m_engine->singletonInstance<QObject *>("Panbooru", "Motion"); }
@@ -901,6 +906,227 @@ private slots:
             QVERIFY(r->property("fieldFocused").toBool());
             QCOMPARE(released.size(), 2);
         }
+    }
+
+    // ---- typing in the query ----
+
+    // G48: a date: or rating: token is taken when a space or Enter ends it, also one typed before
+    // other tags. What is typed next goes on where the token was.
+    void tokenTypedBeforeATagIsTakenWhole()
+    {
+        QQuickItem *r = row();
+        auto *input = r->property("inputItem").value<QQuickItem *>();
+        const auto draft = [r] { return r->property("draft").toString().simplified(); };
+        const auto typeAfterCat = [&](const char *token) {
+            QVERIFY(QMetaObject::invokeMethod(
+                r, "reset", Q_ARG(QVariant, "cat dog"), Q_ARG(QVariant, QVariantMap()),
+                Q_ARG(QVariant, (QVariantMap{{"from", ""}, {"to", ""}}))));
+            input->forceActiveFocus();
+            QVERIFY(input->hasActiveFocus());
+            input->setProperty("cursorPosition", 3);
+            typeText(r, token);
+        };
+        typeAfterCat(" date:2024-01-05 ");
+        QCOMPARE(draft(), QString("cat dog"));
+        QCOMPARE(r->property("draftFrom").toString(), QString("2024-01-05"));
+        QCOMPARE(r->property("draftTo").toString(), QString("2024-01-05"));
+        typeText(r, "bird ");
+        QCOMPARE(draft(), QString("cat bird dog"));
+
+        typeAfterCat(" rating:g ");
+        QCOMPARE(draft(), QString("cat dog"));
+        QCOMPARE(list(r, "draftRating"), QStringList{"General"});
+        typeText(r, "bird ");
+        QCOMPARE(draft(), QString("cat bird dog"));
+    }
+
+    // G48: Search or Enter takes the token the caret is still at the end of, also before other tags.
+    void enterTakesATokenBeforeATag()
+    {
+        QQuickItem *r = row();
+        auto *input = r->property("inputItem").value<QQuickItem *>();
+        QSignalSpy searches(r, SIGNAL(search(QString,QVariant)));
+        QVERIFY(QMetaObject::invokeMethod(
+            r, "reset", Q_ARG(QVariant, "cat dog"), Q_ARG(QVariant, QVariantMap()),
+            Q_ARG(QVariant, (QVariantMap{{"from", ""}, {"to", ""}}))));
+        input->forceActiveFocus();
+        input->setProperty("cursorPosition", 3);
+        typeText(r, " rating:g date:2024-01-05");
+        QCOMPARE(r->property("draft").toString(), QString("cat date:2024-01-05 dog"));
+        QCOMPARE(r->property("draftFrom").toString(), QString());
+        key(r, Qt::Key_Return);
+        QCOMPARE(searches.count(), 1);
+        QCOMPARE(searches[0][0].toString(), QString("cat dog"));
+        QVariant filters = searches[0][1];
+        if (filters.metaType() == QMetaType::fromType<QJSValue>())
+            filters = filters.value<QJSValue>().toVariant();
+        QCOMPARE(filters.toMap().value("postedFrom").toString(), QString("2024-01-05"));
+        QCOMPARE(filters.toMap().value("rating").toStringList(), QStringList{"General"});
+
+        // At the end of the text too.
+        input->forceActiveFocus();
+        input->setProperty("cursorPosition", input->property("length"));
+        typeText(r, " date:2024");
+        key(r, Qt::Key_Return);
+        QCOMPARE(searches.count(), 2);
+        QCOMPARE(searches[1][0].toString(), QString("cat dog"));
+        QCOMPARE(r->property("draftTo").toString(), QString("2024-12-31"));
+    }
+
+    // G48: a rating: token that came with the query stays in it when only the order changes, also with
+    // the caret at its end. Moved into a narrowed Rating filter it would widen the search.
+    void searchKeepsALoadedRatingToken()
+    {
+        QQuickItem *r = row();
+        auto *input = r->property("inputItem").value<QQuickItem *>();
+        QSignalSpy searches(r, SIGNAL(search(QString,QVariant)));
+        const QString query = "cat rating:g dog";
+        const QStringList ratings{"General", "Sensitive"};
+        for (const int caret : {0, 12, 16}) {
+            QVERIFY(QMetaObject::invokeMethod(
+                r, "reset", Q_ARG(QVariant, query),
+                Q_ARG(QVariant, (QVariantMap{{"rating", ratings}, {"media", QVariantList{}},
+                                             {"sort", "Newest"}})),
+                Q_ARG(QVariant, (QVariantMap{{"from", ""}, {"to", ""}}))));
+            input->setProperty("cursorPosition", caret);
+            searches.clear();
+            call(r, "pickOrder", "Oldest");
+            QCOMPARE(searches.count(), 1);
+            QCOMPARE(searches[0][0].toString(), query);
+            QCOMPARE(plain(searches[0][1]).toMap().value("rating").toStringList(), ratings);
+        }
+    }
+
+    // G49: on many Mac keyboard layouts (German, French, Spanish) `{` is typed with Option.
+    void braceTypedWithOptionOpensAGroup()
+    {
+        QQuickItem *r = row();
+        auto *input = r->property("inputItem").value<QQuickItem *>();
+        input->forceActiveFocus();
+        QVERIFY(input->hasActiveFocus());
+        for (const Qt::KeyboardModifiers modifiers : {Qt::NoModifier, Qt::AltModifier}) {
+            const auto brace = [&] {
+                QTest::sendKeyEvent(QTest::Click, r->window(), Qt::Key_BraceLeft, QString("{"),
+                                    modifiers);
+            };
+            const auto load = [r](const char *query) {
+                QVERIFY(QMetaObject::invokeMethod(r, "reset", Q_ARG(QVariant, query),
+                                                  Q_ARG(QVariant, QVariantMap()),
+                                                  Q_ARG(QVariant, QVariantMap())));
+            };
+            load("cat dog");
+            QVERIFY(QMetaObject::invokeMethod(input, "selectAll"));
+            brace();
+            QCOMPARE(r->property("draft").toString().trimmed(), QString("{cat ~ dog}"));
+            load("");
+            brace();
+            QCOMPARE(r->property("draft").toString(), QString("{ ~ }"));
+        }
+    }
+
+    // G50: a suggestion replaces the tag it was made for, not one the caret moved to since.
+    void suggestionsStayWithTheirTag()
+    {
+        // As the page: suggestions follow the term the row asks for.
+        QQuickItem *r = one(window("SearchRow { objectName: 'row'; x: 10; y: 10; width: 860\n"
+                                   "  defaultBooru: 'gelbooru'; booru: 'gelbooru'\n"
+                                   "  onQueryEdited: (value, term) => suggestions = term === 'dog_e'\n"
+                                   "      ? [{ name: 'dog_ears', category: 'general', count: 1 }] : [] }")
+                                ->contentItem(),
+                            "row");
+        auto *input = r->property("inputItem").value<QQuickItem *>();
+        input->forceActiveFocus();
+        typeText(r, "cat dog_e");
+        QVERIFY(r->property("suggestOpen").toBool());
+        // The caret moves with every key too: the list stays open meanwhile.
+        QSignalSpy toggled(r, SIGNAL(suggestOpenChanged()));
+        key(r, Qt::Key_Backspace);
+        typeText(r, "e");
+        QVERIFY(r->property("suggestOpen").toBool());
+        QCOMPARE(toggled.count(), 2); // no suggestions for `dog_`
+        input->setProperty("cursorPosition", 1); // a click into `cat`
+        QCoreApplication::processEvents();
+        key(r, Qt::Key_Tab);
+        const QStringList tags =
+            r->property("draft").toString().split(' ', Qt::SkipEmptyParts);
+        QVERIFY2(tags.contains("cat"), qPrintable(tags.join(' ')));
+    }
+
+    // G51: a date typed halfway stays in its view: another view's Posted shows that view's days.
+    void unfinishedDateGoesWithItsView()
+    {
+        pin({"posted"});
+        QQuickItem *r = listRow();
+        QVERIFY(QMetaObject::invokeMethod(r, "openItem", Q_ARG(QVariant, "posted")));
+        QObject *pop = popup(r, "postedItemPop");
+        QTRY_VERIFY(opened(pop));
+        QQuickItem *from = named(contentOf(pop), "From day");
+        from->forceActiveFocus();
+        typeText(r, "2024-1");
+        QCOMPARE(from->property("text").toString(), QString("2024-1"));
+        QCOMPARE(r->property("draftFrom").toString(), QString());
+        QVERIFY(QMetaObject::invokeMethod(pop, "close"));
+        QTRY_VERIFY(!pop->property("visible").toBool());
+
+        // The page shows another view, without dates.
+        r->setProperty("viewKey", "other");
+        QVERIFY(QMetaObject::invokeMethod(
+            r, "reset", Q_ARG(QVariant, "dog"), Q_ARG(QVariant, QVariantMap()),
+            Q_ARG(QVariant, (QVariantMap{{"from", ""}, {"to", ""}}))));
+        QVERIFY(QMetaObject::invokeMethod(r, "openItem", Q_ARG(QVariant, "posted")));
+        QTRY_VERIFY(opened(pop));
+        QCOMPARE(named(contentOf(pop), "From day")->property("text").toString(), QString());
+    }
+
+    // G51: a quick range or Clear dates replaces text that never became a day, also when the draft
+    // has those days already.
+    void unfinishedDateGoesWithTheDates()
+    {
+        pin({"posted"});
+        QQuickItem *r = listRow();
+        QVERIFY(QMetaObject::invokeMethod(r, "openItem", Q_ARG(QVariant, "posted")));
+        QObject *pop = popup(r, "postedItemPop");
+        QTRY_VERIFY(opened(pop));
+        QQuickItem *to = named(contentOf(pop), "To day");
+        QQuickItem *today = named(contentOf(pop), "Today");
+        QVERIFY(to && today);
+        const QString day = r->property("today").toString();
+        for (int i = 0; i < 2; ++i) {
+            QVERIFY(QMetaObject::invokeMethod(today, "pick"));
+            QCOMPARE(to->property("text").toString(), day);
+            to->forceActiveFocus();
+            QVERIFY(QMetaObject::invokeMethod(to, "selectAll"));
+            typeText(r, "2024-1");
+            QCOMPARE(r->property("draftTo").toString(), day);
+        }
+        QQuickItem *clear = named(contentOf(pop), "Clear dates");
+        QVERIFY(clear);
+        QVERIFY(QMetaObject::invokeMethod(clear, "clicked"));
+        QCOMPARE(r->property("draftTo").toString(), QString());
+        QCOMPARE(to->property("text").toString(), QString());
+    }
+
+    // G51: the day fields stop at today, also when the range ends today already.
+    void futureDayBecomesToday()
+    {
+        pin({"posted"});
+        QQuickItem *r = listRow();
+        QVERIFY(QMetaObject::invokeMethod(r, "openItem", Q_ARG(QVariant, "posted")));
+        QObject *pop = popup(r, "postedItemPop");
+        QTRY_VERIFY(opened(pop));
+        QQuickItem *to = named(contentOf(pop), "To day");
+        const auto type = [&](const char *day) {
+            to->forceActiveFocus();
+            QVERIFY(QMetaObject::invokeMethod(to, "selectAll"));
+            typeText(r, day);
+        };
+        const QString today = r->property("today").toString();
+        type("2099-01-01");
+        QCOMPARE(r->property("draftTo").toString(), today);
+        QCOMPARE(to->property("text").toString(), today);
+        type("2099-01-01");
+        QCOMPARE(r->property("draftTo").toString(), today);
+        QCOMPARE(to->property("text").toString(), today);
     }
 
     // So does picking another booru, from its item's menu and from the list. The page searches after

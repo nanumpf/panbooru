@@ -41,7 +41,9 @@ ColumnLayout {
         textFormat: Text.PlainText
         Layout.fillWidth: true
         Layout.bottomMargin: 8
-        text: qsTr("Drop or paste an image to find its Gelbooru post. If Gelbooru doesn't have the exact file, a small copy goes to SauceNAO, a separate service. Without a key, no image is sent.")
+        text: (Shell.compact ? qsTr("Find on Gelbooru, in the menu of a post from another booru, finds its Gelbooru post.")
+                             : qsTr("Drop or paste an image to find its Gelbooru post."))
+              + " " + qsTr("If Gelbooru doesn't have the exact file, a small copy goes to SauceNAO, a separate service. Without a key, no image is sent.")
         color: Theme.textMuted
         font.pixelSize: Theme.fontSize
         wrapMode: Text.Wrap

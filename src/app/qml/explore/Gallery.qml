@@ -80,7 +80,7 @@ Item {
     readonly property alias flick: list
     readonly property alias rows: rowsModel
     readonly property int rowCount: rowsModel.count
-    readonly property var selection: (Selection.revision, Selection.snapshot(selectionKey))
+    readonly property var selection: Selection.revision >= 0 ? Selection.snapshot(selectionKey) : ({})
     readonly property bool selecting: selection.active
     readonly property int selectedCount: (Selection.revision, selectedPosts().length)
     property alias picker: albumPicker
@@ -104,6 +104,7 @@ Item {
     property int _appliedCount: 0
     property string _appliedFirst: ""
     property string _appliedLast: ""
+    property var _appliedIds: []            // library galleries: see _continues
 
     JustifiedRowsModel {
         id: rowsModel
@@ -155,6 +156,14 @@ Item {
         _relayouting = false;
     }
 
+    /// Whether `list` is what is shown, perhaps with more posts after it. A feed only grows at its
+    /// end, so its ends say so; a collection can be put in another order between them.
+    function _continues(list) {
+        return _appliedCount > 0 && list.length >= _appliedCount && list[0].id === _appliedFirst
+            && list[_appliedCount - 1].id === _appliedLast
+            && (!library || _appliedIds.every((id, i) => list[i].id === id));
+    }
+
     function _syncPosts() {
         const list = posts || [];
         const n = list.length;
@@ -162,8 +171,8 @@ Item {
         if (n === 0) {
             if (_appliedCount > 0)
                 rowsModel.clear();
-        } else if (_appliedCount > 0 && n >= _appliedCount && list[0].id === _appliedFirst
-                   && list[_appliedCount - 1].id === _appliedLast) {
+            _resizeAnchor = null;
+        } else if (_continues(list)) {
             if (n > _appliedCount)
                 rowsModel.appendPosts(list.slice(_appliedCount));
         } else {
@@ -171,6 +180,7 @@ Item {
             // New posts take the current geometry, not one a relayout has yet to apply.
             rowsModel.setGeometry(layoutWidth, rowHeight);
             rowsModel.posts = list;
+            _resizeAnchor = null;
             if (anchor)
                 restoreAnchor(anchor);
         }
@@ -179,10 +189,13 @@ Item {
         _appliedCount = n;
         _appliedFirst = n > 0 ? list[0].id : "";
         _appliedLast = n > 0 ? list[n - 1].id : "";
+        _appliedIds = library ? orderedIds() : [];
         if (n > 0 && selection.allQuery)
             Selection.adoptLoaded(selectionKey, orderedIds());
-        if (n > 0 && source === "gelbooru")
-            Favorites.sync(ViewerSupport.actIds(list.slice(Math.max(0, n - 200))));
+        // A feed grows by pages; a collection comes whole.
+        if (n > 0)
+            Favorites.sync(library ? list.map(p => Favorites.keyOf(p))
+                                   : ViewerSupport.actIds(list.slice(Math.max(0, n - 200))));
         _checkPreload();
     }
 
@@ -385,11 +398,19 @@ Item {
     // ---- actions ----
 
     function toggleFavorite(post) {
+        // Every post here is a favorite, known by its own id.
+        if (favoritesScope) {
+            Favorites.removeItems([post.id], function (failed) {
+                if (failed > 0)
+                    root.notify(qsTr("Favorites could not be updated."));
+                else
+                    root.postsRemoved([post.id]);
+            });
+            return;
+        }
         Favorites.toggle(post, function (result) {
             if (result === "failed")
                 root.notify(qsTr("Favorites could not be updated."));
-            if (result !== "failed" && root.favoritesScope && result === "remove")
-                root.postsRemoved([post.id]);
         });
     }
 
@@ -436,12 +457,16 @@ Item {
             bulkImport.start(body);
             return;
         }
-        Favorites.bulk(selectedPosts(), function (failed) {
+        const done = function (failed) {
             if (failed > 0)
                 root.notify(qsTr("Favorites could not be updated."));
             else if (root.favoritesScope)
                 root.postsRemoved([]);
-        });
+        };
+        if (favoritesScope)
+            Favorites.removeItems(selectedPosts().map(p => p.id), done);
+        else
+            Favorites.bulk(selectedPosts(), done);
     }
 
     function favoritesAllSelected() {
@@ -523,12 +548,17 @@ Item {
     }
 
     /// Phone layout: the selection bar's ⋮. The single-post entries of the tile menu when one post
-    /// is selected (the bar has the rest), then Deselect all.
+    /// is selected (the bar has the rest), then Select all (as the desktop bar's box: not for a
+    /// Multi-Booru search) and Deselect all.
     function selectionMenu(anchor) {
         const posts = selectedPosts();
         const one = !Selection.selectionQuery(selectionKey) && posts.length === 1 ? posts[0] : null;
         const items = one ? _menuItems(one).filter(it => ["progress", "source", "copy-link", "find", "copy-md5"].includes(it.id)) : [];
-        items.push({ id: "deselect", label: qsTr("Deselect all"), icon: "x", separator: items.length > 0 });
+        const separator = items.length > 0;
+        if (!scope.multi)
+            items.push({ id: "select-all", label: qsTr("Select all"), icon: "check", separator: separator });
+        items.push({ id: "deselect", label: qsTr("Deselect all"), icon: "x",
+                     separator: separator && !!scope.multi });
         _menuPost = one;
         _menuAnchor = anchor;
         _menuPoint = Qt.point(anchor.width / 2, anchor.height);
@@ -561,6 +591,10 @@ Item {
     ContextMenu {
         id: menu
         onTriggered: id => {
+            if (id === "select-all") {
+                root.toggleSelectAll();
+                return;
+            }
             if (id === "deselect") {
                 root.deselectAll();
                 return;

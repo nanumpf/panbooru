@@ -156,7 +156,9 @@ autocomplete, the `@attributes` block, or numeric rate limits **[verified]**.
   - **25 = Gelbooru** (same note)
   - 5 pixiv, 12 Yande.re, 26 Konachan, 29 e621, 34 deviantArt, 39 ArtStation, 44 Skeb
 
-  `dbmask` is a bit per index: Gelbooru = `1<<25` = 33554432; Gelbooru+Danbooru = 33554944.
+  The `dbmask` for Gelbooru is **16777216** (`1<<24`, not `1<<25`, which is Konachan) **[verified, 25
+  December 2026]**. What else the real service answered is in the [Find on Gelbooru
+  design](../../superpowers/specs/2026-12-22-find-on-gelbooru-design.md#checked-against-the-real-service).
 - **Response (output_type=2)** **[secondary]**:
   - `header`: `user_id, account_type, short_limit, long_limit, short_remaining, long_remaining, status`
     (0 ok, >0 server-side, <0 client-side error), `results_requested, minimum_similarity`, …

@@ -206,6 +206,54 @@ private slots:
         QCOMPARE(f.found, QStringList{"77"});
     }
 
+    /// Whatever a miss says for this file and key, a hidden match says too.
+    void aHiddenExactMatchEndsLikeAMiss_data()
+    {
+        QTest::addColumn<QByteArray>("bytes");
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<bool>("key");
+        QTest::addColumn<int>("state");
+        const QByteArray image = png(qRgb(200, 0, 0));
+        QTest::newRow("key") << image << kFileName << true << int(State::NoMatch);
+        QTest::newRow("no key") << image << kFileName << false << int(State::NoKey);
+        QTest::newRow("video") << QByteArray("\x1A\x45\xDF\xA3webm", 8) << "a.webm" << true
+                               << int(State::NoMatchVideo);
+        QTest::newRow("too large") << png(qRgb(0, 0, 0), {4200, 4100}) << kFileName << true
+                                   << int(State::TooLarge);
+    }
+    void aHiddenExactMatchEndsLikeAMiss()
+    {
+        QFETCH(QByteArray, bytes);
+        QFETCH(QString, name);
+        QFETCH(bool, key);
+        QFETCH(int, state);
+        Fixture f;
+        if (key)
+            f.saveKey();
+        f.tb.backend->setSafeMode(true);
+        const QString path = f.file(bytes, name);
+        f.lookup->lookUpFile(path);
+        SETTLED(state);
+        const auto miss = f.lookup->status();
+        const int sent = f.sent();
+        f.posts = {{77, md5(bytes), "explicit"}};
+        f.lookup->lookUpFile(path);
+        SETTLED(state);
+        const auto hidden = f.lookup->status();
+        QCOMPARE(hidden.exactChecked, miss.exactChecked);
+        QCOMPARE(hidden.video, miss.video);
+        QCOMPARE(hidden.message, miss.message);
+        QCOMPARE(hidden.picture, miss.picture);
+        QVERIFY(f.found.isEmpty());
+        QCOMPARE(f.sent(), sent); // the image stays here
+        if (!key) { // also once a key is there
+            f.saveKey();
+            f.lookup->retry();
+            SETTLED(State::NoMatch);
+            QCOMPARE(f.sent(), sent);
+        }
+    }
+
     void aDeletedExactMatchIsAMissAndNothingIsSent()
     {
         Fixture f;

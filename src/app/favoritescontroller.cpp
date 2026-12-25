@@ -75,3 +75,14 @@ void FavoritesController::remove(const QString &itemId, const QJSValue &callback
 {
     remove(itemId, library::jsDone(this, callback));
 }
+
+void FavoritesController::removeAll(const QStringList &itemIds, Done done)
+{
+    if (auto *items = service<backend::library::ItemService>())
+        items->removeFavorites(itemIds, replyOn(this, std::move(done)));
+}
+
+void FavoritesController::removeAll(const QStringList &itemIds, const QJSValue &callback)
+{
+    removeAll(itemIds, library::jsDone(this, callback));
+}

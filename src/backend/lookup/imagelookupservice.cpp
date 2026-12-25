@@ -81,6 +81,7 @@ void ImageLookupService::begin()
     m_failed = Step::None;
     m_md5.clear();
     m_tooLarge = false;
+    m_keepHere = false;
     m_post = {};
     m_candidates.clear();
 }
@@ -285,9 +286,12 @@ void ImageLookupService::openExact(const QString &postId)
         const QJsonObject post = r.data.toObject().value(QLatin1String("post")).toObject();
         if (r.ok && !gone(post))
             open(post.value(QLatin1String("id")).toString());
-        else if (r.ok || r.code == QLatin1String("NOT_FOUND"))
-            set(State::NoMatch);
-        else
+        else if (r.ok || r.code == QLatin1String("NOT_FOUND")) {
+            // Goes on as a miss does, up to the upload, so that nothing tells a hidden post apart.
+            m_status.exactChecked = true;
+            m_keepHere = true;
+            afterExactMiss();
+        } else
             fail(Step::Exact, State::Failed, failureText(r, QStringLiteral("Gelbooru")));
     });
 }
@@ -326,13 +330,16 @@ void ImageLookupService::afterExactMiss()
                 loadPostPicture(); // comes back here with it, or fails
             return;
         }
-        sendImage(key);
+        if (m_keepHere)
+            set(State::NoMatch);
+        else
+            sendImage(key);
     });
 }
 
 void ImageLookupService::sendImage(const QString &key)
 {
-    if (m_abortUpload)
+    if (m_abortUpload || m_keepHere)
         return; // one request per lookup
     m_abortUpload = [] {};
     const QImage picture = m_status.picture;
@@ -362,7 +369,7 @@ void ImageLookupService::answered(const SauceNaoReply &reply)
     }
     switch (reply.outcome) {
     case Outcome::Ok:
-        m_candidates = reply.matches;
+        m_candidates = reply.matches.mid(0, kLoadedMatches);
         loadMatches();
         return;
     case Outcome::KeyRefused:

@@ -60,6 +60,10 @@ private slots:
         // A file next to its icon.
         QCOMPARE(of({"file:///a/1.jpg"}, true).kind, Kind::File);
         QCOMPARE(of({"file:///a/x.pdf"}, true).kind, Kind::None);
+        QCOMPARE(of({}, true, "https://example.com/a.png").kind, Kind::Image);
+        // Copied words and table cells come with a picture of themselves.
+        QCOMPARE(of({}, true, "Name\tAmount").kind, Kind::None);
+        QCOMPARE(of({}, true, "see https://example.com/a.png").kind, Kind::None);
         // Not these.
         QCOMPARE(of({"https://gelbooru.com/index.php?page=post&s=view&id=1"}).kind, Kind::None);
         QCOMPARE(of({"https://example.com/a.png"}).kind, Kind::None);
@@ -134,6 +138,12 @@ private slots:
                                          "To search by image, add a SauceNAO key.", "settings", ""}));
         QCOMPARE(run(image),
                  (QStringList{"To search by image, add a SauceNAO key.", "", "settings", ""}));
+
+        // A safe workspace doesn't say whether Gelbooru has the file.
+        tb.backend->setSafeMode(true);
+        QCOMPARE(run(file), (QStringList{"No match found.", "To search by image, add a SauceNAO key.",
+                                         "settings", ""}));
+        tb.backend->setSafeMode(false);
 
         QSignalSpy stored(&c, &ImageLookupController::keyStored);
         QSignalSpy keyFailed(&c, &ImageLookupController::keyFailed);

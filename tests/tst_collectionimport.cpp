@@ -218,6 +218,7 @@ private slots:
         QJsonObject body = importBody("favorite", "gelbooru", "{cat ~ dog}");
         body.insert("booru", "safebooru.org");
         body.insert("rating", QJsonArray{"General"});
+        body.insert("media", QJsonArray{"Animated images", "Videos"});
         const QString id = create(*backend, body);
         QVERIFY(!id.isEmpty());
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
@@ -228,7 +229,7 @@ private slots:
         for (const QUrl &url : fake->urls)
             QCOMPARE(url.host(), QString("safebooru.org"));
         QCOMPARE(fake->requests.at(0).queryItemValue("tags", QUrl::FullyDecoded),
-                 QString("( cat ~ dog ) rating:general"));
+                 QString("( cat ~ dog ) rating:general ( animated ~ video )"));
         // Five of the 25 are rated questionable: not what the search asked for.
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 20);
         QCOMPARE(scalar(*backend, "select count(*) from saved_items where source = 'safebooru.org'")
@@ -241,6 +242,50 @@ private slots:
         QCOMPARE(scalar(*backend, "select count(*) from saved_items where remote_id = '1000'").toInt(),
                  0);
         QCOMPARE(scalar(*backend, "select added_count from collection_imports").toInt(), 20);
+    }
+
+    // G13: removing a whole search takes the posts its hearts show as saved, also those whose file
+    // was saved from another booru.
+    void removesPostsSavedFromAnotherBooru()
+    {
+        DataDir data;
+        auto backend = data.open();
+        addBooru(*backend, "safebooru.org");
+        install(*backend, searchHandler(5));
+        const QString saved = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, saved), QString("succeeded"), 10000);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 5);
+
+        // The same five files on Safebooru (one md5 per id), under other ids there.
+        install(*backend, [](const QUrlQuery &) -> std::optional<QByteArray> {
+            QList<QByteArray> posts;
+            for (int id = 1000; id < 1005; ++id)
+                posts.append(booruPostXml("safebooru.org", id)
+                                 .replace("id=\"" + QByteArray::number(id) + "\"",
+                                          "id=\"" + QByteArray::number(id + 7000) + "\""));
+            return booruPostsXml(5, posts);
+        });
+        // Adding the search finds every post already in Favorites.
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("booru", "safebooru.org");
+        const QString add = create(*backend, body);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, add), QString("succeeded"), 10000);
+        QCOMPARE(scalar(*backend, "select added_count from collection_imports where id = '" + add + "'").toInt(), 0);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 5);
+
+        // One post is also saved itself, but only in an album: its heart still stands for the
+        // Gelbooru item.
+        exec(*backend, "insert into saved_items (id, metadata_hash, hash_version, saved_at, snapshot_id, source, "
+                       "remote_id, retention_state) values ('own', 'h', 1, 1, 's', 'safebooru.org', '8000', "
+                       "'retained')");
+        exec(*backend, "insert into albums (id, name, created_at) values ('a', 'A', 1)");
+        exec(*backend, "insert into album_items values ('a', 'own', 1)");
+
+        body.insert("operation", "remove");
+        const QString removal = create(*backend, body);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, removal), QString("succeeded"), 10000);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 0);
+        QCOMPARE(scalar(*backend, "select count(*) from album_items").toInt(), 1);
     }
 
     // Excluded posts arrive as keys: only those of the import's booru count, as bare ids.
@@ -318,6 +363,53 @@ private slots:
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 45);
     }
 
+    // G21: a site whose XML writes General as `q` has such posts' ratings read from the same page
+    // as JSON. Switched off between the two, the page must not be saved with `q` read as
+    // Questionable; once the booru is back, the import ends with every post rated General.
+    void switchedOffMidImportKeepsRatingsRight()
+    {
+        DataDir data;
+        auto backend = data.open();
+        panbooru::core::BooruProfile site;
+        for (const auto &profile : panbooru::core::knownBoorus())
+            if (profile.id == QLatin1String("safebooru.org"))
+                site = profile;
+        site.jsonRatings = true; // as measured when it is added in Settings
+        QVERIFY(runOn(*backend, &BooruRegistry::add, site, QByteArray()).ok);
+        FakeFetcher *fake = install(*backend, [](const QUrlQuery &q) -> std::optional<QByteArray> {
+            const int from = q.queryItemValue("pid").toInt() * 20;
+            QList<QByteArray> xml;
+            QJsonArray json;
+            for (int i = from; i < qMin(from + 20, 45); ++i) {
+                xml << booruPostXml("safebooru.org", 1000 + i, "q");
+                json << QJsonObject{{"id", 1000 + i}, {"rating", "general"}};
+            }
+            return q.hasQueryItem("json") ? QJsonDocument(json).toJson() : booruPostsXml(45, xml);
+        });
+        fake->hold = true;
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("booru", "safebooru.org");
+        const QString id = create(*backend, body);
+        QTRY_COMPARE(fake->pending.size(), 1);
+        QVERIFY(!fake->requests.first().hasQueryItem("json")); // page 0's XML is out
+        QVERIFY(runOn(*backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
+        fake->hold = false;
+        fake->flush();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("failed"), 10000);
+
+        QVERIFY(runOn(*backend, &BooruRegistry::setEnabled, QString("safebooru.org"), true).ok);
+        QVERIFY(svc::importAction(*backend, id, "retry").ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 45);
+        QCOMPARE(scalar(*backend,
+                        "select group_concat(n, ', ') from (select json_extract(p.snapshot, "
+                        "'$.rating') || ' ' || count(*) as n from saved_items i "
+                        "join post_snapshots p on p.id = i.snapshot_id group by "
+                        "json_extract(p.snapshot, '$.rating') order by n)")
+                     .toString(),
+                 QString("general 45"));
+    }
+
     // At launch a booru's keys are read after the imports resume: a recovered import on a booru
     // that needs them waits for them instead of failing.
     void recoveredImportWaitsForPendingKeys()
@@ -389,12 +481,18 @@ private slots:
         addBooru(*backend, "tbib.org");
         addBooru(*backend, "safebooru.org");
         FakeFetcher *fake = install(*backend, searchHandler(1));
-        const auto refused = [&](const QString &booru, const QString &query) {
+        const auto refused = [&](const QString &booru, const QString &query,
+                                 const QJsonArray &media = {}) {
             QJsonObject body = importBody("favorite", "saved-search", query);
             body.insert("booru", booru);
+            body.insert("media", media);
             return svc::createImport(*backend, body);
         };
         Result r = refused("tbib.org", "{a ~ b}");
+        QCOMPARE(r.code, QString("BAD_REQUEST"));
+        QCOMPARE(r.message, QString("TBIB can't run this search"));
+        // Animated or video, without the still images, is an OR group too.
+        r = refused("tbib.org", "cat", {"Animated images", "Videos"});
         QCOMPARE(r.code, QString("BAD_REQUEST"));
         QCOMPARE(r.message, QString("TBIB can't run this search"));
         QVERIFY(runOn(*backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
@@ -438,6 +536,115 @@ private slots:
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 4);
         QCOMPARE(scalar(*backend, "select count(*) from saved_items where source = 'gelbooru'").toInt(),
                  4);
+    }
+
+    // G30: an import that an earlier version began now sends more blacklist terms when its query
+    // has an OR group with an excluded tag or a rating. Its results moved to earlier pages, so it
+    // reads them from the start, once.
+    void changedBlacklistTermsRestartTheWalk_data()
+    {
+        QTest::addColumn<QString>("query");
+        QTest::addColumn<QString>("blacklist");
+        QTest::addColumn<QString>("state");
+        QTest::addColumn<int>("page"); // the first one read after the upgrade
+        const QString old = R"({"tags":["gore"],"ratings":["explicit"]})";
+        const QString current = R"({"tags":["gore"],"ratings":["explicit"],"orGroups":true})";
+        const int restarted = 0;
+        const int resumed = 2;
+        QTest::newRow("excluded tag") << "{cat ~ -gore}" << old << "leased" << restarted;
+        QTest::newRow("rating") << "{Rating:general ~ cat}" << old << "queued" << restarted;
+        QTest::newRow("loose") << "~cat ~-gore" << old << "queued" << restarted;
+        QTest::newRow("paused") << "{cat ~ -gore}" << old << "paused" << restarted;
+        QTest::newRow("failed") << "{cat ~ -gore}" << old << "failed" << restarted;
+        QTest::newRow("other groups") << "{cat ~ semi-rimless} dog" << old << "queued" << resumed;
+        QTest::newRow("no group") << "cat -gore" << old << "queued" << resumed;
+        QTest::newRow("current version") << "{cat ~ -gore}" << current << "queued" << resumed;
+        QTest::newRow("no blacklist") << "{cat ~ -gore}" << QString() << "queued" << resumed;
+    }
+    void changedBlacklistTermsRestartTheWalk()
+    {
+        QFETCH(QString, query);
+        QFETCH(QString, blacklist);
+        QFETCH(QString, state);
+        QFETCH(int, page);
+        DataDir data;
+        {
+            auto backend = data.open();
+            exec(*backend,
+                 QStringLiteral(
+                     "insert into collection_imports (id, operation, destination_kind, source_kind, "
+                     "query, rating, media, sort, posted_from, posted_to, random_seed, excluded_ids, "
+                     "page_cursor, added_count, total, state, created_at, updated_at, blacklist) "
+                     "values ('old', 'add', 'favorite', 'gelbooru', '%1', '[]', '[]', 'Newest', '', "
+                     "'', 0, '[]', 2, 0, 70, '%2', 1, 1, %3)")
+                     .arg(query, state,
+                          blacklist.isEmpty() ? QStringLiteral("null") : u'\'' + blacklist + u'\''));
+        }
+        {
+            // Restarted once only: this start stops at the first request.
+            auto backend = data.open();
+            FakeFetcher *fake = install(*backend, searchHandler(45));
+            fake->hold = true;
+            if (state == "paused")
+                QVERIFY(svc::importAction(*backend, "old", "resume").ok);
+            if (state == "failed")
+                QVERIFY(svc::importAction(*backend, "old", "retry").ok);
+            QTRY_COMPARE(fake->pids(), QList<int>{page});
+            exec(*backend, "update collection_imports set page_cursor = 2");
+        }
+        {
+            auto backend = data.open();
+            FakeFetcher *fake = install(*backend, searchHandler(45));
+            QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, "old"), QString("succeeded"), 10000);
+            QCOMPARE(fake->pids(), QList<int>{2});
+        }
+    }
+
+    // The same with posts: the blacklisted ones are gone from the front of the list, and no other
+    // post is skipped.
+    void restartedWalkSkipsNoPost()
+    {
+        DataDir data;
+        {
+            auto backend = data.open();
+            exec(*backend,
+                 "insert into collection_imports (id, operation, destination_kind, source_kind, "
+                 "query, rating, media, sort, posted_from, posted_to, random_seed, excluded_ids, "
+                 "page_cursor, added_count, state, created_at, updated_at, blacklist) values ('old', "
+                 "'add', 'favorite', 'gelbooru', '{cat ~ -gore}', '[]', '[]', 'Newest', '', '', 0, "
+                 "'[]', 1, 0, 'queued', 1, 1, '{\"tags\":[\"gore\"],\"ratings\":[]}')");
+        }
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, searchHandler(45));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, "old"), QString("succeeded"), 10000);
+        QCOMPARE(fake->requests.first().queryItemValue("tags", QUrl::FullyDecoded),
+                 QString("{cat ~ -gore} -gore"));
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 45);
+        QCOMPARE(scalar(*backend, "select added_count from collection_imports").toInt(), 45);
+    }
+
+    // An import queued by this version goes on where it stopped.
+    void newWalkWithAnOrGroupResumes()
+    {
+        DataDir data;
+        QString id;
+        {
+            auto backend = data.open();
+            backend->setBlacklist(QStringLiteral("w"), {{"gore"}, {}});
+            FakeFetcher *fake = install(*backend, [](const QUrlQuery &q) -> std::optional<QByteArray> {
+                const int pid = q.queryItemValue("pid").toInt();
+                return pid < 2 ? std::optional<QByteArray>(postsPage(pid, 45)) : std::nullopt;
+            });
+            id = create(*backend, importBody("favorite", "gelbooru", "{cat ~ -gore}"));
+            QTRY_COMPARE_WITH_TIMEOUT(fake->pids(), (QList<int>{0, 1, 2}), 10000);
+            QCOMPARE(fake->requests.first().queryItemValue("tags", QUrl::FullyDecoded),
+                     QString("{cat ~ -gore} -gore"));
+        }
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, searchHandler(45));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
+        QCOMPARE(fake->pids(), QList<int>{2});
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 45);
     }
 
     void validationAndNotFound()
@@ -525,6 +732,84 @@ private slots:
         QVERIFY(svc::importAction(*backend, id, "retry").ok);
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 5);
+    }
+
+    // G8: a failed import that a newer attempt replaced leaves the task list.
+    void newerAttemptReplacesTheFailedImport()
+    {
+        DataDir data;
+        auto backend = data.open();
+        auto broken = std::make_shared<bool>(true);
+        install(*backend, [broken](const QUrlQuery &q) -> std::optional<QByteArray> {
+            if (*broken)
+                return QByteArray("<html>nope</html>");
+            return postsPage(q.queryItemValue("pid").toInt(), 5);
+        });
+        const auto listed = [&] {
+            QStringList states;
+            for (const QJsonValue &v : svc::jobs(*backend).data.toObject().value("imports").toArray())
+                states << v.toObject().value("state").toString();
+            return states;
+        };
+        const QString failed = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, failed), QString("failed"), 10000);
+        QCOMPARE(listed(), QStringList{"failed"});
+        exec(*backend, "update collection_imports set created_at = 1");
+
+        // Imports with other filters or another operation did not do its work: it stays listed.
+        *broken = false;
+        const QList<QPair<QString, QJsonValue>> others{{"rating", QJsonArray{"Explicit"}},
+                                                       {"media", QJsonArray{"Videos"}},
+                                                       {"excludedIds", QJsonArray{"1001"}},
+                                                       {"operation", "remove"}};
+        for (const auto &[field, value] : others) {
+            QJsonObject body = importBody("favorite", "gelbooru", "cat");
+            body.insert(field, value);
+            const QString other = create(*backend, body);
+            QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, other), QString("succeeded"), 10000);
+            QVERIFY2(listed() == QStringList{"failed"}, qPrintable(field));
+        }
+
+        const QString again = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, again), QString("succeeded"), 10000);
+        QTRY_COMPARE(listed(), QStringList());
+    }
+
+    // The same for album sources, whose query is empty, and for the posted days.
+    void anotherAlbumOrDayDoesNotReplaceTheFailedImport()
+    {
+        DataDir data;
+        auto backend = data.open();
+        const auto album = [&](const char *name) {
+            return svc::createAlbum(svc::be(backend), QJsonObject{{"name", name}})
+                .data.toObject().value("id").toString();
+        };
+        const auto fromAlbum = [](const QString &albumId) {
+            QJsonObject body = importBody("favorite", "album");
+            body.insert("sourceAlbumId", albumId);
+            return body;
+        };
+        const auto listed = [&] { return svc::jobs(*backend).data.toObject().value("imports").toArray().size(); };
+        const QString a = album("A");
+        const QString b = album("B");
+        const QString failed = create(*backend, fromAlbum(a));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, failed), QString("succeeded"), 10000);
+        exec(*backend, "update collection_imports set state = 'failed', created_at = 1");
+        QCOMPARE(listed(), 1);
+
+        QJsonObject from = fromAlbum(a);
+        from.insert("postedFrom", "2024-01-01");
+        QJsonObject to = fromAlbum(a);
+        to.insert("postedTo", "2023-12-31");
+        for (const QJsonObject &body : {fromAlbum(b), from, to}) {
+            const QString other = create(*backend, body);
+            QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, other), QString("succeeded"), 10000);
+            QCOMPARE(listed(), 1);
+        }
+
+        const QString again = create(*backend, fromAlbum(a));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, again), QString("succeeded"), 10000);
+        QTRY_COMPARE(listed(), 0);
     }
 
     void crashAndResumeAddsEachPostOnce()

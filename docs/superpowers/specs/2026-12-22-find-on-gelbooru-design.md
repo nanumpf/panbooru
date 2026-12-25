@@ -1,6 +1,8 @@
 # Find on Gelbooru
 
-Status: draft for approval, 22 December 2026. No code.
+Status: approved and built, 25 December 2026. Plan: [find-on-gelbooru](../plans/2026-12-25-find-on-gelbooru.md).
+What the real service answered and what was built differently is under
+[Checked against the real service](#checked-against-the-real-service) and [As built](#as-built).
 
 ## Why
 
@@ -9,7 +11,8 @@ something a friend sent. Panbooru should find its Gelbooru post, so you get the 
 usually a better file, without leaving the app.
 
 Decided by the owner: the search covers all of Gelbooru, it finds *this* image (not similar ones),
-and SauceNAO does the matching. Everything marked **(call)** below is a proposal to confirm.
+and SauceNAO does the matching. The proposals marked **(call)** below are
+approved too, with the matches as pictures.
 
 ## Goals, non-goals, anti-goals
 
@@ -48,8 +51,8 @@ most lookups end by opening a post:
 
 ![Possible matches as pictures beside your image](../../features/img/find-on-gelbooru-matches-tiles.png)
 
-**Pictures (call, recommended):** the matches are large enough to compare with your image, which is
-what decides here. The alternative is rows, narrower but with small pictures:
+**Pictures (picked):** the matches are large enough to compare with your image, which is
+what decides here. The alternative was rows, narrower but with small pictures:
 
 ![The same matches as rows](../../features/img/find-on-gelbooru-matches-list.png)
 
@@ -95,7 +98,7 @@ lookup.
 2. **Then SauceNAO**, only with a key, one request per lookup and no automatic retry. It receives a
    JPEG of at most 1000 px on the longest side **(call)**, re-encoded, so without the file name or
    metadata. Animations send their first frame.
-3. **Strong match:** 85 % or more **(call, tune on real images)**. Matches below the minimum similarity
+3. **Strong match:** 85 % or more, confirmed on real images (below). Matches below the minimum similarity
    SauceNAO reports are dropped.
 4. **Every match is loaded from Gelbooru** by post id before it is shown, for its thumbnail, size and
    rating. SauceNAO's thumbnails and links are never used. Deleted posts are left out, and strong
@@ -127,7 +130,7 @@ lookup.
   as it is. The DNS checks, pinning, no redirects, size cap (1 MB reply) and backoff all apply.
 - **Key:** `saucenao.api_key` in `SecretStore`, sent only to SauceNAO, in the form body rather than
   the address. It never returns to QML and is never logged; neither are file names, hashes or replies.
-- **Request:** `output_type=2`, `dbmask=33554432` (Gelbooru), `numres=4`, `hide=0`. The limits are read
+- **Request:** `output_type=2`, `dbmask=16777216` (Gelbooru), `numres=4`, `hide=0`. The limits are read
   from each reply, never hard-coded.
 - **Gelbooru side:** `SourceService::searchOn` for the MD5 without a blacklist, `postById` for
   matches (it already applies safe mode), `WorkspaceController::newPostView` to open one. Its
@@ -139,19 +142,58 @@ lookup.
 
 No migration and no new library.
 
-## To check against the real service first
+## Checked against the real service
 
-The official API page could not be read; the details come from client libraries. These need the
-owner's key and a handful of searches:
+On 25 December 2026, with the owner's free key and 28 searches, all with public General-rated
+Gelbooru posts and versions made from them. One of them went through the app's own network code.
 
-1. The upload works as a form POST with the key in the body. If the key is accepted only in the
-   address, it goes there, and `api_key` is already redacted from logs.
-2. The reply's field names (`gelbooru_id`, `similarity`, `minimum_similarity`, the remaining
-   searches) and how it reports a bad key and a used-up limit.
-3. The real limits of a free account (believed to be about 100 a day).
-4. That a non-browser client gets through: SauceNAO's web pages sit behind a bot check. If the API
-   does too, this design does not work, so this comes before everything else.
-5. Which similarity separates right from wrong on about 20 images: re-uploads, crops, screenshots.
+1. **A non-browser client gets through.** The bot check guards the web pages (a plain GET gets it);
+   a form POST to `search.php` gets a JSON reply, also without a key.
+2. **The key works in the form body** (`api_key` in the multipart form). It never goes into the address.
+3. **The mask in the draft was wrong.** 33554432 is Konachan (index 26). Gelbooru, index 25, is
+   `dbmask=16777216`. `db=25` is ignored, and so is `numres=4`: eight results come back, and the app
+   takes the best ones itself.
+4. **Field names:** `header.status`, `short_remaining`, `long_remaining`, `short_limit`,
+   `long_limit`, `minimum_similarity`; `results[].header.similarity` (a string) and
+   `results[].data.gelbooru_id`.
+5. **A bad key** gets the same reply as no key: HTTP 403, `status` -1, "The anonymous account type
+   does not permit API usage."
+6. **Limits of a free account:** 4 searches in 30 seconds and 100 a day.
+7. **A used-up limit was not seen.** The app expects what client libraries describe: HTTP 429 with
+   "Search Rate Too High" or "Daily Search Limit Exceeded". A 429 with other words counts as the
+   short limit.
+
+| Version of the image | Similarity of the right post |
+|---|---|
+| Re-encoded, full picture | 91.3 to 94.6 |
+| Small, low quality, recoloured | 89.9 |
+| Crop to 85 % | 61.3 to 65.2, the right post first |
+| Crop to 60 %, top 75 %, or a screenshot with something around it | not found |
+| Wrong posts | usually 30 to 53, at most 65.7 |
+
+So 85 % separates a sure match from the rest, and mild crops end as "Possible matches".
+`minimum_similarity` changes with each search and lets some wrong posts through.
+
+**SauceNAO lags behind Gelbooru.** The highest Gelbooru post it returned was 12,770,871; 13,272,246,
+13,749,226 and every tested post above 15.2 million were missing. Those are found only by the exact
+file.
+
+## As built
+
+- The viewer opens as soon as the new view has loaded the post, not in the same instant.
+- A pasted image without a key says only "To search by image, add a SauceNAO key.", because Gelbooru
+  was never asked about an exact file.
+- A safe workspace never says "This exact file isn't on Gelbooru.", because the file may be there and
+  hidden. Without a key it says "No match found. To search by image, add a SauceNAO key." for both.
+  One difference stays: a hidden exact match uses up no search, because its image is not sent.
+- An image on the clipboard next to words, such as copied table cells, is not looked up. Next to a web
+  address it is.
+- On a phone, the Settings text names the menu entry instead of dropping and pasting.
+- An image too large to decode is still looked up by its exact file, but never sent.
+- When Gelbooru can't be reached for the matches SauceNAO gave, **Retry** loads them again without
+  a second search.
+- Request addresses are logged, so `md5:` hashes are removed from the log.
+- The search for one post (`id:<n>`, nothing else) leaves the blacklist out, everywhere in the app.
 
 ## Testing
 

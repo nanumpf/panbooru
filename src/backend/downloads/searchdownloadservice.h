@@ -16,6 +16,8 @@
 #include <memory>
 #include <optional>
 
+class QTimer;
+
 namespace panbooru::backend
 {
 
@@ -133,6 +135,10 @@ private:
     /// credentials or failed too often; otherwise `again` runs after a backoff.
     void apiFailed(std::shared_ptr<Run> run, const UpstreamResult &upstream,
                    std::function<void()> again);
+    /// Runs `then` after `ms`, or at once when the run is being paused or cancelled: `then` checks
+    /// that. `endWaits` cuts the waits short.
+    void waitThen(qint64 ms, std::function<void()> then);
+    void endWaits();
     void stopRun(std::shared_ptr<Run> run);
     void endRun(std::shared_ptr<Run> run);
     void withRow(const QString &id,
@@ -153,6 +159,7 @@ private:
     std::shared_ptr<Run> m_run;
     Pending m_pending = Pending::None;
     QList<std::function<void()>> m_afterClaim; ///< Controls that arrived while a row was claimed.
+    QList<QTimer *> m_waits; ///< The run's running waits (rate limits, retries).
     QList<Reply> m_cancelReplies; ///< Cancels of the running row, answered when it stopped.
     QSet<QString> m_removing; ///< Rows a cancel is removing, which no claim may take.
     bool m_busy = false;

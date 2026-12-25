@@ -2,6 +2,7 @@
 
 #include <QFileInfo>
 #include <QMimeData>
+#include <QRegularExpression>
 #include <QUrl>
 #include <algorithm>
 
@@ -18,6 +19,16 @@ bool mayBeMedia(const QString &path)
         "tiff", "mp4", "webm", "mkv", "mov", "m4v",  "ogv", "avi"};
     const QString suffix = QFileInfo(path).suffix().toLower();
     return suffix.isEmpty() || known.contains(suffix);
+}
+
+bool hasWords(const QMimeData *data)
+{
+    if (!data->hasFormat(QStringLiteral("text/plain")))
+        return false;
+    static const QRegularExpression address(QStringLiteral("^(?:https?|data|blob|file):\\S*$"),
+                                            QRegularExpression::CaseInsensitiveOption);
+    const QString text = data->text().trimmed();
+    return !text.isEmpty() && !address.match(text).hasMatch();
 }
 } // namespace
 
@@ -39,8 +50,9 @@ LookupInput LookupInput::of(const QMimeData *data)
         out.path = path;
         return out;
     }
-    // Next to a file, image data is only its icon.
-    if (!files && data->hasImage())
+    // Next to a file, image data is only its icon; next to words, a picture of them (copied table
+    // cells). A copied image may come with its address.
+    if (!files && data->hasImage() && !hasWords(data))
         out.kind = Kind::Image;
     return out;
 }

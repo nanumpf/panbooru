@@ -29,6 +29,8 @@ constexpr const char *kShell = R"(
     property string settingsSection: ""
     function create() { Workspace.createWorkspace("Test", false); }
     function leave() { Workspace.switchWorkspace(); }
+    function search(tag) { Workspace.replaceTag(tag); }
+    function loaded() { return Workspace.postCount(Workspace.activeId); }
     function go(page) { Router.go(page); }
     AppShell { anchors.fill: parent }
 )";
@@ -51,6 +53,7 @@ public:
     QByteArray sauce = R"({"header":{"status":0,"long_remaining":61},"results":[]})";
     int sauceStatus = 200;
     bool hold = false;
+    bool gone = false; ///< searches (not lookups by id) find nothing
     QList<int> posts;
     FakeHttpServer gelbooru{[this](const FakeRequest &r) {
         const QUrlQuery q(QUrl(QString::fromUtf8(r.target)).query());
@@ -58,7 +61,7 @@ public:
         QJsonArray out;
         if (q.queryItemValue("s") == "post")
             for (int id : posts)
-                if (q.queryItemValue("id").toInt() == id || tags.contains("id:" + QString::number(id)))
+                if (q.queryItemValue("id").toInt() == id || (!gone && (tags.contains("id:" + QString::number(id)) || tags.contains("cat"))))
                     out.append(QJsonObject{{"id", id}, {"md5", QString(32, 'a')}, {"rating", "general"},
                                            {"width", 2400}, {"height", 3200}, {"tags", "cat"},
                                            {"file_url", QString("https://img3.gelbooru.com/images/aa/bb/%1.png").arg(id)}});
@@ -272,6 +275,28 @@ private slots:
         QCOMPARE(scene.get("viewed").toString(), "11");
         QCOMPARE(scene.get("page").toString(), "explore");
         QVERIFY(!scene.isOpen());
+    }
+
+    /// The found post's view comes back empty: a later search in it must not open the viewer.
+    void aFoundPostThatDoesNotLoadIsForgotten()
+    {
+        LookupScene scene({1280, 860});
+        scene.saveKey();
+        scene.matches({{11, 92}});
+        scene.gone = true;
+        scene.lookUp();
+        QTRY_COMPARE(scene.get("query").toString(), "id:11");
+        PhoneScene::settle();
+        scene.gone = false;
+        QMetaObject::invokeMethod(scene.window(), "search", Q_ARG(QVariant, "cat"));
+        const auto loaded = [&] {
+            QVariant n;
+            QMetaObject::invokeMethod(scene.window(), "loaded", Q_RETURN_ARG(QVariant, n));
+            return n.toInt();
+        };
+        QTRY_COMPARE(loaded(), 1);
+        PhoneScene::settle();
+        QVERIFY(scene.get("mode").toString() != "viewer");
     }
 
     void escapeAndBackCancel_data() { sizes(); }

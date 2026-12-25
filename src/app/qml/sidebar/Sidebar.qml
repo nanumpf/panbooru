@@ -94,6 +94,8 @@ Item {
             for (const booru in byBooru) {
                 const names = byBooru[booru];
                 SourceController.tagCategories(names, function (r) {
+                    if (!root) // the sidebar went away before the answer came
+                        return;
                     const found = r && r.ok ? r.categories : {};
                     const next = Object.assign({}, root.categories);
                     for (const n of names)
@@ -128,11 +130,9 @@ Item {
     function saveSearch(viewId) {
         const view = Workspace.viewById(viewId);
         if (!view || !view.id) return;
-        const body = { query: view.query, booru: view.booru, type: "search", name: viewTitle(view.query) };
-        if (view.multi) {
-            body.multi = true;
-            body.leftOut = view.leftOut || [];
-        }
+        const body = SavedSearchesController.viewBody(view);
+        body.type = "search";
+        body.name = viewTitle(view.query);
         SavedSearchesController.createSaved(body, function (r) {
             if (r.ok) {
                 Library.refreshSavedSearches();
@@ -219,7 +219,7 @@ Item {
     // label is under the icon), so a short label
     // takes less room than a long one. Otherwise all of them show icons only, in equal cells.
     FontMetrics { id: dockFont; font.pixelSize: Shell.compact ? 12 : 11; font.family: Theme.fontFamily }
-    function dockNeed(short) { return (Shell.compact ? 4 : 4 + 15 + 5) + Math.ceil(dockFont.advanceWidth(short)) + 4; }
+    function dockNeed(label) { return (Shell.compact ? 4 : 4 + 15 + 5) + Math.ceil(dockFont.advanceWidth(label)) + 4; }
     readonly property bool dockLabels: {
         let total = dockRow.spacing * (destinations.length - 1);
         for (const d of destinations)

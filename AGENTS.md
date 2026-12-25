@@ -13,7 +13,7 @@ native services, but it is never modified, never built or run from here, and nev
   `booruprofile`, `booruquery`). No QtGui/QtQuick includes.
 - `src/store/` — SQLite connection, versioned migrations, `DbThread`.
 - `src/backend/` — in-process services (`Backend` facade, source (one client per booru, `BooruRegistry`,
-  `BooruSetup`), library, media, jobs, workspaces, secret store, redacting logger). No QtQuick.
+  `BooruSetup`), library, media, jobs, workspaces, image lookup (`lookup/`), secret store, redacting logger). No QtQuick.
 - `src/app/` — `panbooru_app` (controllers, models, the `Panbooru` QML module; tests link it) and the
   executable (`main.cpp` only). `src/app/userscripts/` holds browser userscripts the app ships and
   copies from Settings (the E shortcut's Gelbooru tag editor).
@@ -146,7 +146,12 @@ Import a legacy library (read-only against the source; run against a copy first)
 - Posts are addressed by a post key (`core::PostKey`) everywhere outside `src/backend/source/`: the bare id on
   Gelbooru, `<booru>:<id>` on any other booru. QML never parses or builds keys; it passes them through.
 - The network allow-list is per booru and owned by `BooruRegistry`: only `BooruRegistry` calls
-  `SafeFetcher::setDestinations`, and only `BooruSetup` adds boorus or sets a probe.
+  `SafeFetcher::setDestinations`, and only `BooruSetup` adds boorus or sets a probe. One exception, a
+  constant in the destination policy: the image lookup's own request kind, the only POST, reaches exactly
+  `https://saucenao.com/search.php`, and no other kind reaches SauceNAO.
+- An image leaves the computer only in a lookup the user started ("Find on Gelbooru"), with a SauceNAO key
+  saved, and after Gelbooru answered that it doesn't have the exact file. It goes as a small re-encoded
+  JPEG without name or metadata.
 - Credentials stay with their booru (`booru.<id>.*` keychain keys, Gelbooru's names unchanged) and go only to
   that booru's API host.
 - Booru icons reach QML only through the `image://booru/<id>` provider. The offline network guard stays

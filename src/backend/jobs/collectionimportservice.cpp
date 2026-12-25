@@ -7,8 +7,10 @@
 #include "backend/source/gelboorunormalize.h"
 #include "backend/source/sourceservice.h"
 #include "jobservice.h"
+#include "core/booruquery.h"
 #include "core/posteddate.h"
 #include "core/postkey.h"
+#include "core/safemode.h"
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -168,8 +170,9 @@ void CollectionImportService::start()
     }
     // Rows a crash left leased are ours to take again: nothing else holds them.
     backend().db().runBlocking([](QSqlDatabase &db) {
+        restartChangedWalks(db);
         recoverLeased(db);
-        dropEntries(db);
+        dropSuperseded(db);
     });
     kick();
 }
@@ -302,6 +305,13 @@ void CollectionImportService::runRemotePage(const ImportRow &row, Done done)
         fail(row, QStringLiteral("import could not be read"), std::move(done));
         return;
     }
+    if (row.generalOnly() && core::safeRatings(applied->rating).isEmpty()) {
+        // The rating filter leaves General out: the safe workspace showed no post.
+        applyPage(
+            row, [](QSqlDatabase &, PageEffects &, PageCommit &c) { c.done = true; },
+            std::move(done));
+        return;
+    }
     auto *source = backend().service<SourceService>();
     GelbooruClient *booru = source ? source->clientFor(row.booru) : nullptr;
     if (!booru) {
@@ -345,9 +355,13 @@ void CollectionImportService::runRemotePage(const ImportRow &row, Done done)
                               other ? usablePosts(boorusearch::requestedPosts(plan, page))
                                     : usablePosts(page);
                           QList<library::PostMetadata> metas;
-                          for (const gelbooru::Post &p : posts)
-                              if (!excluded.contains(p.id))
-                                  metas.append(metadataFromPost(p, row.booru));
+                          for (const gelbooru::Post &p : posts) {
+                              if (excluded.contains(p.id))
+                                  continue;
+                              const library::PostMetadata meta = metadataFromPost(p, row.booru);
+                              if (!row.generalOnly() || core::isSafeRating(meta.rating))
+                                  metas.append(meta);
+                          }
                           std::optional<qint64> total = reportedCount(u.json);
                           if (!total)
                               total = row.total;
@@ -391,6 +405,7 @@ void CollectionImportService::runLocalPage(const ImportRow &row, Done done)
                 spec.media = search.media;
                 spec.sort = row.sort;
                 spec.seed = row.randomSeed;
+                spec.safeOnly = row.generalOnly();
                 const QSet<QString> excluded = excludedSet(row);
                 spec.excludeIds = QStringList(excluded.cbegin(), excluded.cend());
                 const library::SearchResult found = library::searchItems(db, spec);
@@ -608,7 +623,8 @@ Result importNotFound()
 } // namespace
 
 // Safe mode (docs/SAFE-MODE-PLAN.md), read when a call arrives: imports whose source or
-// destination album is hidden do not exist for it. What an import adds is never filtered.
+// destination album is hidden do not exist for it, and a removal only takes General posts
+// (ImportRow::generalOnly). What an import adds is not filtered.
 std::optional<Result> CollectionImportService::refusal(const QJsonObject &draft) const
 {
     const QString source = draft.value(QStringLiteral("source")).toString();
@@ -632,14 +648,21 @@ std::optional<Result> CollectionImportService::refusal(const QJsonObject &draft)
     const GelbooruClient *client = search->clientFor(*booru);
     if (!client)
         return Result::badRequest(search->unusableReason(*booru));
-    // The query and rating filter as each page sends them; blacklist terms the booru can't
-    // write are only checked in the reply, and window, sort and media terms are plain.
+    // The query, rating and media filters as each page sends them; blacklist terms the booru can't
+    // write are only checked in the reply, and window and sort terms are plain.
     QStringList ratings;
     for (const QJsonValue &r : draft.value(QStringLiteral("rating")).toArray())
         ratings << r.toString();
+    const bool generalOnly =
+        backend().safeMode() &&
+        draft.value(QStringLiteral("operation")).toString() == QLatin1String("remove");
+    QStringList media;
+    for (const QJsonValue &m : draft.value(QStringLiteral("media")).toArray())
+        media << m.toString();
     if (boorusearch::booruSearch(draft.value(QStringLiteral("query")).toString(), ratings, {},
-                                 false, client->profile())
-            .kind == boorusearch::BooruSearch::Kind::Unsupported)
+                                 generalOnly, client->profile())
+                .kind == boorusearch::BooruSearch::Kind::Unsupported ||
+        !core::translateQuery(mediaTag(media), client->profile()))
         return Result::badRequest(client->profile().name +
                                   QStringLiteral(" can't run this search"));
     return std::nullopt;
@@ -721,7 +744,7 @@ void CollectionImportService::importGelbooruFavorites(const QString &userId, Rep
     if (refuseWrite(reply))
         return;
     GelbooruClient *gelbooru = client();
-    if (!gelbooru || !gelbooru->storedCredentials().isComplete()) {
+    if (!gelbooru || !gelbooru->hasStoredCredentials()) {
         reply(Result::badRequest(QStringLiteral("Gelbooru credentials are not saved")));
         return;
     }

@@ -349,6 +349,11 @@ void AlbumService::addAlbumItem(const QString &albumId, const QJsonObject &body,
 
 void AlbumService::removeAlbumItem(const QString &albumId, const QString &itemId, Reply reply)
 {
+    removeAlbumItems(albumId, {itemId}, std::move(reply));
+}
+
+void AlbumService::removeAlbumItems(const QString &albumId, const QStringList &itemIds, Reply reply)
+{
     if (refuseWrite(reply))
         return;
     const DataPaths paths = backend().paths();
@@ -357,20 +362,26 @@ void AlbumService::removeAlbumItem(const QString &albumId, const QString &itemId
     runDb(
         std::move(reply),
         [=](QSqlDatabase &db) {
-            const auto missing = [] {
+            QStringList visible = itemIds;
+            if (safe && !collection::albumExists(db, albumId, true))
+                visible.clear();
+            else if (safe)
+                visible.removeIf([&db](const QString &id) { return !library::isSafeItem(db, id); });
+            const QStringList removed =
+                visible.isEmpty() ? visible
+                                  : collection::removeAlbumMemberships(db, paths, albumId, visible, at);
+            if (removed.isEmpty())
                 return Result::notFound(QStringLiteral("Album post was not found"));
-            };
-            if (safe && (!collection::albumExists(db, albumId, true)
-                         || !library::isSafeItem(db, itemId)))
-                return missing();
-            if (!collection::removeAlbumMembership(db, paths, albumId, itemId, at))
-                return missing();
-            return Result::success(QJsonObject{{"removed", true}});
+            return Result::success(
+                QJsonObject{{"removed", true}, {"itemIds", QJsonArray::fromStringList(removed)}});
         },
         {"albums", "items"},
         [=, this](const Result &result) {
-            if (result.ok)
-                emit backend().delta({LibraryDelta::Kind::AlbumItemRemoved, itemId, {}, albumId});
+            if (!result.ok)
+                return;
+            const QJsonArray removed = result.data.toObject().value("itemIds").toArray();
+            for (const QJsonValue &id : removed)
+                emit backend().delta({LibraryDelta::Kind::AlbumItemRemoved, id.toString(), {}, albumId});
         });
 }
 

@@ -31,6 +31,8 @@ public:
     /// image has 89 % or more, wrong ones 66 % or less.
     static constexpr double kStrong = 85;
     static constexpr int kShownMatches = 4;
+    /// Loaded from Gelbooru, since hidden and deleted ones drop out; as many as SauceNAO sends.
+    static constexpr int kLoadedMatches = 8;
 
     enum class State {
         Idle,
@@ -141,6 +143,7 @@ private:
     Step m_failed = Step::None;
     QString m_md5;
     bool m_tooLarge = false;
+    bool m_keepHere = false; ///< Gelbooru has the file, hidden or deleted: never send the image
     PostSource m_post; ///< of a tile; empty for a file or a pasted image
     quint64 m_pictureRequest = 0;
     QList<SauceNaoReply::Match> m_candidates;

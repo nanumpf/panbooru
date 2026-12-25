@@ -85,6 +85,9 @@ public:
     bool setProbe(std::optional<core::BooruProfile> candidate);
     /// A booru's credentials were saved or cleared: emits `changed`, as `usable` may differ.
     void credentialsChanged();
+    /// Emits `changed` once the boorus' keys now being read are in (nothing when none is). For
+    /// whoever starts a read (`SecretStore::retryUnreadable`). One wait at a time.
+    void watchPendingKeys();
 
 signals:
     void changed();
@@ -98,8 +101,6 @@ private:
     /// Pushes the destinations and secret preloads, then emits `changed`.
     void publish();
     void pushDestinations();
-    /// One wait at a time for enabled boorus' keys still being read; `changed` once they are in.
-    void watchPendingKeys();
     QList<DestinationOptions> destinations() const;
     const Entry *find(const QString &id) const;
     Entry *find(const QString &id);

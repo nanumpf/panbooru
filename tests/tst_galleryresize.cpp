@@ -219,6 +219,22 @@ private slots:
         }
     }
 
+    // G85: neither does it scroll to where the first post of the list before is in the new one.
+    void resizeAtTheTopStaysThereWithAnotherList()
+    {
+        m_gallery->setWidth(1300);
+        frame();
+        QCOMPARE(contentY(), 0.0);
+        m_gallery->setProperty("posts", QVariantList()); // a new search clears the list first
+        frame();
+        m_gallery->setProperty("posts", posts(1, 300) + posts(0, 1) + posts(300, 600));
+        frame();
+        QCOMPARE(contentY(), 0.0);
+        m_gallery->setWidth(1250);
+        frame();
+        QCOMPARE(contentY(), 0.0);
+    }
+
     // Several changes before a frame are one layout.
     void laysOutOncePerFrame()
     {
