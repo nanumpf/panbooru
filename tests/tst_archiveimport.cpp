@@ -334,6 +334,12 @@ private slots:
         QCOMPARE(r.imported, 0);
         QCOMPARE(r.existing, 1);
         QCOMPARE(p.existing, 1);
+        // A new item knows its md5 at once, also from a booru whose files are not named by it.
+        QVERIFY(importFolder(b, downloadFolder(data.dir.path() + "/new", {2}, "blue_sky", {}, {}, "safebooru.org"),
+                             "favorites")
+                    .ok);
+        QCOMPARE(scalar(b, "select md5 from saved_items where source = 'safebooru.org'").toString(),
+                 QString::fromLatin1(QCryptographicHash::hash(body(2), QCryptographicHash::Md5).toHex()));
     }
 
     // G12: an album made in a safe workspace is meant to be seen there (docs/SAFE-MODE-PLAN.md
