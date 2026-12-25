@@ -274,13 +274,22 @@ void CollectionImportService::applyPage(
             library::Transaction tx(db);
             if (!canApply(db, row))
                 return; // paused-then-resumed, cancelled or retried meanwhile: the page is redone
+            if (albumMissing(db, row)) {
+                // Deleted while the page was on its way: the page is redone after Undo and Retry.
+                markFailed(db, row.id, kAlbumMissing, nowMs());
+                tx.commit();
+                return;
+            }
             PageCommit commit;
             work(db, *effects, commit);
             commit.added = effects->added;
             commitPage(db, row, commit, nowMs());
             if (commit.done)
                 dropEntries(db);
-            tx.commit();
+            if (!tx.commit()) { // e.g. the disk is full: nothing changed, so no file goes either
+                *effects = {};
+                markFailed(db, row.id, QStringLiteral("library could not be written"), nowMs());
+            }
         },
         this, [this, row, effects, done = std::move(done)] {
             noteChanged(row, *effects);

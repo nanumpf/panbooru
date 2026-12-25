@@ -73,6 +73,8 @@ protected:
 
 private:
     void setPhase(const QString &phase);
+    /// The backup this page started or found running is over.
+    void ended(const panbooru::backend::jobs::BackupResult &result);
 
     QString m_phase;
     int m_copied = 0;

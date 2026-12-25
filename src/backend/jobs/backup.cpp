@@ -113,6 +113,10 @@ BackupService::~BackupService()
 {
     m_cancel = true;
     m_pool.waitForDone();
+    // The app quit during a backup, whose end is never delivered now. The database is closed, so
+    // nothing writes into the folder any more.
+    if (m_running && !m_complete)
+        QDir(m_folder).removeRecursively();
 }
 
 void BackupService::stop()
@@ -124,7 +128,10 @@ void BackupService::stop()
 void BackupService::backup(const QString &destination, QObject *context,
                            std::function<void(const BackupResult &)> done)
 {
-    auto reply = [this, context = QPointer<QObject>(context), done = std::move(done)](BackupResult r) {
+    auto reply = [this, hasContext = context != nullptr, context = QPointer<QObject>(context),
+                  done = std::move(done)](BackupResult r) {
+        if (hasContext && !context)
+            return; // the caller is gone, and `done` may use it
         QTimer::singleShot(0, context ? context.data() : static_cast<QObject *>(this),
                            [r = std::move(r), done] { done(r); });
     };
@@ -148,6 +155,8 @@ void BackupService::backup(const QString &destination, QObject *context,
     }
 
     m_running = true;
+    m_folder = folder;
+    m_complete = false;
     m_cancel = false;
     backend().setMaintenance(true); // writes are refused from here on
     // Preferences are read here, on the GUI thread; the pool only writes the file.
@@ -159,6 +168,7 @@ void BackupService::backup(const QString &destination, QObject *context,
             QDir(folder).removeRecursively();
         backend().setMaintenance(false);
         m_running = false;
+        emit finished(r);
         reply(std::move(r));
     };
 
@@ -221,6 +231,7 @@ void BackupService::backup(const QString &destination, QObject *context,
                         ok = false;
                     }
                 }
+                m_complete = ok;
                 result->ok = ok;
                 result->error = error;
                 result->originals = copied;

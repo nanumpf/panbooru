@@ -5,6 +5,7 @@
 #include "jobsfakes.h"
 #include "heldsecretstore.h"
 
+#include <QFileInfo>
 #include <QtTest>
 
 using namespace panbooru::backend;
@@ -931,6 +932,117 @@ private slots:
         const QString id = create(*backend, importBody("favorite", "gelbooru"));
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
         QVERIFY(!fake->requests.isEmpty());
+    }
+
+    // G92: deleting an album is undoable. A page that arrives while the album is gone is not
+    // counted as imported: after Undo (and Retry) the import still adds its posts.
+    void albumDeletedAndRestoredMidImportGetsEveryPost_data()
+    {
+        QTest::addColumn<int>("total");
+        QTest::newRow("last page") << 5;
+        QTest::newRow("more pages follow") << 45;
+    }
+    void albumDeletedAndRestoredMidImportGetsEveryPost()
+    {
+        QFETCH(int, total);
+        DataDir data;
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, searchHandler(total));
+        const QString album = svc::createAlbum(svc::be(backend), QJsonObject{{"name", "Cats"}})
+                                  .data.toObject().value("id").toString();
+        QJsonObject body = importBody("album", "gelbooru", "cat");
+        body.insert("albumId", album);
+        fake->hold = true;
+        const QString id = create(*backend, body);
+        QTRY_COMPARE(fake->pending.size(), 1);
+        QVERIFY(svc::deleteAlbum(svc::be(backend), album).ok);
+        const QString removal = svc::currentRemoval(svc::be(backend));
+        QVERIFY(!removal.isEmpty());
+        fake->hold = false;
+        fake->flush();
+        const auto ended = [&] {
+            const QString state = stateOf(*backend, id);
+            return state == "succeeded" || state == "failed";
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(ended(), 10000);
+
+        QVERIFY(svc::undoRemoval(svc::be(backend), removal).ok);
+        if (stateOf(*backend, id) == "failed")
+            QVERIFY(svc::importAction(*backend, id, "retry").ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
+        QCOMPARE(scalar(*backend, "select count(*) from album_items").toInt(), total);
+    }
+
+    // G89: an import adds a post whose download was cancelled: it downloads. A post that is there
+    // already is only met again, which the user did not ask for: it stays cancelled.
+    void importRestartsOnlyTheOriginalsOfPostsItAdds()
+    {
+        DataDir data;
+        auto backend = data.open();
+        install(*backend, searchHandler(3));
+        QVERIFY(svc::pauseJobs(*backend).ok);
+        const QString album = svc::createAlbum(svc::be(backend), QJsonObject{{"name", "Cats"}})
+                                  .data.toObject().value("id").toString();
+        QJsonObject body = importBody("album", "gelbooru", "cat");
+        body.insert("albumId", album);
+        const auto importOnce = [&](const QJsonObject &draft) {
+            const QString id = create(*backend, draft);
+            QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
+        };
+        const auto queued = [&] {
+            return scalar(*backend, "select count(*) from jobs where state = 'queued'").toInt();
+        };
+        importOnce(body);
+        QCOMPARE(queued(), 3);
+        exec(*backend, "update jobs set state = 'dismissed'");
+        importOnce(body); // every post is in the album
+        QCOMPARE(queued(), 0);
+        importOnce(importBody("favorite", "gelbooru", "cat"));
+        QCOMPARE(queued(), 3);
+    }
+
+    // G96: a page whose COMMIT fails (a full disk) changed nothing, so the originals of the posts
+    // it would have removed stay.
+    void failedCommitKeepsTheOriginals()
+    {
+        DataDir data;
+        auto backend = data.open();
+        install(*backend, [](const QUrlQuery &) -> std::optional<QByteArray> { return std::nullopt; });
+        auto *imports = backend->service<CollectionImportService>();
+        QSignalSpy idle(imports, &CollectionImportService::idle);
+        QTRY_VERIFY(idle.size() > 0); // the start's own look at the queue
+        QDir().mkpath(backend->paths().originals());
+        QStringList files;
+        for (int i = 0; i < 4; ++i) {
+            QVERIFY(svc::addFavorite(svc::be(backend), postBody(2000 + i)).ok);
+            const QString name = QString("originals/%1.jpg").arg(2000 + i);
+            QFile f(backend->paths().root + "/" + name);
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write("x") == 1);
+            files << f.fileName();
+            exec(*backend, QString("insert into media_objects (id, content_hash, relative_path, state) "
+                                   "values ('m%1', 'h%1', '%2', 'ready')").arg(2000 + i).arg(name));
+            exec(*backend, QString("update saved_items set media_id = 'm%1' where remote_id = '%1'")
+                               .arg(2000 + i));
+        }
+        // Stands in for the full disk: removing a favorite breaks a deferred constraint, which
+        // SQLite only reports at COMMIT.
+        exec(*backend, "create table t_parent (id integer primary key)");
+        exec(*backend, "create table t_child (ref integer references t_parent (id) deferrable "
+                       "initially deferred)");
+        exec(*backend, "create trigger t_break after delete on favorites begin insert into t_child "
+                       "values (1); end");
+        idle.clear();
+        QJsonObject body = importBody("favorite", "favorites");
+        body.insert("operation", "remove");
+        body.insert("sort", "Date added");
+        QVERIFY(!create(*backend, body).isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(idle.size() > 0, 10000);
+
+        QCOMPARE(scalar(*backend, "select state from collection_imports").toString(), QString("failed"));
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 4);
+        QCOMPARE(scalar(*backend, "select count(*) from media_objects where state = 'ready'").toInt(), 4);
+        for (const QString &file : files)
+            QVERIFY2(QFileInfo::exists(file), qPrintable(file));
     }
 };
 

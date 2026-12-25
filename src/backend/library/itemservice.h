@@ -26,6 +26,9 @@ struct SaveRequest {
     QString error;
     QString itemId;          ///< Set for library-item requests; resolve with `resolveSaveRequest`.
     PostMetadata metadata;   ///< Set for post requests.
+    /// File URL of the post the request names, also when that post is shown by its library item
+    /// (`RemoteMedia::withFileUrl`); "" when unknown.
+    QString copyUrl;
 };
 
 SaveRequest parseSaveRequest(const QJsonValue &body);
@@ -78,7 +81,8 @@ public:
     /// Unfavorites several items as one removal, which one undo restores:
     /// `{removed: true, itemIds: [those that were favorites]}`. NOT_FOUND when none was.
     void removeFavorites(const QStringList &itemIds, Reply reply);
-    /// `{removalId: string|null}`: the open removal the global Undo can still restore.
+    /// `{removalId: string|null}`: the open removal the global Undo can still restore. Purges one
+    /// whose hold ended, except while the backend is in maintenance.
     void currentRemoval(Reply reply);
     /// Restores removal `removalId`: `{restored: true, previews: [src]}`. NOT_FOUND when it is
     /// unknown, used or expired.

@@ -29,6 +29,12 @@ constexpr qint64 kLeaseMs = 30'000;
 constexpr qint64 kRateWindowMs = 4'000;
 constexpr qint64 kHashChunk = 1 << 20;
 
+/// What the stored URL of every file on `host` starts with.
+QString hostPrefix(const QString &host)
+{
+    return QStringLiteral("https://") + host.toLower() + QLatin1Char('/');
+}
+
 } // namespace
 
 struct JobService::Claim {
@@ -206,15 +212,39 @@ void JobService::pump()
     }
     m_claiming = true;
     auto claim = std::make_shared<Claim>();
+    // Files of a host that is waited for stay queued, so the others get their turn.
+    QStringList held;
+    qint64 holdEnds = -1;
+    const qint64 asOf = QDateTime::currentMSecsSinceEpoch();
+    for (auto it = m_hosts.cbegin(); it != m_hosts.cend(); ++it) {
+        const bool waiting = it->until > asOf;
+        if (!waiting && it->probe.isEmpty())
+            continue;
+        held.append(hostPrefix(it.key()));
+        if (waiting) // else its probe's end pumps
+            holdEnds = holdEnds < 0 ? it->until : std::min(holdEnds, it->until);
+    }
+    // A cancelled job can be queued again while its old transfer still winds down.
+    const QStringList running = m_active.keys();
     backend().db().run(
-        [claim](QSqlDatabase &conn) {
+        [claim, held, running](QSqlDatabase &conn) {
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
-            QSqlQuery q(conn);
-            q.prepare(QStringLiteral(
+            QString sql = QStringLiteral(
                 "select id, item_id, file_url, expected_hash, attempts from jobs where kind = 'original' "
-                "and state = 'queued' and (next_attempt_at is null or next_attempt_at <= ?) "
-                "order by rowid limit 1"));
+                "and state = 'queued' and (next_attempt_at is null or next_attempt_at <= ?)");
+            for (qsizetype i = 0; i < running.size(); ++i)
+                sql += QStringLiteral(" and id <> ?");
+            for (qsizetype i = 0; i < held.size(); ++i)
+                sql += QStringLiteral(" and lower(substr(file_url, 1, length(?))) <> ?");
+            QSqlQuery q(conn);
+            q.prepare(sql + QStringLiteral(" order by rowid limit 1"));
             q.addBindValue(now);
+            for (const QString &id : running)
+                q.addBindValue(id);
+            for (const QString &prefix : held) {
+                q.addBindValue(prefix);
+                q.addBindValue(prefix);
+            }
             if (q.exec() && q.next()) {
                 claim->found = true;
                 claim->id = q.value(0).toString();
@@ -237,15 +267,14 @@ void JobService::pump()
             if (w.exec() && w.next() && !w.value(0).isNull())
                 claim->nextWakeMs = std::max<qint64>(0, w.value(0).toLongLong() - now);
         },
-        this, [this, claim] {
+        this, [this, claim, holdEnds] {
             m_claiming = false;
             const bool again = std::exchange(m_pumpAgain, false);
             // A cancel posted after the claim dismisses the leased row on the DB thread; the
-            // claimed job must not start (or be requeued) behind its back.
+            // claimed job must not start (or be requeued) behind its back. The row is left alone:
+            // a save may have queued it again since.
             const bool cancelled = claim->found && m_cancelledWhileClaiming.contains(claim->id);
             m_cancelledWhileClaiming.clear();
-            if (cancelled)
-                settle(claim->id, QStringLiteral("dismissed"), {}, 0, true);
             if (m_stopping) {
                 if (claim->found && !cancelled)
                     settle(claim->id, QStringLiteral("queued"), {}, 0, true);
@@ -266,8 +295,14 @@ void JobService::pump()
                 pump();
                 return;
             }
-            if (claim->nextWakeMs >= 0)
-                m_wake.start(int(std::min<qint64>(claim->nextWakeMs + 10, 60'000)));
+            qint64 wake = claim->nextWakeMs;
+            if (holdEnds >= 0) {
+                const qint64 left =
+                    std::max<qint64>(0, holdEnds - QDateTime::currentMSecsSinceEpoch());
+                wake = wake < 0 ? left : std::min(wake, left);
+            }
+            if (wake >= 0)
+                m_wake.start(int(std::min<qint64>(wake + 10, 60'000)));
             if (m_active.isEmpty()) { // the batch is over
                 m_finishedBytes = 0;
                 m_finishedFiles = 0;
@@ -290,6 +325,8 @@ void JobService::startJob(const Claim &claim)
                    QStringLiteral(".part");
     QFile::remove(job->tmpPath);
     m_active.insert(job->id, job);
+    if (const auto host = m_hosts.find(QUrl(job->fileUrl).host()); host != m_hosts.end())
+        host->probe = job->id; // the wait is over: one file asks whether the host is back
     emitChanged();
 
     const QString id = job->id;
@@ -316,7 +353,7 @@ void JobService::onTransferDone(const QString &id, const FetchResult &result)
     if (!job)
         return;
     if (job->userCancelled) {
-        dismissCancelled(job);
+        endCancelled(job);
         return;
     }
     if (m_stopping && job->abort->load()) {
@@ -325,14 +362,20 @@ void JobService::onTransferDone(const QString &id, const FetchResult &result)
         release(id, false);
         return;
     }
+    if (!result.hostUnreached && result.status != 429)
+        m_hosts.remove(QUrl(job->fileUrl).host());
     if (!result.ok()) {
         QFile::remove(job->tmpPath);
-        if (result.errorCode == QLatin1String("POLICY_REJECTED"))
+        if (result.hostUnreached)
+            waitOut(job, QStringLiteral("host unreachable"));
+        else if (result.errorCode == QLatin1String("POLICY_REJECTED"))
             fail(job, QStringLiteral("blocked by download policy"));
         else if (result.status == 404 || result.status == 410)
             fail(job, QStringLiteral("unavailable"));
-        else if (result.errorCode == QLatin1String("RATE_LIMITED") || result.status == 429 ||
-                 result.status == 503)
+        else if (result.status == 429) // also the fetcher's own refusal, which sent nothing
+            waitOut(job, QStringLiteral("rate limited"),
+                    std::max(m_backoffMs, result.retryAfterMs));
+        else if (result.errorCode == QLatin1String("RATE_LIMITED") || result.status == 503)
             scheduleRetry(job, QStringLiteral("rate limited"), result.retryAfterMs);
         else
             scheduleRetry(job, QStringLiteral("download failed"));
@@ -385,14 +428,14 @@ void JobService::verify(Active *job)
         }
         QMetaObject::invokeMethod(
             this,
-            [this, id, out] {
+            [this, id, out, root] {
                 Active *job = m_active.value(id);
                 if (!job)
                     return;
                 if (!out->ok) {
                     QFile::remove(job->tmpPath);
                     if (job->userCancelled)
-                        dismissCancelled(job);
+                        endCancelled(job);
                     else
                         scheduleRetry(job, out->error);
                     return;
@@ -400,23 +443,39 @@ void JobService::verify(Active *job)
                 // Promoted before the cancel arrived: the original is kept and recorded, the
                 // job still ends dismissed (below).
                 auto recorded = std::make_shared<bool>(false);
+                auto gone = std::make_shared<bool>(false);
                 auto err = std::make_shared<QString>();
                 const QString itemId = job->itemId;
                 backend().db().run(
                     [=](QSqlDatabase &conn) {
+                        // Another item's job with the same content may have dropped the file.
+                        *gone = !QFileInfo::exists(root + QLatin1Char('/') + out->relativePath);
+                        if (*gone)
+                            return;
                         *recorded = OriginalStore::recordOriginal(conn, itemId, out->sha256,
                                                                   out->relativePath, out->mime,
                                                                   out->size, err.get());
+                        if (!*recorded) { // e.g. the item was purged meanwhile
+                            OriginalStore::dropUnrecorded(conn, root, out->sha256, out->relativePath);
+                            return;
+                        }
+                        // Cancelled and then saved again: the file is here, nothing is left to do.
+                        QSqlQuery q(conn);
+                        q.prepare(QStringLiteral("update jobs set state = 'done', progress = 100 "
+                                                 "where id = ? and state = 'queued'"));
+                        q.addBindValue(id);
+                        q.exec();
                     },
-                    this, [this, id, recorded, err, out] {
+                    this, [this, id, recorded, gone, err, out] {
                         Active *job = m_active.value(id);
                         if (!job)
                             return;
                         if (job->userCancelled) {
-                            settle(id, QStringLiteral("dismissed"), {}, 0);
                             release(id, *recorded);
                         } else if (*recorded) {
                             finishJob(job);
+                        } else if (*gone) {
+                            scheduleRetry(job, QStringLiteral("verification failed"));
                         } else {
                             fail(job, *err);
                         }
@@ -429,6 +488,8 @@ void JobService::verify(Active *job)
 void JobService::settle(const QString &id, const QString &state, const QString &error,
                         qint64 nextAttemptAt, bool refundAttempt)
 {
+    const Active *job = m_active.value(id);
+    const QString askedUrl = job ? job->fileUrl : QString();
     backend().db().run([=](QSqlDatabase &conn) {
         QSqlQuery q(conn);
         q.prepare(QStringLiteral(
@@ -442,6 +503,16 @@ void JobService::settle(const QString &id, const QString &state, const QString &
         q.addBindValue(refundAttempt ? 1 : 0);
         q.addBindValue(id);
         q.exec();
+        if (askedUrl.isEmpty())
+            return;
+        // Another copy of the file was saved meanwhile (library::restartOriginal): the failure of
+        // the first one says nothing about it.
+        q.prepare(QStringLiteral(
+            "update jobs set state = 'queued', attempts = 0, next_attempt_at = null, error = null "
+            "where id = ? and state in ('queued', 'failed') and file_url <> ?"));
+        q.addBindValue(id);
+        q.addBindValue(askedUrl);
+        q.exec();
     });
 }
 
@@ -451,10 +522,26 @@ void JobService::scheduleRetry(Active *job, const QString &error, qint64 minDela
         fail(job, error);
         return;
     }
-    const qint64 backoff = std::min<qint64>(60'000, m_backoffMs << std::min(job->attempts - 1, 10));
-    const qint64 delay = std::max(backoff, minDelayMs);
+    const qint64 delay = std::max(backoffMs(job->attempts - 1), minDelayMs);
     settle(job->id, QStringLiteral("queued"), error, QDateTime::currentMSecsSinceEpoch() + delay);
     release(job->id, false);
+}
+
+void JobService::waitOut(Active *job, const QString &error, qint64 delayMs)
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    HostWait &host = m_hosts[QUrl(job->fileUrl).host()];
+    if (delayMs >= 0)
+        host.until = std::max(host.until, now + delayMs);
+    else if (host.until <= now) // else another file that was under way found out first
+        host.until = now + backoffMs(host.misses++);
+    settle(job->id, QStringLiteral("queued"), error, host.until, true);
+    release(job->id, false);
+}
+
+qint64 JobService::backoffMs(int times) const
+{
+    return std::min<qint64>(60'000, m_backoffMs << std::min(times, 10));
 }
 
 void JobService::fail(Active *job, const QString &error)
@@ -470,10 +557,9 @@ void JobService::finishJob(Active *job)
     release(job->id, true);
 }
 
-void JobService::dismissCancelled(Active *job)
+void JobService::endCancelled(Active *job)
 {
     QFile::remove(job->tmpPath);
-    settle(job->id, QStringLiteral("dismissed"), {}, 0);
     release(job->id, false);
 }
 
@@ -486,6 +572,9 @@ void JobService::release(const QString &id, bool completed)
             ++m_finishedFiles;
         }
         itemId = job->itemId;
+        if (const auto host = m_hosts.find(QUrl(job->fileUrl).host());
+            host != m_hosts.end() && host->probe == id)
+            host->probe.clear();
         delete job;
     }
     emitChanged();
@@ -579,7 +668,7 @@ void JobService::snapshot(std::function<void(const QList<JobInfo> &, const Trans
         this, [this, rows, hidden, done = std::move(done)] {
             bool queueActive = false;
             for (JobInfo &j : *rows) {
-                if (const Active *a = m_active.value(j.id)) {
+                if (const Active *a = m_active.value(j.id); a && !a->userCancelled) {
                     j.state = QStringLiteral("leased");
                     j.progress = a->progress;
                 }
@@ -714,10 +803,16 @@ void JobService::cancel(const QString &id, Reply reply)
 {
     if (refuseWrite(reply))
         return;
-    if (Active *job = m_active.value(id)) { // in flight: abort, the transfer end settles the row
+    if (Active *job = m_active.value(id)) {
+        // In flight: abort. The transfer can take a while to end, so the row is dismissed now: a
+        // save meanwhile finds it and queues it again.
         job->userCancelled = true;
         job->abort->store(true);
-        replyJobs(std::move(reply), false);
+        updateJob(id,
+                  QStringLiteral("update jobs set state = 'dismissed', lease_until = null, "
+                                 "next_attempt_at = null where id = ? and kind = 'original' "
+                                 "and state in ('queued', 'leased', 'dismissed')"),
+                  false, std::move(reply));
         return;
     }
     if (m_claiming) // the claim may be leasing this very job

@@ -600,6 +600,12 @@ bool markFailed(QSqlDatabase &db, const QString &id, const QString &error, qint6
                   {error, now, id}) > 0;
 }
 
+bool albumMissing(QSqlDatabase &db, const ImportRow &row)
+{
+    return (row.destinationKind == QLatin1String("album") && !albumExists(db, row.destinationAlbumId)) ||
+           (row.sourceKind == QLatin1String("album") && !albumExists(db, row.sourceAlbumId));
+}
+
 std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now)
 {
     for (;;) {
@@ -617,9 +623,8 @@ std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now)
         auto row = readImport(db, id);
         if (!row)
             continue;
-        if ((row->destinationKind == QLatin1String("album") && !albumExists(db, row->destinationAlbumId)) ||
-            (row->sourceKind == QLatin1String("album") && !albumExists(db, row->sourceAlbumId))) {
-            markFailed(db, id, QStringLiteral("album was not found"), now);
+        if (albumMissing(db, *row)) {
+            markFailed(db, id, kAlbumMissing, now);
             continue;
         }
         return row;
@@ -764,6 +769,9 @@ int applyPost(QSqlDatabase &db, const ImportRow &row, const library::PostMetadat
     else
         saved = library::saveAlbumMembership(db, metadata, row.destinationAlbumId, now);
     const int n = (!existed && saved.ok) ? 1 : 0;
+    // A post that was there already may only be met again: its cancelled download stays cancelled.
+    if (n)
+        library::restartOriginal(db, saved.itemId, itemId.isEmpty() ? metadata.fileUrl : QString());
     effects->added += n;
     return n;
 }

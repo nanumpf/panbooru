@@ -179,8 +179,8 @@ Other boorus (design: [multi-booru](superpowers/specs/2026-12-17-multi-booru-des
 
 Two durable queues in SQLite, resumed on startup:
 
-1. **Original downloads** (`jobs`): states queued, leased, done, failed, dismissed. Lease 30 s, retry delay 1 s with backoff, per-job progress, expected-hash check, temp file then atomic promote into `originals/`. Pause-all and resume-all remain. A crash is recovered by lease expiry.
-2. **Collection imports** (`collection_imports`): add or remove a search result or a Gelbooru favorites list into favorites or an album; page size 20; cursor and excluded ids persisted; lease 60 s.
+1. **Original downloads** (`jobs`): states queued, leased, done, failed, dismissed. Lease 30 s, retry delay 1 s with backoff, per-job progress, expected-hash check, temp file then atomic promote into `originals/`. Pause-all and resume-all remain. A crash is recovered by lease expiry. A rate limit and a host that can't be reached are waited out, not counted as attempts. The wait holds back all originals of that host, and only them; then one asks whether it is back. Saving a post again whose original was cancelled, dismissed or failed downloads it afresh, from the copy being saved. An original still waiting takes the newly saved copy instead, a running one only if it fails.
+2. **Collection imports** (`collection_imports`): add or remove a search result or a Gelbooru favorites list into favorites or an album; page size 20; cursor and excluded ids persisted; lease 60 s. A page that can't be applied (its album was deleted, the disk is full) fails the import without moving the cursor, so Retry takes it again.
 3. **Search downloads** (`search_downloads`, native only): every post of a search into a folder outside the library, walked by id in batches of 100, one file at a time, resumable; see [features/search-downloads.md](features/search-downloads.md).
 
 Native changes:
@@ -208,7 +208,7 @@ Deliberate divergence from the web client's progress (`progress.ts`): review pro
 
 - **Export:** `ExportService` writes a ZIP (stored or deflate) of originals through zlib, with a manifest. Streams to the Downloads folder; progress as a job.
 - **Archive import:** keep the `panbooru-archive-1` manifest reader so existing archives keep working.
-- **Backup:** a "Back up library" action copies `library.sqlite` (using the SQLite backup API) plus `originals/` into a chosen folder. Restore is the reverse into an empty data dir. This replaces the server's maintenance mode; writes are blocked while it runs.
+- **Backup:** a "Back up library" action copies `library.sqlite` (using the SQLite backup API) plus `originals/` into a chosen folder. Restore is the reverse into an empty data dir. This replaces the server's maintenance mode; writes are blocked while it runs. Leaving Settings does not stop it; quitting does, and removes the unfinished folder.
 - Schema versions newer than the build are refused with a message.
 
 ---

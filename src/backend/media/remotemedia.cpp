@@ -35,6 +35,15 @@ QString RemoteMedia::remember(const QUrl &url)
     return ref;
 }
 
+QString RemoteMedia::rememberPost(const QString &postKey, const QUrl &fileUrl)
+{
+    if (!postKey.isEmpty()) {
+        QMutexLocker lock(&m_mutex);
+        m_posts.insert(postKey, fileUrl);
+    }
+    return remember(fileUrl);
+}
+
 QUrl RemoteMedia::url(const QString &ref) const
 {
     const MediaRef parsed = MediaRef::parse(ref);
@@ -58,6 +67,14 @@ QJsonObject RemoteMedia::withFileUrl(QJsonObject body) const
     fill("fileUrl", "mediaRef");
     // Without it a saved video has no poster: its thumbnail comes from the upstream preview only.
     fill("previewUrl", "previewRef");
+    const QJsonValue remote = body.value(QLatin1String("remoteId"));
+    const QString key =
+        remote.isDouble() ? QString::number(remote.toDouble(), 'f', 0) : remote.toString();
+    QMutexLocker lock(&m_mutex);
+    if (const auto it = m_posts.constFind(key); it != m_posts.cend())
+        body.insert(QStringLiteral("copyUrl"), QString::fromLatin1(it->toEncoded()));
+    else
+        body.remove(QStringLiteral("copyUrl"));
     return body;
 }
 

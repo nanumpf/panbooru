@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QImageWriter>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QUrl>
@@ -188,6 +189,16 @@ void releaseUnreferencedCoverPreviews(QSqlDatabase &db, const DataPaths &paths)
             for (int i = 0; i < 4; ++i)
                 if (!q.value(i).isNull())
                     referenced.insert(q.value(i).toString());
+    }
+    QSqlQuery removals = exec(db, "select album from removal_actions where album is not null");
+    while (removals.next()) {
+        const QJsonObject album =
+            QJsonDocument::fromJson(removals.value(0).toString().toUtf8()).object();
+        QStringList held;
+        for (const char *slot : {"cover_primary", "cover_support_1", "cover_support_2", "cover_support_3"})
+            if (const QString id = album.value(QLatin1String(slot)).toString(); !id.isEmpty())
+                held.append(id);
+        referenced += QSet<QString>(held.cbegin(), held.cend()) - knownItems(db, held);
     }
     for (const QString &name : names) {
         if (!referenced.contains(QFileInfo(name).completeBaseName()))
