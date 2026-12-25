@@ -1409,7 +1409,10 @@ FocusScope {
         anchors.fill: parent
         visible: false
         property alias src: depImage.source
+        /// Whether the post leaves blurred. Set at the start: `root.blurred` is the next post's then.
+        property bool blurred: false
         function start(stageItem) {
+            blurred = root.blurred;
             depImage.source = stageItem.fgSource;
             box.x = stageItem.zoom.imageLeft;
             box.y = stageItem.zoom.imageTop;
@@ -1421,7 +1424,20 @@ FocusScope {
         Item {
             id: box
             transformOrigin: Item.Bottom
-            Image { id: depImage; anchors.fill: parent; fillMode: Image.Stretch }
+            Image {
+                id: depImage
+                anchors.fill: parent
+                fillMode: Image.Stretch
+                layer.enabled: departure.blurred
+                layer.effect: MultiEffect {
+                    blurEnabled: true
+                    blur: 1.0
+                    blurMax: 64
+                    autoPaddingEnabled: false
+                    saturation: -0.3
+                    brightness: -0.12
+                }
+            }
         }
         ParallelAnimation {
             id: anim

@@ -156,6 +156,7 @@ positions to keep stable).
 A blacklisted post opened in the viewer (a blurred album tile, or a post opened by id) shows the
 image and its backdrop blurred, with one glass card: eye, **Blacklisted**, the matching tag in
 its tag color, **Show** and **Next**. Show reveals it until the viewer leaves this post.
+Leaving it unshown, by a step or its removal, never draws it sharp either.
 Keyboard navigation works; video does not autoplay while blurred, and Space does not play it. The
 details and tag panel stay readable, so the owner can see why it matched.
 
