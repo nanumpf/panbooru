@@ -1928,6 +1928,37 @@ private slots:
         QCOMPARE(postIds(r), QStringList{"safebooru.org:1"});
     }
 
+    // G28: a stored match that is due for a new lookup stays in use while the tag API is down.
+    void knownMatchOutlivesAFailedRefresh_data()
+    {
+        QTest::addColumn<QString>("query");
+        QTest::newRow("required") << "hatsune-miku";
+        QTest::newRow("excluded") << "cat -hatsune-miku";
+    }
+    void knownMatchOutlivesAFailedRefresh()
+    {
+        QFETCH(QString, query);
+        TestBackend tb;
+        MatchSite site;
+        const QString kSite = "safebooru.org";
+        const QByteArray cat = xmlPost(kSite, 1, "g", "cat", QString(32, '1'));
+        const QByteArray miku = xmlPost(kSite, 2, "g", "cat hatsune_miku", QString(32, '2'));
+        // The site has no tag hatsune-miku: requiring it finds nothing, excluding it does nothing.
+        site.posts = {{"hatsune_miku", xmlPosts(1, {miku})},
+                      {"cat -hatsune_miku", xmlPosts(1, {cat})},
+                      {"cat -hatsune-miku", xmlPosts(2, {cat, miku})}};
+        addBooru(tb, site.server, kSite);
+        know(tb, "cat", "cat");
+        know(tb, "hatsune-miku", "hatsune_miku");
+        const QStringList before = postIds(searchMatched(tb, query));
+        QCOMPARE(before.size(), 1);
+        age(tb, "hatsune-miku");
+        site.tagStatus = 404;
+        const Result r = searchMatched(tb, query);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(postIds(r), before);
+    }
+
     // G30: `-tag` or `rating:` as one alternative of an OR group doesn't exclude or ask for it on
     // every post, so the blacklist stays on.
     void alternativesDoNotSwitchTheBlacklistOff_data()

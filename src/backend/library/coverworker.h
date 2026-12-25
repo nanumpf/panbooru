@@ -34,7 +34,9 @@ public:
 
     /// Makes sure every slot of a manual cover has a preview file (for items that later leave the
     /// library), then releases previews nothing references.
-    void persistManualPreviews(CoverTable table, const QString &id, const QStringList &slotIds);
+    /// `refs` (by slot): media refs of posts that are not in the library, whose picture is asked for.
+    void persistManualPreviews(CoverTable table, const QString &id, const QStringList &slotIds,
+                               const QHash<QString, QString> &refs = {});
 
     bool idle() const { return m_pending == 0; }
 

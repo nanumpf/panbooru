@@ -144,6 +144,7 @@ const QHash<QString, QString> kNotSwept{
     {"AlbumService::updateSavedSearch", "write"},
     {"AlbumService::deleteSavedSearch", "write"},
     {"AlbumService::setSavedSearchCover", "write"},
+    {"AlbumService::setPicturedSavedSearchCover", "write"},
 };
 
 /// `Class::method` of every `void method(..., Reply reply)` declared in a class derived from

@@ -660,6 +660,16 @@ void WorkspaceController::emitState(bool newHistory)
 {
     m_model.sync(m_nav);
     emit viewsChanged();
+    const int backLength = panbooru::core::backLength(m_nav);
+    const int forwardLength = panbooru::core::forwardLength(m_nav);
+    const int forwardSkipped = int(m_nav.future.size()) - forwardLength;
+    if (backLength != m_backLength || forwardLength != m_forwardLength ||
+        forwardSkipped != m_forwardSkipped) {
+        m_backLength = backLength;
+        m_forwardLength = forwardLength;
+        m_forwardSkipped = forwardSkipped;
+        emit reachChanged();
+    }
     if (newHistory || m_nav.past != m_announcedPast || m_nav.future != m_announcedFuture) {
         m_announcedPast = m_nav.past;
         m_announcedFuture = m_nav.future;
@@ -717,10 +727,12 @@ void WorkspaceController::apply(const NavigationState &next)
 
 void WorkspaceController::applyRestored(const NavigationState &next)
 {
-    // Counted before `activeViewChanged`, which it goes with: the view's map changes then too.
-    const QVariantMap view = viewMap(activeView(next));
-    if (view.value("query") != m_activeMap.value("query") ||
-        view.value("applied") != m_activeMap.value("applied"))
+    // Counted before `activeViewChanged`, which it goes with. A step that only shows another view
+    // changes no search.
+    const ExplorationView &shown = activeView(next);
+    const int before = indexOfView(m_nav, shown.id);
+    if (before < 0 || m_nav.views.at(before).query != shown.query ||
+        m_nav.views.at(before).applied != shown.applied)
         ++m_searchesRestored;
     apply(next);
 }
@@ -882,6 +894,17 @@ QString WorkspaceController::openSavedSearch(const QVariantMap &exploration)
     return id;
 }
 
+void WorkspaceController::copySearch(const QString &from, const QString &to)
+{
+    const QVariantMap source = viewById(from);
+    const QVariantMap view = viewById(to);
+    if (source.isEmpty() || view.isEmpty() || !source.value("applied").toMap().contains("query"))
+        return;
+    setApplied(to, appliedMap(view.value("query").toString(), viewFilters(source),
+                              m_backend ? m_backend->blacklist() : BlacklistList{},
+                              blacklistSwitchedOff(source)));
+}
+
 QString WorkspaceController::newPostView(const QString &postKey, bool background)
 {
     const PostKey post = PostKey::parse(postKey);
@@ -992,6 +1015,16 @@ void WorkspaceController::back()
 void WorkspaceController::forward()
 {
     applyRestored(panbooru::core::forward(m_nav));
+}
+
+void WorkspaceController::dropForward(int count)
+{
+    const int skipped = std::min(count, m_forwardSkipped);
+    if (skipped <= 0)
+        return;
+    NavigationState next = m_nav;
+    next.future.remove(0, skipped);
+    apply(next);
 }
 
 void WorkspaceController::showPost(const QString &postId)

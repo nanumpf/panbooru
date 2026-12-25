@@ -97,13 +97,14 @@ posts. There is no mid-session flip to clean up.
   suggested.
 - Every display caller sets `safeOnly = backend.safeMode()`: the Favorites page, album pages,
   saved-search content and collection-view search.
-- Collection imports and jobs that add posts don't set it. They write to the library rather than
-  show it, so a safe workspace can still run an import, and its results show according to these
-  rules.
-- Collection imports that remove posts (Explore's select all, then the heart) do: queued in a safe
-  workspace, they search for General posts only, and drop every reply and saved item that is not
-  General. The import row keeps the flag (`collection_imports.safe`), so one resumed under another
-  workspace still removes only what was visible.
+- Collection imports set it too, whether they add or remove posts (Explore's select all, then the
+  heart or an album): queued in a safe workspace, they search for General posts only, and drop every
+  reply and saved item that is not General. The import row keeps the flag
+  (`collection_imports.safe`), so one resumed under another workspace still takes only what was
+  visible.
+- The import of the account's Gelbooru favorites is the exception: it is not a search, and it adds
+  them all. Its results show according to these rules.
+- Imports queued before schema 18 that were still adding keep adding everything, as they started.
 
 ### Albums (`library/album.cpp`, `albumservice.cpp`)
 

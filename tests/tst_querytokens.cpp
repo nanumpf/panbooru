@@ -90,7 +90,9 @@ private slots:
         QCOMPARE(invalid("{a ~ user:bob}", true), (QStringList{"user", ":", "bob"}));
         QCOMPARE(invalid("score:>5 width:<10 md5:ab* id:3 -rating:e", true), QStringList{});
         QCOMPARE(invalid("date:2024 sort:score", true), (QStringList{"date", ":", "2024", "sort", ":", "score"}));
-        QCOMPARE(invalid("x_(y)", true), QStringList{"x_(y)"});
+        QCOMPARE(invalid("x_(y) -z_(y) {x_(y) ~ :)}", true), QStringList{});
+        QCOMPARE(invalid("(a ~ b)", true), (QStringList{"(a", "~", "b)"}));
+        QCOMPARE(invalid("(solo) (9) ()", true), (QStringList{"(solo)", "()"}));
         QCOMPARE(invalid("rating:general", true), QStringList{});
     }
 

@@ -121,12 +121,14 @@ Item {
             coverEditor.draft = editorSlots(s);
     }
 
-    // A saved cover holds post keys. A post that is not in the library gets its picture from the
-    // sampled results while it is one of them.
+    // A saved cover holds post keys. A post that is not in the library shows the small preview
+    // stored with the cover, or its sharper sample while it is one of the first results. The
+    // sample says nothing about the blacklist, the slot does.
     function slotsFor(s) {
         const remote = previews[s.id] || [];
         return CollectionData.fanSlots(s.cover, remote).map(function (slot) {
-            return slot && !slot.available ? remote.find(c => c.itemId === slot.itemId) || slot : slot;
+            const hit = slot && !slot.available ? remote.find(c => c.itemId === slot.itemId) : null;
+            return hit ? Object.assign({}, hit, { blacklisted: slot.blacklisted === true }) : slot;
         });
     }
 
@@ -454,7 +456,7 @@ Item {
         searchPlaceholder: qsTr("Find images by tag…")
         onSaveRequested: ids => {
             beginSave();
-            SavedSearchesController.setCover(page.editingId, ids, function (r) {
+            SavedSearchesController.setCover(page.editingId, ids, page.previews[page.editingId] || [], function (r) {
                 coverEditor.finish(r.ok ? "" : (r.message || qsTr("Cover could not be saved")));
                 if (r.ok) page.changed();
             });

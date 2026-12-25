@@ -51,7 +51,7 @@ public:
 /// tags by category (plain while unknown), the `-` of an exclusion faint, OR marks (`{`, `}`, `~`)
 /// in `orColor`, meta-tag keys muted with operators faint, `*` faint. What breaks the syntax (an
 /// unbalanced brace, a stray `~`) is drawn in `invalidColor` with a wavy underline; with `local`,
-/// so is what the local search cannot apply (parentheses, `or`, `score:`, `id:`, `date:`).
+/// so is what the local search cannot apply (grouping parentheses, `or`, `date:`).
 ///
 ///   QueryHighlighter { document: input.textDocument; tagCategories: field.categories; ... }
 class QueryHighlighter : public QSyntaxHighlighter

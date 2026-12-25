@@ -33,7 +33,7 @@ struct QuerySpan {
     QString name; ///< Tag: the full tag name (wildcard patterns included); else empty
     /// The span breaks the syntax: an unbalanced or nested brace, a `~` without a term on each
     /// side, two terms in a group without a `~`, a stray brace inside a term. With `local`, also
-    /// what the local search cannot apply: parentheses, the word `or`, meta-tags other than
+    /// what the local search cannot apply: grouping parentheses, the word `or`, meta-tags other than
     /// those `isLocalQueryMetaKey` names (`date:`, `user:`, `sort:` ...).
     bool invalid = false;
     /// Part of `invalid` that typing finishes: a group still waiting for a term (`{`, `{a ~ }`),
@@ -47,6 +47,10 @@ bool isQueryMetaKey(QStringView key);
 /// The meta-tags the local (Favorites, album) search applies: `rating`, `score`, `width`,
 /// `height`, `id`, `md5`. Other meta-tags are unsupported there.
 bool isLocalQueryMetaKey(QStringView key);
+/// True when the parentheses of `term` (a word without its group marks and `-`) group terms, which
+/// the local search cannot apply: `(solo`, `2girls)`, `(solo)`, `()`. In a tag's name they are
+/// balanced and not around a whole word (`saber_(fate)`), or it has no letter or digit (`:)`).
+bool isGroupingTerm(QStringView term);
 
 /// Spans in text order. Whitespace is not covered. `local` marks operators the local (Favorites,
 /// album) search does not support as invalid.

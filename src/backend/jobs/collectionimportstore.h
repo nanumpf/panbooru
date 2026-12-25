@@ -66,9 +66,10 @@ struct ImportRow {
     {
         return sourceKind == QLatin1String("gelbooru") || sourceKind == QLatin1String("saved-search");
     }
-    /// A removal queued in a safe workspace only takes General posts, the ones shown there
-    /// (docs/SAFE-MODE-PLAN.md section 4). What an import adds is not limited.
-    bool generalOnly() const { return safe && operation == QLatin1String("remove"); }
+    /// Queued in a safe workspace, an import of a search only adds or removes General posts, the
+    /// ones shown there (docs/SAFE-MODE-PLAN.md section 4). The Gelbooru favorites import takes
+    /// everything.
+    bool generalOnly() const { return safe && !gelbooruFavorites(); }
     bool gelbooruFavorites() const { return sourceKind == QLatin1String("gelbooru-favorites"); }
 };
 
@@ -82,8 +83,8 @@ struct CreateResult {
 
 /// Draft fields come from the request; `fromId`/`toId` are resolved by the service from the
 /// posted dates (never read from a request body). With `safe` (a safe workspace), an album not
-/// marked "Show in safe mode" reads as not found, as source or destination, and a removal only takes
-/// General posts (ImportRow::generalOnly). `blacklist` is stored with a Gelbooru or
+/// marked "Show in safe mode" reads as not found, as source or destination, and only General posts are
+/// added or removed (ImportRow::generalOnly). `blacklist` is stored with a Gelbooru or
 /// saved-search import and sent with each of its pages; other sources ignore it. A remote source
 /// stores the draft's `booru` (absent or empty: Gelbooru; BAD_REQUEST when it is not a booru id)
 /// and of its `excludedIds` (post keys) only the ids of that booru (core::idsOnBooru); whether

@@ -66,12 +66,15 @@ QtObject {
     readonly property bool canGoBack: past.length > 0
     readonly property bool canGoForward: future.length > 0
     readonly property int historyLength: past.length
+    readonly property int backLength: past.length
+    readonly property int forwardSkipped: 0
     signal historyChanged()
     function replaceTag(q) { past = past.concat([query]); future = []; query = q; historyChanged(); }
     function back() {
         future = [query].concat(future); query = past[past.length - 1];
         past = past.slice(0, past.length - 1); historyChanged();
     }
+    function dropForward(count) {}
     function forward() {
         past = past.concat([query]); query = future[0]; future = future.slice(1); historyChanged();
     }

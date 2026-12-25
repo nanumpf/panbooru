@@ -110,9 +110,9 @@ drifts. Rejected: it works against the parity goal.
 ### Back gesture and history
 
 - Android Back (gesture or button) does what the mouse Back button does today: `Layers.closeTop()`
-  (drawer, popover, dialog, sheet, viewer, inline edit), else `Shell.back()`. On Android popovers,
-  dialogs and the open list of a select box count at every window width (`Shell.touch`), so also
-  with the phone held sideways; in a wide desktop window the mouse Back button leaves them alone.
+  (drawer, popover, dialog, sheet, viewer, inline edit), else `Shell.back()`. Popovers,
+  dialogs and the open list of a select box count at every window width, on Android as on the
+  desktop.
   The workspace picker's dialogs close too; the picker itself stays.
 - With nothing to close and no history, Back leaves the app (Android's default: the activity goes
   to the background, the process keeps running).

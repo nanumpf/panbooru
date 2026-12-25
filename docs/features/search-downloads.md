@@ -227,7 +227,10 @@ it is not fetched from Gelbooru.
 
 - The query is frozen when the task is queued: the safe-mode rewrite of the current workspace (a
   safe workspace downloads General posts only, as its view shows them) and the blacklist terms of
-  the workspace's current list. A resumed task sends the same query.
+  the workspace's current list (none when the view's blacklist is switched off). A resumed task
+  sends the same query.
+- A running download looks up its posts' tags whatever workspace is open, like its posts and files.
+  Only the lookups of a safe workspace itself are limited to Gelbooru.
 - A safe workspace's task list shows only downloads queued in a safe workspace.
 
 ### What may be written

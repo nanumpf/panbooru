@@ -43,7 +43,8 @@ Item {
 
     property string handledId: ""
     property string handledQuery: ""
-    property int handledRestores: 0
+    // Restores before the page was opened are none of its own (sync() ends the binding).
+    property int handledRestores: Workspace.searchesRestored
     property bool acceptScroll: false
     property real lastTop: 0
     property var pending: null          // filters for the next query change, consumed by sync()
@@ -84,7 +85,7 @@ Item {
             Workspace.setProgressTracking(viewId, tracking);
     }
     onTrackingChanged: syncTracking()
-    onViewIdChanged: syncTracking()
+    onViewIdChanged: { syncTracking(); revealed = ({}); }
 
     focus: true
 
@@ -336,20 +337,28 @@ Item {
         handledQuery = v.query;
         handledRestores = Workspace.searchesRestored;
         if (switched)
-            switchTo(v);
+            switchTo(v, restored);
         else if (restored)
             restartSearch(v.id, v.query, null);
         else
             queryChanged(v);
     }
 
-    function switchTo(v) {
+    /// `restored`: back or forward went to this view and changed its search, so the posts it holds
+    /// are of the search before.
+    function switchTo(v, restored) {
         suggestions = [];
         search.dismissTagCard();
         acceptScroll = false;
         searchHidden = false;
         pending = null;
         gallery.startOver();
+        if (restored) {
+            results.adopt(v.id);
+            acceptScroll = true;
+            restartSearch(v.id, v.query, null);
+            return;
+        }
         const stored = results.adopt(v.id);
         syncRow();
         refreshSaved();
@@ -414,7 +423,7 @@ Item {
     Connections {
         target: Workspace
         function onActiveViewChanged() { page.sync(); page.followViewer(); }
-        function onPhaseChanged() { page.handledId = ""; page.sync(); }
+        function onPhaseChanged() { page.handledId = ""; page.handledRestores = Workspace.searchesRestored; page.sync(); }
         function onViewClosing(id) {
             if (id === page.handledId)
                 page.storeScroll();
@@ -731,6 +740,8 @@ Item {
         posts: page.posts
         source: "gelbooru"
         scope: results.scopeOf(Workspace.activeView)
+        revealed: page.revealed
+        onRevealRequested: id => page.reveal(id)
         selectionKey: page.viewId
         viewId: page.viewId
         showBoorus: page.multi && !BoorusController.gelbooruOnly
@@ -1030,6 +1041,15 @@ Item {
         }
     }
 
+    /// A post opened by its id is drawn blurred when the blacklist matches it; Show on its tile
+    /// shows it until another view is.
+    property var revealed: ({})
+    function reveal(id) {
+        const next = Object.assign({}, revealed);
+        next[id] = true;
+        revealed = next;
+    }
+
     // ---- viewer ----
 
     Loader {
@@ -1043,6 +1063,7 @@ Item {
         onLoaded: {
             item.posts = Qt.binding(() => page.posts);
             item.index = Qt.binding(() => page.viewerIndex);
+            item.revealed = Qt.binding(() => page.revealed);
             item.source = "gelbooru";
             item.albumId = "";
             item.viewKey = Qt.binding(() => page.viewId);

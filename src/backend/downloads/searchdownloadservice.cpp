@@ -269,11 +269,15 @@ void SearchDownloadService::freeze(const QJsonObject &request,
     for (const QString &r : strings(request.value(QStringLiteral("rating"))))
         ratings << r.toLower();
     const QStringList media = strings(request.value(QStringLiteral("media")));
+    // A view whose blacklist is switched off is taken as it shows.
+    const core::BlacklistList blacklist = request.value(QStringLiteral("blacklistOff")).toBool()
+                                              ? core::BlacklistList{}
+                                              : backend().blacklist();
     std::optional<QString> frozen;
     std::optional<QString> mediaTerms = jobs::mediaTag(media);
     QJsonObject check;
     if (*booru == core::kGelbooru) {
-        frozen = SourceService::frozenSearchTags(query, ratings, backend().blacklist(), safe);
+        frozen = SourceService::frozenSearchTags(query, ratings, blacklist, safe);
     } else {
         const GelbooruClient *client = search->clientFor(*booru);
         if (!client) {
@@ -282,7 +286,7 @@ void SearchDownloadService::freeze(const QJsonObject &request,
         }
         // As interactive search sends it, and the reply checked as it is.
         const boorusearch::BooruSearch plan = boorusearch::booruSearch(
-            query, ratings, backend().blacklist(), safe, client->profile());
+            query, ratings, blacklist, safe, client->profile());
         // An OR group for some choices, which the booru may not have.
         mediaTerms = core::translateQuery(*mediaTerms, client->profile());
         if (plan.kind == boorusearch::BooruSearch::Kind::Unsupported || !mediaTerms) {
@@ -819,7 +823,7 @@ void SearchDownloadService::fetchBatch(std::shared_ptr<Run> run)
                     posts.append(p);
             auto *source = backend().service<SourceService>();
             if (posts.isEmpty() || run->booru == core::kGelbooru || !source ||
-                !source->hasPostTagInfo(run->booru)) {
+                !source->hasPostTagInfo(run->booru, SourceService::TagAsker::Background)) {
                 takeBatch(run, posts);
                 return;
             }
@@ -828,7 +832,7 @@ void SearchDownloadService::fetchBatch(std::shared_ptr<Run> run)
             source->storePostTags(run->booru, params, this, [this, run, posts](bool) {
                 if (current(run))
                     takeBatch(run, posts);
-            });
+            }, SourceService::TagAsker::Background);
         });
 }
 
@@ -1073,7 +1077,8 @@ void SearchDownloadService::startPost(std::shared_ptr<Run> run, std::shared_ptr<
                                  return;
                              }
                              preparePost(run, slot);
-                         });
+                         },
+                         SourceService::TagAsker::Background);
 }
 
 void SearchDownloadService::tagsFailed(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot,

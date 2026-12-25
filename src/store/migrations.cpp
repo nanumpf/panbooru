@@ -413,6 +413,16 @@ const char *const kV17 = R"SQL(
 ALTER TABLE collection_imports ADD COLUMN undo_lost integer not null default 0;
 )SQL";
 
+// v18: what the posts on a saved search's cover are tagged with, so that their stored previews can be
+// checked against the blacklist: {"<post key>": {"tags": [...], "rating": "..."}}. Imports that add
+// posts keep adding everything, as when they were queued: one queued in a safe workspace now only
+// adds General posts, whose pages are others. The ended ones too: they tell which failures a newer
+// import replaced.
+const char *const kV18 = R"SQL(
+ALTER TABLE saved_searches ADD COLUMN cover_tags text;
+UPDATE collection_imports SET safe = 0 WHERE operation = 'add';
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -433,6 +443,7 @@ const QList<Migration> &all()
         {15, QString::fromUtf8(kV15)},
         {16, QString::fromUtf8(kV16)},
         {17, QString::fromUtf8(kV17)},
+        {18, QString::fromUtf8(kV18)},
     };
     return list;
 }

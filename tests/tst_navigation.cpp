@@ -70,7 +70,14 @@ private slots:
         NavigationState state = createNavigation();
         VERIFY_SAME(navigationToJson(state), testCase.value("initial"));
         int index = 0;
+        // Native (G59): Back into another view's step goes to that view. The original wrote its query
+        // into the active one, so these cases end there (historyStepsStayInTheirView covers it).
+        static const QHash<QString, int> endsAt = {{"replace-append-back-forward", 9},
+                                                   {"new-view-clears-future", 5}};
+        const int end = endsAt.value(testCase.value("name").toString(), INT_MAX);
         for (const QJsonValue &item : testCase.value("steps").toArray()) {
+            if (index == end)
+                break;
             const QJsonObject step = item.toObject();
             const NavigationState next = apply(state, step);
             QVERIFY2(
@@ -204,6 +211,72 @@ private slots:
         QCOMPARE(state.past.last().query, "c");
         QVERIFY(!state.past.last().applied);
         QVERIFY(state.past.first().query.isEmpty() && !state.past.first().applied);
+    }
+
+    // Native (G59): a step belongs to its entry's view and is taken there; other views keep their
+    // searches, and Forward undoes each step exactly.
+    // A step to the search the view shows is none, whether or not the blacklist was switched since:
+    // the switch stays as it is.
+    void theBlacklistSwitchMakesNoStep()
+    {
+        NavigationState state;
+        state.views.resize(1);
+        ExplorationView &view = state.views.first();
+        view.id = state.activeId = "v";
+        view.query = "cat";
+        view.applied = AppliedView{};
+        view.applied->query = "cat";
+        state.past = {{view.id, "cat", view.applied}};
+        QCOMPARE(backLength(state), 0);
+        view.applied->blacklistOff = true;
+        QCOMPARE(backLength(state), 0);
+        view.applied->sort = "Oldest";
+        QCOMPARE(backLength(state), 1);
+    }
+
+    void historyStepsStayInTheirView()
+    {
+        resetIds();
+        const auto queries = [](const NavigationState &s) {
+            QStringList out;
+            for (const ExplorationView &v : s.views)
+                out << v.id + "=" + v.query + (v.id == s.activeId ? "*" : "");
+            out.sort();
+            return out.join(' ');
+        };
+        NavigationState state = replaceTag(createNavigation(), "cat"); // id-1
+        state = newView(state, "bird");                                // id-2
+        state = replaceTag(state, "dog");
+        state = chooseView(state, "id-1");
+        state.views[indexOfView(state, "id-1")].scroll = 50;
+        const NavigationState start = state;
+
+        QCOMPARE(backLength(state), 3);
+        state = back(state); // dog -> bird, in its own view
+        QCOMPARE(queries(state), "id-1=cat id-2=bird*");
+        state = back(state); // the view was opened from id-1
+        QCOMPARE(queries(state), "id-1=cat* id-2=bird");
+        QCOMPARE(activeView(state).scroll, 50); // only shown again, nothing restored
+        state = back(state);
+        QCOMPARE(queries(state), "id-1=* id-2=bird");
+        QCOMPARE(backLength(state), 0);
+        state = forward(state);
+        QCOMPARE(queries(state), "id-1=cat* id-2=bird");
+        state = forward(state);
+        QCOMPARE(queries(state), "id-1=cat id-2=bird*");
+        state = forward(state);
+        QCOMPARE(queries(state), "id-1=cat id-2=dog*");
+        QCOMPARE(forwardLength(state), 0);
+        QCOMPARE(state.past.size(), start.past.size());
+
+        // Steps of a closed view lead nowhere, and neither does the one back to what is shown.
+        state = closeView(start, "id-2");
+        QCOMPARE(backLength(state), 1);
+        state = back(state);
+        QCOMPARE(queries(state), "id-1=*");
+        QCOMPARE(back(state), state);
+        state = forward(state);
+        QCOMPARE(queries(state), "id-1=cat*");
     }
 
     void closeActiveFallsBackToNextThenPrevious()

@@ -341,6 +341,25 @@ private slots:
         QCOMPARE(scalar(*tb.backend, "select total from collection_imports").toInt(), all - hidden);
     }
 
+    // G11: Explore's select all, then the heart, in a safe workspace: only the posts it shows are
+    // added (docs/SAFE-MODE-PLAN.md, rule 8).
+    void wholeSearchAddsOnlyVisible()
+    {
+        TestBackend tb;
+        answerSearches(*tb.backend, {{"501", "general"}, {"502", "explicit"}, {"503", "sensitive"}});
+        tb.backend->setSafeMode(true);
+        const Result r = svc::createImport(
+            *tb.backend, QJsonObject{{"operation", "add"}, {"destination", "favorite"},
+                                     {"source", "gelbooru"}, {"query", "shared_tag"}});
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QTRY_COMPARE_WITH_TIMEOUT(scalar(*tb.backend, "select state from collection_imports").toString(),
+                                  QString("succeeded"), 10000);
+        QCOMPARE(scalar(*tb.backend, "select group_concat(remote_id) from (select remote_id from saved_items "
+                                     "order by remote_id)")
+                     .toString(),
+                 QString("501"));
+    }
+
     void removeImportedFavoritesOnlyVisible()
     {
         TestBackend tb;

@@ -83,8 +83,8 @@ QStringList splitQuery(const QString &query)
 
 QString unsupportedExplanation()
 {
-    return QStringLiteral("Local search does not support parentheses, or, date:, sort:, user:, fav: "
-                          "or pool:. For either of two tags, write {a ~ b}. Posted dates only filter "
+    return QStringLiteral("Local search does not support grouping with parentheses, or, date:, "
+                          "sort:, user:, fav: or pool:. For either of two tags, write {a ~ b}. Posted dates only filter "
                           "exploration.");
 }
 
@@ -109,15 +109,14 @@ QString malformedValueExplanation(const QString &term)
 
 bool unsupportedQuery(const QString &query)
 {
-    for (QChar c : query)
-        if (c == u'(' || c == u')')
-            return true;
     for (const QString &token : splitQuery(query)) {
         QStringView name(token);
         while (!name.isEmpty() && (name.front() == u'{' || name.front() == u'~' || name.front() == u'-'))
             name = name.mid(1);
         while (!name.isEmpty() && name.back() == u'}')
             name.chop(1);
+        if (core::isGroupingTerm(name))
+            return true;
         if (name.compare(u"or", Qt::CaseInsensitive) == 0)
             return true;
         const qsizetype colon = name.indexOf(u':');

@@ -145,7 +145,8 @@ Item {
         });
     }
 
-    // A new view in the background with the same query, booru and Multi-Booru state; its id.
+    // A new view in the background with the same search: query, filters, order, posted days, booru,
+    // Multi-Booru state and blacklist switch; its id.
     function duplicateView(viewId) {
         const view = Workspace.viewById(viewId);
         if (!view || !view.id) return "";
@@ -154,6 +155,8 @@ Item {
             Workspace.setViewLeftOut(id, view.leftOut || []);
             Workspace.setViewMulti(id, true);
         }
+        if (id)
+            Workspace.copySearch(viewId, id);
         return id;
     }
 

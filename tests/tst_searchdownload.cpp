@@ -835,6 +835,26 @@ private slots:
             QVERIFY2(t.contains("-dog"), qPrintable(t));
     }
 
+    // G98: a view searched with its blacklist switched off is downloaded as it shows.
+    void blacklistSwitchedOffIsFollowed()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        core::BlacklistList list;
+        list.tags = {QStringLiteral("dog")};
+        b->setBlacklist(QStringLiteral("ws"), list);
+        const QString id =
+            create(*b, request(m_out.path() + "/blacklist-off", {{"blacklistOff", true}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 60000);
+        const QStringList tags = postTags(*fake);
+        QVERIFY(!tags.isEmpty());
+        for (const QString &t : tags)
+            QVERIFY2(!t.contains("-dog"), qPrintable(t));
+    }
+
     void createValidates()
     {
         jobstest::DataDir data;
@@ -900,6 +920,35 @@ private slots:
             QCOMPARE(post.source, QStringLiteral("safebooru.org"));
         QCOMPARE(jobstest::scalar(*b, "select excluded_ids from search_downloads").toString(),
                  QStringLiteral("[\"1003\"]"));
+    }
+
+    // G40: a download on another booru goes on while a safe workspace is held (or none is, at
+    // launch and between two workspaces), and so do its tag lookups: names, sidecars and the
+    // manifest keep the categories.
+    void tagCategoriesSurviveASafeWorkspace()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.host = "safebooru.org";
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        fake->holdIf = [](const QUrlQuery &q) { return q.queryItemValue("s") == "post"; };
+        const QString folder = m_out.path() + "/safe-switch";
+        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"},
+                                                      {"template", "{character}_{id}.{ext}"},
+                                                      {"sidecars", QJsonArray{"json"}}}));
+        QTRY_COMPARE(fake->pending.size(), 1);
+        b->setSafeMode(true);
+        fake->holdIf = nullptr;
+        fake->flush();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(mediaFiles(folder),
+                 QStringList({"cat_1000.jpg", "cat_1001.jpg", "cat_1002.jpg"}));
+        const QJsonObject sidecar =
+            QJsonDocument::fromJson(readAll(folder + "/cat_1002.jpg.json")).object();
+        QCOMPARE(sidecar.value("tags_character").toString(), QStringLiteral("cat"));
     }
 
     // A saved original is copied only for that post or the same file from another booru, never

@@ -122,11 +122,18 @@ class TstBooruMenu : public QObject
     /// Gelbooru's answer to a tag lookup, and its status.
     QByteArray m_gelbooruTags = "[]";
     int m_gelbooruTagStatus = 200;
+    bool m_pictures = false; ///< it has the posts' thumbnails
     std::function<FakeResponse(const FakeRequest &)> m_gelbooruSearch; ///< instead of those
     /// Every booru the Explore tests reach: nothing goes out.
     FakeHttpServer m_gelbooru{[this](const FakeRequest &r) {
         if (r.target.contains("s=tag"))
             return FakeResponse::json(m_gelbooruTagStatus, m_gelbooruTags);
+        if (m_pictures && r.target.startsWith("/images/")) {
+            FakeResponse picture;
+            picture.add("Content-Type", "image/png");
+            picture.body = png();
+            return picture;
+        }
         if (!r.target.contains("s=post"))
             return FakeResponse::json(200, "[]");
         if (m_gelbooruSearch)
@@ -3828,6 +3835,90 @@ private slots:
         QCOMPARE(lower("rating"), QStringList{"general"});
         QCOMPARE(lower("media"), QStringList{"videos"});
         QCOMPARE(saved().value("sort").toString().toLower(), "highest score");
+
+        // "Duplicate in new view" keeps them too, and the blacklist switch.
+        WorkspaceController *workspace = m_context->workspace();
+        const QString original = workspace->activeId();
+        QVariantMap applied = workspace->activeViewMap().value("applied").toMap();
+        applied.insert("blacklistOff", true);
+        workspace->setApplied(original, applied);
+        QVariant copy;
+        QVERIFY(QMetaObject::invokeMethod(bar, "duplicateView", Q_RETURN_ARG(QVariant, copy),
+                                          Q_ARG(QVariant, original)));
+        const QVariantMap made = workspace->viewById(copy.toString()).value("applied").toMap();
+        QVERIFY(copy.toString() != original);
+        for (const char *key : {"query", "rating", "media", "sort", "blacklistOff"})
+            QCOMPARE(made.value(QLatin1String(key)), applied.value(QLatin1String(key)));
+        workspace->removeView(copy.toString());
+    }
+
+    // G59: Back to a step of another tab shows that tab with the search and the posts from before,
+    // and the tab left keeps its own.
+    void backGoesToTheTabOfTheStep()
+    {
+        m_gelbooruPosts = gelbooruPage({501, 502});
+        QQuickWindow *window = app("G59");
+        WorkspaceController *workspace = m_context->workspace();
+        QVERIFY(search(window, "g59_cat"));
+        const QString cat = workspace->activeId();
+        const QString other = workspace->newView("g59_bird");
+        QTRY_COMPARE(askedTags("g59_bird").size(), 1);
+        QVERIFY(search(window, "g59_dog"));
+        workspace->chooseView(cat);
+        const int asked = int(askedTags("g59_cat").size());
+        QMetaObject::invokeMethod(window, "back");
+        QCOMPARE(workspace->activeId(), other);
+        QCOMPARE(workspace->viewById(cat).value("query").toString(), "g59_cat");
+        QTRY_COMPARE(askedTags("g59_bird").size(), 2); // searched again: its posts were g59_dog's
+        QVERIFY(window->property("canGoForward").toBool());
+        QMetaObject::invokeMethod(window, "back"); // where the tab was opened from
+        QCOMPARE(workspace->activeId(), cat);
+        QTest::qWait(100);
+        QCOMPARE(int(askedTags("g59_cat").size()), asked); // as it was, not searched again
+        QMetaObject::invokeMethod(window, "forward");
+        QMetaObject::invokeMethod(window, "forward");
+        QCOMPARE(workspace->activeId(), other);
+        QCOMPARE(workspace->activeViewMap().value("query").toString(), "g59_dog");
+
+        // The steps keep their order when a tab in between is closed: Forward opens Favorites next,
+        // and only then the other tab's later search.
+        workspace->chooseView(cat);
+        QVERIFY(search(window, "g59_cow"));
+        QMetaObject::invokeMethod(window, "go", Q_ARG(QVariant, "favorites"));
+        QMetaObject::invokeMethod(window, "go", Q_ARG(QVariant, "explore"));
+        workspace->chooseView(other);
+        QVERIFY(search(window, "g59_fox"));
+        const auto page = [&] { return window->property("pageName").toString(); };
+        for (int i = 0; i < 20 && workspace->viewById(cat).value("query") != "g59_cat"; ++i)
+            QMetaObject::invokeMethod(window, "back");
+        QCOMPARE(workspace->viewById(cat).value("query").toString(), "g59_cat");
+        workspace->removeView(cat);
+        QCOMPARE(page(), "explore");
+        QMetaObject::invokeMethod(window, "forward");
+        QCOMPARE(page(), "favorites");
+        QMetaObject::invokeMethod(window, "forward");
+        QCOMPARE(page(), "explore");
+        QMetaObject::invokeMethod(window, "forward");
+        QCOMPARE(workspace->activeViewMap().value("query").toString(), "g59_fox");
+        QVERIFY(!window->property("canGoForward").toBool());
+    }
+
+    // A page that goes away with a dialog open leaves nothing for Back to close.
+    void leavingAPageWithADialogOpenLeavesNoLayer()
+    {
+        m_gelbooruPosts = gelbooruPage({501, 502, 503, 504});
+        const QString id = savedSearch({{"query", "g78_cat"}});
+        QQuickWindow *window = app("G78");
+        QQuickItem *page = savedPage(window, id);
+        QVERIFY(page);
+        auto *layers = m_engine->singletonInstance<QObject *>("Panbooru", "Layers");
+        QVERIFY(layers);
+        QCOMPARE(layers->property("depth").toInt(), 0);
+        QVERIFY(QMetaObject::invokeMethod(page, "editCover", Q_ARG(QVariant, id)));
+        QTRY_COMPARE(layers->property("depth").toInt(), 1);
+        QMetaObject::invokeMethod(window, "go", Q_ARG(QVariant, "explore"));
+        QTRY_VERIFY(shownOf(window, "ExplorePage"));
+        QTRY_COMPARE(layers->property("depth").toInt(), 0);
     }
 
     // G57: the sample posts of a saved search's card and cover editor are from the results of that
@@ -4020,6 +4111,8 @@ private slots:
     void savedSearchCoverShowsItsImages()
     {
         m_gelbooruPosts = gelbooruPage({501, 502, 503, 504});
+        m_pictures = true;
+        const auto noPictures = qScopeGuard([&] { m_pictures = false; });
         for (const auto &r : runOn(*m_backend, &panbooru::backend::AlbumService::listSavedSearches,
                                    QString(), QString())
                                  .data.toObject().value("savedSearches").toArray())
@@ -4058,6 +4151,28 @@ private slots:
         QTRY_VERIFY(coverSaved());
         QCOMPARE(editor->property("error").toString(), "");
         QTRY_COMPARE(images(), 4);
+
+        // Its pictures are stored: they stay when the first results are other posts.
+        const auto stored = [&] {
+            const QVariantList searches = page->property("searches").toList();
+            if (searches.size() != 1)
+                return 0;
+            int count = 0;
+            for (const QVariant &slot : searches.first().toMap().value("cover").toMap().value("slots").toList())
+                count += slot.toMap().value("src").toString().startsWith("/api/library/cover-previews/");
+            return count;
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(stored(), 4, 10000);
+        m_gelbooruPosts = gelbooruPage({601, 602, 603, 604});
+        QMetaObject::invokeMethod(window, "go", Q_ARG(QVariant, "favorites"));
+        page = savedPage(window, id);
+        QVERIFY(page);
+        const auto sampled = [&] {
+            const QVariantList picks = page->property("previews").toMap().value(id).toList();
+            return picks.isEmpty() ? QString() : picks.first().toMap().value("itemId").toString();
+        };
+        QTRY_COMPARE(sampled(), "601");
+        QCOMPARE(images(), 4);
     }
 };
 

@@ -13,9 +13,9 @@ QtObject {
     readonly property int compactBreakpoint: 700
     readonly property bool compact: window !== null && window !== undefined
                                     && window.width < compactBreakpoint
-    /** Android at any width (a test can set it): fingers, and a Back button. */
+    /** Android at any width (a test can set it): fingers. */
     property bool android: Qt.platform.os === "android"
-    /** Meant for fingers and Back, also where the window is wide enough for the desktop layout. */
+    /** Meant for fingers, also where the window is wide enough for the desktop layout. */
     readonly property bool touch: compact || android
 
     /** The sidebar toggle / back / forward pill (NavPill) at the left of every page's top row: not
@@ -198,7 +198,7 @@ QtObject {
     }
 
     // Back and forward walk two histories in the order their steps happened: the pages (Router,
-    // which includes each album and Favorites search) and, on Explore, the active views' queries
+    // which includes each album and Favorites search) and, on Explore, the views' queries
     // (Workspace). Router's entries say how many queries there were when their page was left, so
     // back() knows which step is newer. Each back step records which history it used ("page" or
     // "view"), so forward retraces them in reverse order. Any new navigation (Router.go, a new
@@ -233,15 +233,18 @@ QtObject {
     }
 
     /** The same going forward: how many forward steps and pages (Router.future) are left without
-        the next ones that lead nowhere. */
+        the next ones that lead nowhere; `views` of those are Workspace's (a closed view's). */
     function openForward() {
         const future = Router.future;
         let skipped = false;
         let pages = future.length;
         let steps = _forwardSteps.length;
+        let views = 0;
         for (; steps > 0; --steps) {
             if (_forwardSteps[steps - 1] === "view") {
-                if (Router.page === "explore" && Workspace.canGoForward)
+                if (views < Workspace.forwardSkipped)
+                    ++views;
+                else if (Router.page === "explore" && Workspace.canGoForward)
                     break;
             } else if (pages > 0) {
                 const next = future[pages - 1];
@@ -252,14 +255,14 @@ QtObject {
                 --pages;
             }
         }
-        return { steps: steps, pages: pages };
+        return { steps: steps, pages: pages, views: views };
     }
 
     function back() {
         _stepping = true;
         const length = openHistoryLength();
         const queries = length > 0 ? Router.history[length - 1].queries : 0;
-        if (Router.page === "explore" && Workspace.historyLength > queries) {
+        if (Router.page === "explore" && Workspace.backLength > queries) {
             Workspace.back();
             _forwardSteps = _forwardSteps.concat(["view"]);
         } else {
@@ -279,8 +282,10 @@ QtObject {
         if (left.steps > 0) {
             if (_forwardSteps[left.steps - 1] === "view")
                 Workspace.forward();
-            else
+            else {
+                Workspace.dropForward(left.views);
                 Router.forward();
+            }
         }
         _forwardSteps = _forwardSteps.slice(0, Math.max(0, left.steps - 1));
         _stepping = false;

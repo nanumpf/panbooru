@@ -22,7 +22,8 @@ Section 1 (colored tags) is built: `QueryHighlighter` and the `QuerySyntax` sing
 `tst_querytokens`). Beyond the table below, OR groups are styled: `{`, `}` and `~` in
 `Theme.queryOr`, and broken syntax (an unbalanced brace, a `~` without a term on each side) in
 `Theme.danger` with a wavy underline. Collection search also flags what the local search cannot
-apply (parentheses, `or`, `score:`, `id:`, `date:`). Autocomplete works on the tag at the caret and
+apply (parentheses that group, as in `(a ~ b)`, but not those of a name such as `saber_(fate)`; the
+word `or`; `date:`, `sort:`, `user:` and other meta-tags the library has no data for). Autocomplete works on the tag at the caret and
 keeps its `-`, `{`, `~` and closing `}`. OR groups close themselves: typing `{` before a space or
 the end inserts `{ ~ }` with the caret in the first slot, Space or a picked suggestion moves to the
 second slot and then out of the group, Backspace in an untouched `{ ~ }` removes it, `{` over

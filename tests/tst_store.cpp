@@ -25,9 +25,18 @@ using namespace panbooru;
 
 namespace
 {
+/// Turns a migrated database back into a version-17 one.
+void undoVersion18(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    QVERIFY(q.exec("alter table saved_searches drop column cover_tags"));
+    QVERIFY(q.exec("delete from schema_migrations where version = 18"));
+}
+
 /// Turns a migrated database back into a version-16 one.
 void undoVersion17(QSqlDatabase &db)
 {
+    undoVersion18(db);
     QSqlQuery q(db);
     QVERIFY(q.exec("alter table collection_imports drop column undo_lost"));
     QVERIFY(q.exec("delete from schema_migrations where version = 17"));
@@ -235,7 +244,7 @@ private slots:
             // A new library has nothing to keep.
             QVERIFY2(store::migrate(db, &err, dir.path()), qPrintable(err));
             QVERIFY(QDir(dir.path()).entryList({"*backup*"}).isEmpty());
-            undoVersion17(db);
+            undoVersion18(db);
 
             // Without room for the copy, nothing is migrated.
             QVERIFY(!store::migrate(db, &err, dir.filePath("missing")));
@@ -311,6 +320,32 @@ private slots:
         }
         QSqlDatabase::removeDatabase("full-disk");
 #endif
+    }
+
+    // Schema 18 (G11): an unfinished add goes on with everything it matches, as when it was queued;
+    // a removal stays limited to General posts.
+    void v18KeepsWhatOlderAddsTake()
+    {
+        TestBackend tb;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            undoVersion18(db);
+            for (const char *row : {"'add1', 'add', 'paused'", "'add2', 'add', 'succeeded'",
+                                    "'rem1', 'remove', 'paused'"})
+                execOrDie(db, QStringLiteral(
+                                  "insert into collection_imports (id, operation, state, "
+                                  "destination_kind, source_kind, query, rating, media, sort, "
+                                  "random_seed, excluded_ids, page_cursor, added_count, created_at, "
+                                  "updated_at, safe) values (%1, 'favorite', 'gelbooru', 'cat', "
+                                  "'[]', '[]', 'Newest', 1, '[]', 10, 150, 1, 1, 1)")
+                                  .arg(QLatin1String(row)));
+            QString err;
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select group_concat(id || safe) from (select * from "
+                           "collection_imports order by id)"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toString(), QString("add10,add20,rem11"));
+        });
     }
 
     // Schema 17 (G159): imports from before still have their undo.
@@ -458,7 +493,7 @@ private slots:
     void tagSafetyTables()
     {
         TestBackend tb;
-        QCOMPARE(store::latestVersion(), 17);
+        QCOMPARE(store::latestVersion(), 18);
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
             QSqlQuery q(db);
             QVERIFY(q.exec("insert into tag_safety values ('gelbooru', 'hat', 10, 100, 1)"));

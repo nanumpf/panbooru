@@ -1192,22 +1192,26 @@ private slots:
 
     // G78: Android's Back closes an open menu or dialog first, also with the phone held sideways,
     // where the window is wide enough for the desktop layout.
-    // (Not on the desktop: nothing changes there.)
+    // The desktop's mouse Back button does the same.
     void backClosesTheTopLayerSideways_data()
     {
         QTest::addColumn<QSize>("size");
         QTest::addColumn<bool>("dialog");
-        QTest::newRow("menu upright") << PhoneScene::pixel << false;
-        QTest::newRow("dialog upright") << PhoneScene::pixel << true;
-        QTest::newRow("menu sideways") << PhoneScene::pixel.transposed() << false;
-        QTest::newRow("dialog sideways") << PhoneScene::pixel.transposed() << true;
+        QTest::addColumn<bool>("desktop");
+        QTest::newRow("menu upright") << PhoneScene::pixel << false << false;
+        QTest::newRow("dialog upright") << PhoneScene::pixel << true << false;
+        QTest::newRow("menu sideways") << PhoneScene::pixel.transposed() << false << false;
+        QTest::newRow("dialog sideways") << PhoneScene::pixel.transposed() << true << false;
+        QTest::newRow("menu desktop") << QSize(1200, 800) << false << true;
+        QTest::newRow("dialog desktop") << QSize(1200, 800) << true << true;
     }
     void backClosesTheTopLayerSideways()
     {
         QFETCH(QSize, size);
         QFETCH(bool, dialog);
+        QFETCH(bool, desktop);
         AppScene scene(size);
-        scene.call("setAndroid", true);
+        scene.call("setAndroid", !desktop);
         const auto made = runOn(*scene.backend().backend,
                                 &panbooru::backend::AlbumService::createAlbum, QString("Cats"));
         QVERIFY2(made.ok, qPrintable(made.message));
@@ -1222,16 +1226,27 @@ private slots:
             return card != nullptr;
         };
         QTRY_VERIFY(findCard());
-        scene.hold(card);
+        if (desktop)
+            QTest::mouseClick(scene.window(), Qt::RightButton, {},
+                              card->mapToScene(QPointF(card->width() / 2, 40)).toPoint());
+        else
+            scene.hold(card);
         QTRY_VERIFY(label(scene, "Delete"));
         QTest::qWait(300);
         if (dialog) {
-            scene.tap(label(scene, "Delete"));
+            if (desktop)
+                QTest::mouseClick(scene.window(), Qt::LeftButton, {},
+                                  label(scene, "Delete")->mapToScene(QPointF(5, 5)).toPoint());
+            else
+                scene.tap(label(scene, "Delete"));
             QTRY_VERIFY(label(scene, "Delete this album?"));
             QTest::qWait(300);
         }
         const QString top = dialog ? "Delete this album?" : "Delete";
-        QTest::keyClick(scene.window(), Qt::Key_Back);
+        if (desktop)
+            QTest::mouseClick(scene.window(), Qt::BackButton, {}, {600, 400});
+        else
+            QTest::keyClick(scene.window(), Qt::Key_Back);
         QTest::qWait(300);
         QVERIFY2(findCard(), "Back left the page");
         QTRY_VERIFY2_WITH_TIMEOUT(!label(scene, top), "Back left it open", 2000);

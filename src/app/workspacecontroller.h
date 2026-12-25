@@ -87,7 +87,7 @@ private:
 ///   scrollAnchor: {id, offset}|null, furthest, total, lastViewedId, postCount, position,
 ///   applied|null, booru, multi, leftOut[]}`
 ///   (no posts; use `postsFor`). `position` is the 1-based viewer position, 0 in the gallery.
-/// - `viewCount`, `canGoBack`, `canGoForward`, `historyLength` (steps `back()` can go), `closedCount`
+/// - `viewCount`, `canGoBack`, `canGoForward`, `historyLength` (steps remembered), `backLength`, `closedCount`
 ///
 /// ## Booru
 /// Each view searches one booru (`booru`, a core::PostKey::booru id; "gelbooru" for views from
@@ -188,8 +188,12 @@ class WorkspaceController : public QObject
     /// Counts the back() and forward() steps that changed the active view's search.
     Q_PROPERTY(int searchesRestored READ searchesRestored NOTIFY activeViewChanged)
     Q_PROPERTY(int viewCount READ viewCount NOTIFY viewsChanged)
-    Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY historyChanged)
-    Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY historyChanged)
+    Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY reachChanged)
+    Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY reachChanged)
+    /// `historyLength` without the newest steps that lead nowhere (their view is closed).
+    Q_PROPERTY(int backLength READ backLength NOTIFY reachChanged)
+    /// How many of the next forward steps lead nowhere; forward() passes over them.
+    Q_PROPERTY(int forwardSkipped READ forwardSkipped NOTIFY reachChanged)
     Q_PROPERTY(int historyLength READ historyLength NOTIFY historyChanged)
     Q_PROPERTY(int closedCount READ closedCount NOTIFY closedChanged)
 
@@ -217,8 +221,10 @@ public:
     QVariantMap activeViewMap() const { return m_activeMap; }
     int searchesRestored() const { return m_searchesRestored; }
     int viewCount() const { return int(m_nav.views.size()); }
-    bool canGoBack() const { return !m_nav.past.isEmpty(); }
-    bool canGoForward() const { return !m_nav.future.isEmpty(); }
+    bool canGoBack() const { return m_backLength > 0; }
+    bool canGoForward() const { return m_forwardLength > 0; }
+    int backLength() const { return m_backLength; }
+    int forwardSkipped() const { return m_forwardSkipped; }
     int historyLength() const { return int(m_nav.past.size()); }
     int closedCount() const;
 
@@ -239,6 +245,9 @@ public:
     Q_INVOKABLE QString newView(const QString &query, bool background = false,
                                 const QString &booru = {});
     Q_INVOKABLE QString openSavedSearch(const QVariantMap &exploration);
+    /// Gives view `to` the filters, order, posted days and blacklist switch of `from`, whose query
+    /// it has; it is searched as a new search, with the current blacklist.
+    Q_INVOKABLE void copySearch(const QString &from, const QString &to);
     /// A new view searching for one post (`id:<id>`) on its booru; `postKey` is a
     /// core::PostKey text (`123`, `rule34.xxx:123`). Returns the view id, "" for an empty key.
     Q_INVOKABLE QString newPostView(const QString &postKey, bool background = false);
@@ -251,6 +260,8 @@ public:
     Q_INVOKABLE QString branchTag(const QString &tag);
     Q_INVOKABLE void back();
     Q_INVOKABLE void forward();
+    /// Forgets the next `count` forward steps (at most `forwardSkipped`), which lead nowhere.
+    Q_INVOKABLE void dropForward(int count);
     Q_INVOKABLE void showPost(const QString &postId);
     Q_INVOKABLE void hideViewer();
     Q_INVOKABLE void setApplied(const QString &viewId, const QVariantMap &applied);
@@ -314,6 +325,8 @@ signals:
     void activeViewChanged();
     /// Only when the history itself changed (a new query, back, forward, another workspace).
     void historyChanged();
+    /// How far back() and forward() can go changed, also by closing or choosing a view.
+    void reachChanged();
     void closedChanged();
     void postsChanged(const QString &viewId);
     /// `removeView` is about to close the view: the last chance to store something in it.
@@ -396,6 +409,9 @@ private:
     panbooru::core::NavigationState m_nav = panbooru::core::createNavigation();
     QVariantMap m_activeMap;
     int m_searchesRestored = 0;
+    int m_backLength = 0;
+    int m_forwardSkipped = 0;
+    int m_forwardLength = 0;
     /// The history `historyChanged` last announced.
     QList<panbooru::core::HistoryEntry> m_announcedPast;
     QList<panbooru::core::HistoryEntry> m_announcedFuture;

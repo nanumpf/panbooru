@@ -175,6 +175,11 @@ GelbooruClient *SourceService::clientFor(const QString &id)
     return b ? b->client : nullptr;
 }
 
+bool SourceService::usableFor(TagAsker asker, const QString &id) const
+{
+    return asker == TagAsker::Background ? requestable(id) : usable(id);
+}
+
 bool SourceService::usable(const QString &id) const
 {
     const bool safe = backend().safeMode();

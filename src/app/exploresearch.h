@@ -295,6 +295,9 @@ private:
     /// searches again (once per `m_retryWhenUsable`).
     void boorusChanged();
     void setPosts(const QVariantList &posts);
+    /// `posts` with `blacklisted` and `blacklistTag`, as library posts have them, when the view asks
+    /// for one post by its id: the blacklist didn't leave it out, so it is drawn blurred.
+    QVariantList marked(const QVariantList &posts) const;
     void changed() { emit stateChanged(); }
 
     QPointer<SourceController> m_source;

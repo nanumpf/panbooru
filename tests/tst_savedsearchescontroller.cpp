@@ -224,7 +224,7 @@ private slots:
         QVERIFY(created.ok);
         const QString id = created.data.toObject().value("id").toString();
         const Result cover = await([&](auto cb) {
-            saved.setCover(id, {"safebooru.org:555", QVariant(), QVariant(), QVariant()}, cb);
+            saved.setCover(id, {"safebooru.org:555", QVariant(), QVariant(), QVariant()}, {}, cb);
         });
         QVERIFY2(cover.ok, qPrintable(cover.message));
         QCOMPARE(cover.data.toObject().value("cover").toObject().value("slots").toArray().first()
@@ -237,7 +237,7 @@ private slots:
         TestBackend tb;
         SavedSearchesController saved(tb.backend.get());
         QVERIFY(!await([&](auto cb) { saved.createSaved({{"type", "nonsense"}, {"query", "x"}}, cb); }).ok);
-        QVERIFY(!await([&](auto cb) { saved.setCover("nope", {QVariant()}, cb); }).ok);
+        QVERIFY(!await([&](auto cb) { saved.setCover("nope", {QVariant()}, {}, cb); }).ok);
     }
 };
 

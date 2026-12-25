@@ -176,9 +176,27 @@ void ExploreSearch::setReady(bool ready)
     emit readyChanged();
 }
 
+QVariantList ExploreSearch::marked(const QVariantList &posts) const
+{
+    const QVariantMap view = m_workspace ? m_workspace->viewById(m_viewId) : QVariantMap();
+    const BlacklistMatcher matcher(viewBlacklist(view).sent());
+    if (matcher.isEmpty() || !asksForOnePost(view.value("query").toString()))
+        return posts;
+    QVariantList out;
+    for (const QVariant &value : posts) {
+        QVariantMap post = value.toMap();
+        const QString term =
+            matcher.match(post.value("tags").toStringList(), post.value("rating").toString());
+        post.insert("blacklisted", !term.isEmpty());
+        post.insert("blacklistTag", term);
+        out.append(post);
+    }
+    return out;
+}
+
 void ExploreSearch::setPosts(const QVariantList &posts)
 {
-    m_posts = posts;
+    m_posts = marked(posts);
     emit postsChanged();
 }
 
@@ -514,7 +532,7 @@ bool ExploreSearch::adopt(const QString &viewId)
     m_ids.clear();
     for (const QVariant &post : stored)
         m_ids.insert(post.toMap().value("id").toString());
-    m_posts = stored;
+    m_posts = marked(stored);
     m_exhausted = !stored.isEmpty() && m_workspace && m_workspace->resultsFilled(viewId);
     const double known = m_workspace ? m_workspace->viewById(viewId).value("total").toDouble() : 0;
     m_total = stored.isEmpty() ? -1 : known > 0 ? known : -1;
@@ -1024,7 +1042,8 @@ QVariantMap ExploreSearch::defaultFilters() const
 
 QVariantMap ExploreSearch::scopeOf(const QVariantMap &view) const
 {
-    return searchScope(view.value("query").toString(), viewFilters(view), viewMulti(view));
+    return searchScope(view.value("query").toString(), viewFilters(view), viewMulti(view),
+                       blacklistSwitchedOff(view));
 }
 
 QVariantMap ExploreSearch::savedPayload(const QVariantMap &view) const

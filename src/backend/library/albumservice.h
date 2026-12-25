@@ -104,6 +104,14 @@ public:
     /// Manual cover: four remote post (or item) ids, empty for an unset slot. In a safe workspace
     /// a slot that is not known to be General is refused.
     void setSavedSearchCover(const QString &id, const QStringList &slotIds, Reply reply);
+    /// The same with `images` (by slot), the pictures of posts that are not in the library: a small
+    /// preview of each is stored with the cover.
+    struct CoverImage {
+        QString mediaRef;
+        collection::CoverPost post;
+    };
+    void setPicturedSavedSearchCover(const QString &id, const QStringList &slotIds,
+                                     const QHash<QString, CoverImage> &images, Reply reply);
 
     /// Call after a post was added to an album: recalculates the automatic cover (no-op for manual
     /// or stopped covers).

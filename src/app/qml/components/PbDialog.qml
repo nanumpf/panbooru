@@ -58,9 +58,11 @@ Popup {
 
     onOpened: {
         (initialFocus ? initialFocus : danger ? cancelBtn : confirmBtn).forceActiveFocus();
-        if (Shell.touch)
-            Layers.push(root, () => root.reject()); // Android Back
+        Layers.push(root, () => root.reject()); // Android Back, the mouse's Back button
     }
+
+    // A page that goes away with it open sends no `closed`.
+    Component.onDestruction: Layers.remove(root)
 
     onClosed: {
         Layers.remove(root);

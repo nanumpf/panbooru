@@ -2,6 +2,7 @@
 
 #include "backend/library/collectionsql.h"
 #include "backend/library/itemjson.h"
+#include "core/postkey.h"
 
 #include <QDir>
 #include <QFile>
@@ -33,7 +34,8 @@ QJsonObject itemView(const QString &itemId, const CoverContext &context)
         src = QStringLiteral("/api/library/originals/") +
               QString::fromLatin1(QUrl::toPercentEncoding(itemId));
     else if (context.previews.contains(itemId))
-        src = QStringLiteral("/api/library/cover-previews/") + itemId;
+        src = QStringLiteral("/api/library/cover-previews/") +
+              QString::fromLatin1(QUrl::toPercentEncoding(itemId));
     return {{"itemId", itemId},
             {"available", available},
             {"src", src},
@@ -61,12 +63,23 @@ QSet<QString> knownItems(QSqlDatabase &db, const QStringList &ids)
     return found;
 }
 
+QString coverPreviewName(const QString &slot)
+{
+    if (validId(slot))
+        return slot;
+    const core::PostKey key = core::PostKey::parse(slot);
+    if (key.booru == core::kGelbooru || !core::isBooruHost(key.booru) || !validId(key.id))
+        return {};
+    return key.booru + QLatin1Char('@') + key.id;
+}
+
 QString coverPreviewFile(const DataPaths &paths, const QString &itemId)
 {
-    if (!validId(itemId))
+    const QString name = coverPreviewName(itemId);
+    if (name.isEmpty())
         return {};
     for (const char *extension : {"webp", "png"}) {
-        const QString path = paths.coverPreviews() + QLatin1Char('/') + itemId + QLatin1Char('.') +
+        const QString path = paths.coverPreviews() + QLatin1Char('/') + name + QLatin1Char('.') +
                              QLatin1String(extension);
         if (QFile::exists(path))
             return path;
@@ -75,7 +88,8 @@ QString coverPreviewFile(const DataPaths &paths, const QString &itemId)
 }
 
 CoverContext buildCoverContext(QSqlDatabase &db, const DataPaths &paths, const QStringList &stored,
-                               const QStringList &firstItems, const core::BlacklistList &blacklist)
+                               const QStringList &firstItems, const core::BlacklistList &blacklist,
+                               const QHash<QString, CoverPost> &posts)
 {
     CoverContext context;
     context.known = knownItems(db, stored + firstItems);
@@ -83,11 +97,15 @@ CoverContext buildCoverContext(QSqlDatabase &db, const DataPaths &paths, const Q
     for (const QString &id : stored) {
         if (id.isNull() || context.known.contains(id) || context.previews.contains(id))
             continue;
+        const auto post = posts.constFind(id);
+        const bool tagged = post != posts.constEnd();
+        if (tagged && !core::matchingTag(blacklist, post->tags, post->rating).isEmpty())
+            context.blacklisted.insert(id);
         if (coverPreviewFile(paths, id).isEmpty())
             continue;
         context.previews.insert(id);
-        // The post's tags went with it, so nothing says it does not match.
-        if (!blacklist.isEmpty())
+        // Without the post's tags, which went with it, nothing says it does not match.
+        if (!tagged && !blacklist.isEmpty())
             context.blacklisted.insert(id);
     }
     return context;
@@ -128,7 +146,8 @@ bool writeManualCover(QSqlDatabase &db, CoverTable table, const QString &id,
 
 bool writeCoverPreview(const DataPaths &paths, const QString &itemId, const cover::Candidate &image)
 {
-    if (!validId(itemId) || !coverPreviewFile(paths, itemId).isEmpty())
+    const QString name = coverPreviewName(itemId);
+    if (name.isEmpty() || !coverPreviewFile(paths, itemId).isEmpty())
         return false;
     const QImage preview = cover::makePreview(image);
     if (preview.isNull())
@@ -146,7 +165,7 @@ bool writeCoverPreview(const DataPaths &paths, const QString &itemId, const cove
         QFile::remove(temp);
         return false;
     }
-    const QString target = paths.coverPreviews() + QLatin1Char('/') + itemId + QLatin1Char('.') +
+    const QString target = paths.coverPreviews() + QLatin1Char('/') + name + QLatin1Char('.') +
                            extension;
     QFile::remove(target);
     if (!QFile::rename(temp, target)) {
@@ -172,7 +191,7 @@ void releaseUnreferencedCoverPreviews(QSqlDatabase &db, const DataPaths &paths)
         while (q.next())
             for (int i = 0; i < 4; ++i)
                 if (!q.value(i).isNull())
-                    referenced.insert(q.value(i).toString());
+                    referenced.insert(coverPreviewName(q.value(i).toString()));
     }
     QSqlQuery removals = exec(db, "select album from removal_actions where album is not null");
     while (removals.next()) {

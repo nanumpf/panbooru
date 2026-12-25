@@ -193,11 +193,11 @@ QJsonObject SourceService::tagJson(const gelbooru::Tag &t)
 }
 
 void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QObject *context,
-                                 std::function<void(TagsResult)> done)
+                                 std::function<void(TagsResult)> done, TagAsker asker)
 {
     // A booru that can't be asked (off, removed, no key, not in a safe workspace) still serves its
     // cache: file-name templates and the library tag refresh keep their categories.
-    const bool canAsk = usable(id);
+    const bool canAsk = usableFor(asker, id);
     QStringList unique;
     for (const QString &n : names)
         if (!n.isEmpty() && !unique.contains(n))
@@ -398,17 +398,17 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
         });
 }
 
-bool SourceService::hasPostTagInfo(const QString &id)
+bool SourceService::hasPostTagInfo(const QString &id, TagAsker asker)
 {
-    const std::shared_ptr<Booru> b = usable(id) ? booru(id) : nullptr;
+    const std::shared_ptr<Booru> b = usableFor(asker, id) ? booru(id) : nullptr;
     return b && b->client->profile().postTagInfo;
 }
 
 void SourceService::storePostTags(const QString &id, const Params &params, QObject *context,
-                                  std::function<void(bool ok)> done)
+                                  std::function<void(bool ok)> done, TagAsker asker)
 {
     QObject *ctx = context ? context : this;
-    const std::shared_ptr<Booru> b = usable(id) ? booru(id) : nullptr;
+    const std::shared_ptr<Booru> b = usableFor(asker, id) ? booru(id) : nullptr;
     if (!b || !b->client->profile().postTagInfo) {
         QMetaObject::invokeMethod(ctx, [done] { done(false); }, Qt::QueuedConnection);
         return;

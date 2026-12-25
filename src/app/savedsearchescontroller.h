@@ -72,9 +72,11 @@ public:
     /// `data.exploration` describes the view to open in Explore.
     Q_INVOKABLE void open(const QString &id, const QJSValue &callback = QJSValue());
     void open(const QString &id, Done done);
+    /// `picks`: what `loadPreview` gave; the pictures of the chosen ones are stored with the cover.
     Q_INVOKABLE void setCover(const QString &id, const QVariantList &coverIds,
-                              const QJSValue &callback = QJSValue());
-    void setCover(const QString &id, const QVariantList &coverIds, Done done);
+                              const QVariantList &picks, const QJSValue &callback = QJSValue());
+    void setCover(const QString &id, const QVariantList &coverIds, const QVariantList &picks,
+                  Done done);
     /// The saved search equal to an applied search, if any (`data` is that search or null).
     Q_INVOKABLE void match(const QVariantMap &appliedSearch, const QJSValue &callback = QJSValue());
     void match(const QVariantMap &appliedSearch, Done done);
@@ -84,7 +86,7 @@ public:
     void loadPage(Done done);
 
     /// Samples the first results of `search` (a row of `savedSearches`) for its cover fan as
-    /// `[{itemId, src, available, tags}]` with the post's fields a file name can show (`id`,
+    /// `[{itemId, src, available, mediaRef, tags}]` with the post's fields a file name can show (`id`,
     /// `mediaType`, `md5`, ...). It asks with the search's rating, media, order and booru, but not
     /// its posted days, which have to be resolved first. Random always samples the same sequence.
     /// `callback(picks)`.

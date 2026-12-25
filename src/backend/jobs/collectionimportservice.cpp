@@ -683,8 +683,8 @@ Result importNotFound()
 } // namespace
 
 // Safe mode (docs/SAFE-MODE-PLAN.md), read when a call arrives: imports whose source or
-// destination album is hidden do not exist for it, and a removal only takes General posts
-// (ImportRow::generalOnly). What an import adds is not filtered.
+// destination album is hidden do not exist for it, and only General posts are added or
+// removed (ImportRow::generalOnly); the Gelbooru favorites import takes everything.
 std::optional<Result> CollectionImportService::refusal(const QJsonObject &draft) const
 {
     const QString source = draft.value(QStringLiteral("source")).toString();
@@ -713,9 +713,7 @@ std::optional<Result> CollectionImportService::refusal(const QJsonObject &draft)
     QStringList ratings;
     for (const QJsonValue &r : draft.value(QStringLiteral("rating")).toArray())
         ratings << r.toString();
-    const bool generalOnly =
-        backend().safeMode() &&
-        draft.value(QStringLiteral("operation")).toString() == QLatin1String("remove");
+    const bool generalOnly = backend().safeMode();
     QStringList media;
     for (const QJsonValue &m : draft.value(QStringLiteral("media")).toArray())
         media << m.toString();
@@ -741,7 +739,10 @@ void CollectionImportService::create(const QJsonObject &draft, Reply reply)
     const bool safe = backend().safeMode();
     // Gelbooru searches leave the blacklist out upstream; the list is fixed as the import is
     // queued (docs/features/tag-blacklist.md).
-    const core::BlacklistList blacklist = backend().blacklist();
+    // A view whose blacklist is switched off is taken as it shows (`blacklistOff`).
+    const core::BlacklistList blacklist = draft.value(QStringLiteral("blacklistOff")).toBool()
+                                              ? core::BlacklistList{}
+                                              : backend().blacklist();
     const auto store = [this, draft, startedAt, safe, blacklist](std::optional<qint64> fromId,
                                                                  std::optional<qint64> toId,
                                                                  Reply reply) {

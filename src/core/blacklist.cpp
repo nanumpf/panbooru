@@ -36,6 +36,7 @@ struct QueryTerms {
     QSet<QString> askedRatings;
     QSet<QString> excludedRatings;
     bool restrictsRatings = false; ///< every post has an asked rating, not as one alternative
+    bool onePost = false;          ///< asks for one post by its id
 };
 
 QueryTerms queryTerms(const QString &query)
@@ -49,6 +50,9 @@ QueryTerms queryTerms(const QString &query)
             term.remove(0, 1);
         if (term.isEmpty() || (excluded && alternative))
             return;
+        static const QRegularExpression oneId(QStringLiteral("^id:=?\\d+\\z"));
+        if (!excluded && !alternative && oneId.match(term).hasMatch())
+            out.onePost = true;
         if (!term.startsWith(kRatingPrefix)) {
             (excluded ? out.excludedTags : out.askedTags).insert(term);
             return;
@@ -178,6 +182,11 @@ BlacklistList effectiveList(const BlacklistList &global, bool useGlobal,
     return out;
 }
 
+bool asksForOnePost(const QString &query)
+{
+    return queryTerms(query).onePost;
+}
+
 UpstreamTerms upstreamTerms(const BlacklistList &list, const QString &query,
                             const QStringList &selectedRatings, bool safe)
 {
@@ -188,7 +197,7 @@ UpstreamTerms upstreamTerms(const BlacklistList &list, const QString &query,
     for (const QString &tag : list.tags) {
         if (q.excludedTags.contains(tag))
             continue;
-        if (q.askedTags.contains(tag))
+        if (q.onePost || q.askedTags.contains(tag))
             out.skipped.append(tag);
         else
             out.terms.append(QLatin1Char('-') + tag);
@@ -204,7 +213,7 @@ UpstreamTerms upstreamTerms(const BlacklistList &list, const QString &query,
     for (const QString &rating : list.ratings) {
         if (q.excludedRatings.contains(rating))
             continue;
-        if (q.askedRatings.contains(rating) || restriction.contains(rating)) {
+        if (q.onePost || q.askedRatings.contains(rating) || restriction.contains(rating)) {
             out.skipped.append(ratingTerm(rating));
             continue;
         }
