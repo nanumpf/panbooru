@@ -12,6 +12,13 @@ foreach(source IN LISTS PANBOORU_TESTS)
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PANBOORU_REDUCED_MOTION=0")
 endforeach()
 
+# The progress page of tools/dev/check (Python, standard library only).
+find_program(PANBOORU_PYTHON3 python3)
+if(PANBOORU_PYTHON3)
+    add_test(NAME devprogress
+             COMMAND ${PANBOORU_PYTHON3} -B ${PROJECT_SOURCE_DIR}/tools/dev/progress/test_progress.py)
+endif()
+
 # Benchmarks (tests/bench_<name>.cpp): built with the tests, registered under the "bench" label,
 # which the dev test preset excludes. Run them with `ctest --preset bench`.
 file(GLOB PANBOORU_BENCHES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/bench_*.cpp)

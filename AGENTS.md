@@ -35,6 +35,15 @@ Build and test need no server and no network:
 cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 ```
 
+`tools/dev/check` (or `tools/dev/check asan`) runs the same three steps and shows their progress, time
+left and failures on a live page, http://localhost:8766, for the main checkout and every worktree.
+Agents: use it for every full build or test run, so the owner can follow along. Run it in the
+background, and at the start open the page in the thread's browser tab if it is not open yet (T3 Code:
+`preview_open` with port 8766). Leave the tab open. The time left comes from earlier runs, so it is off
+while several agents build at once. Runs started with `cmake` or `ctest` directly don't appear.
+Arguments after `--` go to ctest: `tools/dev/check dev -- -R '^albums$'`. The page's code is in
+`tools/dev/progress/`.
+
 The dev preset builds with `-Wall -Wextra -Wpedantic -Werror`. The `asan` preset (AddressSanitizer
 and UBSan) builds into `build/asan`: `cmake --preset asan && cmake --build --preset asan && ctest
 --preset asan`. ThreadSanitizer needs a TSan-built Qt (Qt's own synchronization is invisible to it

@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Builds and tests</title>
+<link rel="icon" href="data:,">
+<style>
+	:root {
+		color-scheme: light dark;
+		--bg: light-dark(#f7f7f8, #161618);
+		--card: light-dark(#fff, #1f1f23);
+		--line: light-dark(#dedee3, #34343a);
+		--text: light-dark(#1c1c20, #ececf0);
+		--soft: light-dark(#62626c, #a0a0aa);
+		--track: light-dark(#e6e6eb, #34343a);
+		--busy: light-dark(#2563c9, #6ea4ff);
+		--good: light-dark(#1a7a42, #5fcf8b);
+		--bad: light-dark(#c02b2b, #ff8080);
+		--slow: light-dark(#925800, #f0b456);
+	}
+	body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, sans-serif; }
+	main { max-width: 760px; margin: 0 auto; padding: 20px 16px; }
+	header, .title, .phase, .test { display: flex; gap: 4px 12px; align-items: baseline; flex-wrap: wrap; }
+	header, .title { justify-content: space-between; }
+	h1 { font-size: 18px; margin: 0; }
+	h2 { font-size: 15px; margin: 0; overflow-wrap: anywhere; }
+	.soft { color: var(--soft); }
+	.passed { color: var(--good); }
+	.failed { color: var(--bad); }
+	.stopped, .slow { color: var(--slow); }
+	section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-top: 12px; font-variant-numeric: tabular-nums; }
+	.phase { margin-top: 8px; }
+	.phase b { width: 76px; font-weight: 500; }
+	.bar { flex: 1 1 140px; height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; align-self: center; }
+	.bar i { display: block; height: 100%; background: var(--busy); }
+	.now { margin: 8px 0 0 88px; }
+	.test span:first-child { min-width: 170px; }
+	.step { overflow-wrap: anywhere; font-size: 13px; }
+	details { margin-top: 8px; }
+	summary { cursor: pointer; overflow-wrap: anywhere; }
+	pre { margin: 8px 0 0; padding: 10px; background: var(--bg); border-radius: 6px; overflow: auto; max-height: 420px; font-size: 12px; }
+	@media (max-width: 480px) { .now { margin-left: 0; } }
+</style>
+<main>
+	<header><h1>Builds and tests</h1><span id="summary" class="soft">Loading</span></header>
+	<div id="runs"></div>
+</main>
+<script>
+	const list = document.getElementById("runs");
+	const summary = document.getElementById("summary");
+	const cards = new Map();
+
+	function el(tag, className, ...children) {
+		const node = document.createElement(tag);
+		if (className) node.className = className;
+		node.append(...children);
+		return node;
+	}
+	function clock(seconds) {
+		const s = Math.max(0, Math.round(seconds));
+		const two = n => String(n).padStart(2, "0");
+		const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+		return h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+	}
+	function when(seconds) {
+		const date = new Date(seconds * 1000);
+		const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+		return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString()} ${time}`;
+	}
+	const slow = (test, now) => test.usual !== null && now - test.started > Math.max(test.usual * 1.2, test.usual + 5);
+	function phaseRow(phase, run, now) {
+		const row = el("div", "phase", el("b", "", phase.name));
+		if (phase.state === "waiting") {
+			const left = phase.left === null ? "no estimate" : `about ${clock(phase.left)}`;
+			row.append(el("span", "soft", run.status !== "running" ? "not run" : phase.total ? `${phase.total}, ${left}` : "waiting"));
+		} else if (phase.state === "running") {
+			if (phase.total) {
+				const fill = el("i");
+				// By time where it is known: the longest tests run first, so the count stands still at first.
+				const ran = (run.status === "stopped" ? run.finished : now) - phase.started;
+				const part = phase.left === null ? phase.done / phase.total : ran / Math.max(ran + phase.left, 1);
+				fill.style.width = `${100 * part}%`;
+				row.append(el("div", "bar", fill), el("span", "", `${phase.done}/${phase.total}`));
+			}
+			if (run.status === "stopped")
+				row.append(el("span", "stopped", "stopped"));
+			else if (phase.left !== null && phase.left < 5 && run.running.some(test => slow(test, now)))
+				row.append(el("span", "slow", "longer than estimated"));
+			else if (phase.total)
+				row.append(el("span", "soft", phase.left === null ? "no estimate" : `about ${clock(phase.left)} left`));
+			else
+				row.append(el("span", "soft", `running for ${clock(now - phase.started)}`));
+		} else {
+			const took = clock(phase.finished - phase.started);
+			row.append(phase.state === "done" ? el("span", "", `done in ${took}`) : el("span", "failed", `failed after ${took}`));
+		}
+		return row;
+	}
+	function testRow(test, now) {
+		const ran = now - test.started;
+		const row = el("div", "test", el("span", "", test.name), el("span", "soft",
+			test.usual === null ? `${clock(ran)}, no history` : `${clock(ran)}, usually ${clock(test.usual)}`));
+		if (slow(test, now))
+			row.append(el("span", "slow", "slower than usual"));
+		return row;
+	}
+	function makeCard() {
+		const card = { live: el("div"), failures: el("div"), outputs: [] };
+		card.node = el("section", "", card.live, card.failures);
+		return card;
+	}
+	function update(card, run, now) {
+		const place = run.main ? "main checkout" : run.folder;
+		const name = run.branch ? `${run.branch} (${place})` : place;
+		const running = run.status === "running";
+		const state = running
+			? el("span", "soft", `${run.label}, started ${when(run.started)}, ${clock(now - run.started)} so far`)
+			: el("span", "soft", el("span", run.status, `${run.status} after ${clock(run.finished - run.started)}`), `, ${run.label}, ${when(run.finished)}`);
+		const rows = [el("div", "title", el("h2", "", name), state)];
+		for (const phase of run.phases) rows.push(phaseRow(phase, run, now));
+		if (running && run.running.length)
+			rows.push(el("div", "now", ...[...run.running].sort((a, b) => a.started - b.started).map(t => testRow(t, now))));
+		else if (running && run.step)
+			rows.push(el("div", "now soft step", run.step));
+		card.live.replaceChildren(...rows);
+		// Kept between updates, so an opened output stays open and its text selected.
+		run.failures.forEach((failure, i) => {
+			if (!card.outputs[i]) {
+				card.outputs[i] = el("pre");
+				card.failures.append(el("details", "", el("summary", "failed", `${failure.name}: ${failure.reason}`), card.outputs[i]));
+			}
+			const text = failure.output || "No output";
+			if (card.outputs[i].textContent !== text) card.outputs[i].textContent = text;
+		});
+	}
+	function show({ now, runs }) {
+		for (const run of runs) {
+			if (!cards.has(run.id)) cards.set(run.id, makeCard());
+			update(cards.get(run.id), run, now);
+		}
+		const ids = new Set(runs.map(run => run.id));
+		for (const [id, card] of cards)
+			if (!ids.has(id)) { card.node.remove(); cards.delete(id); }
+		runs.forEach((run, i) => {
+			const node = cards.get(run.id).node;
+			if (list.children[i] !== node) list.insertBefore(node, list.children[i] || null);
+		});
+		const busy = runs.filter(run => run.status === "running").length;
+		summary.textContent = busy ? `${busy} running` : runs.length ? "Nothing running" : "No runs yet";
+		document.title = busy ? `(${busy}) Builds and tests` : "Builds and tests";
+	}
+	async function poll() {
+		try {
+			const reply = await fetch("/api/runs", { signal: AbortSignal.timeout(5000) });
+			if (!reply.ok) throw new Error(reply.status);
+			show(await reply.json());
+		} catch (error) {
+			summary.textContent = "Not connected. The next run reconnects this page.";
+			console.warn(error);
+		}
+		setTimeout(poll, 1000);
+	}
+	poll();
+</script>
+</html>

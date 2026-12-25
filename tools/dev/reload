@@ -160,7 +160,10 @@ if [[ -z "${PANBOORU_DATA_DIR:-}" ]] &&
 fi
 
 [[ -f "$build/build.ninja" ]] || cmake --preset dev >/dev/null
-if ! build_log="$(cmake --build --preset dev --target panbooru 2>&1)"; then
+# tools/dev/check builds the same and shows the progress on its page.
+build_app=(cmake --build --preset dev --target panbooru)
+command -v python3 >/dev/null && build_app=("$root/tools/dev/check" --app)
+if ! build_log="$("${build_app[@]}" 2>&1)"; then
 	echo "$build_log" | grep -v '^\[' | tail -n 60 >&2
 	echo "reload: build failed; the running app was left alone" >&2
 	exit 1

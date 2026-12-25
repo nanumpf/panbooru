@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Build and test, with progress on a live page (http://localhost:8766).
+
+  tools/dev/check [dev|asan]             configure, build, run the tests
+  tools/dev/check dev -- -R '^albums$'   arguments after -- go to ctest
+  tools/dev/check --app                  only build the dev app (tools/dev/reload uses this);
+                                         prints nothing unless the build fails
+
+The page shows the runs of the main checkout and of every worktree. Its server starts with the
+first run, accepts connections from this computer only, and quits after an hour without a run or
+an open page. PANBOORU_PROGRESS_PORT moves it. The full output of a run is in
+build/<preset>/check.log. Exit status is non-zero when the build or a test fails.
+"""
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent / "progress"))
+
+import runner  # noqa: E402
+
+sys.exit(runner.main(sys.argv[1:], __doc__))
