@@ -526,6 +526,7 @@ Window {
         QTRY_COMPARE(route(), "album " + album);
         scene.tb.backend->setMaintenance(false);
         reopen("deleted");
+        QTRY_COMPARE(route(), "favorites ");
         QTest::qWait(200);
         QCOMPARE(route(), "favorites ");
     }

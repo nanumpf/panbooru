@@ -842,6 +842,7 @@ private slots:
 
         // The menu's Select starts a selection, a tap adds to it.
         scene.hold(cards(scene).at(0));
+        QTRY_VERIFY(label(scene, "Select"));
         QTest::qWait(250);
         QVERIFY(label(scene, "Select"));
         scene.tap(label(scene, "Select"));
@@ -867,6 +868,7 @@ private slots:
         PhoneScene::settle();
         scene.tap(button(scene, "More"));
         QTRY_VERIFY(label(scene, "Import download…"));
+        QTRY_VERIFY(scene.window()->property("page").value<QObject *>());
         QTest::qWait(250);
         QVERIFY(scene.window()->property("page").value<QObject *>());
         scene.tap(QPointF(100, 800)); // closes the menu
@@ -1043,6 +1045,7 @@ private slots:
         QTest::keyClick(scene.window(), Qt::Key_Return);
         QTRY_COMPARE(scene.albumsWithPost(), QStringList{chosen});
         QTRY_VERIFY(scene.saved());
+        QTRY_COMPARE(scene.rowName(scene.picker()->property("highlighted").toInt()), chosen);
         QTest::qWait(100);
         QCOMPARE(scene.rowName(scene.picker()->property("highlighted").toInt()), chosen);
         QTest::mouseMove(scene.window(), PhoneScene::center(label(scene, scene.rowName(4))).toPoint());
@@ -1059,6 +1062,7 @@ private slots:
         QTest::keyClick(scene.window(), Qt::Key_Return);
         QTRY_COMPARE(scene.albumsWithPost(), QStringList{chosen});
         QTRY_VERIFY(scene.saved());
+        QTRY_COMPARE(scene.rowName(scene.picker()->property("highlighted").toInt()), chosen);
         QTest::qWait(100);
         QCOMPARE(scene.rowName(scene.picker()->property("highlighted").toInt()), chosen);
         QTest::keyClick(scene.window(), Qt::Key_Return);
@@ -1122,6 +1126,7 @@ private slots:
         QTRY_VERIFY(scene.saved());
         QVERIFY(qAbs(top(before) - beforeAt) <= 2 * 28 + 9 + 1); // both, at the list's end
         QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+        QTRY_VERIFY(label(scene, chosen));
         QTest::qWait(50);
         QVERIFY(label(scene, chosen));
     }
@@ -1146,6 +1151,7 @@ private slots:
                           PhoneScene::center(label(scene, chosen)).toPoint());
         QTRY_COMPARE(scene.albumsWithPost(), QStringList{chosen});
         QTRY_VERIFY(scene.saved());
+        QTRY_VERIFY(inSight(next));
         QTest::qWait(50);
         QVERIFY2(inSight(next), qPrintable(QString("the list went from 600 to %1")
                                                .arg(list->property("contentY").toReal())));

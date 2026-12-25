@@ -582,6 +582,7 @@ private slots:
         scene.setControls(false);
         scene.singleTap(kMiddle);
         QVERIFY(scene.controls());
+        QTRY_VERIFY(scene.item("viewerDetails"));
         scene.tap(scene.item("viewerDetails"));
         QTRY_VERIFY(scene.sheetOpen());
         QTest::qWait(2600);
@@ -690,6 +691,7 @@ private slots:
         ViewerScene scene;
         scene.tap(scene.item("viewerDetails"));
         QTRY_VERIFY(scene.sheetOpen());
+        QTRY_VERIFY(scene.viewer()->property("panelOpen").toBool());
         QTest::qWait(300);
         QVERIFY(scene.viewer()->property("panelOpen").toBool());
         QCOMPARE(scene.viewer()->property("reserved").toReal(), 0.0);

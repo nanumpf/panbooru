@@ -1242,8 +1242,10 @@ private slots:
                                                    state("gelbooru", "failed"),
                                                    state("safebooru.org", "ended", 0)});
         QCOMPARE(names(), (QStringList{"Gelbooru", "Rule34.xxx"}));
-        QTest::qWait(50); // laid out
         const QList<QQuickItem *> failed = shown(r, "failedBooru");
+        QCOMPARE(failed.size(), 2);
+        QTRY_VERIFY(x(failed[0]) < x(failed[1])); // laid out
+        QTest::qWait(50);
         QVERIFY(failed[0]->findChild<QQuickItem *>("booruIcon")->property("failed").toBool());
         QVERIFY(x(failed[0]) < x(failed[1]));
         QVERIFY(x(failed[1]) + failed[1]->width() <= x(button));
@@ -3075,8 +3077,17 @@ private slots:
         };
         QTRY_VERIFY(asked(m_safebooru, "horse") > 0);
         QTRY_VERIFY(shownTexts(page).contains("No results"));
-        QTest::qWait(500); // the tag colors are looked up by now
-        const auto requests = m_gelbooru.requests().size() + m_safebooru.requests().size();
+        // The tag colors are looked up once nothing was asked for a while.
+        auto requests = m_gelbooru.requests().size() + m_safebooru.requests().size();
+        QElapsedTimer quiet;
+        quiet.start();
+        while (quiet.elapsed() < 500) {
+            QTest::qWait(20);
+            const auto now = m_gelbooru.requests().size() + m_safebooru.requests().size();
+            if (now != requests)
+                quiet.start();
+            requests = now;
+        }
         away(row);
         hover(row, 2);
         QTRY_VERIFY(cardOpen(row));

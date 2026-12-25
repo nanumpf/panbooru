@@ -2323,6 +2323,7 @@ private slots:
         for (int i = 0; i < 10; ++i)
             names << QStringLiteral("t%1").arg(i);
         tb.svc<SourceService>()->tagsOn("safebooru.org", names, Reply([](const Result &) {}));
+        QTRY_COMPARE(server.requests().size(), 4);
         QTest::qWait(300);
         QCOMPARE(server.requests().size(), 4);
     }
@@ -2746,6 +2747,7 @@ private slots:
             for (int i = 0; i < 4; ++i)
                 source->tagsOn("safebooru.org", namesFrom("q", i * 100, 100), Reply([](const Result &) {}));
             source->tagsOn("safebooru.org", namesFrom("r", 0, 4), Reply([](const Result &) {}));
+            QTRY_COMPARE(server.requests().size(), 4);
             QTest::qWait(200);
             QCOMPARE(server.requests().size(), 4); // 4 out, 400 waiting
             const Result r = tb.run(&SourceService::tagsOn, QString("safebooru.org"), namesFrom("s", 0, 3));
@@ -2933,7 +2935,7 @@ private slots:
         FakeHttpServer server([](const FakeRequest &req) {
             const QString name = queryOf(req).queryItemValue("name");
             FakeResponse r = xmlResponse(xmlTags({{name, 4, 3}}));
-            r.delayMs = name.startsWith('h') ? 300 : 0;
+            r.delayMs = name.startsWith('h') ? 1000 : 0;
             return r;
         });
         addBooru(tb, server, "safebooru.org");
@@ -2943,10 +2945,12 @@ private slots:
                        Reply([&](const Result &) { busyDone = true; }));
         auto *caller = new QObject;
         source->lookupTagsOn("safebooru.org", {"dead"}, caller, [](SourceService::TagsResult) {});
-        QTest::qWait(50);
+        waitForReads(*tb.backend);
         std::optional<Result> wanted;
         source->tagsOn("safebooru.org", {"wanted"}, Reply([&](const Result &r) { wanted = r; }));
-        QTest::qWait(50); // "dead" then "wanted" wait behind the four out
+        waitForReads(*tb.backend); // "dead" then "wanted" wait behind the four out
+        QTRY_COMPARE(server.requests().size(), 4);
+        QTest::qWait(50);
         QCOMPARE(server.requests().size(), 4);
         delete caller;
         QTRY_VERIFY(busyDone && wanted);
