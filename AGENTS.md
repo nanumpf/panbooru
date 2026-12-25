@@ -46,10 +46,11 @@ don't run it next to them, two builds at once damage Ninja's records and it rebu
 Arguments after `--` go to ctest: `tools/dev/check dev -- -R '^albums$'`. The page's code is in
 `tools/dev/progress/`.
 
-GitHub CI (`.github/workflows/ci.yml`): the owner's pushes to `native` and `ci/**` build Linux on the owner's
-own runner, in a fresh container that refuses every other job; macOS and all pull requests run on GitHub's
-machines. If the Linux job stays queued, that runner is off: the owner can start `ci` by hand on
-GitHub (Actions, ci, Run workflow) with "Use GitHub's runners only". Agents' logins may not start it.
+GitHub CI (`.github/workflows/ci.yml`): the owner's pushes to `native` and `ci/**` run on the owner's own
+runners (Linux in a fresh container, macOS on an arm64 Mac), which refuse every other job; pull requests run
+on GitHub's machines. If a job stays queued, its runner is off: the owner can start `ci` by hand on GitHub
+(Actions, ci, Run workflow) with "Use GitHub's runners only". Agents' logins may not start it. A new Qt
+version or system package has to be installed on both runners too.
 
 The dev preset builds with `-Wall -Wextra -Wpedantic -Werror`. The `asan` preset (AddressSanitizer
 and UBSan) builds into `build/asan`: `cmake --preset asan && cmake --build --preset asan && ctest
