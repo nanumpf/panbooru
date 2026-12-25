@@ -11,6 +11,7 @@ SquircleMask {
     id: root
 
     property url source
+    readonly property int status: small.status
     radius: Theme.squircleRadius
     backgroundColor: "#191e27"
 

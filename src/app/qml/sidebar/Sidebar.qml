@@ -532,7 +532,7 @@ Item {
                 readonly property real fullHeight: count === 0 ? 0
                                                    : Math.min(count * root.albumRowPitch - 2, root.albumCap)
                 clip: true
-                model: Library.sidebarAlbums
+                model: KeyedListModel { id: albumModel; items: Library.sidebarAlbums }   // rows outlive a change of an album
                 boundsBehavior: Flickable.StopAtBounds
                 spacing: 2
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
@@ -550,6 +550,11 @@ Item {
                     dropTarget: root.dropTarget === modelData.id
                     closable: !pinned
                     closeLabel: qsTr("Close album")
+                    // The row and its cover's URL outlive the change, so a failed cover would stay.
+                    Connections {
+                        target: albumModel
+                        function onItemsChanged() { albumRow.retryCover(); }
+                    }
                     onActivated: Shell.activateAlbum(modelData.id)
                     onCloseRequested: Shell.closeTemporary(modelData.id)
                     onMiddleClicked: {

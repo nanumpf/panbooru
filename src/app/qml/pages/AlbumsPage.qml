@@ -205,6 +205,7 @@ Item {
             itemId: p.id,
             src: p.availability === "ready" ? p.src : null,
             available: p.availability === "ready",
+            blacklisted: p.blacklisted,
             tags: CollectionData.splitTags(p.tags)
         }));
     }

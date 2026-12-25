@@ -142,7 +142,7 @@ void AlbumService::albumsPage(Reply reply)
         QJsonObject albumPosts;
         for (const QJsonValue &album : page.value("albums").toArray()) {
             const QString id = album.toObject().value("id").toString();
-            albumPosts.insert(id, collection::albumPostsJson(db, id, safe));
+            albumPosts.insert(id, collection::albumPostsJson(db, id, safe, blacklist));
         }
         page.insert("albumPosts", albumPosts);
         return Result::success(page);

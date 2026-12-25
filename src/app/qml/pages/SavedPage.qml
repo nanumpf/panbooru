@@ -134,7 +134,8 @@ Item {
         const remote = previews[s.id] || [];
         return slotsFor(s).map(function (slot) {
             if (!slot) return null;
-            return remote.find(c => c.itemId === slot.itemId) || Object.assign({ tags: [] }, slot);
+            const hit = remote.find(c => c.itemId === slot.itemId);
+            return Object.assign({ tags: [] }, hit || slot, { blacklisted: slot.blacklisted === true });
         });
     }
 
