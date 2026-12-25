@@ -79,20 +79,7 @@ CoverContext buildCoverContext(QSqlDatabase &db, const DataPaths &paths, const Q
 {
     CoverContext context;
     context.known = knownItems(db, stored + firstItems);
-    if (!blacklist.isEmpty()) {
-        const core::BlacklistMatcher matcher(blacklist);
-        for (const QString &id : context.known) {
-            library::SavedRow row;
-            if (!library::loadSavedRow(db, id, &row))
-                continue;
-            QStringList tags;
-            for (const QJsonValue &tag : row.snapshot.value(QLatin1String("tags")).toArray())
-                tags.append(tag.toString());
-            if (!matcher.match(tags, row.snapshot.value(QLatin1String("rating")).toString())
-                     .isEmpty())
-                context.blacklisted.insert(id);
-        }
-    }
+    context.blacklisted = library::blacklistedItems(db, context.known, blacklist);
     for (const QString &id : stored) {
         if (id.isNull() || context.known.contains(id) || context.previews.contains(id))
             continue;

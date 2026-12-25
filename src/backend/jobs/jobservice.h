@@ -26,6 +26,9 @@ struct JobInfo {
     double progress = 0; ///< 0..1
     QString error;
     QString postId; ///< Gelbooru post id of the item; empty for other sources
+    /// The post matches the held workspace's tag blacklist. Only looked up for the failed ones a
+    /// task card shows (core::kFailedGroupPosts of each message).
+    bool blacklisted = false;
 };
 
 struct TransferInfo {

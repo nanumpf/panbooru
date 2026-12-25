@@ -398,7 +398,7 @@ ColumnLayout {
             Layout.fillWidth: true
             active: cf.withImport
             visible: active
-            sourceComponent: FavoritesImport { controller: settings }
+            sourceComponent: FavoritesImport { controller: settings; booruEnabled: cf.booruEnabled }
         }
     }
 
@@ -406,6 +406,8 @@ ColumnLayout {
     component FavoritesImport: ColumnLayout {
         id: fi
         required property SettingsController controller
+        /// Gelbooru's switch: one that is off is not asked for its favorites.
+        property bool booruEnabled: true
         property string importError: ""
         readonly property bool credConfigured: controller.configured
         readonly property var favoriteTasks: (Library.tasks.imports || []).filter(t => t.source === "gelbooru-favorites")
@@ -442,12 +444,12 @@ ColumnLayout {
                 Layout.fillWidth: Shell.compact
                 placeholderText: qsTr("User ID")
                 inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData
-                enabled: fi.credConfigured && !fi.favoriteRunning
+                enabled: fi.booruEnabled && fi.credConfigured && !fi.favoriteRunning
                 Accessible.name: qsTr("Gelbooru account to import favorites from")
             }
             PbButton {
                 text: fi.controller.importing ? qsTr("Starting…") : fi.favoriteRunning ? qsTr("Importing…") : qsTr("Import")
-                enabled: fi.credConfigured && /^\d+$/.test(favAccount.text.trim()) && !fi.controller.importing && !fi.favoriteRunning
+                enabled: fi.booruEnabled && fi.credConfigured && /^\d+$/.test(favAccount.text.trim()) && !fi.controller.importing && !fi.favoriteRunning
                 onClicked: {
                     // Only ever called from the Import button.
                     fi.importError = "";

@@ -77,6 +77,30 @@ private slots:
         QCOMPARE(await([&](auto cb) { removals.undo("", cb); }).code, QString("NOT_FOUND"));
     }
 
+    // G160: an undo refused while a backup runs has undone nothing: the removal can still be
+    // undone once the backup is done, for as long as it is held.
+    void undoRefusedByABackupCanBeRepeated()
+    {
+        TestBackend tb;
+        FavoritesController favorites(tb.backend.get());
+        const QString item = makeItem(tb, "7", "g.gif");
+        QVERIFY(await([&](auto cb) { favorites.remove(item, cb); }).ok);
+        // Made after the removal, so that no change of it asks for the id again below.
+        RemovalsController removals(tb.backend.get());
+        QTRY_VERIFY(!removals.removalId().isEmpty());
+        const QString id = removals.removalId();
+
+        tb.backend->setMaintenance(true);
+        QCOMPARE(await([&](auto cb) { removals.undo(id, cb); }).code, QString("UNAVAILABLE"));
+        tb.backend->setMaintenance(false);
+        QCOMPARE(svc::currentRemoval(*tb.backend), id); // still held
+
+        QTRY_COMPARE(removals.removalId(), id);
+        QVERIFY(await([&](auto cb) { removals.undo(id, cb); }).ok);
+        QCOMPARE(await([&](auto cb) { favorites.lookup({"7"}, cb); })
+                     .data.toObject().value("favorites").toArray().size(), 1);
+    }
+
     // G149: an undo the library could not store (a full disk) can be tried again.
     void unstoredUndoCanBeTriedAgain()
     {

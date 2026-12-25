@@ -279,6 +279,39 @@ private slots:
         QVERIFY(knownAbsent(*store, "gelbooru"));
     }
 
+    // G25b: `lookup` answers "not found" for a locked keyring too. One that locks while the app runs
+    // does not turn an account it holds into one never set, now or at the next start.
+    void keyringLockedLaterStillHoldsItsKeys()
+    {
+        KeyringSystem system;
+        const QString root = system.paths().root;
+        const BooruSecretKeys keys = secretKeys("safebooru.org");
+        const auto change = [](SecretStore &store, SecretStore::Change change) {
+            return awaitReply([&](Reply reply) {
+                       store.apply(std::move(change), qApp, [reply](bool ok) {
+                           reply(ok ? Result::success() : Result::internal("no"));
+                       });
+                   }).ok;
+        };
+        QVERIFY(change(*makeDefaultSecretStore(root), [keys](SecretStore &in) {
+            return in.set(keys.userId, "4242") && in.set(keys.apiKey, "KEYFALLBACK3");
+        }));
+        auto store = makeDefaultSecretStore(root);
+        QVERIFY(knownAbsent(*store, "gelbooru")); // the keyring is open: this one has no account
+        system.lock();
+        QVERIFY(!knownAbsent(*store, "safebooru.org"));
+        QVERIFY(!store->readable(keys.userId) && !store->readable(keys.apiKey));
+        store = makeDefaultSecretStore(root);
+        QVERIFY(!knownAbsent(*store, "safebooru.org"));
+
+        // Deleted outside the app, it is gone.
+        system.unlock();
+        QVERIFY(QFile::remove(system.file("bin/item." + keys.userId)) &&
+                QFile::remove(system.file("bin/item." + keys.apiKey)));
+        store = makeDefaultSecretStore(root);
+        QVERIFY(knownAbsent(*store, "safebooru.org"));
+    }
+
     // A read that began before the key was stored or removed doesn't undo what is known since.
     void readDuringAChangeDoesNotNoteTheOldValue()
     {

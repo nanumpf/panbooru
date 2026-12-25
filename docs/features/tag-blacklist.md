@@ -145,6 +145,7 @@ Selection, drag, album and favorite actions work on blurred tiles as usual. Cove
 post used as a cover is drawn blurred on album cards, the sidebar thumbnail and in the cover editor,
 which also blurs blacklisted posts among the images to choose from. So is a cover image whose post left
 the library, while the blacklist has any entry: its tags are gone, so nothing says it does not match.
+The thumbnails of failed original downloads in the task popover are blurred like covers.
 
 Collections use the current lists (they are matched locally on every load, and have no upstream
 positions to keep stable).

@@ -64,8 +64,9 @@ public:
     /// run the query. Lets a caller check a request before it creates what the import needs (an
     /// album).
     std::optional<Result> refusal(const QJsonObject &request) const;
-    /// Imports the Gelbooru favorites list of `userId` into Favorites. BAD_REQUEST without saved
-    /// credentials or for a non-numeric id, CONFLICT when one is already running.
+    /// Imports the Gelbooru favorites list of `userId` into Favorites. BAD_REQUEST while Gelbooru
+    /// is switched off, without saved credentials or for a non-numeric id, CONFLICT when one is
+    /// already running. Switching Gelbooru off mid-run fails it like any other remote import.
     void importGelbooruFavorites(const QString &userId, Reply reply);
     /// Removes every favorite a Gelbooru favorites import added and cancels running ones:
     /// `{removed, cancelled}`.
@@ -110,15 +111,14 @@ private:
                    Done done);
     void fail(const jobs::ImportRow &row, const QString &error, Done done);
     void document(const Params &params, int attempt, int delay, DocumentDone done);
-    static QString errorFor(const UpstreamResult &upstream);
+    /// What to store for a request to `booru` that failed: why it can't be asked, or a code.
+    QString errorFor(const UpstreamResult &upstream, const QString &booru) const;
     void noteChanged(const jobs::ImportRow &row, const jobs::PageEffects &effects);
 
     enum class Action { Pause, Resume, Cancel, Retry, Dismiss };
     void act(const QString &id, Action action, Reply reply);
     void runDb(Reply reply, std::function<Result(QSqlDatabase &)> work, bool kickAfter = false);
     void interruptIfCurrent(const QString &id);
-    /// Gelbooru's client: the Gelbooru favorites import is Gelbooru only.
-    GelbooruClient *client() const;
 
     bool m_busy = false;
     bool m_stopped = false;

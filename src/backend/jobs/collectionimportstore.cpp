@@ -224,6 +224,15 @@ std::optional<ImportRow> readImport(QSqlDatabase &db, const QString &id)
     return rowFrom(q);
 }
 
+QString ownerMessage(const QString &error)
+{
+    // SourceService::unusableReason, and CollectionImportService's own.
+    static const QRegularExpression own(QStringLiteral(
+        "^[^/]+ (is switched off|was removed|needs its user id and API key|can't run this search|"
+        "rejected the request(\\. Check the API key\\.)?)\\z"));
+    return own.match(error).hasMatch() ? error : QString();
+}
+
 QJsonObject importView(QSqlDatabase &db, const ImportRow &row)
 {
     QJsonObject o;
@@ -253,6 +262,7 @@ QJsonObject importView(QSqlDatabase &db, const ImportRow &row)
                                               : (row.phase == QLatin1String("info") ? QStringLiteral("details")
                                                                                     : QStringLiteral("listing")));
     o.insert(QStringLiteral("error"), row.error.isEmpty() ? QJsonValue::Null : QJsonValue(row.error));
+    o.insert(QStringLiteral("message"), ownerMessage(row.error));
     return o;
 }
 

@@ -12,6 +12,8 @@ namespace panbooru::backend::library
 /// Undoable removals (favorite or album membership, or a whole album). At most one removal is open at a time: a new
 /// one replaces the previous, and its items that no longer belong anywhere are purged then. A removal made in
 /// parts (a remove import, post by post) passes the same `actionId` each time, which extends its hold instead.
+/// A removal made after such an import started stays the open one: what the import removes from then on
+/// can't be undone, also once that removal is undone or expired (`collection_imports.undo_lost`).
 /// `removal_memberships` rows (kind "favorite" | "album", album_id) are the shared record: the
 /// collections service writes the same rows when it deletes an album or removes an album item
 /// (via `recordHold`), and `undoRemoval` restores both kinds directly in SQL.
@@ -42,7 +44,9 @@ QStringList expireRemovals(QSqlDatabase &db, qint64 now);
 /// Records `entries` as THE open removal (replacing the previous one). `album`: the row of a
 /// deleted album (column -> value), put back first on undo. `actionId`: the removal's id (empty: a
 /// new one); when that removal is the open one, `entries` join it and its time to undo starts
-/// again. Returns files to release.
+/// again. When `actionId` is an import and the open removal was made after it, or a newer removal
+/// replaced the import's before, nothing is recorded and the items of `entries` that nothing else
+/// keeps are purged. Returns files to release.
 QStringList recordHold(QSqlDatabase &db, const QList<HeldMembership> &entries, qint64 now,
                        const QJsonObject &album = {}, const QString &actionId = {});
 
