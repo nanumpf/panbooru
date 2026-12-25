@@ -14,6 +14,7 @@
 #include <QSignalSpy>
 
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 
 Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
 
@@ -138,6 +139,57 @@ public:
     }
 };
 constexpr QPointF kMiddle{205, 460};
+
+/// Looks at every frame of the window for the original of library item `id`, drawn as it is: larger
+/// than the one pixel that keeps a neighbor's texture warm, and under no layer effect (a blur).
+class SharpFrames
+{
+public:
+    SharpFrames(QQuickWindow *window, const QString &id) : m_window(window), m_id(id)
+    {
+        m_frames = QObject::connect(window, &QQuickWindow::afterAnimating, window, [this] {
+            ++m_count;
+            if (drawn(m_window->contentItem()))
+                m_seen = true;
+        });
+    }
+    ~SharpFrames() { QObject::disconnect(m_frames); }
+    bool seen() const { return m_seen; }
+    void reset() { m_seen = false; }
+    /// Waits for a frame that starts now.
+    bool next()
+    {
+        const int before = m_count;
+        m_window->update();
+        return QTest::qWaitFor([&] { return m_count > before; });
+    }
+
+private:
+    bool drawn(QQuickItem *item) const
+    {
+        if (!item->isVisible() || item->opacity() <= 0)
+            return false;
+        if (QQmlProperty(item, "layer.enabled", qmlContext(item)).read().toBool()
+            && QQmlProperty(item, "layer.effect", qmlContext(item)).read().value<QObject *>())
+            return false;
+        if (item->inherits("QQuickImage") && item->width() > 1) {
+            const QString source = item->property("source").toUrl().toString();
+            constexpr int kReady = 1; // Image.Ready
+            if (item->property("status").toInt() == kReady && source.contains(m_id)
+                && !source.contains("recipe="))
+                return true;
+        }
+        const QList<QQuickItem *> children = item->childItems();
+        return std::any_of(children.cbegin(), children.cend(),
+                           [this](QQuickItem *child) { return drawn(child); });
+    }
+
+    QQuickWindow *m_window;
+    QString m_id;
+    QMetaObject::Connection m_frames;
+    int m_count = 0;
+    bool m_seen = false;
+};
 } // namespace
 
 class TstPhoneViewer : public QObject
@@ -432,6 +484,60 @@ private slots:
         QVERIFY(!surface->property("playing").toBool());
         QTest::keyClick(scene.window(), Qt::Key_Space);
         QVERIFY(!(viewer->property("blurred").toBool() && surface->property("playing").toBool()));
+    }
+
+    // G127: a blacklisted post is drawn blurred until Show (docs/features/tag-blacklist.md), so the
+    // step away from it does not show it either, however long the next post takes.
+    void steppingFromABlurredPostKeepsItBlurred()
+    {
+        ViewerScene scene(4, {1280, 900}, 4);
+        QVERIFY(scene.ready());
+        // The next one is a video the viewer can't play: nothing ever covers what is left over.
+        QVariantList posts = scene.window()->property("posts").toList();
+        QVariantMap video = posts[5].toMap();
+        video["mediaType"] = "video/webm";
+        posts[5] = video;
+        scene.window()->setProperty("posts", posts);
+        QObject *viewer = scene.viewer();
+        const QString id = viewer->property("current").toMap().value("id").toString();
+        SharpFrames sharp(scene.window(), id);
+        viewer->setProperty("shownId", id); // Show: the watch sees the picture
+        QTRY_VERIFY(sharp.seen());
+        viewer->setProperty("shownId", "");
+        QVERIFY(viewer->property("blurred").toBool());
+        sharp.reset();
+        QVERIFY(sharp.next());
+        QVERIFY(!sharp.seen());
+
+        QTest::keyClick(scene.window(), Qt::Key_Right);
+        QTRY_COMPARE(scene.index(), 5);
+        QObject *stage = viewer->property("stage").value<QObject *>();
+        QVERIFY(stage->property("unsupported").toBool());
+        QVERIFY(sharp.next());
+        QVERIFY2(!sharp.seen(), "the blurred post was drawn sharp after the step");
+    }
+
+    // G128: nor does its leave animation when it is removed.
+    void removingABlurredPostKeepsItBlurred()
+    {
+        ViewerScene scene(2, {1280, 900}, 2);
+        QVERIFY(scene.ready());
+        QObject *viewer = scene.viewer();
+        const QString id = viewer->property("current").toMap().value("id").toString();
+        SharpFrames sharp(scene.window(), id);
+        viewer->setProperty("shownId", id); // Show: the watch sees the picture
+        QTRY_VERIFY(sharp.seen());
+        viewer->setProperty("shownId", "");
+        QVERIFY(viewer->property("blurred").toBool());
+        sharp.reset();
+        QVERIFY(sharp.next());
+        QVERIFY(!sharp.seen());
+
+        QMetaObject::invokeMethod(viewer, "removeCurrent");
+        QTRY_COMPARE(scene.index(), 3);
+        // Longer than the animation (480 ms).
+        QVERIFY2(!QTest::qWaitFor([&] { return sharp.seen(); }, 800),
+                 "the blurred post was drawn sharp while it left");
     }
 
     void tapTogglesControls()

@@ -459,9 +459,13 @@ void GelbooruFetcher::begin(std::shared_ptr<Job> job)
         if (!dns.ok) {
             qCDebug(lcApi) << "fetch rejected by DNS check:" << dns.reason;
             FetchResult r;
-            r.errorCode = QStringLiteral("POLICY_REJECTED");
-            r.error = QStringLiteral("Destination rejected (%1)").arg(dns.reason);
+            // No answer is a passing failure (offline); callers give up on a refused address.
             r.hostUnreached = answers.isEmpty();
+            r.errorCode = r.hostUnreached ? QStringLiteral("NETWORK")
+                                          : QStringLiteral("POLICY_REJECTED");
+            r.error = r.hostUnreached
+                          ? QStringLiteral("Host lookup failed (%1)").arg(dns.reason)
+                          : QStringLiteral("Destination rejected (%1)").arg(dns.reason);
             finish(job, r);
             return;
         }
