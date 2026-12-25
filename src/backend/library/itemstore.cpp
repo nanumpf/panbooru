@@ -605,11 +605,20 @@ void restartOriginal(QSqlDatabase &db, const QString &itemId, const QString &fil
 {
     if (originalReady(db, itemId))
         return;
+    const QVariant url = nullable(canonicalFileUrl(fileUrl));
+    const QString dedup = QStringLiteral("original:") + itemId;
+    // A queued one may be waiting for a host that is down (and not even have been tried yet).
     run(db,
         QStringLiteral("update jobs set state = 'queued', attempts = 0, next_attempt_at = null, "
                        "lease_until = null, progress = 0, error = null, file_url = coalesce(?, "
-                       "file_url) where dedup_key = ? and state in ('failed', 'dismissed')"),
-        {nullable(canonicalFileUrl(fileUrl)), QStringLiteral("original:") + itemId});
+                       "file_url) where dedup_key = ? and (state in ('failed', 'dismissed') or "
+                       "(state = 'queued' and file_url <> ?))"),
+        {url, dedup, url});
+    // The running transfer goes on; if it fails, JobService asks for this copy next.
+    run(db,
+        QStringLiteral("update jobs set file_url = ? where dedup_key = ? and state = 'leased' and "
+                       "file_url <> ?"),
+        {url, dedup, url});
 }
 
 bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removals, qint64 now,

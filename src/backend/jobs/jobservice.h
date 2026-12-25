@@ -44,7 +44,8 @@ struct TransferInfo {
 /// Failures retry with exponential backoff (1 s, 2 s, ... capped at 60 s) up to `kMaxAttempts`.
 /// A rate limit (the host's, or the fetcher refusing to ask during its wait) and a host that can't
 /// be reached are waited out: no attempt is charged, so an outage fails no original that was never
-/// asked for.
+/// asked for. The wait is the host's: its other originals stay queued without being tried, those of
+/// other hosts go on, and when it is over a single one asks whether the host is back.
 /// Bytes come only from `Backend::fetcher()`; they land in `tmp/`, are verified (announced size,
 /// SHA-256 against `expected_hash` when set) and then promoted atomically into `originals/`
 /// through `OriginalStore`.
@@ -126,6 +127,12 @@ private:
         double progress = 0;
         std::shared_ptr<std::atomic_bool> abort = std::make_shared<std::atomic_bool>(false);
     };
+    /// A host that can't be reached or limits the rate, until it answers again.
+    struct HostWait {
+        int misses = 0;   ///< Waits for an unreachable host so far.
+        qint64 until = 0; ///< Ask nothing before (ms since epoch).
+        QString probe;    ///< The one job asking it after the wait.
+    };
     struct Claim;
     struct Verified;
 
@@ -137,13 +144,15 @@ private:
                 bool refundAttempt = false);
     void scheduleRetry(Active *job, const QString &error, qint64 minDelayMs = 0);
     /// Back to the queue for `delayMs` without charging the attempt.
-    void waitOut(Active *job, const QString &error, qint64 delayMs);
+    /// The job's host is left alone as long; without a delay, longer after each miss.
+    void waitOut(Active *job, const QString &error, qint64 delayMs = -1);
     /// The base delay doubled `times` times, at most 60 s.
     qint64 backoffMs(int times) const;
     void fail(Active *job, const QString &error);
     void finishJob(Active *job);
-    /// Ends a job the user cancelled: the row is dismissed, a partial file removed.
-    void dismissCancelled(Active *job);
+    /// Ends a job the user cancelled: a partial file is removed. `cancel()` has dismissed the row,
+    /// and a save may have queued it again since, so it is left alone.
+    void endCancelled(Active *job);
     void release(const QString &id, bool completed);
     void emitChanged(bool throttled = false);
     void noteBytes(qint64 delta);
@@ -169,7 +178,7 @@ private:
     QSet<QString> m_cancelledWhileClaiming;
     int m_graceMs = 3000;
     qint64 m_backoffMs = 1000;
-    QHash<QString, int> m_unreached; ///< Failures to reach a host since it last answered.
+    QHash<QString, HostWait> m_hosts; ///< By host name.
     QTimer m_wake;
     QElapsedTimer m_lastEmit;
     ImportsProvider m_imports;

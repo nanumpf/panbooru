@@ -537,6 +537,8 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
     auto body = std::make_shared<QByteArray>();
     auto received = std::make_shared<qint64>(0);
     auto aborted = std::make_shared<QString>(); // error code when we aborted on purpose
+    auto sent = std::make_shared<bool>(false);
+    connect(reply, &QNetworkReply::requestSent, this, [sent] { *sent = true; });
 
     auto drain = [=, this] {
         if (!reply->isOpen())
@@ -678,7 +680,8 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
             r.error = timeout ? QStringLiteral("Request timed out")
                               : QStringLiteral("Network error");
             const QNetworkReply::NetworkError error = reply->error();
-            r.hostUnreached = error == QNetworkReply::ConnectionRefusedError ||
+            r.hostUnreached = (timeout && !*sent) || // no connection in all that time
+                              error == QNetworkReply::ConnectionRefusedError ||
                               error == QNetworkReply::HostNotFoundError ||
                               error == QNetworkReply::TemporaryNetworkFailureError ||
                               error == QNetworkReply::UnknownNetworkError; // network or host unreachable

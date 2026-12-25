@@ -1,3 +1,4 @@
+#include "backend/library/itemstore.h"
 #include "backend/net/gelboorufetcher.h"
 #include "fakehttpserver.h"
 #include "mediatestutil.h"
@@ -108,13 +109,21 @@ public:
     {
         ++downloads;
         const QByteArray bytes = files.value(url.toString());
-        held.append([=, context = QPointer<QObject>(context)] {
+        held.append([=, this, context = QPointer<QObject>(context)] {
             if (!context)
                 return;
             FetchResult r;
             if (shouldCancel && shouldCancel()) {
                 r.errorCode = QStringLiteral("ABORTED");
                 r.error = QStringLiteral("Cancelled");
+            } else if (unreached.contains(url.toString())) {
+                r.errorCode = QStringLiteral("TIMEOUT");
+                r.error = QStringLiteral("Request timed out");
+                r.hostUnreached = true;
+            } else if (bytes.isEmpty()) {
+                r.status = 404;
+                r.errorCode = QStringLiteral("HTTP_404");
+                r.error = QStringLiteral("HTTP 404");
             } else {
                 QFile f(destFile);
                 openForWrite(f);
@@ -144,6 +153,18 @@ class TstJobs : public QObject
     {
         return {{"remoteId", key}, {"tags", QJsonArray{"a"}}, {"width", 64},    {"height", 32},
                 {"md5", md5},      {"rating", "general"},     {"fileUrl", fileUrl}};
+    }
+    static QString jobId(Env &env, const QString &itemId)
+    {
+        QString id;
+        env.backend->db().runBlocking([&](QSqlDatabase &c) {
+            QSqlQuery q(c);
+            q.prepare("select id from jobs where item_id = ?");
+            q.addBindValue(itemId);
+            MUST(q.exec() && q.next());
+            id = q.value(0).toString();
+        });
+        return id;
     }
     static QStringList filesBelow(const QString &folder)
     {
@@ -556,6 +577,150 @@ private slots:
                  QString("ready"));
     }
 
+    // G89, G97: the same when the first booru can't be reached: its download waits and never fails,
+    // so the working copy takes its place. The second post was not even tried: its host is held.
+    void savingAnotherBoorusCopyReplacesAWaitingOriginal()
+    {
+        Env env(newDir());
+        env.svc<JobService>()->setBackoffMs(60'000);
+        const auto dead = [](int i) { return QString("https://img.example/images/aa/bb/dead%1.png").arg(i); };
+        const auto live = [](int i) { return QString("https://safe.example/images/1/live%1.png").arg(i); };
+        const auto md5 = [](int i) { return QString(32, QChar(u'a' + i)); };
+        QStringList items;
+        for (int i = 0; i < 2; ++i) {
+            env.fetcher->unreached[dead(i)] = 1000;
+            env.fetcher->files[live(i)] = encode(gradient(20 + i, 20), "png");
+            items << svc::addFavorite(*env.backend, post(QString::number(5160 + i), dead(i), md5(i)))
+                         .data.toObject().value("itemId").toString();
+            QVERIFY(waitFor([&] { return env.jobError(items.first()) == "host unreachable"; }));
+        }
+        QTest::qWait(100);
+        QCOMPARE(env.fetcher->downloads, 1);
+        for (int i = 0; i < 2; ++i) {
+            QCOMPARE(env.jobState(items.at(i)), QString("queued"));
+            // Saving the same copy again changes nothing.
+            QVERIFY(svc::addFavorite(*env.backend, post(QString::number(5160 + i), dead(i), md5(i))).ok);
+            const Result saved = svc::addFavorite(
+                *env.backend, post(QString("safebooru.org:%1").arg(80 + i), live(i), md5(i)));
+            QCOMPARE(saved.data.toObject().value("itemId").toString(), items.at(i));
+            QVERIFY(waitFor([&] { return env.jobState(items.at(i)) == "done"; }, 3000));
+        }
+        QCOMPARE(env.fetcher->downloads, 3);
+    }
+
+    // G89: the working copy is saved while the first one is still being asked for (a host that
+    // drops connections takes 30 s to time out). When that fails, the working copy is next.
+    void savingAnotherBoorusCopyReplacesARunningOriginal_data()
+    {
+        QTest::addColumn<bool>("unreached");
+        QTest::newRow("host unreachable") << true;
+        QTest::newRow("file gone") << false;
+    }
+    void savingAnotherBoorusCopyReplacesARunningOriginal()
+    {
+        QFETCH(bool, unreached);
+        Env env(newDir());
+        env.svc<JobService>()->setBackoffMs(60'000);
+        auto owned = std::make_unique<HeldFetcher>();
+        HeldFetcher *fetcher = owned.get();
+        env.backend->setFetcher(std::move(owned));
+        const QString dead = "https://img.example/images/aa/bb/dead.png";
+        const QString live = "https://safe.example/images/1/live.png";
+        const QString md5(32, u'a');
+        if (unreached)
+            fetcher->unreached[dead] = 1;
+        fetcher->files[live] = png();
+        const QString item = svc::addFavorite(*env.backend, post("5150", dead, md5))
+                                 .data.toObject().value("itemId").toString();
+        QVERIFY(waitFor([&] { return fetcher->held.size() == 1; }));
+        QVERIFY(svc::addFavorite(*env.backend, post("safebooru.org:77", live, md5)).ok);
+        QCOMPARE(env.jobState(item), QString("leased")); // the transfer goes on
+        fetcher->release();
+        QVERIFY(waitFor([&] { return fetcher->held.size() == 1; }, 3000));
+        fetcher->release();
+        QVERIFY(waitFor([&] { return env.jobState(item) == "done"; }, 3000));
+        QCOMPARE(fetcher->downloads, 2);
+    }
+
+    // G89: a cancelled transfer can take a while to end (a stalled connection: 30 s). Saving the
+    // post again meanwhile downloads it afresh once it has.
+    void savingAgainWhileTheCancelledTransferEnds()
+    {
+        Env env(newDir());
+        auto owned = std::make_unique<HeldFetcher>();
+        HeldFetcher *fetcher = owned.get();
+        env.backend->setFetcher(std::move(owned));
+        const QString url = "https://img.example/images/aa/bb/ending.png";
+        fetcher->files[url] = png();
+        const QString item = svc::addFavorite(*env.backend, post("5154", url))
+                                 .data.toObject().value("itemId").toString();
+        QVERIFY(waitFor([&] { return fetcher->held.size() == 1; }));
+        const QString id = jobId(env, item);
+        QVERIFY(svc::jobAction(*env.backend, id, "cancel").ok);
+        QCOMPARE(env.jobState(item), QString("dismissed")); // at once
+        QVERIFY(svc::jobAction(*env.backend, id, "cancel").ok); // a double click is no error
+        QVERIFY(svc::jobs(*env.backend).data.toObject().value("jobs").toArray().isEmpty());
+
+        const QString album = svc::createAlbum(*env.backend, QJsonObject{{"name", "Keep"}})
+                                  .data.toObject().value("id").toString();
+        const Result added = svc::addAlbumItem(*env.backend, album, post("5154", url));
+        QCOMPARE(added.data.toObject().value("original").toString(), QString("queued"));
+        QTest::qWait(100);
+        QCOMPARE(fetcher->downloads, 1); // not twice at a time
+        const QJsonArray listed = svc::jobs(*env.backend).data.toObject().value("jobs").toArray();
+        QCOMPARE(listed.size(), 1);
+        QCOMPARE(listed.at(0).toObject().value("state").toString(), QString("queued"));
+
+        fetcher->release();
+        QVERIFY(waitFor([&] { return fetcher->held.size() == 1; }, 3000));
+        fetcher->release();
+        QVERIFY(waitFor([&] { return env.jobState(item) == "done"; }, 3000));
+        QCOMPARE(fetcher->downloads, 2);
+    }
+
+    // G89: the same when the cancel comes during the claim, or while the file is verified (it may
+    // be stored by then: it is kept and not fetched again).
+    void savingAgainRightAfterTheCancel_data()
+    {
+        QTest::addColumn<bool>("verifying");
+        QTest::newRow("claiming") << false;
+        QTest::newRow("verifying") << true;
+    }
+    void savingAgainRightAfterTheCancel()
+    {
+        QFETCH(bool, verifying);
+        Env env(newDir());
+        auto *jobs = env.svc<JobService>();
+        auto owned = std::make_unique<CancelAfterTransferFetcher>();
+        CancelAfterTransferFetcher *fetcher = owned.get();
+        env.backend->setFetcher(std::move(owned));
+        const QString url = "https://img.example/images/aa/bb/race.png";
+        fetcher->files[url] = png();
+        const QString item = env.seedItem(url);
+        QVERIFY(waitFor([&] { return !jobs->claiming(); }));
+        env.enqueue(item, url);
+        const QString id = jobId(env, item);
+        bool cancelled = false;
+        const auto cancelAndSave = [&] {
+            if (std::exchange(cancelled, true))
+                return;
+            jobs->cancel(id, [](const Result &) {});
+            env.backend->db().run(
+                [item, url](QSqlDatabase &c) { library::restartOriginal(c, item, url); }, jobs,
+                [jobs] { jobs->kick(); });
+        };
+        if (verifying)
+            fetcher->afterTransfer = cancelAndSave;
+        jobs->kick();
+        if (!verifying) {
+            QVERIFY(jobs->claiming());
+            cancelAndSave();
+        }
+        QVERIFY(waitFor([&] { return cancelled && env.jobState(item) == "done"; }, 3000));
+        QCOMPARE(svc::original(*env.backend, item).data.toObject().value("original").toString(),
+                 QString("ready"));
+    }
+
     // G89: a search shows a post whose file is saved by its library item, so the save names no URL.
     // The file downloads from the booru it was saved from now all the same.
     void savingAShownCopyDownloadsThatCopy()
@@ -679,6 +844,40 @@ private slots:
         QVERIFY(waitFor([&] { return env.jobState(item) == "done"; }));
         QCOMPARE(env.fetcher->downloads, kMisses + 1);
         QVERIFY(clock.elapsed() >= 20 * ((1 << kMisses) - 1)); // 20, 40, 80, ...
+    }
+
+    // G97: a long queue for a host that is down neither spins nor keeps other hosts' originals
+    // waiting: one file asks for the host after each wait. All of it downloads once it is back.
+    void unreachableHostHoldsUpNoOther()
+    {
+        constexpr int kDead = 400;
+        Env env(newDir());
+        env.svc<JobService>()->setBackoffMs(1); // the waits reach 1 s, shorter than a full round
+        QVERIFY(svc::pauseJobs(*env.backend).ok);
+        QString lastDead;
+        for (int i = 0; i < kDead; ++i) {
+            const QString url = QString("https://img.example/images/aa/bb/down%1.png").arg(i);
+            env.fetcher->files[url] = png();
+            env.fetcher->unreached[url] = 1'000'000;
+            lastDead = env.seedItem(url);
+            env.enqueue(lastDead, url);
+        }
+        const QString live = "https://safe.example/images/1/up.png";
+        env.fetcher->files[live] = encode(gradient(20, 20), "png");
+        const QString item = env.seedItem(live);
+        env.enqueue(item, live);
+        QVERIFY(svc::resumeJobs(*env.backend).ok);
+        QVERIFY(waitFor([&] { return env.jobState(item) == "done"; }, 3000));
+        QTest::qWait(1500);
+        QVERIFY2(env.fetcher->downloads < 30, qPrintable(QString::number(env.fetcher->downloads)));
+
+        env.fetcher->unreached.clear();
+        QVERIFY(waitFor([&] { return env.jobState(lastDead) == "done"; }, 30'000));
+        env.backend->db().runBlocking([](QSqlDatabase &c) {
+            QSqlQuery q(c);
+            MUST(q.exec("select count(*) from jobs where state <> 'done'") && q.next());
+            QCOMPARE(q.value(0).toInt(), 0);
+        });
     }
 
     // G97: while the media host is backing off, the fetcher refuses downloads without sending

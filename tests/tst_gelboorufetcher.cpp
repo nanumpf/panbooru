@@ -180,6 +180,21 @@ private slots:
         QCOMPARE(r.errorCode, QString("TIMEOUT"));
         // A timeout is not a rate limit.
         QVERIFY(!f.rateLimit(FetchKind::Api).limited);
+        QVERIFY(!r.hostUnreached); // the request went out
+    }
+
+    /// G97: a host that lets the connection attempt time out was never asked for anything.
+    void connectTimeoutIsUnreached()
+    {
+        QTcpServer silent; // accepts, but its TLS handshake never ends: no request can go out
+        QVERIFY(silent.listen(QHostAddress::LocalHost));
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com",
+                              QUrl(QString("https://127.0.0.1:%1").arg(silent.serverPort())));
+        f.setTransferTimeoutMs(300);
+        const FetchResult r = run(f, kApi);
+        QCOMPARE(r.errorCode, QString("TIMEOUT"));
+        QVERIFY(r.hostUnreached);
     }
 
     void networkError()
