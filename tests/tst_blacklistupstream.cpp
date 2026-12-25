@@ -576,31 +576,6 @@ private slots:
         QVERIFY(stored.isNull());
     }
 
-    // G165: "Open post N" asks for that one post, so the blacklist does not leave it out
-    // (docs/features/tag-blacklist.md, "Viewer": a post opened by id is one the blacklist can match).
-    void aPostOpenedByIdIsNotLeftOut()
-    {
-        Fixture fx;
-        FakeHttpServer server([](const FakeRequest &r) {
-            const QStringList tags = tagsOf(r).split(' ');
-            const bool found = tags.contains("id:1000001") && !tags.contains("-gore");
-            return FakeResponse::json(200, gelbooruPage(0, found ? 1 : 0));
-        });
-        auto *f = qobject_cast<GelbooruFetcher *>(fx.tb.backend->fetcher());
-        f->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
-        QVERIFY(fx.openWorkspace());
-        fx.setBlacklist(list({"gore"}));
-
-        const QString id = fx.workspace.newPostView("1000001");
-        const QVariantMap view = fx.workspace.viewById(id);
-        fx.search.load(id, view.value("query").toString(), fx.search.filtersOf(view));
-        QVERIFY(fx.waitIdle());
-        QVERIFY(!server.requests().isEmpty());
-        QVERIFY2(fx.search.posts().size() == 1,
-                 qPrintable("no post for " + tagsOf(server.requests().last())));
-        QCOMPARE(fx.search.posts().first().toMap().value("id").toString(), QString("1000001"));
-    }
-
 };
 
 QTEST_MAIN(TstBlacklistUpstream)

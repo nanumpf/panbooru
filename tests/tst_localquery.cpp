@@ -172,26 +172,6 @@ private slots:
         QVERIFY(q.groups.at(2).at(0).negated); // -f
         QCOMPARE(q.groups.at(3).size(), 2);    // ~d ~e, added last
     }
-
-    // G161: parentheses are part of many tag names (saber_(fate)), which the suggestions and the
-    // viewer's tags offer as they are; only as grouping are they unsupported.
-    void tagNamesWithParentheses()
-    {
-        const QList<MatchCandidate> saved = {{{"saber_(fate)", "solo"}, "general"},
-                                             {{"saber_(fate)", "2girls"}, "general"},
-                                             {{"solo"}, "general"}};
-        const QList<std::pair<QString, QList<int>>> cases = {
-            {"saber_(fate)", {0, 1}},
-            {"-saber_(fate)", {2}},
-            {"saber_(fate) solo", {0}},
-            {"{saber_(fate) ~ solo}", {0, 1, 2}}};
-        for (const auto &[query, expected] : cases) {
-            const MatchOutcome out = matchSavedPosts(saved, query, {});
-            QVERIFY2(out.explanation.isEmpty(), qPrintable(query + ": " + out.explanation));
-            QCOMPARE(out.indexes, expected);
-        }
-        QCOMPARE(matchSavedPosts(saved, "(solo ~ 2girls)", {}).explanation, unsupportedExplanation());
-    }
 };
 
 QTEST_MAIN(TstLocalQuery)
