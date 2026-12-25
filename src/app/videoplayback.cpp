@@ -218,12 +218,25 @@ void VideoPlayback::applySeek()
 {
     if (m_seekTo < 0 || !m_player)
         return;
+    // Back to the place whose picture is already there: the player would not send it again.
+    if (m_heldArrived && m_heldFor == m_seekTo) {
+        m_seekTo = -1;
+        release();
+        return;
+    }
+    // The same when it stands there already (a second skip to one place, or to the start of a video
+    // that was just started): held for a picture that never comes, it would freeze.
+    if (m_heldFor < 0 && m_player->position() == m_seekTo) {
+        m_seekTo = -1;
+        return;
+    }
     // Until the seek lands the player would carry on where it was, picture and sound. With a
     // video output its picture tells when it has landed; without one there is nothing to wait for.
     if (m_playing && m_sink) {
         if (m_heldFor < 0)
             m_player->pause(); // reports its old position: ignored while m_seekTo is set
         m_heldFor = m_seekTo;
+        m_heldArrived = false;
         m_heldSince.start();
     }
     m_seeking = std::exchange(m_seekTo, -1);
@@ -233,12 +246,15 @@ void VideoPlayback::applySeek()
 
 void VideoPlayback::frameArrived(qint64 timeMs)
 {
-    if (m_heldFor < 0 || m_seekTo >= 0)
+    if (m_heldFor < 0)
         return;
     // A picture of the place skipped to. One still on its way from the place left has another
     // time and comes at once; a paused player sends no more of those.
     const bool there = (timeMs >= 0 && qAbs(timeMs - m_heldFor) < 2000) || m_heldSince.elapsed() > 400;
-    if (there)
+    if (!there)
+        return;
+    m_heldArrived = true;
+    if (m_seekTo < 0) // else `applySeek` decides
         release();
 }
 

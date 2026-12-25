@@ -41,8 +41,7 @@ MatchedBlacklist matchedBlacklist(const QStringList &blacklist, const QString &q
 {
     const QStringList asked = core::upstreamTerms({blacklist, {}}, query, {}, false).skipped;
     const QSet<QString> typedInQuery(asked.cbegin(), asked.cend());
-    const QStringList terms = matchedQuery.toLower().split(QLatin1Char(' '));
-    QSet<QString> excluded(terms.cbegin(), terms.cend()); // `-name`
+    QSet<QString> excluded = core::excludedTags(matchedQuery);
     MatchedBlacklist out;
     for (const QString &tag : blacklist) {
         if (typedInQuery.contains(tag))
@@ -51,9 +50,8 @@ MatchedBlacklist matchedBlacklist(const QStringList &blacklist, const QString &q
         const QString name = it == matches.constEnd() ? tag : it->name.toLower(); // "": missing
         if (name != tag)
             out.typed.append(tag);
-        const QString term = QLatin1Char('-') + name;
-        if (!name.isEmpty() && !excluded.contains(term)) {
-            excluded.insert(term);
+        if (!name.isEmpty() && !excluded.contains(name)) {
+            excluded.insert(name);
             out.sent.append(name);
         }
     }

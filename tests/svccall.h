@@ -92,6 +92,10 @@ inline Result removeFavorite(Backend &b, const QString &itemId)
 {
     return runOn(b, &ItemService::removeFavorite, itemId);
 }
+inline Result removeFavorites(Backend &b, const QStringList &itemIds)
+{
+    return runOn(b, &ItemService::removeFavorites, itemIds);
+}
 inline Result lookupFavorites(Backend &b, const QStringList &remoteIds)
 {
     return runOn(b, &ItemService::lookupFavorites, remoteIds);
@@ -201,6 +205,10 @@ inline Result addAlbumItem(Backend &b, const QString &id, const QJsonValue &body
 inline Result removeAlbumItem(Backend &b, const QString &id, const QString &itemId)
 {
     return runOn(b, &AlbumService::removeAlbumItem, id, itemId);
+}
+inline Result removeAlbumItems(Backend &b, const QString &id, const QStringList &itemIds)
+{
+    return runOn(b, &AlbumService::removeAlbumItems, id, itemIds);
 }
 inline Result listSaved(Backend &b, const QString &q = {}, const QString &type = {})
 {

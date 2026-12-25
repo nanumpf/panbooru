@@ -203,6 +203,29 @@ private slots:
         QCOMPARE(queryOf(gelbooru.requests().first()).queryItemValue("post_id"), QString("5"));
         QCOMPARE(safebooru.requests().size(), 0);
     }
+
+    // The size of a saved original is looked up on a database thread. The callback, a QML function,
+    // stays on the GUI thread: the engine's value storage is not thread-safe, and freeing a value on
+    // another thread crashed the viewer later on.
+    void sizeCallbackStaysOnItsThread()
+    {
+        TestBackend tb;
+        ViewerSupport support(tb.backend.get());
+        QJSEngine engine;
+        engine.evaluate("var calls = 0; function size(bytes) { if (bytes === -1) ++calls; }");
+        const QJSValue size = engine.evaluate("size");
+        constexpr int count = 4000;
+        QList<QJSValue> churn;
+        for (int i = 0; i < count; ++i) {
+            support.probeSize("/api/media/i:none", size);
+            churn.append(engine.newObject());
+            if (churn.size() > 300)
+                churn.clear();
+            if (i % 50 == 0)
+                QCoreApplication::processEvents();
+        }
+        QTRY_COMPARE(engine.evaluate("calls").toInt(), count);
+    }
 };
 
 QTEST_MAIN(TstViewerSupport)

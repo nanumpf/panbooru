@@ -135,6 +135,31 @@ private slots:
         QVERIFY(sameRows(layout.rows(), layoutOf(posts, 1200, 90).rows()));
     }
 
+    // G84: rows filled around an anchor hold every post once, in order, also with a very wide post
+    // (a panorama) among the first ones.
+    void refillWithAVeryWidePostKeepsRowsInOrder()
+    {
+        QList<GalleryPost> posts;
+        for (const int width : {100, 75, 75, 75, 75, 71, 71, 178, 800, 133, 70, 80, 150, 133, 70})
+            posts.push_back({QStringLiteral("p%1").arg(posts.size()), double(width), 100});
+        while (posts.size() < 40)
+            posts.push_back({QStringLiteral("p%1").arg(posts.size()), 75, 100});
+        // A phone's width, scrolled to the row that p15 begins, then larger thumbnails.
+        GalleryLayout layout = layoutOf(posts, 359, 190);
+        QCOMPARE(layout.rows()[layout.rowForIndex(15)].firstIndex, 15);
+        layout.setTargetHeight(250, 15);
+        QStringList rows;
+        int next = 0;
+        bool ordered = true;
+        for (const GalleryRow &row : layout.rows()) {
+            rows << QStringLiteral("%1+%2").arg(row.firstIndex).arg(row.count);
+            ordered = ordered && row.count > 0 && row.firstIndex == next;
+            next = row.firstIndex + row.count;
+        }
+        QVERIFY2(ordered && next == posts.size() && std::isfinite(layout.totalHeight()),
+                 qPrintable(QStringLiteral("rows %1, height %2").arg(rows.join(u' ')).arg(layout.totalHeight())));
+    }
+
     // Resizing the width: the same posts in each row, in their own shapes, filling the width.
     void widthKeepsTheRows()
     {

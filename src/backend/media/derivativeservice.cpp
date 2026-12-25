@@ -351,7 +351,8 @@ void DerivativeService::deliver(const Waiter &waiter, const Result &result)
 quint64 DerivativeService::request(const Request &req, QObject *context, Done done)
 {
     const quint64 id = ++m_next;
-    m_waiters.insert(id, {QPointer<QObject>(context), std::move(done), req.recipe, req.stream});
+    m_waiters.insert(id, {QPointer<QObject>(context), std::move(done), req.recipe, req.stream,
+                          req.progress});
     const QString hitKey = req.ref + QLatin1Char('|') + recipeName(req.recipe);
     if (const Result *hit = m_hits.object(hitKey)) {
         if (QFileInfo::exists(hit->path)) {
@@ -424,7 +425,6 @@ void DerivativeService::begin(quint64 id, const Request &req)
     plan->recipe = req.recipe;
     const QString root = backend().paths().root;
     const Recipe recipe = req.recipe;
-    const auto progress = req.progress;
     // Reader connection: a thumbnail lookup must not wait behind imports and downloads. Missing a
     // derivative written a moment ago only costs a re-render; its insert is an upsert.
     backend().db().read(
@@ -450,7 +450,7 @@ void DerivativeService::begin(quint64 id, const Request &req)
             }
             lookupDerivative(conn, root, *plan);
         },
-        this, [this, id, plan, progress] {
+        this, [this, id, plan] {
             if (!m_waiters.contains(id))
                 return;
             if (plan->failed) {
@@ -469,7 +469,6 @@ void DerivativeService::begin(quint64 id, const Request &req)
             m_live[identity] = key;
             m_flights[key].append(id);
             m_abort[key] = std::make_shared<std::atomic_bool>(false);
-            m_progress[key] = progress;
             execute(plan, key);
         });
 }
@@ -478,7 +477,6 @@ void DerivativeService::finishFlight(const QString &key, const Result &result)
 {
     const QList<quint64> ids = m_flights.take(key);
     m_abort.remove(key);
-    m_progress.remove(key);
     if (const Stream stream = m_streams.take(key); stream.source) {
         if (result.ok)
             stream.source->finish(result.path);
@@ -526,7 +524,7 @@ void DerivativeService::downloadVideo(const QString &key, const QUrl &url, const
         m_streams.insert(key, stream);
         offerStream(key, m_flights.value(key));
     };
-    on.progress = m_progress.value(key);
+    on.progress = [this, key](qint64 got, qint64 total) { reportProgress(key, got, total); };
     on.done = [this, key, file, download](const FetchResult &f) {
         if (!f.ok()) {
             parkVideo(key); // a retry carries on
@@ -579,6 +577,18 @@ void DerivativeService::offerStream(const QString &key, const QList<quint64> &id
         const auto cb = std::exchange(w->stream, {});
         QMetaObject::invokeMethod(w->context.data(), [cb, url = it->url] { cb(url); },
                                   Qt::QueuedConnection);
+    }
+}
+
+void DerivativeService::reportProgress(const QString &key, qint64 got, qint64 total)
+{
+    const QList<quint64> ids = m_flights.value(key);
+    for (quint64 id : ids) {
+        const auto w = m_waiters.constFind(id);
+        if (w == m_waiters.cend() || !w->progress || !w->context)
+            continue;
+        const auto progress = w->progress; // it may cancel its request
+        progress(got, total);
     }
 }
 
@@ -639,13 +649,9 @@ void DerivativeService::execute(const std::shared_ptr<Plan> &plan, const QString
         const QString part = file + QLatin1Char('.') + key.section(QLatin1Char('#'), -1) +
                              QStringLiteral(".part");
         auto abort = m_abort.value(key);
-        auto progress = m_progress.value(key);
         fetcher->download(
             plan->remoteUrl, FetchKind::Media, part, this,
-            [progress](qint64 got, qint64 total) {
-                if (progress)
-                    progress(got, total);
-            },
+            [this, key](qint64 got, qint64 total) { reportProgress(key, got, total); },
             [this, key, file, part](const FetchResult &f) {
                 if (!f.ok()) {
                     QFile::remove(part);
@@ -742,7 +748,10 @@ void DerivativeService::renderLocal(const std::shared_ptr<Plan> &plan, const QSt
                         plan->remoteUrl = plan->fallbackUrl;
                         plan->fallbackUrl.clear();
                         plan->identity = identityOf(plan->remoteUrl);
-                        execute(plan, key);
+                        // An earlier run may have made that one already.
+                        backend().db().read(
+                            [plan, root](QSqlDatabase &conn) { lookupDerivative(conn, root, *plan); },
+                            this, [this, plan, key] { execute(plan, key); });
                         return;
                     }
                     persist(plan, key, *out);

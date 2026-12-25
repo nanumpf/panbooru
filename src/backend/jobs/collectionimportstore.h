@@ -52,6 +52,8 @@ struct ImportRow {
     /// Tag blacklist fixed when the import was queued (docs/features/tag-blacklist.md): JSON
     /// `{tags, ratings}` text, empty when none. Remote sources only.
     QString blacklist;
+    /// Queued in a safe workspace. Stored, because it can run or resume under another one.
+    bool safe = false;
     int pageCursor = 0;
     int addedCount = 0;
     int examinedCount = 0;
@@ -64,6 +66,9 @@ struct ImportRow {
     {
         return sourceKind == QLatin1String("gelbooru") || sourceKind == QLatin1String("saved-search");
     }
+    /// A removal queued in a safe workspace only takes General posts, the ones shown there
+    /// (docs/SAFE-MODE-PLAN.md section 4). What an import adds is not limited.
+    bool generalOnly() const { return safe && operation == QLatin1String("remove"); }
     bool gelbooruFavorites() const { return sourceKind == QLatin1String("gelbooru-favorites"); }
 };
 
@@ -77,8 +82,8 @@ struct CreateResult {
 
 /// Draft fields come from the request; `fromId`/`toId` are resolved by the service from the
 /// posted dates (never read from a request body). With `safe` (a safe workspace), an album not
-/// marked "Show in safe mode" reads as not found, as source or destination. What the import adds
-/// is never filtered (docs/SAFE-MODE-PLAN.md). `blacklist` is stored with a Gelbooru or
+/// marked "Show in safe mode" reads as not found, as source or destination, and a removal only takes
+/// General posts (ImportRow::generalOnly). `blacklist` is stored with a Gelbooru or
 /// saved-search import and sent with each of its pages; other sources ignore it. A remote source
 /// stores the draft's `booru` (absent or empty: Gelbooru; BAD_REQUEST when it is not a booru id)
 /// and of its `excludedIds` (post keys) only the ids of that booru (core::idsOnBooru); whether
@@ -95,10 +100,12 @@ QJsonObject importView(QSqlDatabase &db, const ImportRow &row);
 bool importVisible(QSqlDatabase &db, const ImportRow &row, bool safe);
 /// The `{import}` payload of a stored row, or nullopt (also when not `importVisible`).
 std::optional<QJsonObject> readImportView(QSqlDatabase &db, const QString &id, bool safe = false);
-/// Open imports (queued, leased, paused, failed) for `JobService::list` `imports`. Also
-/// drops failures superseded by a newer attempt, as the legacy listing did. With `safe`, only
-/// `importVisible` rows.
+/// Open imports (queued, leased, paused, failed) for `JobService::list` `imports`, without
+/// failures superseded by a newer attempt. With `safe`, only `importVisible` rows. Reads only.
 QJsonArray listImports(QSqlDatabase &db, bool safe = false);
+/// Deletes those superseded failures and the post lists nobody needs (`dropEntries`). Run at
+/// startup and when an import is created.
+void dropSuperseded(QSqlDatabase &db);
 
 bool pauseImport(QSqlDatabase &db, const QString &id, qint64 now);
 int pauseAllImports(QSqlDatabase &db, qint64 now);
@@ -111,6 +118,11 @@ bool dismissImport(QSqlDatabase &db, const QString &id);
 
 /// Startup recovery: rows a crash left `leased` go back to `queued`. Returns how many.
 int recoverLeased(QSqlDatabase &db);
+
+/// Startup, once per import: an unfinished one that an earlier version queued with a blacklist and
+/// a query like `{cat ~ -gore}` starts at the first page again. Its search now sends more terms,
+/// so the results it has yet to read moved to earlier pages. Returns how many started over.
+int restartChangedWalks(QSqlDatabase &db);
 
 /// Claims the oldest queued import (leased, lease persisted). Rows whose album vanished are
 /// failed on the way. Nullopt when nothing is queued.
@@ -125,11 +137,12 @@ std::optional<collection::AppliedSearch> storedApplied(const ImportRow &row);
 QSet<QString> excludedSet(const ImportRow &row);
 /// Upstream `tags` for a remote page: query, rating, window, sort and media tags, then the
 /// `-term`s of the stored blacklist (core::upstreamTerms; the query and the rating filter win).
-/// Rating terms are sent too: an import is not limited to General in a safe workspace.
+/// Rating terms are sent too, except when the import is `generalOnly`: then rating:general
+/// replaces them.
 QString upstreamTags(const ImportRow &row, const collection::AppliedSearch &applied);
 
 /// A remote page on a booru other than Gelbooru: the stored search through
-/// boorusearch::booruSearch (never with the safe-workspace rewrite, as on Gelbooru) for `profile`,
+/// boorusearch::booruSearch (with the safe-workspace rewrite when `generalOnly`) for `profile`,
 /// then the window, sort and media terms. Its `ratings` and `excluded` are what each reply is
 /// checked against (boorusearch::requestedPosts). Kind Unsupported when the query can't be
 /// written for the booru.
@@ -147,7 +160,8 @@ struct PageEffects {
 };
 
 /// Adds or removes one post for the import's destination. Returns 1 when something changed.
-/// `itemId` is set for local sources; remote posts are matched by `(source, remoteId)`.
+/// `itemId` is set for local sources. A remote post is removed as its heart shows it: matched by
+/// `(source, remoteId)`, else the same file from another booru in the destination.
 int applyPost(QSqlDatabase &db, const ImportRow &row, const library::PostMetadata &metadata,
               const QString &itemId, qint64 now, std::optional<qint64> favoritedAt,
               PageEffects *effects);

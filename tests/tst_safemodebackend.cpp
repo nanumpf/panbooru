@@ -510,7 +510,9 @@ private slots:
         // Hidden members can't be removed; visible ones can.
         QCOMPARE(svc::removeAlbumItem(svc::be(tb), L.marked, L.e.id).code, QString("NOT_FOUND"));
         QCOMPARE(svc::removeAlbumItem(svc::be(tb), L.marked, L.q.id).code, QString("NOT_FOUND"));
-        QVERIFY(svc::removeAlbumItem(svc::be(tb), L.marked, L.g2.id).ok);
+        const Result removed = svc::removeAlbumItems(svc::be(tb), L.marked, {L.e.id, L.g2.id});
+        QVERIFY(removed.ok);
+        QCOMPARE(removed.data.toObject().value("itemIds").toArray(), QJsonArray{L.g2.id});
         QCOMPARE(scalar(b, "select count(*) from album_items where album_id = ?", {L.marked}).toInt(), 3);
     }
 
@@ -704,7 +706,9 @@ private slots:
         for (const Item &it : L.unsafeItems())
             QCOMPARE(svc::removeFavorite(svc::be(tb), it.id).code, QString("NOT_FOUND"));
         QCOMPARE(scalar(b, "select count(*) from favorites").toInt(), 8);
-        QVERIFY(svc::removeFavorite(svc::be(tb), L.g2.id).ok);
+        const Result unfavorited = svc::removeFavorites(svc::be(tb), {L.e.id, L.g2.id});
+        QVERIFY(unfavorited.ok);
+        QCOMPARE(unfavorited.data.toObject().value("itemIds").toArray(), QJsonArray{L.g2.id});
         QCOMPARE(scalar(b, "select count(*) from favorites").toInt(), 7);
 
         // Saving: an unsafe library item or Explore post is refused; General goes through.

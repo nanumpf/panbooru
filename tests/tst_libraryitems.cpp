@@ -5,6 +5,7 @@
 #include "backend/library/removal.h"
 #include "backend/source/gelboorunormalize.h"
 #include "backendtestutil.h"
+#include "jobsfakes.h"
 #include "store/migrations.h"
 #include "store/tagdecode.h"
 #include "svccall.h"
@@ -445,6 +446,31 @@ private slots:
             1000LL);
         QVERIFY(scalar(tb, "select posted_at from saved_items where remote_id = '30'").isNull());
         QCOMPARE(scalar(tb, "select count(*) from saved_items where md5 is not null").toInt(), 0);
+    }
+
+    // G7: an estimated upload date gives way to the real one once the post is saved with it.
+    void realUploadDateReplacesTheEstimate()
+    {
+        TestBackend tb;
+        tb.backend->setFetcher(std::make_unique<FakeFetcher>());
+        const auto save = [&](const QString &id, std::optional<double> postedAt) {
+            QJsonObject p = post(id, id + ".jpg");
+            if (postedAt)
+                p.insert("postedAt", *postedAt);
+            QVERIFY(svc::addFavorite(svc::be(tb), p).ok);
+        };
+        save("10", 1000);
+        save("20", std::nullopt); // estimated from post 10
+        save("15", 1500);
+        save("20", 2000);
+        QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 3);
+        QStringList newest;
+        for (const QJsonValue &v : svc::favoritesPage(svc::be(tb), {}, "Newest")
+                                       .data.toObject()
+                                       .value("favorites")
+                                       .toArray())
+            newest << v.toObject().value("remoteId").toString();
+        QCOMPARE(newest, (QStringList{"20", "15", "10"}));
     }
 
     // Only Gelbooru names its files by md5: elsewhere the name is not trusted (TBIB, part of

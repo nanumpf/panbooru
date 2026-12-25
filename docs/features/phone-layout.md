@@ -110,7 +110,9 @@ drifts. Rejected: it works against the parity goal.
 ### Back gesture and history
 
 - Android Back (gesture or button) does what the mouse Back button does today: `Layers.closeTop()`
-  (drawer, popover, dialog, sheet, viewer, inline edit), else `Shell.back()`.
+  (drawer, popover, dialog, sheet, viewer, inline edit), else `Shell.back()`. On Android popovers
+  and dialogs count at every window width (`Shell.touch`), so also with the phone held sideways;
+  in a wide desktop window the mouse Back button leaves them alone.
 - With nothing to close and no history, Back leaves the app (Android's default: the activity goes
   to the background, the process keeps running).
 - No Forward on phones: Android apps have Back only, and the owner asked whether one is needed
@@ -141,7 +143,8 @@ drifts. Rejected: it works against the parity goal.
   Range select: long-press a second tile while selecting selects everything between.
 - The **selection bar** (which already replaces the search row while selecting) gains the actions
   the desktop reaches through right-click and drag: favorite, add to album (the album picker),
-  quick-add target, download, remove, select all, and a ⋮ menu for the rest of the tile menu.
+  quick-add target, download, remove, and a ⋮ menu for Select all, Deselect all and the rest of
+  the tile menu.
 - Hover-only tile affordances get touch forms: the blacklisted tile's "Show" is a tap on the eye;
   hover action buttons on a tile are not shown in compact (their actions are in the selection bar
   and the viewer).
@@ -160,6 +163,7 @@ viewer. Drag stays enabled at desktop width (DeX, mouse).
   Swipe down: close the viewer. Swiping works at the first zoom, and always on videos and
   blacklisted posts; a zoomed image pans instead.
 - Pinch or double-tap zooms. A second finger during a swipe turns it into a pinch.
+  After a pinch, the finger that stays down moves the picture or the post only as far as it goes.
 - The icon bar holds album, favorite, download, details and ⋮. The ⋮ menu has Choose album (with a
   quick-add album set), Open booru page, Edit on booru, Copy booru link, Copy MD5 (developer mode),
   Notes (if the post has any), Fullscreen and Remove (in an album or Favorites).

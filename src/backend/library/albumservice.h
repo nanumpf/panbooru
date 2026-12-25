@@ -69,8 +69,11 @@ public:
     /// album; queues the original download. NOT_FOUND for a missing album, or for a post that is
     /// not General in a safe workspace.
     void addAlbumItem(const QString &albumId, const QJsonObject &post, Reply reply);
-    /// `{removed: true}`. Undoable (the removal id of the item service). NOT_FOUND.
+    /// As `removeAlbumItems`. NOT_FOUND when it is not in the album.
     void removeAlbumItem(const QString &albumId, const QString &itemId, Reply reply);
+    /// Removes several items as one removal, which one undo restores (the removal id of the item
+    /// service): `{removed: true, itemIds: [those that were in the album]}`. NOT_FOUND when none was.
+    void removeAlbumItems(const QString &albumId, const QStringList &itemIds, Reply reply);
 
     // ---- saved searches ----
     /// `{savedSearches: [savedSearch]}`, newest first; `q` filters by name, `type` by kind (empty:

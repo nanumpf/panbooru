@@ -1,7 +1,9 @@
 // Safe mode: tag suggestions leave out mostly explicit tags, judged by each tag's General post
 // count (docs/superpowers/specs/2026-12-13-safe-mode-tag-suggestions-design.md).
 
+#include "backend/library/itemservice.h"
 #include "backend/net/gelboorufetcher.h"
+#include "backend/source/gelbooruclient.h"
 #include "backend/source/booruregistry.h"
 #include "backend/source/sourceservice.h"
 #include "backend/source/tagsafety.h"
@@ -9,13 +11,18 @@
 #include "fakehttpserver.h"
 #include "svccall.h"
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSemaphore>
 #include <QSqlQuery>
 #include <QUrlQuery>
 #include <QtTest>
+#include <algorithm>
+#include <limits>
+#include <memory>
 
 using namespace panbooru::backend;
 
@@ -421,6 +428,56 @@ private slots:
         warmUp(tb, list, false);
         QTest::qWait(200);
         QCOMPARE(list.server.requests().size(), 0);
+    }
+
+    // G35: while the keychain is still being read (an unanswered prompt at startup), neither the
+    // warm-up, which looks for the keys every second, nor opening Favorites waits for it.
+    void pendingKeychainDoesNotBlockTheCaller_data()
+    {
+        QTest::addColumn<bool>("warmup");
+        QTest::newRow("warm-up progress") << true;
+        QTest::newRow("Favorites page") << false;
+    }
+    void pendingKeychainDoesNotBlockTheCaller()
+    {
+        QFETCH(bool, warmup);
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/s.json";
+        auto prompt = std::make_shared<QSemaphore>(0);
+        const auto answered = qScopeGuard([prompt] { prompt->release(); });
+        auto store = makeCachedSecretStore(
+            [path, prompt]() -> std::unique_ptr<SecretStore> {
+                prompt->acquire(); // the user has not answered the keychain prompt yet
+                return std::make_unique<FileSecretStore>(path);
+            },
+            {gelbooru_keys::userId, gelbooru_keys::apiKey, gelbooru_keys::validated});
+        Backend backend(DataPaths{dir.path() + "/data", dir.path() + "/cache"}, std::move(store));
+        QVERIFY(backend.open());
+        waitForBoorus(backend);
+        TagSafety &ts = backend.service<SourceService>()->tagSafety();
+        ts.setWarmupTimingForTesting(0, 10, 2);
+        // Its first tick reads the stored progress; the reader answers in order, so afterwards the
+        // warm-up looks for the keys.
+        QTest::qWait(50);
+        bool read = false;
+        backend.db().read([](QSqlDatabase &) {}, this, [&read] { read = true; });
+        QTRY_VERIFY(read);
+
+        // The shortest of several calls: a busy machine can only make single ones longer.
+        qint64 shortest = std::numeric_limits<qint64>::max();
+        for (int i = 0; i < 5; ++i) {
+            QElapsedTimer t;
+            t.start();
+            if (warmup)
+                ts.warmupProgress();
+            else
+                backend.service<library::ItemService>()->favoritesPage(
+                    {}, {}, library::SearchBlacklist::Mode::Show, [](const Result &) {});
+            shortest = std::min(shortest, t.elapsed());
+        }
+        QVERIFY2(shortest < 100, qPrintable(QStringLiteral("every call blocked the caller for at "
+                                                           "least %1 ms")
+                                                .arg(shortest)));
     }
 
     // Gelbooru switched off (another booru is the default): the walk waits and leaves the task

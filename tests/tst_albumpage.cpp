@@ -2,19 +2,175 @@
 #include "apibridge.h"
 #include "appcontext.h"
 #include "backend/jobs/originalstore.h"
+#include "backend/net/gelboorufetcher.h"
+#include "fakehttpserver.h"
+#include "backend/posthashes.h"
 #include "librarytestutil.h"
+#include "mediaimageprovider.h"
 
+#include <QDir>
+#include <QFile>
+#include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSettings>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 
+#include <functional>
 #include <memory>
+#include <tuple>
 
 Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
+
+namespace
+{
+/// A window with the library pages behind the Router, in a Loader like AppShell's.
+class PagesScene
+{
+public:
+    PagesScene(TestBackend &tb, const QString &page, const QString &albumId = {})
+        : m_bridge(tb.backend.get()), m_context(tb.backend.get(), &m_bridge)
+    {
+        panbooru::app::AppContext::attach(&m_engine, &m_context);
+        QQmlComponent component(&m_engine);
+        component.setData(R"(
+import QtQuick
+import Panbooru
+Window {
+    id: window
+    width: 1000; height: 700; visible: true
+    property alias page: loader.item
+    readonly property int toasts: Toasts.count
+    property string undone: ""
+    function go(page, id) { Router.go(page, id ? { id: id } : {}); }
+    function undo() { Library.undoRemoval(ok => window.undone = ok ? "yes" : "no"); }
+    function pin(id) { AlbumsController.pin(id, true, -1, false, () => {}); }
+    function lookUp(keys) { Favorites.sync(keys); }
+    function isFavorite(key) { return Favorites.isFavorite({ id: key }); }
+    function toggleAll(keys) { Favorites.bulk(keys.map(key => ({ id: key })), () => {}); }
+    function back() { return Router.back(); }
+    function saveSearch(name) {
+        // Dated: no preview is looked up for it.
+        SavedSearchesController.createSaved({ name: name, type: "search", query: name,
+                                              rating: [], media: [], sort: "Newest", postedFrom: "2024-01-01" }, () => {});
+    }
+    Loader {
+        id: loader
+        anchors.fill: parent
+        sourceComponent: Router.page === "album" ? album : Router.page === "favorites" ? favorites
+                       : Router.page === "albums" ? albums : Router.page === "saved" ? saved : null
+        onLoaded: if (item && item.hasOwnProperty("params")) item.params = Qt.binding(() => Router.params)
+    }
+    Component { id: albums; AlbumsPage {} }
+    Component { id: album; AlbumPage {} }
+    Component { id: favorites; FavoritesPage {} }
+    Component { id: saved; SavedPage {} }
+}
+)", QUrl::fromLocalFile(tb.dir.filePath("scene.qml")));
+        m_root.reset(component.create());
+        if (!m_root)
+            qFatal("scene: %s", qPrintable(component.errorString()));
+        if (!QTest::qWaitForWindowExposed(window()))
+            qFatal("scene: the window is not shown");
+        QMetaObject::invokeMethod(m_root.get(), "go", Q_ARG(QVariant, page), Q_ARG(QVariant, albumId));
+    }
+
+    QQuickWindow *window() const { return qobject_cast<QQuickWindow *>(m_root.get()); }
+    QQuickItem *page() const { return m_root->property("page").value<QQuickItem *>(); }
+    /// The page's CollectionView.
+    QQuickItem *view() const
+    {
+        if (page())
+            for (QQuickItem *c : page()->childItems())
+                if (c->property("selectionKey").isValid())
+                    return c;
+        return nullptr;
+    }
+    QQuickItem *gallery() const
+    {
+        return view() ? view()->property("galleryItem").value<QQuickItem *>() : nullptr;
+    }
+    double galleryY() const { return gallery()->property("contentY").toDouble(); }
+    /// The posts as the page has them (what the viewer steps through), named by their remote ids.
+    QString posts() const
+    {
+        QStringList out;
+        if (view())
+            for (const QVariant &p : view()->property("posts").toList())
+                out << p.toMap().value("remoteId").toString();
+        return out.join(' ');
+    }
+    /// The posts as the grid shows them.
+    QString tiles() const
+    {
+        QStringList out;
+        auto *rows = gallery() ? gallery()->property("rows").value<QObject *>() : nullptr;
+        for (int i = 0; rows && i < rows->property("postCount").toInt(); ++i) {
+            QVariantMap post;
+            QMetaObject::invokeMethod(rows, "postAt", Q_RETURN_ARG(QVariantMap, post), Q_ARG(int, i));
+            out << post.value("remoteId").toString();
+        }
+        return out.join(' ');
+    }
+    QVariant call(const char *function, const QVariant &arg)
+    {
+        QVariant out;
+        QMetaObject::invokeMethod(m_root.get(), function, Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, arg));
+        return out;
+    }
+    void undo() { QMetaObject::invokeMethod(m_root.get(), "undo"); }
+    QString undone() const { return m_root->property("undone").toString(); }
+    int toasts() const { return m_root->property("toasts").toInt(); }
+
+    /// The first shown item under the window for which `test` holds.
+    QQuickItem *find(const std::function<bool(QQuickItem *)> &test) const
+    {
+        QQuickItem *top = window()->contentItem();
+        while (top->parentItem())
+            top = top->parentItem();
+        return find(top, test);
+    }
+    void click(const QQuickItem *item, Qt::MouseButton button = Qt::LeftButton)
+    {
+        QTest::mouseClick(window(), button, {},
+                          item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+    }
+
+private:
+    static QQuickItem *find(QQuickItem *in, const std::function<bool(QQuickItem *)> &test)
+    {
+        if (!in->isVisible())
+            return nullptr;
+        if (test(in))
+            return in;
+        for (QQuickItem *child : in->childItems())
+            if (QQuickItem *hit = find(child, test))
+                return hit;
+        return nullptr;
+    }
+
+    ApiBridge m_bridge;
+    panbooru::app::AppContext m_context;
+    QQmlEngine m_engine;
+    std::unique_ptr<QObject> m_root;
+};
+
+/// The first column of the first row `sql` returns.
+QVariant sqlValue(TestBackend &tb, const QString &sql)
+{
+    QVariant out;
+    tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        if (q.exec(sql) && q.next())
+            out = q.value(0);
+    });
+    return out;
+}
+} // namespace
 
 // Opening an album from the Albums page, through the real pages and Router in a Loader like
 // AppShell's (offscreen).
@@ -33,6 +189,118 @@ class TstAlbumPage : public QObject
                 db, item, "hash-" + item, "originals/" + item + ".jpg", "image/jpeg", 1);
         });
         QVERIFY(ok);
+    }
+
+    /// What the viewer asks Gelbooru gets an empty answer from `server`; no other host is reached.
+    static void stayOffline(TestBackend &tb, const FakeHttpServer &server)
+    {
+        auto *fetcher = qobject_cast<panbooru::backend::GelbooruFetcher *>(tb.backend->fetcher());
+        fetcher->setTestResolver([](const QString &) { return QList<QHostAddress>(); });
+        for (const char *host : {"gelbooru.com", "img4.gelbooru.com"})
+            fetcher->setTestHostOverride(host, QUrl(server.baseUrl()));
+    }
+
+    /// The Favorites and album pages in a window, on their own library.
+    struct Scene {
+        FakeHttpServer server{[](const FakeRequest &) { return FakeResponse::json(200, "[]"); }};
+        TestBackend tb;
+        ApiBridge bridge{tb.backend.get()};
+        panbooru::app::AppContext context{tb.backend.get(), &bridge};
+        QQmlEngine engine;
+        std::unique_ptr<QObject> root;
+
+        Scene()
+        {
+            stayOffline(tb, server);
+            panbooru::app::AppContext::attach(&engine, &context);
+            engine.addImageProvider("api", new MediaImageProvider(tb.backend.get()));
+            QQmlComponent component(&engine);
+            component.setData(R"(
+import QtQuick
+import Panbooru
+Window {
+    width: 1000; height: 700; visible: true
+    function go(page, id) { Router.go(page, id ? { id: id } : {}); }
+    function sync(ids) { Favorites.sync(ids); }
+    readonly property string removal: Library.removalId || ""
+    Loader {
+        objectName: "loader"
+        anchors.fill: parent
+        sourceComponent: Router.page === "album" ? album : Router.page === "favorites" ? favorites : null
+        onLoaded: item.params = Qt.binding(() => Router.params)
+    }
+    Component { id: favorites; FavoritesPage {} }
+    Component { id: album; AlbumPage {} }
+}
+)", QUrl::fromLocalFile(tb.dir.filePath("pages.qml")));
+            root.reset(component.create());
+            if (!root)
+                qFatal("%s", qPrintable(component.errorString()));
+            if (!QTest::qWaitForWindowExposed(window()))
+                qFatal("the window is not shown");
+        }
+        QQuickWindow *window() const { return qobject_cast<QQuickWindow *>(root.get()); }
+        void go(const char *page, const QString &id)
+        {
+            QMetaObject::invokeMethod(root.get(), "go", Q_ARG(QVariant, QString(page)),
+                                      Q_ARG(QVariant, id));
+        }
+        QQuickItem *find(const std::function<bool(QQuickItem *)> &wanted) const
+        {
+            QList<QQuickItem *> items{window()->contentItem()};
+            while (!items.isEmpty()) {
+                QQuickItem *item = items.takeLast();
+                if (wanted(item))
+                    return item;
+                items += item->childItems();
+            }
+            return nullptr;
+        }
+        QQuickItem *view() const
+        {
+            return find([](QQuickItem *i) { return i->property("viewerIndex").isValid(); });
+        }
+        /// Ids of the posts the page lists.
+        QStringList posts() const
+        {
+            QStringList out;
+            if (QQuickItem *v = view())
+                for (const QVariant &post : v->property("posts").toList())
+                    out << post.toMap().value("id").toString();
+            return out;
+        }
+        QQuickItem *viewer() const
+        {
+            return find([](QQuickItem *i) {
+                return QByteArray(i->metaObject()->className()).startsWith("Viewer_QMLTYPE");
+            });
+        }
+        QString shownId() const
+        {
+            QQuickItem *v = viewer();
+            return v ? v->property("current").toMap().value("id").toString() : QString();
+        }
+        /// Opens post `index` and waits until the viewer covers the page.
+        void open(int index)
+        {
+            QMetaObject::invokeMethod(view(), "openViewer", Q_ARG(QVariant, index));
+            QTRY_VERIFY(viewer() && viewer()->property("coversGallery").toBool());
+        }
+    };
+
+    /// Favorite number `n` with a stored original, favorited and posted later than those before it.
+    static QString storeFavorite(TestBackend &tb, int n, int score = 5)
+    {
+        const QString remoteId = QString::number(100 + n);
+        const QString id = svc::addFavorite(svc::be(tb), QJsonObject{
+            {"remoteId", remoteId}, {"tags", QJsonArray{"solo"}}, {"width", 800}, {"height", 600},
+            {"rating", "general"}, {"score", score}, {"postedAt", 1.6e12 + n * 60000.0},
+            {"fileUrl", "https://img4.gelbooru.com/images/aa/bb/" + remoteId + ".jpg"}})
+                               .data.toObject().value("itemId").toString();
+        storeOriginal(tb, id);
+        sqlValue(tb, QString("update favorites set favorited_at = %1 where item_id = '%2' returning 1")
+                         .arg(1'700'000'000'000LL + n).arg(id));
+        return id;
     }
 
 private slots:
@@ -118,6 +386,449 @@ Window {
         // From one album straight to another: the same page stays loaded.
         QVERIFY(go("album", ids[0]));
         shown(0);
+    }
+
+    // G70: the heart in the Favorites viewer takes the open post out of the list. Whether the
+    // viewer stays on it or moves on, the arrow keys go on to a post that is still a favorite.
+    void unfavoritingTheOpenPostLeavesTheKeysWorking()
+    {
+        Scene scene;
+        QStringList remote;
+        for (int i = 0; i < 4; ++i) {
+            remote << QString::number(300 + i);
+            storeOriginal(scene.tb, makeItem(scene.tb, remote.last(), QString("fav%1.jpg").arg(i)));
+        }
+        scene.go("favorites", {});
+        QTRY_COMPARE(scene.posts().size(), 4);
+        // What Explore does with the posts it shows: their hearts are known.
+        QMetaObject::invokeMethod(scene.root.get(), "sync", Q_ARG(QVariant, remote));
+        scene.open(1);
+        const auto favorite = [&] {
+            QVariant on;
+            QMetaObject::invokeMethod(scene.viewer(), "isFavorite", Q_RETURN_ARG(QVariant, on));
+            return on.toBool();
+        };
+        QTRY_VERIFY(favorite());
+        const QString removed = scene.shownId();
+        QTest::keyClick(scene.window(), Qt::Key_W);
+        QTRY_COMPARE(scene.posts().size(), 3);
+        QVERIFY(!scene.posts().contains(removed));
+        QTest::qWait(50); // what follows the removal
+        QVERIFY(scene.viewer());
+        QTest::keyClick(scene.window(), Qt::Key_Right);
+        QTRY_VERIFY2_WITH_TIMEOUT(scene.posts().contains(scene.shownId()),
+                                  "still on the removed post", 2000);
+    }
+
+    // G70: the last post's heart leads to the one before it, and the only post's back to the empty
+    // page (UI Decisions, section 26).
+    void unfavoritingDownToNone()
+    {
+        Scene scene;
+        const QStringList remote{"300", "301"};
+        for (const QString &id : remote)
+            storeOriginal(scene.tb, makeItem(scene.tb, id, "fav" + id + ".jpg"));
+        scene.go("favorites", {});
+        QTRY_COMPARE(scene.posts().size(), 2);
+        QMetaObject::invokeMethod(scene.root.get(), "sync", Q_ARG(QVariant, remote));
+        const auto favorite = [&] {
+            QVariant on;
+            QMetaObject::invokeMethod(scene.viewer(), "isFavorite", Q_RETURN_ARG(QVariant, on));
+            return on.toBool();
+        };
+        scene.open(1);
+        const QString first = scene.posts().first();
+        QTRY_VERIFY(favorite());
+        QTest::keyClick(scene.window(), Qt::Key_W);
+        QTRY_COMPARE(scene.posts(), QStringList{first});
+        QTRY_COMPARE(scene.shownId(), first);
+        QCOMPARE(scene.view()->property("viewerIndex").toInt(), 0);
+        QTRY_VERIFY(favorite());
+        QTest::keyClick(scene.window(), Qt::Key_W);
+        QTRY_VERIFY(scene.posts().isEmpty());
+        QTRY_VERIFY(!scene.viewer());
+        QCOMPARE(scene.view()->property("viewerIndex").toInt(), -1);
+    }
+
+    // G70: the album picker takes the open post out of the album it is viewed in. The viewer stays
+    // on that post while the picker is open, so another album gets the post on screen, and goes on
+    // once the picker closes.
+    void pickerKeepsItsPostOnScreen_data()
+    {
+        QTest::addColumn<int>("count");
+        QTest::addColumn<int>("opened");
+        QTest::newRow("in the middle") << 3 << 1;
+        QTest::newRow("the last") << 3 << 2;
+        QTest::newRow("the only one") << 1 << 0;
+    }
+    void pickerKeepsItsPostOnScreen()
+    {
+        QFETCH(int, count);
+        QFETCH(int, opened);
+        QTest::failOnWarning(QRegularExpression("TypeError|callback error|Binding loop"));
+        Scene scene;
+        AlbumsController albums(scene.tb.backend.get());
+        const auto create = [&](const QString &name) {
+            return await([&](auto cb) { albums.createAlbum(name, cb); })
+                .data.toObject().value("id").toString();
+        };
+        const QString here = create("Here"), other = create("Other");
+        for (int i = 0; i < count; ++i) {
+            const QString item = makeItem(scene.tb, QString::number(500 + i), QString("p%1.jpg").arg(i));
+            storeOriginal(scene.tb, item);
+            QVERIFY(await([&](auto cb) { albums.addPost(here, {{"itemId", item}}, cb); }).ok);
+        }
+        scene.go("album", here);
+        QTRY_COMPARE(scene.posts().size(), count);
+        scene.open(opened);
+        const QStringList before = scene.posts();
+        const QString post = scene.shownId();
+        QCOMPARE(post, before.at(opened));
+        QMetaObject::invokeMethod(scene.viewer(), "openPicker");
+        const QPointer<QObject> picker = scene.viewer()->property("_pickerObj").value<QObject *>();
+        QVERIFY(picker);
+        QTRY_VERIFY(picker->property("opened").toBool() && picker->property("loaded").toBool());
+        const auto toggle = [&](const QString &album) {
+            QMetaObject::invokeMethod(picker, "toggleAlbum", Q_ARG(QVariant, album));
+            QTRY_VERIFY(!picker->property("busy").toBool()
+                        && picker->property("pending").toMap().isEmpty());
+        };
+        const auto stays = [&] {
+            QTest::qWait(50); // what follows the change
+            return scene.viewer() && scene.shownId() == post && picker->property("opened").toBool()
+                && scene.viewer()->property("albumOpen").toBool();
+        };
+        toggle(here);
+        QTRY_COMPARE(scene.posts().size(), count - 1);
+        QVERIFY(stays());
+        int place = qMin(opened, count - 2);
+        if (opened == 1) { // back in (as the newest, elsewhere in the list), and out again
+            toggle(here);
+            QTRY_COMPARE(scene.posts().size(), count);
+            QVERIFY(stays());
+            place = qMin(int(scene.posts().indexOf(post)), count - 2);
+            toggle(here);
+            QTRY_COMPARE(scene.posts().size(), count - 1);
+        }
+        toggle(other);
+        QVERIFY(stays());
+        const QStringList left = scene.posts();
+        QTest::keyClick(scene.window(), Qt::Key_Escape);
+        QTRY_VERIFY(!picker || !picker->property("visible").toBool());
+        if (left.isEmpty()) {
+            QTRY_VERIFY(!scene.viewer());
+        } else {
+            QTRY_COMPARE(scene.shownId(), left.at(place));
+            QVERIFY(!scene.viewer()->property("albumOpen").toBool());
+        }
+        scene.go("album", other);
+        QTRY_COMPARE(scene.posts(), QStringList{post});
+    }
+
+    // G71: taking the last post out of its album from the viewer leads back to the empty album, and
+    // an undo restores the post there without opening it (UI Decisions, section 26).
+    void undoAfterTheLastPostStaysInTheGallery()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|callback error"));
+        Scene scene;
+        AlbumsController albums(scene.tb.backend.get());
+        const QString album = await([&](auto cb) { albums.createAlbum("Single", cb); })
+                                  .data.toObject().value("id").toString();
+        const QString item = makeItem(scene.tb, "400", "single.jpg");
+        storeOriginal(scene.tb, item);
+        QVERIFY(await([&](auto cb) { albums.addPost(album, {{"itemId", item}}, cb); }).ok);
+        scene.go("album", album);
+        QTRY_COMPARE(scene.posts().size(), 1);
+        scene.open(0);
+        QTest::keyClick(scene.window(), Qt::Key_Backspace, Qt::ControlModifier);
+        QTRY_COMPARE(scene.posts().size(), 0);
+        QTRY_VERIFY(!scene.viewer());
+        // The undo is offered (Cmd/Ctrl+Z and the message).
+        QTRY_VERIFY(!scene.root->property("removal").toString().isEmpty());
+        const QString removal = svc::currentRemoval(*scene.tb.backend);
+        QVERIFY(!removal.isEmpty());
+        QVERIFY(svc::undoRemoval(*scene.tb.backend, removal).ok);
+        QTRY_COMPARE(scene.posts().size(), 1);
+        QVERIFY2(!scene.viewer(), "the undo opened the viewer");
+    }
+
+    void undoRestoresTheWholeRemoval_data()
+    {
+        QTest::addColumn<bool>("album");
+        QTest::addRow("favorites") << false;
+        QTest::addRow("album") << true;
+    }
+    // G79: removing a selection is one action (Panbooru-UI-Decisions.md section 26): Undo brings
+    // every post of it back, with its original.
+    void undoRestoresTheWholeRemoval()
+    {
+        QFETCH(bool, album);
+        TestBackend tb;
+        QString albumId;
+        if (album)
+            albumId = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "Album"}})
+                          .data.toObject().value("id").toString();
+        const QDir root(tb.backend->paths().root);
+        QVERIFY(root.mkpath("originals"));
+        QStringList files;
+        for (int n = 0; n < 3; ++n) {
+            const QString id = storeFavorite(tb, n);
+            files << root.filePath("originals/" + id + ".jpg");
+            QFile file(files.last());
+            QVERIFY(file.open(QIODevice::WriteOnly) && file.write("x") == 1);
+            if (album)
+                QVERIFY(svc::addAlbumItem(svc::be(tb), albumId, QJsonObject{{"itemId", id}}).ok);
+        }
+        const auto kept = [&] {
+            const int posts = sqlValue(tb, album ? "select count(*) from album_items"
+                                                 : "select count(*) from favorites").toInt();
+            const auto there = std::count_if(files.cbegin(), files.cend(),
+                                             [](const QString &f) { return QFile::exists(f); });
+            return QString("%1 posts, %2 originals").arg(posts).arg(there);
+        };
+        QCOMPARE(kept(), "3 posts, 3 originals");
+
+        PagesScene scene(tb, album ? "album" : "favorites", albumId);
+        QTRY_COMPARE(scene.tiles().split(' ', Qt::SkipEmptyParts).size(), 3);
+        QVERIFY(QMetaObject::invokeMethod(scene.gallery(), "toggleSelectAll"));
+        QVERIFY(QMetaObject::invokeMethod(scene.view(), "removeSelection"));
+        QTRY_COMPARE(scene.posts(), "");
+        QTRY_VERIFY(scene.toasts() > 0); // "Removed 3 images", Undo
+        scene.undo();
+        QTRY_COMPARE(scene.undone(), "yes");
+        QCOMPARE(kept(), "3 posts, 3 originals");
+    }
+
+    // G79: so is unfavoriting a selection in Explore.
+    void undoRestoresUnfavoritedSelection()
+    {
+        TestBackend tb;
+        for (int n = 0; n < 3; ++n)
+            storeFavorite(tb, n);
+        const auto favorites = [&] { return sqlValue(tb, "select count(*) from favorites").toInt(); };
+        PagesScene scene(tb, "");
+        const QStringList keys{"100", "101", "102"};
+        scene.call("lookUp", keys);
+        QTRY_VERIFY(scene.call("isFavorite", "102").toBool());
+        scene.call("toggleAll", keys);
+        QTRY_COMPARE(favorites(), 0);
+        QTRY_VERIFY(!scene.call("isFavorite", "100").toBool());
+        QVERIFY(svc::undoRemoval(svc::be(tb), svc::currentRemoval(svc::be(tb))).ok);
+        QCOMPARE(favorites(), 3);
+    }
+
+    // G80: an album's posts show whether they are favorites.
+    void heartIsKnownInAnAlbum()
+    {
+        TestBackend tb;
+        const QString albumId = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "Album"}})
+                                    .data.toObject().value("id").toString();
+        QVERIFY(svc::addAlbumItem(svc::be(tb), albumId, QJsonObject{{"itemId", storeFavorite(tb, 0)}}).ok);
+        PagesScene scene(tb, "album", albumId);
+        QTRY_COMPARE(scene.tiles(), "100");
+        QTRY_VERIFY(scene.call("isFavorite", "100").toBool());
+    }
+
+    void heartUnfavoritesOnTheFavoritesPage_data()
+    {
+        QTest::addColumn<bool>("selection");
+        QTest::addColumn<int>("left");
+        QTest::addRow("tile") << false << 1;
+        QTest::addRow("selection") << true << 0;
+    }
+    // G80: on the Favorites page every heart is filled, so it removes, also right after the start.
+    void heartUnfavoritesOnTheFavoritesPage()
+    {
+        QFETCH(bool, selection);
+        QFETCH(int, left);
+        TestBackend tb;
+        storeFavorite(tb, 0);
+        storeFavorite(tb, 1);
+        PagesScene scene(tb, "favorites");
+        QTRY_COMPARE(scene.tiles(), "101 100");
+        // Time for a page that looks its posts up to know them. The hearts are filled either way.
+        std::ignore = QTest::qWaitFor([&] {
+            return scene.call("isFavorite", "100").toBool() && scene.call("isFavorite", "101").toBool();
+        }, 1500);
+        if (selection) {
+            QVERIFY(QMetaObject::invokeMethod(scene.gallery(), "toggleSelectAll"));
+            QVERIFY(QMetaObject::invokeMethod(scene.gallery(), "bulkFavorite"));
+        } else {
+            const QVariant post = scene.view()->property("posts").toList().at(1);
+            QVERIFY(QMetaObject::invokeMethod(scene.gallery(), "toggleFavorite", Q_ARG(QVariant, post)));
+        }
+        QTRY_COMPARE(sqlValue(tb, "select count(*) from favorites").toInt(), left);
+        QTRY_COMPARE(scene.tiles(), selection ? "" : "101");
+    }
+
+    // G80: a file favorited from one booru is a favorite on its posts of the other boorus too, also
+    // on those that were already shown as not a favorite.
+    void heartFillsOnTheSameFileOfAnotherBooru()
+    {
+        TestBackend tb;
+        const QString md5(32, 'a');
+        for (const QString &key : {QStringLiteral("5"), QStringLiteral("rule34.xxx:7")})
+            tb.backend->postHashes().remember(key, md5);
+        storeFavorite(tb, 9);
+        PagesScene scene(tb, "");
+        // One lookup for all three: with the answer for 109 the others have theirs.
+        scene.call("lookUp", QStringList{"109", "5", "rule34.xxx:7"});
+        QTRY_VERIFY(scene.call("isFavorite", "109").toBool());
+        QVERIFY(!scene.call("isFavorite", "5").toBool());
+        QVERIFY(!scene.call("isFavorite", "rule34.xxx:7").toBool());
+
+        QVERIFY(!makeItem(tb, "5", md5 + ".jpg").isEmpty());
+        QTRY_VERIFY(scene.call("isFavorite", "5").toBool());
+        // The library counts the other post as this favorite.
+        QCOMPARE(svc::lookupFavorites(svc::be(tb), {"rule34.xxx:7"})
+                     .data.toObject().value("favorites").toArray().size(), 1);
+        // The view of the other booru comes back.
+        scene.call("lookUp", QStringList{"rule34.xxx:7"});
+        QTRY_VERIFY(scene.call("isFavorite", "rule34.xxx:7").toBool());
+    }
+
+    // G81: another order (or search) shows its first posts, not the place where the post that was
+    // first before went.
+    void newOrderStartsAtTheTop()
+    {
+        TestBackend tb;
+        for (int n = 0; n < 60; ++n)
+            storeFavorite(tb, n);
+        PagesScene scene(tb, "favorites");
+        QTRY_VERIFY(scene.tiles().startsWith("159 158 "));
+        scene.window()->grabWindow();
+        QCOMPARE(scene.galleryY(), 0.0);
+        QVERIFY(QMetaObject::invokeMethod(scene.view(), "search", Q_ARG(QVariant, ""),
+                                          Q_ARG(QVariant, "Oldest"), Q_ARG(QVariant, QVariantList()),
+                                          Q_ARG(QVariant, QVariantList())));
+        QTRY_VERIFY(scene.tiles().startsWith("100 101 "));
+        scene.window()->grabWindow();
+        QCOMPARE(scene.galleryY(), 0.0);
+        // Back stays with the post that was in view.
+        QVERIFY(QMetaObject::invokeMethod(scene.window(), "back"));
+        QTRY_VERIFY(scene.tiles().startsWith("159 158 "));
+        scene.window()->grabWindow();
+        QVERIFY(scene.galleryY() > 1000);
+    }
+
+    // G82: another order with the same first and last post is another list: the grid shows it, and a
+    // click opens the post that was clicked.
+    void newOrderWithTheSameEndsReachesTheGrid()
+    {
+        TestBackend tb;
+        const int scores[] = {1, 3, 2, 4}; // in the order they were added
+        for (int n = 0; n < 4; ++n)
+            storeFavorite(tb, n, scores[n]);
+        PagesScene scene(tb, "favorites");
+        QTRY_COMPARE(scene.tiles(), "103 102 101 100");
+        QVERIFY(QMetaObject::invokeMethod(scene.view(), "search", Q_ARG(QVariant, ""),
+                                          Q_ARG(QVariant, "Highest score"), Q_ARG(QVariant, QVariantList()),
+                                          Q_ARG(QVariant, QVariantList())));
+        QTRY_COMPARE(scene.posts(), "103 101 102 100");
+        scene.window()->grabWindow();
+        const QString shown = scene.tiles();
+        QVariant tile;
+        const QString second = scene.gallery()->property("posts").toList().at(1).toMap().value("id").toString();
+        QVERIFY(QMetaObject::invokeMethod(scene.gallery(), "tileItem", Q_RETURN_ARG(QVariant, tile),
+                                          Q_ARG(QVariant, second)));
+        QVERIFY(tile.value<QQuickItem *>());
+        scene.click(tile.value<QQuickItem *>());
+        QTRY_VERIFY(scene.view()->property("viewerIndex").toInt() >= 0);
+        const QString opened = scene.posts().split(' ').at(scene.view()->property("viewerIndex").toInt());
+        QCOMPARE(QString("grid %1, a click on 101 opens %2").arg(shown, opened),
+                 "grid 103 101 102 100, a click on 101 opens 101");
+    }
+
+    // G83: Rename in an album's menu opens the name field every time, also after a cancelled rename.
+    void renameAgainAfterCancelling()
+    {
+        TestBackend tb;
+        QVERIFY(svc::createAlbum(svc::be(tb), QJsonObject{{"name", "Cats"}}).ok);
+        PagesScene scene(tb, "albums");
+        const auto card = [&] {
+            return scene.find([](QQuickItem *i) {
+                return QByteArray(i->metaObject()->className()).startsWith("CollectionCard");
+            });
+        };
+        const auto nameField = [&]() -> QQuickItem * {
+            return scene.find([](QQuickItem *i) {
+                return i->inherits("QQuickTextField") && i->property("text").toString() == "Cats";
+            });
+        };
+        QTRY_VERIFY(card());
+        const auto menuOpened = [&] {
+            for (const QObject *o : scene.page()->findChildren<QObject *>())
+                if (QByteArray(o->metaObject()->className()).startsWith("ContextMenu")
+                    && o->property("opened").toBool())
+                    return true;
+            return false;
+        };
+        for (int round = 1; round <= 2; ++round) {
+            scene.click(card(), Qt::RightButton);
+            const auto rename = [&] {
+                return scene.find([](QQuickItem *i) {
+                    return i->objectName() == "menuLabel" && i->property("text").toString() == "Rename";
+                });
+            };
+            QTRY_VERIFY(rename() && menuOpened());
+            scene.click(rename());
+            QTRY_VERIFY(!rename());
+            QTRY_VERIFY2(nameField(), qPrintable(QString("no name field, round %1").arg(round)));
+            QTRY_VERIFY(nameField()->hasActiveFocus());
+            QTest::keyClick(scene.window(), Qt::Key_Escape);
+            QTRY_VERIFY(!nameField());
+        }
+    }
+
+    // G86: a new saved search leaves the Saved searches grid where it was scrolled to.
+    void savedSearchChangeKeepsTheGridsPlace()
+    {
+        TestBackend tb;
+        PagesScene scene(tb, "saved");
+        for (int s = 0; s < 60; ++s)
+            scene.call("saveSearch", QString("Search %1").arg(s));
+        const auto grid = [&] {
+            return scene.find([](QQuickItem *i) { return i->inherits("QQuickGridView"); });
+        };
+        QTRY_VERIFY(grid() && grid()->property("count").toInt() == 60);
+        scene.window()->grabWindow();
+        grid()->setProperty("contentY", 1500);
+        scene.window()->grabWindow();
+        QCOMPARE(grid()->property("contentY").toDouble(), 1500.0);
+        scene.call("saveSearch", "One more");
+        QTRY_COMPARE(grid()->property("count").toInt(), 61);
+        scene.window()->grabWindow();
+        QCOMPARE(grid()->property("contentY").toDouble(), 1500.0);
+    }
+
+    // G86: changing an album leaves the Albums grid where it was scrolled to.
+    void albumChangeKeepsTheGridsPlace()
+    {
+        TestBackend tb;
+        QStringList ids;
+        for (int a = 0; a < 60; ++a)
+            ids << svc::createAlbum(svc::be(tb), QJsonObject{{"name", QString("Album %1").arg(a)}})
+                       .data.toObject().value("id").toString();
+        PagesScene scene(tb, "albums");
+        const auto grid = [&] {
+            return scene.find([](QQuickItem *i) { return i->inherits("QQuickGridView"); });
+        };
+        QTRY_VERIFY(grid() && grid()->property("count").toInt() == 60);
+        scene.window()->grabWindow();
+        QVERIFY(grid()->property("contentHeight").toDouble() > 1500 + grid()->height());
+        grid()->setProperty("contentY", 1500);
+        scene.window()->grabWindow();
+        QCOMPARE(grid()->property("contentY").toDouble(), 1500.0);
+        scene.call("pin", ids[30]);
+        const auto pinned = [&] {
+            for (const QVariant &a : scene.page()->property("albums").toList())
+                if (a.toMap().value("id").toString() == ids[30])
+                    return a.toMap().value("pinned").toBool();
+            return false;
+        };
+        QTRY_VERIFY(pinned());
+        scene.window()->grabWindow();
+        QCOMPARE(grid()->property("contentY").toDouble(), 1500.0);
     }
 };
 

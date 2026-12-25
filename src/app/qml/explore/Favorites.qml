@@ -10,6 +10,7 @@ import Panbooru
 //   Favorites.toggle(post, cb)       cb("add" | "remove" | "failed")
 //   Favorites.set(post, on, cb)      force a state; cb("add" | "remove" | "noop" | "failed")
 //   Favorites.bulk(posts, cb)        favorite all unless every one is a favorite, then unfavorite
+//   Favorites.removeItems(ids, cb)   unfavorite library items as one removal; cb(failedCount)
 //   signal changed()
 //
 // A post is identified by `post.remoteId` when present, else by the key of its acted copy
@@ -86,10 +87,12 @@ QtObject {
         function onFavoriteChanged(remoteId, itemId, on) {
             if (!remoteId)
                 return;
-            if (on)
+            if (on) {
                 root._items[remoteId] = itemId;
-            else
+                root._recheck.restart();
+            } else {
                 root._forgetItem(itemId);
+            }
             root._checked[remoteId] = true;
             root._bump();
         }
@@ -98,6 +101,18 @@ QtObject {
             const known = Object.keys(root._checked);
             root.invalidate();
             root.sync(known);
+        }
+    }
+
+    // The file of a new favorite can be another booru's post too, one already looked up as no
+    // favorite: those are asked about again, once for several favorites in a row.
+    readonly property Timer _recheck: Timer {
+        interval: 300
+        onTriggered: {
+            const others = Object.keys(root._checked).filter(key => root._items[key] === undefined);
+            for (const key of others)
+                delete root._checked[key];
+            root.sync(others);
         }
     }
 
@@ -140,14 +155,30 @@ QtObject {
 
     /** Spec: favorite everything unless all are favorites already. cb(failedCount) */
     function bulk(posts, cb) {
-        const removing = posts.length > 0 && posts.every(p => isFavorite(p));
         let left = posts.length, failed = 0;
         if (left === 0) { if (cb) cb(0); return; }
+        if (posts.every(p => isFavorite(p))) {
+            removeItems(posts.map(p => itemId(p)), cb);
+            return;
+        }
         for (const post of posts) {
-            set(post, !removing, function (result) {
+            set(post, true, function (result) {
                 if (result === "failed") ++failed;
                 if (--left === 0 && cb) cb(failed);
             });
         }
+    }
+
+    /** Unfavorites library items as one removal, so that one undo restores them all. */
+    function removeItems(ids, cb) {
+        const unique = Array.from(new Set(ids)); // several posts can be one item
+        FavoritesController.removeAll(unique, function (r) {
+            const removed = r.ok ? r.data.itemIds : [];
+            for (const id of removed)
+                root._forgetItem(id);
+            if (removed.length > 0)
+                root._bump();
+            if (cb) cb(unique.length - removed.length);
+        });
     }
 }

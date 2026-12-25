@@ -4,9 +4,12 @@
 
 #include <QDeadlineTimer>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QFuture>
 #include <QProcess>
 #include <QPromise>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QUuid>
 #include <QtGlobal>
@@ -26,6 +29,7 @@
 #include <QSet>
 #include <QWaitCondition>
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <thread>
@@ -35,6 +39,15 @@ namespace panbooru::backend
 
 namespace
 {
+
+/// Writes, reads and deletes a value: true when the store works.
+bool probe(SecretStore &store)
+{
+    const QString key = QStringLiteral("probe.") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const bool ok = store.set(key, QStringLiteral("ok")) && store.get(key) == QLatin1String("ok");
+    store.remove(key);
+    return ok;
+}
 
 #ifdef Q_OS_MACOS
 
@@ -64,8 +77,14 @@ public:
         CFRelease(update);
         CFRelease(cfData);
         CFRelease(query);
+        m_refused = status == errSecInteractionNotAllowed || status == errSecAuthFailed ||
+                    status == errSecUserCanceled;
         return status == errSecSuccess;
     }
+
+    /// The last `set` failed because the keychain is locked or the user said no, not because
+    /// there is no keychain.
+    bool refused() const { return m_refused; }
 
     QString get(const QString &key) const override
     {
@@ -124,6 +143,8 @@ private:
         CFRelease(acct);
         return d;
     }
+
+    std::atomic<bool> m_refused = false;
 };
 
 #elif defined(Q_OS_ANDROID)
@@ -191,8 +212,10 @@ public:
             return false;
         p.write(value.toUtf8());
         p.closeWriteChannel();
-        return p.waitForFinished(5000) && p.exitStatus() == QProcess::NormalExit &&
-               p.exitCode() == 0;
+        if (!succeeded(p))
+            return false;
+        m_opened = true;
+        return true;
     }
     QString get(const QString &key) const override
     {
@@ -204,91 +227,179 @@ public:
         p.start(m_exe, {"lookup", "service", "panbooru", "account", key});
         if (!p.waitForFinished(5000) || p.exitStatus() != QProcess::NormalExit)
             return std::nullopt;
-        if (p.exitCode() != 0)
-            return QString(); // not found
+        if (p.exitCode() != 0) {
+            // Not found, or a keyring that stays locked: `lookup` says the same for both, so it
+            // counts as not found only once a value could be stored.
+            return m_opened ? std::optional<QString>(QString()) : std::nullopt;
+        }
         return QString::fromUtf8(p.readAllStandardOutput());
     }
     bool remove(const QString &key) override
     {
         QProcess p;
         p.start(m_exe, {"clear", "service", "panbooru", "account", key});
-        return p.waitForFinished(5000) && p.exitStatus() == QProcess::NormalExit;
+        return succeeded(p);
+    }
+    void retryUnreadable() override
+    {
+        if (!m_opened)
+            probe(*this);
     }
 
 private:
+    static bool succeeded(QProcess &p)
+    {
+        return p.waitForFinished(5000) && p.exitStatus() == QProcess::NormalExit &&
+               p.exitCode() == 0;
+    }
+
     QString m_exe;
+    std::atomic<bool> m_opened = false; ///< A value was stored, so the keyring is not locked.
 };
 
 #endif
 
-/// Prefers `primary`; mirrors nothing into the file unless the primary fails.
+/// The names (never the values) of the keys the OS keychain holds, one per line in
+/// `<dataRoot>/keychain-keys`. With a keychain that does not open, they tell a key that can't be
+/// read from one never stored. Used from the loader and writer threads.
+class HeldKeys
+{
+public:
+    explicit HeldKeys(QString path) : m_path(std::move(path)) {}
+    bool isEmpty() const { return names().isEmpty(); }
+    bool contains(const QString &key) const { return names().contains(key.toUtf8()); }
+    /// The keychain took or deleted `key`.
+    void changed(const QString &key, bool held)
+    {
+        QMutexLocker lock(&m_mutex);
+        ++m_changes;
+        note(key, held);
+    }
+    int changes() const { return m_changes; }
+    /// `key` was read, starting at `changes() == since`. A change made meanwhile knows better.
+    void seen(const QString &key, bool held, int since)
+    {
+        QMutexLocker lock(&m_mutex);
+        if (m_changes == since)
+            note(key, held);
+    }
+
+private:
+    void note(const QString &key, bool held)
+    {
+        QList<QByteArray> all = names();
+        const QByteArray name = key.toUtf8();
+        if (all.contains(name) == held)
+            return;
+        if (held)
+            all.append(name);
+        else
+            all.removeAll(name);
+        QDir().mkpath(QFileInfo(m_path).path());
+        QSaveFile f(m_path);
+        if (!f.open(QIODevice::WriteOnly) || f.write(all.join('\n')) < 0 || !f.commit())
+            qCWarning(lcApi) << "secret store: could not note what the OS keychain holds";
+    }
+    QList<QByteArray> names() const
+    {
+        QFile f(m_path);
+        const QByteArray all = f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        return all.isEmpty() ? QList<QByteArray>() : all.split('\n');
+    }
+
+    QString m_path;
+    QMutex m_mutex;
+    std::atomic<int> m_changes = 0;
+};
+
+/// Stores in `primary`, and in the file only what the primary refuses. A value in the file is
+/// thus newer than the primary's and is the one read, until the primary takes a value again.
+/// `held` keeps track of the keys in the primary. With `onlyHeld` (a primary that did not open and
+/// did not say why) the keys not in there count as not set instead of unreadable.
 class FallbackSecretStore : public SecretStore
 {
 public:
-    FallbackSecretStore(std::unique_ptr<SecretStore> primary, std::unique_ptr<SecretStore> file)
-        : m_primary(std::move(primary)), m_file(std::move(file))
+    FallbackSecretStore(std::unique_ptr<SecretStore> primary, std::unique_ptr<SecretStore> file,
+                        std::unique_ptr<HeldKeys> held, bool onlyHeld = false)
+        : m_primary(std::move(primary)), m_file(std::move(file)), m_held(std::move(held)),
+          m_onlyHeld(onlyHeld)
     {
     }
     bool set(const QString &key, const QString &value) override
     {
         if (m_primary->set(key, value)) {
-            m_file->remove(key); // never keep a stale plaintext copy
-            return true;
+            m_held->changed(key, !value.isEmpty());
+            m_file->remove(key); // never keep a stale plaintext copy: it would be read
+            return m_file->get(key).isEmpty();
         }
         return m_file->set(key, value);
     }
-    QString get(const QString &key) const override
-    {
-        const QString v = m_primary->get(key);
-        return v.isEmpty() ? m_file->get(key) : v;
-    }
+    QString get(const QString &key) const override { return read(key).value_or(QString()); }
     std::optional<QString> read(const QString &key) const override
     {
-        const std::optional<QString> v = m_primary->read(key);
-        if (v && !v->isEmpty())
-            return v;
         const QString file = m_file->get(key);
         if (!file.isEmpty())
             return file;
-        return v; // "" when not set anywhere, nothing when the keychain could not be read
+        const int since = m_held->changes();
+        const std::optional<QString> value = m_primary->read(key);
+        if (value)
+            m_held->seen(key, !value->isEmpty(), since);
+        else if (neverStored(key))
+            return QString();
+        return value; // nothing when the keychain could not be read
     }
     bool remove(const QString &key) override
     {
-        const bool a = m_primary->remove(key);
-        const bool b = m_file->remove(key);
-        return a || b;
+        const bool removed = m_primary->remove(key);
+        if (removed)
+            m_held->changed(key, false);
+        m_file->remove(key);
+        return (removed || neverStored(key)) && m_file->get(key).isEmpty();
     }
+    void retryUnreadable() override { m_primary->retryUnreadable(); }
 
 private:
+    bool neverStored(const QString &key) const { return m_onlyHeld && !m_held->contains(key); }
+
     std::unique_ptr<SecretStore> m_primary;
     std::unique_ptr<SecretStore> m_file;
+    std::unique_ptr<HeldKeys> m_held;
+    const bool m_onlyHeld;
 };
 
-bool probe(SecretStore &store)
+struct Keychain {
+    std::unique_ptr<SecretStore> store; ///< Null when this system has none.
+    bool works = false;                 ///< Its probe succeeded.
+    bool refused = false;               ///< Surely there, but locked or denied (macOS tells).
+};
+
+Keychain findKeychain()
 {
-    const QString key = QStringLiteral("probe.") + QUuid::createUuid().toString(QUuid::WithoutBraces);
-    const bool ok = store.set(key, QStringLiteral("ok")) && store.get(key) == QLatin1String("ok");
-    store.remove(key);
-    return ok;
+    Keychain k;
+#ifdef Q_OS_MACOS
+    auto keychain = std::make_unique<KeychainSecretStore>();
+    k.works = probe(*keychain);
+    k.refused = !k.works && keychain->refused();
+    k.store = std::move(keychain);
+#else
+#ifdef Q_OS_ANDROID
+    k.store = std::make_unique<AndroidKeystoreSecretStore>();
+#else
+    const QString exe = QStandardPaths::findExecutable(QStringLiteral("secret-tool"));
+    if (!exe.isEmpty())
+        k.store = std::make_unique<SecretToolStore>(exe);
+#endif
+    k.works = k.store && probe(*k.store);
+#endif
+    return k;
 }
 
 } // namespace
 
 std::unique_ptr<SecretStore> makePlatformSecretStore()
 {
-    std::unique_ptr<SecretStore> primary;
-#ifdef Q_OS_MACOS
-    primary = std::make_unique<KeychainSecretStore>();
-#elif defined(Q_OS_ANDROID)
-    primary = std::make_unique<AndroidKeystoreSecretStore>();
-#else
-    const QString exe = QStandardPaths::findExecutable(QStringLiteral("secret-tool"));
-    if (!exe.isEmpty())
-        primary = std::make_unique<SecretToolStore>(exe);
-#endif
-    if (!primary || !probe(*primary))
-        return nullptr;
-    return primary;
+    Keychain keychain = findKeychain();
+    return keychain.works ? std::move(keychain.store) : nullptr;
 }
 
 namespace
@@ -330,8 +441,9 @@ class CachedSecretStore : public SecretStore
         bool writing = false; ///< The writer thread is running.
     };
 
-    /// What a change sees on the writer thread: the keychain, with every value that reached it
-    /// also put into the cache.
+    /// What a change sees on the writer thread: the keychain. Every value that reached it goes
+    /// into the cache with `commit`, once the change is over, so a reader never sees half of it
+    /// (a new user id with the old key).
     class WriteThrough : public SecretStore
     {
     public:
@@ -342,15 +454,14 @@ class CachedSecretStore : public SecretStore
             // not leave the source using credentials that were never stored.
             if (!m_inner.set(key, value))
                 return false;
-            QMutexLocker lock(&m_st.mutex);
-            m_st.cache.insert(key, value);
-            m_st.touched.insert(key);
-            m_st.failed.remove(key);
+            m_changed.insert(key, value);
             return true;
         }
         QString get(const QString &key) const override { return read(key).value_or(QString()); }
         std::optional<QString> read(const QString &key) const override
         {
+            if (const auto it = m_changed.constFind(key); it != m_changed.cend())
+                return *it;
             {
                 QMutexLocker lock(&m_st.mutex);
                 if (m_st.cache.contains(key) && !m_st.failed.contains(key))
@@ -360,18 +471,23 @@ class CachedSecretStore : public SecretStore
         }
         bool remove(const QString &key) override
         {
-            {
-                QMutexLocker lock(&m_st.mutex);
-                m_st.cache.insert(key, QString());
-                m_st.touched.insert(key);
-                m_st.failed.remove(key);
-            }
+            m_changed.insert(key, QString()); // no longer used, even if it can't be deleted
             return m_inner.remove(key);
+        }
+        void commit()
+        {
+            QMutexLocker lock(&m_st.mutex);
+            for (auto it = m_changed.cbegin(); it != m_changed.cend(); ++it) {
+                m_st.cache.insert(it.key(), it.value());
+                m_st.touched.insert(it.key());
+                m_st.failed.remove(it.key());
+            }
         }
 
     private:
         State &m_st;
         SecretStore &m_inner;
+        QHash<QString, QString> m_changed;
     };
 
     static bool anyLoading(const State &st, const QStringList &keys)
@@ -419,6 +535,8 @@ class CachedSecretStore : public SecretStore
             }
             QList<std::shared_ptr<QPromise<void>>> finished;
             QHash<QString, std::optional<QString>> loaded;
+            if (inner && kind == Load::Retry)
+                inner->retryUnreadable();
             for (const QString &key : keys)
                 loaded.insert(key, inner ? inner->read(key) : std::nullopt);
             {
@@ -485,6 +603,7 @@ class CachedSecretStore : public SecretStore
                 if (inner) {
                     WriteThrough view(*st, *inner);
                     ok = w.change(view);
+                    view.commit();
                 }
                 w.result->addResult(ok);
                 w.result->finish();
@@ -647,18 +766,23 @@ std::unique_ptr<SecretStore> makeDefaultSecretStore(const QString &dataRoot)
     const bool underTemp = root.startsWith(QDir::cleanPath(QDir::tempPath()) + QLatin1Char('/'));
     if (forced == "file" || underTemp)
         return file();
-    const QString path = dataRoot + "/secrets.json";
     // The keychain probe runs on the cache's loader thread (it can block on a prompt).
     return std::make_unique<CachedSecretStore>(
-        [path]() -> std::unique_ptr<SecretStore> {
-            std::unique_ptr<SecretStore> primary = makePlatformSecretStore();
-            auto fallbackFile = std::make_unique<FileSecretStore>(path);
-            if (!primary) {
+        [dataRoot]() -> std::unique_ptr<SecretStore> {
+            Keychain keychain = findKeychain();
+            auto fallbackFile = std::make_unique<FileSecretStore>(dataRoot + "/secrets.json");
+            auto held = std::make_unique<HeldKeys>(dataRoot + "/keychain-keys");
+            // One that fails its probe is used all the same when it said that it is locked, or
+            // when it holds a key: that key is then unreadable, not "not set".
+            const bool there = keychain.works || keychain.refused;
+            if (!keychain.store || (!there && held->isEmpty())) {
                 qCInfo(lcApi) << "secret store: no OS keychain, using the data directory file";
                 return fallbackFile;
             }
-            qCInfo(lcApi) << "secret store: OS keychain";
-            return std::make_unique<FallbackSecretStore>(std::move(primary), std::move(fallbackFile));
+            qCInfo(lcApi) << (keychain.works ? "secret store: OS keychain"
+                                             : "secret store: the OS keychain is locked");
+            return std::make_unique<FallbackSecretStore>(
+                std::move(keychain.store), std::move(fallbackFile), std::move(held), !there);
         },
         QStringList{QStringLiteral("gelbooru.userId"), QStringLiteral("gelbooru.apiKey"),
                     QStringLiteral("gelbooru.validated")});

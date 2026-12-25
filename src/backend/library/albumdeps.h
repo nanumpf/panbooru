@@ -35,11 +35,11 @@ QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId, bool safe);
 QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QString &pattern,
                             bool safe);
 
-/// Removes one album membership as an undoable action: replaces the open `removal_actions` row,
-/// holds the membership in `removal_memberships`, releases items nothing retains any more.
-/// False when the membership does not exist.
-bool removeAlbumMembership(QSqlDatabase &db, const DataPaths &paths, const QString &albumId,
-                           const QString &itemId, qint64 now);
+/// Removes album memberships as one undoable action: replaces the open `removal_actions` row,
+/// holds the memberships in `removal_memberships`, releases items nothing retains any more.
+/// Returns the items that were in the album.
+QStringList removeAlbumMemberships(QSqlDatabase &db, const DataPaths &paths, const QString &albumId,
+                                   const QStringList &itemIds, qint64 now);
 
 /// Deletes saved items (and their media files) that no favorite or album retains. Returns the
 /// number of items released.

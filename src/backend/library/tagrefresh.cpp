@@ -38,7 +38,7 @@ void refreshSavedTags(Backend &backend)
 {
     SourceService *source = backend.service<SourceService>();
     if (!source || backend.property(kRunning).toBool() ||
-        !source->client().storedCredentials().isComplete())
+        !source->client().hasStoredCredentials())
         return;
     backend.setProperty(kRunning, true);
     QPointer<Backend> guard(&backend);

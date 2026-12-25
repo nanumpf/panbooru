@@ -5,6 +5,9 @@
 
 #include <QQmlExtensionPlugin>
 
+#include <functional>
+#include <utility>
+
 Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
 
 using namespace phone;
@@ -17,8 +20,18 @@ constexpr const char *kPage = R"(
     readonly property string workspace: Workspace.currentName
     function closeTop() { return Layers.closeTop(); }
     function open(id) { page.params = { section: id }; }
+    function pref(key) { return String(Prefs.get(key, "")); }
     function name(text) { Workspace.createWorkspace(text, false); }
     SettingsPage { id: page; anchors.fill: parent }
+)";
+
+constexpr const char *kShell = R"(
+    readonly property bool ready: Workspace.phase === "ready"
+    readonly property string page: Router.page
+    function start() { Workspace.createWorkspace("Desktop", false); }
+    function go(page, section) { Router.go(page, section ? { section: section } : {}); }
+    function pref(key) { return String(Prefs.get(key, "")); }
+    AppShell { anchors.fill: parent }
 )";
 
 const QStringList kSections{"appearance", "gallery",    "viewer", "playback",  "downloads", "blacklist",
@@ -130,6 +143,93 @@ private slots:
         PhoneScene::settle();
         QVERIFY(scene.item("settingsList"));
         QCOMPARE(scene.layers(), 0);
+    }
+
+    // G88: a number typed into a field is saved when Back leaves the section, without Done.
+    void typedNumberIsSavedOnBack()
+    {
+        SettingsScene scene;
+        const auto saved = [&] {
+            QVariant out;
+            QMetaObject::invokeMethod(scene.window(), "pref", Q_RETURN_ARG(QVariant, out),
+                                      Q_ARG(QVariant, "panbooru-viewer-min-width"));
+            return out.toString();
+        };
+        const auto field = [&] {
+            QQuickItem *hit = nullptr;
+            walk(scene.page(), [&](QQuickItem *item) {
+                if (item->inherits("QQuickTextField")
+                    && item->property("prefKey").toString() == "panbooru-viewer-min-width")
+                    hit = item;
+            });
+            return hit;
+        };
+        scene.open("viewer");
+        QVERIFY(field());
+        QCOMPARE(field()->property("text").toString(), "1920");
+        scene.tap(field());
+        QTRY_VERIFY(field()->hasActiveFocus());
+        QVERIFY(QMetaObject::invokeMethod(field(), "selectAll"));
+        for (const char digit : {'2', '5', '0', '0'})
+            QTest::keyClick(scene.window(), digit);
+        QCOMPARE(field()->property("text").toString(), "2500");
+        QMetaObject::invokeMethod(scene.window(), "closeTop"); // Android's Back
+        QTRY_VERIFY(scene.item("settingsList"));
+        QTRY_COMPARE(saved(), "2500");
+    }
+
+    // G88: so is one typed on desktop when the sidebar leads away from Settings.
+    void typedNumberIsSavedOnLeavingThePage()
+    {
+        PhoneScene scene(kShell, {1280, 900});
+        QMetaObject::invokeMethod(scene.window(), "start");
+        QTRY_VERIFY(scene.window()->property("ready").toBool());
+        QMetaObject::invokeMethod(scene.window(), "go", Q_ARG(QVariant, "settings"), Q_ARG(QVariant, "viewer"));
+        const auto find = [&](const std::function<bool(QQuickItem *)> &test) {
+            QQuickItem *hit = nullptr;
+            walk(scene.window()->contentItem(), [&](QQuickItem *item) {
+                if (test(item))
+                    hit = item;
+            });
+            return hit;
+        };
+        const auto field = [&] {
+            return find([](QQuickItem *item) {
+                return item->inherits("QQuickTextField")
+                    && item->property("prefKey").toString() == "panbooru-viewer-min-height";
+            });
+        };
+        const auto click = [&](QQuickItem *item) {
+            QTest::mouseClick(scene.window(), Qt::LeftButton, {}, PhoneScene::center(item).toPoint());
+        };
+        // Scrolled there, and at rest.
+        qreal last = -1;
+        QTRY_VERIFY(field());
+        QTRY_VERIFY(([&] {
+            const qreal y = PhoneScene::center(field()).y();
+            return std::exchange(last, y) == y && y > 60 && y < 900;
+        }()));
+        click(field());
+        QTRY_VERIFY(field()->hasActiveFocus());
+        QVERIFY(QMetaObject::invokeMethod(field(), "selectAll"));
+        for (const char digit : {'1', '4', '4', '0'})
+            QTest::keyClick(scene.window(), digit);
+        QCOMPARE(field()->property("text").toString(), "1440");
+        QQuickItem *albums = find([](QQuickItem *item) {
+            return QByteArray(item->metaObject()->className()).startsWith("DockButton")
+                && item->property("label").toString() == "Albums";
+        });
+        QVERIFY(albums);
+        click(albums);
+        QTRY_COMPARE(scene.window()->property("page").toString(), "albums");
+        QTRY_VERIFY(!field());
+        const auto saved = [&] {
+            QVariant out;
+            QMetaObject::invokeMethod(scene.window(), "pref", Q_RETURN_ARG(QVariant, out),
+                                      Q_ARG(QVariant, "panbooru-viewer-min-height"));
+            return out.toString();
+        };
+        QTRY_COMPARE(saved(), "1440");
     }
 
     void paramsOpenSection()

@@ -28,8 +28,8 @@ Item {
     signal renameSubmitted(string text)
     signal renameCancelled()
 
+    /// The page binds `renaming` and ends it on renameSubmitted / renameCancelled.
     function beginRename() {
-        renaming = true;
         nameField.text = title;
         nameField.forceActiveFocus();
         nameField.selectAll();
@@ -127,11 +127,10 @@ Item {
                 const t = text.trim();
                 if (t.length === 0)
                     return;
-                root.renaming = false;
                 root.renameSubmitted(t);
             }
-            Keys.onEscapePressed: event => { event.accepted = true; root.renaming = false; root.renameCancelled(); }
-            onActiveFocusChanged: if (!activeFocus && root.renaming) { root.renaming = false; root.renameCancelled(); }
+            Keys.onEscapePressed: event => { event.accepted = true; root.renameCancelled(); }
+            onActiveFocusChanged: if (!activeFocus && root.renaming) root.renameCancelled();
         }
         Text {
             textFormat: Text.PlainText

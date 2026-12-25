@@ -2,10 +2,29 @@
 
 #include "mediaimageprovider.h"
 
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include <QQuickImageResponse>
 #include <QQuickTextureFactory>
 
 using namespace mt;
+
+namespace
+{
+/// Keeps the cancel flag of the last download it was asked for.
+class CancelWatchingFetcher : public FakeFetcher
+{
+public:
+    std::function<bool()> cancelled;
+    void download(const QUrl &url, FetchKind kind, const QString &destFile, QObject *context,
+                  Progress progress, Done done, std::function<bool()> shouldCancel = {}) override
+    {
+        cancelled = shouldCancel;
+        FakeFetcher::download(url, kind, destFile, context, std::move(progress), std::move(done),
+                              std::move(shouldCancel));
+    }
+};
+} // namespace
 
 /// The `image://api` provider behind every gallery tile.
 class TstMediaImageProvider : public QObject
@@ -106,6 +125,41 @@ private slots:
         QTRY_VERIFY(outcome->finished);
         QVERIFY(outcome->error.startsWith("NOT_FOUND"));
         QCOMPARE(env.fetcher->fetches, 1); // not retryable
+    }
+
+    // G36: Qt cancels an image request from its own reader thread. DerivativeService belongs to
+    // the GUI thread and has no lock: a tile that leaves the view must not change it from there,
+    // only once the GUI thread gets to it.
+    void cancelledTileLeavesTheServiceToTheGuiThread()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/cancelled.png";
+        auto own = std::make_unique<CancelWatchingFetcher>();
+        CancelWatchingFetcher *fetcher = own.get();
+        fetcher->files[url] = encode(gradient(40, 20), "png");
+        fetcher->stall.insert(url);
+        env.backend->setFetcher(std::move(own));
+        const QString ref = env.backend->remoteMedia().remember(QUrl(url));
+
+        QQmlEngine engine;
+        engine.addImageProvider("api", new MediaImageProvider(env.backend.get()));
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nImage { asynchronous: true }", QUrl("inline:tile.qml"));
+        QTRY_VERIFY(!component.isLoading());
+        std::unique_ptr<QObject> tile(component.create());
+        QVERIFY2(tile, qPrintable(component.errorString()));
+        tile->setProperty("source", "image://api/media/" + ref);
+        QTRY_VERIFY(fetcher->cancelled);
+        QVERIFY(!fetcher->cancelled());
+
+        tile->setProperty("source", QString()); // as a delegate that scrolls away
+        // The GUI thread is busy here (no event loop): only another thread could tell the service.
+        QElapsedTimer busy;
+        busy.start();
+        while (busy.elapsed() < 2000 && !fetcher->cancelled())
+            QThread::msleep(5);
+        QVERIFY2(!fetcher->cancelled(), "the download's flight was cancelled from another thread");
+        QTRY_VERIFY(fetcher->cancelled()); // and it does stop once the GUI thread is free
     }
 };
 

@@ -33,6 +33,7 @@ public:
     /// failed). Callers must then not treat the key as absent, e.g. send unauthenticated.
     virtual bool readable(const QString &) const { return true; }
     /// Retries keys whose read failed (in the background; may show the keychain prompt again).
+    /// A keychain behind the cache checks here whether it has been unlocked since.
     virtual void retryUnreadable() {}
     /// Adds `keys` to the keys read ahead (another booru's credentials). The cached store reads
     /// them on its loader thread; until then they are not `readable` and `get` answers "" without
@@ -74,6 +75,10 @@ private:
 
 /// The platform store with automatic fallback: macOS Keychain (Security.framework), Linux
 /// `secret-tool` when installed and working, Android Keystore (org.panbooru.app.SecretVault), otherwise the 0600 file `<dataRoot>/secrets.json`.
+/// A value the keychain refuses goes into that file too, and is the one used until the keychain
+/// takes a value for its key again. A keychain that is locked at start leaves its keys unreadable;
+/// it is told from "no keychain" by its error (macOS) or by `<dataRoot>/keychain-keys`, the names
+/// of the keys it holds. A key not named there counts as not set, so its booru is asked without one.
 /// `PANBOORU_SECRET_BACKEND=file` forces the file; data roots under the system temp dir (tests)
 /// always use the file so tests never touch the user's keychain.
 std::unique_ptr<SecretStore> makeDefaultSecretStore(const QString &dataRoot);
