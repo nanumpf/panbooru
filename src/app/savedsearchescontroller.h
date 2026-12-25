@@ -82,7 +82,8 @@ public:
     void loadPage(Done done);
 
     /// Samples the first results of a saved query for its cover fan (`posts` of a source search
-    /// on `booru`) as `[{itemId, src, available, tags}]`. `callback(picks)`.
+    /// on `booru`) as `[{itemId, src, available, tags}]`, with the post's fields
+    /// a file name can show (`id`, `mediaType`, `md5`, ...). `callback(picks)`.
     Q_INVOKABLE void loadPreview(const QString &query, const QStringList &ratings,
                                  const QJSValue &callback,
                                  const QString &booru = panbooru::core::kGelbooru);

@@ -307,6 +307,28 @@ int rowCount(Backend &b)
     return jobstest::scalar(b, "select count(*) from search_downloads").toInt();
 }
 
+backend::FetchResult rateLimited(qint64 retryAfterMs)
+{
+    backend::FetchResult r;
+    r.status = 429;
+    r.errorCode = QStringLiteral("RATE_LIMITED");
+    r.error = QStringLiteral("Too many requests");
+    r.retryAfterMs = retryAfterMs;
+    return r;
+}
+
+/// Answers every API request with a rate limit of a minute.
+class RateLimitedApi : public FakeFetcher
+{
+public:
+    int asked = 0;
+    void fetch(const QUrl &, backend::FetchKind, QObject *context, Done done, qint64) override
+    {
+        ++asked;
+        QTimer::singleShot(0, context, [done = std::move(done)] { done(rateLimited(60000)); });
+    }
+};
+
 SearchDownloadService *service(Backend &b)
 {
     return b.service<SearchDownloadService>();
@@ -1229,6 +1251,97 @@ private slots:
         QVERIFY(QFile::exists(folder + "/1001.jpg"));
         QCOMPARE(fake->downloadsOf("1001.jpg"), 2);
         QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 0);
+    }
+
+    // G41: a cancel ends a download that only waits out a rate limit at once, not when the wait
+    // is over (up to an hour with a Retry-After).
+    void cancelEndsARateLimitWait_data()
+    {
+        QTest::addColumn<bool>("files");
+        QTest::newRow("files") << true;
+        QTest::newRow("batch request") << false;
+    }
+    void cancelEndsARateLimitWait()
+    {
+        QFETCH(bool, files);
+        bool replied = false;
+        Result reply;
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        if (files)
+            fake->mediaResult = [](const QUrl &) { return std::optional(rateLimited(60000)); };
+        else
+            b->setFetcher(std::make_unique<RateLimitedApi>());
+        service(*b)->setRetryDelayMs(10);
+        const QString id = create(*b, request(m_out.path() + "/cancel-wait-" +
+                                              QLatin1String(QTest::currentDataTag())));
+        if (files)
+            QTRY_COMPARE(fake->downloads.size(), 3);
+        else
+            QTRY_VERIFY(static_cast<RateLimitedApi *>(b->fetcher())->asked > 0);
+        QTest::qWait(100); // the answers are in, the download waits
+        service(*b)->cancel(id, [&](const Result &r) {
+            replied = true;
+            reply = r;
+        });
+        QVERIFY2(QTest::qWaitFor([&] { return replied; }, 5000),
+                 "5 s after the cancel the download still waits out the rate limit");
+        QVERIFY2(reply.ok, qPrintable(reply.message));
+        QCOMPARE(rowCount(*b), 0);
+    }
+
+    // G41: nor does the breather before the retry pass hold up a cancel.
+    void cancelEndsTheWaitBeforeTheRetryPass()
+    {
+        bool replied = false;
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 1;
+        FakeFetcher *fake = install(*b, up);
+        int failed = 0;
+        fake->mediaResult = [&](const QUrl &) {
+            if (++failed == 3) // the last attempt: what is waited for from here on is the breather
+                service(*b)->setRetryDelayMs(60000);
+            backend::FetchResult r;
+            r.status = 500;
+            r.errorCode = QStringLiteral("HTTP_500");
+            return std::optional(r);
+        };
+        service(*b)->setRetryDelayMs(1);
+        const QString id = create(*b, request(m_out.path() + "/cancel-breather"));
+        QTRY_COMPARE(jobstest::scalar(*b, "select phase from search_downloads").toString(),
+                     QStringLiteral("skipped"));
+        QTest::qWait(100);
+        QCOMPARE(failed, 3);
+        service(*b)->cancel(id, [&](const Result &) { replied = true; });
+        QVERIFY2(QTest::qWaitFor([&] { return replied; }, 5000),
+                 "5 s after the cancel the download still waits for its retry pass");
+        QCOMPARE(rowCount(*b), 0);
+    }
+
+    // G41: a paused download that was waiting out a rate limit does not hold up the next one.
+    void pausedRateLimitWaitLetsTheNextDownloadStart()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        fake->mediaResult = [](const QUrl &) { return std::optional(rateLimited(60000)); };
+        const QString first = create(*b, request(m_out.path() + "/pause-wait"));
+        QTRY_COMPARE(fake->downloads.size(), 3);
+        QTest::qWait(100);
+        fake->mediaResult = nullptr; // the host answers again
+        const QString second = create(*b, request(m_out.path() + "/pause-next"));
+        QCOMPARE(stateOf(*b, second), QStringLiteral("queued"));
+        QVERIFY(runOn(*b, &SearchDownloadService::pause, first).ok);
+        QCOMPARE(stateOf(*b, first), QStringLiteral("paused"));
+        QVERIFY2(QTest::qWaitFor([&] { return stateOf(*b, second) == "done"; }, 5000),
+                 qPrintable("5 s after the pause the next download is " + stateOf(*b, second)));
     }
 
     void pauseAndResume()

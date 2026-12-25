@@ -112,7 +112,8 @@ that reveals the folder. The finished card stays in the task popover with `Show`
   before it finishes. What still fails stays skipped; the finished card says `3 posts could not be
   downloaded` and offers `Retry skipped`. `Disk full`, `Folder can't be written
   to` and `Folder is not available` (an unplugged drive) stop the task as a failed card; `Retry`
-  continues from where it stopped. A rate limit is waited out, not counted as an attempt.
+  continues from where it stopped. A rate limit is waited out, not counted as an attempt; Pause and
+  Cancel end the wait at once.
 
 ### Other boorus
 
