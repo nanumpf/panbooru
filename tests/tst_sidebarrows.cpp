@@ -7,6 +7,7 @@
 #include "backend/library/albumservice.h"
 #include "fakehttpserver.h"
 #include "phonescene.h"
+#include "prefs.h"
 #include "tasklogic.h"
 
 #include <QtTest>
@@ -702,6 +703,39 @@ private slots:
         QVERIFY(tasks.button("Dismiss"));
         QTest::mouseRelease(tasks.scene.window(), Qt::LeftButton, {}, at);
         QCOMPARE(tasks.calls(), QString());
+    }
+
+    // G164: the thumbnail of a blacklisted post whose original failed is drawn like its cover would be:
+    // blurred, unless the collections mode is Show.
+    void failedOriginalOfABlacklistedPostIsBlurred()
+    {
+        Tasks tasks;
+        const auto job = [](const QString &id, bool blacklisted) {
+            return QVariantMap{{"id", "j" + id}, {"state", "failed"}, {"progress", 0}, {"error", "x"},
+                               {"itemId", "item" + id}, {"postId", id}, {"blacklisted", blacklisted}};
+        };
+        tasks.scene.window()->setProperty("tasks", tasks.logic.update(QVariantMap{
+            {"jobs", QVariantList{job("1", true), job("2", false)}}, {"transfer", QVariant()},
+            {"paused", false}, {"imports", QVariantList()}, {"searchDownloads", QVariantList()}}));
+        PhoneScene::settle();
+        // The item each shown thumbnail of this kind asks for.
+        const auto drawn = [&](const char *name) {
+            QStringList out;
+            phone::walk(tasks.scene.window()->contentItem(), [&](QQuickItem *item) {
+                if (item->objectName() == QLatin1String(name) && item->isVisible())
+                    out << item->property("source").toString().section("originals/", 1).section('?', 0, 0);
+            });
+            return out;
+        };
+        auto *prefs = qmlEngine(tasks.scene.window())->singletonInstance<Prefs *>("Panbooru", "Prefs");
+        QVERIFY(prefs);
+        const auto restore = qScopeGuard([prefs] { prefs->setBlacklistCollectionsMode("blur"); });
+        for (const char *mode : {"blur", "hide", "show"}) {
+            prefs->setBlacklistCollectionsMode(mode);
+            const bool show = mode == QLatin1String("show");
+            QCOMPARE(drawn("blurredThumb"), show ? QStringList() : QStringList{"item1"});
+            QCOMPARE(drawn("sharpThumb"), show ? (QStringList{"item1", "item2"}) : QStringList{"item2"});
+        }
     }
 
     // G153: nor does it take the keyboard focus off the button.

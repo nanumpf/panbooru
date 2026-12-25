@@ -128,6 +128,10 @@ int restartChangedWalks(QSqlDatabase &db);
 bool albumMissing(QSqlDatabase &db, const ImportRow &row);
 /// The error of an import that failed for it (core::importFailure words it).
 inline const QString kAlbumMissing = QStringLiteral("album was not found");
+/// `error` when it is a message the import service wrote for the owner: one that names the import's
+/// booru and says why it can't be asked. Empty for the codes core::importFailure words and for any
+/// other text (a legacy library's), which is never shown.
+QString ownerMessage(const QString &error);
 
 /// Claims the oldest queued import (leased, lease persisted). Rows whose album vanished are
 /// failed on the way. Nullopt when nothing is queued or the claim could not be stored (then

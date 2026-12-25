@@ -44,15 +44,49 @@ QStringList expireRemovals(QSqlDatabase &db, qint64 now)
     return tx.commit() ? paths : QStringList(); // not purged: the files are still in use
 }
 
+/// Whether a newer removal took the undo of the import `importId` before.
+static bool undoLost(QSqlDatabase &db, const QString &importId)
+{
+    return exists(db,
+                  QStringLiteral("select 1 from collection_imports where id = ? and undo_lost = 1"),
+                  {importId});
+}
+
+/// Whether the open removal was made after the import `importId` was. A removal that is an import's
+/// too was made when that import was, not when its first post went.
+static bool newerRemovalOpen(QSqlDatabase &db, const QString &importId, qint64 now)
+{
+    return exists(db,
+                  QStringLiteral("select 1 from removal_actions "
+                                 "join collection_imports as this on this.id = ? "
+                                 "left join collection_imports as other on other.id = removal_actions.id "
+                                 "where removal_actions.expires_at > ? and "
+                                 "coalesce(other.created_at, removal_actions.removed_at) > this.created_at"),
+                  {importId, now});
+}
+
 QStringList recordHold(QSqlDatabase &db, const QList<HeldMembership> &entries, qint64 now,
                        const QJsonObject &album, const QString &actionId)
 {
     const bool extends =
         !actionId.isEmpty() &&
         exists(db, QStringLiteral("select 1 from removal_actions where id = ?"), {actionId});
+    if (!extends && !actionId.isEmpty() &&
+        (undoLost(db, actionId) || newerRemovalOpen(db, actionId, now))) {
+        run(db, QStringLiteral("update collection_imports set undo_lost = 1 where id = ?"), {actionId});
+        QStringList items;
+        for (const HeldMembership &e : entries)
+            items.append(e.itemId);
+        return unheldPaths(db, items);
+    }
     QStringList previous;
     if (!extends) {
         previous = itemIdsOf(db, QStringLiteral("select item_id from removal_memberships"));
+        // The replaced one can be an import that goes on.
+        run(db,
+            QStringLiteral("update collection_imports set undo_lost = 1 where id in "
+                           "(select id from removal_actions where expires_at > ?)"),
+            {now});
         run(db, QStringLiteral("delete from removal_actions"));
     }
     if (!entries.isEmpty() || !album.isEmpty()) {

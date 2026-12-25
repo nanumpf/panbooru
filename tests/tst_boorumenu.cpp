@@ -1974,6 +1974,58 @@ private slots:
         QCOMPARE(key->property("text").toString(), QString("half"));
     }
 
+    // G163: Gelbooru switched off is not asked for its favorites, so the import waits too.
+    void favoritesImportFollowsGelboorusSwitch()
+    {
+        waitForBoorus(*m_backend);
+        const auto keys = panbooru::backend::secretKeys("gelbooru");
+        m_backend->secrets().set(keys.userId, "42");
+        m_backend->secrets().set(keys.apiKey, "KEY");
+        QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::add, known("safebooru.org"),
+                      QByteArray()).ok);
+        const auto enable = [this](bool on) {
+            return runOn(*m_backend, &panbooru::backend::BooruRegistry::setEnabled, QString("gelbooru"), on).ok;
+        };
+        const auto setDefault = [this](const QString &id) {
+            return runOn(*m_backend, &panbooru::backend::BooruRegistry::setDefault, id).ok;
+        };
+        const auto tidy = qScopeGuard([&] {
+            m_made.clear();
+            enable(true);
+            setDefault("gelbooru");
+            runOn(*m_backend, &panbooru::backend::BooruRegistry::remove, QString("safebooru.org"));
+            m_backend->secrets().remove(keys.userId);
+            m_backend->secrets().remove(keys.apiKey);
+        });
+        QVERIFY(setDefault("safebooru.org")); // the default can't be switched off
+        QObject *root = make("Window { width: 800; height: 1200; visible: true\n"
+                             "BoorusSection { objectName: 'section'; width: 760 } }");
+        QVERIFY(QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(root)));
+        auto *section = root->findChild<QQuickItem *>("section");
+        // Below the key's, whose placeholder says that one is stored.
+        QCOMPARE(fields(section, "User ID").size(), 1);
+        QQuickItem *account = fields(section, "User ID").first();
+        QTRY_VERIFY(account->isEnabled());
+        account->setProperty("text", "42");
+        const auto button = [section] {
+            QQuickItem *hit = nullptr;
+            collect(section, [&](QQuickItem *i) {
+                if (i->inherits("QQuickAbstractButton") && i->property("text").toString() == "Import")
+                    hit = i;
+            });
+            return hit;
+        };
+        QVERIFY(button());
+        QVERIFY(button()->isEnabled());
+        QVERIFY(enable(false));
+        QTRY_VERIFY(!button()->isEnabled());
+        QVERIFY(!account->isEnabled());
+        QVERIFY(enable(true));
+        QTRY_VERIFY(button()->isEnabled());
+        QVERIFY(account->isEnabled());
+        QCOMPARE(account->property("text").toString(), QString("42"));
+    }
+
     // G16: rows are added and removed by booru, so a removal leaves the others as they are.
     void removedBooruLeavesOtherRowsAlone()
     {

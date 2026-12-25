@@ -407,6 +407,12 @@ WHERE source_kind IN ('gelbooru', 'saved-search')
 	AND media LIKE '%"Animated images"%' AND media LIKE '%"Videos"%' AND media NOT LIKE '%"Images"%';
 )SQL";
 
+// v17: a remove import whose undo a newer removal replaced keeps none: what it still removes can't
+// be undone, also once the newer removal is over.
+const char *const kV17 = R"SQL(
+ALTER TABLE collection_imports ADD COLUMN undo_lost integer not null default 0;
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -426,6 +432,7 @@ const QList<Migration> &all()
         {14, QString::fromUtf8(kV14)},
         {15, QString::fromUtf8(kV15)},
         {16, QString::fromUtf8(kV16)},
+        {17, QString::fromUtf8(kV17)},
     };
     return list;
 }

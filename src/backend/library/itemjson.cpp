@@ -56,6 +56,26 @@ bool loadSavedRow(QSqlDatabase &db, const QString &itemId, SavedRow *out)
     return true;
 }
 
+QSet<QString> blacklistedItems(QSqlDatabase &db, const QSet<QString> &itemIds,
+                               const core::BlacklistList &blacklist)
+{
+    QSet<QString> out;
+    if (blacklist.isEmpty())
+        return out;
+    const core::BlacklistMatcher matcher(blacklist);
+    for (const QString &id : itemIds) {
+        SavedRow row;
+        if (!loadSavedRow(db, id, &row))
+            continue;
+        QStringList tags;
+        for (const QJsonValue &tag : row.snapshot.value(QLatin1String("tags")).toArray())
+            tags.append(tag.toString());
+        if (!matcher.match(tags, row.snapshot.value(QLatin1String("rating")).toString()).isEmpty())
+            out.insert(id);
+    }
+    return out;
+}
+
 QString urlPath(const QString &fileUrl, bool *isUrl)
 {
     const QUrl url(fileUrl, QUrl::StrictMode);

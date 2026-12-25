@@ -1,6 +1,9 @@
 #pragma once
 
+#include "core/blacklist.h"
+
 #include <QJsonObject>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QString>
@@ -38,6 +41,10 @@ SavedRow savedRowFromQuery(QSqlQuery &query);
 
 /// Loads one row by item id (addedAt stays -1). Returns false when the item does not exist.
 bool loadSavedRow(QSqlDatabase &db, const QString &itemId, SavedRow *out);
+
+/// Which of these saved items match `blacklist` (their stored tags and rating).
+QSet<QString> blacklistedItems(QSqlDatabase &db, const QSet<QString> &itemIds,
+                               const core::BlacklistList &blacklist);
 
 /// THE library item as the UI consumes it, in every list (favorites, album contents, saved
 /// searches' local results, collection import previews). Keys, in this order:

@@ -3,9 +3,11 @@
 #include <utility>
 
 #include "backend/jobs/originalstore.h"
+#include "backend/library/itemjson.h"
 #include "backend/library/safesql.h"
 #include "backend/net/safefetcher.h"
 #include "core/postkey.h"
+#include "core/tasks.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -678,8 +680,9 @@ void JobService::snapshot(std::function<void(const QList<JobInfo> &, const Trans
     auto rows = std::make_shared<QList<JobInfo>>();
     auto hidden = std::make_shared<QSet<QString>>(); // job ids of items a safe workspace does not see
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     backend().db().run(
-        [rows, hidden, safe](QSqlDatabase &conn) {
+        [rows, hidden, safe, blacklist](QSqlDatabase &conn) {
             QSqlQuery q(conn);
             q.exec(QStringLiteral(
                 "select jobs.id, jobs.item_id, jobs.state, jobs.progress, jobs.error, jobs.next_attempt_at, "
@@ -710,6 +713,17 @@ void JobService::snapshot(std::function<void(const QList<JobInfo> &, const Trans
                 for (const JobInfo &j : std::as_const(*rows))
                     if (!library::isSafeItem(conn, j.itemId))
                         hidden->insert(j.id);
+            // Only the posts the cards of failed downloads show: there can be thousands of others,
+            // and running downloads ask several times a second.
+            QSet<QString> shown;
+            QHash<QString, int> perCard;
+            for (const JobInfo &j : std::as_const(*rows))
+                if (j.state == QLatin1String("failed") && !hidden->contains(j.id) &&
+                    perCard[core::downloadFailure(j.error)]++ < core::kFailedGroupPosts)
+                    shown.insert(j.itemId);
+            const QSet<QString> blacklisted = library::blacklistedItems(conn, shown, blacklist);
+            for (JobInfo &j : *rows)
+                j.blacklisted = blacklisted.contains(j.itemId);
         },
         this, [this, rows, hidden, done = std::move(done)] {
             bool queueActive = false;
@@ -741,7 +755,8 @@ void JobService::replyJobs(Reply reply, bool withTransfer)
                                                                  : QJsonValue(j.error)},
                                      {"itemId", j.itemId},
                                      {"postId", j.postId.isEmpty() ? QJsonValue(QJsonValue::Null)
-                                                                   : QJsonValue(j.postId)}});
+                                                                   : QJsonValue(j.postId)},
+                                     {"blacklisted", j.blacklisted}});
         QJsonObject data{{"jobs", array}};
         if (!withTransfer) {
             reply(Result::success(data));

@@ -11,7 +11,8 @@ import Panbooru
 //
 // `actions` are the buttons under the text ({id, label, quiet}); `closeAction` ({id, label}:
 // Cancel or Dismiss) is the small x in the title row, so a list of tasks is not a wall of
-// buttons. `posts` ({itemId, postId}) shows thumbnails; one with a postId opens it.
+// buttons. `posts` ({itemId, postId, blacklisted}) shows thumbnails, blurred as album covers are;
+// one with a postId opens it.
 Rectangle {
     id: root
     property string icon
@@ -170,6 +171,12 @@ Rectangle {
                     id: thumb
                     required property var modelData
                     readonly property bool opens: !!modelData.postId
+                    readonly property bool blurred: CollectionData.faceBlurred(modelData)
+                    readonly property string source:
+                        modelData.itemId && !root.brokenThumbs[modelData.itemId]
+                        ? Api.image("/api/library/originals/" + Api.encode(modelData.itemId) + "?recipe=thumb")
+                        : ""
+                    readonly property real shownOpacity: thumbHover.hovered && opens ? 0.8 : 1
                     width: 36
                     height: 36
                     activeFocusOnTab: opens
@@ -180,14 +187,25 @@ Rectangle {
                     Keys.onSpacePressed: if (opens) root.openPost(modelData.postId)
 
                     SquircleImage {
+                        objectName: "sharpThumb"
                         anchors.fill: parent
+                        visible: !thumb.blurred
                         radius: 7
-                        source: thumb.modelData.itemId && !root.brokenThumbs[thumb.modelData.itemId]
-                                ? Api.image("/api/library/originals/" + Api.encode(thumb.modelData.itemId) + "?recipe=thumb")
-                                : ""
+                        source: thumb.blurred ? "" : thumb.source
                         sourceSize: Qt.size(72, 72)
-                        opacity: thumbHover.hovered && thumb.opens ? 0.8 : 1
+                        opacity: thumb.shownOpacity
                         onStatusChanged: if (status === Image.Error) root.thumbFailed(thumb.modelData.itemId)
+                    }
+                    Loader {
+                        anchors.fill: parent
+                        active: thumb.blurred
+                        opacity: thumb.shownOpacity
+                        sourceComponent: BlurredCover {
+                            objectName: "blurredThumb"
+                            radius: 7
+                            source: thumb.source
+                            onStatusChanged: if (status === Image.Error) root.thumbFailed(thumb.modelData.itemId)
+                        }
                     }
                     FocusRing { shown: thumb.activeFocus; baseRadius: 7 }
                     HoverHandler { id: thumbHover; cursorShape: thumb.opens ? Qt.PointingHandCursor : Qt.ArrowCursor }
