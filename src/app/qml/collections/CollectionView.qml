@@ -305,6 +305,8 @@ FocusScope {
     }
 
     readonly property Item galleryItem: gallery.item
+    // The last post left while it was open: the viewer is on the one before it now.
+    onPostsChanged: if (viewerIndex >= posts.length && posts.length > 0) viewerIndex = posts.length - 1
     // Keep the gallery on the viewer's post so the close morph lands on a visible tile.
     onViewerIndexChanged: {
         if (viewerIndex >= 0 && gallery.item)
@@ -642,7 +644,8 @@ FocusScope {
         // Covers the whole window (sidebar included), like the web client's fixed viewer.
         parent: Shell.viewerHost ? Shell.viewerHost : view
         anchors.fill: parent
-        active: view.viewerIndex >= 0 && view.posts.length > 0
+        // Also once the last post is gone: the viewer then closes itself, after its removal.
+        active: view.viewerIndex >= 0
         sourceComponent: Viewer {
             gallery: view.galleryItem
             keyForward: [view]

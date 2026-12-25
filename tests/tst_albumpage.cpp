@@ -70,6 +70,7 @@ Window {
     width: 1000; height: 700; visible: true
     function go(page, id) { Router.go(page, id ? { id: id } : {}); }
     function sync(ids) { Favorites.sync(ids); }
+    readonly property string removal: Library.removalId || ""
     Loader {
         objectName: "loader"
         anchors.fill: parent
@@ -252,10 +253,41 @@ Window {
                                   "still on the removed post", 2000);
     }
 
+    // G70: the last post's heart leads to the one before it, and the only post's back to the empty
+    // page (UI Decisions, section 26).
+    void unfavoritingDownToNone()
+    {
+        Scene scene;
+        const QStringList remote{"300", "301"};
+        for (const QString &id : remote)
+            storeOriginal(scene.tb, makeItem(scene.tb, id, "fav" + id + ".jpg"));
+        scene.go("favorites", {});
+        QTRY_COMPARE(scene.posts().size(), 2);
+        QMetaObject::invokeMethod(scene.root.get(), "sync", Q_ARG(QVariant, remote));
+        const auto favorite = [&] {
+            QVariant on;
+            QMetaObject::invokeMethod(scene.viewer(), "isFavorite", Q_RETURN_ARG(QVariant, on));
+            return on.toBool();
+        };
+        scene.open(1);
+        const QString first = scene.posts().first();
+        QTRY_VERIFY(favorite());
+        QTest::keyClick(scene.window(), Qt::Key_W);
+        QTRY_COMPARE(scene.posts(), QStringList{first});
+        QTRY_COMPARE(scene.shownId(), first);
+        QCOMPARE(scene.view()->property("viewerIndex").toInt(), 0);
+        QTRY_VERIFY(favorite());
+        QTest::keyClick(scene.window(), Qt::Key_W);
+        QTRY_VERIFY(scene.posts().isEmpty());
+        QTRY_VERIFY(!scene.viewer());
+        QCOMPARE(scene.view()->property("viewerIndex").toInt(), -1);
+    }
+
     // G71: taking the last post out of its album from the viewer leads back to the empty album, and
     // an undo restores the post there without opening it (UI Decisions, section 26).
     void undoAfterTheLastPostStaysInTheGallery()
     {
+        QTest::failOnWarning(QRegularExpression("TypeError|callback error"));
         Scene scene;
         AlbumsController albums(scene.tb.backend.get());
         const QString album = await([&](auto cb) { albums.createAlbum("Single", cb); })
@@ -269,7 +301,8 @@ Window {
         QTest::keyClick(scene.window(), Qt::Key_Backspace, Qt::ControlModifier);
         QTRY_COMPARE(scene.posts().size(), 0);
         QTRY_VERIFY(!scene.viewer());
-        QTest::qWait(50);
+        // The undo is offered (Cmd/Ctrl+Z and the message).
+        QTRY_VERIFY(!scene.root->property("removal").toString().isEmpty());
         const QString removal = svc::currentRemoval(*scene.tb.backend);
         QVERIFY(!removal.isEmpty());
         QVERIFY(svc::undoRemoval(*scene.tb.backend, removal).ok);

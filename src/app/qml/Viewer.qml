@@ -144,12 +144,27 @@ FocusScope {
             return;
         }
         const i = indexOfId(current.id);
-        if (i < 0)
+        if (i < 0) {
             cancelSwipe();
-        else
+            // Later: the host may be about to hand over the index that goes with the new list.
+            Qt.callLater(_leaveGonePost);
+        } else {
             _takeCopies(posts[i]);
+        }
         if (i >= 0 && i !== index && !removing)
             indexMoved(i);
+    }
+    /// The open post left the list other than through removeCurrent (its heart, the album picker, or
+    /// another Explore view's list came in): on to the post in its place, as after a removal. An
+    /// emptied collection closes the viewer; Explore's list is also empty while its view loads.
+    function _leaveGonePost() {
+        if (!_alive || !current || removing || closing || indexOfId(current.id) >= 0)
+            return;
+        const i = Math.min(index, posts.length - 1);
+        if (i >= 0)
+            goTo(i);
+        else if (library && posts.length === 0)
+            requestClose();
     }
     /// The open post gained a copy in place (a Multi-Booru feed): details, tags, notes and every
     /// action use the post as it is now.
@@ -645,6 +660,8 @@ FocusScope {
         const nextId = after.nextId;
         removing = true;
         const done = function (r) {
+            if (!root || !root._alive)
+                return; // closed meanwhile
             if (!r.ok) {
                 root.removing = false;
                 root.notify(r.message);
