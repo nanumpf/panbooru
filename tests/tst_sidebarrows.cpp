@@ -1,7 +1,12 @@
+#include "albumscontroller.h"
 #include "apibridge.h"
 #include "appcontext.h"
 #include "backend/backend.h"
+#include "backend/jobs/jobservice.h"
+#include "backend/library/albumservice.h"
 #include "fakehttpserver.h"
+#include "phonescene.h"
+#include "tasklogic.h"
 
 #include <QtTest>
 
@@ -13,6 +18,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopeGuard>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 
 #include <functional>
@@ -57,10 +63,126 @@ class TstSidebarRows : public QObject
         return item;
     }
 
+    /// The whole sidebar next to an empty page, with 20 pinned albums: more than its list shows.
+    struct AlbumSidebar {
+        PhoneScene scene{R"(
+            property bool shown: false
+            onShownChanged: Library.refresh()
+            Loader { height: parent.height; active: window.shown; sourceComponent: Sidebar { height: window.height } }
+        )", {1280, 700}};
+        QHash<QString, QString> ids; ///< name -> id
+        AlbumsController *controller = nullptr;
+
+        AlbumSidebar()
+        {
+            for (int a = 0; a < 20; ++a) {
+                const QString name = QString("Album %1").arg(a);
+                ids[name] = svc::createAlbum(svc::be(scene.backend()), QJsonObject{{"name", name}})
+                                .data.toObject().value("id").toString();
+                if (!scene.backend().run(&panbooru::backend::AlbumService::pinAlbum, ids[name], true, -1, false).ok)
+                    qFatal("pinAlbum failed");
+            }
+            scene.window()->setProperty("shown", true);
+            controller = qmlEngine(scene.window())->singletonInstance<AlbumsController *>("Panbooru", "AlbumsController");
+        }
+        QQuickItem *list() const { return scene.item("albumList"); }
+        /// The list scrolled down by seven rows.
+        bool scrolled() const
+        {
+            if (!QTest::qWaitFor([&] { return list() && list()->property("count").toInt() == 20; }))
+                return false;
+            scene.window()->grabWindow();
+            list()->setProperty("contentY", 245);
+            scene.window()->grabWindow();
+            return list()->property("contentY").toReal() == 245.0;
+        }
+        QQuickItem *rowAt(int index) const
+        {
+            QQuickItem *row = nullptr;
+            QMetaObject::invokeMethod(list(), "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+            return row;
+        }
+        /// Where the album's row is in the list's visible part, or "out of sight".
+        QString place(const QString &name) const
+        {
+            QString out = "out of sight";
+            phone::walk(list(), [&](QQuickItem *item) {
+                if (!QByteArray(item->metaObject()->className()).startsWith("AlbumRow")
+                    || item->property("label").toString() != name)
+                    return;
+                const qreal y = item->mapToItem(list(), QPointF(0, 0)).y();
+                if (y > -item->height() && y < list()->height())
+                    out = QString::number(y);
+            });
+            return out;
+        }
+        /// What an import or a quick add does to the list: another album changes.
+        bool changeAnother() const
+        {
+            QSignalSpy loaded(controller, &AlbumsController::albumsLoaded);
+            if (!backend().run(&panbooru::backend::AlbumService::renameAlbum, ids["Album 19"], QString("Changed")).ok)
+                return false;
+            if (!QTest::qWaitFor([&] { return loaded.count() > 0; }))
+                return false;
+            PhoneScene::settle();
+            scene.window()->grabWindow();
+            return true;
+        }
+        TestBackend &backend() const { return const_cast<PhoneScene &>(scene).backend(); }
+        /// The shown menu entry with this label.
+        QQuickItem *entry(const QString &label) const
+        {
+            QQuickItem *hit = nullptr;
+            QQuickItem *top = scene.window()->contentItem();
+            phone::walk(top->parentItem() ? top->parentItem() : top, [&](QQuickItem *item) {
+                if (item->objectName() == "menuLabel" && item->property("text").toString() == label)
+                    hit = item;
+            });
+            return hit;
+        }
+    };
+
+    /// The task popover's cards for one running search download, `written` of 1000 posts so far.
+    struct Tasks {
+        PhoneScene scene{R"(
+            property var tasks: ({})
+            property string calls: ""
+            QtObject { id: sink; function downloadAction(id, action) { window.calls += action + " " + id + ";"; } }
+            TaskList { width: 320; t: window.tasks; handler: sink }
+        )", {1280, 800}};
+        TaskLogic logic;
+
+        void progress(int written)
+        {
+            const QVariantMap download{{"id", "d1"}, {"name", "blue_sky"}, {"folderName", "blue_sky"},
+                                       {"state", "running"}, {"phase", "walk"}, {"error", ""},
+                                       {"written", written}, {"skipped", 0}, {"bytes", 2048 * written},
+                                       {"total", 1000}};
+            scene.window()->setProperty("tasks", logic.update(QVariantMap{
+                {"jobs", QVariantList()}, {"transfer", QVariant()}, {"paused", false},
+                {"imports", QVariantList()}, {"searchDownloads", QVariantList{download}}}));
+            PhoneScene::settle();
+            scene.window()->grabWindow();
+        }
+        /// The shown button with this text or label.
+        QQuickItem *button(const QString &name) const
+        {
+            QQuickItem *hit = nullptr;
+            phone::walk(scene.window()->contentItem(), [&](QQuickItem *item) {
+                if (item->inherits("QQuickAbstractButton")
+                    && (item->property("label").toString() == name || item->property("text").toString() == name))
+                    hit = item;
+            });
+            return hit;
+        }
+        QString calls() const { return scene.window()->property("calls").toString(); }
+    };
+
 private slots:
     void initTestCase()
     {
         QVERIFY(m_dir.isValid());
+        phone::isolateSettings(m_dir);
         panbooru::backend::DataPaths paths;
         paths.root = m_dir.filePath("data");
         paths.cache = m_dir.filePath("cache");
@@ -368,6 +490,131 @@ private slots:
             return n;
         };
         QTRY_VERIFY(covers() >= 1); // the closed popup lays out only the first row
+    }
+
+    void albumChangeKeepsTheListsPlace_data()
+    {
+        QTest::addColumn<bool>("add");
+        QTest::newRow("another album changes") << false;
+        QTest::newRow("a post is added to a visible album") << true;
+    }
+
+    // G151: the sidebar's album list stays where it was scrolled to when an album changes: a quick
+    // add, a dropped post or an import.
+    void albumChangeKeepsTheListsPlace()
+    {
+        QFETCH(bool, add);
+        AlbumSidebar s;
+        // The post's original stays queued: nothing is downloaded.
+        QVERIFY(s.backend().run(&panbooru::backend::JobService::pauseAll).ok);
+        const QString item = makeItem(s.backend(), "100", "a.jpg");
+        QVERIFY(s.scrolled());
+        QQuickItem *row = s.rowAt(9); // the third in sight
+        QVERIFY(row);
+        const QString name = row->property("label").toString();
+        const QString before = s.place(name);
+        QCOMPARE(before, QString("70"));
+        if (add) {
+            QSignalSpy loaded(s.controller, &AlbumsController::albumsLoaded);
+            QVERIFY(svc::addAlbumItem(svc::be(s.backend()), s.ids[name], QJsonObject{{"itemId", item}}).ok);
+            QTRY_VERIFY(loaded.count() > 0);
+            PhoneScene::settle();
+            s.scene.window()->grabWindow();
+        } else {
+            QVERIFY(s.changeAnother());
+        }
+        QCOMPARE(s.place(name), before);
+    }
+
+    // G151: and the row with the keyboard focus keeps it.
+    void albumChangeKeepsTheFocusedRow()
+    {
+        AlbumSidebar s;
+        QVERIFY(s.scrolled());
+        QQuickItem *row = s.rowAt(9);
+        QVERIFY(row);
+        const QString name = row->property("label").toString();
+        const auto focused = [&] {
+            const QQuickItem *item = s.scene.window()->activeFocusItem();
+            return item ? item->property("label").toString() : QString();
+        };
+        row->forceActiveFocus(Qt::TabFocusReason);
+        QCOMPARE(focused(), name);
+        QVERIFY(s.changeAnother());
+        QCOMPARE(focused(), name);
+    }
+
+    void albumMenuActsAfterAChange_data()
+    {
+        QTest::addColumn<bool>("change");
+        QTest::newRow("nothing changed") << false;
+        QTest::newRow("another album changed") << true;
+    }
+
+    // G155: an open menu of a sidebar album still acts on that album when an album changed since.
+    void albumMenuActsAfterAChange()
+    {
+        QFETCH(bool, change);
+        AlbumSidebar s;
+        QTRY_VERIFY(s.list() && s.list()->property("count").toInt() == 20);
+        s.scene.window()->grabWindow();
+        QQuickItem *row = s.rowAt(2);
+        QVERIFY(row);
+        const QString id = s.ids[row->property("label").toString()];
+        const auto pinned = [&] {
+            return s.backend().run(&panbooru::backend::AlbumService::getAlbum, id)
+                .data.toObject().value("pinned").toBool();
+        };
+        QVERIFY(pinned());
+        QTest::mouseClick(s.scene.window(), Qt::RightButton, {}, PhoneScene::center(row).toPoint());
+        QTRY_VERIFY(s.entry("Unpin"));
+        if (change)
+            QVERIFY(s.changeAnother());
+        PhoneScene::settle();
+        QVERIFY(s.entry("Unpin"));
+        QTest::mouseClick(s.scene.window(), Qt::LeftButton, {}, PhoneScene::center(s.entry("Unpin")).toPoint());
+        QTRY_VERIFY(!s.entry("Unpin"));
+        QTRY_VERIFY(!pinned());
+    }
+
+    void taskButtonClicksThroughProgress_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QString>("call");
+        QTest::newRow("pause") << "Pause" << "pause d1;";
+        QTest::newRow("cancel") << "Cancel" << "cancel d1;";
+    }
+
+    // G153: progress that arrives while the mouse button is down does not swallow the click.
+    void taskButtonClicksThroughProgress()
+    {
+        QFETCH(QString, name);
+        QFETCH(QString, call);
+        Tasks tasks;
+        tasks.progress(100);
+        QVERIFY(tasks.button(name));
+        const QPoint at = PhoneScene::center(tasks.button(name)).toPoint();
+        QTest::mouseClick(tasks.scene.window(), Qt::LeftButton, {}, at);
+        QCOMPARE(tasks.calls(), call);
+        QTest::mousePress(tasks.scene.window(), Qt::LeftButton, {}, at);
+        tasks.progress(110);
+        QVERIFY(tasks.button(name));
+        QCOMPARE(PhoneScene::center(tasks.button(name)).toPoint(), at);
+        QTest::mouseRelease(tasks.scene.window(), Qt::LeftButton, {}, at);
+        QCOMPARE(tasks.calls(), call + call);
+    }
+
+    // G153: nor does it take the keyboard focus off the button.
+    void taskButtonKeepsFocusThroughProgress()
+    {
+        Tasks tasks;
+        tasks.progress(100);
+        QVERIFY(tasks.button("Pause"));
+        tasks.button("Pause")->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(tasks.button("Pause")->hasActiveFocus());
+        tasks.progress(110);
+        QVERIFY(tasks.button("Pause"));
+        QVERIFY(tasks.button("Pause")->hasActiveFocus());
     }
 };
 
