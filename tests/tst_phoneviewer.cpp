@@ -501,6 +501,51 @@ private slots:
         QCOMPARE(scene.index(), 2);
         QCOMPARE(scene.slideX(), 0.0);
     }
+
+    // G104: after a removal the viewer moves on as stepping does: past blurred posts
+    // (docs/features/tag-blacklist.md, "Viewer").
+    void removalSkipsBlurredPosts()
+    {
+        ViewerScene scene(2, {1280, 900}, 3);
+        const QVariantList posts = scene.window()->property("posts").toList();
+        const auto current = [&] {
+            return scene.viewer()->property("current").toMap().value("id").toString();
+        };
+        QCOMPARE(current(), posts[2].toMap().value("id").toString());
+        QTRY_VERIFY(scene.viewer()->property("morphPhase").toString().isEmpty());
+        QSignalSpy removed(scene.viewer(), SIGNAL(removed(QString)));
+        QMetaObject::invokeMethod(scene.viewer(), "removeCurrent");
+        QTRY_COMPARE(removed.count(), 1);
+        QTRY_VERIFY(!scene.viewer()->property("removing").toBool());
+        QVERIFY(!scene.viewer()->property("blurred").toBool());
+        QCOMPARE(current(), posts[4].toMap().value("id").toString());
+    }
+
+    // G106: the icon bar does not name Gelbooru for a post of another booru.
+    void barNamesNoOtherBooru()
+    {
+        ViewerScene scene(2, {1280, 900});
+        QVariantList posts = scene.window()->property("posts").toList();
+        for (QVariant &entry : posts) {
+            QVariantMap post = entry.toMap();
+            post.insert("remoteId", "rule34.xxx:" + post.value("remoteId").toString());
+            entry = post;
+        }
+        scene.window()->setProperty("posts", posts);
+        QTRY_VERIFY(scene.viewer()->property("morphPhase").toString().isEmpty());
+        QMetaObject::invokeMethod(scene.viewer(), "move", Q_ARG(QVariant, 1), Q_ARG(QVariant, false));
+        QTRY_COMPARE(scene.viewer()->property("current").toMap().value("remoteId").toString(),
+                     "rule34.xxx:903");
+        scene.setControls(true);
+        QTRY_VERIFY(scene.item("viewerBar"));
+        QStringList labels;
+        walk(scene.item("viewerBar"), [&](QQuickItem *item) {
+            if (const QVariant label = item->property("label"); label.isValid())
+                labels << label.toString();
+        });
+        QVERIFY(labels.contains("Download original"));
+        QCOMPARE(labels.filter("Gelbooru"), QStringList());
+    }
 };
 
 QTEST_MAIN(TstPhoneViewer)
