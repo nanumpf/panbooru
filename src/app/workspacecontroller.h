@@ -87,7 +87,7 @@ private:
 ///   scrollAnchor: {id, offset}|null, furthest, total, lastViewedId, postCount, position,
 ///   applied|null, booru, multi, leftOut[]}`
 ///   (no posts; use `postsFor`). `position` is the 1-based viewer position, 0 in the gallery.
-/// - `viewCount`, `canGoBack`, `canGoForward`, `closedCount`
+/// - `viewCount`, `canGoBack`, `canGoForward`, `historyLength` (steps `back()` can go), `closedCount`
 ///
 /// ## Booru
 /// Each view searches one booru (`booru`, a core::PostKey::booru id; "gelbooru" for views from
@@ -189,6 +189,7 @@ class WorkspaceController : public QObject
     Q_PROPERTY(int viewCount READ viewCount NOTIFY viewsChanged)
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY historyChanged)
     Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY historyChanged)
+    Q_PROPERTY(int historyLength READ historyLength NOTIFY historyChanged)
     Q_PROPERTY(int closedCount READ closedCount NOTIFY closedChanged)
 
 public:
@@ -217,6 +218,7 @@ public:
     int viewCount() const { return int(m_nav.views.size()); }
     bool canGoBack() const { return !m_nav.past.isEmpty(); }
     bool canGoForward() const { return !m_nav.future.isEmpty(); }
+    int historyLength() const { return int(m_nav.past.size()); }
     int closedCount() const;
 
     // --- workspace management ---
