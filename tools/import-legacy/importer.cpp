@@ -151,15 +151,21 @@ QSet<QString> listFiles(const QString &root)
 }
 
 /// Columns the native schema added after the legacy one (all have defaults): a legacy table may
-/// lack them, and the copied rows take the default.
+/// lack them, and the copied rows take the default. Migration 1 is the legacy schema.
 bool nativeOnly(const QString &table, const QString &column)
 {
-    static const QSet<QString> added = {
-        QStringLiteral("workspaces.safe_mode"),
-        QStringLiteral("albums.show_in_safe_mode"),
-        QStringLiteral("saved_searches.cover_unsafe"),
-    };
-    return added.contains(table + QLatin1Char('.') + column);
+    static const QSet<QString> legacy = [] {
+        QSet<QString> out;
+        Connection first(QStringLiteral(":memory:"), false);
+        for (const QString &statement :
+             store::migrations().first().sql.split(QStringLiteral(";\n"), Qt::SkipEmptyParts))
+            QSqlQuery(first.db()).exec(statement.trimmed());
+        for (const QString &t : copiedTables())
+            for (const QString &c : columnsOf(first.db(), t))
+                out.insert(t + QLatin1Char('.') + c);
+        return out;
+    }();
+    return !legacy.contains(table + QLatin1Char('.') + column);
 }
 
 bool columnsCompatible(const QStringList &legacy, const QStringList &native, QStringList *use,
@@ -213,6 +219,41 @@ bool copyTable(QSqlDatabase &src, QSqlDatabase &dst, const QString &table, QStri
             return false;
         }
     }
+    return true;
+}
+
+/// Copies every table into the empty library `native` and decodes the tags of the copied rows (the
+/// legacy server stored them as Gelbooru escaped them; migration 11 ran on the empty library).
+/// `removed` gets the rows per table which that merged away or dropped. Caller owns the transaction.
+bool copyRows(QSqlDatabase &legacy, QSqlDatabase &native, QMap<QString, qint64> *removed,
+              store::TagDecodeStats *decoded, QString *error)
+{
+    for (const QString &table : copiedTables()) {
+        std::function<void(const QStringList &, QVariantList &)> hook;
+        if (table == QLatin1String("media_objects")) {
+            // Files move from media/originals/<hash> to originals/ab/cd/<hash>.<ext>.
+            hook = [](const QStringList &cols, QVariantList &row) {
+                const int hash = cols.indexOf(QStringLiteral("content_hash"));
+                const int rel = cols.indexOf(QStringLiteral("relative_path"));
+                const int mime = cols.indexOf(QStringLiteral("mime"));
+                if (hash < 0 || rel < 0 || mime < 0 || row[hash].isNull() ||
+                    !validHash(row[hash].toString()))
+                    return;
+                row[rel] = QStringLiteral("originals/") +
+                           originalRelativePath(row[hash].toString(), row[mime].toString());
+            };
+        }
+        if (!copyTable(legacy, native, table, error, hook))
+            return false;
+    }
+    QMap<QString, qint64> before;
+    for (const QString &table : copiedTables())
+        before.insert(table, countRows(native, table));
+    if (!store::decodeStoredTags(native, error, decoded))
+        return false;
+    for (const QString &table : copiedTables())
+        if (const qint64 gone = before.value(table) - countRows(native, table); gone != 0)
+            removed->insert(table, gone);
     return true;
 }
 
@@ -324,46 +365,15 @@ bool run(const Options &options, Report *report, QString *error)
             removeNativeDb(nativeDb);
             return fail(native.error());
         }
-        bool ok = true;
-        for (const QString &table : copiedTables()) {
-            std::function<void(const QStringList &, QVariantList &)> hook;
-            if (table == QLatin1String("media_objects")) {
-                // Files move from media/originals/<hash> to originals/ab/cd/<hash>.<ext>.
-                hook = [](const QStringList &cols, QVariantList &row) {
-                    const int hash = cols.indexOf(QStringLiteral("content_hash"));
-                    const int rel = cols.indexOf(QStringLiteral("relative_path"));
-                    const int mime = cols.indexOf(QStringLiteral("mime"));
-                    if (hash < 0 || rel < 0 || mime < 0 || row[hash].isNull() ||
-                        !validHash(row[hash].toString()))
-                        return;
-                    row[rel] = QStringLiteral("originals/") +
-                               originalRelativePath(row[hash].toString(), row[mime].toString());
-                };
-            }
-            if (!copyTable(legacy.db(), native.db(), table, &err, hook)) {
-                ok = false;
-                break;
-            }
-        }
-        // The legacy server stored tags as Gelbooru escaped them; migration 11 ran on the empty
-        // library, so decode the copied rows here.
-        if (ok) {
-            store::TagDecodeStats decoded;
-            QMap<QString, qint64> before;
-            for (const QString &table : copiedTables())
-                before.insert(table, countRows(native.db(), table));
-            ok = store::decodeStoredTags(native.db(), &err, &decoded);
-            for (const QString &table : copiedTables())
-                if (const qint64 removed = before.value(table) - countRows(native.db(), table); removed != 0)
-                    decodeRemoved.insert(table, removed);
-            if (ok && decoded.snapshots + decoded.tagNames > 0)
-                rep.notes << QStringLiteral("decoded HTML entities in tags: %1 snapshot(s), %2 item "
-                                            "hash(es), %3 tag name(s), %4 duplicate item(s) merged")
-                                 .arg(decoded.snapshots)
-                                 .arg(decoded.hashes)
-                                 .arg(decoded.tagNames)
-                                 .arg(decoded.merged);
-        }
+        store::TagDecodeStats decoded;
+        bool ok = copyRows(legacy.db(), native.db(), &decodeRemoved, &decoded, &err);
+        if (ok && decoded.snapshots + decoded.tagNames > 0)
+            rep.notes << QStringLiteral("decoded HTML entities in tags: %1 snapshot(s), %2 item "
+                                        "hash(es), %3 tag name(s), %4 duplicate item(s) merged")
+                             .arg(decoded.snapshots)
+                             .arg(decoded.hashes)
+                             .arg(decoded.tagNames)
+                             .arg(decoded.merged);
         // Migration 12 ran on the empty library too: fill md5 and upload date of the copied items.
         if (ok)
             ok = store::fillItemColumns(native.db(), &err);
@@ -394,6 +404,16 @@ bool run(const Options &options, Report *report, QString *error)
 
     // Counts, legacy vs native.
     bool checkNative = options.verifyOnly ? nativeExists : true;
+    if (options.verifyOnly && checkNative) {
+        // The rows the tag decode removed at import time are missing in the native library for a
+        // reason: repeat it on a copy in memory to know how many.
+        Connection copy(QStringLiteral(":memory:"), false);
+        store::TagDecodeStats decoded;
+        if (!store::migrate(copy.db(), &err) || !copy.db().transaction() ||
+            !copyRows(legacy.db(), copy.db(), &decodeRemoved, &decoded, &err))
+            return fail(QStringLiteral("The legacy rows could not be checked: %1").arg(err));
+        copy.db().rollback();
+    }
     rep.checkedNative = checkNative;
     {
         std::unique_ptr<Connection> native;
