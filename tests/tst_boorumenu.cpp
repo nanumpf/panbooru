@@ -3117,6 +3117,50 @@ private slots:
         QTRY_COMPARE(category(), QString("character"));
     }
 
+    // G138: the same for the sidebar: the next view for that tag asks again and gets its icon.
+    void failedSidebarTagLookupIsAskedAgain()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        waitForBoorus(*m_backend);
+        WorkspaceController *workspace = m_context->workspace();
+        const QString before = workspace->currentId();
+        workspace->createWorkspace("Icons", false);
+        QTRY_VERIFY(workspace->currentId() != before && workspace->phase() == "ready");
+        const auto asked = [this] {
+            const QList<FakeRequest> requests = m_gelbooru.requests();
+            return std::ranges::count_if(requests, [](const FakeRequest &r) {
+                return r.target.contains("s=tag") && r.target.contains("numbat_artist");
+            });
+        };
+        m_gelbooruTagStatus = 403;
+        workspace->newView("numbat_artist", true, "gelbooru");
+        QObject *root = make("Window { width: 300; height: 900; visible: true\n"
+                             "property int answered: 0\n"
+                             "function lookUp(tag) {\n"
+                             "    SourceController.tagCategories([tag], () => ++answered, 'gelbooru');\n"
+                             "}\n"
+                             "Sidebar { objectName: 'bar'; width: 246; height: 900 } }");
+        QVERIFY(QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(root)));
+        QTRY_VERIFY(asked() > 0);
+        // A lookup after the sidebar's is answered after it.
+        QVERIFY(QMetaObject::invokeMethod(root, "lookUp", Q_ARG(QVariant, "numbat_artist")));
+        QTRY_COMPARE_WITH_TIMEOUT(root->property("answered").toInt(), 1, 20'000);
+
+        m_gelbooruTagStatus = 200;
+        m_gelbooruTags = R"({"tag": [{"id": 8, "name": "numbat_artist", "count": 10, "type": 1}]})";
+        const QString second = workspace->newView("numbat_artist", true, "gelbooru");
+        const auto icon = [&] {
+            QString name;
+            collect(root->findChild<QQuickItem *>("bar"), [&](QQuickItem *i) {
+                if (i->property("progressKnown").isValid() && i->property("id").toString() == second)
+                    name = i->property("iconName").toString();
+            });
+            return name;
+        };
+        QTRY_VERIFY(!icon().isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(icon(), QString("artist"), 15'000);
+    }
+
     void sidebarOffersNoDownloadOfAMultiBooruView()
     {
         QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
@@ -3493,17 +3537,24 @@ private slots:
     void eachViewOpensItsOwnPost_data()
     {
         QTest::addColumn<int>("opened");
-        QTest::newRow("same place in both") << 1;
-        QTest::newRow("another place") << 2;
+        QTest::addColumn<QStringList>("others");
+        const QStringList others{"21", "22", "23", "24"};
+        QTest::newRow("same place in both") << 1 << others;
+        QTest::newRow("another place") << 2 << others;
+        // G133: also when the post open in the closed view is a result of the other view too.
+        QTest::newRow("a post of both views") << 2 << QStringList{"21", "22", "13", "23"};
+        // Then the index stays the same when the views change.
+        QTest::newRow("a post of both views, same place") << 1 << QStringList{"21", "13", "22", "23"};
     }
     void eachViewOpensItsOwnPost()
     {
         QFETCH(int, opened);
+        QFETCH(QStringList, others);
         QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
         waitForBoorus(*m_backend);
         WorkspaceController *workspace = m_context->workspace();
         const QString before = workspace->currentId();
-        workspace->createWorkspace(QString("Views %1").arg(opened), false);
+        workspace->createWorkspace(QString("Views %1").arg(QTest::currentDataTag()), false);
         QTRY_VERIFY(workspace->currentId() != before && workspace->phase() == "ready");
         if (workspace->activeId().isEmpty())
             workspace->startSearch();
@@ -3531,12 +3582,13 @@ private slots:
         QTRY_COMPARE(shownId(), QString("12"));
 
         const QString second = workspace->newView("dog", true);
-        workspace->storeViewPosts(second, {post("21"), post("22"), post("23"), post("24")});
+        workspace->storeViewPosts(second, {post(others[0]), post(others[1]), post(others[2]),
+                                           post(others[3])});
         workspace->chooseView(second);
         QTRY_COMPARE(page->property("posts").toList().first().toMap().value("id").toString(),
                      QString("21"));
         QTRY_VERIFY(!viewer());
-        const QString other = QString::number(21 + opened);
+        const QString other = others[opened];
         workspace->showPost(other);
         QTRY_COMPARE(shownId(), other);
         QTRY_VERIFY(viewer()->property("chromeIn").toBool()

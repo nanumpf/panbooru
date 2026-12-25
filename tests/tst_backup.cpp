@@ -172,7 +172,10 @@ private slots:
             QSettings s(before, QSettings::IniFormat);
             s.setValue("panbooru-row-height", 230);
             s.setValue("quick/advance", false);
-            s.setValue("shortcuts/next", QStringList{"J", "Right"});
+            s.setValue("panbooru-search-pins", QStringList{"rating", "order"});
+            // The system's, copied there by a restore of an older backup (G144).
+            s.setValue("AppleLocale", "xx_XX");
+            s.setValue("NSUserDictionaryReplacementItems", QStringList{"omw"});
         }
         QString backupFolder;
         {
@@ -185,6 +188,8 @@ private slots:
             const QJsonObject saved =
                 QJsonDocument::fromJson(readFile(r.folder + "/settings.json")).object();
             QCOMPARE(saved.value("panbooru-row-height").toInt(), 230);
+            QCOMPARE(saved.keys(),
+                     (QStringList{"panbooru-row-height", "panbooru-search-pins", "quick/advance"}));
             backupFolder = source.dir.path() + "/kept";
             QVERIFY(QDir().rename(r.folder, backupFolder));
         }
@@ -195,9 +200,82 @@ private slots:
         QVERIFY(restoreBackup(backupFolder, fresh.paths(), &after).ok);
         QCOMPARE(after.value("panbooru-row-height").toInt(), 230);
         QCOMPARE(after.value("quick/advance").toBool(), false);
-        QCOMPARE(after.value("shortcuts/next").toStringList(), (QStringList{"J", "Right"}));
+        QCOMPARE(after.value("panbooru-search-pins").toStringList(), (QStringList{"rating", "order"}));
         QCOMPARE(after.value("local/only").toString(), QString("kept"));
     }
+
+    // G144: backups made before then also hold what macOS keeps for every app. Restoring one skips
+    // that, on any system.
+    void restoreSkipsTheSystemsPreferences()
+    {
+        DataDir source;
+        const QString backupFolder = source.dir.path() + "/kept";
+        {
+            auto backend = source.open();
+            QTemporaryDir target;
+            const BackupResult r = runBackup(*backend, target.path());
+            QVERIFY2(r.ok, qPrintable(r.error));
+            QVERIFY(QDir().rename(r.folder, backupFolder));
+        }
+        const QJsonObject own{{"panbooru-row-height", 230},
+                              {"panbooru.volume", "0.5"},
+                              {"quick/advance", "0"},
+                              {"workspace/last", "w"},
+                              {"viewer/notes", false},
+                              {"viewer/favorites/panelWidth", 400},
+                              {"blacklist/collectionsMode", "hide"},
+                              {"searchDownload/template", "%id%"}};
+        QJsonObject all = own;
+        all.insert("AppleLocale", "xx_XX");
+        all.insert("NSUserDictionaryReplacementItems", QJsonArray{"omw"});
+        all.insert("com/apple/sound/beep/volume", 1);
+        all.insert("KeyRepeat", 2);
+        {
+            QFile f(backupFolder + "/settings.json");
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(all).toJson()) > 0);
+        }
+
+        DataDir fresh;
+        QTemporaryDir prefs;
+        QSettings after(prefs.path() + "/after.ini", QSettings::IniFormat);
+        const BackupResult restored = restoreBackup(backupFolder, fresh.paths(), &after);
+        QVERIFY2(restored.ok, qPrintable(restored.error));
+        QStringList keys = after.allKeys();
+        keys.sort();
+        QStringList expected = own.keys();
+        expected.sort();
+        QCOMPARE(keys, expected);
+        QCOMPARE(after.value("panbooru-row-height").toInt(), 230);
+    }
+
+#ifdef Q_OS_MACOS
+    // G144: a backup holds the app's own preferences, not those macOS keeps for every app
+    // (languages, text replacements). Only read here: this app never stored any.
+    void backupLeavesOutTheSystemsPreferences()
+    {
+        const QString organization = QCoreApplication::organizationName();
+        const QString name = QCoreApplication::applicationName();
+        const auto restore = qScopeGuard([&] {
+            QCoreApplication::setOrganizationName(organization);
+            QCoreApplication::setApplicationName(name);
+        });
+        QCoreApplication::setOrganizationName("Panbooru-test");
+        QCoreApplication::setApplicationName("Backup-without-preferences");
+        QVERIFY(QSettings().contains("AppleLocale")); // what must not come along is there
+        DataDir source;
+        auto backend = source.open();
+        QTemporaryDir target;
+        const BackupResult r = runBackup(*backend, target.path());
+        QVERIFY2(r.ok, qPrintable(r.error));
+        const QStringList keys =
+            QJsonDocument::fromJson(readFile(r.folder + "/settings.json")).object().keys();
+        QVERIFY2(keys.isEmpty(),
+                 qPrintable(QString("%1 keys of the system's, AppleLocale %2, text replacements %3")
+                                .arg(keys.size())
+                                .arg(keys.contains("AppleLocale"))
+                                .arg(keys.contains("NSUserDictionaryReplacementItems"))));
+    }
+#endif
 
     void restoreRefusesANonEmptyLibrary()
     {

@@ -21,7 +21,9 @@
 ///   backup.json         {format: "panbooru-backup-1", schemaVersion, createdAt, originals, bytes,
 ///                       coverPreviews}; `originals` and `bytes` leave the previews out
 ///   settings.json       the interface preferences (QSettings: thumbnail size, viewer options,
-///                       shortcuts, ...); restored over the current ones, other keys are kept
+///                       shortcuts, ...); restored over the current ones, other keys are kept.
+///                       Only the app's own: older backups made on macOS also hold the system's
+///                       preferences, which a restore skips
 /// Derivatives, credentials and the cache are not part of it: images are
 /// regenerated lazily and the user re-enters their Gelbooru credentials once.
 ///
@@ -93,9 +95,11 @@ private:
 BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths,
                            QSettings *settings = nullptr);
 
-/// Every key of `settings` as JSON (values converted with QJsonValue::fromVariant).
+/// The app's own keys of `settings` as JSON (values converted with QJsonValue::fromVariant). They
+/// are known by their prefix, listed in backup.cpp: a preference with a new prefix must be added
+/// there, or backups leave it out.
 QJsonObject exportSettings(const QSettings &settings);
-/// Writes the keys of `values` into `settings` (other keys stay).
+/// Writes the app's own keys of `values` into `settings` (other keys stay).
 void importSettings(QSettings &settings, const QJsonObject &values);
 
 /// Checks that `backupFolder` is a backup this build can restore (description, schema version,

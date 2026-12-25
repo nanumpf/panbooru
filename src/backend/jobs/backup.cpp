@@ -17,6 +17,7 @@
 #include <QSqlQuery>
 #include <QTimer>
 #include <QUuid>
+#include <algorithm>
 #include <memory>
 
 namespace panbooru::backend::jobs
@@ -160,7 +161,9 @@ void BackupService::backup(const QString &destination, QObject *context,
     m_cancel = false;
     backend().setMaintenance(true); // writes are refused from here on
     // Preferences are read here, on the GUI thread; the pool only writes the file.
-    const QJsonObject settings = exportSettings(*m_settings());
+    const std::unique_ptr<QSettings> source = m_settings();
+    source->setFallbacksEnabled(false); // on macOS they are the preferences of the whole system
+    const QJsonObject settings = exportSettings(*source);
 
     auto finish = [this, folder, reply](BackupResult r) {
         r.folder = folder;
@@ -305,10 +308,26 @@ BackupResult inspectBackup(const QString &backupFolder)
     return info;
 }
 
+namespace
+{
+/// A preference of the app's own. On macOS the app's preferences can hold others too: the system's,
+/// which a restore copied there from backups that still included them.
+bool isOwnSetting(const QString &key)
+{
+    static const QStringList own{
+        QStringLiteral("panbooru-"),  QStringLiteral("panbooru."), QStringLiteral("quick/"),
+        QStringLiteral("workspace/"), QStringLiteral("viewer/"),   QStringLiteral("blacklist/"),
+        QStringLiteral("searchDownload/")};
+    return std::ranges::any_of(own, [&](const QString &prefix) { return key.startsWith(prefix); });
+}
+} // namespace
+
 QJsonObject exportSettings(const QSettings &settings)
 {
     QJsonObject out;
     for (const QString &key : settings.allKeys()) {
+        if (!isOwnSetting(key))
+            continue;
         const QJsonValue v = QJsonValue::fromVariant(settings.value(key));
         if (!v.isNull() && !v.isUndefined())
             out.insert(key, v);
@@ -318,8 +337,10 @@ QJsonObject exportSettings(const QSettings &settings)
 
 void importSettings(QSettings &settings, const QJsonObject &values)
 {
-    for (auto it = values.begin(); it != values.end(); ++it)
-        settings.setValue(it.key(), it.value().toVariant());
+    for (auto it = values.begin(); it != values.end(); ++it) {
+        if (isOwnSetting(it.key()))
+            settings.setValue(it.key(), it.value().toVariant());
+    }
     settings.sync();
 }
 

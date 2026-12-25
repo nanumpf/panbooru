@@ -69,6 +69,10 @@ ComboBox {
     }
 
     popup: Popup {
+        id: list
+        // Android Back closes it (Escape already does).
+        onOpened: if (Shell.touch) Layers.push(list, () => list.close())
+        onClosed: Layers.remove(list)
         y: root.height + 4
         width: root.width
         padding: 6
