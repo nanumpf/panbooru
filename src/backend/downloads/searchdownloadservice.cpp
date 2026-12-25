@@ -487,17 +487,30 @@ void SearchDownloadService::act(const QString &id, const QString &from, const QS
                                 Reply reply, bool kickAfter)
 {
     auto moved = std::make_shared<bool>(false);
-    backend().db().run([id, from, to, moved](
-                           QSqlDatabase &db) { *moved = setState(db, id, from, to, {}, nowMs()); },
-                       this,
-                       [this, id, moved, reply, kickAfter] {
-                           if (*moved) {
-                               changed();
-                               if (kickAfter)
-                                   kick();
-                           }
-                           replyView(id, reply);
-                       });
+    auto unstored = std::make_shared<bool>(false);
+    // A run that is being paused stops either way, and stores its state itself (stopRun).
+    const bool stops = running(id);
+    backend().db().run(
+        [id, from, to, moved, unstored](QSqlDatabase &db) {
+            *moved = setState(db, id, from, to, {}, nowMs());
+            if (*moved)
+                return;
+            const auto row = readDownload(db, id);
+            *unstored = row && from.split(u'|').contains(row->state);
+        },
+        this,
+        [this, id, moved, unstored, stops, reply, kickAfter] {
+            if (*unstored && !stops) {
+                reply(Result::notStored());
+                return;
+            }
+            if (*moved) {
+                changed();
+                if (kickAfter)
+                    kick();
+            }
+            replyView(id, reply);
+        });
 }
 
 void SearchDownloadService::withRow(const QString &id,
@@ -617,6 +630,10 @@ void SearchDownloadService::retrySkipped(const QString &id, Reply reply)
         backend().db().run(
             [id, queued](QSqlDatabase &db) { *queued = queueSkipped(db, id, nowMs()); }, this,
             [this, id, queued, reply] {
+                if (*queued < 0) {
+                    reply(Result::notStored());
+                    return;
+                }
                 if (*queued > 0) {
                     changed();
                     kick();

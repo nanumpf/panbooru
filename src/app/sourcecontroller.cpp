@@ -288,6 +288,7 @@ int SourceController::tagCategories(const QStringList &names, const QJSValue &ca
                                   {"code", r.code},
                                   {"categories", categories},
                                   {"tags", tags},
+                                  {"unanswered", r.data.toObject().value("unanswered").toArray().toVariantList()},
                                   {"data", QVariantMap{{"tags", tags}}}};
             const QJSValue result = cb.call({engine->toScriptValue(out)});
             if (result.isError())

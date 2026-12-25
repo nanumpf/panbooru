@@ -84,7 +84,8 @@ bool commitBatch(QSqlDatabase &db, const QString &downloadId, qint64 cursor, std
 /// clears it). False when the row was in none of them.
 bool setState(QSqlDatabase &db, const QString &id, const QString &from, const QString &to,
               const QString &error, qint64 now);
-/// `skipped` files become `retry`, the row `queued` in phase `skipped`. Returns how many.
+/// `skipped` files become `retry`, the row `queued` in phase `skipped`. Returns how many,
+/// -1 when it could not be stored (nothing has changed then).
 int queueSkipped(QSqlDatabase &db, const QString &id, qint64 now);
 /// The walk ended: a `running` row's `skipped` files become `retry` and the row stays `running`
 /// in phase `skipped`. Returns how many (0 changes nothing), -1 when it could not be stored: call it

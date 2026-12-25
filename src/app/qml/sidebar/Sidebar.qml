@@ -97,7 +97,8 @@ Item {
                     if (!root || !r.ok) // it went away, or failed: the next view or edit asks again
                         return;
                     const next = Object.assign({}, root.categories);
-                    for (const n of names)
+                    // A name without an answer is asked for again by the next view or edit.
+                    for (const n of names.filter(n => r.unanswered.indexOf(n) < 0))
                         next[root.categoryKey(booru, n)] = r.categories[n] || "general";
                     root.categories = next;
                 }, booru);

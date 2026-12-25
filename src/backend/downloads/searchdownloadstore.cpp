@@ -252,18 +252,22 @@ bool setState(QSqlDatabase &db, const QString &id, const QString &from, const QS
 
 int queueSkipped(QSqlDatabase &db, const QString &id, qint64 now)
 {
+    library::Transaction tx(db);
     QSqlQuery q(db);
-    run(db,
-        QStringLiteral("update search_download_files set state = 'retry', error = null where download_id = ? "
-                       "and state = 'skipped'"),
-        {id}, &q);
+    if (!run(db,
+             QStringLiteral("update search_download_files set state = 'retry', error = null where download_id = ? "
+                            "and state = 'skipped'"),
+             {id}, &q))
+        return -1;
     const int count = q.numRowsAffected();
-    if (count > 0)
-        run(db,
-            QStringLiteral("update search_downloads set state = 'queued', phase = 'skipped', error = null, "
-                           "updated_at = ? where id = ?"),
-            {now, id});
-    return count;
+    if (count > 0 &&
+        !run(db,
+             QStringLiteral("update search_downloads set state = 'queued', phase = 'skipped', error = null, "
+                            "updated_at = ? where id = ?"),
+             {now, id}))
+        return -1;
+    q.finish();
+    return tx.commit() ? count : -1;
 }
 
 int beginRetryPass(QSqlDatabase &db, const QString &id, qint64 now)

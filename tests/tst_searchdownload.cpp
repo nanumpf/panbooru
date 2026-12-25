@@ -1358,6 +1358,76 @@ private slots:
         QVERIFY(!viewOf(*b, id).value("error").toString().isEmpty());
     }
 
+    // G147: `Retry skipped` that can't be stored says so and can be pressed again.
+    void unstoredRetrySkippedKeepsTheSkipped()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 2;
+        FakeFetcher *fake = install(*b, up);
+        fake->mediaHandler = [](const QUrl &url) {
+            const int id = idOf(url);
+            return id == 1001 ? std::optional<QByteArray>()
+                              : std::optional<QByteArray>(jobstest::mediaBytes(id));
+        };
+        service(*b)->setRetryDelayMs(1);
+        const QString folder = m_out.path() + "/unstored-retry-skipped";
+        const QString id = create(*b, request(folder));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        fake->mediaHandler = [](const QUrl &url) {
+            return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
+        };
+        // The files are taken back, then the row is refused.
+        execSql(*b, "create trigger disk_full before update on search_downloads when old.state = "
+                    "'done' begin select raise(fail, 'database or disk is full'); end");
+        QCOMPARE(runOn(*b, &SearchDownloadService::retrySkipped, id).code, QString("INTERNAL"));
+        QCOMPARE(stateOf(*b, id), QStringLiteral("done"));
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 1);
+        execSql(*b, "drop trigger disk_full");
+        QVERIFY(runOn(*b, &SearchDownloadService::retrySkipped, id).ok);
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(folder + "/1001.jpg"), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 0);
+    }
+
+    // The same for the other buttons of a download nothing runs.
+    void unstoredActionsAreErrors_data()
+    {
+        QTest::addColumn<QString>("state");
+        QTest::newRow("pause") << "queued";
+        QTest::newRow("resume") << "paused";
+        QTest::newRow("retry") << "failed";
+    }
+
+    void unstoredActionsAreErrors()
+    {
+        QFETCH(QString, state);
+        const auto method = state == "queued"   ? &SearchDownloadService::pause
+                            : state == "paused" ? &SearchDownloadService::resume
+                                                : &SearchDownloadService::retry;
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 1;
+        install(*b, up);
+        const QString id = create(*b, request(m_out.path() + "/unstored-act-" + state));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        execSql(*b, "update search_downloads set state = '" + state + "'");
+        execSql(*b, "create trigger disk_full before update on search_downloads begin select "
+                    "raise(fail, 'database or disk is full'); end");
+        QCOMPARE(runOn(*b, method, id).code, QString("INTERNAL"));
+        QCOMPARE(stateOf(*b, id), state);
+        execSql(*b, "drop trigger disk_full");
+        QVERIFY(runOn(*b, method, id).ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QString(state == "queued" ? "paused" : "done"),
+                                  10000);
+        // A button that no longer fits (pressed twice) is no error.
+        QVERIFY(runOn(*b, method, id).ok);
+    }
+
     // G148: a batch whose progress can't be stored doesn't leave the row "running" with nothing
     // running it: once the library takes writes again, it goes on or shows an error.
     void unstoredProgressDoesNotStrandTheDownload()
@@ -1432,8 +1502,9 @@ private slots:
             QVERIFY(QDir(folder).removeRecursively());
         if (waits) {
             QTRY_COMPARE(fake->downloads.size(), 3);
-            runOn(*b, action == "pause" ? &SearchDownloadService::pause
-                                        : &SearchDownloadService::cancel, id);
+            // It stops all the same, so neither is an error.
+            QVERIFY(runOn(*b, action == "pause" ? &SearchDownloadService::pause
+                                                : &SearchDownloadService::cancel, id).ok);
         }
         if (action == "cancel") // deleted in a transaction, which takes the notes back as well
             QCOMPARE(stateOf(*b, id), QStringLiteral("running"));
