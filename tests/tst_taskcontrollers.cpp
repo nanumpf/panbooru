@@ -93,19 +93,24 @@ private slots:
         QSignalSpy started(&imports, &ImportsController::started);
         QSignalSpy startFailed(&imports, &ImportsController::startFailed);
         imports.start({{"destination", "album"}, {"source", "favorites"}, {"query", ""}, {"albumId", albumId}});
+        // Queued behind the create on the writer, before any claim. (Unpaused, this empty import could
+        // finish between two reads of the list and never be seen.)
+        imports.pauseAll();
         QTRY_VERIFY(started.count() + startFailed.count() == 1);
         QCOMPARE(startFailed.count(), 0);
         const QString id = started.first().at(0).toMap().value("id").toString();
         QVERIFY(!id.isEmpty());
+
+        QTRY_COMPARE(imports.rowCount(), 1);
+        QVERIFY(imports.finished().isEmpty());
 
         // A list refresh arrives from the backend signal alone: nothing here calls refresh().
         const int before = updated.count();
         emit t.backend->changed("imports");
         QTRY_VERIFY(updated.count() > before);
 
-        // The import either finished (and was reported once) or is still listed.
-        QTRY_VERIFY(imports.rowCount() == 1 || !imports.finished().isEmpty() ||
-                    jobs.tasks().value("completed").toBool());
+        QCOMPARE(imports.rowCount(), 1);
+        QVERIFY(imports.finished().isEmpty());
 
         imports.start({{"destination", "bogus"}});
         QTRY_COMPARE(startFailed.count(), 1);
