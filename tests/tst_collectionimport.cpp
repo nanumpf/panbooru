@@ -1,9 +1,11 @@
+#include "backend/jobs/backup.h"
 #include "backend/jobs/collectionimportservice.h"
 #include "backend/source/booruregistry.h"
 #include "backend/source/gelbooruclient.h"
 #include "svccall.h"
 #include "jobsfakes.h"
 #include "heldsecretstore.h"
+#include "store/dbthread.h"
 
 #include <QtTest>
 
@@ -63,6 +65,40 @@ class TstCollectionImport : public QObject
                 return;
             }
         QFAIL("unknown booru");
+    }
+    /// Gives every saved item without a file a ready original on disk; their relative paths.
+    static QStringList storeOriginals(Backend &b)
+    {
+        QStringList paths;
+        b.db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.exec("select id from saved_items where media_id is null");
+            QStringList items;
+            while (q.next())
+                items.append(q.value(0).toString());
+            for (const QString &item : std::as_const(items)) {
+                const QString path = "originals/" + item + ".jpg";
+                QFile file(b.paths().root + "/" + path);
+                if (!file.open(QIODevice::WriteOnly) || file.write(item.toUtf8()) < 0)
+                    qFatal("cannot write %s", qPrintable(path));
+                if (!q.exec(QString("insert into media_objects (id, content_hash, relative_path, mime, "
+                                    "byte_size, state) values ('m%1', '%1', '%2', 'image/jpeg', %3, "
+                                    "'ready')")
+                                .arg(item, path)
+                                .arg(item.size())) ||
+                    !q.exec(QString("update saved_items set media_id = 'm%1' where id = '%1'").arg(item)))
+                    qFatal("%s", qPrintable(q.lastError().text()));
+                paths.append(path);
+            }
+        });
+        return paths;
+    }
+    static int filesOnDisk(const QString &root, const QStringList &paths)
+    {
+        int n = 0;
+        for (const QString &path : paths)
+            n += QFileInfo::exists(root + "/" + path);
+        return n;
     }
     static FetchHandler searchHandler(int total)
     {
@@ -931,6 +967,122 @@ private slots:
         const QString id = create(*backend, importBody("favorite", "gelbooru"));
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
         QVERIFY(!fake->requests.isEmpty());
+    }
+
+    // G115: unfavoriting a whole search is one removal (docs/spec/Panbooru-UI-Decisions.md section
+    // 26): no original goes before the undo time is over, and one undo restores every post.
+    void wholeSearchRemovalIsOneUndo()
+    {
+        DataDir data;
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, searchHandler(25)); // two pages
+        fake->holdMedia = true;
+        const QString add = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, add), QString("succeeded"), 10000);
+        const QStringList originals = storeOriginals(*backend);
+        QCOMPARE(originals.size(), 25);
+
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("operation", "remove");
+        const QString removal = create(*backend, body);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, removal), QString("succeeded"), 10000);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 0);
+
+        const QString undo = svc::currentRemoval(*backend);
+        QVERIFY(!undo.isEmpty());
+        QCOMPARE(filesOnDisk(backend->paths().root, originals), 25);
+        QVERIFY(svc::undoRemoval(*backend, undo).ok);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 25);
+        QCOMPARE(scalar(*backend, "select count(*) from media_objects").toInt(), 25);
+        QCOMPARE(filesOnDisk(backend->paths().root, originals), 25);
+    }
+
+    // G116: writes are blocked while a backup runs (docs/NATIVE-PLAN.md section 9), also the page
+    // of an import that was asked for before it started: the backup has every original its
+    // database names, and the page is applied afterwards.
+    void pageInFlightWaitsForTheBackup()
+    {
+        DataDir data;
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, searchHandler(20));
+        fake->holdMedia = true;
+        const QString add = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, add), QString("succeeded"), 10000);
+        const QStringList originals = storeOriginals(*backend);
+        QCOMPARE(originals.size(), 20);
+        QVERIFY(QDir().mkpath(backend->paths().originals() + "/many"));
+        for (int i = 0; i < 500; ++i) { // the copy takes a while
+            QFile file(backend->paths().originals() + QString("/many/%1.bin").arg(i));
+            QVERIFY(file.open(QIODevice::WriteOnly) && file.write("bytes") > 0);
+        }
+
+        fake->hold = true;
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("operation", "remove");
+        const QString removal = create(*backend, body);
+        QTRY_COMPARE(fake->pending.size(), 1);
+
+        int keptUntilTheEnd = -1;
+        connect(backend.get(), &Backend::maintenanceChanged, this, [&](bool on) {
+            if (!on)
+                keptUntilTheEnd = filesOnDisk(backend->paths().root, originals);
+        });
+        QTemporaryDir target;
+        std::optional<jobs::BackupResult> backup;
+        backend->service<jobs::BackupService>()->backup(
+            target.path(), backend.get(), [&](const jobs::BackupResult &r) { backup = r; });
+        QVERIFY(backend->inMaintenance());
+        fake->hold = false;
+        fake->flush(); // applied, if at all, behind the copy of the database
+        QTRY_VERIFY_WITH_TIMEOUT(backup.has_value(), 15000);
+        QVERIFY2(backup->ok, qPrintable(backup->error));
+        QCOMPARE(keptUntilTheEnd, 20);
+
+        QStringList named;
+        {
+            QSqlDatabase db = panbooru::store::openConnection(backup->folder + "/library.sqlite",
+                                                              "g116", true);
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select relative_path from media_objects"));
+            while (q.next())
+                named.append(q.value(0).toString());
+        }
+        QSqlDatabase::removeDatabase("g116");
+        QCOMPARE(named.size(), 20);
+        QCOMPARE(filesOnDisk(backup->folder, named), 20);
+
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, removal), QString("succeeded"), 10000);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 0);
+    }
+
+    // G119: an import whose claim cannot be stored (the disk is full) leaves the database thread
+    // free for everything else.
+    void claimThatCannotBeStoredDoesNotBlockTheDatabase()
+    {
+        DataDir data;
+        auto backend = data.open();
+        install(*backend, searchHandler(5));
+        exec(*backend, "create trigger disk_full before update on collection_imports "
+                       "when new.state = 'leased' "
+                       "begin select raise(fail, 'database or disk is full'); end");
+        const QString id = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QVERIFY(!id.isEmpty());
+        QCoreApplication::processEvents(); // the queued claim
+
+        bool answered = false;
+        backend->db().run([](QSqlDatabase &) {}, this, [&answered] { answered = true; });
+        const bool inTime = QTest::qWaitFor([&] { return answered; }, 5000);
+        // There is room again. From here, since the database thread may be stuck.
+        {
+            QSqlDatabase db =
+                panbooru::store::openConnection(backend->paths().database(), "g119");
+            QSqlQuery q(db);
+            for (int tries = 0; tries < 20 && !q.exec("drop trigger disk_full"); ++tries) {
+            }
+        }
+        QSqlDatabase::removeDatabase("g119");
+        QTRY_VERIFY_WITH_TIMEOUT(answered, 10000);
+        QVERIFY2(inTime, "The database thread did not answer while the claim could not be stored");
     }
 };
 

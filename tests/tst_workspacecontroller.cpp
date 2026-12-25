@@ -289,6 +289,37 @@ private slots:
         QCOMPARE(workspace.closedCount(), 0);
     }
 
+    // G123: closed tabs do not keep the workspace from being saved. The notice asks to search again
+    // in the longest views, which does not reach them, and nothing in the app empties their list.
+    void closedLongTabsDoNotStopSaving()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        QSignalSpy notices(&workspace, &WorkspaceController::notice);
+        QStringList tags;
+        for (int i = 0; i < 40; ++i)
+            tags.append(QStringLiteral("a_tag_of_usual_size_%1").arg(i));
+        QVariantList many = posts(0, 900);
+        for (QVariant &post : many) {
+            QVariantMap map = post.toMap();
+            map.insert("tags", tags);
+            post = map;
+        }
+        for (int i = 0; i < 10; ++i) {
+            const QString id = workspace.newView(QStringLiteral("long_%1").arg(i));
+            workspace.storePosts(many);
+            workspace.removeView(id);
+        }
+        workspace.newView("last");
+        workspace.storePosts(posts(0, 5));
+        workspace.flushCheckpoint();
+        QTRY_VERIFY(stored(tb).contains("last") || !notices.isEmpty());
+        QCOMPARE(notices.value(0).value(0).toString(), QString());
+        QVERIFY(!workspace.saveFailed());
+        QCOMPARE(stored(tb).value("last").size(), 5);
+    }
+
     // Shell drops its forward steps on historyChanged, so scrolling or opening a post must not
     // announce a history that stayed the same.
     void historyIsAnnouncedOnlyWhenItChanged()
