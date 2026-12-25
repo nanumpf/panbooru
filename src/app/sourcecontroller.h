@@ -72,7 +72,8 @@
 ///
 /// Saved-search probe of the applied query (the Library controllers own the full CRUD):
 ///   matchSaved(payload) -> token; savedMatchFinished(token, ok, matched, id, bookmarkLabel)
-///   saveSearch(payload) -> saveSearchFinished(ok, code, conflict, id, bookmarkLabel)
+///   saveSearch(payload) -> saveSearchFinished(ok, code, conflict, id, bookmarkLabel); on a
+///       conflict `id` is the search already saved
 ///   deleteSavedSearch(id) -> deleteSavedFinished(id, ok)
 class SourceController : public QObject, public panbooru::app::BackendClient
 {

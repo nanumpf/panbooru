@@ -97,6 +97,55 @@ private slots:
         QCOMPARE(second.fetcher->fetches, 0);
     }
 
+    // G107: a purged item's ref still shows the post, from upstream; in a safe workspace only
+    // when the post was handed out as General.
+    void purgedItemIsServedFromUpstream()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/gone.png";
+        const QString preview = "https://img.example/thumbnails/aa/bb/gone.jpg";
+        env.fetcher->files[url] = encode(gradient(1000, 500), "png");
+        env.fetcher->files[preview] = encode(gradient(200, 100), "jpg");
+        const auto purge = [&](const QString &item) {
+            env.backend->db().runBlocking([&](QSqlDatabase &c) {
+                RemoteMedia::rememberItem(c, item, "gelbooru", {url, preview},
+                                          QDateTime::currentMSecsSinceEpoch());
+            });
+        };
+        QCOMPARE(derive(env, "i:gone", Recipe::Thumb).code, QString("NOT_FOUND"));
+        purge("gone");
+        purge("safe");
+        const auto thumb = derive(env, "i:gone", Recipe::Thumb);
+        QVERIFY2(thumb.ok, qPrintable(thumb.code + thumb.error));
+        QCOMPARE(sizeOf(thumb.path), QSize(200, 100)); // the upstream preview
+        QCOMPARE(sizeOf(derive(env, "i:gone", Recipe::Display).path), QSize(1000, 500));
+        env.backend->ratings().rememberRef("i:gone", "explicit");
+        env.backend->ratings().rememberRef("i:safe", "general");
+        env.backend->setSafeMode(true);
+        QCOMPARE(derive(env, "i:unknown", Recipe::Thumb).code, QString("NOT_FOUND"));
+        QCOMPARE(derive(env, "i:gone", Recipe::Display).code, QString("NOT_FOUND"));
+        QVERIFY(derive(env, "i:safe", Recipe::Display).ok);
+        env.backend->setSafeMode(false);
+    }
+
+    // G107: with the booru an item was saved from removed, its file comes from another booru whose
+    // post of it was shown.
+    void purgedItemIsServedFromAnAddedBooru()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/copy.png";
+        env.fetcher->files[url] = encode(gradient(1000, 500), "png");
+        env.backend->db().runBlocking([&](QSqlDatabase &c) {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            RemoteMedia::rememberItem(c, "x", "a-removed.org", {"https://gone.example/a.png", {}}, now);
+            RemoteMedia::rememberItem(c, "x", "gelbooru", {url, {}}, now);
+            RemoteMedia::rememberItem(c, "xy", "gelbooru", {"https://gone.example/b.png", {}}, now);
+        });
+        const auto shown = derive(env, "i:x", Recipe::Display);
+        QVERIFY2(shown.ok, qPrintable(shown.code + shown.error));
+        QCOMPARE(sizeOf(shown.path), QSize(1000, 500));
+    }
+
     void neverUpscales()
     {
         Env env(newDir());

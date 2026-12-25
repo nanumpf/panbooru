@@ -142,7 +142,9 @@ pill; clicking the pill shows that post in place for as long as the page stays o
 click anywhere else on the tile opens the viewer as on any tile, blurred with its card (see
 Viewer). The search field shows no count of blurred posts: the blurred tiles already show it.
 Selection, drag, album and favorite actions work on blurred tiles as usual. Covers: a blurred
-post used as a cover is drawn blurred on album cards and the sidebar thumbnail.
+post used as a cover is drawn blurred on album cards and the sidebar thumbnail. So is a cover image
+whose post left the library, while the blacklist has any entry: its tags are gone, so nothing says it
+does not match.
 
 Collections use the current lists (they are matched locally on every load, and have no upstream
 positions to keep stable).
@@ -161,7 +163,8 @@ details and tag panel stay readable, so the owner can see why it matched.
 card's Next) skip posts that are blurred, so moving through an album never lands on one. The
 viewer stops on a blurred post only when it was opened explicitly: a plain click on that tile,
 or a post opened by id. A post already shown with Show on the page is no longer
-blurred, so it is not skipped. With Hide the posts are not in the list at all; with Show they
+blurred, so it is not skipped. When the open post is removed or unfavorited, the viewer moves on past
+blurred posts too, and closes when only those are left. With Hide the posts are not in the list at all; with Show they
 appear as usual.
 
 ## Behavior and rules

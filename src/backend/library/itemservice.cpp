@@ -1,6 +1,7 @@
 #include "itemservice.h"
 
 #include "backend/library/albumservice.h"
+#include "backend/library/coverstate.h"
 #include "backend/media/mediaref.h"
 #include "itemjson.h"
 #include "removal.h"
@@ -65,6 +66,7 @@ SaveRequest parseSaveRequest(const QJsonValue &bodyValue)
         return req;
     }
     const QJsonObject body = bodyValue.toObject();
+    req.copyUrl = body.value(QLatin1String("copyUrl")).toString();
     const QString itemId = body.value(QLatin1String("itemId")).toString();
     const QString mediaRef = body.value(QLatin1String("mediaRef")).toString();
     const bool hasRemoteId =
@@ -78,9 +80,11 @@ SaveRequest parseSaveRequest(const QJsonValue &bodyValue)
     if (!mediaRef.isEmpty() && fileUrl.isEmpty()) {
         const MediaRef ref = MediaRef::parse(mediaRef);
         if (ref.kind == MediaRef::Kind::Item) {
-            req.valid = true;
             req.itemId = ref.itemId;
-            return req;
+            if (!hasRemoteId) {
+                req.valid = true;
+                return req;
+            }
         }
         if (ref.kind == MediaRef::Kind::Remote) {
             // Legacy refs carry the URL; hashed ones were resolved by the caller (withFileUrl).
@@ -114,12 +118,15 @@ SaveRequest parseSaveRequest(const QJsonValue &bodyValue)
     if (m.fileSize && *m.fileSize < 0)
         m.fileSize.reset();
     m.postedAt = optionalNumber(body, "postedAt");
-    if (!validMetadata(m)) {
+    // An item's file is known from the item, or from what it left (resolveSaveRequest).
+    if (req.itemId.isEmpty() && !validMetadata(m)) {
         req.error = QStringLiteral("Post metadata is invalid");
         return req;
     }
     req.valid = true;
     req.metadata = m;
+    if (req.itemId.isEmpty())
+        req.copyUrl = m.fileUrl;
     return req;
 }
 
@@ -151,7 +158,20 @@ bool resolveSaveRequest(QSqlDatabase &db, const SaveRequest &request, PostMetada
         *out = request.metadata;
         return true;
     }
-    return metadataFromItem(db, request.itemId, out);
+    if (metadataFromItem(db, request.itemId, out))
+        return true;
+    // Purged since the post was shown: saved from the post, as if it had never been in the library.
+    // The item may have been another booru's post of the same file: only the URLs of this one's.
+    PostMetadata metadata = request.metadata;
+    const RemoteMedia::ItemUrls purged =
+        RemoteMedia::purged(db, request.itemId).value(metadata.source);
+    metadata.fileUrl = purged.fileUrl;
+    if (metadata.previewUrl.isEmpty())
+        metadata.previewUrl = purged.previewUrl;
+    if (!validMetadata(metadata))
+        return false;
+    *out = metadata;
+    return true;
 }
 
 bool isSafeSaveRequest(QSqlDatabase &db, const QJsonValue &body)
@@ -159,7 +179,7 @@ bool isSafeSaveRequest(QSqlDatabase &db, const QJsonValue &body)
     const SaveRequest request = parseSaveRequest(body);
     if (!request.valid)
         return false;
-    if (!request.itemId.isEmpty())
+    if (!request.itemId.isEmpty() && RemoteMedia::purged(db, request.itemId).isEmpty())
         return isSafeItem(db, request.itemId);
     return core::isSafeRating(request.metadata.rating);
 }
@@ -194,6 +214,8 @@ void ItemService::addFavorite(const QJsonObject &body, Reply reply)
                 return;
             }
             out->saved = saveFavorite(db, meta, QDateTime::currentMSecsSinceEpoch());
+            if (out->saved.ok)
+                restartOriginal(db, out->saved.itemId, save.copyUrl);
             out->remoteId = core::PostKey{meta.source, meta.remoteId}.toString();
         },
         this,
@@ -321,10 +343,17 @@ void ItemService::currentRemoval(Reply reply)
 {
     auto id = std::make_shared<QString>();
     auto released = std::make_shared<QStringList>();
+    // A backup copies the originals it has listed: an expired removal is purged after it.
+    const bool purge = !backend().inMaintenance();
+    const DataPaths paths = backend().paths();
     backend().db().run(
-        [id, released](QSqlDatabase &db) {
-            *released = expireRemovals(db, QDateTime::currentMSecsSinceEpoch());
-            *id = openRemoval(db);
+        [id, released, purge, paths](QSqlDatabase &db) {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            if (purge) {
+                *released = expireRemovals(db, now);
+                collection::releaseUnreferencedCoverPreviews(db, paths); // of a deleted album
+            }
+            *id = openRemoval(db, now);
         },
         this,
         [this, id, released, reply] {

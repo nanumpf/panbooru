@@ -92,6 +92,9 @@ Parsed parse(const QString &id)
     } else if (path.startsWith(QLatin1String("library/originals/"))) {
         p.ref = MediaRef::item(path.mid(18));
         p.ok = path.size() > 18;
+    } else if (path.startsWith(QLatin1String("library/cover-previews/"))) {
+        p.ref = MediaRef::cover(path.mid(23));
+        p.ok = path.size() > 23;
     }
     for (const QString &part : query.split(QLatin1Char('&'), Qt::SkipEmptyParts))
         if (part.startsWith(QLatin1String("recipe=")))
@@ -252,7 +255,7 @@ public:
           m_requested(requested), m_parsed(parse(m_id))
     {
         // The service and QML live on the backend (GUI) thread; the reader may call us elsewhere.
-        moveToThread(m_backend->thread());
+        moveToThread(backend->thread());
         if (!m_parsed.ok) {
             fail(QStringLiteral("path not allowed"));
             return;
@@ -290,7 +293,7 @@ public:
         QMetaObject::invokeMethod(
             this,
             [this] {
-                if (m_request)
+                if (m_request && m_backend)
                     if (auto *svc = m_backend->service<DerivativeService>())
                         svc->cancel(m_request);
                 fail(QStringLiteral("cancelled"));
@@ -303,7 +306,7 @@ private:
     {
         if (m_flag->load() || m_finished)
             return;
-        auto *svc = m_backend->service<DerivativeService>();
+        auto *svc = m_backend ? m_backend->service<DerivativeService>() : nullptr;
         if (!svc) {
             fail(QStringLiteral("media service unavailable"));
             return;
@@ -395,7 +398,9 @@ private:
         emit finished();
     }
 
-    panbooru::backend::Backend *m_backend;
+    /// Null once the backend is gone: calls queued to this response (at quit, a cancel) can still
+    /// run after it. Read on the GUI thread only.
+    QPointer<panbooru::backend::Backend> m_backend;
     QObject *m_hub;
     QThreadPool *m_pool;
     std::atomic<int> *m_sequence;

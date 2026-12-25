@@ -15,9 +15,10 @@ namespace panbooru::backend::library
 /// collections service writes the same rows when it deletes an album or removes an album item
 /// (via `recordHold`), and `undoRemoval` restores both kinds directly in SQL.
 ///
-/// None of these open a transaction: wrap the calls in one (`Transaction`) where atomicity matters.
-/// Paths returned are `media_objects.relative_path` values (relative to DataPaths::root); hand them
-/// to `releaseFiles` after the transaction committed.
+/// `recordHold` and `unretainedPaths` open no transaction: wrap the calls in one (`Transaction`)
+/// where atomicity matters. Paths returned are `media_objects.relative_path` values (relative to
+/// DataPaths::root); hand them to `releaseFiles` only once the outermost transaction committed: after
+/// a failed commit the rows still name the files.
 
 constexpr qint64 kRemovalHoldMs = 60'000;
 
@@ -29,10 +30,11 @@ struct HeldMembership {
     int imported = 0;
 };
 
-/// The open removal's id, or an empty string.
-QString openRemoval(QSqlDatabase &db);
+/// The id of the removal that can still be undone at `now`, or an empty string.
+QString openRemoval(QSqlDatabase &db, qint64 now);
 
-/// Drops removals whose hold ended and purges items nothing references any more.
+/// Drops removals whose hold ended and purges items nothing references any more. Returns files to
+/// release, none when the purge could not be stored. Runs in its own transaction.
 QStringList expireRemovals(QSqlDatabase &db, qint64 now);
 
 /// Records `entries` as THE open removal (replacing the previous one). `album`: the row of a
@@ -52,8 +54,13 @@ struct UndoResult {
 UndoResult undoRemoval(QSqlDatabase &db, const QString &actionId, qint64 now);
 
 /// Purges items that are in no favorite and no album: jobs, snapshot and item rows, and the media
-/// row when nothing else uses it. Returns the media files to delete.
+/// row when nothing else uses it. Their upstream URLs stay known (RemoteMedia::rememberItem).
+/// Returns the media files to delete.
 QStringList unretainedPaths(QSqlDatabase &db, const QStringList &itemIds);
+
+/// As `unretainedPaths`, for memberships that are taken back without a removal of their own: items
+/// the open removal holds stay, so that its undo still finds them.
+QStringList unheldPaths(QSqlDatabase &db, const QStringList &itemIds);
 
 /// Deletes the files (relative paths; absolute or `..` paths are ignored) under `root`.
 void releaseFiles(const QString &root, const QStringList &relativePaths);

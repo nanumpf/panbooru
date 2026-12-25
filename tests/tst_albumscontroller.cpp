@@ -100,6 +100,30 @@ private slots:
         QCOMPARE(albumName(albums.albums().first()), QString("Faves"));
     }
 
+    // G99: the album of a refused import goes away without closing the undo of a removal before it.
+    void refusedImportKeepsTheOpenRemoval()
+    {
+        TestBackend tb;
+        AlbumsController albums(tb.backend.get());
+        const QString item = makeItem(tb, "101", "a.jpg");
+        using panbooru::backend::library::ItemService;
+        QVERIFY(tb.run(&ItemService::removeFavorite, item).ok);
+        const auto openRemoval = [&] {
+            return tb.run(&ItemService::currentRemoval).data.toObject().value("removalId").toString();
+        };
+        const QString open = openRemoval();
+        QVERIFY(!open.isEmpty());
+        // Passes the check up front, refused once the album exists.
+        const QVariantMap bogus{{"operation", "add"}, {"destination", "album"}, {"source", "bogus"}};
+        QCOMPARE(await([&](auto cb) { albums.importIntoNewAlbum("Sky", bogus, cb); }).code,
+                 QString("BAD_REQUEST"));
+        QVERIFY(await([&](auto cb) { albums.refresh(cb); }).ok);
+        QVERIFY(albums.albums().isEmpty());
+        QCOMPARE(openRemoval(), open);
+        QVERIFY(tb.run(&ItemService::undoRemoval, open).ok);
+        QCOMPARE(svc::favoritesPage(svc::be(tb)).data.toObject().value("favorites").toArray().size(), 1);
+    }
+
     void itemsAndDrops()
     {
         TestBackend tb;

@@ -8,7 +8,7 @@ class Backend;
 }
 
 /// Serves `image://api/<path>` from the in-process backend: `media/<ref>?recipe=thumb|sample|
-/// display|backdrop` and `library/originals/<itemId>`. Files come from `DerivativeService`
+/// display|backdrop`, `library/originals/<itemId>` and `library/cover-previews/<itemId>`. Files come from `DerivativeService`
 /// (derivative cache, stored originals, or a policy-checked fetch); decoding runs on a private
 /// pool, newest request first, honoring `sourceSize`. A memory LRU sits in front for recipe
 /// images, and a size-aware one for viewer images (`preload`). Requests QML no longer wants are cancelled. A rate-limited request waits out the fetcher's

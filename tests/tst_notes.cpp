@@ -323,6 +323,21 @@ private slots:
         QCOMPARE(up.noteRequests, 1);
     }
 
+    // G107: the notes of a post whose item was purged since are asked for as for any other post.
+    void purgedItemShowsThePostsNotes()
+    {
+        TestBackend tb;
+        Upstream up;
+        connect(tb, up);
+        const QJsonObject post{{"id", "15465356"}, {"mediaRef", "i:gone"}, {"hasNotes", true}};
+        QCOMPARE(notesOf(svc::notes(svc::be(tb), post)).size(), 2);
+        QCOMPARE(up.noteRequests, 1);
+        QCOMPARE(svc::notes(svc::be(tb), QJsonObject{{"id", "gone"}, {"mediaRef", "i:gone"}}).code,
+                 QString("NOT_FOUND"));
+        tb.backend->setSafeMode(true); // never shown as General there
+        QCOMPARE(svc::notes(svc::be(tb), post).code, QString("NOT_FOUND"));
+    }
+
     void savedUnknownFetchesOnce()
     {
         TestBackend tb;

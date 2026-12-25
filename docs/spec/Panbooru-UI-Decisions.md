@@ -188,7 +188,7 @@ For building one album from a single search, an exploration view can hold a **ta
 - The `book-image` button (thumbnail and viewer) and **S** **toggle** the post's membership in the target without opening the picker: add if absent, remove if present. A quiet add/remove sound plays. The button's tooltip names the album.
 - **Shift+S** always opens the full picker, as does the chip's album name. The picker stays the place for second albums, creating albums and re-arming.
 - In the viewer, a successful **add** with Next after add on advances to the next image, as the viewer does for automatic advance. A **remove** never advances. The last image does not advance.
-- **Ctrl/Cmd+Z right after a quick add removes that post from the target again.** It applies to the most recent quick add only, for 60 seconds, and one use clears it. Otherwise the removal undo in section 26 applies.
+- **Ctrl/Cmd+Z right after a quick add removes that post from the target again.** It applies to the most recent quick add only, for 60 seconds, and one use clears it. Taking it back is not a removal itself: a removal made before it stays recoverable, and the post is released at once when nothing else keeps it. Otherwise the removal undo in section 26 applies.
 - The target belongs to its view. It survives reloads and stays when the query is edited inside the same view. Other views start unarmed. A deleted target album disarms itself on the next use.
 - Multi-selection and whole-query adds keep opening the picker.
 
@@ -492,9 +492,9 @@ Gestures depend on the target: tags, thumbnails and sidebar destinations have di
 - Navigating with **Left/Right arrows or A/D hides the viewer controls immediately**. Edge arrows retain their separate edge-hover reveal rule. These shortcuts do not run while typing or interacting with controls that use the keys.
 - Previous/next controls are **circular, translucent black buttons with white icons** near the left/right edges.
 - Each appears only while the pointer is near its respective edge **and is not hovering over another UI element**.
-- A compact **icons-only bar at the top-right** contains, in order: **album picker (`book-image`), favorite, download, open Gelbooru page, fullscreen, toggle right tag sidebar**.
+- A compact **icons-only bar at the top-right** contains, in order: **album picker (`book-image`), favorite, download, open booru page, fullscreen, toggle right tag sidebar**.
 - Clicking **Download immediately starts downloading the original file to the current device**, rather than opening the media URL as a browser page. It does not open a size/format selection menu. This is distinct from retaining the original in the server library.
-- Immediately **to the right of Download**, an icon button **opens the current image's original Gelbooru post page in a new browser tab**.
+- Immediately **to the right of Download**, an icon button **opens the current image's original post page on its booru in a new browser tab**.
 - The icon bar and previous/next buttons share the **same background color, opacity and backdrop blur**.
 - The right-side stack is ordered **icon bar → details panel → tag information panel**, with restrained gaps. The tag panel slides in beneath the details panel.
 - The separate details panel shows **resolution, file size, rating, original-post link and score**. These details are not placed below the tags. The sidebar toggle **shows/hides the details and tag panels together**. The icon bar remains separate. Exact details-field layout remains unspecified.
@@ -710,7 +710,7 @@ This final refinement summary supersedes the intermediate cursor-centered popove
 - For automatic advance, the outgoing image makes a **downward departure with a gentle tilt, slight shrink and fade**, while the next enters from the right or the previous enters from the left. All viewer controls remain above the animation. Manual navigation retains its existing behavior.
 - Animate only transforms and opacity on temporary image layers. No per-frame canvas rendering, image tessellation or animated blur. Respect reduced motion with immediate replacement. The current prototype departure is **480 ms**; final distances, tilt and timing remain subject to visual review.
 - **Ctrl/Cmd+Z restores the last removal action to its original album/Favorites memberships without navigating to it or changing the currently displayed image.** A bulk removal is one action, so one undo restores that whole selection. Show a small **rise-and-fade restored-image preview**, preserving the active context. Preserve normal text-field undo when editing.
-- A quick add to the view's target album (section 6) is undone by the same shortcut and takes precedence while it is fresh.
+- A quick add to the view's target album (section 6) is undone by the same shortcut and takes precedence while it is fresh. It does not replace the held removal, which the next undo restores.
 - The server keeps that last removal recoverable for **60 seconds**, including after a reload or from another device. A newer removal replaces it and deletes the replaced snapshot and original immediately when nothing else retains them. When 60 seconds elapse, the same cleanup runs. This does not introduce a browsable uncollected library. The prototype's session-only history is superseded by this hold.
 - Album deletion undo and redo are not decided by this image-removal rule. Failed removals must roll back under the existing error rules rather than enter successful-removal history.
 

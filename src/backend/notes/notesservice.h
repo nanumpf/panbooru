@@ -32,6 +32,7 @@ public:
     /// `{notes: [{id, x, y, width, height, body}]}` for a QML post map: a saved item when its
     /// `mediaRef` is an item ref, else the remote post `id` (a post key); `hasNotes` (bool) when
     /// known. For another booru's copy of a saved file these are the saved item's notes.
+    /// For an item purged meanwhile they are those of the remote post `id`.
     /// None, and none stored, while the post's booru can't be asked (switched off, or another
     /// booru than Gelbooru in a safe workspace).
     /// Upstream failures come back as SourceService::failureFor does. In a safe workspace a post

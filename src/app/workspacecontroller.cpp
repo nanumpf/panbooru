@@ -925,6 +925,9 @@ void WorkspaceController::moveView(const QString &id, int to)
 
 void WorkspaceController::removeView(const QString &id)
 {
+    if (indexOfView(m_nav, id) < 0)
+        return;
+    emit viewClosing(id);
     const int index = indexOfView(m_nav, id);
     if (index < 0)
         return;
@@ -1197,7 +1200,15 @@ QVariantMap WorkspaceController::progressFor(const QString &viewId) const
 void WorkspaceController::rememberGalleryScroll(double scroll, const QString &anchorId,
                                                 double anchorOffset)
 {
-    updateView(m_nav.activeId, [&](ExplorationView &view) {
+    rememberViewScroll(m_nav.activeId, scroll, anchorId, anchorOffset);
+}
+
+void WorkspaceController::rememberViewScroll(const QString &viewId, double scroll,
+                                             const QString &anchorId, double anchorOffset)
+{
+    if (indexOfView(m_nav, viewId) < 0)
+        return;
+    updateView(viewId, [&](ExplorationView &view) {
         view.scroll = scroll;
         if (anchorId.isEmpty())
             view.scrollAnchor.reset();
