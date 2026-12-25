@@ -250,6 +250,22 @@ public:
         });
         call("fill", m_items, kinds);
     }
+    /// The posts of `kinds` again, with a file that no player can open as video `index`. (The other
+    /// videos but the sixth are a PNG, which FFmpeg shows as a video of one picture.)
+    void breakVideo(const QString &kinds, int index)
+    {
+        m_items[index] = makeItem(backend(), "951", "broken.mp4");
+        const QByteArray bytes(4096, 'x');
+        const QString file = "originals/broken.mp4";
+        QFile out(backend().dir.path() + "/data/" + file);
+        if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size())
+            qFatal("cannot store the broken video");
+        backend().backend->db().runBlocking([&](QSqlDatabase &db) {
+            panbooru::backend::OriginalStore::recordOriginal(db, m_items[index], "hash-broken", file,
+                                                             "video/mp4", bytes.size());
+        });
+        call("fill", m_items, kinds);
+    }
 
 private:
     QStringList m_items;
@@ -340,7 +356,8 @@ private slots:
 
     void aPostThatIsNotReadyIsSkipped()
     {
-        ShowScene s("svs"); // offscreen, a video never plays
+        ShowScene s("svs");
+        s.breakVideo("svs", 1);
         s.start();
         s.interval();
         QCOMPARE(s.index(), 1);

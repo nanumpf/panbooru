@@ -76,6 +76,7 @@ public:
     bool failed() const { return m_failed; }
 
     static constexpr int kSeekIntervalMs = 120; ///< between seeks while scrubbing
+    static constexpr int kReadAheadMs = 6000;   ///< more than a backend reads ahead of the picture
     static constexpr int kStallMs = 500;        ///< standing still for this long is a stall
     static constexpr int kRestartMs = 15000;    ///< stalled for this long: start afresh (doubles)
     static constexpr int kMaxRecoveries = 4;    ///< failures in a row before giving up

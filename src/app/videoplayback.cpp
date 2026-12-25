@@ -61,8 +61,13 @@ void VideoPlayback::setLoop(bool loop)
     if (loop == m_loop)
         return;
     m_loop = loop;
-    if (m_player)
+    if (m_player) {
         m_player->setLoops(loop ? QMediaPlayer::Infinite : QMediaPlayer::Once);
+        // Qt's FFmpeg player reads seconds ahead (4 s in 6.12): close to the end it has the next round
+        // already and would still play it. A seek to where it is drops that.
+        if (!loop && m_ready && !m_atEnd && m_duration - m_position < kReadAheadMs)
+            m_player->setPosition(m_heldFor >= 0 ? m_heldFor : m_player->position());
+    }
     Q_EMIT loopChanged();
 }
 
