@@ -97,6 +97,37 @@ private slots:
         QCOMPARE(second.fetcher->fetches, 0);
     }
 
+    // G107: a purged item's ref still shows the post, from upstream; in a safe workspace only
+    // when the post was handed out as General.
+    void purgedItemIsServedFromUpstream()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/gone.png";
+        const QString preview = "https://img.example/thumbnails/aa/bb/gone.jpg";
+        env.fetcher->files[url] = encode(gradient(1000, 500), "png");
+        env.fetcher->files[preview] = encode(gradient(200, 100), "jpg");
+        const auto purge = [&](const QString &item) {
+            env.backend->db().runBlocking([&](QSqlDatabase &c) {
+                RemoteMedia::rememberPurged(c, item, {url, preview},
+                                            QDateTime::currentMSecsSinceEpoch());
+            });
+        };
+        QCOMPARE(derive(env, "i:gone", Recipe::Thumb).code, QString("NOT_FOUND"));
+        purge("gone");
+        purge("safe");
+        const auto thumb = derive(env, "i:gone", Recipe::Thumb);
+        QVERIFY2(thumb.ok, qPrintable(thumb.code + thumb.error));
+        QCOMPARE(sizeOf(thumb.path), QSize(200, 100)); // the upstream preview
+        QCOMPARE(sizeOf(derive(env, "i:gone", Recipe::Display).path), QSize(1000, 500));
+        env.backend->ratings().rememberRef("i:gone", "explicit");
+        env.backend->ratings().rememberRef("i:safe", "general");
+        env.backend->setSafeMode(true);
+        QCOMPARE(derive(env, "i:unknown", Recipe::Thumb).code, QString("NOT_FOUND"));
+        QCOMPARE(derive(env, "i:gone", Recipe::Display).code, QString("NOT_FOUND"));
+        QVERIFY(derive(env, "i:safe", Recipe::Display).ok);
+        env.backend->setSafeMode(false);
+    }
+
     void neverUpscales()
     {
         Env env(newDir());

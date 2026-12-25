@@ -179,6 +179,44 @@ private slots:
         QCOMPARE(post["mediaRef"].toString(), ref); // the tab still shows the post
         QCOMPARE(tb.backend->remoteMedia().url(ref), url);
     }
+    // G112: also a closed view's posts, and those of items that left the library; nothing else.
+    void pruneKeepsOnlyWhatCheckpointsUse()
+    {
+        TestBackend tb;
+        const QString used = tb.backend->remoteMedia().remember(QUrl("https://img3.gelbooru.com/a.png"));
+        const QString unused = tb.backend->remoteMedia().remember(QUrl("https://img3.gelbooru.com/b.png"));
+        const QString id = tb.run(&WorkspaceService::create, "A", false).data.toObject()["id"].toString();
+        QJsonObject checkpoint = sampleCheckpoint();
+        QJsonObject view = checkpoint["views"].toArray()[0].toObject();
+        view["id"] = "closed-view";
+        const auto post = [](const QString &key, const QString &ref) {
+            return QJsonObject{{"id", key}, {"width", 1}, {"height", 1},
+                               {"tags", QJsonArray{"x"}}, {"mediaRef", ref}};
+        };
+        view["posts"] = QJsonArray{post("1", used), post("2", "i:item")};
+        checkpoint["closed"] = QJsonArray{QJsonObject{{"kind", "view"}, {"view", view}}};
+        QVERIFY(tb.run(&WorkspaceService::writeCheckpoint, id, qint64(5000000000000),
+                       QJsonValue(checkpoint))
+                    .ok);
+        QStringList left;
+        RemoteMedia::PurgedItem item;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            RemoteMedia::rememberPurged(db, "item", {"https://a/f.png", "https://a/p.jpg"}, now);
+            RemoteMedia::rememberPurged(db, "other", {"https://a/g.png", "https://a/q.jpg"}, now);
+            RemoteMedia::prune(db, now + RemoteMedia::kRetentionMs + 60'000);
+            QSqlQuery q(db);
+            q.exec("select ref from remote_media");
+            while (q.next())
+                left << q.value(0).toString();
+            item = RemoteMedia::purged(db, "item");
+        });
+        QCOMPARE(left.size(), 3);
+        QVERIFY(left.contains(used));
+        QVERIFY(!left.contains(unused));
+        QCOMPARE(item.fileUrl, QString("https://a/f.png"));
+        QCOMPARE(item.previewUrl, QString("https://a/p.jpg"));
+    }
     void legacyRefsAndPruning()
     {
         TestBackend tb;

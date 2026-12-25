@@ -89,6 +89,25 @@ void lookupDerivative(QSqlDatabase &conn, const QString &root, DerivativeService
 
 namespace
 {
+/// The media of item `itemId`; not found when a `safe` workspace must not see it. A purged item,
+/// which open views and checkpoints may still name, is served from upstream like one without an
+/// original. `shownSafe`: its ref was handed out with a General post, all that is known then.
+OriginalInfo itemInfo(QSqlDatabase &conn, const QString &root, const QString &itemId, bool safe,
+                      bool shownSafe)
+{
+    OriginalInfo info;
+    if (!safe || library::isSafeItem(conn, itemId))
+        info = OriginalStore::readInfo(conn, root, itemId);
+    if (info.found || (safe && !shownSafe))
+        return info;
+    const RemoteMedia::PurgedItem purged = RemoteMedia::purged(conn, itemId);
+    info.found = !purged.fileUrl.isEmpty();
+    info.itemId = itemId;
+    info.fileUrl = purged.fileUrl;
+    info.previewUrl = purged.previewUrl;
+    return info;
+}
+
 void fillPlan(DerivativeService::Plan &plan, const OriginalInfo &info, Recipe recipe)
 {
     plan.recipe = recipe;
@@ -276,13 +295,12 @@ void DerivativeService::localFile(const QString &refString, QObject *context,
         return;
     }
     const QString root = backend().paths().root;
+    const bool shownSafe = safe && backend().ratings().isSafeRef(refString);
     auto path = std::make_shared<QString>();
     auto fileUrl = std::make_shared<QString>();
     backend().db().read(
         [=](QSqlDatabase &conn) {
-            if (safe && !library::isSafeItem(conn, ref.itemId))
-                return;
-            const OriginalInfo info = OriginalStore::readInfo(conn, root, ref.itemId);
+            const OriginalInfo info = itemInfo(conn, root, ref.itemId, safe, shownSafe);
             if (!info.found)
                 return;
             if (info.ready)
@@ -424,19 +442,14 @@ void DerivativeService::begin(quint64 id, const Request &req)
     plan->ref = req.ref;
     plan->recipe = req.recipe;
     const QString root = backend().paths().root;
+    const bool shownSafe = safe && backend().ratings().isSafeRef(req.ref);
     const Recipe recipe = req.recipe;
     // Reader connection: a thumbnail lookup must not wait behind imports and downloads. Missing a
     // derivative written a moment ago only costs a re-render; its insert is an upsert.
     backend().db().read(
         [=](QSqlDatabase &conn) {
-            if (ref.kind == MediaRef::Kind::Item && safe && !library::isSafeItem(conn, ref.itemId)) {
-                plan->failed = true;
-                plan->code = QStringLiteral("NOT_FOUND");
-                plan->error = QStringLiteral("Media was not found");
-                return;
-            }
             if (ref.kind == MediaRef::Kind::Item) {
-                fillPlan(*plan, OriginalStore::readInfo(conn, root, ref.itemId), recipe);
+                fillPlan(*plan, itemInfo(conn, root, ref.itemId, safe, shownSafe), recipe);
             } else {
                 plan->recipe = recipe;
                 if (recipe != Recipe::None && OriginalStore::isVideoPath(remoteUrl.path())) {

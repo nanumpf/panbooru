@@ -224,6 +224,57 @@ private slots:
         QCOMPARE(scalar(tb, "select count(*) from jobs").toInt(), 1);
     }
 
+    // G107: a post shown by the ref of an item that was purged since is saved like any other.
+    void purgedItemIsSavedFromThePost()
+    {
+        TestBackend tb;
+        const auto purged = [&](const QString &id, const QString &rating) {
+            QJsonObject body = post(id, id + ".png");
+            body["rating"] = rating;
+            body["previewUrl"] = "https://img4.gelbooru.com/thumbnails/aa/bb/" + id + ".jpg";
+            const QString item = svc::addFavorite(svc::be(tb), body)
+                                     .data.toObject().value("itemId").toString();
+            QStringList paths;
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                panbooru::backend::library::removeMemberships(db, {{item, "favorite", {}}}, 1000,
+                                                              &paths);
+                panbooru::backend::library::expireRemovals(db, 1000 + 60'000);
+            });
+            // As Explore sends it: without a URL.
+            body.remove("fileUrl");
+            body.remove("previewUrl");
+            body["mediaRef"] = "i:" + item;
+            body["previewRef"] = "i:" + item;
+            return body;
+        };
+        const QJsonObject favorite = purged("1", "general");
+        const QJsonObject inAlbum = purged("2", "general");
+        const QJsonObject hidden = purged("3", "explicit");
+        QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 0);
+
+        QVERIFY(!svc::addFavorite(svc::be(tb), QJsonObject{{"mediaRef", favorite["mediaRef"]}}).ok);
+        tb.backend->setSafeMode(true);
+        QVERIFY(!svc::addFavorite(svc::be(tb), hidden).ok);
+        const Result saved = svc::addFavorite(svc::be(tb), favorite);
+        QVERIFY2(saved.ok, qPrintable(saved.message));
+        tb.backend->setSafeMode(false);
+        const QJsonObject snapshot =
+            QJsonDocument::fromJson(scalar(tb, "select snapshot from post_snapshots").toByteArray())
+                .object();
+        QCOMPARE(snapshot.value("remoteId").toString(), QString("1"));
+        QCOMPARE(snapshot.value("fileUrl").toString(),
+                 QString("https://img4.gelbooru.com/images/aa/bb/1.png"));
+        QCOMPARE(snapshot.value("previewUrl").toString(),
+                 QString("https://img4.gelbooru.com/thumbnails/aa/bb/1.jpg"));
+
+        const QString album = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "A"}})
+                                  .data.toObject().value("id").toString();
+        const Result added = svc::addAlbumItem(svc::be(tb), album, inAlbum);
+        QVERIFY2(added.ok, qPrintable(added.message));
+        QCOMPARE(scalar(tb, "select remote_id from saved_items join album_items on "
+                            "album_items.item_id = saved_items.id").toString(), QString("2"));
+    }
+
     void searchQueryInPageData()
     {
         TestBackend tb;

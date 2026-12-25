@@ -168,20 +168,21 @@ AlbumSave saveAlbumItem(QSqlDatabase &db, const QJsonObject &body, const QString
                               "media_objects on media_objects.id = saved_items.media_id where "
                               "saved_items.id = ?",
                               {request.itemId});
-        if (!item.next())
-            return {Result::badRequest(QStringLiteral("Post metadata is invalid")), false};
-        const bool ready = item.value(0).toString() == QLatin1String("ready");
-        QSqlQuery inserted = exec(db,
-                                  "insert into album_items (album_id, item_id, added_at) values "
-                                  "(?, ?, ?) on conflict (album_id, item_id) do nothing",
-                                  {albumId, request.itemId, now});
-        const bool added = inserted.numRowsAffected() > 0;
-        if (added)
-            exec(db, "update albums set updated_at = ? where id = ?", {now, albumId});
-        return {Result::success(QJsonObject{{"itemId", request.itemId},
-                                            {"membership", "album"},
-                                            {"original", ready ? "ready" : "queued"}}),
-                added};
+        if (item.next()) {
+            const bool ready = item.value(0).toString() == QLatin1String("ready");
+            QSqlQuery inserted = exec(db,
+                                      "insert into album_items (album_id, item_id, added_at) values "
+                                      "(?, ?, ?) on conflict (album_id, item_id) do nothing",
+                                      {albumId, request.itemId, now});
+            const bool added = inserted.numRowsAffected() > 0;
+            if (added)
+                exec(db, "update albums set updated_at = ? where id = ?", {now, albumId});
+            return {Result::success(QJsonObject{{"itemId", request.itemId},
+                                                {"membership", "album"},
+                                                {"original", ready ? "ready" : "queued"}}),
+                    added};
+        }
+        // Purged since the post was shown: saved again below.
     }
     library::PostMetadata metadata;
     if (!library::resolveSaveRequest(db, request, &metadata))

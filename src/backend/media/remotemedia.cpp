@@ -1,14 +1,25 @@
 #include "remotemedia.h"
 
+#include "backend/library/sqlutil.h"
 #include "backend/media/mediaref.h"
 #include "store/dbthread.h"
 
 #include <QDateTime>
 #include <QMutexLocker>
+#include <QSet>
 #include <QSqlQuery>
 
 namespace panbooru::backend
 {
+
+namespace
+{
+/// The row with the preview of a purged item; its file is under the item's own ref.
+QString purgedPreviewRef(const QString &itemId)
+{
+    return QStringLiteral("p:") + itemId;
+}
+} // namespace
 
 QString RemoteMedia::remember(const QUrl &url)
 {
@@ -89,10 +100,69 @@ void RemoteMedia::load(QSqlDatabase &db, const QStringList &refs, qint64 now)
 
 void RemoteMedia::prune(QSqlDatabase &db, qint64 now)
 {
+    QSet<QString> unused;
     QSqlQuery q(db);
-    q.prepare(QStringLiteral("delete from remote_media where seen_at < ?"));
+    q.setForwardOnly(true);
+    q.prepare(QStringLiteral("select ref from remote_media where seen_at < ?"));
     q.addBindValue(now - kRetentionMs);
-    q.exec();
+    if (q.exec())
+        while (q.next())
+            unused.insert(q.value(0).toString());
+    if (unused.isEmpty())
+        return;
+    // Searched as text: parsing every checkpoint would hold up the start. Refs need no escaping.
+    if (!q.exec(QStringLiteral("select checkpoint from workspaces")))
+        return;
+    while (q.next()) {
+        const QString checkpoint = q.value(0).toString();
+        for (const QLatin1String prefix : {QLatin1String("\"r:"), QLatin1String("\"i:")}) {
+            for (qsizetype at = checkpoint.indexOf(prefix); at >= 0;
+                 at = checkpoint.indexOf(prefix, at + 1)) {
+                const qsizetype end = checkpoint.indexOf(QLatin1Char('"'), at + 1);
+                const QString ref = checkpoint.mid(at + 1, end - at - 1);
+                unused.remove(ref);
+                if (ref.startsWith(QLatin1Char('i')))
+                    unused.remove(purgedPreviewRef(ref.mid(2)));
+            }
+        }
+    }
+    q.finish();
+    library::Transaction tx(db);
+    q.prepare(QStringLiteral("delete from remote_media where ref = ?"));
+    for (const QString &ref : std::as_const(unused)) {
+        q.addBindValue(ref);
+        q.exec();
+    }
+    tx.commit();
+}
+
+void RemoteMedia::rememberPurged(QSqlDatabase &db, const QString &itemId, const PurgedItem &item,
+                                 qint64 now)
+{
+    if (item.fileUrl.isEmpty())
+        return;
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("insert or replace into remote_media (ref, url, seen_at) "
+                             "values (?, ?, ?)"));
+    const auto keep = [&](const QString &ref, const QString &url) {
+        q.addBindValue(ref);
+        q.addBindValue(url);
+        q.addBindValue(now);
+        q.exec();
+    };
+    keep(MediaRef::item(itemId), item.fileUrl);
+    if (!item.previewUrl.isEmpty())
+        keep(purgedPreviewRef(itemId), item.previewUrl);
+}
+
+RemoteMedia::PurgedItem RemoteMedia::purged(QSqlDatabase &db, const QString &itemId)
+{
+    const auto urlOf = [&db](const QString &ref) {
+        return library::scalar(db, QStringLiteral("select url from remote_media where ref = ?"),
+                               {ref})
+            .toString();
+    };
+    return {urlOf(MediaRef::item(itemId)), urlOf(purgedPreviewRef(itemId))};
 }
 
 } // namespace panbooru::backend

@@ -314,6 +314,7 @@ void SourceService::annotate(const QString &booru, const QList<gelbooru::Post> &
             const auto it = saved->constFind(key);
             if (it != saved->constEnd()) {
                 ref = MediaRef::item(*it);
+                ratings->rememberRef(ref, rating); // counts once the item is purged
                 o.insert(QStringLiteral("mediaRef"), ref);
                 o.insert(QStringLiteral("previewRef"), ref);
                 o.insert(QStringLiteral("sampleRef"), ref);
