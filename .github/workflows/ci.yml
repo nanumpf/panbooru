@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       github_runners:
-        description: Use GitHub's runners only (when the owner's machine is off)
+        description: Use GitHub's runners only (when one of the owner's machines is off)
         type: boolean
         default: false
 
@@ -20,20 +20,26 @@ concurrency:
 
 jobs:
   build-test:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         # Qt 6.12.0 is what the app is developed and released with, and the oldest version it works
-        # with (CMakeLists.txt). The Intel Mac on purpose: GitHub's arm64 Mac runners never picked up
-        # a job of this repository (December 2026), this one does. Daily use covers arm64.
-        os: [ubuntu-24.04, macos-15-intel]
-    # The owner's pushes build Linux on the owner's own runner: a fresh Ubuntu 24.04 container per job
-    # with Qt, the packages below and a compiler cache in it. Everything else, pull requests above all,
-    # runs at GitHub. The runner itself also refuses any other job.
-    runs-on: ${{ (matrix.os == 'ubuntu-24.04' && github.actor == 'nanumpf' && github.triggering_actor == 'nanumpf'
+        # with (CMakeLists.txt). GitHub's Mac is the Intel one on purpose: its arm64 Mac runners never
+        # picked up a job of this repository (December 2026).
+        include:
+          - name: Linux
+            own: panbooru-linux
+            github: ubuntu-24.04
+          - name: macOS
+            own: panbooru-macos
+            github: macos-15-intel
+    # The owner's pushes run on the owner's own machines, which have Qt and the tools installed: Linux in
+    # a fresh Ubuntu 24.04 container per job, macOS on an arm64 Mac. Everything else, pull requests above
+    # all, runs at GitHub. The runners themselves also refuse any other job.
+    runs-on: ${{ (github.actor == 'nanumpf' && github.triggering_actor == 'nanumpf'
       && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !inputs.github_runners)
-      && 'panbooru-linux' || matrix.os }}
+      && matrix.own || matrix.github }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -58,6 +64,12 @@ jobs:
         if: runner.environment == 'github-hosted' && runner.os == 'macOS'
         run: brew list ninja >/dev/null 2>&1 || brew install ninja
 
+      # The app's Mac builds play video with AVFoundation (Homebrew's Qt has nothing else); the official Qt
+      # used here would pick FFmpeg.
+      - name: Same video backend as the app
+        if: runner.os == 'macOS'
+        run: echo "QT_MEDIA_BACKEND=darwin" >> "$GITHUB_ENV"
+
       - name: Configure
         run: cmake --preset dev
 
@@ -74,6 +86,12 @@ jobs:
         if: (success() || failure()) && runner.environment == 'github-hosted'
         run: ctest --preset ci-realtime
 
-      - name: Test, all at once
+      # On the owner's runners: all at once, except the video test, which misses pictures next to others.
+      # The Mac also serves other things: its runner sets a lower number.
+      - name: Test, all but video
         if: runner.environment == 'self-hosted'
-        run: ctest --preset dev
+        run: ctest --preset dev -j "${PANBOORU_TEST_JOBS:-8}" -E '^videoplayback$'
+
+      - name: Test, video
+        if: (success() || failure()) && runner.environment == 'self-hosted'
+        run: ctest --preset dev -R '^videoplayback$'
