@@ -50,6 +50,7 @@ FocusScope {
     readonly property int selectedCount: Selection.revision >= 0 ? Selection.selectedIds(selectionKey, orderedIds).length : 0
     readonly property bool hasQueued: items.some(i => i.availability === "queued")
     property int _requestSeq: 0
+    property bool _fromTop: false           // the search being loaded starts at its first posts
 
     // ---- data ----
     CollectionController {
@@ -89,7 +90,13 @@ FocusScope {
             view.items = p.items || [];
             view.explanation = p.explanation || "";
             view.searched = !!p.searched;
+            const fromTop = view._fromTop && gallery.item;
+            view._fromTop = false;
+            if (fromTop)
+                gallery.item.startOver();
             view.posts = view.filtered(CollectionData.galleryPosts(view.items));
+            if (fromTop)
+                gallery.item.scrollToTop();
         });
     }
 
@@ -148,6 +155,8 @@ FocusScope {
             closeViewer();
         ratingFilter = next.rating;
         mediaFilter = next.media;
+        // Back and forward stay with the post that was in view.
+        _fromTop = !Router.returned;
         load(next.query, next.sort);
     }
     onRouteChanged: applyRoute(false)

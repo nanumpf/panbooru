@@ -104,6 +104,7 @@ Item {
     property int _appliedCount: 0
     property string _appliedFirst: ""
     property string _appliedLast: ""
+    property var _appliedIds: []            // library galleries: see _continues
 
     JustifiedRowsModel {
         id: rowsModel
@@ -155,6 +156,14 @@ Item {
         _relayouting = false;
     }
 
+    /// Whether `list` is what is shown, perhaps with more posts after it. A feed only grows at its
+    /// end, so its ends say so; a collection can be put in another order between them.
+    function _continues(list) {
+        return _appliedCount > 0 && list.length >= _appliedCount && list[0].id === _appliedFirst
+            && list[_appliedCount - 1].id === _appliedLast
+            && (!library || _appliedIds.every((id, i) => list[i].id === id));
+    }
+
     function _syncPosts() {
         const list = posts || [];
         const n = list.length;
@@ -162,8 +171,8 @@ Item {
         if (n === 0) {
             if (_appliedCount > 0)
                 rowsModel.clear();
-        } else if (_appliedCount > 0 && n >= _appliedCount && list[0].id === _appliedFirst
-                   && list[_appliedCount - 1].id === _appliedLast) {
+            _resizeAnchor = null;
+        } else if (_continues(list)) {
             if (n > _appliedCount)
                 rowsModel.appendPosts(list.slice(_appliedCount));
         } else {
@@ -171,6 +180,7 @@ Item {
             // New posts take the current geometry, not one a relayout has yet to apply.
             rowsModel.setGeometry(layoutWidth, rowHeight);
             rowsModel.posts = list;
+            _resizeAnchor = null;
             if (anchor)
                 restoreAnchor(anchor);
         }
@@ -179,6 +189,7 @@ Item {
         _appliedCount = n;
         _appliedFirst = n > 0 ? list[0].id : "";
         _appliedLast = n > 0 ? list[n - 1].id : "";
+        _appliedIds = library ? orderedIds() : [];
         if (n > 0 && selection.allQuery)
             Selection.adoptLoaded(selectionKey, orderedIds());
         if (n > 0 && source === "gelbooru")
