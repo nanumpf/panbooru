@@ -5,6 +5,7 @@
 #include "apibridge.h"
 #include "backend/source/booruregistry.h"
 #include "backendaccess.h"
+#include "core/exploresearch.h"
 #include "core/numberformat.h"
 #include "core/postkey.h"
 #include "core/progress.h"
@@ -857,6 +858,23 @@ QString WorkspaceController::newView(const QString &query, bool background, cons
         if (!before.contains(view.id))
             return view.id;
     return {};
+}
+
+QString WorkspaceController::openSavedSearch(const QVariantMap &exploration)
+{
+    const QString query = exploration.value("query").toString();
+    const QString id = newView(query, false, exploration.value("booru").toString());
+    if (id.isEmpty())
+        return {};
+    if (exploration.value("multi").toBool()) {
+        setViewLeftOut(id, exploration.value("leftOut").toStringList());
+        setViewMulti(id, true);
+    }
+    const SearchFilters filters =
+        submittedFilters(exploration, viewFilters(viewById(id)), newRandomSeed());
+    setApplied(id, appliedMap(query, filters,
+                              m_backend ? m_backend->blacklist() : BlacklistList{}));
+    return id;
 }
 
 QString WorkspaceController::newPostView(const QString &postKey, bool background)

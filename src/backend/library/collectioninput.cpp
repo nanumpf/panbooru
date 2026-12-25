@@ -1,6 +1,7 @@
 #include "backend/library/collectioninput.h"
 
 #include "core/posteddate.h"
+#include "core/postkey.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -202,6 +203,16 @@ NameParse readSavedSearchName(const QJsonValue &value)
     return {true, name};
 }
 
+/// A library item id, or a post key of any booru (native: the original knew Gelbooru's bare ids only).
+static bool isSlotId(const QString &id)
+{
+    static const QRegularExpression word(QStringLiteral(R"(^[A-Za-z0-9_-]+\z)"));
+    if (word.match(id).hasMatch())
+        return true;
+    const core::PostKey key = core::PostKey::parse(id);
+    return core::isBooruHost(key.booru) && word.match(key.id).hasMatch();
+}
+
 std::optional<QList<QString>> parseCoverSlots(const QJsonValue &input)
 {
     if (!input.isArray())
@@ -209,7 +220,6 @@ std::optional<QList<QString>> parseCoverSlots(const QJsonValue &input)
     const QJsonArray array = input.toArray();
     if (array.size() != 4)
         return std::nullopt;
-    static const QRegularExpression word(QStringLiteral(R"(^[A-Za-z0-9_-]+\z)"));
     QList<QString> slotIds;
     QStringList ids;
     for (const QJsonValue &entry : array) {
@@ -223,7 +233,7 @@ std::optional<QList<QString>> parseCoverSlots(const QJsonValue &input)
         if (!raw.isString())
             return std::nullopt;
         const QString id = raw.toString().trimmed();
-        if (id.isEmpty() || id.size() > slotLimit || !word.match(id).hasMatch())
+        if (id.isEmpty() || id.size() > slotLimit || !isSlotId(id))
             return std::nullopt;
         slotIds.append(id);
         ids.append(id);

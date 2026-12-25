@@ -78,12 +78,12 @@ Item {
             if (s.postedFrom || s.postedTo) // dated searches resolve ids in Explore; no preview here
                 continue;
             const id = s.id;
-            SavedSearchesController.loadPreview(s.query, s.rating || [], function (picks) {
+            SavedSearchesController.loadPreview(s, function (picks) {
                 if (!page) return; // left before the reply came
                 const next = Object.assign({}, page.previews);
                 next[id] = picks;
                 page.previews = next;
-            }, s.booru);
+            });
         }
     }
 
@@ -97,7 +97,14 @@ Item {
             coverEditor.draft = editorSlots(s);
     }
 
-    function slotsFor(s) { return CollectionData.fanSlots(s.cover, previews[s.id] || []); }
+    // A saved cover holds post keys. A post that is not in the library gets its picture from the
+    // sampled results while it is one of them.
+    function slotsFor(s) {
+        const remote = previews[s.id] || [];
+        return CollectionData.fanSlots(s.cover, remote).map(function (slot) {
+            return slot && !slot.available ? remote.find(c => c.itemId === slot.itemId) || slot : slot;
+        });
+    }
 
     function editorSlots(s) {
         const remote = previews[s.id] || [];
@@ -140,15 +147,7 @@ Item {
                 Toasts.show(r.message || qsTr("Saved search could not be opened"), { tone: "info" });
                 return;
             }
-            const viewId = Workspace.newView(ex.query, false, ex.booru);
-            if (viewId && ex.multi) {
-                Workspace.setViewLeftOut(viewId, ex.leftOut || []);
-                Workspace.setViewMulti(viewId, true);
-            }
-            const applied = { query: ex.query, rating: ex.rating, media: ex.media, sort: ex.sort };
-            if (ex.postedFrom) applied.postedFrom = ex.postedFrom;
-            if (ex.postedTo) applied.postedTo = ex.postedTo;
-            if (viewId) Workspace.setApplied(viewId, applied);
+            Workspace.openSavedSearch(ex);
             Router.go("explore");
         });
     }

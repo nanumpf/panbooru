@@ -110,6 +110,9 @@ private:
 /// - `startSearch()`: new blank active view (front of the list), `newView(query, background,
 ///   booru)` returns its id (`booru` empty: the default booru); a background view opens after the
 ///   active one without activating it
+/// - `openSavedSearch(exploration)`: a new active view with a saved search (`data.exploration` of
+///   `SavedSearchesController::open`), set up as a newly submitted search: the current blacklist,
+///   and a fresh seed for Random. Returns its id; starts no search
 /// - `chooseView(id)`, `removeView(id)` (pushes it on the closed stack), `reopenClosed()` returns
 ///   `{kind: "view"|"album"|"none", id}`; reopened views come back active, an album entry is only
 ///   reported (emit `closedAlbumReopened`) so the albums page can reopen it on the server.
@@ -231,6 +234,7 @@ public:
     Q_INVOKABLE void startSearch();
     Q_INVOKABLE QString newView(const QString &query, bool background = false,
                                 const QString &booru = {});
+    Q_INVOKABLE QString openSavedSearch(const QVariantMap &exploration);
     /// A new view searching for one post (`id:<id>`) on its booru; `postKey` is a
     /// core::PostKey text (`123`, `rule34.xxx:123`). Returns the view id, "" for an empty key.
     Q_INVOKABLE QString newPostView(const QString &postKey, bool background = false);

@@ -143,6 +143,8 @@ BlacklistIndicator blacklistIndicator(const ViewBlacklist &view, const QString &
                                       const QStringList &ratings, const BlacklistList &current,
                                       bool safe);
 
+/// A new seed for the Random order: a whole number from 0 to 10000.
+double newRandomSeed();
 /// The filters of a search the user ran from the search row. An unknown sort falls back to
 /// Newest; Random takes `randomSeed`. Ids already resolved for the same days are kept. The
 /// booru is `previous`'s (the view's).

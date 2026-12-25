@@ -128,11 +128,9 @@ Item {
     function saveSearch(viewId) {
         const view = Workspace.viewById(viewId);
         if (!view || !view.id) return;
-        const body = { query: view.query, booru: view.booru, type: "search", name: viewTitle(view.query) };
-        if (view.multi) {
-            body.multi = true;
-            body.leftOut = view.leftOut || [];
-        }
+        const body = SavedSearchesController.viewBody(view);
+        body.type = "search";
+        body.name = viewTitle(view.query);
         SavedSearchesController.createSaved(body, function (r) {
             if (r.ok) {
                 Library.refreshSavedSearches();

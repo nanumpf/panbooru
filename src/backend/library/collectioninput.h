@@ -70,7 +70,7 @@ struct NameParse {
 NameParse readSavedSearchName(const QJsonValue &value);
 
 /// Four slots `[itemId|null x4]`: slot 0 is the primary, ids distinct, at least one set. Entries may
-/// be `{itemId}` objects. Returns nullopt when invalid; unset slots are null QStrings.
+/// be `{itemId}` objects; an id is a library item's or a post key (core::PostKey). Returns nullopt when invalid; unset slots are null QStrings.
 std::optional<QList<QString>> parseCoverSlots(const QJsonValue &input);
 
 QString bookmarkLabel(const QString &type);

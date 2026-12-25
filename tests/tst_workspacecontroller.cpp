@@ -259,6 +259,37 @@ private slots:
         QTRY_VERIFY(changed.count() > 3);
     }
 
+    // A saved search opens as it was saved, in a new view.
+    void savedSearchOpensInANewView()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        const QVariantMap exploration{{"query", "cat"},
+                                      {"rating", QStringList{"General"}},
+                                      {"media", QStringList{"Videos"}},
+                                      {"sort", "Oldest"},
+                                      {"postedFrom", "2024-01-02"},
+                                      {"postedTo", ""},
+                                      {"booru", "gelbooru"},
+                                      {"multi", true},
+                                      {"leftOut", QStringList{"rule34.xxx"}}};
+        const QString before = workspace.activeId();
+        const QString id = workspace.openSavedSearch(exploration);
+        QVERIFY(id != before);
+        QCOMPARE(workspace.activeId(), id);
+        const QVariantMap view = workspace.activeViewMap();
+        QCOMPARE(view.value("query").toString(), "cat");
+        QCOMPARE(view.value("multi").toBool(), true);
+        QCOMPARE(view.value("leftOut").toStringList(), QStringList{"rule34.xxx"});
+        QCOMPARE(view.value("applied").toMap(),
+                 (QVariantMap{{"query", "cat"},
+                              {"rating", QVariantList{"General"}},
+                              {"media", QVariantList{"Videos"}},
+                              {"sort", "Oldest"},
+                              {"postedFrom", "2024-01-02"}}));
+    }
+
     void movedViewsKeepTheirRowsAndOrder()
     {
         TestBackend tb;

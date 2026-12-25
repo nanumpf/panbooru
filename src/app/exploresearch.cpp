@@ -10,7 +10,6 @@
 #include "workspacecontroller.h"
 
 #include <QDateTime>
-#include <QRandomGenerator>
 
 #include <utility>
 
@@ -1002,9 +1001,8 @@ QString ExploreSearch::loneTag(const QString &query) const
 QVariantMap ExploreSearch::submittedFilters(const QVariantMap &requested,
                                             const QVariantMap &view) const
 {
-    // Same range as Math.floor(Math.random() * 10001).
-    const double seed = double(QRandomGenerator::global()->bounded(10001));
-    return filtersToMap(panbooru::core::submittedFilters(requested, viewFilters(view), seed));
+    return filtersToMap(
+        panbooru::core::submittedFilters(requested, viewFilters(view), newRandomSeed()));
 }
 
 QVariantMap ExploreSearch::tagActionFilters(const QVariantMap &view, bool keep) const
