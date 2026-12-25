@@ -77,6 +77,8 @@ public:
     void setTestHostOverride(const QString &host, const QUrl &target);
     /// Replaces DNS resolution (synchronous, for deterministic policy tests).
     void setTestResolver(std::function<QList<QHostAddress>(const QString &)> resolver);
+    /// The same for every fetcher made from now on.
+    static void setTestDefaultResolver(std::function<QList<QHostAddress>(const QString &)> resolver);
     void setTestMediaConnectionBudget(qint64 bytes) { m_mediaBudget = bytes; }
     /// Paces API requests to overridden hosts too (they are sent at once otherwise), with these
     /// values: see `kApiPaceMs`.

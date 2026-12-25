@@ -2,6 +2,7 @@
 // module at a phone's window size (docs/superpowers/specs/2026-12-22-phone-screens-design.md).
 
 #include "phonescene.h"
+#include "steadymotion.h"
 
 #include "backend/jobs/originalstore.h"
 #include "backend/library/albumservice.h"
@@ -128,16 +129,19 @@ constexpr const char *kSheet = R"(
     }
 )";
 
-/// The places `at` was seen at during the next `ms`, each once.
+/// The places `at` was seen at, each once, from the start of its motion until it has stayed at one
+/// for `ms`.
 QList<qreal> places(const std::function<qreal()> &at, int ms = 450)
 {
     QList<qreal> seen{at()};
     QElapsedTimer timer;
     timer.start();
-    while (timer.elapsed() < ms) {
+    while (timer.elapsed() < (seen.size() > 1 ? ms : 5000)) {
         QTest::qWait(5);
-        if (at() != seen.last())
+        if (at() != seen.last()) {
             seen << at();
+            timer.start();
+        }
     }
     return seen;
 }
@@ -233,6 +237,8 @@ constexpr const char *kApp = R"(
     property alias picker: picker
     readonly property string quickAlbum: (Selection.quickRevision, Selection.quickTarget(Workspace.activeId).id || "")
     TaskLogic { id: logic }
+    ImportDownloadSheet { id: importSheet; info: ({ ok: true, name: "Cats", posts: 12, existing: 0, missingFiles: 0 }) }
+    function importDownload() { importSheet.open(); }
     AppShell { anchors.fill: parent }
     Toaster {}
     Item { id: corner; x: parent.width - 48; y: 60; width: 48; height: 48 }
@@ -349,6 +355,7 @@ private slots:
     // It slides in and out, every time it is opened.
     void sheetSlidesEveryTime()
     {
+        const SteadyMotion steady;
         PhoneScene scene(kSheet);
         QQuickItem *body = nullptr;
         qreal rest = 0;
@@ -372,6 +379,7 @@ private slots:
     // So does a popover that opens as a sheet.
     void popoverSheetSlidesEveryTime()
     {
+        const SteadyMotion steady;
         PhoneScene scene(R"(
             function openIt() { pop.openAt(window.contentItem, 10, 10); }
             function closeIt() { pop.closeExplicit(); }
@@ -394,6 +402,7 @@ private slots:
     // The drawer slides both ways.
     void drawerSlidesBothWays()
     {
+        const SteadyMotion steady;
         PhoneScene scene(kShell);
         QMetaObject::invokeMethod(scene.window(), "create");
         QTRY_VERIFY(scene.window()->property("ready").toBool());
@@ -454,7 +463,7 @@ private slots:
         const QQuickItem *pill = scene.item("navPill");
         QVERIFY(pill);
         QCOMPARE(title->mapToScene(QPointF()).x() - pill->mapToScene(QPointF(pill->width(), 0)).x(), 14.0);
-        QVERIFY(qAbs(PhoneScene::center(title).y() - PhoneScene::center(pill).y()) <= 1);
+        QTRY_VERIFY(qAbs(PhoneScene::center(title).y() - PhoneScene::center(pill).y()) <= 1);
         scene.shot("title-" + page);
     }
 
@@ -551,9 +560,9 @@ private slots:
         });
         QCOMPARE(buttons.size(), 1);
         const QQuickItem *title = scene.item("pageTitle");
-        QCOMPARE(buttons[0]->mapToScene(QPointF()), QPointF(12, 8));
+        QTRY_COMPARE(buttons[0]->mapToScene(QPointF()), QPointF(12, 8));
         QCOMPARE(title->mapToScene(QPointF()).x(), 12.0 + 48 + 8);
-        QVERIFY(qAbs(PhoneScene::center(title).y() - PhoneScene::center(buttons[0]).y()) <= 1);
+        QTRY_VERIFY(qAbs(PhoneScene::center(title).y() - PhoneScene::center(buttons[0]).y()) <= 1);
         scene.shot("menu-" + page);
     }
 
@@ -833,6 +842,7 @@ private slots:
 
         // The menu's Select starts a selection, a tap adds to it.
         scene.hold(cards(scene).at(0));
+        QTRY_VERIFY(label(scene, "Select"));
         QTest::qWait(250);
         QVERIFY(label(scene, "Select"));
         scene.tap(label(scene, "Select"));
@@ -858,6 +868,7 @@ private slots:
         PhoneScene::settle();
         scene.tap(button(scene, "More"));
         QTRY_VERIFY(label(scene, "Import download…"));
+        QTRY_VERIFY(scene.window()->property("page").value<QObject *>());
         QTest::qWait(250);
         QVERIFY(scene.window()->property("page").value<QObject *>());
         scene.tap(QPointF(100, 800)); // closes the menu
@@ -1034,6 +1045,7 @@ private slots:
         QTest::keyClick(scene.window(), Qt::Key_Return);
         QTRY_COMPARE(scene.albumsWithPost(), QStringList{chosen});
         QTRY_VERIFY(scene.saved());
+        QTRY_COMPARE(scene.rowName(scene.picker()->property("highlighted").toInt()), chosen);
         QTest::qWait(100);
         QCOMPARE(scene.rowName(scene.picker()->property("highlighted").toInt()), chosen);
         QTest::mouseMove(scene.window(), PhoneScene::center(label(scene, scene.rowName(4))).toPoint());
@@ -1050,6 +1062,7 @@ private slots:
         QTest::keyClick(scene.window(), Qt::Key_Return);
         QTRY_COMPARE(scene.albumsWithPost(), QStringList{chosen});
         QTRY_VERIFY(scene.saved());
+        QTRY_COMPARE(scene.rowName(scene.picker()->property("highlighted").toInt()), chosen);
         QTest::qWait(100);
         QCOMPARE(scene.rowName(scene.picker()->property("highlighted").toInt()), chosen);
         QTest::keyClick(scene.window(), Qt::Key_Return);
@@ -1113,6 +1126,7 @@ private slots:
         QTRY_VERIFY(scene.saved());
         QVERIFY(qAbs(top(before) - beforeAt) <= 2 * 28 + 9 + 1); // both, at the list's end
         QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+        QTRY_VERIFY(label(scene, chosen));
         QTest::qWait(50);
         QVERIFY(label(scene, chosen));
     }
@@ -1137,6 +1151,7 @@ private slots:
                           PhoneScene::center(label(scene, chosen)).toPoint());
         QTRY_COMPARE(scene.albumsWithPost(), QStringList{chosen});
         QTRY_VERIFY(scene.saved());
+        QTRY_VERIFY(inSight(next));
         QTest::qWait(50);
         QVERIFY2(inSight(next), qPrintable(QString("the list went from 600 to %1")
                                                .arg(list->property("contentY").toReal())));
@@ -1177,22 +1192,26 @@ private slots:
 
     // G78: Android's Back closes an open menu or dialog first, also with the phone held sideways,
     // where the window is wide enough for the desktop layout.
-    // (Not on the desktop: nothing changes there.)
+    // The desktop's mouse Back button does the same.
     void backClosesTheTopLayerSideways_data()
     {
         QTest::addColumn<QSize>("size");
         QTest::addColumn<bool>("dialog");
-        QTest::newRow("menu upright") << PhoneScene::pixel << false;
-        QTest::newRow("dialog upright") << PhoneScene::pixel << true;
-        QTest::newRow("menu sideways") << PhoneScene::pixel.transposed() << false;
-        QTest::newRow("dialog sideways") << PhoneScene::pixel.transposed() << true;
+        QTest::addColumn<bool>("desktop");
+        QTest::newRow("menu upright") << PhoneScene::pixel << false << false;
+        QTest::newRow("dialog upright") << PhoneScene::pixel << true << false;
+        QTest::newRow("menu sideways") << PhoneScene::pixel.transposed() << false << false;
+        QTest::newRow("dialog sideways") << PhoneScene::pixel.transposed() << true << false;
+        QTest::newRow("menu desktop") << QSize(1200, 800) << false << true;
+        QTest::newRow("dialog desktop") << QSize(1200, 800) << true << true;
     }
     void backClosesTheTopLayerSideways()
     {
         QFETCH(QSize, size);
         QFETCH(bool, dialog);
+        QFETCH(bool, desktop);
         AppScene scene(size);
-        scene.call("setAndroid", true);
+        scene.call("setAndroid", !desktop);
         const auto made = runOn(*scene.backend().backend,
                                 &panbooru::backend::AlbumService::createAlbum, QString("Cats"));
         QVERIFY2(made.ok, qPrintable(made.message));
@@ -1207,19 +1226,99 @@ private slots:
             return card != nullptr;
         };
         QTRY_VERIFY(findCard());
-        scene.hold(card);
+        if (desktop)
+            QTest::mouseClick(scene.window(), Qt::RightButton, {},
+                              card->mapToScene(QPointF(card->width() / 2, 40)).toPoint());
+        else
+            scene.hold(card);
         QTRY_VERIFY(label(scene, "Delete"));
         QTest::qWait(300);
         if (dialog) {
-            scene.tap(label(scene, "Delete"));
+            if (desktop)
+                QTest::mouseClick(scene.window(), Qt::LeftButton, {},
+                                  label(scene, "Delete")->mapToScene(QPointF(5, 5)).toPoint());
+            else
+                scene.tap(label(scene, "Delete"));
             QTRY_VERIFY(label(scene, "Delete this album?"));
             QTest::qWait(300);
         }
         const QString top = dialog ? "Delete this album?" : "Delete";
-        QTest::keyClick(scene.window(), Qt::Key_Back);
+        if (desktop)
+            QTest::mouseClick(scene.window(), Qt::BackButton, {}, {600, 400});
+        else
+            QTest::keyClick(scene.window(), Qt::Key_Back);
         QTest::qWait(300);
         QVERIFY2(findCard(), "Back left the page");
         QTRY_VERIFY2_WITH_TIMEOUT(!label(scene, top), "Back left it open", 2000);
+    }
+
+    // G139: Back closes a dialog of the workspace picker too, and leaves the picker.
+    void backClosesTheWorkspacePickersDialog()
+    {
+        AppScene scene;
+        scene.call("setAndroid", true);
+        scene.call("workspaces");
+        QTRY_VERIFY(label(scene, "Choose a workspace"));
+        scene.tap(button(scene, "New workspace"));
+        QTRY_VERIFY(button(scene, "Create"));
+        QTest::qWait(300); // until it takes keys
+        // Whether the app took the key: otherwise Android sends the app to the background.
+        const auto taken = [&](QEvent::Type type) {
+            QKeyEvent event(type, Qt::Key_Back, Qt::NoModifier);
+            QCoreApplication::sendEvent(scene.window(), &event);
+            return event.isAccepted();
+        };
+        QVERIFY(taken(QEvent::KeyPress));
+        QVERIFY(taken(QEvent::KeyRelease));
+        QTRY_VERIFY2_WITH_TIMEOUT(!button(scene, "Create"), "Back left the dialog open", 2000);
+        QVERIFY(label(scene, "Choose a workspace"));
+        QVERIFY(!scene.window()->property("ready").toBool());
+        // The picker itself stays, and Back is left to Android.
+        QVERIFY(!taken(QEvent::KeyPress));
+        QVERIFY(!taken(QEvent::KeyRelease));
+        QTest::qWait(300);
+        QVERIFY(label(scene, "Choose a workspace"));
+        QVERIFY(!scene.window()->property("ready").toBool());
+    }
+
+    // G142: Back closes the open list of a select box, not what the box stands on.
+    void backClosesASelectBoxFirst_data()
+    {
+        QTest::addColumn<bool>("dialog");
+        QTest::newRow("in a Settings section") << false;
+        QTest::newRow("in a dialog") << true;
+    }
+    void backClosesASelectBoxFirst()
+    {
+        QFETCH(bool, dialog);
+        AppScene scene;
+        scene.call("setAndroid", true);
+        if (dialog) {
+            scene.call("importDownload");
+        } else {
+            scene.call("go", "settings");
+            QTRY_VERIFY(label(scene, "Viewer"));
+            scene.tap(label(scene, "Viewer"));
+        }
+        const QString under = dialog ? "Import “Cats”" : "Viewer image size";
+        QTRY_VERIFY(label(scene, under));
+        QTest::qWait(300);
+        QQuickItem *box = nullptr;
+        walk(dialog ? dialogBox(scene) : scene.root(), [&](QQuickItem *item) {
+            if (item->inherits("QQuickComboBox"))
+                box = item;
+        });
+        QVERIFY(box);
+        const auto *list = box->property("popup").value<QObject *>();
+        scene.tap(box);
+        QTRY_VERIFY(list->property("opened").toBool());
+        QTest::keyClick(scene.window(), Qt::Key_Back);
+        QTRY_VERIFY_WITH_TIMEOUT(!list->property("visible").toBool(), 2000);
+        QTest::qWait(300);
+        QVERIFY2(label(scene, under), "Back closed what is under the list");
+        // The next Back closes that.
+        QTest::keyClick(scene.window(), Qt::Key_Back);
+        QTRY_VERIFY(!label(scene, under));
     }
 };
 

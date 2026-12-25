@@ -1,3 +1,5 @@
+#include "backend/library/itemservice.h"
+#include "backend/media/derivativeservice.h"
 #include "backend/net/gelboorufetcher.h"
 #include "backend/source/booruregistry.h"
 #include "backend/source/gelbooruclient.h"
@@ -8,12 +10,15 @@
 #include "exploresearch.h"
 #include "fakehttpserver.h"
 #include "fakesite.h"
+#include "libraryutil.h"
 #include "sourcecontroller.h"
 #include "workspacecontroller.h"
 
+#include <QBuffer>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -21,6 +26,7 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTimeZone>
 #include <QUrlQuery>
@@ -29,6 +35,7 @@
 #include <algorithm>
 #include <atomic>
 #include <functional>
+#include <optional>
 
 using namespace panbooru::backend;
 namespace core = panbooru::core;
@@ -906,6 +913,33 @@ private slots:
         QVERIFY(!endless.search.exhausted());
     }
 
+    // G131: posts uploaded since the last page push the ones already shown onto the next page. That
+    // page is no end: the one after it follows by itself, since the gallery asks no further after a
+    // page that brought nothing (asksNothingAfterAPageWithoutPosts in tst_gallerypreload).
+    void pageOfKnownPostsLoadsTheNext()
+    {
+        std::atomic<int> total = 60;
+        Fixture fx([&total](const FakeRequest &r) {
+            return FakeResponse::json(200, gelbooruPage(pidOf(r), total));
+        });
+        QVERIFY(fx.openWorkspace());
+        fx.search.restart(fx.workspace.activeId(), "", filters());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.posts().size(), 20);
+        const QStringList first = idsOf(fx.search.posts());
+
+        total = 80;
+        QTest::qWait(300); // the gap between two pages
+        fx.search.loadMore();
+        QVERIFY(fx.waitIdle());
+        QTRY_COMPARE_WITH_TIMEOUT(fx.search.posts().size(), 40, 3000);
+        const QStringList shown = idsOf(fx.search.posts());
+        QCOMPARE(shown.first(20), first);
+        QCOMPARE(QSet<QString>(shown.begin(), shown.end()).size(), 40);
+        QCOMPARE(shown.last(), QString::number(1'000'000 + 21));
+        QVERIFY(!fx.search.exhausted());
+    }
+
     // ---- controller ----
 
     void firstPageThenLaterPagesUntilShort()
@@ -1114,6 +1148,87 @@ private slots:
         QCOMPARE(fx.search.total(), 5.0);
         QVERIFY(fx.search.exhausted());
         QVERIFY(fx.search.contains(QString::number(1'000'005)));
+    }
+
+    // G107: a saved post that leaves the library stays usable in the open view: it can be saved
+    // again and still has its image. (A second removal ends the first one's undo at once.)
+    void postRemovedFromTheLibraryStaysUsable()
+    {
+        QByteArray png;
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        QImage image(20, 20, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(&buffer, "PNG"));
+        Fixture fx([png](const FakeRequest &r) {
+            if (r.target.contains("s=post"))
+                return FakeResponse::json(200, gelbooruPage(pidOf(r), 2));
+            FakeResponse media;
+            media.add("Content-Type", "image/png");
+            media.body = png;
+            return media;
+        });
+        qobject_cast<GelbooruFetcher *>(fx.tb.backend->fetcher())
+            ->setTestHostOverride("img3.gelbooru.com", QUrl(fx.server.baseUrl()));
+        QVERIFY(fx.openWorkspace());
+        const QString view = fx.workspace.activeId();
+        fx.search.restart(view, "cat", filters());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.posts().size(), 2);
+
+        // Favorites as the tiles add them, then the search is run again with both saved.
+        Backend &backend = *fx.tb.backend;
+        const auto favorite = [&](int index) {
+            return runOn(backend, &library::ItemService::addFavorite,
+                         panbooru::app::library::favoriteBody(
+                             fx.search.posts().at(index).toMap()));
+        };
+        QStringList items;
+        for (int i = 0; i < 2; ++i) {
+            const Result saved = favorite(i);
+            QVERIFY2(saved.ok, qPrintable(saved.message));
+            items << saved.data.toObject().value("itemId").toString();
+        }
+        fx.search.restart(view, "cat", filters());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.posts().size(), 2);
+
+        for (const QString &item : std::as_const(items))
+            QVERIFY(runOn(backend, &library::ItemService::removeFavorite, item).ok);
+        int left = -1;
+        backend.db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("select count(*) from saved_items where id = ?");
+            q.addBindValue(items.first());
+            if (q.exec() && q.next())
+                left = q.value(0).toInt();
+        });
+        QCOMPARE(left, 0);
+
+        // The view may be told of it a moment later.
+        QString failure;
+        const auto hasImage = [&] {
+            std::optional<DerivativeService::Result> out;
+            backend.service<DerivativeService>()->request(
+                {fx.search.posts().first().toMap().value("previewRef").toString(), Recipe::Thumb, 0,
+                 {}, {}},
+                &backend, [&](const DerivativeService::Result &r) { out = r; });
+            if (!QTest::qWaitFor([&] { return out.has_value(); }, 5000))
+                qFatal("no media reply");
+            failure = out->code + " " + out->error;
+            return out->ok;
+        };
+        const auto savedAgain = [&] {
+            const Result r = favorite(0);
+            failure = r.code + " " + r.message;
+            return r.ok;
+        };
+        const bool shown = QTest::qWaitFor(hasImage, 2000);
+        const QString imageFailure = failure;
+        const bool savable = QTest::qWaitFor(savedAgain, 2000);
+        QVERIFY2(shown && savable,
+                 qPrintable("image: " + (shown ? QString("ok") : imageFailure) +
+                            ", favorite: " + (savable ? QString("ok") : failure)));
     }
 
     void ratingRestrictionReachesUpstream()

@@ -121,15 +121,11 @@ public:
     }
 
     /// True while a backup or restore runs: library writes are refused (Service::refuseWrite) and job
-    /// queues must not start new work. Services watch `maintenanceChanged`.
+    /// queues must not start new work. Services watch `maintenanceChanged`. The time it took does not
+    /// count for the removal that can be undone (library::extendRemovals); that is stored before any
+    /// work that waited for the end.
     bool inMaintenance() const { return m_maintenance; }
-    void setMaintenance(bool on)
-    {
-        if (m_maintenance == on)
-            return;
-        m_maintenance = on;
-        emit maintenanceChanged(on);
-    }
+    void setMaintenance(bool on);
     Q_SIGNAL void maintenanceChanged(bool on);
 
     /// Safe mode of the held workspace (docs/SAFE-MODE-PLAN.md): while true, services hand out
@@ -170,6 +166,7 @@ private:
     std::unique_ptr<SafeFetcher> m_fetcher;
     QList<Service *> m_services;
     bool m_maintenance = false;
+    qint64 m_maintenanceSince = 0; ///< When it began (ms since the epoch).
     bool m_servicesStopped = false;
     std::atomic_bool m_safeMode{false};
     mutable QMutex m_blacklistMutex;

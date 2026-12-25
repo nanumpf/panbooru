@@ -193,7 +193,8 @@ file.
 - When Gelbooru can't be reached for the matches SauceNAO gave, **Retry** loads them again without
   a second search.
 - Request addresses are logged, so `md5:` hashes are removed from the log.
-- The search for one post (`id:<n>`, nothing else) leaves the blacklist out, everywhere in the app.
+- The blacklist never leaves out a post searched by its id; one it matches is shown blurred. That is
+  the app's rule everywhere, not one of this feature.
 
 ## Testing
 

@@ -24,6 +24,7 @@ namespace panbooru::backend
 ///   item has one, else from the upstream preview/file fetched through `Backend::fetcher()`.
 /// - Recipe `None`: the file itself: the stored original, or the remote file downloaded into
 ///   `<cache>/media/` (viewer, video playback, downloads).
+/// - A cover ref ("c:"): the kept cover preview as it is, whatever the recipe.
 /// Output is WebP (q75, backdrop q40) when the Qt WebP plugin can write, else PNG/JPEG
 /// (`webpWritable()`). Animated sources use their first frame with label `static-preview`.
 /// Paths in `Result` are for C++ callers only and never reach QML.

@@ -137,13 +137,16 @@ const QHash<QString, QString> kNotSwept{
     {"AlbumService::closeTemporaryAlbum", "write"},
     {"AlbumService::setAlbumCover", "write"},
     {"AlbumService::deleteAlbum", "write"},
+    {"AlbumService::discardAlbum", "write"},
     {"AlbumService::addAlbumItem", "write"},
     {"AlbumService::removeAlbumItem", "write"},
     {"AlbumService::removeAlbumItems", "write; hidden items are left out (tst_safemodebackend)"},
+    {"AlbumService::takeBackAlbumItem", "write"},
     {"AlbumService::createSavedSearch", "write"},
     {"AlbumService::updateSavedSearch", "write"},
     {"AlbumService::deleteSavedSearch", "write"},
     {"AlbumService::setSavedSearchCover", "write"},
+    {"AlbumService::setPicturedSavedSearchCover", "write"},
 };
 
 /// `Class::method` of every `void method(..., Reply reply)` declared in a class derived from

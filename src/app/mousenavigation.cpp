@@ -56,18 +56,25 @@ bool MouseNavigation::eventFilter(QObject *watched, QEvent *event)
         const auto *key = static_cast<QKeyEvent *>(event);
         if (key->key() != Qt::Key_Back)
             break;
+        // Nothing here takes the key: on to the items, or past them.
+        const auto pass = [&] {
+            if (!m_backToSystem)
+                return QObject::eventFilter(watched, event);
+            event->ignore();
+            return true;
+        };
         if (event->type() == QEvent::KeyRelease) {
             // The release belongs to its press: going back may have emptied the history (so
             // `backAvailable` is false now), but Android must not see this Back as unhandled.
             if (!m_backPressConsumed)
-                break;
+                return pass();
             m_backPressConsumed = false;
             return true;
         }
         if (key->isAutoRepeat())
-            return m_backPressConsumed;
+            return m_backPressConsumed || pass();
         if (!m_backAvailable)
-            break;
+            return pass();
         m_backPressConsumed = true;
         emit back();
         return true;

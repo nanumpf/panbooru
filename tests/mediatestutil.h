@@ -45,6 +45,7 @@ public:
     QSet<QString> stall;     ///< write half, then wait for cancellation
     QSet<QString> rejected;  ///< POLICY_REJECTED
     QHash<QString, int> status; ///< forced HTTP status
+    QHash<QString, int> unreached; ///< this many downloads don't reach the host (offline)
     /// fetch() answers RATE_LIMITED (as the real fetcher does while backing off) this many more
     /// times for a URL, telling the caller to wait `retryAfterMs`.
     QHash<QString, int> rateLimited;
@@ -145,6 +146,14 @@ public:
         if (rejected.contains(key)) {
             r.error = QStringLiteral("rejected");
             r.errorCode = QStringLiteral("POLICY_REJECTED");
+            QTimer::singleShot(0, context, [done, r] { done(r); });
+            return;
+        }
+        if (unreached.value(key) > 0) {
+            --unreached[key];
+            r.error = QStringLiteral("Host lookup failed (dns)");
+            r.errorCode = QStringLiteral("NETWORK");
+            r.hostUnreached = true;
             QTimer::singleShot(0, context, [done, r] { done(r); });
             return;
         }

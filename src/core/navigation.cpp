@@ -80,6 +80,38 @@ NavigationState restore(NavigationState state, const HistoryEntry &entry)
     return state;
 }
 
+/// Whether going to `entry` would leave its view as it is. The blacklist switch is not compared:
+/// restore() leaves it alone.
+bool shows(const ExplorationView &view, const HistoryEntry &entry)
+{
+    HistoryEntry shown = entryOf(view);
+    if (shown.applied && entry.applied)
+        shown.applied->blacklistOff = entry.applied->blacklistOff;
+    return shown == entry;
+}
+
+bool leadsSomewhere(const NavigationState &state, const HistoryEntry &entry)
+{
+    const int index = indexOfView(state, entry.id);
+    return index >= 0 &&
+           (index != activeIndex(state) || !shows(state.views.at(index), entry));
+}
+
+/// What going to `entry` leaves, for the opposite direction: the search its view shows now, or,
+/// when that already is the entry's, the view that is left.
+HistoryEntry undoneBy(const NavigationState &state, const HistoryEntry &entry)
+{
+    const ExplorationView &view = state.views.at(indexOfView(state, entry.id));
+    return entryOf(shows(view, entry) ? activeView(state) : view);
+}
+
+NavigationState step(const NavigationState &state, const HistoryEntry &entry)
+{
+    const bool shown = shows(state.views.at(indexOfView(state, entry.id)), entry);
+    const NavigationState next = chooseView(state, entry.id);
+    return shown ? next : restore(next, entry);
+}
+
 QJsonArray toArray(const QStringList &list)
 {
     QJsonArray array;
@@ -218,26 +250,42 @@ NavigationState appendTag(const NavigationState &state, const QString &tag)
     return replaceTag(state, query);
 }
 
+int backLength(const NavigationState &state)
+{
+    int length = int(state.past.size());
+    while (length > 0 && !leadsSomewhere(state, state.past.at(length - 1)))
+        --length;
+    return length;
+}
+
+int forwardLength(const NavigationState &state)
+{
+    int length = int(state.future.size());
+    while (length > 0 && !leadsSomewhere(state, state.future.at(state.future.size() - length)))
+        --length;
+    return length;
+}
+
 NavigationState back(const NavigationState &state)
 {
-    if (state.past.isEmpty())
-        return state;
-    const HistoryEntry previous = state.past.last();
     NavigationState next = state;
-    next.past.removeLast();
-    next.future.push_front(entryOf(activeView(state)));
-    return restore(next, previous);
+    next.past.resize(backLength(state));
+    if (next.past.isEmpty())
+        return next;
+    const HistoryEntry previous = next.past.takeLast();
+    next.future.push_front(undoneBy(state, previous));
+    return step(next, previous);
 }
 
 NavigationState forward(const NavigationState &state)
 {
-    if (state.future.isEmpty())
-        return state;
-    const HistoryEntry following = state.future.first();
     NavigationState next = state;
-    next.future.removeFirst();
-    next.past.push_back(entryOf(activeView(state)));
-    return restore(next, following);
+    next.future = state.future.last(forwardLength(state));
+    if (next.future.isEmpty())
+        return next;
+    const HistoryEntry following = next.future.takeFirst();
+    next.past.push_back(undoneBy(state, following));
+    return step(next, following);
 }
 
 NavigationState openPost(const NavigationState &state, const QString &postId)

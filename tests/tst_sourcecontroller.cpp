@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QJSEngine>
 #include <QSignalSpy>
 #include <QtTest>
 
@@ -244,6 +245,42 @@ private slots:
         QCOMPARE(server.requests().size(), 1);
     }
 
+    // G145: a lookup that failed for some of its names says which, so that QML doesn't remember
+    // those as unknown tags.
+    void tagCategoriesNamesTheUnanswered()
+    {
+        TestBackend tb;
+        int status = 403;
+        FakeHttpServer server([&status](const FakeRequest &) {
+            return FakeResponse::json(
+                status, status == 200 ? R"({"tag": [{"id": 1, "name": "ann", "count": 3, "type": 1}]})" : "");
+        });
+        attach(tb, server);
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("insert into source_tags (source, name, category, count, fetched_at) values "
+                      "('gelbooru', 'sky', 'general', 100, ?)");
+            q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+            QVERIFY(q.exec());
+        });
+        QJSEngine engine;
+        SourceController c(tb.backend.get());
+        QJSEngine::setObjectOwnership(&c, QJSEngine::CppOwnership);
+        engine.globalObject().setProperty("source", engine.newQObject(&c));
+        // What QML does with the reply.
+        const QJSValue ask = engine.evaluate(
+            "answers = []; (() => source.tagCategories(['sky', 'ann', 'nobody'], r => answers.push("
+            "[r.ok, r.categories.sky, r.categories.ann, r.unanswered.indexOf('sky') < 0, "
+            "r.unanswered.indexOf('ann') < 0, r.unanswered.indexOf('nobody') < 0].join(' ')), ''))");
+        QVERIFY2(ask.isCallable(), qPrintable(ask.toString()));
+        const auto answers = [&] { return engine.evaluate("answers.join('|')").toString(); };
+        QVERIFY(!ask.call().isError());
+        QTRY_COMPARE(answers(), QString("true general  true false false"));
+        status = 200;
+        QVERIFY(!ask.call().isError());
+        QTRY_COMPARE(answers(), QString("true general  true false false|true general artist true true true"));
+    }
+
     void postById()
     {
         TestBackend tb;
@@ -257,6 +294,24 @@ private slots:
         QVERIFY(post.wait(5000));
         QVERIFY(post.at(0).at(1).toBool());
         QVERIFY(!post.at(0).at(3).toMap().value("id").toString().isEmpty());
+    }
+
+    // G110: a conflict names the search that is saved already, so that it can be removed.
+    void savingASavedSearchNamesIt()
+    {
+        TestBackend tb;
+        SourceController c(tb.backend.get());
+        QSignalSpy saved(&c, &SourceController::saveSearchFinished);
+        const QVariantMap body{{"query", "sky"}, {"type", "search"}, {"name", "Sky"}};
+        c.saveSearch(body);
+        QTRY_COMPARE(saved.count(), 1);
+        QVERIFY(saved.at(0).at(0).toBool());
+        const QString id = saved.at(0).at(3).toString();
+        QVERIFY(!id.isEmpty());
+        c.saveSearch(body);
+        QTRY_COMPARE(saved.count(), 2);
+        QVERIFY(saved.at(1).at(2).toBool());
+        QCOMPARE(saved.at(1).at(3).toString(), id);
     }
 
     void rateLimitStartsClear()

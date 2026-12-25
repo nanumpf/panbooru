@@ -262,7 +262,7 @@ QVariantMap savedSearchPayload(const QString &query, const SearchFilters &f, boo
     return out;
 }
 
-QVariantMap searchScope(const QString &query, const SearchFilters &f, bool multi)
+QVariantMap searchScope(const QString &query, const SearchFilters &f, bool multi, bool blacklistOff)
 {
     QVariantMap scope{{"source", QStringLiteral("gelbooru")},
                       {"sourceAlbumId", QString()},
@@ -278,6 +278,8 @@ QVariantMap searchScope(const QString &query, const SearchFilters &f, bool multi
         scope.insert("postedTo", f.postedTo);
     if (multi)
         scope.insert("multi", true);
+    if (blacklistOff)
+        scope.insert("blacklistOff", true);
     return scope;
 }
 
@@ -309,9 +311,7 @@ bool blacklistSwitchedOff(const QVariantMap &view)
 UpstreamTerms searchBlacklistTerms(const QString &tags, const QStringList &ratings,
                                    const BlacklistList &list, bool safe)
 {
-    // A query for one post by its id asks for that post, whatever its tags.
-    static const QRegularExpression onePost(QStringLiteral("^\\s*id:\\d+\\s*$"));
-    if (list.isEmpty() || onePost.match(tags).hasMatch())
+    if (list.isEmpty())
         return {};
     QString query = tags;
     QStringList restriction = ratings;

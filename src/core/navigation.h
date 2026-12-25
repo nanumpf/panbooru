@@ -131,8 +131,15 @@ NavigationState replaceTag(const NavigationState &state, const QString &tag);
 NavigationState appendTag(const NavigationState &state, const QString &tag);
 /// Native: both also restore the entry's `applied` search. Whether the blacklist is switched off
 /// stays as it is in the view (docs/features/tag-blacklist.md: the switch belongs to the tab).
+/// Native: a step belongs to its entry's view and is taken there: that view becomes the active one,
+/// and other views keep their searches. Entries that lead nowhere (their view is closed, or it is
+/// the active one and shows that very search) are dropped on the way.
 NavigationState back(const NavigationState &state);
 NavigationState forward(const NavigationState &state);
+/// Native: how many entries of `past` (`future`) are left without the nearest ones that lead
+/// nowhere; 0 when back() (forward()) has nowhere to go.
+int backLength(const NavigationState &state);
+int forwardLength(const NavigationState &state);
 NavigationState openPost(const NavigationState &state, const QString &postId);
 NavigationState closeViewer(const NavigationState &state);
 /// Current workspace only. History stacks stay empty.

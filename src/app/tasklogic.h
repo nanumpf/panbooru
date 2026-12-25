@@ -29,7 +29,8 @@
 ///     (caption, meter, summary, `active`) without actions; its end counts as `completed`.
 ///   failedGroups: failed original downloads by message, in order of first appearance:
 ///     [{key, message, title ("Original of post 123" | "3 originals"), count, ids,
-///       posts: [{jobId, itemId, postId ("" unless Gelbooru)}] (max 6), extra (count - posts)}]
+///       posts: [{jobId, itemId, postId ("" unless Gelbooru), blacklisted}] (max 6),
+///       extra (count - posts)}]
 ///   failedJobIds: every failed original's job id
 ///   summary: "2 running, 1 paused, 1 failed" ("Background tasks" when nothing counts)
 ///   caption, captionEnd, captionFailed (the bar's left, right and failure slots; "" when

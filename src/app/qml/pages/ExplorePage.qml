@@ -43,7 +43,8 @@ Item {
 
     property string handledId: ""
     property string handledQuery: ""
-    property int handledRestores: 0
+    // Restores before the page was opened are none of its own (sync() ends the binding).
+    property int handledRestores: Workspace.searchesRestored
     property bool acceptScroll: false
     property real lastTop: 0
     property var pending: null          // filters for the next query change, consumed by sync()
@@ -63,7 +64,7 @@ Item {
     // Reads that only make a binding follow a change must count for its value: the compiler drops
     // the others, `(posts, ...)` for one.
     readonly property int viewerIndex: viewing && posts.length > 0 ? results.indexOf(viewPostId) : -1
-    readonly property var quickTarget: Selection.quickRevision >= 0 ? Selection.quickTarget(viewId) : ({})
+    readonly property var quickTarget: QuickAlbum.target(viewId)
     /// Review progress is tracked (and shown) only while an album is armed for this view.
     readonly property bool tracking: quickTarget.id !== undefined && quickTarget.id !== ""
     readonly property int furthest: tracking && progress && progress.furthest ? progress.furthest : 0
@@ -84,7 +85,7 @@ Item {
             Workspace.setProgressTracking(viewId, tracking);
     }
     onTrackingChanged: syncTracking()
-    onViewIdChanged: syncTracking()
+    onViewIdChanged: { syncTracking(); revealed = ({}); }
 
     focus: true
 
@@ -119,7 +120,8 @@ Item {
             if (!page || !r.ok) // no page: it went away before the answer came
                 return;
             const next = Object.assign({}, page.blacklistCategories);
-            for (const name of names)
+            // A name without an answer is asked for again with the next search.
+            for (const name of names.filter(n => r.unanswered.indexOf(n) < 0))
                 next[booru + "\n" + name] = r.categories[name] || "";
             page.blacklistCategories = next;
         }, booru);
@@ -167,6 +169,15 @@ Item {
         searchHidden = false;
     }
 
+    // Saved, renamed or deleted elsewhere: in the sidebar, on the Saved searches page.
+    Connections {
+        target: SavedSearchesController
+        function onSavedSearchesChanged() {
+            if (page.ready && page.handledId !== "")
+                page.matchSaved();
+        }
+    }
+
     Connections {
         target: SourceController
         function onSuggestionsReady(token, list) {
@@ -183,6 +194,7 @@ Item {
         function onSaveSearchFinished(ok, code, conflict, id, label) {
             if (conflict) {
                 page.savedMatch = true;
+                page.savedId = id;
                 return;
             }
             if (!ok) {
@@ -319,24 +331,34 @@ Item {
         if (v.id === handledId && v.query === handledQuery && !restored)
             return;
         const switched = v.id !== handledId;
+        if (switched)
+            storeScroll(); // of the view left, whose posts the gallery still shows
         handledId = v.id;
         handledQuery = v.query;
         handledRestores = Workspace.searchesRestored;
         if (switched)
-            switchTo(v);
+            switchTo(v, restored);
         else if (restored)
             restartSearch(v.id, v.query, null);
         else
             queryChanged(v);
     }
 
-    function switchTo(v) {
+    /// `restored`: back or forward went to this view and changed its search, so the posts it holds
+    /// are of the search before.
+    function switchTo(v, restored) {
         suggestions = [];
         search.dismissTagCard();
         acceptScroll = false;
         searchHidden = false;
         pending = null;
         gallery.startOver();
+        if (restored) {
+            results.adopt(v.id);
+            acceptScroll = true;
+            restartSearch(v.id, v.query, null);
+            return;
+        }
         const stored = results.adopt(v.id);
         syncRow();
         refreshSaved();
@@ -401,7 +423,11 @@ Item {
     Connections {
         target: Workspace
         function onActiveViewChanged() { page.sync(); page.followViewer(); }
-        function onPhaseChanged() { page.handledId = ""; page.sync(); }
+        function onPhaseChanged() { page.handledId = ""; page.handledRestores = Workspace.searchesRestored; page.sync(); }
+        function onViewClosing(id) {
+            if (id === page.handledId)
+                page.storeScroll();
+        }
     }
 
     Component.onCompleted: {
@@ -501,12 +527,11 @@ Item {
     }
 
     function refreshSaved() {
-        if (savedToken) SourceController.cancel(savedToken);
         savedMatch = false;
         savedId = "";
         savedLabel = "";
         tagCategory = "";
-        savedToken = SourceController.matchSaved(results.savedPayload(Workspace.activeView));
+        matchSaved();
         const token = results.loneTag(Workspace.activeView.query || "");
         if (token) {
             SourceController.tagCategories([token], function (r) {
@@ -516,6 +541,12 @@ Item {
                     page.tagCategory = category;
             }, tagBooru);
         }
+    }
+
+    /// Looks the applied search up among the saved ones again; what is shown stays until then.
+    function matchSaved() {
+        if (savedToken) SourceController.cancel(savedToken);
+        savedToken = SourceController.matchSaved(results.savedPayload(Workspace.activeView));
     }
 
     function saveType() {
@@ -609,7 +640,7 @@ Item {
     }
 
     function syncTargetMembers() {
-        const t = Selection.quickTarget(viewId);
+        const t = QuickAlbum.target(viewId);
         if (t.id && posts.length > 0)
             QuickAlbum.sync(t.id, ViewerSupport.actIds(posts));
     }
@@ -633,6 +664,10 @@ Item {
     Connections {
         target: Selection
         function onQuickChanged() { page.syncTargetMembers(); }
+    }
+    Connections {
+        target: Library // in a safe workspace the target counts once the albums are known
+        function onAlbumsLoaded() { page.syncTargetMembers(); }
     }
 
     function undoQuick() {
@@ -668,11 +703,22 @@ Item {
         id: saveScroll
         interval: 220
         onTriggered: {
-            if (!page.acceptScroll || page.viewing || !page.ready)
-                return;
-            const a = gallery.captureAnchor();
-            Workspace.rememberGalleryScroll(gallery.scrollTop, a ? a.id : "", a ? a.offset : 0);
+            if (page.acceptScroll && !page.viewing && page.ready)
+                page.rememberScroll();
         }
+    }
+
+    function rememberScroll() {
+        const a = gallery.captureAnchor();
+        Workspace.rememberViewScroll(handledId, gallery.scrollTop, a ? a.id : "", a ? a.offset : 0);
+    }
+
+    /// The view shown is left: a position that still waits for the timer is stored now.
+    function storeScroll() {
+        if (!saveScroll.running)
+            return;
+        saveScroll.stop();
+        rememberScroll();
     }
 
     // Direction comes from dy (the raw contentY change), not from top: top is measured from
@@ -706,6 +752,8 @@ Item {
         posts: page.posts
         source: "gelbooru"
         scope: results.scopeOf(Workspace.activeView)
+        revealed: page.revealed
+        onRevealRequested: id => page.reveal(id)
         selectionKey: page.viewId
         viewId: page.viewId
         showBoorus: page.multi && !BoorusController.gelbooruOnly
@@ -868,7 +916,7 @@ Item {
         onLeftOutToggled: (id, leftOut) => page.setLeftOut(id, leftOut)
         onBooruRetried: id => results.retryBooru(id)
         categoryLookup: (names, done) => SourceController.tagCategories(names, function (r) {
-            done(r && r.ok ? r.categories : null);
+            done(r && r.ok ? r.categories : null, r ? r.unanswered : []);
         }, page.tagBooru)
         onQueryEdited: (value, term) => { suggestTimer.value = term; suggestTimer.restart(); }
         onSearch: (query, filters) => page.runSearch(query, filters)
@@ -901,7 +949,10 @@ Item {
         target: gallery
         function onSelectingChanged() { page.syncSelectionLayer(); }
     }
-    Component.onDestruction: Layers.remove(gallery)
+    Component.onDestruction: {
+        storeScroll();
+        Layers.remove(gallery);
+    }
 
     // Floating pill: search progress and the armed album.
     Rectangle {
@@ -1002,6 +1053,15 @@ Item {
         }
     }
 
+    /// A post opened by its id is drawn blurred when the blacklist matches it; Show on its tile
+    /// shows it until another view is.
+    property var revealed: ({})
+    function reveal(id) {
+        const next = Object.assign({}, revealed);
+        next[id] = true;
+        revealed = next;
+    }
+
     // ---- viewer ----
 
     Loader {
@@ -1015,6 +1075,7 @@ Item {
         onLoaded: {
             item.posts = Qt.binding(() => page.posts);
             item.index = Qt.binding(() => page.viewerIndex);
+            item.revealed = Qt.binding(() => page.revealed);
             item.source = "gelbooru";
             item.albumId = "";
             item.viewKey = Qt.binding(() => page.viewId);

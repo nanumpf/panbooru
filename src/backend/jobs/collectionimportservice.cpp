@@ -17,6 +17,7 @@
 #include <QRegularExpression>
 #include <QTimer>
 #include <cmath>
+#include <utility>
 
 namespace panbooru::backend
 {
@@ -144,18 +145,15 @@ struct CollectionImportService::DetailContext {
 CollectionImportService::CollectionImportService(Backend &backend) : Service(backend)
 {
     connect(&backend, &Backend::maintenanceChanged, this, [this](bool on) {
-        if (!on)
-            kick();
+        if (on || m_stopped)
+            return;
+        if (const auto work = std::exchange(m_deferred, {}))
+            work();
+        kick();
     });
 }
 
 CollectionImportService::~CollectionImportService() = default;
-
-GelbooruClient *CollectionImportService::client() const
-{
-    auto *source = backend().service<SourceService>();
-    return source ? &source->client() : nullptr;
-}
 
 void CollectionImportService::start()
 {
@@ -194,13 +192,23 @@ void CollectionImportService::pump()
         return;
     m_busy = true;
     auto row = std::make_shared<std::optional<ImportRow>>();
-    backend().db().run([row](QSqlDatabase &db) { *row = claimNext(db, nowMs()); }, this, [this, row] {
+    auto left = std::make_shared<bool>(false);
+    auto failed = std::make_shared<bool>(false);
+    const auto claim = [row, left, failed](QSqlDatabase &db) {
+        *row = claimNext(db, nowMs(), *failed);
+        *left = !*row && hasQueued(db);
+    };
+    backend().db().run(claim, this, [this, row, left, failed] {
         if (m_stopped) {
             m_busy = false;
             return;
         }
         if (!*row) {
             m_busy = false;
+            if (*left) // the claim could not be stored (a full disk)
+                QTimer::singleShot(m_retryMs, this, &CollectionImportService::pump);
+            if (*failed)
+                emit backend().changed(QStringLiteral("imports"));
             emit idle();
             return;
         }
@@ -219,18 +227,37 @@ void CollectionImportService::finishPass()
     pump();
 }
 
+void CollectionImportService::write(std::function<void(QSqlDatabase &)> work, Done done)
+{
+    if (backend().inMaintenance()) // a page may delete originals, which a backup is copying
+        m_deferred = [this, work, done] { write(work, done); };
+    else
+        backend().db().run(std::move(work), this, std::move(done));
+}
+
 void CollectionImportService::interruptIfCurrent(const QString &id)
 {
     if (!m_current.isEmpty() && (id.isEmpty() || id == m_current))
         m_interrupted = true;
 }
 
-QString CollectionImportService::errorFor(const UpstreamResult &u)
+QString CollectionImportService::errorFor(const UpstreamResult &u, const QString &booru) const
 {
+    auto *source = backend().service<SourceService>();
+    if (const QString reason = source ? source->unusableReason(booru) : QString();
+        !reason.isEmpty())
+        return reason;
     switch (u.reason) {
     case UpstreamResult::Reason::Auth:
-    case UpstreamResult::Reason::Credentials:
-        return QStringLiteral("source auth required");
+    case UpstreamResult::Reason::Credentials: {
+        const GelbooruClient *client = source ? source->clientFor(booru) : nullptr;
+        if (booru == core::kGelbooru || !client)
+            return QStringLiteral("source auth required"); // core::importFailure names Gelbooru
+        return client->profile().name +
+               (client->hasStoredCredentials()
+                    ? QStringLiteral(" rejected the request. Check the API key.")
+                    : QStringLiteral(" rejected the request"));
+    }
     case UpstreamResult::Reason::Invalid:
         return QStringLiteral("source response was unreadable");
     default:
@@ -240,17 +267,24 @@ QString CollectionImportService::errorFor(const UpstreamResult &u)
 
 void CollectionImportService::fail(const ImportRow &row, const QString &error, Done done)
 {
-    const QString id = row.id;
-    backend().db().run([id, error](QSqlDatabase &db) { markFailed(db, id, error, nowMs()); }, this,
-                       [this, done = std::move(done)] {
-                           emit backend().changed(QStringLiteral("imports"));
-                           done();
-                       });
+    auto stored = std::make_shared<bool>(false);
+    write([id = row.id, error, stored](
+              QSqlDatabase &db) { *stored = markFailed(db, id, error, nowMs()); },
+          [this, row, error, stored, done = std::move(done)] {
+              if (!*stored) {
+                  QTimer::singleShot(m_retryMs, this, [this, row, error, done] {
+                      if (!m_stopped) // else it is taken again at the next start
+                          fail(row, error, done);
+                  });
+                  return;
+              }
+              emit backend().changed(QStringLiteral("imports"));
+              done();
+          });
 }
 
 void CollectionImportService::noteChanged(const ImportRow &row, const PageEffects &effects)
 {
-    library::releaseFiles(backend().paths().root, effects.releasedPaths);
     if (effects.added <= 0)
         return;
     const bool album = row.destinationKind == QLatin1String("album");
@@ -269,20 +303,39 @@ void CollectionImportService::applyPage(
     std::function<void(QSqlDatabase &, PageEffects &, PageCommit &)> work, Done done)
 {
     auto effects = std::make_shared<PageEffects>();
-    backend().db().run(
-        [row, work = std::move(work), effects](QSqlDatabase &db) {
+    auto unstored = std::make_shared<QString>(); // a failure that could not be stored
+    write(
+        [row, work = std::move(work), effects, unstored,
+         root = backend().paths().root](QSqlDatabase &db) {
             library::Transaction tx(db);
             if (!canApply(db, row))
                 return; // paused-then-resumed, cancelled or retried meanwhile: the page is redone
+            if (albumMissing(db, row)) {
+                // Deleted while the page was on its way: the page is redone after Undo and Retry.
+                if (!markFailed(db, row.id, kAlbumMissing, nowMs()) || !tx.commit())
+                    *unstored = kAlbumMissing;
+                return;
+            }
             PageCommit commit;
             work(db, *effects, commit);
             commit.added = effects->added;
             commitPage(db, row, commit, nowMs());
             if (commit.done)
                 dropEntries(db);
-            tx.commit();
+            if (!tx.commit()) { // e.g. the disk is full: nothing changed, so no file goes either
+                *effects = {};
+                const QString error = QStringLiteral("library could not be written");
+                if (!markFailed(db, row.id, error, nowMs()))
+                    *unstored = error;
+                return;
+            }
+            library::releaseFiles(root, effects->releasedPaths);
         },
-        this, [this, row, effects, done = std::move(done)] {
+        [this, row, effects, unstored, done = std::move(done)] {
+            if (!unstored->isEmpty()) {
+                fail(row, *unstored, done);
+                return;
+            }
             noteChanged(row, *effects);
             done();
         });
@@ -340,10 +393,7 @@ void CollectionImportService::runRemotePage(const ImportRow &row, Done done)
                     {"pid", QString::number(row.pageCursor)}},
                    this, [this, row, done, profile, plan, other](UpstreamResult u) {
                           if (!u.ok) {
-                              auto *source = backend().service<SourceService>();
-                              const QString reason =
-                                  source ? source->unusableReason(row.booru) : QString();
-                              fail(row, reason.isEmpty() ? errorFor(u) : reason, done);
+                              fail(row, errorFor(u, row.booru), done);
                               return;
                           }
                           const QSet<QString> excluded = excludedSet(row);
@@ -441,18 +491,25 @@ void CollectionImportService::runLocalPage(const ImportRow &row, Done done)
 
 void CollectionImportService::document(const Params &params, int attempt, int delay, DocumentDone done)
 {
-    GelbooruClient *gelbooru = client();
-    if (!gelbooru) {
+    auto *source = backend().service<SourceService>();
+    if (!source) {
         done(false, {}, QStringLiteral("source unavailable"));
         return;
     }
-    gelbooru->request(params, this, [this, params, attempt, delay, done](UpstreamResult u) {
+    if (const QString reason = source->unusableReason(core::kGelbooru); !reason.isEmpty()) {
+        done(false, {}, reason);
+        return;
+    }
+    source->client().request(params, this, [this, params, attempt, delay, done](UpstreamResult u) {
         if (u.ok) {
             done(true, u.json, {});
             return;
         }
-        const QString error = errorFor(u);
-        if (u.reason == UpstreamResult::Reason::Auth ||
+        // Switched off meanwhile: asking again gets the same answer.
+        auto *source = backend().service<SourceService>();
+        const bool off = source && !source->unusableReason(core::kGelbooru).isEmpty();
+        const QString error = errorFor(u, core::kGelbooru);
+        if (off || u.reason == UpstreamResult::Reason::Auth ||
             u.reason == UpstreamResult::Reason::Credentials || attempt >= 3 || m_interrupted) {
             done(false, {}, error);
             return;
@@ -556,11 +613,14 @@ void CollectionImportService::detailStep(std::shared_ptr<DetailContext> context,
                                                           : library::snapshotJson(metadataFromPost(posts.first()));
                      const QString id = context->row.id;
                      const int position = entry.position;
-                     backend().db().run([id, position, text](QSqlDatabase &db) {
-                         storeEntryMetadata(db, id, position, text);
-                     });
-                     ++context->index;
-                     detailStep(context, done);
+                     write(
+                         [id, position, text](QSqlDatabase &db) {
+                             storeEntryMetadata(db, id, position, text);
+                         },
+                         [this, context, done] {
+                             ++context->index;
+                             detailStep(context, done);
+                         });
                  });
     });
 }
@@ -623,8 +683,8 @@ Result importNotFound()
 } // namespace
 
 // Safe mode (docs/SAFE-MODE-PLAN.md), read when a call arrives: imports whose source or
-// destination album is hidden do not exist for it, and a removal only takes General posts
-// (ImportRow::generalOnly). What an import adds is not filtered.
+// destination album is hidden do not exist for it, and only General posts are added or
+// removed (ImportRow::generalOnly); the Gelbooru favorites import takes everything.
 std::optional<Result> CollectionImportService::refusal(const QJsonObject &draft) const
 {
     const QString source = draft.value(QStringLiteral("source")).toString();
@@ -653,9 +713,7 @@ std::optional<Result> CollectionImportService::refusal(const QJsonObject &draft)
     QStringList ratings;
     for (const QJsonValue &r : draft.value(QStringLiteral("rating")).toArray())
         ratings << r.toString();
-    const bool generalOnly =
-        backend().safeMode() &&
-        draft.value(QStringLiteral("operation")).toString() == QLatin1String("remove");
+    const bool generalOnly = backend().safeMode();
     QStringList media;
     for (const QJsonValue &m : draft.value(QStringLiteral("media")).toArray())
         media << m.toString();
@@ -672,6 +730,8 @@ void CollectionImportService::create(const QJsonObject &draft, Reply reply)
 {
     if (refuseWrite(reply))
         return;
+    // Its start, also when its dates are looked up first: a removal made meanwhile is the newer one.
+    const qint64 startedAt = nowMs();
     if (auto refused = refusal(draft)) {
         reply(*refused);
         return;
@@ -679,13 +739,17 @@ void CollectionImportService::create(const QJsonObject &draft, Reply reply)
     const bool safe = backend().safeMode();
     // Gelbooru searches leave the blacklist out upstream; the list is fixed as the import is
     // queued (docs/features/tag-blacklist.md).
-    const core::BlacklistList blacklist = backend().blacklist();
-    const auto store = [this, draft, safe, blacklist](std::optional<qint64> fromId,
-                                                      std::optional<qint64> toId, Reply reply) {
+    // A view whose blacklist is switched off is taken as it shows (`blacklistOff`).
+    const core::BlacklistList blacklist = draft.value(QStringLiteral("blacklistOff")).toBool()
+                                              ? core::BlacklistList{}
+                                              : backend().blacklist();
+    const auto store = [this, draft, startedAt, safe, blacklist](std::optional<qint64> fromId,
+                                                                 std::optional<qint64> toId,
+                                                                 Reply reply) {
         runDb(std::move(reply),
-              [draft, fromId, toId, safe, blacklist](QSqlDatabase &db) {
+              [draft, fromId, toId, startedAt, safe, blacklist](QSqlDatabase &db) {
                   const CreateResult r =
-                      createImport(db, draft, fromId, toId, nowMs(), safe, blacklist);
+                      createImport(db, draft, fromId, toId, startedAt, safe, blacklist);
                   if (!r.ok)
                       return Result::error(r.code, r.message);
                   return Result::success(QJsonObject{{"import", r.view}});
@@ -743,8 +807,14 @@ void CollectionImportService::importGelbooruFavorites(const QString &userId, Rep
 {
     if (refuseWrite(reply))
         return;
-    GelbooruClient *gelbooru = client();
-    if (!gelbooru || !gelbooru->hasStoredCredentials()) {
+    auto *source = backend().service<SourceService>();
+    if (const QString reason =
+            source ? source->unusableReason(core::kGelbooru, backend().safeMode()) : QString();
+        !reason.isEmpty()) {
+        reply(Result::badRequest(reason));
+        return;
+    }
+    if (!source || !source->client().hasStoredCredentials()) {
         reply(Result::badRequest(QStringLiteral("Gelbooru credentials are not saved")));
         return;
     }
@@ -763,16 +833,15 @@ void CollectionImportService::removeGelbooruFavorites(Reply reply)
     if (refuseWrite(reply))
         return;
     interruptIfCurrent({}); // cheap and safe: the pass re-reads state before committing
-    auto paths = std::make_shared<QStringList>();
     const bool safe = backend().safeMode();
-    runDb(std::move(reply), [paths, safe](QSqlDatabase &db) {
+    const QString root = backend().paths().root;
+    runDb(std::move(reply), [root, safe](QSqlDatabase &db) {
         const RemovedFavorites r = removeImportedFavorites(db, nowMs(), safe);
-        *paths = r.releasedPaths;
+        library::releaseFiles(root, r.releasedPaths);
         return Result::success(QJsonObject{{"removed", r.removed}, {"cancelled", r.cancelled}});
     });
-    // Files go once the removal committed (the DB job above ran first).
-    backend().db().run([](QSqlDatabase &) {}, this, [this, paths] {
-        library::releaseFiles(backend().paths().root, *paths);
+    // Announced once the removal committed (the DB job above ran first).
+    backend().db().run([](QSqlDatabase &) {}, this, [this] {
         emit backend().changed(QStringLiteral("favorites"));
         emit backend().changed(QStringLiteral("items"));
     });

@@ -94,12 +94,12 @@ Item {
             for (const booru in byBooru) {
                 const names = byBooru[booru];
                 SourceController.tagCategories(names, function (r) {
-                    if (!root) // the sidebar went away before the answer came
+                    if (!root || !r.ok) // it went away, or failed: the next view or edit asks again
                         return;
-                    const found = r && r.ok ? r.categories : {};
                     const next = Object.assign({}, root.categories);
-                    for (const n of names)
-                        next[root.categoryKey(booru, n)] = (found && found[n]) || "general";
+                    // A name without an answer is asked for again by the next view or edit.
+                    for (const n of names.filter(n => r.unanswered.indexOf(n) < 0))
+                        next[root.categoryKey(booru, n)] = r.categories[n] || "general";
                     root.categories = next;
                 }, booru);
             }
@@ -145,7 +145,8 @@ Item {
         });
     }
 
-    // A new view in the background with the same query, booru and Multi-Booru state; its id.
+    // A new view in the background with the same search: query, filters, order, posted days, booru,
+    // Multi-Booru state and blacklist switch; its id.
     function duplicateView(viewId) {
         const view = Workspace.viewById(viewId);
         if (!view || !view.id) return "";
@@ -154,6 +155,8 @@ Item {
             Workspace.setViewLeftOut(id, view.leftOut || []);
             Workspace.setViewMulti(id, true);
         }
+        if (id)
+            Workspace.copySearch(viewId, id);
         return id;
     }
 
@@ -370,8 +373,7 @@ Item {
                 active: model.active && Router.page === "explore"
                 closable: true
                 // Review progress only shows while an album is armed for the view.
-                readonly property bool tracking: (Selection.quickRevision, Selection.quickTarget(viewRow.id).id !== undefined
-                                                  && Selection.quickTarget(viewRow.id).id !== "")
+                readonly property bool tracking: !!QuickAlbum.target(viewRow.id).id
                 progress: tracking && progressKnown ? progressPercent : -1
                 draggable: viewList.count > 1
                 z: dragging || settle.running ? 1 : 0
@@ -533,7 +535,7 @@ Item {
                 readonly property real fullHeight: count === 0 ? 0
                                                    : Math.min(count * root.albumRowPitch - 2, root.albumCap)
                 clip: true
-                model: Library.sidebarAlbums
+                model: KeyedListModel { id: albumModel; items: Library.sidebarAlbums }   // rows outlive a change of an album
                 boundsBehavior: Flickable.StopAtBounds
                 spacing: 2
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
@@ -551,6 +553,11 @@ Item {
                     dropTarget: root.dropTarget === modelData.id
                     closable: !pinned
                     closeLabel: qsTr("Close album")
+                    // The row and its cover's URL outlive the change, so a failed cover would stay.
+                    Connections {
+                        target: albumModel
+                        function onItemsChanged() { albumRow.retryCover(); }
+                    }
                     onActivated: Shell.activateAlbum(modelData.id)
                     onCloseRequested: Shell.closeTemporary(modelData.id)
                     onMiddleClicked: {

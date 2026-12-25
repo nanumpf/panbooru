@@ -6,6 +6,7 @@
 
 #include <QJsonValue>
 #include <QList>
+#include <QPointer>
 #include <QSet>
 #include <QSqlDatabase>
 #include <QString>
@@ -118,7 +119,8 @@ struct DownloadFolderPreview {
 
 /// Archive import as a backend service (the app calls it from a menu action).
 /// Work runs on a private worker thread; the DB is reached through the DB thread. Emits
-/// `Backend::changed` for favorites, albums, items and jobs when something was stored.
+/// `Backend::changed` for favorites, albums, items and jobs when something was stored. Each `done`
+/// runs on this service's thread, `context`'s own; it is dropped when `context` is deleted first.
 class ArchiveImportService : public Service
 {
     Q_OBJECT
@@ -127,7 +129,7 @@ public:
     ~ArchiveImportService() override;
     void stop() override;
 
-    /// `dryRun` only reports conflicts and missing files. `done` runs on `context`'s thread.
+    /// `dryRun` only reports conflicts and missing files.
     void importArchive(const QString &zipPath, bool dryRun, QObject *context,
                        std::function<void(const ArchiveImportResult &)> done);
 
@@ -146,7 +148,8 @@ private:
     ArchiveImportResult run(const QString &zipPath, bool dryRun);
     ArchiveImportResult runFolder(const QString &folder, const QString &destination, const QString &albumName,
                                   bool safe);
-    void finish(std::shared_ptr<ArchiveImportResult> result, QObject *context,
+    void finish(std::shared_ptr<ArchiveImportResult> result, bool hasContext,
+                const QPointer<QObject> &context,
                 std::function<void(const ArchiveImportResult &)> done);
 
     QThreadPool m_pool;

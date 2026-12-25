@@ -28,6 +28,11 @@ struct Result {
         return error("NOT_FOUND", message);
     }
     static Result internal(const QString &message) { return error("INTERNAL", message); }
+    /// A library write failed (a full disk).
+    static Result notStored()
+    {
+        return internal(QStringLiteral("The change could not be stored"));
+    }
     /// Library writes are refused while a backup or restore runs.
     static Result maintenance()
     {

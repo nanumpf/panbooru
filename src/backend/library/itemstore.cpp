@@ -289,6 +289,16 @@ void ensureOriginalJob(QSqlDatabase &db, const QString &itemId, const QString &f
         {newId(), itemId, dedup, canonicalFileUrl(fileUrl)});
 }
 
+/// Whether the item's original is stored.
+bool originalReady(QSqlDatabase &db, const QString &itemId)
+{
+    return exists(db,
+                  QStringLiteral("select 1 from saved_items join media_objects on media_objects.id = "
+                                 "saved_items.media_id where saved_items.id = ? and "
+                                 "media_objects.state = 'ready'"),
+                  {itemId});
+}
+
 QString originalState(QSqlDatabase &db, const QString &mediaId)
 {
     if (mediaId.isEmpty())
@@ -546,10 +556,11 @@ SaveResult saveFavorite(QSqlDatabase &db, const PostMetadata &metadata, qint64 n
     ItemRef item;
     if (!ensureItem(db, metadata, now, &item))
         return failure(QStringLiteral("saved item was not stored"));
-    run(db,
-        QStringLiteral("insert into favorites (item_id, favorited_at, imported) values (?, ?, ?) "
-                       "on conflict do nothing"),
-        {item.id, favoritedAt.value_or(now), imported ? 1 : 0});
+    if (!run(db,
+             QStringLiteral("insert into favorites (item_id, favorited_at, imported) values (?, ?, ?) "
+                            "on conflict do nothing"),
+             {item.id, favoritedAt.value_or(now), imported ? 1 : 0}))
+        return failure(QStringLiteral("favorite was not stored"));
     ensureOriginalJob(db, item.id, metadata.fileUrl);
     SaveResult r;
     r.itemId = item.id;
@@ -572,10 +583,11 @@ SaveResult saveAlbumMembership(QSqlDatabase &db, const PostMetadata &metadata, c
     if (!ensureItem(db, metadata, now, &item))
         return failure(QStringLiteral("saved item was not stored"));
     QSqlQuery q(db);
-    run(db,
-        QStringLiteral("insert into album_items (album_id, item_id, added_at) values (?, ?, ?) "
-                       "on conflict do nothing"),
-        {albumId, item.id, now}, &q);
+    if (!run(db,
+             QStringLiteral("insert into album_items (album_id, item_id, added_at) values (?, ?, ?) "
+                            "on conflict do nothing"),
+             {albumId, item.id, now}, &q))
+        return failure(QStringLiteral("album post was not stored"));
     const bool added = q.numRowsAffected() > 0;
     q.finish();
     if (added)
@@ -591,10 +603,33 @@ SaveResult saveAlbumMembership(QSqlDatabase &db, const PostMetadata &metadata, c
     return r;
 }
 
-bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removals, qint64 now,
-                       QStringList *releasedPaths, QStringList *removedItems)
+void restartOriginal(QSqlDatabase &db, const QString &itemId, const QString &fileUrl)
 {
-    QStringList released = expireRemovals(db, now);
+    if (originalReady(db, itemId))
+        return;
+    const QVariant url = nullable(canonicalFileUrl(fileUrl));
+    const QString dedup = QStringLiteral("original:") + itemId;
+    // A queued one may be waiting for a host that is down (and not even have been tried yet).
+    run(db,
+        QStringLiteral("update jobs set state = 'queued', attempts = 0, next_attempt_at = null, "
+                       "lease_until = null, progress = 0, error = null, file_url = coalesce(?, "
+                       "file_url) where dedup_key = ? and (state in ('failed', 'dismissed') or "
+                       "(state = 'queued' and file_url <> ?))"),
+        {url, dedup, url});
+    // The running transfer goes on; if it fails, JobService asks for this copy next.
+    run(db,
+        QStringLiteral("update jobs set file_url = ? where dedup_key = ? and state = 'leased' and "
+                       "file_url <> ?"),
+        {url, dedup, url});
+}
+
+bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removals, qint64 now,
+                       QStringList *releasedPaths, QStringList *removedItems,
+                       const QString &actionId)
+{
+    const QStringList released = expireRemovals(db, now); // purged, whatever happens below
+    if (releasedPaths)
+        *releasedPaths = released;
     QList<HeldMembership> entries;
     QStringList more;
     {
@@ -612,7 +647,8 @@ bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removal
                 held.addedAt = q.value(0).toLongLong();
                 held.imported = q.value(1).toInt();
                 q.finish();
-                run(db, QStringLiteral("delete from favorites where item_id = ?"), {removal.itemId});
+                if (!run(db, QStringLiteral("delete from favorites where item_id = ?"), {removal.itemId}))
+                    return false;
                 entries.append(held);
             } else if (!removal.albumId.isEmpty()) {
                 QSqlQuery q(db);
@@ -627,28 +663,25 @@ bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removal
                 held.albumId = removal.albumId;
                 held.addedAt = q.value(0).toLongLong();
                 q.finish();
-                run(db, QStringLiteral("delete from album_items where album_id = ? and item_id = ?"),
-                    {removal.albumId, removal.itemId});
+                if (!run(db, QStringLiteral("delete from album_items where album_id = ? and item_id = ?"),
+                         {removal.albumId, removal.itemId}))
+                    return false;
                 run(db, QStringLiteral("update albums set updated_at = ? where id = ?"),
                     {now, removal.albumId});
                 entries.append(held);
             }
         }
-        if (entries.isEmpty()) {
-            if (releasedPaths)
-                *releasedPaths = released;
+        if (entries.isEmpty())
             return false;
-        }
-        more = recordHold(db, entries, now);
+        more = recordHold(db, entries, now, {}, actionId);
         if (!tx.commit())
             return false;
     }
     if (removedItems)
         for (const HeldMembership &held : std::as_const(entries))
             removedItems->append(held.itemId);
-    released += more;
     if (releasedPaths)
-        *releasedPaths = released;
+        *releasedPaths += more;
     return true;
 }
 

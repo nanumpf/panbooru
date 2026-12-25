@@ -23,8 +23,8 @@ ColumnLayout {
 
     readonly property var dl: t.downloads || ({})
     readonly property var entries: root.build()
-    // Thumbnails that failed to load: cards are rebuilt on every update, and these are not
-    // requested again each time.
+    // Thumbnails that failed to load: a card is rebuilt when its task changes state, and these are
+    // not requested again each time.
     property var brokenThumbs: ({})
 
     function importIcon(v) {
@@ -114,7 +114,12 @@ ColumnLayout {
             failed.push(root.groupEntry(g));
         if (root.dl.count) live.push(root.originalsEntry());
         if (root.t.tagCheck && root.t.tagCheck.title) live.push(root.tagCheckEntry(root.t.tagCheck));
-        return failed.concat(live, ended);
+        return failed.concat(live, ended).map(e => Object.assign(e, { key: root.entryKey(e) }));
+    }
+    // A card stays through updates (a pressed button still clicks, the focus stays), as long as its
+    // x means the same: a press on Cancel must not dismiss the task when it fails meanwhile.
+    function entryKey(e) {
+        return [e.kind, e.kind === "group" ? e.error : e.id || "", e.closeAction ? e.closeAction.label : ""].join("\n");
     }
     function act(e, id) {
         if (e.kind === "import") root.send("importAction", e.id, id);
@@ -160,7 +165,7 @@ ColumnLayout {
     }
 
     Repeater {
-        model: root.entries
+        model: KeyedListModel { key: "key"; items: root.entries }
         delegate: TaskCard {
             required property var modelData
             Layout.fillWidth: true

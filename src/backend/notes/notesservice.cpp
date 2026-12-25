@@ -120,12 +120,14 @@ void NotesService::savedNotes(const QString &itemId, const QString &shownId,
     const bool safe = backend().safeMode();
     backend().db().run(
         [itemId, row, safe](QSqlDatabase &db) {
+            row->remoteId = library::postKeyOfItem(db, itemId);
+            if (row->remoteId.isEmpty())
+                return;
             if (safe && !library::isSafeItem(db, itemId)) {
                 row->hidden = true;
                 return;
             }
             row->stored = library::storedNotes(db, itemId);
-            row->remoteId = library::postKeyOfItem(db, itemId);
         },
         this,
         [this, itemId, shownId, hasNotes, row, reply] {
@@ -138,7 +140,14 @@ void NotesService::savedNotes(const QString &itemId, const QString &shownId,
                 return;
             }
             if (row->remoteId.isEmpty()) {
-                reply(Result::notFound());
+                // Purged since the post was shown: the notes of the post itself.
+                QJsonObject post{{QStringLiteral("id"), shownId}};
+                if (hasNotes)
+                    post.insert(QStringLiteral("hasNotes"), *hasNotes);
+                if (shownId.isEmpty() || shownId == itemId)
+                    reply(Result::notFound());
+                else
+                    notes(post, reply);
                 return;
             }
             if (!clientFor(row->remoteId)) {

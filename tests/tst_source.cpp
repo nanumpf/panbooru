@@ -1,5 +1,7 @@
 #include "backend/log.h"
 #include "svccall.h"
+#include "backend/library/itemstore.h"
+#include "backend/library/removal.h"
 #include "backend/library/safesql.h"
 #include "backend/media/mediaref.h"
 #include "backend/net/gelboorufetcher.h"
@@ -1926,6 +1928,37 @@ private slots:
         QCOMPARE(postIds(r), QStringList{"safebooru.org:1"});
     }
 
+    // G28: a stored match that is due for a new lookup stays in use while the tag API is down.
+    void knownMatchOutlivesAFailedRefresh_data()
+    {
+        QTest::addColumn<QString>("query");
+        QTest::newRow("required") << "hatsune-miku";
+        QTest::newRow("excluded") << "cat -hatsune-miku";
+    }
+    void knownMatchOutlivesAFailedRefresh()
+    {
+        QFETCH(QString, query);
+        TestBackend tb;
+        MatchSite site;
+        const QString kSite = "safebooru.org";
+        const QByteArray cat = xmlPost(kSite, 1, "g", "cat", QString(32, '1'));
+        const QByteArray miku = xmlPost(kSite, 2, "g", "cat hatsune_miku", QString(32, '2'));
+        // The site has no tag hatsune-miku: requiring it finds nothing, excluding it does nothing.
+        site.posts = {{"hatsune_miku", xmlPosts(1, {miku})},
+                      {"cat -hatsune_miku", xmlPosts(1, {cat})},
+                      {"cat -hatsune-miku", xmlPosts(2, {cat, miku})}};
+        addBooru(tb, site.server, kSite);
+        know(tb, "cat", "cat");
+        know(tb, "hatsune-miku", "hatsune_miku");
+        const QStringList before = postIds(searchMatched(tb, query));
+        QCOMPARE(before.size(), 1);
+        age(tb, "hatsune-miku");
+        site.tagStatus = 404;
+        const Result r = searchMatched(tb, query);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(postIds(r), before);
+    }
+
     // G30: `-tag` or `rating:` as one alternative of an OR group doesn't exclude or ask for it on
     // every post, so the blacklist stays on.
     void alternativesDoNotSwitchTheBlacklistOff_data()
@@ -2321,6 +2354,7 @@ private slots:
         for (int i = 0; i < 10; ++i)
             names << QStringLiteral("t%1").arg(i);
         tb.svc<SourceService>()->tagsOn("safebooru.org", names, Reply([](const Result &) {}));
+        QTRY_COMPARE(server.requests().size(), 4);
         QTest::qWait(300);
         QCOMPARE(server.requests().size(), 4);
     }
@@ -2497,6 +2531,55 @@ private slots:
         QCOMPARE(snapshot("snap-other"), QString("{\"remoteId\":\"99\"}"));
     }
 
+    // G107: a post shown by the ref of another booru's item of the same file is saved with its own
+    // URLs once that item is purged, never with the other booru's.
+    void purgedItemOfAnotherBooruIsSavedFromThePost()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        addBooru(tb, server, "safebooru.org");
+        const QString md5 = "44b684d3e13469bfcaefe087bf43983c"; // of safebooru.org:7000100
+        tb.backend->postHashes().remember("99", md5);
+        const Result saved = svc::addFavorite(
+            svc::be(tb),
+            QJsonObject{{"remoteId", "99"}, {"tags", QJsonArray{"a"}}, {"width", 10},
+                        {"height", 10}, {"rating", "general"},
+                        {"fileUrl", "https://img4.gelbooru.com/images/44/b6/" + md5 + ".jpg"}});
+        QVERIFY2(saved.ok, qPrintable(saved.message));
+        const QString item = saved.data.toObject().value("itemId").toString();
+
+        const QJsonObject post = searchOn(tb, "safebooru.org", "")
+                                     .data.toObject().value("posts").toArray().first().toObject();
+        QCOMPARE(post.value("mediaRef").toString(), "i:" + item);
+        QJsonObject body = panbooru::app::library::favoriteBody(post.toVariantMap());
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QStringList paths;
+            panbooru::backend::library::removeMemberships(db, {{item, "favorite", {}}}, 1000, &paths);
+            panbooru::backend::library::expireRemovals(db, 1000 + 60'000);
+        });
+        // A booru whose post of the file was never shown has no URL to save from.
+        QJsonObject unknown = body;
+        unknown["remoteId"] = "tbib.org:5";
+        QCOMPARE(svc::addFavorite(svc::be(tb), unknown).code, QString("BAD_REQUEST"));
+
+        const Result again = svc::addFavorite(svc::be(tb), body);
+        QVERIFY2(again.ok, qPrintable(again.message));
+        QJsonObject snapshot;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            if (q.exec("select snapshot from post_snapshots") && q.next())
+                snapshot = QJsonDocument::fromJson(q.value(0).toByteArray()).object();
+        });
+        QCOMPARE(snapshot.value("source").toString(), QString("safebooru.org"));
+        QCOMPARE(snapshot.value("remoteId").toString(), QString("7000100"));
+        for (const char *key : {"fileUrl", "previewUrl"}) {
+            const QString host = QUrl(snapshot.value(QLatin1String(key)).toString()).host();
+            QVERIFY2(host.endsWith("safebooru.org"), qPrintable(key + (": " + host)));
+        }
+    }
+
     // `tagOn` wants the booru's own word: Gelbooru's category, also once stored for this booru
     // with an unknown count, is none.
     void tagOnAsksTheBooruItself()
@@ -2635,8 +2718,8 @@ private slots:
         bool called = false;
         source->lookupTagsOn("safebooru.org", {"x"}, caller,
                              [&](SourceService::TagsResult) { called = true; });
-        QTest::qWait(100); // "x" waits behind the four out
-        QCOMPARE(server.requests().size(), 4);
+        waitForReads(*tb.backend); // "x" waits behind the four out
+        QTRY_COMPARE(server.requests().size(), 4);
         delete caller;
         QTRY_VERIFY(busyDone);
         QTest::qWait(100);
@@ -2695,6 +2778,7 @@ private slots:
             for (int i = 0; i < 4; ++i)
                 source->tagsOn("safebooru.org", namesFrom("q", i * 100, 100), Reply([](const Result &) {}));
             source->tagsOn("safebooru.org", namesFrom("r", 0, 4), Reply([](const Result &) {}));
+            QTRY_COMPARE(server.requests().size(), 4);
             QTest::qWait(200);
             QCOMPARE(server.requests().size(), 4); // 4 out, 400 waiting
             const Result r = tb.run(&SourceService::tagsOn, QString("safebooru.org"), namesFrom("s", 0, 3));
@@ -2882,7 +2966,7 @@ private slots:
         FakeHttpServer server([](const FakeRequest &req) {
             const QString name = queryOf(req).queryItemValue("name");
             FakeResponse r = xmlResponse(xmlTags({{name, 4, 3}}));
-            r.delayMs = name.startsWith('h') ? 300 : 0;
+            r.delayMs = name.startsWith('h') ? 1000 : 0;
             return r;
         });
         addBooru(tb, server, "safebooru.org");
@@ -2892,10 +2976,12 @@ private slots:
                        Reply([&](const Result &) { busyDone = true; }));
         auto *caller = new QObject;
         source->lookupTagsOn("safebooru.org", {"dead"}, caller, [](SourceService::TagsResult) {});
-        QTest::qWait(50);
+        waitForReads(*tb.backend);
         std::optional<Result> wanted;
         source->tagsOn("safebooru.org", {"wanted"}, Reply([&](const Result &r) { wanted = r; }));
-        QTest::qWait(50); // "dead" then "wanted" wait behind the four out
+        waitForReads(*tb.backend); // "dead" then "wanted" wait behind the four out
+        QTRY_COMPARE(server.requests().size(), 4);
+        QTest::qWait(50);
         QCOMPARE(server.requests().size(), 4);
         delete caller;
         QTRY_VERIFY(busyDone && wanted);

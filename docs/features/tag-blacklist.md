@@ -111,6 +111,9 @@ Both lists use the same field:
   posts instead of returning nothing. A tag the query already excludes is not sent twice. An
   exclusion or a rating that is only one alternative of an OR group (`{cat ~ -gore}`,
   `{rating:general ~ cat}`) doesn't hold for every post found, so the blacklist stays on for it.
+- **A post asked for by its id is not left out** (`id:123` as a term of its own, as "Open post"
+  searches). If the blacklist matches it, its tile and the viewer show it blurred, with Show. The
+  tags are compared as typed: in a Multi-Booru view, a booru's own name for a tag is not known here.
 - **Blacklist filter**: when the search was sent with blacklisted tags, the filter list has a
   Blacklist row with a switch, and, if pinned, the search bar has an `eye` item (no text). Their
   tooltip lists the tags that were left out, and the ones skipped because the query asks for them.
@@ -127,7 +130,7 @@ Both lists use the same field:
   while the second count is pending, after it failed (no retry), or when nothing was left out.
   Later pages don't count again; a new search does. The number is kept in memory with the view,
   not in the checkpoint.
-- There is no reveal: hidden posts are never fetched, so they can't be shown in place. "Search
+- There is no reveal otherwise: hidden posts are never fetched, so they can't be shown in place. "Search
   without the blacklist" replaces reveal.
 
 ### Albums and Favorites: blur
@@ -142,7 +145,11 @@ pill; clicking the pill shows that post in place for as long as the page stays o
 click anywhere else on the tile opens the viewer as on any tile, blurred with its card (see
 Viewer). The search field shows no count of blurred posts: the blurred tiles already show it.
 Selection, drag, album and favorite actions work on blurred tiles as usual. Covers: a blurred
-post used as a cover is drawn blurred on album cards and the sidebar thumbnail.
+post used as a cover is drawn blurred on album cards, the sidebar thumbnail and in the cover editor,
+which also blurs blacklisted posts among the images to choose from. So is a cover image whose post left
+the library, while the blacklist has any entry: its tags are gone, so nothing says it does not match.
+A saved search's cover keeps the tags of its posts, so its stored pictures are blurred by them.
+The thumbnails of failed original downloads in the task popover are blurred like covers.
 
 Collections use the current lists (they are matched locally on every load, and have no upstream
 positions to keep stable).
@@ -154,6 +161,7 @@ positions to keep stable).
 A blacklisted post opened in the viewer (a blurred album tile, or a post opened by id) shows the
 image and its backdrop blurred, with one glass card: eye, **Blacklisted**, the matching tag in
 its tag color, **Show** and **Next**. Show reveals it until the viewer leaves this post.
+Leaving it unshown, by a step or its removal, never draws it sharp either.
 Keyboard navigation works; video does not autoplay while blurred, and Space does not play it. The
 details and tag panel stay readable, so the owner can see why it matched.
 
@@ -161,7 +169,8 @@ details and tag panel stay readable, so the owner can see why it matched.
 card's Next) skip posts that are blurred, so moving through an album never lands on one. The
 viewer stops on a blurred post only when it was opened explicitly: a plain click on that tile,
 or a post opened by id. A post already shown with Show on the page is no longer
-blurred, so it is not skipped. With Hide the posts are not in the list at all; with Show they
+blurred, so it is not skipped. When the open post is removed or unfavorited, the viewer moves on past
+blurred posts too, and closes when only those are left. With Hide the posts are not in the list at all; with Show they
 appear as usual.
 
 ## Behavior and rules
@@ -179,7 +188,9 @@ appear as usual.
   marks them. Album and favorites counts (`countItems`) do not apply the blacklist, so in Hide
   mode those counts include hidden posts.
 - **Collection imports from Gelbooru** (a search or a saved search) send the same `-tag` terms,
-  fixed when the import starts, so blacklisted posts are not imported. Imports between the
+  fixed when the import starts, so blacklisted posts are not imported. A whole search taken from a
+  view whose blacklist is switched off is taken as the view shows it, with those posts; downloads of
+  a search do the same. Imports between the
   owner's own albums and favorites copy everything; the copies are blurred like any other.
   Gelbooru favorites imports fetch posts by id and import everything (they are the owner's
   favorites on Gelbooru).

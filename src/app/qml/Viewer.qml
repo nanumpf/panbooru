@@ -155,19 +155,39 @@ FocusScope {
             _takeCopies(posts[i]);
         }
         if (i >= 0 && i !== index && !removing)
+            Qt.callLater(_followMovedPost); // later, as above
+    }
+    /// The open post is at another place of the list. In a collection it moved there: the host's
+    /// index follows it. Explore's index names the post stored for its view, so if that is still
+    /// another one, the list is another view's that has the open post too: that view's post is shown.
+    function _followMovedPost() {
+        if (!_alive || !current || removing)
+            return;
+        const i = indexOfId(current.id);
+        if (i < 0 || i === index)
+            return;
+        if (library)
             indexMoved(i);
+        else
+            showIndex(index);
     }
     /// The open post left the list other than through removeCurrent (its heart, the album picker, or
-    /// another Explore view's list came in): on to the post in its place, as after a removal. An
-    /// emptied collection closes the viewer; Explore's list is also empty while its view loads.
+    /// another Explore view's list came in): on to the post in its place, as after a removal: past
+    /// blurred posts. A collection without another post to show closes the viewer; Explore's list
+    /// is also empty while its view loads.
     /// With the picker open it waits until that closes.
     function _leaveGonePost() {
         if (!_alive || !current || removing || closing || _pickerHolds || indexOfId(current.id) >= 0)
             return;
-        const i = Math.min(index, posts.length - 1);
+        const clear = p => !p.blacklisted || revealed[p.id] === true;
+        // No index: the view's open post is not in its list (safe mode hides it). It stays stored.
+        let i = index < 0 ? -1 : posts.findIndex((p, at) => at >= index && clear(p));
+        for (let at = Math.min(index, posts.length) - 1; i < 0 && at >= 0; --at)
+            if (clear(posts[at]))
+                i = at;
         if (i >= 0)
             goTo(i);
-        else if (library && posts.length === 0)
+        else if (library)
             requestClose();
     }
     /// The open post gained a copy in place (a Multi-Booru feed): details, tags, notes and every
@@ -667,7 +687,7 @@ FocusScope {
             return;
         cancelSwipe();
         const id = current.id;
-        const after = ViewerLogic.afterRemoval(posts, id);
+        const after = ViewerLogic.afterRemoval(posts, id, revealed);
         const nextId = after.nextId;
         removing = true;
         const done = function (r) {
@@ -1403,7 +1423,10 @@ FocusScope {
         anchors.fill: parent
         visible: false
         property alias src: depImage.source
+        /// Whether the post leaves blurred. Set at the start: `root.blurred` is the next post's then.
+        property bool blurred: false
         function start(stageItem) {
+            blurred = root.blurred;
             depImage.source = stageItem.fgSource;
             box.x = stageItem.zoom.imageLeft;
             box.y = stageItem.zoom.imageTop;
@@ -1415,7 +1438,20 @@ FocusScope {
         Item {
             id: box
             transformOrigin: Item.Bottom
-            Image { id: depImage; anchors.fill: parent; fillMode: Image.Stretch }
+            Image {
+                id: depImage
+                anchors.fill: parent
+                fillMode: Image.Stretch
+                layer.enabled: departure.blurred
+                layer.effect: MultiEffect {
+                    blurEnabled: true
+                    blur: 1.0
+                    blurMax: 64
+                    autoPaddingEnabled: false
+                    saturation: -0.3
+                    brightness: -0.12
+                }
+            }
         }
         ParallelAnimation {
             id: anim
@@ -1495,13 +1531,20 @@ FocusScope {
     // Loading ring and failed-load retry.
     Timer { id: spinDelay; interval: 220; onTriggered: root.showSpinner = true }
     property bool showSpinner: false
+    function _armSpinner() {
+        if (_alive && stage.loading)
+            spinDelay.restart();
+    }
     Connections {
         target: stage
         // The first image starts out loading, so no change fires for it: arm the delay here too.
         Component.onCompleted: if (stage.loading) spinDelay.restart()
         function onLoadingChanged() {
+            // Later: starting a timer advances every running animation at once. A swipe's slide could
+            // land right here and switch the post while the stage is still updating `loading`,
+            // which would then stay true.
             if (stage.loading)
-                spinDelay.restart();
+                Qt.callLater(root._armSpinner);
             else {
                 spinDelay.stop();
                 root.showSpinner = false;

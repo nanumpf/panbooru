@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import Panbooru
 
 // In-app page routing (replaces browser URLs). Pages: "boot", "explore",
 // "albums", "album" ({id}), "favorites", "saved", "settings".
@@ -10,6 +11,8 @@ QtObject {
 
     property string page: "boot"
     property var params: ({})
+    /** Pages left, newest last: {page, params, queries}. `queries` is how many steps Explore's own
+        history (Workspace) had then; the steps beyond that are newer than the page change. */
     property var history: []
     /** Pages left by back(), newest last; go() clears it. */
     property var future: []
@@ -18,9 +21,25 @@ QtObject {
 
     signal navigated(string page, var params)
 
+    function _left() {
+        return { page: page, params: params, queries: Workspace.historyLength };
+    }
+
+    // Explore's history was emptied (another workspace): what it gets now is newer than any page
+    // here.
+    property Connections _queries: Connections {
+        target: Workspace
+        function onHistoryChanged() {
+            const count = Workspace.historyLength;
+            if (router.history.some(e => e.queries > count))
+                router.history = router.history.map(
+                    e => Object.assign({}, e, { queries: Math.min(e.queries, count) }));
+        }
+    }
+
     function go(next, nextParams) {
         if (page !== "boot")
-            history = history.concat([{ page: page, params: params }]);
+            history = history.concat([_left()]);
         future = [];
         returned = false;
         page = next;
@@ -62,7 +81,7 @@ QtObject {
             return false;
         const next = future[future.length - 1];
         future = future.slice(0, future.length - 1);
-        history = history.concat([{ page: page, params: params }]);
+        history = history.concat([_left()]);
         returned = true;
         page = next.page;
         params = next.params;

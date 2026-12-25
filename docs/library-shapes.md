@@ -56,7 +56,9 @@ Several keys can name one item: a favorite removed by item id is gone for all of
 
 `{id, name, createdAt, updatedAt, itemCount, pinned, pinOrder, temporary, temporaryOpenedAt,
 cover}`. Cover: `{saved, fallback: "first-items"|null, fallbackSource: "album-membership"|"applied-query",
-primaryIndex: 0, slots: [face|null x4], firstItems: [face]}`, face = `{itemId, available, src}`.
+primaryIndex: 0, slots: [face|null x4], firstItems: [face]}`, face = `{itemId, available, src,
+blacklisted}`. A slot whose post left the library has `available: false` and as `src` its kept preview
+(`/api/library/cover-previews/<itemId>`), or null when there is none.
 Fan slots: if `saved` or no fallback use `slots`, else the first four distinct `firstItems`
 (saved searches with `applied-query` take faces from a live search, see below).
 
@@ -65,8 +67,12 @@ Fan slots: if `saved` or no fallback use `slots`, else the first four distinct `
 `removeFavorites(itemIds)` and `removeAlbumItems(albumId, itemIds)` reply `{removed: true, itemIds}`
 with the items that were in it; `removeFavorite` and `removeAlbumItem` are the same for one item. Each
 call is one removal, so a selection goes in one call. The removal they opened is read with
-`ItemService::currentRemoval()` (`{removalId}`, empty when none; a removal can be undone for 60 s)
-and restored with `undoRemoval(id)` (`NOT_FOUND` once expired).
+`ItemService::currentRemoval()` (`{removalId}`, empty when none; a removal can be undone for 60 s,
+not counting the time a backup runs, when undo is refused) and restored with `undoRemoval(id)`
+(`NOT_FOUND` once expired).
+
+`takeBackAlbumItem(albumId, itemId)` (the undo of a quick add) and `discardAlbum(id)` (the album of a
+refused import) are no removals: they leave an open one alone and release at once what nothing keeps.
 
 Suggestions (`favoriteSuggestions`, `albumSuggestions`) reply `{suggestions: [{name, count}]}` for
 patterns of 2 or more characters.

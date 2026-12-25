@@ -39,7 +39,7 @@ PostMetadata metadataFrom(const QJsonObject &o)
 }
 
 /// Native extensions diverge from the legacy matcher, which explained grouping, `score:` and `id:`
-/// as unsupported and had no wildcards: vector cases that use OR groups (`{a ~ b}`, `~a`), `*`,
+/// as unsupported and had no wildcards or parentheses in tags: vector cases that use OR groups (`{a ~ b}`, `~a`), `*`,
 /// or a meta-tag local search now applies are skipped (tst_localquery covers them), and the
 /// unsupported-operator explanation names the new syntax.
 bool usesNativeSyntax(const QString &query)
@@ -48,6 +48,8 @@ bool usesNativeSyntax(const QString &query)
         return true;
     for (const QString &token : splitQuery(query)) {
         const QString name = token.startsWith(u'-') ? token.mid(1) : token;
+        if (name.contains(u'(') && !panbooru::core::isGroupingTerm(name)) // a tag's name
+            return true;
         const qsizetype colon = name.indexOf(u':');
         if (colon > 0 && panbooru::core::isLocalQueryMetaKey(QStringView(name).left(colon)))
             return true;

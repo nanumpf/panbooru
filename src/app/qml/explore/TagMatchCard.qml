@@ -51,6 +51,7 @@ Popover {
     }
 
     objectName: "tagMatchCard"
+    layer: false // only while it is edited: onEditingChanged
     // From an edit on until it opens again: still modal when the press that closes it is dealt with,
     // so that the press goes no further.
     modal: false

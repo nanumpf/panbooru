@@ -75,9 +75,8 @@ void rememberCheckpointRatings(RatingRegistry &ratings, const QJsonValue &checkp
             const QString rating = post.value("rating").toString();
             ratings.rememberPost(post.value("id").toString(), rating);
             for (const char *key : {"mediaRef", "previewRef", "sampleRef"}) {
-                const QString ref = post.value(QLatin1String(key)).toString();
-                if (ref.startsWith(QLatin1String("r:")))
-                    ratings.rememberRef(ref, rating);
+                // Item refs too: they are judged by it once their item is purged.
+                ratings.rememberRef(post.value(QLatin1String(key)).toString(), rating);
             }
         }
     }
@@ -105,8 +104,11 @@ void collectRemoteRefs(const QJsonValue &value, QStringList *out)
     }
 }
 
-Result missing()
+/// Why `q` found or changed no workspace: there is none, or the statement failed (a full disk).
+Result missing(const QSqlQuery &q)
 {
+    if (q.lastError().isValid())
+        return Result::internal(q.lastError().text());
     return Result::notFound(QStringLiteral("Workspace not found"));
 }
 } // namespace
@@ -185,7 +187,7 @@ void WorkspaceService::get(const QString &id, Reply reply)
         q.prepare(QString::fromLatin1(kSelect));
         q.addBindValue(id);
         if (!q.exec() || !q.next())
-            return missing();
+            return missing(q);
         QJsonObject workspace = record(q);
         // A safe workspace must not read the posts another workspace's views show
         // (docs/SAFE-MODE-PLAN.md rule 5). Opening that workspace returns them.
@@ -209,7 +211,7 @@ void WorkspaceService::rename(const QString &id, const QString &rawName, Reply r
         q.addBindValue(name);
         q.addBindValue(id);
         if (!q.exec() || q.numRowsAffected() < 1)
-            return missing();
+            return missing(q);
         emit be.changed(QStringLiteral("workspaces"));
         return Result::success(QJsonObject{{"id", id}, {"name", name}});
     });
@@ -223,7 +225,7 @@ void WorkspaceService::remove(const QString &id, Reply reply)
         q.prepare(QStringLiteral("delete from workspaces where id = ?"));
         q.addBindValue(id);
         if (!q.exec() || q.numRowsAffected() < 1)
-            return missing();
+            return missing(q);
         emit be.changed(QStringLiteral("workspaces"));
         return Result::success(QJsonObject{{"id", id}, {"deleted", true}});
     });
@@ -247,14 +249,13 @@ void WorkspaceService::open(const QString &id, Reply reply)
         q.prepare(QStringLiteral("update workspaces set last_accessed_at = ? where id = ?"));
         q.addBindValue(QDateTime::currentMSecsSinceEpoch());
         q.addBindValue(id);
-        if (!q.exec() || q.numRowsAffected() < 1)
-            return missing();
+        q.exec(); // only orders the list: a workspace opens without it (a full disk)
         q.prepare(QString::fromLatin1(kSelect));
         q.addBindValue(id);
-        q.exec();
-        q.next();
+        if (!q.exec() || !q.next())
+            return missing(q);
         const QJsonObject workspace = record(q);
-        // The views' remote thumbnails resolve again (and stay out of the 90-day prune).
+        // The views' remote thumbnails resolve again.
         QStringList refs;
         collectRemoteRefs(workspace.value("checkpoint"), &refs);
         refs.removeDuplicates();
@@ -275,7 +276,17 @@ std::optional<Result> WorkspaceService::prepareCheckpoint(const QJsonValue &valu
     const auto checkpoint = core::parseCheckpoint(value);
     if (!checkpoint)
         return Result::badRequest(QStringLiteral("Checkpoint is invalid"));
-    *text = compact(core::checkpointToJson(*checkpoint));
+    QJsonObject json = core::checkpointToJson(*checkpoint);
+    *text = compact(json);
+    qint64 size = text->toUtf8().size();
+    if (size <= kCheckpointMaxBytes)
+        return std::nullopt;
+    // Closed views give way, the ones closed first before the others.
+    QJsonArray closed = json.value("closed").toArray();
+    while (size > kCheckpointMaxBytes && !closed.isEmpty())
+        size -= compact(closed.takeAt(closed.size() - 1).toObject()).toUtf8().size();
+    json.insert("closed", closed);
+    *text = compact(json);
     if (text->toUtf8().size() > kCheckpointMaxBytes)
         return Result::error("PAYLOAD_TOO_LARGE", QStringLiteral("Checkpoint is too large"));
     return std::nullopt;
@@ -290,7 +301,7 @@ Result storeCheckpoint(Backend &be, QSqlDatabase &db, const QString &id, const Q
     q.prepare(QStringLiteral("select updated_at from workspaces where id = ?"));
     q.addBindValue(id);
     if (!q.exec() || !q.next())
-        return missing();
+        return missing(q);
     const qint64 current = q.value(0).toLongLong();
     if (updatedAt < current)
         return Result::success(QJsonObject{{"applied", false}, {"updatedAt", double(current)}});

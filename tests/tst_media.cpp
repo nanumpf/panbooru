@@ -8,6 +8,11 @@
 #include <QProcess>
 #include <QStandardPaths>
 
+#ifdef Q_OS_UNIX
+#include <csignal>
+#include <sys/resource.h>
+#endif
+
 using namespace mt;
 using Svc = panbooru::backend::DerivativeService;
 
@@ -95,6 +100,55 @@ private slots:
         const auto cached = derive(second, ref, Recipe::Thumb);
         QVERIFY(cached.ok);
         QCOMPARE(second.fetcher->fetches, 0);
+    }
+
+    // G107: a purged item's ref still shows the post, from upstream; in a safe workspace only
+    // when the post was handed out as General.
+    void purgedItemIsServedFromUpstream()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/gone.png";
+        const QString preview = "https://img.example/thumbnails/aa/bb/gone.jpg";
+        env.fetcher->files[url] = encode(gradient(1000, 500), "png");
+        env.fetcher->files[preview] = encode(gradient(200, 100), "jpg");
+        const auto purge = [&](const QString &item) {
+            env.backend->db().runBlocking([&](QSqlDatabase &c) {
+                RemoteMedia::rememberItem(c, item, "gelbooru", {url, preview},
+                                          QDateTime::currentMSecsSinceEpoch());
+            });
+        };
+        QCOMPARE(derive(env, "i:gone", Recipe::Thumb).code, QString("NOT_FOUND"));
+        purge("gone");
+        purge("safe");
+        const auto thumb = derive(env, "i:gone", Recipe::Thumb);
+        QVERIFY2(thumb.ok, qPrintable(thumb.code + thumb.error));
+        QCOMPARE(sizeOf(thumb.path), QSize(200, 100)); // the upstream preview
+        QCOMPARE(sizeOf(derive(env, "i:gone", Recipe::Display).path), QSize(1000, 500));
+        env.backend->ratings().rememberRef("i:gone", "explicit");
+        env.backend->ratings().rememberRef("i:safe", "general");
+        env.backend->setSafeMode(true);
+        QCOMPARE(derive(env, "i:unknown", Recipe::Thumb).code, QString("NOT_FOUND"));
+        QCOMPARE(derive(env, "i:gone", Recipe::Display).code, QString("NOT_FOUND"));
+        QVERIFY(derive(env, "i:safe", Recipe::Display).ok);
+        env.backend->setSafeMode(false);
+    }
+
+    // G107: with the booru an item was saved from removed, its file comes from another booru whose
+    // post of it was shown.
+    void purgedItemIsServedFromAnAddedBooru()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/copy.png";
+        env.fetcher->files[url] = encode(gradient(1000, 500), "png");
+        env.backend->db().runBlocking([&](QSqlDatabase &c) {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            RemoteMedia::rememberItem(c, "x", "a-removed.org", {"https://gone.example/a.png", {}}, now);
+            RemoteMedia::rememberItem(c, "x", "gelbooru", {url, {}}, now);
+            RemoteMedia::rememberItem(c, "xy", "gelbooru", {"https://gone.example/b.png", {}}, now);
+        });
+        const auto shown = derive(env, "i:x", Recipe::Display);
+        QVERIFY2(shown.ok, qPrintable(shown.code + shown.error));
+        QCOMPARE(sizeOf(shown.path), QSize(1000, 500));
     }
 
     void neverUpscales()
@@ -263,6 +317,53 @@ private slots:
         QVERIFY2(r.ok, qPrintable(r.code + ": " + r.error));
         QCOMPARE(sizeOf(r.path), QSize(250, 125));
         QCOMPARE(env.fetcher->fetches, 0);
+    }
+
+#ifdef Q_OS_UNIX
+    // G150: a thumbnail the disk had no room for is no thumbnail: the request fails, and the next
+    // one makes it. (A file size limit of 0 refuses every write, as a full disk does.)
+    void thumbThatCouldNotBeWrittenIsMadeAgain()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/small.png";
+        env.fetcher->files[url] = encode(gradient(40, 20), "png");
+        const QString ref = env.backend->remoteMedia().remember(QUrl(url));
+
+        rlimit before{};
+        QCOMPARE(getrlimit(RLIMIT_FSIZE, &before), 0);
+        const auto signalBefore = std::signal(SIGXFSZ, SIG_IGN); // the write then fails with EFBIG
+        rlimit full = before;
+        full.rlim_cur = 0;
+        QCOMPARE(setrlimit(RLIMIT_FSIZE, &full), 0);
+        const auto r = derive(env, ref, Recipe::Thumb);
+        const int restored = setrlimit(RLIMIT_FSIZE, &before);
+        std::signal(SIGXFSZ, signalBefore);
+        QCOMPARE(restored, 0);
+
+        const auto again = derive(env, ref, Recipe::Thumb);
+        QVERIFY2(again.ok, qPrintable(again.code));
+        QCOMPARE(sizeOf(again.path), QSize(40, 20));
+        QVERIFY(!r.ok);
+    }
+#endif
+
+    // G150: an empty thumbnail an older version left behind is made again.
+    void emptyStoredThumbIsMadeAgain()
+    {
+        const QString dir = newDir();
+        const QString url = "https://img.example/images/aa/bb/small.png";
+        {
+            Env env(dir);
+            env.fetcher->files[url] = encode(gradient(40, 20), "png");
+            const auto r = derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Thumb);
+            QVERIFY2(r.ok, qPrintable(r.code));
+            QVERIFY(QFile::resize(r.path, 0));
+        }
+        Env env(dir);
+        env.fetcher->files[url] = encode(gradient(40, 20), "png");
+        const auto r = derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Thumb);
+        QVERIFY2(r.ok, qPrintable(r.code));
+        QCOMPARE(sizeOf(r.path), QSize(40, 20));
     }
 
     void remoteRawIsCachedOnDisk()

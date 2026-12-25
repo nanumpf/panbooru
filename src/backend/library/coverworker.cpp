@@ -4,6 +4,7 @@
 #include "backend/library/album.h"
 #include "backend/library/collectionsql.h"
 #include "backend/library/saved.h"
+#include "backend/media/derivativeservice.h"
 
 #include <QFileInfo>
 #include <algorithm>
@@ -276,37 +277,70 @@ void CoverWorker::refreshSavedSearch(const QString &id, const QList<cover::Candi
     });
 }
 
-void CoverWorker::persistManualPreviews(CoverTable table, const QString &id, const QStringList &slotIds)
+void CoverWorker::persistManualPreviews(CoverTable table, const QString &id,
+                                        const QStringList &slotIds,
+                                        const QHash<QString, QString> &refs)
 {
-    enqueue(QStringLiteral("manual:") + QLatin1String(tableName(table)) + QLatin1Char(':') + id,
-            [this, slotIds](std::function<void()> done) {
-                auto wanted = std::make_shared<QList<cover::Candidate>>();
-                const DataPaths paths = m_backend.paths();
-                m_backend.db().run(
-                    [wanted, paths, slotIds](QSqlDatabase &db) {
-                        for (const QString &itemId : slotIds) {
-                            if (itemId.isNull() || !coverPreviewFile(paths, itemId).isEmpty())
-                                continue;
-                            const QString path = itemImagePath(db, paths, itemId);
-                            if (!path.isEmpty())
-                                wanted->push_back({itemId, path, {}});
-                        }
-                    },
-                    this, [this, wanted, paths, done] {
-                        onPool(
-                            [wanted, paths] {
-                                for (const cover::Candidate &candidate : *wanted)
-                                    writeCoverPreview(paths, candidate.id, candidate);
-                            },
-                            [this, paths, done] {
-                                m_backend.db().run(
-                                    [paths](QSqlDatabase &db) {
-                                        releaseUnreferencedCoverPreviews(db, paths);
-                                    },
-                                    this, done);
-                            });
-                    });
+    struct Round {
+        QList<cover::Candidate> wanted;
+        QList<QPair<QString, QString>> remote; ///< slot and media ref
+        qsizetype pending = 0;
+        bool stored = false; ///< a preview the page has not shown yet
+    };
+    const auto job = [this, table, slotIds, refs](std::function<void()> done) {
+        auto round = std::make_shared<Round>();
+        const DataPaths paths = m_backend.paths();
+        const auto store = [this, table, round, paths, done] {
+            onPool(
+                [round, paths] {
+                    for (const cover::Candidate &candidate : round->wanted)
+                        round->stored |= writeCoverPreview(paths, candidate.id, candidate);
+                },
+                [this, table, round, paths, done] {
+                    // A cover changed meanwhile no longer names some of them.
+                    m_backend.db().run(
+                        [paths](QSqlDatabase &db) { releaseUnreferencedCoverPreviews(db, paths); },
+                        this, [this, table, round, done] {
+                            if (round->stored && !round->remote.isEmpty())
+                                emit coverChanged(kindFor(table));
+                            done();
+                        });
+                });
+        };
+        m_backend.db().run(
+            [round, paths, slotIds, refs](QSqlDatabase &db) {
+                for (const QString &slot : slotIds) {
+                    if (slot.isNull() || !coverPreviewFile(paths, slot).isEmpty())
+                        continue;
+                    const QString path = itemImagePath(db, paths, slot);
+                    if (!path.isEmpty())
+                        round->wanted.push_back({slot, path, {}});
+                    else if (!refs.value(slot).isEmpty() && !coverPreviewName(slot).isEmpty())
+                        round->remote.push_back({slot, refs.value(slot)});
+                }
+            },
+            this, [this, round, store] {
+                auto *media = m_backend.service<DerivativeService>();
+                if (!media || round->remote.isEmpty()) {
+                    store();
+                    return;
+                }
+                round->pending = round->remote.size();
+                for (const auto &[slot, ref] : std::as_const(round->remote)) {
+                    DerivativeService::Request request;
+                    request.ref = ref;
+                    request.recipe = Recipe::Thumb;
+                    media->request(request, this,
+                                   [round, store, slot = slot](const DerivativeService::Result &r) {
+                                       if (r.ok)
+                                           round->wanted.push_back({slot, r.path, {}});
+                                       if (--round->pending == 0)
+                                           store();
+                                   });
+                }
             });
+    };
+    enqueue(QStringLiteral("manual:") + QLatin1String(tableName(table)) + QLatin1Char(':') + id, job);
 }
 
 } // namespace panbooru::backend::collection

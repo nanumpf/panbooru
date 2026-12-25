@@ -28,18 +28,29 @@ SearchedPosts searchAlbumPosts(QSqlDatabase &db, const QString &albumId, const Q
                                const QString &sort, bool safe,
                                const library::SearchBlacklist &blacklist = {});
 
-/// All members in "Date added" order (cover editor candidates); with `safe`, General ones only.
-QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId, bool safe);
+/// All members in "Date added" order (cover editor candidates), those on `blacklist` marked; with
+/// `safe`, General ones only.
+QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId, bool safe,
+                          const core::BlacklistList &blacklist);
 
 /// `[{name, count}]`: tags of the album's posts starting with `pattern`, by count then name.
 QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QString &pattern,
                             bool safe);
+
+/// Whether the item is in the album.
+bool inAlbum(QSqlDatabase &db, const QString &albumId, const QString &itemId);
 
 /// Removes album memberships as one undoable action: replaces the open `removal_actions` row,
 /// holds the memberships in `removal_memberships`, releases items nothing retains any more.
 /// Returns the items that were in the album.
 QStringList removeAlbumMemberships(QSqlDatabase &db, const DataPaths &paths, const QString &albumId,
                                    const QStringList &itemIds, qint64 now);
+
+/// Takes a post out of the album without a removal: the open one stays as it is, there is nothing
+/// to undo, and the post is released at once when nothing else keeps it. False when it was not in
+/// the album.
+bool takeBackAlbumMembership(QSqlDatabase &db, const DataPaths &paths, const QString &albumId,
+                             const QString &itemId, qint64 now);
 
 /// Deletes saved items (and their media files) that no favorite or album retains. Returns the
 /// number of items released.

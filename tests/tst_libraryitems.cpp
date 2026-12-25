@@ -181,6 +181,80 @@ private slots:
         QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 0);
     }
 
+    // G169: Undo is refused while a backup runs, so that time does not use up the minute a removal
+    // can be undone for ("You can undo this for a minute").
+    void backupDoesNotUseUpTheUndoTime()
+    {
+        TestBackend tb;
+        const QString id = svc::addFavorite(svc::be(tb), post("9", "i.png"))
+                               .data.toObject().value("itemId").toString();
+        const QString file = tb.backend->paths().root + "/originals/9.png";
+        QDir().mkpath(tb.backend->paths().originals());
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly) && f.write("x") == 1);
+        f.close();
+        const qint64 end = QDateTime::currentMSecsSinceEpoch() + 3000; // 57 s of the minute are over
+        QVERIFY(svc::removeFavorite(svc::be(tb), id).ok);
+        const QString removal = svc::currentRemoval(svc::be(tb));
+        QVERIFY(!removal.isEmpty());
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("insert into media_objects (id, content_hash, relative_path, state) values "
+                           "('m', 'h', 'originals/9.png', 'ready')"));
+            QVERIFY(q.exec("update saved_items set media_id = 'm'"));
+            QVERIFY(q.exec(QString("update removal_actions set expires_at = %1").arg(end)));
+        });
+
+        tb.backend->setMaintenance(true);
+        QVERIFY(QDateTime::currentMSecsSinceEpoch() < end);
+        const bool undone = svc::undoRemoval(svc::be(tb), removal).ok; // refused today
+        QTRY_VERIFY_WITH_TIMEOUT(QDateTime::currentMSecsSinceEpoch() > end, 10000);
+        tb.backend->setMaintenance(false);
+        const Result undo = svc::undoRemoval(svc::be(tb), removal);
+        QVERIFY2(undone || undo.ok, qPrintable(undo.code + ": " + undo.message));
+        QCOMPARE(scalar(tb, "select count(*) from favorites").toInt(), 1);
+        QVERIFY(QFileInfo::exists(file));
+    }
+
+    // G96b: an expired removal whose purge can't be stored (a full disk) is still in the library,
+    // so its files stay.
+    void failedPurgeKeepsTheFiles()
+    {
+        TestBackend tb;
+        const QString id = svc::addFavorite(svc::be(tb), post("9", "i.png"))
+                               .data.toObject().value("itemId").toString();
+        const QString file = tb.backend->paths().root + "/originals/9.png";
+        QDir().mkpath(tb.backend->paths().originals());
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly) && f.write("x") == 1);
+        f.close();
+        const auto sql = [&](const QString &statement) {
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                QVERIFY2(q.exec(statement), qPrintable(statement));
+            });
+        };
+        sql("insert into media_objects (id, content_hash, relative_path, state) values ('m', 'h', "
+            "'originals/9.png', 'ready')");
+        sql("update saved_items set media_id = 'm'");
+        QVERIFY(svc::removeFavorite(svc::be(tb), id).ok);
+        sql("update removal_actions set expires_at = 1");
+        // Stands in for the full disk: a deferred constraint, which SQLite reports at COMMIT.
+        sql("create table t_parent (id integer primary key)");
+        sql("create table t_child (ref integer references t_parent (id) deferrable initially deferred)");
+        sql("create trigger t_break after delete on saved_items begin insert into t_child values (1); end");
+
+        QVERIFY(svc::currentRemoval(svc::be(tb)).isEmpty());
+        QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 1);
+        QVERIFY(QFileInfo::exists(file));
+
+        // The next look purges it.
+        sql("drop trigger t_break");
+        QVERIFY(svc::currentRemoval(svc::be(tb)).isEmpty());
+        QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 0);
+        QVERIFY(!QFileInfo::exists(file));
+    }
+
     void undoWithinHold()
     {
         TestBackend tb;
@@ -222,6 +296,57 @@ private slots:
         // Removing b replaced the removal of a: a is gone for good.
         QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 1);
         QCOMPARE(scalar(tb, "select count(*) from jobs").toInt(), 1);
+    }
+
+    // G107: a post shown by the ref of an item that was purged since is saved like any other.
+    void purgedItemIsSavedFromThePost()
+    {
+        TestBackend tb;
+        const auto purged = [&](const QString &id, const QString &rating) {
+            QJsonObject body = post(id, id + ".png");
+            body["rating"] = rating;
+            body["previewUrl"] = "https://img4.gelbooru.com/thumbnails/aa/bb/" + id + ".jpg";
+            const QString item = svc::addFavorite(svc::be(tb), body)
+                                     .data.toObject().value("itemId").toString();
+            QStringList paths;
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                panbooru::backend::library::removeMemberships(db, {{item, "favorite", {}}}, 1000,
+                                                              &paths);
+                panbooru::backend::library::expireRemovals(db, 1000 + 60'000);
+            });
+            // As Explore sends it: without a URL.
+            body.remove("fileUrl");
+            body.remove("previewUrl");
+            body["mediaRef"] = "i:" + item;
+            body["previewRef"] = "i:" + item;
+            return body;
+        };
+        const QJsonObject favorite = purged("1", "general");
+        const QJsonObject inAlbum = purged("2", "general");
+        const QJsonObject hidden = purged("3", "explicit");
+        QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 0);
+
+        QVERIFY(!svc::addFavorite(svc::be(tb), QJsonObject{{"mediaRef", favorite["mediaRef"]}}).ok);
+        tb.backend->setSafeMode(true);
+        QVERIFY(!svc::addFavorite(svc::be(tb), hidden).ok);
+        const Result saved = svc::addFavorite(svc::be(tb), favorite);
+        QVERIFY2(saved.ok, qPrintable(saved.message));
+        tb.backend->setSafeMode(false);
+        const QJsonObject snapshot =
+            QJsonDocument::fromJson(scalar(tb, "select snapshot from post_snapshots").toByteArray())
+                .object();
+        QCOMPARE(snapshot.value("remoteId").toString(), QString("1"));
+        QCOMPARE(snapshot.value("fileUrl").toString(),
+                 QString("https://img4.gelbooru.com/images/aa/bb/1.png"));
+        QCOMPARE(snapshot.value("previewUrl").toString(),
+                 QString("https://img4.gelbooru.com/thumbnails/aa/bb/1.jpg"));
+
+        const QString album = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "A"}})
+                                  .data.toObject().value("id").toString();
+        const Result added = svc::addAlbumItem(svc::be(tb), album, inAlbum);
+        QVERIFY2(added.ok, qPrintable(added.message));
+        QCOMPARE(scalar(tb, "select remote_id from saved_items join album_items on "
+                            "album_items.item_id = saved_items.id").toString(), QString("2"));
     }
 
     void searchQueryInPageData()

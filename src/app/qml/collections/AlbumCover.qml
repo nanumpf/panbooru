@@ -20,6 +20,15 @@ Item {
     readonly property Item fallbackIcon: placeholder
     readonly property real decodeScale: Math.max(2, Screen.devicePixelRatio)
 
+    /// Requests a cover that failed to load once more; any other stays as it is.
+    function retry() {
+        if ((blurred ? blur.item?.status : sharp.status) !== Image.Error)
+            return;
+        _requested = false;
+        _requested = true;
+    }
+    property bool _requested: true
+
     Rectangle {
         anchors.fill: parent
         visible: !root.showsCover
@@ -34,14 +43,19 @@ Item {
         anchors.fill: parent
         visible: !root.blurred && status === Image.Ready
         radius: root.radius
-        source: root.blurred ? "" : root.source
+        source: root.blurred || !root._requested ? "" : root.source
         // Fixed, not bound to the item's size: a size change would restart the load.
         sourceSize: Qt.size(Theme.navIconSlot * root.decodeScale, Theme.navIconSlot * root.decodeScale)
     }
     Loader {
+        id: blur
         anchors.fill: parent
         active: root.source !== "" && root.blurred
-        sourceComponent: BlurredCover { objectName: "blurredCover"; radius: root.radius; source: root.source }
+        sourceComponent: BlurredCover {
+            objectName: "blurredCover"
+            radius: root.radius
+            source: root._requested ? root.source : ""
+        }
     }
     Icon {
         id: placeholder

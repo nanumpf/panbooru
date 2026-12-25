@@ -329,6 +329,95 @@ public:
     }
 };
 
+/// A FakeFetcher whose API answers `apiResult` first, where that has one.
+class FlakyApi : public FakeFetcher
+{
+public:
+    std::function<std::optional<backend::FetchResult>(const QUrlQuery &)> apiResult;
+    void fetch(const QUrl &url, backend::FetchKind kind, QObject *context, Done done,
+               qint64 maxBytes) override
+    {
+        if (const auto r = apiResult ? apiResult(QUrlQuery(url)) : std::nullopt) {
+            requests.append(QUrlQuery(url));
+            QTimer::singleShot(0, context, [done = std::move(done), r] { done(*r); });
+            return;
+        }
+        FakeFetcher::fetch(url, kind, context, std::move(done), maxBytes);
+    }
+};
+
+/// Answers tag requests with `tagResult` where it gives one; the rest is FakeFetcher.
+class FailingTagApi : public FakeFetcher
+{
+public:
+    int tagRequests = 0;
+    std::function<std::optional<backend::FetchResult>(const QString &name)> tagResult;
+    void fetch(const QUrl &url, backend::FetchKind kind, QObject *context, Done done,
+               qint64 maxBytes) override
+    {
+        const QUrlQuery q(url);
+        if (q.queryItemValue("s") == QLatin1String("tag")) {
+            ++tagRequests;
+            if (const auto r = tagResult(q.queryItemValue("name", QUrl::FullyDecoded))) {
+                QTimer::singleShot(0, context, [done = std::move(done), r = *r] { done(r); });
+                return;
+            }
+        }
+        FakeFetcher::fetch(url, kind, context, std::move(done), maxBytes);
+    }
+};
+
+FailingTagApi *installFailingTags(
+    Backend &b, const Upstream &up,
+    std::function<std::optional<backend::FetchResult>(const QString &)> tagResult)
+{
+    auto owned = std::make_unique<FailingTagApi>();
+    FailingTagApi *raw = owned.get();
+    raw->handler = [&up](const QUrlQuery &q) { return std::optional<QByteArray>(up.answer(q)); };
+    raw->mediaHandler = [](const QUrl &url) {
+        return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
+    };
+    raw->tagResult = std::move(tagResult);
+    b.setFetcher(std::move(owned));
+    return raw;
+}
+
+backend::FetchResult answered(int status, const QByteArray &body)
+{
+    backend::FetchResult r;
+    r.status = status;
+    r.body = body;
+    if (status != 200) {
+        r.errorCode = QStringLiteral("HTTP_%1").arg(status);
+        r.error = QStringLiteral("HTTP %1").arg(status);
+    }
+    return r;
+}
+
+/// Refuses the first tag request as the fetcher does after a 429 or 5xx; the rest is FakeFetcher.
+class BusyTagApi : public FakeFetcher
+{
+public:
+    int tagRequests = 0;
+    void fetch(const QUrl &url, backend::FetchKind kind, QObject *context, Done done,
+               qint64 maxBytes) override
+    {
+        if (QUrlQuery(url).queryItemValue("s") == QLatin1String("tag") && ++tagRequests == 1) {
+            QTimer::singleShot(0, context, [done = std::move(done)] { done(rateLimited(50)); });
+            return;
+        }
+        FakeFetcher::fetch(url, kind, context, std::move(done), maxBytes);
+    }
+};
+
+void execSql(Backend &b, const QString &statement)
+{
+    b.db().runBlocking([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        QVERIFY2(q.exec(statement), qPrintable(q.lastError().text()));
+    });
+}
+
 SearchDownloadService *service(Backend &b)
 {
     return b.service<SearchDownloadService>();
@@ -746,6 +835,26 @@ private slots:
             QVERIFY2(t.contains("-dog"), qPrintable(t));
     }
 
+    // G98: a view searched with its blacklist switched off is downloaded as it shows.
+    void blacklistSwitchedOffIsFollowed()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        core::BlacklistList list;
+        list.tags = {QStringLiteral("dog")};
+        b->setBlacklist(QStringLiteral("ws"), list);
+        const QString id =
+            create(*b, request(m_out.path() + "/blacklist-off", {{"blacklistOff", true}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 60000);
+        const QStringList tags = postTags(*fake);
+        QVERIFY(!tags.isEmpty());
+        for (const QString &t : tags)
+            QVERIFY2(!t.contains("-dog"), qPrintable(t));
+    }
+
     void createValidates()
     {
         jobstest::DataDir data;
@@ -811,6 +920,35 @@ private slots:
             QCOMPARE(post.source, QStringLiteral("safebooru.org"));
         QCOMPARE(jobstest::scalar(*b, "select excluded_ids from search_downloads").toString(),
                  QStringLiteral("[\"1003\"]"));
+    }
+
+    // G40: a download on another booru goes on while a safe workspace is held (or none is, at
+    // launch and between two workspaces), and so do its tag lookups: names, sidecars and the
+    // manifest keep the categories.
+    void tagCategoriesSurviveASafeWorkspace()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.host = "safebooru.org";
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        fake->holdIf = [](const QUrlQuery &q) { return q.queryItemValue("s") == "post"; };
+        const QString folder = m_out.path() + "/safe-switch";
+        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"},
+                                                      {"template", "{character}_{id}.{ext}"},
+                                                      {"sidecars", QJsonArray{"json"}}}));
+        QTRY_COMPARE(fake->pending.size(), 1);
+        b->setSafeMode(true);
+        fake->holdIf = nullptr;
+        fake->flush();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(mediaFiles(folder),
+                 QStringList({"cat_1000.jpg", "cat_1001.jpg", "cat_1002.jpg"}));
+        const QJsonObject sidecar =
+            QJsonDocument::fromJson(readAll(folder + "/cat_1002.jpg.json")).object();
+        QCOMPARE(sidecar.value("tags_character").toString(), QStringLiteral("cat"));
     }
 
     // A saved original is copied only for that post or the same file from another booru, never
@@ -955,6 +1093,53 @@ private slots:
             }
         }
         QCOMPARE(tagInfo, 1);
+    }
+
+    // G146: a tag request that failed is not "no category": the post waits for its tags, so that
+    // name, tag file and manifest are right. The post's other tag is answered at once.
+    void failedTagLookupIsWaitedOut()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.host = "safebooru.org";
+        up.total = 1;
+        auto api = std::make_unique<FlakyApi>();
+        FlakyApi *fake = api.get();
+        fake->handler = [&up](const QUrlQuery &q) {
+            if (q.queryItemValue("s") == QLatin1String("tag") &&
+                q.queryItemValue("name") == QLatin1String("tag1000"))
+                return std::optional(jobstest::booruTagsXml({{"tag1000", 0}}));
+            return std::optional(up.answer(q));
+        };
+        fake->mediaHandler = [](const QUrl &url) {
+            return std::optional(jobstest::mediaBytes(idOf(url)));
+        };
+        int failures = 0;
+        fake->apiResult = [&failures](const QUrlQuery &q) -> std::optional<backend::FetchResult> {
+            if (q.queryItemValue("s") != QLatin1String("tag") ||
+                q.queryItemValue("name") != QLatin1String("cat") || failures > 0)
+                return std::nullopt;
+            ++failures;
+            backend::FetchResult r;
+            r.status = 503;
+            r.errorCode = QStringLiteral("RATE_LIMITED");
+            r.error = QStringLiteral("Upstream busy (HTTP 503)");
+            return r;
+        };
+        b->setFetcher(std::move(api));
+        service(*b)->setRetryDelayMs(10);
+        const QString folder = m_out.path() + "/flaky-tags";
+        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"},
+                                                      {"template", "{character}_{id}.{ext}"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(failures, 1);
+        QCOMPARE(mediaFiles(folder), QStringList{"cat_1000.jpg"});
+        const auto manifest = manifestIn(folder);
+        QVERIFY(manifest);
+        QCOMPARE(manifest->posts.size(), 1);
+        QVERIFY(manifest->posts.first().tags.contains({"character", {"cat"}}));
     }
 
     // A booru removed while its posts download fails the download as soon as a post fails,
@@ -1170,6 +1355,224 @@ private slots:
         QCOMPARE(manifestIn(folder)->posts.size(), 5);
     }
 
+    // G147: when the library can't store what became of a skipped post (its disk is full, the
+    // folder is on another one), the download ends with a message instead of starting over on the
+    // same post forever.
+    void retrySkippedEndsWhenTheLibraryCannotStoreTheResult_data()
+    {
+        QTest::addColumn<bool>("deleted");
+        QTest::newRow("downloaded") << false;
+        QTest::newRow("deleted on the booru") << true;
+    }
+
+    void retrySkippedEndsWhenTheLibraryCannotStoreTheResult()
+    {
+        QFETCH(bool, deleted);
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 2;
+        FakeFetcher *fake = install(*b, up);
+        fake->mediaHandler = [](const QUrl &url) {
+            const int id = idOf(url);
+            return id == 1001 ? std::optional<QByteArray>()
+                              : std::optional<QByteArray>(jobstest::mediaBytes(id));
+        };
+        service(*b)->setRetryDelayMs(1);
+        const QString folder = m_out.path() + (deleted ? "/full-deleted" : "/full-written");
+        const QString id = create(*b, request(folder));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 1);
+
+        fake->mediaHandler = [](const QUrl &url) {
+            return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
+        };
+        if (deleted)
+            up.gone.insert(1001);
+        execSql(*b, "create trigger disk_full before insert on search_download_files begin select "
+                    "raise(abort, 'database or disk is full'); end");
+        fake->requests.clear();
+        fake->downloads.clear();
+        QVERIFY(runOn(*b, &SearchDownloadService::retrySkipped, id).ok);
+        const auto asked = [&] { return fake->requests.size() + fake->downloads.size(); };
+        constexpr int plenty = 40; // a few attempts are fine
+        QTRY_VERIFY_WITH_TIMEOUT(asked() > plenty || stateOf(*b, id) == QLatin1String("failed"),
+                                 10000);
+        QVERIFY2(asked() <= plenty, qPrintable(QStringLiteral("%1 API requests, %2 downloads, files: %3")
+                                                   .arg(fake->requests.size())
+                                                   .arg(fake->downloads.size())
+                                                   .arg(mediaFiles(folder).join(u' '))));
+        QVERIFY(mediaFiles(folder).filter("1001").size() <= 1);
+        QVERIFY(!viewOf(*b, id).value("error").toString().isEmpty());
+    }
+
+    // G147: `Retry skipped` that can't be stored says so and can be pressed again.
+    void unstoredRetrySkippedKeepsTheSkipped()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 2;
+        FakeFetcher *fake = install(*b, up);
+        fake->mediaHandler = [](const QUrl &url) {
+            const int id = idOf(url);
+            return id == 1001 ? std::optional<QByteArray>()
+                              : std::optional<QByteArray>(jobstest::mediaBytes(id));
+        };
+        service(*b)->setRetryDelayMs(1);
+        const QString folder = m_out.path() + "/unstored-retry-skipped";
+        const QString id = create(*b, request(folder));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        fake->mediaHandler = [](const QUrl &url) {
+            return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
+        };
+        // The files are taken back, then the row is refused.
+        execSql(*b, "create trigger disk_full before update on search_downloads when old.state = "
+                    "'done' begin select raise(fail, 'database or disk is full'); end");
+        QCOMPARE(runOn(*b, &SearchDownloadService::retrySkipped, id).code, QString("INTERNAL"));
+        QCOMPARE(stateOf(*b, id), QStringLiteral("done"));
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 1);
+        execSql(*b, "drop trigger disk_full");
+        QVERIFY(runOn(*b, &SearchDownloadService::retrySkipped, id).ok);
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(folder + "/1001.jpg"), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 0);
+    }
+
+    // The same for the other buttons of a download nothing runs.
+    void unstoredActionsAreErrors_data()
+    {
+        QTest::addColumn<QString>("state");
+        QTest::newRow("pause") << "queued";
+        QTest::newRow("resume") << "paused";
+        QTest::newRow("retry") << "failed";
+    }
+
+    void unstoredActionsAreErrors()
+    {
+        QFETCH(QString, state);
+        const auto method = state == "queued"   ? &SearchDownloadService::pause
+                            : state == "paused" ? &SearchDownloadService::resume
+                                                : &SearchDownloadService::retry;
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 1;
+        install(*b, up);
+        const QString id = create(*b, request(m_out.path() + "/unstored-act-" + state));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        execSql(*b, "update search_downloads set state = '" + state + "'");
+        execSql(*b, "create trigger disk_full before update on search_downloads begin select "
+                    "raise(fail, 'database or disk is full'); end");
+        QCOMPARE(runOn(*b, method, id).code, QString("INTERNAL"));
+        QCOMPARE(stateOf(*b, id), state);
+        execSql(*b, "drop trigger disk_full");
+        QVERIFY(runOn(*b, method, id).ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QString(state == "queued" ? "paused" : "done"),
+                                  10000);
+        // A button that no longer fits (pressed twice) is no error.
+        QVERIFY(runOn(*b, method, id).ok);
+    }
+
+    // G148: a batch whose progress can't be stored doesn't leave the row "running" with nothing
+    // running it: once the library takes writes again, it goes on or shows an error.
+    void unstoredProgressDoesNotStrandTheDownload()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        install(*b, up);
+        service(*b)->setRetryDelayMs(10);
+        // raise(fail) keeps the note of the refused update.
+        execSql(*b, "create table refused (n integer)");
+        execSql(*b, "create trigger disk_full before update on search_downloads when old.state = "
+                    "'running' begin insert into refused values (1); select raise(fail, 'database "
+                    "or disk is full'); end");
+        const QString folder = m_out.path() + "/unstored";
+        const QString id = create(*b, request(folder));
+        QTRY_VERIFY_WITH_TIMEOUT(jobstest::scalar(*b, "select count(*) from refused").toInt() > 0,
+                                 10000);
+        QCOMPARE(stateOf(*b, id), QStringLiteral("running"));
+        execSql(*b, "drop trigger disk_full");
+        QTRY_VERIFY2_WITH_TIMEOUT(stateOf(*b, id) != QLatin1String("running"),
+                                  service(*b)->busy() ? "still at work"
+                                                      : "\"running\", but nothing runs it",
+                                  10000);
+        QTRY_VERIFY_WITH_TIMEOUT(QStringList({"done", "failed"}).contains(stateOf(*b, id)), 10000);
+        if (stateOf(*b, id) == QLatin1String("failed"))
+            QVERIFY(!viewOf(*b, id).value("error").toString().isEmpty());
+        QCOMPARE(mediaFiles(folder).size(), 3);
+    }
+
+    // G148: the other ends of a download the library refuses to store: starting it, its failure, a
+    // pause and a cancel. None leaves a row nothing runs once the library takes writes again.
+    void unstoredEndingsAreStoredLater_data()
+    {
+        QTest::addColumn<QString>("refused"); // the trigger
+        QTest::addColumn<QString>("action");
+        QTest::addColumn<QString>("state"); // in the end
+        QTest::newRow("start") << "update on search_downloads when old.state = 'queued'" << "start"
+                               << "done";
+        QTest::newRow("failure") << "update on search_downloads when old.state = 'running'" << "fail"
+                                 << "failed";
+        QTest::newRow("pause") << "update on search_downloads when old.state = 'running'" << "pause"
+                               << "paused";
+        QTest::newRow("cancel") << "delete on search_downloads" << "cancel" << "";
+    }
+
+    void unstoredEndingsAreStoredLater()
+    {
+        QFETCH(QString, refused);
+        QFETCH(QString, action);
+        QFETCH(QString, state);
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        const bool waits = action == "pause" || action == "cancel";
+        if (waits) // still at work when it is paused or cancelled
+            fake->mediaResult = [](const QUrl &) { return std::optional(rateLimited(60000)); };
+        service(*b)->setRetryDelayMs(10);
+        execSql(*b, "create table refused (n integer)");
+        execSql(*b, "create trigger disk_full before " + refused +
+                        " begin insert into refused values (1); select raise(fail, 'database or "
+                        "disk is full'); end");
+        const auto refusals = [&] {
+            return jobstest::scalar(*b, "select count(*) from refused").toInt();
+        };
+        const QString folder = m_out.path() + "/ending-" + action;
+        const QString id = create(*b, request(folder));
+        if (action == "fail")
+            QVERIFY(QDir(folder).removeRecursively());
+        if (waits) {
+            QTRY_COMPARE(fake->downloads.size(), 3);
+            // It stops all the same, so neither is an error.
+            QVERIFY(runOn(*b, action == "pause" ? &SearchDownloadService::pause
+                                                : &SearchDownloadService::cancel, id).ok);
+        }
+        if (action == "cancel") // deleted in a transaction, which takes the notes back as well
+            QCOMPARE(stateOf(*b, id), QStringLiteral("running"));
+        else
+            QTRY_VERIFY_WITH_TIMEOUT(refusals() > 1, 10000); // refused, and tried again
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        execSql(*b, "drop trigger disk_full");
+        if (state.isEmpty())
+            QTRY_COMPARE_WITH_TIMEOUT(rowCount(*b), 0, 10000);
+        else
+            QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), state, 10000);
+        if (action != "pause")
+            return;
+        fake->mediaResult = nullptr;
+        QVERIFY(runOn(*b, &SearchDownloadService::resume, id).ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(mediaFiles(folder).size(), 3);
+    }
+
     void retrySkippedKeepsDeletedPosts()
     {
         jobstest::DataDir data;
@@ -1258,6 +1661,186 @@ private slots:
         QVERIFY(QFile::exists(folder + "/1001.jpg"));
         QCOMPARE(fake->downloadsOf("1001.jpg"), 2);
         QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 0);
+    }
+
+    // G126: a rate limit is waited out (docs/features/search-downloads.md), also when it hits the
+    // batch's tag request: the files are not named and tagged as if their artist were unknown.
+    void rateLimitedTagRequestIsWaitedOut_data()
+    {
+        QTest::addColumn<bool>("someCached");
+        QTest::newRow("no tag cached") << false;
+        QTest::newRow("some tags cached") << true;
+    }
+    void rateLimitedTagRequestIsWaitedOut()
+    {
+        QFETCH(bool, someCached);
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        auto owned = std::make_unique<BusyTagApi>();
+        BusyTagApi *fake = owned.get();
+        fake->handler = [&up](const QUrlQuery &q) {
+            if (q.queryItemValue("s") == QLatin1String("tag"))
+                return std::optional<QByteArray>(
+                    R"({"tag":[{"id":1,"name":"cat","count":5,"type":1,"ambiguous":0}]})");
+            return std::optional<QByteArray>(up.answer(q));
+        };
+        fake->mediaHandler = [](const QUrl &url) {
+            return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
+        };
+        b->setFetcher(std::move(owned));
+        if (someCached)
+            b->db().runBlocking([](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                q.prepare("insert into source_tags (source, name, category, count, fetched_at) "
+                          "values ('gelbooru', 'tag1001', 'general', 1, ?)");
+                q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+                QVERIFY(q.exec());
+            });
+        service(*b)->setRetryDelayMs(10);
+        const QString folder =
+            m_out.path() + (someCached ? "/busy-tags-cached" : "/busy-tags");
+        const QString id = create(*b, request(folder, {{"template", "{artist} - {id}.{ext}"},
+                                                       {"sidecars", QJsonArray{"json"}}}));
+        QVERIFY(!id.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QVERIFY(fake->tagRequests >= 1);
+        QCOMPARE(mediaFiles(folder),
+                 QStringList({"cat - 1000.jpg", "cat - 1001.jpg", "cat - 1002.jpg"}));
+        const QJsonObject sidecar =
+            QJsonDocument::fromJson(readAll(folder + "/cat - 1001.jpg.json")).object();
+        QCOMPARE(sidecar.value("tags_artist").toString(), QStringLiteral("cat"));
+    }
+
+    // G126: another booru is asked per post and tag; a refused lookup is asked again there too.
+    void rateLimitedTagRequestOfAnotherBooruIsWaitedOut()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.host = "safebooru.org";
+        up.total = 3;
+        auto owned = std::make_unique<BusyTagApi>();
+        BusyTagApi *fake = owned.get();
+        fake->handler = [&up](const QUrlQuery &q) {
+            return std::optional<QByteArray>(up.answer(q));
+        };
+        fake->mediaHandler = [](const QUrl &url) {
+            return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
+        };
+        b->setFetcher(std::move(owned));
+        service(*b)->setRetryDelayMs(10);
+        const QString folder = m_out.path() + "/busy-tags-safebooru";
+        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"},
+                                                       {"template", "{character} - {id}.{ext}"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QVERIFY(fake->tagRequests >= 2);
+        QCOMPARE(mediaFiles(folder),
+                 QStringList({"cat - 1000.jpg", "cat - 1001.jpg", "cat - 1002.jpg"}));
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 0);
+    }
+
+    // G126: one tag whose lookup is always refused neither holds up the download for good nor costs
+    // the post its file or its other categories.
+    void tagAlwaysRateLimitedEndsTheWait()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.host = "safebooru.org";
+        up.total = 3;
+        FailingTagApi *fake = installFailingTags(*b, up, [](const QString &name) {
+            return name == QLatin1String("tag1001") ? std::optional(rateLimited(10)) : std::nullopt;
+        });
+        service(*b)->setRetryDelayMs(10);
+        const QString folder = m_out.path() + "/tag-always-busy";
+        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"},
+                                                       {"template", "{character} - {id}.{ext}"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(mediaFiles(folder),
+                 QStringList({"cat - 1000.jpg", "cat - 1001.jpg", "cat - 1002.jpg"}));
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 0);
+        QVERIFY2(fake->tagRequests < 20, qPrintable(QString::number(fake->tagRequests)));
+    }
+
+    // G126: a booru whose tag list never gives a usable answer can still be downloaded from.
+    void booruWithoutATagListStillGivesItsFiles_data()
+    {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<QByteArray>("body");
+        QTest::newRow("HTML page") << 200 << QByteArray("<!DOCTYPE html><html></html>");
+        QTest::newRow("not found") << 404 << QByteArray();
+        QTest::newRow("forbidden") << 403 << QByteArray("<html>Forbidden</html>");
+        QTest::newRow("wants a key, none is stored")
+            << 200 << QByteArray("<error>Missing authentication.</error>");
+    }
+    void booruWithoutATagListStillGivesItsFiles()
+    {
+        QFETCH(int, status);
+        QFETCH(QByteArray, body);
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.host = "safebooru.org";
+        up.total = 40;
+        FailingTagApi *fake = installFailingTags(
+            *b, up, [&](const QString &) { return std::optional(answered(status, body)); });
+        // The first file fails once: that is retried as ever, whatever the lookups used up.
+        fake->mediaResult = [fake](const QUrl &url) -> std::optional<backend::FetchResult> {
+            if (url.fileName() == QLatin1String("1039.jpg") && fake->downloadsOf("1039.jpg") == 1)
+                return answered(404, {});
+            return std::nullopt;
+        };
+        service(*b)->setRetryDelayMs(10);
+        const QString folder =
+            m_out.path() + QStringLiteral("/no-tag-list-%1-%2").arg(status).arg(body.size());
+        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(mediaFiles(folder).size(), 40);
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 0);
+        QCOMPARE(fake->downloadsOf("1039.jpg"), 2);
+        // Two tags a post: the first few posts ask three times, the others once.
+        QVERIFY2(fake->tagRequests < 40 * 2 * 2, qPrintable(QString::number(fake->tagRequests)));
+    }
+
+    // G126: a key rejected in the middle of a batch fails the download with that message; no post
+    // is recorded as skipped for it.
+    void keyRejectedByATagLookupFails()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        const backend::BooruSecretKeys keys = backend::secretKeys("safebooru.org");
+        QVERIFY(b->secrets().set(keys.userId, "7"));
+        QVERIFY(b->secrets().set(keys.apiKey, "k"));
+        Upstream up;
+        up.host = "safebooru.org";
+        up.total = 3;
+        bool rejected = true;
+        installFailingTags(*b, up, [&rejected](const QString &) {
+            return rejected ? std::optional(
+                                  answered(200, "<error>Missing authentication.</error>"))
+                            : std::nullopt;
+        });
+        service(*b)->setRetryDelayMs(10);
+        const QString folder = m_out.path() + "/tag-key-rejected";
+        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"},
+                                                       {"template", "{character} - {id}.{ext}"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("failed"), 10000);
+        QCOMPARE(viewOf(*b, id).value("error").toString(),
+                 QStringLiteral("Safebooru rejected the credentials"));
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 0);
+        QVERIFY(mediaFiles(folder).isEmpty());
+
+        rejected = false;
+        QVERIFY(runOn(*b, &SearchDownloadService::retry, id).ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(mediaFiles(folder),
+                 QStringList({"cat - 1000.jpg", "cat - 1001.jpg", "cat - 1002.jpg"}));
     }
 
     // G41: a cancel ends a download that only waits out a rate limit at once, not when the wait

@@ -106,6 +106,27 @@
 			}
 		},
 		{
+			"name": "ci",
+			"inherits": "dev",
+			"filter": {
+				"exclude": {
+					"label": "bench|realtime"
+				}
+			}
+		},
+		{
+			"name": "ci-realtime",
+			"inherits": "dev",
+			"execution": {
+				"jobs": 1
+			},
+			"filter": {
+				"include": {
+					"label": "realtime"
+				}
+			}
+		},
+		{
 			"name": "bench",
 			"configurePreset": "dev",
 			"output": {

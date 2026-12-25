@@ -39,8 +39,30 @@ Item {
         return items;
     }
 
+    /// Opens the name field on the card. The page may have changed under the menu: the card is
+    /// brought into view, and one that is gone is not renamed (nothing would end that).
+    function startRename(id) {
+        const index = visibleAlbums.findIndex(item => item.id === id);
+        if (index < 0) return;
+        grid.positionViewAtIndex(index, GridView.Contain);
+        grid.forceLayout();
+        renameId = id;
+    }
+    /// A change came in while a name was being typed: loaded once that ends.
+    property bool reloadHeld: false
+    onRenameIdChanged: {
+        if (renameId === "" && reloadHeld) {
+            reloadHeld = false;
+            load();
+        }
+    }
     function load() {
         AlbumsController.loadPage(function (r) {
+            if (!page) return; // left before the reply came
+            if (page.renameId !== "") { // new cards would end the rename
+                page.reloadHeld = true;
+                return;
+            }
             if (!r.ok) {
                 page.errorText = r.message || qsTr("Albums could not be loaded");
                 page.loaded = true;
@@ -117,8 +139,8 @@ Item {
 
     // ---- actions ----
     function open(id) {
-        Library.openAlbum(id, function (ok) {
-            if (ok) Router.go("album", { id: id });
+        Library.openAlbum(id, function (exists) {
+            if (exists) Router.go("album", { id: id });
             else Toasts.show(qsTr("Album could not be opened"), { tone: "info" });
         });
     }
@@ -181,8 +203,9 @@ Item {
     function coverCandidates(id) {
         return (albumPosts[id] || []).map(p => ({
             itemId: p.id,
-            src: p.availability === "unavailable" ? null : p.src,
+            src: p.availability === "ready" ? p.src : null,
             available: p.availability === "ready",
+            blacklisted: p.blacklisted,
             tags: CollectionData.splitTags(p.tags)
         }));
     }
@@ -228,7 +251,7 @@ Item {
             if (action === "open") page.open(album.id);
             else if (action === "select") page.clickCard(album.id, Qt.ControlModifier);
             else if (action === "safe") page.setShownInSafeMode(album.id, !album.showInSafeMode);
-            else if (action === "rename") page.renameId = album.id;
+            else if (action === "rename") page.startRename(album.id);
             else if (action === "cover") page.editCover(album.id);
             else if (action === "pin") page.setPinned(album.id, !album.pinned, function () { page.changed(); Library.refresh(); });
             else if (action === "delete") { page.deleteError = ""; page.pendingDeleteId = album.id; confirmDelete.open(); }

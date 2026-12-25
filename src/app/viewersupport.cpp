@@ -143,7 +143,10 @@ void ViewerSupport::fetchTags(const QString &booru, const QList<QStringList> &ba
                         returned.insert(rows.last().name);
                     }
                     // Names the booru does not know (or knows under another spelling) are cached
-                    // as unknown, shown like an uncategorized tag, and not fetched again.
+                    // as unknown, shown like an uncategorized tag, and not fetched again. Names whose
+                    // request failed are left out: the next post asks for them again.
+                    for (const auto &name : r.data.toObject().value("unanswered").toArray())
+                        returned.insert(name.toString());
                     for (const QString &name : batch)
                         if (!returned.contains(name))
                             rows.push_back({name, QString(), std::nan("")});

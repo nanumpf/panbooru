@@ -260,6 +260,8 @@ QJsonObject selectionQueryBody(const SelectionQuery &query, const QStringList &e
         body.insert("seed", query.seed);
     if (const QString booru = storedBooru(query.booru); !booru.isEmpty())
         body.insert("booru", booru);
+    if (query.blacklistOff)
+        body.insert("blacklistOff", true);
     return body;
 }
 

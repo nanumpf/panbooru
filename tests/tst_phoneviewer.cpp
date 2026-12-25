@@ -4,13 +4,17 @@
 
 #include "phonescene.h"
 #include "backend/jobs/originalstore.h"
+#include "springvalue.h"
 #include "viewerlogic.h"
 
 #include <QClipboard>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
+#include <QSignalSpy>
 
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 
 Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
 
@@ -135,6 +139,57 @@ public:
     }
 };
 constexpr QPointF kMiddle{205, 460};
+
+/// Looks at every frame of the window for the original of library item `id`, drawn as it is: larger
+/// than the one pixel that keeps a neighbor's texture warm, and under no layer effect (a blur).
+class SharpFrames
+{
+public:
+    SharpFrames(QQuickWindow *window, const QString &id) : m_window(window), m_id(id)
+    {
+        m_frames = QObject::connect(window, &QQuickWindow::afterAnimating, window, [this] {
+            ++m_count;
+            if (drawn(m_window->contentItem()))
+                m_seen = true;
+        });
+    }
+    ~SharpFrames() { QObject::disconnect(m_frames); }
+    bool seen() const { return m_seen; }
+    void reset() { m_seen = false; }
+    /// Waits for a frame that starts now.
+    bool next()
+    {
+        const int before = m_count;
+        m_window->update();
+        return QTest::qWaitFor([&] { return m_count > before; });
+    }
+
+private:
+    bool drawn(QQuickItem *item) const
+    {
+        if (!item->isVisible() || item->opacity() <= 0)
+            return false;
+        if (QQmlProperty(item, "layer.enabled", qmlContext(item)).read().toBool()
+            && QQmlProperty(item, "layer.effect", qmlContext(item)).read().value<QObject *>())
+            return false;
+        if (item->inherits("QQuickImage") && item->width() > 1) {
+            const QString source = item->property("source").toUrl().toString();
+            constexpr int kReady = 1; // Image.Ready
+            if (item->property("status").toInt() == kReady && source.contains(m_id)
+                && !source.contains("recipe="))
+                return true;
+        }
+        const QList<QQuickItem *> children = item->childItems();
+        return std::any_of(children.cbegin(), children.cend(),
+                           [this](QQuickItem *child) { return drawn(child); });
+    }
+
+    QQuickWindow *m_window;
+    QString m_id;
+    QMetaObject::Connection m_frames;
+    int m_count = 0;
+    bool m_seen = false;
+};
 } // namespace
 
 class TstPhoneViewer : public QObject
@@ -204,6 +259,44 @@ private slots:
         ViewerScene scene(5);
         scene.swipe({300, 460}, {80, 460});
         QTRY_COMPARE(scene.index(), 6);
+    }
+
+    // G77b: a video that starts loading again (it stalls, or is tried again) just before the slide
+    // to the next post lands: the landing must not happen inside that change, or the stage takes the
+    // picture it lands on for one that never finishes loading.
+    void videoWaitsAsTheSwipeLands()
+    {
+        ViewerScene scene(5);
+        auto *stage = scene.viewer()->property("stage").value<QObject *>();
+        auto *surface = stage->property("videoSurface").value<QObject *>();
+        QTRY_VERIFY(surface->property("resolved").toBool());
+        // Not loading, whatever this machine's player makes of the file: its download failed.
+        QMetaObject::invokeMethod(stage->property("player").value<QObject *>(), "unload");
+        surface->setProperty("_loadFailed", true);
+        QVERIFY(!stage->property("loading").toBool());
+
+        scene.swipe({300, 460}, {80, 460}, 500); // slowly: the slide lasts more than a few frames
+        SpringValue *slide = nullptr;
+        for (SpringValue *spring : scene.viewer()->findChildren<SpringValue *>()) {
+            if (spring->running())
+                slide = spring;
+        }
+        QVERIFY(slide);
+        QVERIFY(QSignalSpy(slide, &SpringValue::valueChanged).wait()); // its first frame
+        // Up to where the next frame, however short, lands it (at 4 px). No event is processed, so
+        // that frame stays due.
+        QElapsedTimer sinceFrame;
+        sinceFrame.start();
+        while (qAbs(slide->target() - slide->value()) > 4.02)
+            slide->advance(0.0001);
+        while (sinceFrame.elapsed() < 2) { } // the frame clock counts whole milliseconds
+        QCOMPARE(scene.index(), 5);
+        surface->setProperty("_loadFailed", false); // as a retry does
+
+        QTRY_COMPARE(scene.index(), 6);
+        QTRY_VERIFY(stage->property("ready").toBool());
+        QTRY_VERIFY(!stage->property("loading").toBool());
+        QVERIFY(!scene.viewer()->property("showSpinner").toBool());
     }
 
     void swipeDownCloses()
@@ -393,6 +486,60 @@ private slots:
         QVERIFY(!(viewer->property("blurred").toBool() && surface->property("playing").toBool()));
     }
 
+    // G127: a blacklisted post is drawn blurred until Show (docs/features/tag-blacklist.md), so the
+    // step away from it does not show it either, however long the next post takes.
+    void steppingFromABlurredPostKeepsItBlurred()
+    {
+        ViewerScene scene(4, {1280, 900}, 4);
+        QVERIFY(scene.ready());
+        // The next one is a video the viewer can't play: nothing ever covers what is left over.
+        QVariantList posts = scene.window()->property("posts").toList();
+        QVariantMap video = posts[5].toMap();
+        video["mediaType"] = "video/webm";
+        posts[5] = video;
+        scene.window()->setProperty("posts", posts);
+        QObject *viewer = scene.viewer();
+        const QString id = viewer->property("current").toMap().value("id").toString();
+        SharpFrames sharp(scene.window(), id);
+        viewer->setProperty("shownId", id); // Show: the watch sees the picture
+        QTRY_VERIFY(sharp.seen());
+        viewer->setProperty("shownId", "");
+        QVERIFY(viewer->property("blurred").toBool());
+        sharp.reset();
+        QVERIFY(sharp.next());
+        QVERIFY(!sharp.seen());
+
+        QTest::keyClick(scene.window(), Qt::Key_Right);
+        QTRY_COMPARE(scene.index(), 5);
+        QObject *stage = viewer->property("stage").value<QObject *>();
+        QVERIFY(stage->property("unsupported").toBool());
+        QVERIFY(sharp.next());
+        QVERIFY2(!sharp.seen(), "the blurred post was drawn sharp after the step");
+    }
+
+    // G128: nor does its leave animation when it is removed.
+    void removingABlurredPostKeepsItBlurred()
+    {
+        ViewerScene scene(2, {1280, 900}, 2);
+        QVERIFY(scene.ready());
+        QObject *viewer = scene.viewer();
+        const QString id = viewer->property("current").toMap().value("id").toString();
+        SharpFrames sharp(scene.window(), id);
+        viewer->setProperty("shownId", id); // Show: the watch sees the picture
+        QTRY_VERIFY(sharp.seen());
+        viewer->setProperty("shownId", "");
+        QVERIFY(viewer->property("blurred").toBool());
+        sharp.reset();
+        QVERIFY(sharp.next());
+        QVERIFY(!sharp.seen());
+
+        QMetaObject::invokeMethod(viewer, "removeCurrent");
+        QTRY_COMPARE(scene.index(), 3);
+        // Longer than the animation (480 ms).
+        QVERIFY2(!QTest::qWaitFor([&] { return sharp.seen(); }, 800),
+                 "the blurred post was drawn sharp while it left");
+    }
+
     void tapTogglesControls()
     {
         for (int index : {2, 5}) { // a still and a video
@@ -435,6 +582,7 @@ private slots:
         scene.setControls(false);
         scene.singleTap(kMiddle);
         QVERIFY(scene.controls());
+        QTRY_VERIFY(scene.item("viewerDetails"));
         scene.tap(scene.item("viewerDetails"));
         QTRY_VERIFY(scene.sheetOpen());
         QTest::qWait(2600);
@@ -543,6 +691,7 @@ private slots:
         ViewerScene scene;
         scene.tap(scene.item("viewerDetails"));
         QTRY_VERIFY(scene.sheetOpen());
+        QTRY_VERIFY(scene.viewer()->property("panelOpen").toBool());
         QTest::qWait(300);
         QVERIFY(scene.viewer()->property("panelOpen").toBool());
         QCOMPARE(scene.viewer()->property("reserved").toReal(), 0.0);
@@ -638,6 +787,51 @@ private slots:
         QTest::qWait(400);
         QCOMPARE(scene.index(), 2);
         QCOMPARE(scene.slideX(), 0.0);
+    }
+
+    // G104: after a removal the viewer moves on as stepping does: past blurred posts
+    // (docs/features/tag-blacklist.md, "Viewer").
+    void removalSkipsBlurredPosts()
+    {
+        ViewerScene scene(2, {1280, 900}, 3);
+        const QVariantList posts = scene.window()->property("posts").toList();
+        const auto current = [&] {
+            return scene.viewer()->property("current").toMap().value("id").toString();
+        };
+        QCOMPARE(current(), posts[2].toMap().value("id").toString());
+        QTRY_VERIFY(scene.viewer()->property("morphPhase").toString().isEmpty());
+        QSignalSpy removed(scene.viewer(), SIGNAL(removed(QString)));
+        QMetaObject::invokeMethod(scene.viewer(), "removeCurrent");
+        QTRY_COMPARE(removed.count(), 1);
+        QTRY_VERIFY(!scene.viewer()->property("removing").toBool());
+        QVERIFY(!scene.viewer()->property("blurred").toBool());
+        QCOMPARE(current(), posts[4].toMap().value("id").toString());
+    }
+
+    // G106: the icon bar does not name Gelbooru for a post of another booru.
+    void barNamesNoOtherBooru()
+    {
+        ViewerScene scene(2, {1280, 900});
+        QVariantList posts = scene.window()->property("posts").toList();
+        for (QVariant &entry : posts) {
+            QVariantMap post = entry.toMap();
+            post.insert("remoteId", "rule34.xxx:" + post.value("remoteId").toString());
+            entry = post;
+        }
+        scene.window()->setProperty("posts", posts);
+        QTRY_VERIFY(scene.viewer()->property("morphPhase").toString().isEmpty());
+        QMetaObject::invokeMethod(scene.viewer(), "move", Q_ARG(QVariant, 1), Q_ARG(QVariant, false));
+        QTRY_COMPARE(scene.viewer()->property("current").toMap().value("remoteId").toString(),
+                     "rule34.xxx:903");
+        scene.setControls(true);
+        QTRY_VERIFY(scene.item("viewerBar"));
+        QStringList labels;
+        walk(scene.item("viewerBar"), [&](QQuickItem *item) {
+            if (const QVariant label = item->property("label"); label.isValid())
+                labels << label.toString();
+        });
+        QVERIFY(labels.contains("Download original"));
+        QCOMPARE(labels.filter("Gelbooru"), QStringList());
     }
 };
 

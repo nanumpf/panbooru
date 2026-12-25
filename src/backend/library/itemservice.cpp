@@ -1,6 +1,7 @@
 #include "itemservice.h"
 
 #include "backend/library/albumservice.h"
+#include "backend/library/coverstate.h"
 #include "backend/media/mediaref.h"
 #include "itemjson.h"
 #include "removal.h"
@@ -65,6 +66,7 @@ SaveRequest parseSaveRequest(const QJsonValue &bodyValue)
         return req;
     }
     const QJsonObject body = bodyValue.toObject();
+    req.copyUrl = body.value(QLatin1String("copyUrl")).toString();
     const QString itemId = body.value(QLatin1String("itemId")).toString();
     const QString mediaRef = body.value(QLatin1String("mediaRef")).toString();
     const bool hasRemoteId =
@@ -78,9 +80,11 @@ SaveRequest parseSaveRequest(const QJsonValue &bodyValue)
     if (!mediaRef.isEmpty() && fileUrl.isEmpty()) {
         const MediaRef ref = MediaRef::parse(mediaRef);
         if (ref.kind == MediaRef::Kind::Item) {
-            req.valid = true;
             req.itemId = ref.itemId;
-            return req;
+            if (!hasRemoteId) {
+                req.valid = true;
+                return req;
+            }
         }
         if (ref.kind == MediaRef::Kind::Remote) {
             // Legacy refs carry the URL; hashed ones were resolved by the caller (withFileUrl).
@@ -114,12 +118,15 @@ SaveRequest parseSaveRequest(const QJsonValue &bodyValue)
     if (m.fileSize && *m.fileSize < 0)
         m.fileSize.reset();
     m.postedAt = optionalNumber(body, "postedAt");
-    if (!validMetadata(m)) {
+    // An item's file is known from the item, or from what it left (resolveSaveRequest).
+    if (req.itemId.isEmpty() && !validMetadata(m)) {
         req.error = QStringLiteral("Post metadata is invalid");
         return req;
     }
     req.valid = true;
     req.metadata = m;
+    if (req.itemId.isEmpty())
+        req.copyUrl = m.fileUrl;
     return req;
 }
 
@@ -151,7 +158,20 @@ bool resolveSaveRequest(QSqlDatabase &db, const SaveRequest &request, PostMetada
         *out = request.metadata;
         return true;
     }
-    return metadataFromItem(db, request.itemId, out);
+    if (metadataFromItem(db, request.itemId, out))
+        return true;
+    // Purged since the post was shown: saved from the post, as if it had never been in the library.
+    // The item may have been another booru's post of the same file: only the URLs of this one's.
+    PostMetadata metadata = request.metadata;
+    const RemoteMedia::ItemUrls purged =
+        RemoteMedia::purged(db, request.itemId).value(metadata.source);
+    metadata.fileUrl = purged.fileUrl;
+    if (metadata.previewUrl.isEmpty())
+        metadata.previewUrl = purged.previewUrl;
+    if (!validMetadata(metadata))
+        return false;
+    *out = metadata;
+    return true;
 }
 
 bool isSafeSaveRequest(QSqlDatabase &db, const QJsonValue &body)
@@ -159,7 +179,7 @@ bool isSafeSaveRequest(QSqlDatabase &db, const QJsonValue &body)
     const SaveRequest request = parseSaveRequest(body);
     if (!request.valid)
         return false;
-    if (!request.itemId.isEmpty())
+    if (!request.itemId.isEmpty() && RemoteMedia::purged(db, request.itemId).isEmpty())
         return isSafeItem(db, request.itemId);
     return core::isSafeRating(request.metadata.rating);
 }
@@ -189,17 +209,20 @@ void ItemService::addFavorite(const QJsonObject &body, Reply reply)
         [save, out, safe, post](QSqlDatabase &db) {
             PostMetadata meta;
             // A safe workspace can only favorite what it can see.
-            if ((safe && !isSafeSaveRequest(db, post)) || !resolveSaveRequest(db, save, &meta)) {
+            if ((safe && !isSafeSaveRequest(db, post)) || !resolveSaveRequest(db, save, &meta) ||
+                !validMetadata(meta)) {
                 out->resolved = false;
                 return;
             }
             out->saved = saveFavorite(db, meta, QDateTime::currentMSecsSinceEpoch());
+            if (out->saved.ok)
+                restartOriginal(db, out->saved.itemId, save.copyUrl);
             out->remoteId = core::PostKey{meta.source, meta.remoteId}.toString();
         },
         this,
         [this, out, reply] {
             if (!out->resolved || !out->saved.ok) {
-                reply(invalidPost());
+                reply(out->resolved ? Result::notStored() : invalidPost());
                 return;
             }
             emit backend().delta({LibraryDelta::Kind::FavoriteAdded, out->saved.itemId, out->remoteId, {}});
@@ -275,20 +298,28 @@ void ItemService::removeFavorites(const QStringList &itemIds, Reply reply)
     struct Out {
         QStringList itemIds;
         QStringList remoteIds; ///< Post key of each of `itemIds`.
-        QStringList paths;
+        bool unstored = false; ///< Nothing was removed though there was something to remove.
     };
     auto out = std::make_shared<Out>();
     const bool safe = backend().safeMode();
+    const QString root = backend().paths().root;
     backend().db().run(
-        [itemIds, out, safe](QSqlDatabase &db) {
+        [itemIds, out, safe, root](QSqlDatabase &db) {
             QList<MembershipRemoval> removals;
             for (const QString &id : itemIds)
                 if (!safe || isSafeItem(db, id)) // not visible here: reads as not a favorite
                     removals.append({id, QStringLiteral("favorite"), {}});
             if (removals.isEmpty())
                 return;
-            removeMemberships(db, removals, QDateTime::currentMSecsSinceEpoch(), &out->paths,
-                              &out->itemIds);
+            QStringList released;
+            if (!removeMemberships(db, removals, QDateTime::currentMSecsSinceEpoch(), &released,
+                                   &out->itemIds))
+                for (const MembershipRemoval &r : std::as_const(removals))
+                    out->unstored =
+                        out->unstored ||
+                        exists(db, QStringLiteral("select 1 from favorites where item_id = ?"),
+                               {r.itemId});
+            releaseFiles(root, released);
             for (const QString &id : std::as_const(out->itemIds)) {
                 QSqlQuery q(db);
                 QString key;
@@ -301,9 +332,9 @@ void ItemService::removeFavorites(const QStringList &itemIds, Reply reply)
         },
         this,
         [this, out, reply] {
-            releaseFiles(backend().paths().root, out->paths);
             if (out->itemIds.isEmpty()) {
-                reply(Result::notFound(QStringLiteral("Favorite was not found")));
+                reply(out->unstored ? Result::notStored()
+                                    : Result::notFound(QStringLiteral("Favorite was not found")));
                 return;
             }
             for (qsizetype i = 0; i < out->itemIds.size(); ++i)
@@ -320,15 +351,20 @@ void ItemService::removeFavorites(const QStringList &itemIds, Reply reply)
 void ItemService::currentRemoval(Reply reply)
 {
     auto id = std::make_shared<QString>();
-    auto released = std::make_shared<QStringList>();
+    // A backup copies the originals it has listed: an expired removal is purged after it.
+    const bool purge = !backend().inMaintenance();
+    const DataPaths paths = backend().paths();
     backend().db().run(
-        [id, released](QSqlDatabase &db) {
-            *released = expireRemovals(db, QDateTime::currentMSecsSinceEpoch());
-            *id = openRemoval(db);
+        [id, purge, paths](QSqlDatabase &db) {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            if (purge) {
+                releaseFiles(paths.root, expireRemovals(db, now));
+                collection::releaseUnreferencedCoverPreviews(db, paths); // of a deleted album
+            }
+            *id = openRemoval(db, now);
         },
         this,
-        [this, id, released, reply] {
-            releaseFiles(backend().paths().root, *released);
+        [id, reply] {
             reply(Result::success(QJsonObject{
                 {QStringLiteral("removalId"), id->isEmpty() ? QJsonValue() : QJsonValue(*id)}}));
         });
@@ -340,14 +376,17 @@ void ItemService::undoRemoval(const QString &actionId, Reply reply)
         return;
     struct Out {
         UndoResult undo;
+        bool unstored = false; ///< The removal is still there to be undone.
+        QStringList coverSlots; ///< Of a deleted album that came back.
         QJsonArray previews;
         bool albums = false;
         QStringList albumIds; ///< Albums that got memberships back.
     };
     auto out = std::make_shared<Out>();
     const bool safe = backend().safeMode();
+    const QString root = backend().paths().root;
     backend().db().run(
-        [actionId, out, safe](QSqlDatabase &db) {
+        [actionId, out, safe, root](QSqlDatabase &db) {
             // Which kinds are being restored decides what to announce.
             QSqlQuery q(db);
             run(db,
@@ -365,13 +404,26 @@ void ItemService::undoRemoval(const QString &actionId, Reply reply)
                     albumIds.append(q.value(0).toString());
                 q.finish();
             }
-            out->undo = library::undoRemoval(db, actionId, QDateTime::currentMSecsSinceEpoch());
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            out->undo = library::undoRemoval(db, actionId, now);
+            out->unstored =
+                !out->undo.restored && !actionId.isEmpty() && openRemoval(db, now) == actionId;
+            releaseFiles(root, out->undo.releasedPaths);
             if (out->undo.restored)
                 out->albumIds = albumIds;
             if (!out->undo.albumId.isEmpty()) { // a deleted album came back
                 out->albums = true;
                 if (!out->albumIds.contains(out->undo.albumId))
                     out->albumIds.append(out->undo.albumId);
+                run(db,
+                    QStringLiteral("select cover_primary, cover_support_1, cover_support_2, "
+                                   "cover_support_3 from albums where id = ?"),
+                    {out->undo.albumId}, &q);
+                if (q.next())
+                    for (int i = 0; i < 4; ++i)
+                        out->coverSlots.append(q.value(i).isNull() ? QString()
+                                                                   : q.value(i).toString());
+                q.finish();
             }
             for (const QString &id : out->undo.itemIds) {
                 if (safe && !isSafeItem(db, id))
@@ -383,20 +435,27 @@ void ItemService::undoRemoval(const QString &actionId, Reply reply)
         },
         this,
         [this, out, reply] {
-            releaseFiles(backend().paths().root, out->undo.releasedPaths);
             if (!out->undo.restored) {
-                reply(Result::notFound(QStringLiteral("Removal can no longer be undone")));
+                reply(out->unstored
+                          ? Result::notStored()
+                          : Result::notFound(QStringLiteral("Removal can no longer be undone")));
                 return;
             }
             emit backend().changed(QStringLiteral("favorites"));
             if (out->albums) {
                 emit backend().changed(QStringLiteral("albums"));
                 // Restored members can change an automatic cover (no-op otherwise).
-                if (auto *albums = backend().service<AlbumService>())
+                if (auto *albums = backend().service<AlbumService>()) {
                     for (const QString &id : out->albumIds)
                         albums->refreshAutomaticCover(id);
+                    // Deleting the album released the previews of posts still in the library.
+                    if (!out->coverSlots.isEmpty())
+                        albums->keepCoverPreviews(out->undo.albumId, out->coverSlots);
+                }
             }
             emit backend().changed(QStringLiteral("items"));
+            if (out->undo.importEnded)
+                emit backend().changed(QStringLiteral("imports"));
             reply(Result::success(QJsonObject{{QStringLiteral("restored"), true},
                                               {QStringLiteral("previews"), out->previews}}));
         });

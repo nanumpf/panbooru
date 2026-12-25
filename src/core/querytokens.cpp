@@ -20,7 +20,7 @@ qsizetype metaColon(QStringView term)
 
 bool unsupportedLocally(QStringView term)
 {
-    if (term.contains(u'(') || term.contains(u')'))
+    if (isGroupingTerm(term))
         return true;
     if (term.compare(u"or", Qt::CaseInsensitive) == 0)
         return true;
@@ -235,6 +235,30 @@ bool isLocalQueryMetaKey(QStringView key)
         if (key.compare(k, Qt::CaseInsensitive) == 0)
             return true;
     return false;
+}
+
+bool isGroupingTerm(QStringView term)
+{
+    int open = 0;
+    bool any = false, unbalanced = false, onlyParentheses = true, word = false, letter = false;
+    bool wrapped = term.startsWith(u'(') && term.endsWith(u')');
+    for (qsizetype i = 0; i < term.size(); ++i) {
+        const QChar c = term.at(i);
+        if (c == u'(') {
+            any = true;
+            ++open;
+        } else if (c == u')') {
+            any = true;
+            unbalanced |= --open < 0;
+            wrapped &= open > 0 || i == term.size() - 1;
+        } else {
+            onlyParentheses = false;
+            word |= c.isLetterOrNumber();
+            letter |= c.isLetter();
+        }
+    }
+    return any && (onlyParentheses || (word && (unbalanced || open != 0)) ||
+                   (wrapped && letter));
 }
 
 QList<QuerySpan> tokenizeQuery(const QString &text, bool local)

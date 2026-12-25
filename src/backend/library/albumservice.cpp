@@ -96,6 +96,11 @@ void AlbumService::refreshAutomaticCover(const QString &albumId)
     m_covers.refreshAlbum(albumId);
 }
 
+void AlbumService::keepCoverPreviews(const QString &albumId, const QStringList &slotIds)
+{
+    m_covers.persistManualPreviews(CoverTable::Albums, albumId, slotIds);
+}
+
 void AlbumService::refreshSavedSearchCover(const QString &id,
                                            const QList<cover::Candidate> &results)
 {
@@ -137,7 +142,7 @@ void AlbumService::albumsPage(Reply reply)
         QJsonObject albumPosts;
         for (const QJsonValue &album : page.value("albums").toArray()) {
             const QString id = album.toObject().value("id").toString();
-            albumPosts.insert(id, collection::albumPostsJson(db, id, safe));
+            albumPosts.insert(id, collection::albumPostsJson(db, id, safe, blacklist));
         }
         page.insert("albumPosts", albumPosts);
         return Result::success(page);
@@ -200,10 +205,13 @@ void AlbumService::createAlbum(const QString &name, Reply reply)
         return;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     runDb(
         std::move(reply),
-        [=](QSqlDatabase &db) { return collection::createAlbum(db, paths, name, at, safe); },
+        [=](QSqlDatabase &db) {
+            return collection::createAlbum(db, paths, name, at, safe, blacklist);
+        },
         {"albums"});
 }
 
@@ -213,10 +221,13 @@ void AlbumService::renameAlbum(const QString &id, const QString &name, Reply rep
         return;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     runDb(
         std::move(reply),
-        [=](QSqlDatabase &db) { return collection::renameAlbum(db, paths, id, name, at, safe); },
+        [=](QSqlDatabase &db) {
+            return collection::renameAlbum(db, paths, id, name, at, safe, blacklist);
+        },
         {"albums"});
 }
 
@@ -227,12 +238,13 @@ void AlbumService::pinAlbum(const QString &id, bool pinned, int position, bool k
         return;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     const std::optional<int> where = position >= 0 ? std::optional<int>(position) : std::nullopt;
     runDb(
         std::move(reply),
         [=](QSqlDatabase &db) {
-            return collection::pinAlbum(db, paths, id, pinned, where, keepOpen, at, safe);
+            return collection::pinAlbum(db, paths, id, pinned, where, keepOpen, at, safe, blacklist);
         },
         {"albums"});
 }
@@ -243,11 +255,12 @@ void AlbumService::setAlbumShownInSafeMode(const QString &id, bool show, Reply r
         return;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     runDb(
         std::move(reply),
         [=](QSqlDatabase &db) {
-            return collection::setAlbumShownInSafeMode(db, paths, id, show, at, safe);
+            return collection::setAlbumShownInSafeMode(db, paths, id, show, at, safe, blacklist);
         },
         {"albums"});
 }
@@ -258,10 +271,13 @@ void AlbumService::openTemporaryAlbum(const QString &id, Reply reply)
         return;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     runDb(
         std::move(reply),
-        [=](QSqlDatabase &db) { return collection::openTemporaryAlbum(db, paths, id, at, safe); },
+        [=](QSqlDatabase &db) {
+            return collection::openTemporaryAlbum(db, paths, id, at, safe, blacklist);
+        },
         {"albums"});
 }
 
@@ -271,9 +287,12 @@ void AlbumService::closeTemporaryAlbum(const QString &id, Reply reply)
         return;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     runDb(
         std::move(reply),
-        [=](QSqlDatabase &db) { return collection::closeTemporaryAlbum(db, paths, id, safe); },
+        [=](QSqlDatabase &db) {
+            return collection::closeTemporaryAlbum(db, paths, id, safe, blacklist);
+        },
         {"albums"});
 }
 
@@ -288,12 +307,14 @@ void AlbumService::setAlbumCover(const QString &id, const QStringList &slotIds, 
     }
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     auto written = std::make_shared<std::array<QString, 4>>(*slotsCopy);
     runDb(
         std::move(reply),
         [=, slotIds = *slotsCopy](QSqlDatabase &db) {
-            return collection::saveAlbumCover(db, paths, id, slotIds, at, safe, written.get());
+            return collection::saveAlbumCover(db, paths, id, slotIds, at, safe, blacklist,
+                                              written.get());
         },
         {"albums"},
         [=, this](const Result &result) {
@@ -311,6 +332,18 @@ void AlbumService::deleteAlbum(const QString &id, Reply reply)
     runDb(
         std::move(reply),
         [=](QSqlDatabase &db) { return collection::deleteAlbum(db, paths, id, safe); },
+        {"albums", "items"});
+}
+
+void AlbumService::discardAlbum(const QString &id, Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    const DataPaths paths = backend().paths();
+    const bool safe = backend().safeMode();
+    runDb(
+        std::move(reply),
+        [=](QSqlDatabase &db) { return collection::discardAlbum(db, paths, id, safe); },
         {"albums", "items"});
 }
 
@@ -370,8 +403,12 @@ void AlbumService::removeAlbumItems(const QString &albumId, const QStringList &i
             const QStringList removed =
                 visible.isEmpty() ? visible
                                   : collection::removeAlbumMemberships(db, paths, albumId, visible, at);
-            if (removed.isEmpty())
+            if (removed.isEmpty()) {
+                for (const QString &itemId : std::as_const(visible))
+                    if (collection::inAlbum(db, albumId, itemId)) // still
+                        return Result::notStored();
                 return Result::notFound(QStringLiteral("Album post was not found"));
+            }
             return Result::success(
                 QJsonObject{{"removed", true}, {"itemIds", QJsonArray::fromStringList(removed)}});
         },
@@ -382,6 +419,31 @@ void AlbumService::removeAlbumItems(const QString &albumId, const QStringList &i
             const QJsonArray removed = result.data.toObject().value("itemIds").toArray();
             for (const QJsonValue &id : removed)
                 emit backend().delta({LibraryDelta::Kind::AlbumItemRemoved, id.toString(), {}, albumId});
+        });
+}
+
+void AlbumService::takeBackAlbumItem(const QString &albumId, const QString &itemId, Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    const DataPaths paths = backend().paths();
+    const bool safe = backend().safeMode();
+    const qint64 at = now();
+    runDb(
+        std::move(reply),
+        [=](QSqlDatabase &db) {
+            const bool visible = !safe || (collection::albumExists(db, albumId, true)
+                                           && library::isSafeItem(db, itemId));
+            if (!visible || !collection::takeBackAlbumMembership(db, paths, albumId, itemId, at))
+                return visible && collection::inAlbum(db, albumId, itemId) // still
+                           ? Result::notStored()
+                           : Result::notFound(QStringLiteral("Album post was not found"));
+            return Result::success(QJsonObject{{"removed", true}});
+        },
+        {"albums", "items"},
+        [=, this](const Result &result) {
+            if (result.ok)
+                emit backend().delta({LibraryDelta::Kind::AlbumItemRemoved, itemId, {}, albumId});
         });
 }
 
@@ -400,9 +462,11 @@ void AlbumService::listSavedSearches(const QString &q, const QString &rawType, R
     }
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     readDb(std::move(reply), [=](QSqlDatabase &db) {
         return Result::success(QJsonObject{
-            {"savedSearches", collection::listSavedSearches(db, paths, q, type, safe)}});
+            {"savedSearches", collection::listSavedSearches(db, paths, q, type, safe,
+                                            blacklist)}});
     });
 }
 
@@ -410,8 +474,9 @@ void AlbumService::getSavedSearch(const QString &id, Reply reply)
 {
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     readDb(std::move(reply), [=](QSqlDatabase &db) {
-        const auto search = collection::readSavedSearch(db, paths, id, safe);
+        const auto search = collection::readSavedSearch(db, paths, id, safe, blacklist);
         return search ? Result::success(*search) : savedMissing();
     });
 }
@@ -431,8 +496,10 @@ void AlbumService::matchSavedSearch(const QJsonObject &applied, Reply reply)
     const AppliedSearch search = parsed.applied;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     runDb(std::move(reply), [=](QSqlDatabase &db) {
-        return collection::matchSavedSearch(db, paths, search, safe);
+        return collection::matchSavedSearch(db, paths, search, safe,
+                                            blacklist);
     });
 }
 
@@ -460,11 +527,13 @@ void AlbumService::createSavedSearch(const QJsonObject &applied, const QString &
     const AppliedSearch search = parsed.applied;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     runDb(
         std::move(reply),
         [=](QSqlDatabase &db) {
-            return collection::createSavedSearch(db, paths, search, type.type, name.name, at, safe);
+            return collection::createSavedSearch(db, paths, search, type.type, name.name, at, safe,
+                                            blacklist);
         },
         {"saved"});
 }
@@ -487,11 +556,13 @@ void AlbumService::updateSavedSearch(const QString &id, const QString &rawName,
     }
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     runDb(
         std::move(reply),
         [=](QSqlDatabase &db) {
-            return collection::updateSavedSearch(db, paths, id, name.name, type.type, at, safe);
+            return collection::updateSavedSearch(db, paths, id, name.name, type.type, at, safe,
+                                            blacklist);
         },
         {"saved"});
 }
@@ -509,6 +580,13 @@ void AlbumService::deleteSavedSearch(const QString &id, Reply reply)
 
 void AlbumService::setSavedSearchCover(const QString &id, const QStringList &slotIds, Reply reply)
 {
+    setPicturedSavedSearchCover(id, slotIds, {}, std::move(reply));
+}
+
+void AlbumService::setPicturedSavedSearchCover(const QString &id, const QStringList &slotIds,
+                                               const QHash<QString, CoverImage> &images,
+                                               Reply reply)
+{
     if (refuseWrite(reply))
         return;
     const auto parsed = coverSlots(slotIds);
@@ -519,6 +597,7 @@ void AlbumService::setSavedSearchCover(const QString &id, const QStringList &slo
     const auto slotsCopy = *parsed;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     // A slot is a remote post id (or a library item id). Unless every slot is known to be
     // General, the cover is marked unsafe and a safe workspace shows none.
@@ -526,6 +605,12 @@ void AlbumService::setSavedSearchCover(const QString &id, const QStringList &slo
     for (const QString &slot : slotsCopy)
         if (!slot.isNull() && !backend().ratings().isSafePost(slot))
             unknown.append(slot);
+    QHash<QString, CoverPost> posts;
+    QHash<QString, QString> refs;
+    for (auto it = images.begin(); it != images.end(); ++it) {
+        posts.insert(it.key(), it->post);
+        refs.insert(it.key(), it->mediaRef);
+    }
     runDb(
         std::move(reply),
         [=](QSqlDatabase &db) {
@@ -534,12 +619,13 @@ void AlbumService::setSavedSearchCover(const QString &id, const QStringList &slo
                 unsafe = unsafe || !library::isSafeItem(db, slot);
             if (safe && unsafe)
                 return Result::badRequest(QStringLiteral("Cover image is not available"));
-            return collection::saveSavedSearchCover(db, paths, id, slotsCopy, at, unsafe, safe);
+            return collection::saveSavedSearchCover(db, paths, id, slotsCopy, at, unsafe, safe,
+                                                    blacklist, posts);
         },
         {"saved"},
         [=, this](const Result &result) {
             if (result.ok)
-                m_covers.persistManualPreviews(CoverTable::SavedSearches, id, slotList(slotsCopy));
+                m_covers.persistManualPreviews(CoverTable::SavedSearches, id, slotList(slotsCopy), refs);
         });
 }
 } // namespace panbooru::backend
