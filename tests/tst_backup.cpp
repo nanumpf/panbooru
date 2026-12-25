@@ -643,6 +643,7 @@ private slots:
         QCOMPARE(page.phase(), QString("backup"));
         QTRY_VERIFY_WITH_TIMEOUT(!service->running(), 15000);
         QTRY_VERIFY_WITH_TIMEOUT(!page.busy(), 1000);
+        QVERIFY2(inspectBackup(page.lastBackup()).ok, qPrintable(page.lastBackup()));
     }
 };
 
