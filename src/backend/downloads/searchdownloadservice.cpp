@@ -96,6 +96,12 @@ QString categoryName(const QString &category)
     return QStringLiteral("general");
 }
 
+/// Whether a tag request of the lookup failed; `r.ok` is also true then when other tags came back.
+bool lookupFailed(const SourceService::TagsResult &r)
+{
+    return r.upstream.reason != UpstreamResult::Reason::None;
+}
+
 /// What a reply of another booru is checked against, as stored in the row's options.
 QJsonObject checkJson(const boorusearch::BooruSearch &plan)
 {
@@ -931,15 +937,21 @@ void SearchDownloadService::takeBatch(std::shared_ptr<Run> run, QList<DownloadPo
 void SearchDownloadService::lookupCategories(std::shared_ptr<Run> run, QStringList names)
 {
     auto *source = backend().service<SourceService>();
-    if (names.isEmpty() || !source) {
+    if (names.isEmpty() || !source || m_pending != Pending::None) { // `fill` pauses and cancels
         fill(run);
         return;
     }
     const QStringList chunk = names.mid(0, kTagLookupChunk);
     const QStringList rest = names.mid(kTagLookupChunk);
-    source->lookupTags(chunk, this, [this, run, rest](SourceService::TagsResult r) {
+    source->lookupTags(chunk, this, [this, run, names, rest](SourceService::TagsResult r) {
         if (!current(run))
             return;
+        // Also when some tags came back: the others would be written as general for good.
+        if (lookupFailed(r)) {
+            apiFailed(run, r.upstream, [this, run, names] { lookupCategories(run, names); });
+            return;
+        }
+        run->apiAttempts = 0;
         for (const gelbooru::Tag &t : r.tags)
             run->categories.insert(t.name, categoryName(t.category));
         lookupCategories(run, rest);
@@ -1007,6 +1019,17 @@ void SearchDownloadService::startPost(std::shared_ptr<Run> run, std::shared_ptr<
                              for (const gelbooru::Tag &t : r.tags)
                                  if (t.category != QLatin1String("unknown"))
                                      run->categories.insert(t.name, categoryName(t.category));
+                             if (lookupFailed(r)) {
+                                 // Asked again like a failed file; what came back is cached.
+                                 const bool limited = r.upstream.reason ==
+                                                      UpstreamResult::Reason::RateLimited;
+                                 postFailed(run, slot,
+                                            run->booruName + QStringLiteral(" is not reachable"),
+                                            limited ? qMax<qint64>(r.upstream.retryAfterMs, m_retryMs)
+                                                    : -1,
+                                            !limited);
+                                 return;
+                             }
                              preparePost(run, slot);
                          });
 }

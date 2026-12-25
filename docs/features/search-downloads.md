@@ -113,7 +113,9 @@ that reveals the folder. The finished card stays in the task popover with `Show`
   downloaded` and offers `Retry skipped`. `Disk full`, `Folder can't be written
   to` and `Folder is not available` (an unplugged drive) stop the task as a failed card; `Retry`
   continues from where it stopped. A rate limit is waited out, not counted as an attempt; Pause and
-  Cancel end the wait at once.
+  Cancel end the wait at once. A tag lookup that fails is asked again like the request it belongs to
+  (the batch on Gelbooru, the post on other boorus), so no file is written with its tags
+  uncategorized because of it.
 
 ### Other boorus
 

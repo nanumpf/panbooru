@@ -1326,6 +1326,35 @@ private slots:
         QCOMPARE(sidecar.value("tags_artist").toString(), QStringLiteral("cat"));
     }
 
+    // G126: another booru is asked per post and tag; a refused lookup is asked again there too.
+    void rateLimitedTagRequestOfAnotherBooruIsWaitedOut()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.host = "safebooru.org";
+        up.total = 3;
+        auto owned = std::make_unique<BusyTagApi>();
+        BusyTagApi *fake = owned.get();
+        fake->handler = [&up](const QUrlQuery &q) {
+            return std::optional<QByteArray>(up.answer(q));
+        };
+        fake->mediaHandler = [](const QUrl &url) {
+            return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
+        };
+        b->setFetcher(std::move(owned));
+        service(*b)->setRetryDelayMs(10);
+        const QString folder = m_out.path() + "/busy-tags-safebooru";
+        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"},
+                                                       {"template", "{character} - {id}.{ext}"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QVERIFY(fake->tagRequests >= 2);
+        QCOMPARE(mediaFiles(folder),
+                 QStringList({"cat - 1000.jpg", "cat - 1001.jpg", "cat - 1002.jpg"}));
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 0);
+    }
+
     // G41: a cancel ends a download that only waits out a rate limit at once, not when the wait
     // is over (up to an hour with a Retry-After).
     void cancelEndsARateLimitWait_data()
