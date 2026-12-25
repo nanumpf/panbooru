@@ -973,6 +973,30 @@ private slots:
         QCOMPARE(r->property("draftTo").toString(), QString("2024-12-31"));
     }
 
+    // G48: a rating: token that came with the query stays in it when only the order changes, also with
+    // the caret at its end. Moved into a narrowed Rating filter it would widen the search.
+    void searchKeepsALoadedRatingToken()
+    {
+        QQuickItem *r = row();
+        auto *input = r->property("inputItem").value<QQuickItem *>();
+        QSignalSpy searches(r, SIGNAL(search(QString,QVariant)));
+        const QString query = "cat rating:g dog";
+        const QStringList ratings{"General", "Sensitive"};
+        for (const int caret : {0, 12, 16}) {
+            QVERIFY(QMetaObject::invokeMethod(
+                r, "reset", Q_ARG(QVariant, query),
+                Q_ARG(QVariant, (QVariantMap{{"rating", ratings}, {"media", QVariantList{}},
+                                             {"sort", "Newest"}})),
+                Q_ARG(QVariant, (QVariantMap{{"from", ""}, {"to", ""}}))));
+            input->setProperty("cursorPosition", caret);
+            searches.clear();
+            call(r, "pickOrder", "Oldest");
+            QCOMPARE(searches.count(), 1);
+            QCOMPARE(searches[0][0].toString(), query);
+            QCOMPARE(plain(searches[0][1]).toMap().value("rating").toStringList(), ratings);
+        }
+    }
+
     // G49: on many Mac keyboard layouts (German, French, Spanish) `{` is typed with Option.
     void braceTypedWithOptionOpensAGroup()
     {

@@ -511,13 +511,15 @@ Item {
     /// Takes the tokens that match `pattern` (space before, token) and that `take(token)` accepts
     /// out of `text.value`, each with the space after it up to `text.caret`: what is typed next goes
     /// there and still has a space before the next tag. A token the caret is in or at the end of is
-    /// still being typed and stays (-1: no caret). Returns the {value, caret} after that.
+    /// still being typed and stays (-1: no caret); with `text.ending` it is the only one taken.
+    /// Returns the {value, caret} after that.
     function takeTokens(text, pattern, take) {
         let value = "", from = 0, caret = text.caret, m;
         while ((m = pattern.exec(text.value)) !== null) {
             const start = m.index + m[1].length;
             let end = start + m[2].length;
-            if ((text.caret > start && text.caret <= end) || !take(m[2]))
+            const atCaret = text.caret > start && text.caret <= end;
+            if (atCaret !== (text.ending === true) || !take(m[2]))
                 continue;
             while (end !== text.caret && /\s/.test(text.value.charAt(end)))
                 ++end;
@@ -845,6 +847,7 @@ Item {
         // Text set without keystrokes (accessibility, dictation) does not emit textEdited.
         if (input.text !== draft)
             onDraftEdited();
+        const edited = draft !== initialQuery;
         // `{cat ~ }` -> `cat`: drop the empty slots an auto-closed group left behind.
         if (/[{}~]/.test(draft)) {
             const tidy = QuerySyntax.tidy(draft);
@@ -853,13 +856,15 @@ Item {
                 draft = tidy;
             }
         }
-        // Search ends a token the caret is still at; a `rating:` at the very end stays in the text.
+        // Search ends a token the caret is still at. A `rating:` at the very end stays in the text, and
+        // so does one that was loaded: in a narrowed Rating filter it would widen the search.
         let value = draft;
+        if (edited)
+            value = absorbRating({ value: value, caret: input.cursorPosition, ending: true }).value;
         const dated = absorbDates({ value: value + " ", caret: -1 }).value;
         if (dated !== value + " ")
             value = dated.replace(/\s+$/, "");
-        value = absorbRating({ value: value, caret: -1 }).value
-            .replace(/[ \t]{2,}/g, " ").replace(/^ /, "");
+        value = value.replace(/[ \t]{2,}/g, " ").replace(/^ /, "");
         if (value !== draft) {
             writeText(value);
             draft = value;
