@@ -721,7 +721,7 @@ void CollectionImportService::importGelbooruFavorites(const QString &userId, Rep
     if (refuseWrite(reply))
         return;
     GelbooruClient *gelbooru = client();
-    if (!gelbooru || !gelbooru->storedCredentials().isComplete()) {
+    if (!gelbooru || !gelbooru->hasStoredCredentials()) {
         reply(Result::badRequest(QStringLiteral("Gelbooru credentials are not saved")));
         return;
     }

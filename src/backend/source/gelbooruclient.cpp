@@ -48,6 +48,14 @@ Credentials GelbooruClient::storedCredentials() const
     return c;
 }
 
+bool GelbooruClient::hasStoredCredentials() const
+{
+    const SecretStore &secrets = m_backend.secrets();
+    const BooruSecretKeys keys = secretKeys(m_profile.id);
+    return !secrets.pending(keys.userId) && !secrets.pending(keys.apiKey) &&
+           storedCredentials().isComplete();
+}
+
 void GelbooruClient::appendCredentials(Params &params, const Credentials &credentials)
 {
     if (!credentials.isComplete())

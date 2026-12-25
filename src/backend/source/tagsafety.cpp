@@ -73,7 +73,7 @@ bool TagSafety::canAsk() const
 {
     if (auto *registry = m_backend.service<BooruRegistry>(); registry && !registry->usable(m_source, false))
         return false;
-    return m_client.storedCredentials().isComplete();
+    return m_client.hasStoredCredentials();
 }
 
 void TagSafety::tick()
