@@ -201,6 +201,8 @@ QString summaryText(int running, int queued, int paused, int failed)
 QVariantMap TaskLogic::view(const ImportTask &task, const QVariantMap &raw) const
 {
     const std::optional<int> progress = importProgress(task);
+    // Why the import's own booru can't be asked (jobs::ownerMessage).
+    const QString message = raw.value("message").toString();
     return {
         {"id", task.id},
         {"state", task.state},
@@ -213,7 +215,7 @@ QVariantMap TaskLogic::view(const ImportTask &task, const QVariantMap &raw) cons
         {"max", task.total ? *task.total : 0},
         {"detail", importDetailParts(task).text},
         {"detailEnd", importDetailParts(task).end},
-        {"failure", importFailure(task.error)},
+        {"failure", message.isEmpty() ? importFailure(task.error) : message},
         {"failedCount", importCount(task)},
         {"tone", task.state == "failed"   ? "failed"
                  : task.state == "paused" ? "paused"

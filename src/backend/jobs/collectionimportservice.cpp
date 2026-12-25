@@ -155,12 +155,6 @@ CollectionImportService::CollectionImportService(Backend &backend) : Service(bac
 
 CollectionImportService::~CollectionImportService() = default;
 
-GelbooruClient *CollectionImportService::client() const
-{
-    auto *source = backend().service<SourceService>();
-    return source ? &source->client() : nullptr;
-}
-
 void CollectionImportService::start()
 {
     // JobService::list embeds the import list.
@@ -244,12 +238,23 @@ void CollectionImportService::interruptIfCurrent(const QString &id)
         m_interrupted = true;
 }
 
-QString CollectionImportService::errorFor(const UpstreamResult &u)
+QString CollectionImportService::errorFor(const UpstreamResult &u, const QString &booru) const
 {
+    auto *source = backend().service<SourceService>();
+    if (const QString reason = source ? source->unusableReason(booru) : QString();
+        !reason.isEmpty())
+        return reason;
     switch (u.reason) {
     case UpstreamResult::Reason::Auth:
-    case UpstreamResult::Reason::Credentials:
-        return QStringLiteral("source auth required");
+    case UpstreamResult::Reason::Credentials: {
+        const GelbooruClient *client = source ? source->clientFor(booru) : nullptr;
+        if (booru == core::kGelbooru || !client)
+            return QStringLiteral("source auth required"); // core::importFailure names Gelbooru
+        return client->profile().name +
+               (client->hasStoredCredentials()
+                    ? QStringLiteral(" rejected the request. Check the API key.")
+                    : QStringLiteral(" rejected the request"));
+    }
     case UpstreamResult::Reason::Invalid:
         return QStringLiteral("source response was unreadable");
     default:
@@ -369,10 +374,7 @@ void CollectionImportService::runRemotePage(const ImportRow &row, Done done)
                     {"pid", QString::number(row.pageCursor)}},
                    this, [this, row, done, profile, plan, other](UpstreamResult u) {
                           if (!u.ok) {
-                              auto *source = backend().service<SourceService>();
-                              const QString reason =
-                                  source ? source->unusableReason(row.booru) : QString();
-                              fail(row, reason.isEmpty() ? errorFor(u) : reason, done);
+                              fail(row, errorFor(u, row.booru), done);
                               return;
                           }
                           const QSet<QString> excluded = excludedSet(row);
@@ -470,18 +472,25 @@ void CollectionImportService::runLocalPage(const ImportRow &row, Done done)
 
 void CollectionImportService::document(const Params &params, int attempt, int delay, DocumentDone done)
 {
-    GelbooruClient *gelbooru = client();
-    if (!gelbooru) {
+    auto *source = backend().service<SourceService>();
+    if (!source) {
         done(false, {}, QStringLiteral("source unavailable"));
         return;
     }
-    gelbooru->request(params, this, [this, params, attempt, delay, done](UpstreamResult u) {
+    if (const QString reason = source->unusableReason(core::kGelbooru); !reason.isEmpty()) {
+        done(false, {}, reason);
+        return;
+    }
+    source->client().request(params, this, [this, params, attempt, delay, done](UpstreamResult u) {
         if (u.ok) {
             done(true, u.json, {});
             return;
         }
-        const QString error = errorFor(u);
-        if (u.reason == UpstreamResult::Reason::Auth ||
+        // Switched off meanwhile: asking again gets the same answer.
+        auto *source = backend().service<SourceService>();
+        const bool off = source && !source->unusableReason(core::kGelbooru).isEmpty();
+        const QString error = errorFor(u, core::kGelbooru);
+        if (off || u.reason == UpstreamResult::Reason::Auth ||
             u.reason == UpstreamResult::Reason::Credentials || attempt >= 3 || m_interrupted) {
             done(false, {}, error);
             return;
@@ -775,8 +784,14 @@ void CollectionImportService::importGelbooruFavorites(const QString &userId, Rep
 {
     if (refuseWrite(reply))
         return;
-    GelbooruClient *gelbooru = client();
-    if (!gelbooru || !gelbooru->hasStoredCredentials()) {
+    auto *source = backend().service<SourceService>();
+    if (const QString reason =
+            source ? source->unusableReason(core::kGelbooru, backend().safeMode()) : QString();
+        !reason.isEmpty()) {
+        reply(Result::badRequest(reason));
+        return;
+    }
+    if (!source || !source->client().hasStoredCredentials()) {
         reply(Result::badRequest(QStringLiteral("Gelbooru credentials are not saved")));
         return;
     }

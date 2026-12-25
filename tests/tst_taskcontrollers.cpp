@@ -7,6 +7,7 @@
 #include "jobsfakes.h"
 #include "svccall.h"
 #include "importscontroller.h"
+#include "backend/jobs/collectionimportstore.h"
 #include "jobsmodel.h"
 #include "settingscontroller.h"
 
@@ -193,7 +194,7 @@ private slots:
         QTest::addColumn<QString>("booru");
         QTest::addColumn<QString>("says");
         QTest::newRow("switched off") << "safebooru.org" << "Safebooru is switched off";
-        QTest::newRow("rejected key") << "rule34.xxx" << "Rule34";
+        QTest::newRow("rejected key") << "rule34.xxx" << "Rule34.xxx rejected the request. Check the API key.";
     }
     void failedImportSaysWhy()
     {
@@ -275,6 +276,26 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(posts().size(), 2, 10000);
         QVERIFY(!posts().value("2").value("blacklisted").toBool());
         QVERIFY(posts().value("1").value("blacklisted").toBool());
+        // The marks follow the blacklist.
+        backend->setBlacklist("ws", {{"solo"}, {}});
+        QTRY_VERIFY(posts().value("2").value("blacklisted").toBool());
+        QVERIFY(!posts().value("1").value("blacklisted").toBool());
+    }
+
+    // G162: the card shows what the import service wrote for the owner, never other text.
+    void onlyOwnMessagesReachTheImportCard()
+    {
+        using panbooru::backend::jobs::ownerMessage;
+        for (const char *own : {"Safebooru is switched off", "safebooru.org was removed",
+                                "Rule34.xxx needs its user id and API key",
+                                "TBIB can't run this search", "TBIB rejected the request",
+                                "Rule34.xxx rejected the request. Check the API key."})
+            QCOMPARE(ownerMessage(own), QString(own));
+        for (const char *other : {"", "source auth required", "source unavailable", "boom",
+                                  "https://x.test/index.php?api_key=K was removed",
+                                  "Safebooru is switched off\n<html>",
+                                  "Safebooru was removed: api_key=K"})
+            QCOMPARE(ownerMessage(other), QString());
     }
 };
 
