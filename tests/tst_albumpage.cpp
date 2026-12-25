@@ -2,7 +2,10 @@
 #include "apibridge.h"
 #include "appcontext.h"
 #include "backend/jobs/originalstore.h"
+#include "backend/net/gelboorufetcher.h"
+#include "fakehttpserver.h"
 #include "librarytestutil.h"
+#include "mediaimageprovider.h"
 
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -12,6 +15,7 @@
 #include <QSettings>
 #include <QTemporaryDir>
 
+#include <functional>
 #include <memory>
 
 Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
@@ -34,6 +38,102 @@ class TstAlbumPage : public QObject
         });
         QVERIFY(ok);
     }
+
+    /// What the viewer asks Gelbooru gets an empty answer from `server`; no other host is reached.
+    static void stayOffline(TestBackend &tb, const FakeHttpServer &server)
+    {
+        auto *fetcher = qobject_cast<panbooru::backend::GelbooruFetcher *>(tb.backend->fetcher());
+        fetcher->setTestResolver([](const QString &) { return QList<QHostAddress>(); });
+        for (const char *host : {"gelbooru.com", "img4.gelbooru.com"})
+            fetcher->setTestHostOverride(host, QUrl(server.baseUrl()));
+    }
+
+    /// The Favorites and album pages in a window, on their own library.
+    struct Scene {
+        FakeHttpServer server{[](const FakeRequest &) { return FakeResponse::json(200, "[]"); }};
+        TestBackend tb;
+        ApiBridge bridge{tb.backend.get()};
+        panbooru::app::AppContext context{tb.backend.get(), &bridge};
+        QQmlEngine engine;
+        std::unique_ptr<QObject> root;
+
+        Scene()
+        {
+            stayOffline(tb, server);
+            panbooru::app::AppContext::attach(&engine, &context);
+            engine.addImageProvider("api", new MediaImageProvider(tb.backend.get()));
+            QQmlComponent component(&engine);
+            component.setData(R"(
+import QtQuick
+import Panbooru
+Window {
+    width: 1000; height: 700; visible: true
+    function go(page, id) { Router.go(page, id ? { id: id } : {}); }
+    function sync(ids) { Favorites.sync(ids); }
+    Loader {
+        objectName: "loader"
+        anchors.fill: parent
+        sourceComponent: Router.page === "album" ? album : Router.page === "favorites" ? favorites : null
+        onLoaded: item.params = Qt.binding(() => Router.params)
+    }
+    Component { id: favorites; FavoritesPage {} }
+    Component { id: album; AlbumPage {} }
+}
+)", QUrl::fromLocalFile(tb.dir.filePath("pages.qml")));
+            root.reset(component.create());
+            if (!root)
+                qFatal("%s", qPrintable(component.errorString()));
+            if (!QTest::qWaitForWindowExposed(window()))
+                qFatal("the window is not shown");
+        }
+        QQuickWindow *window() const { return qobject_cast<QQuickWindow *>(root.get()); }
+        void go(const char *page, const QString &id)
+        {
+            QMetaObject::invokeMethod(root.get(), "go", Q_ARG(QVariant, QString(page)),
+                                      Q_ARG(QVariant, id));
+        }
+        QQuickItem *find(const std::function<bool(QQuickItem *)> &wanted) const
+        {
+            QList<QQuickItem *> items{window()->contentItem()};
+            while (!items.isEmpty()) {
+                QQuickItem *item = items.takeLast();
+                if (wanted(item))
+                    return item;
+                items += item->childItems();
+            }
+            return nullptr;
+        }
+        QQuickItem *view() const
+        {
+            return find([](QQuickItem *i) { return i->property("viewerIndex").isValid(); });
+        }
+        /// Ids of the posts the page lists.
+        QStringList posts() const
+        {
+            QStringList out;
+            if (QQuickItem *v = view())
+                for (const QVariant &post : v->property("posts").toList())
+                    out << post.toMap().value("id").toString();
+            return out;
+        }
+        QQuickItem *viewer() const
+        {
+            return find([](QQuickItem *i) {
+                return QByteArray(i->metaObject()->className()).startsWith("Viewer_QMLTYPE");
+            });
+        }
+        QString shownId() const
+        {
+            QQuickItem *v = viewer();
+            return v ? v->property("current").toMap().value("id").toString() : QString();
+        }
+        /// Opens post `index` and waits until the viewer covers the page.
+        void open(int index)
+        {
+            QMetaObject::invokeMethod(view(), "openViewer", Q_ARG(QVariant, index));
+            QTRY_VERIFY(viewer() && viewer()->property("coversGallery").toBool());
+        }
+    };
 
 private slots:
     void initTestCase()
@@ -118,6 +218,63 @@ Window {
         // From one album straight to another: the same page stays loaded.
         QVERIFY(go("album", ids[0]));
         shown(0);
+    }
+
+    // G70: the heart in the Favorites viewer takes the open post out of the list. Whether the
+    // viewer stays on it or moves on, the arrow keys go on to a post that is still a favorite.
+    void unfavoritingTheOpenPostLeavesTheKeysWorking()
+    {
+        Scene scene;
+        QStringList remote;
+        for (int i = 0; i < 4; ++i) {
+            remote << QString::number(300 + i);
+            storeOriginal(scene.tb, makeItem(scene.tb, remote.last(), QString("fav%1.jpg").arg(i)));
+        }
+        scene.go("favorites", {});
+        QTRY_COMPARE(scene.posts().size(), 4);
+        // What Explore does with the posts it shows: their hearts are known.
+        QMetaObject::invokeMethod(scene.root.get(), "sync", Q_ARG(QVariant, remote));
+        scene.open(1);
+        const auto favorite = [&] {
+            QVariant on;
+            QMetaObject::invokeMethod(scene.viewer(), "isFavorite", Q_RETURN_ARG(QVariant, on));
+            return on.toBool();
+        };
+        QTRY_VERIFY(favorite());
+        const QString removed = scene.shownId();
+        QTest::keyClick(scene.window(), Qt::Key_W);
+        QTRY_COMPARE(scene.posts().size(), 3);
+        QVERIFY(!scene.posts().contains(removed));
+        QTest::qWait(50); // what follows the removal
+        QVERIFY(scene.viewer());
+        QTest::keyClick(scene.window(), Qt::Key_Right);
+        QTRY_VERIFY2_WITH_TIMEOUT(scene.posts().contains(scene.shownId()),
+                                  "still on the removed post", 2000);
+    }
+
+    // G71: taking the last post out of its album from the viewer leads back to the empty album, and
+    // an undo restores the post there without opening it (UI Decisions, section 26).
+    void undoAfterTheLastPostStaysInTheGallery()
+    {
+        Scene scene;
+        AlbumsController albums(scene.tb.backend.get());
+        const QString album = await([&](auto cb) { albums.createAlbum("Single", cb); })
+                                  .data.toObject().value("id").toString();
+        const QString item = makeItem(scene.tb, "400", "single.jpg");
+        storeOriginal(scene.tb, item);
+        QVERIFY(await([&](auto cb) { albums.addPost(album, {{"itemId", item}}, cb); }).ok);
+        scene.go("album", album);
+        QTRY_COMPARE(scene.posts().size(), 1);
+        scene.open(0);
+        QTest::keyClick(scene.window(), Qt::Key_Backspace, Qt::ControlModifier);
+        QTRY_COMPARE(scene.posts().size(), 0);
+        QTRY_VERIFY(!scene.viewer());
+        QTest::qWait(50);
+        const QString removal = svc::currentRemoval(*scene.tb.backend);
+        QVERIFY(!removal.isEmpty());
+        QVERIFY(svc::undoRemoval(*scene.tb.backend, removal).ok);
+        QTRY_COMPARE(scene.posts().size(), 1);
+        QVERIFY2(!scene.viewer(), "the undo opened the viewer");
     }
 };
 

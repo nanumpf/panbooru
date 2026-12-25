@@ -624,6 +624,35 @@ private slots:
         QCOMPARE(m_host->property("slideX").toDouble(), 0.0);
     }
 
+    // G74: a key pressed while the fingers swipe (on the way to a shortcut, say) does not keep the
+    // post from landing or springing back once they lift.
+    void swipeEndsWithAKeyDown_data()
+    {
+        QTest::addColumn<Qt::KeyboardModifiers>("held");
+        QTest::newRow("no key") << Qt::KeyboardModifiers(Qt::NoModifier);
+        QTest::newRow("Shift") << Qt::KeyboardModifiers(Qt::ShiftModifier);
+        QTest::newRow("Cmd or Ctrl") << Qt::KeyboardModifiers(Qt::ControlModifier);
+    }
+    void swipeEndsWithAKeyDown()
+    {
+        QFETCH(Qt::KeyboardModifiers, held);
+        QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        const auto send = [&](Qt::ScrollPhase phase, int dx, Qt::KeyboardModifiers modifiers) {
+            const QPointF at(600, 400);
+            QWheelEvent event(at, m_window->mapToGlobal(at), QPoint(dx, 0), QPoint(dx * 2, 0),
+                              Qt::NoButton, modifiers, phase, true);
+            QCoreApplication::sendEvent(m_window.get(), &event);
+        };
+        send(Qt::ScrollBegin, 0, Qt::NoModifier);
+        for (int i = 0; i < 5; ++i) {
+            QTest::qWait(10);
+            send(Qt::ScrollUpdate, -20, Qt::NoModifier);
+        }
+        QVERIFY(m_host->property("slideX").toDouble() < -50);
+        send(Qt::ScrollEnd, 0, held);
+        QTRY_COMPARE_WITH_TIMEOUT(m_host->property("slideX").toDouble(), 0.0, 3000);
+    }
+
     // A viewer shows only the post it was opened on: not the first post or the one viewed
     // before, which the host hands over on the way (their media would load, and a video of them
     // would start playing).
