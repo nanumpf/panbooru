@@ -160,6 +160,7 @@ viewer. Drag stays enabled at desktop width (DeX, mouse).
   Swipe down: close the viewer. Swiping works at the first zoom, and always on videos and
   blacklisted posts; a zoomed image pans instead.
 - Pinch or double-tap zooms. A second finger during a swipe turns it into a pinch.
+  After a pinch, the finger that stays down moves the picture or the post only as far as it goes.
 - The icon bar holds album, favorite, download, details and ⋮. The ⋮ menu has Choose album (with a
   quick-add album set), Open booru page, Edit on booru, Copy booru link, Copy MD5 (developer mode),
   Notes (if the post has any), Fullscreen and Remove (in an album or Favorites).

@@ -875,7 +875,9 @@ FocusScope {
         } else if (stage.videoPlayable && matches(event, "seek-forward", Qt.Key_L)) {
             stage.videoSurface.seekBy(10);
         } else if (stage.videoPlayable && matches(event, "play", Qt.Key_Space)) {
-            stage.videoSurface.togglePlayback();
+            // Not behind the blur: Show comes first.
+            if (!blurred)
+                stage.videoSurface.togglePlayback();
         } else {
             handled = false;
         }
@@ -1251,6 +1253,7 @@ FocusScope {
         reservedRight: root.reserved
         cursorHidden: !root.controlsShown && !chrome.pointerOverControls
         slideX: root.shownX
+        swiping: swipe.dragging
         onNavigateWheel: event => root.handleWheel(event)
         onTouchDrag: (phase, dx, dy) => root.handleTouchDrag(phase, dx, dy)
         onTouchDragCanceled: root.cancelTouchDrag()
