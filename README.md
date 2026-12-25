@@ -24,10 +24,10 @@ docs/                Plan, spec snapshot, historical notes
 
 ## Build and run
 
-Requires Qt 6.8 or newer, CMake 3.25+, and Ninja. No server is needed.
+Requires Qt 6.12 or newer, CMake 3.25+, and Ninja. No server is needed.
 
 ```bash
-export QT_ROOT_DIR=/path/to/Qt/6.8.x/macos   # or gcc_64 on Linux; not needed if Qt is on CMAKE_PREFIX_PATH
+export QT_ROOT_DIR=/path/to/Qt/6.12.x/macos   # or gcc_64 on Linux; not needed if Qt is on CMAKE_PREFIX_PATH
 cmake --preset dev
 cmake --build --preset dev
 ctest --preset dev

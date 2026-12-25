@@ -15,16 +15,13 @@ concurrency:
 
 jobs:
   build-test:
-    name: ${{ matrix.os }}, Qt ${{ matrix.qt }}
+    name: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        # 6.12.0 is what the app is developed and packaged with. 6.8.3 is the minimum that
-        # CMakeLists.txt declares; one job builds against it so that stays true.
-        include:
-          - { os: ubuntu-24.04, qt: 6.12.0 }
-          - { os: ubuntu-24.04, qt: 6.8.3 }
-          - { os: macos-26, qt: 6.12.0 }
+        # Qt 6.12.0 is what the app is developed and released with, and the oldest version it works
+        # with (CMakeLists.txt).
+        os: [ubuntu-24.04, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -33,7 +30,7 @@ jobs:
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
-          version: ${{ matrix.qt }}
+          version: 6.12.0
           # qtimageformats has the WebP plugin.
           modules: qtmultimedia qtshadertools qtimageformats
           cache: true

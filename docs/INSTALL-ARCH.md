@@ -1,6 +1,6 @@
 # Installing Panbooru on Arch Linux
 
-Panbooru is built from source. It needs Qt 6.8 or newer, which Arch's repositories already provide,
+Panbooru is built from source. It needs Qt 6.12 or newer, which Arch's repositories already provide,
 so no extra Qt installer is required. No server and no network are needed to build or test.
 
 > These steps were written from the project's CMake files and CI setup. They have not been run on a
@@ -139,7 +139,7 @@ Then start the app with `PANBOORU_DATA_DIR=<new data dir>`.
 
 - **`Could not find a package configuration file provided by "Qt6..."`** — a Qt module is missing.
   The error names it. Map it to its Arch package, for example `Qt6ShaderTools` is `qt6-shadertools`.
-- **Qt version too old** — the project requires Qt 6.8. Run `pacman -Q qt6-base` and update with
+- **Qt version too old** — the project requires Qt 6.12. Run `pacman -Q qt6-base` and update with
   `sudo pacman -Syu`.
 - **Tests fail with a display error** — the test preset already sets `QT_QPA_PLATFORM=offscreen`. If
   you run a test binary by hand, set that variable yourself.
