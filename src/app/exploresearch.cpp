@@ -634,7 +634,8 @@ void ExploreSearch::fetchNext(const QString &tags)
             setPosts(m_posts + merge.fresh);
         }
         changed();
-        if (list.isEmpty() && !merge.filled)
+        // Nothing new: every post was dropped, or uploads since pushed known ones onto this page.
+        if (merge.fresh.isEmpty() && !merge.filled)
             followEmptyPage();
     });
 }

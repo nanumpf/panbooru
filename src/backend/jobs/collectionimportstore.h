@@ -130,7 +130,8 @@ bool albumMissing(QSqlDatabase &db, const ImportRow &row);
 inline const QString kAlbumMissing = QStringLiteral("album was not found");
 
 /// Claims the oldest queued import (leased, lease persisted). Rows whose album vanished are
-/// failed on the way. Nullopt when nothing is queued.
+/// failed on the way. Nullopt when nothing is queued or the claim could not be stored (then
+/// `hasQueued` still says so).
 std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now);
 bool hasQueued(QSqlDatabase &db);
 
@@ -166,7 +167,8 @@ struct PageEffects {
 
 /// Adds or removes one post for the import's destination. Returns 1 when something changed.
 /// `itemId` is set for local sources. A remote post is removed as its heart shows it: matched by
-/// `(source, remoteId)`, else the same file from another booru in the destination.
+/// `(source, remoteId)`, else the same file from another booru in the destination. All removals of
+/// one import share one hold, with the import's id.
 int applyPost(QSqlDatabase &db, const ImportRow &row, const library::PostMetadata &metadata,
               const QString &itemId, qint64 now, std::optional<qint64> favoritedAt,
               PageEffects *effects);

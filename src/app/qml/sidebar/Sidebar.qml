@@ -94,12 +94,11 @@ Item {
             for (const booru in byBooru) {
                 const names = byBooru[booru];
                 SourceController.tagCategories(names, function (r) {
-                    if (!root) // the sidebar went away before the answer came
+                    if (!root || !r.ok) // it went away, or failed: the next view or edit asks again
                         return;
-                    const found = r && r.ok ? r.categories : {};
                     const next = Object.assign({}, root.categories);
                     for (const n of names)
-                        next[root.categoryKey(booru, n)] = (found && found[n]) || "general";
+                        next[root.categoryKey(booru, n)] = r.categories[n] || "general";
                     root.categories = next;
                 }, booru);
             }
@@ -370,8 +369,7 @@ Item {
                 active: model.active && Router.page === "explore"
                 closable: true
                 // Review progress only shows while an album is armed for the view.
-                readonly property bool tracking: (Selection.quickRevision, Selection.quickTarget(viewRow.id).id !== undefined
-                                                  && Selection.quickTarget(viewRow.id).id !== "")
+                readonly property bool tracking: !!QuickAlbum.target(viewRow.id).id
                 progress: tracking && progressKnown ? progressPercent : -1
                 draggable: viewList.count > 1
                 z: dragging || settle.running ? 1 : 0

@@ -151,8 +151,8 @@ public:
         }
         if (unreached.value(key) > 0) {
             --unreached[key];
-            r.error = QStringLiteral("Destination rejected (dns)");
-            r.errorCode = QStringLiteral("POLICY_REJECTED");
+            r.error = QStringLiteral("Host lookup failed (dns)");
+            r.errorCode = QStringLiteral("NETWORK");
             r.hostUnreached = true;
             QTimer::singleShot(0, context, [done, r] { done(r); });
             return;

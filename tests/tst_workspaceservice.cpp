@@ -242,6 +242,36 @@ private slots:
         QCOMPARE(rows, 0);
         Q_UNUSED(ref);
     }
+    // G124: a workspace that is there but whose last access cannot be stored (the disk is full)
+    // is not "not found": the picker would say that it no longer exists.
+    void openOnAFullDiskDoesNotReadAsGone()
+    {
+        TestBackend tb;
+        const QString id =
+            tb.run(&WorkspaceService::create, "A", false).data.toObject()["id"].toString();
+        QVERIFY(!id.isEmpty());
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            if (!q.exec("create trigger disk_full before update of last_accessed_at on workspaces "
+                        "begin select raise(fail, 'database or disk is full'); end"))
+                qFatal("the trigger was not made");
+        });
+        const Result opened = tb.run(&WorkspaceService::open, id);
+        QVERIFY2(opened.ok || opened.code != "NOT_FOUND", qPrintable(opened.message));
+        QCOMPARE(tb.run(&WorkspaceService::open, "nope").code, QString("NOT_FOUND"));
+
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            if (!q.exec("create trigger full_rename before update of name on workspaces "
+                        "begin select raise(fail, 'database or disk is full'); end") ||
+                !q.exec("create trigger full_remove before delete on workspaces "
+                        "begin select raise(fail, 'database or disk is full'); end"))
+                qFatal("the triggers were not made");
+        });
+        QCOMPARE(tb.run(&WorkspaceService::rename, id, "B").code, QString("INTERNAL"));
+        QCOMPARE(tb.run(&WorkspaceService::remove, id).code, QString("INTERNAL"));
+        QCOMPARE(tb.run(&WorkspaceService::remove, "nope").code, QString("NOT_FOUND"));
+    }
     void limit()
     {
         TestBackend tb;

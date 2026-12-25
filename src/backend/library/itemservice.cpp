@@ -297,20 +297,22 @@ void ItemService::removeFavorites(const QStringList &itemIds, Reply reply)
     struct Out {
         QStringList itemIds;
         QStringList remoteIds; ///< Post key of each of `itemIds`.
-        QStringList paths;
     };
     auto out = std::make_shared<Out>();
     const bool safe = backend().safeMode();
+    const QString root = backend().paths().root;
     backend().db().run(
-        [itemIds, out, safe](QSqlDatabase &db) {
+        [itemIds, out, safe, root](QSqlDatabase &db) {
             QList<MembershipRemoval> removals;
             for (const QString &id : itemIds)
                 if (!safe || isSafeItem(db, id)) // not visible here: reads as not a favorite
                     removals.append({id, QStringLiteral("favorite"), {}});
             if (removals.isEmpty())
                 return;
-            removeMemberships(db, removals, QDateTime::currentMSecsSinceEpoch(), &out->paths,
+            QStringList released;
+            removeMemberships(db, removals, QDateTime::currentMSecsSinceEpoch(), &released,
                               &out->itemIds);
+            releaseFiles(root, released);
             for (const QString &id : std::as_const(out->itemIds)) {
                 QSqlQuery q(db);
                 QString key;
@@ -323,7 +325,6 @@ void ItemService::removeFavorites(const QStringList &itemIds, Reply reply)
         },
         this,
         [this, out, reply] {
-            releaseFiles(backend().paths().root, out->paths);
             if (out->itemIds.isEmpty()) {
                 reply(Result::notFound(QStringLiteral("Favorite was not found")));
                 return;
@@ -342,22 +343,20 @@ void ItemService::removeFavorites(const QStringList &itemIds, Reply reply)
 void ItemService::currentRemoval(Reply reply)
 {
     auto id = std::make_shared<QString>();
-    auto released = std::make_shared<QStringList>();
     // A backup copies the originals it has listed: an expired removal is purged after it.
     const bool purge = !backend().inMaintenance();
     const DataPaths paths = backend().paths();
     backend().db().run(
-        [id, released, purge, paths](QSqlDatabase &db) {
+        [id, purge, paths](QSqlDatabase &db) {
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
             if (purge) {
-                *released = expireRemovals(db, now);
+                releaseFiles(paths.root, expireRemovals(db, now));
                 collection::releaseUnreferencedCoverPreviews(db, paths); // of a deleted album
             }
             *id = openRemoval(db, now);
         },
         this,
-        [this, id, released, reply] {
-            releaseFiles(backend().paths().root, *released);
+        [id, reply] {
             reply(Result::success(QJsonObject{
                 {QStringLiteral("removalId"), id->isEmpty() ? QJsonValue() : QJsonValue(*id)}}));
         });
@@ -375,8 +374,9 @@ void ItemService::undoRemoval(const QString &actionId, Reply reply)
     };
     auto out = std::make_shared<Out>();
     const bool safe = backend().safeMode();
+    const QString root = backend().paths().root;
     backend().db().run(
-        [actionId, out, safe](QSqlDatabase &db) {
+        [actionId, out, safe, root](QSqlDatabase &db) {
             // Which kinds are being restored decides what to announce.
             QSqlQuery q(db);
             run(db,
@@ -395,6 +395,7 @@ void ItemService::undoRemoval(const QString &actionId, Reply reply)
                 q.finish();
             }
             out->undo = library::undoRemoval(db, actionId, QDateTime::currentMSecsSinceEpoch());
+            releaseFiles(root, out->undo.releasedPaths);
             if (out->undo.restored)
                 out->albumIds = albumIds;
             if (!out->undo.albumId.isEmpty()) { // a deleted album came back
@@ -412,7 +413,6 @@ void ItemService::undoRemoval(const QString &actionId, Reply reply)
         },
         this,
         [this, out, reply] {
-            releaseFiles(backend().paths().root, out->undo.releasedPaths);
             if (!out->undo.restored) {
                 reply(Result::notFound(QStringLiteral("Removal can no longer be undone")));
                 return;
@@ -426,6 +426,8 @@ void ItemService::undoRemoval(const QString &actionId, Reply reply)
                         albums->refreshAutomaticCover(id);
             }
             emit backend().changed(QStringLiteral("items"));
+            if (out->undo.importEnded)
+                emit backend().changed(QStringLiteral("imports"));
             reply(Result::success(QJsonObject{{QStringLiteral("restored"), true},
                                               {QStringLiteral("previews"), out->previews}}));
         });

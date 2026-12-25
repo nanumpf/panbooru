@@ -133,6 +133,25 @@ private slots:
         QCOMPARE(f.sink->keys, 1); // reached the item, so Android's default handling still runs
     }
 
+    // Under a popup that accepts every key, Back goes past the items to Android.
+    void androidBackLeftToTheSystem()
+    {
+        Fixture f;
+        QVERIFY(QTest::qWaitForWindowExposed(&f.window));
+        f.nav.setProperty("backToSystem", true);
+        for (const auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+            QKeyEvent event(type, Qt::Key_Back, Qt::NoModifier);
+            QCoreApplication::sendEvent(&f.window, &event);
+            QVERIFY(!event.isAccepted());
+        }
+        QCOMPARE(f.sink->keys + f.sink->releases, 0);
+        // While there is something to close, it is the app's.
+        QSignalSpy back(&f.nav, &MouseNavigation::back);
+        f.nav.setBackAvailable(true);
+        f.pressBack();
+        QCOMPARE(back.count(), 1);
+    }
+
     void mouseBackIgnoresAvailability()
     {
         Fixture f;

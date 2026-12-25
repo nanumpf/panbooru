@@ -381,8 +381,9 @@ void WorkspaceController::open(const QString &id, std::function<void(bool)> done
 {
     service()->open(id, on([this, id, done = std::move(done)](const Reply &reply) {
         if (!reply.ok) {
-            setError(reply.code == QLatin1String("NOT_FOUND") ? kGoneNotice : reply.message);
-            if (lastWorkspace() == id)
+            const bool gone = reply.code == QLatin1String("NOT_FOUND");
+            setError(gone ? kGoneNotice : reply.message);
+            if (gone && lastWorkspace() == id)
                 rememberLast({});
             done(false);
             return;

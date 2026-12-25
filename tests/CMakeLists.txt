@@ -82,3 +82,10 @@ target_link_libraries(tst_sidebarslide PRIVATE panbooru_appplugin Qt6::Quick)
 target_link_libraries(tst_phonelayout PRIVATE panbooru_appplugin Qt6::Quick)
 target_link_libraries(tst_phoneviewer PRIVATE panbooru_appplugin Qt6::Quick)
 target_link_libraries(tst_phonesettings PRIVATE panbooru_appplugin Qt6::Quick)
+
+# The message the app shows when it can't start (no Panbooru QML module needed).
+target_link_libraries(tst_startupnotice PRIVATE Qt6::Quick)
+
+# Starts the app itself.
+target_compile_definitions(tst_startup PRIVATE PANBOORU_APP="$<TARGET_FILE:panbooru>")
+add_dependencies(tst_startup panbooru)

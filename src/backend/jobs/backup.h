@@ -16,10 +16,15 @@
 /// A backup is a folder `Panbooru-backup-<yyyyMMdd-HHmmss>` inside the chosen folder:
 ///   library.sqlite      a consistent copy made with SQLite's `VACUUM INTO`
 ///   originals/<file>    the stored originals, copied byte for byte
-///   backup.json         {format: "panbooru-backup-1", schemaVersion, createdAt, originals, bytes}
+///   cover-previews/     the previews of album and saved-search covers: one whose post left the
+///                       library can't be made again (backups of older versions have none)
+///   backup.json         {format: "panbooru-backup-1", schemaVersion, createdAt, originals, bytes,
+///                       coverPreviews}; `originals` and `bytes` leave the previews out
 ///   settings.json       the interface preferences (QSettings: thumbnail size, viewer options,
-///                       shortcuts, ...); restored over the current ones, other keys are kept
-/// Derivatives, cover previews, credentials and the cache are not part of it: images are
+///                       shortcuts, ...); restored over the current ones, other keys are kept.
+///                       Only the app's own: older backups made on macOS also hold the system's
+///                       preferences, which a restore skips
+/// Derivatives, credentials and the cache are not part of it: images are
 /// regenerated lazily and the user re-enters their Gelbooru credentials once.
 ///
 /// Restoring replaces the library the app runs on, so it happens at startup, before a Backend
@@ -38,6 +43,7 @@ struct BackupResult {
     QString folder; ///< The backup folder created (backup) or read (restore).
     int originals = 0; ///< Copied (backup, restore) or described (inspectBackup; -1 when not).
     qint64 bytes = 0;
+    int coverPreviews = 0; ///< As `originals`.
     int schemaVersion = 0;
     qint64 createdAt = 0;  ///< Backup time (ms since epoch), from its description.
     /// applyPendingRestore: where the previous library was moved. After a failed restore only set
@@ -84,14 +90,16 @@ private:
 /// The target must be empty: no saved items, albums, favorites, saved searches or workspaces and
 /// no originals. Call it BEFORE a Backend is opened on `paths` (it replaces `library.sqlite`).
 /// Refuses a backup written by a newer schema than this build knows. Missing or truncated
-/// original files abort the restore.
+/// original or cover preview files abort the restore.
 /// With `settings`, the backup's interface preferences are written into it as well.
 BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths,
                            QSettings *settings = nullptr);
 
-/// Every key of `settings` as JSON (values converted with QJsonValue::fromVariant).
+/// The app's own keys of `settings` as JSON (values converted with QJsonValue::fromVariant). They
+/// are known by their prefix, listed in backup.cpp: a preference with a new prefix must be added
+/// there, or backups leave it out.
 QJsonObject exportSettings(const QSettings &settings);
-/// Writes the keys of `values` into `settings` (other keys stay).
+/// Writes the app's own keys of `values` into `settings` (other keys stay).
 void importSettings(QSettings &settings, const QJsonObject &values);
 
 /// Checks that `backupFolder` is a backup this build can restore (description, schema version,

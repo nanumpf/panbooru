@@ -38,9 +38,10 @@ namespace panbooru::backend
 /// boorus): every batch, tag lookup, file record, sidecar and manifest entry is its. On another
 /// booru the query goes through core::translateQuery as interactive search sends it, each reply
 /// is checked against its ratings and blacklist (`options.check`), and tag categories are asked
-/// per post (SourceService::lookupTagsOn; tags over its caps stay uncategorized). When the booru
-/// can't be asked any more (switched off, removed, key missing) the download fails with a
-/// message naming it; `retry` continues where it stopped.
+/// per post (SourceService::lookupTagsOn; tags over its caps, and those whose lookup keeps
+/// failing, stay uncategorized). When the booru can't be asked any more (switched off, removed,
+/// key missing or rejected) the download fails with a message naming it; `retry` continues where
+/// it stopped.
 ///
 /// Replies carry `{download}` (the row's view, see `downloads::downloadView`) unless noted.
 /// Every visible change emits `Backend::changed("downloads")`.
@@ -116,6 +117,10 @@ private:
     void release(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot);
     /// Another booru: asks for the post's tag categories not known yet, then `preparePost`.
     void startPost(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot);
+    /// Another booru's tag lookup failed: asks again a few times, then `preparePost` with the
+    /// categories known; the row fails when the booru can't be asked or refused its key.
+    void tagsFailed(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot,
+                    const UpstreamResult &upstream);
     /// Names the post and looks for a saved original to copy.
     void preparePost(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot);
     void pickName(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot, const QString &base,

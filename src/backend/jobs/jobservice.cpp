@@ -38,7 +38,8 @@ QString hostPrefix(const QString &host)
 } // namespace
 
 struct JobService::Claim {
-    bool found = false;
+    bool found = false;  ///< A job was leased.
+    bool failed = false; ///< The lease could not be stored (a full disk).
     QString id;
     QString itemId;
     QString fileUrl;
@@ -256,7 +257,7 @@ void JobService::pump()
     // A cancelled job can be queued again while its old transfer still winds down.
     const QStringList running = m_active.keys();
     backend().db().run(
-        [claim, held, running](QSqlDatabase &conn) {
+        [claim, held, running, retryMs = m_backoffMs](QSqlDatabase &conn) {
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
             QString sql = QStringLiteral(
                 "select id, item_id, file_url, expected_hash, attempts from jobs where kind = 'original' "
@@ -275,7 +276,6 @@ void JobService::pump()
                 q.addBindValue(prefix);
             }
             if (q.exec() && q.next()) {
-                claim->found = true;
                 claim->id = q.value(0).toString();
                 claim->itemId = q.value(1).toString();
                 claim->fileUrl = q.value(2).toString();
@@ -286,7 +286,11 @@ void JobService::pump()
                                          "attempts = attempts + 1, error = null where id = ?"));
                 u.addBindValue(now + kLeaseMs);
                 u.addBindValue(claim->id);
-                u.exec();
+                claim->found = u.exec();
+                if (!claim->found) {
+                    claim->failed = true;
+                    claim->nextWakeMs = retryMs;
+                }
                 return;
             }
             QSqlQuery w(conn);
@@ -320,7 +324,7 @@ void JobService::pump()
                 pump();
                 return;
             }
-            if (again) {
+            if (again && !claim->failed) {
                 pump();
                 return;
             }
@@ -343,6 +347,8 @@ void JobService::pump()
 
 void JobService::startJob(const Claim &claim)
 {
+    if (m_active.contains(claim.id))
+        return; // its transfer is under way
     auto *job = new Active;
     job->id = claim.id;
     job->itemId = claim.itemId;

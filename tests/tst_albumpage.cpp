@@ -5,6 +5,7 @@
 #include "backend/jobs/originalstore.h"
 #include "backend/library/albumservice.h"
 #include "backend/library/itemservice.h"
+#include "backend/library/itemstore.h"
 #include "backend/net/gelboorufetcher.h"
 #include "backend/posthashes.h"
 #include "fakehttpserver.h"
@@ -24,6 +25,7 @@
 #include <QQuickWindow>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 
@@ -53,6 +55,11 @@ Window {
     property alias page: loader.item
     readonly property int toasts: Toasts.count
     property string undone: ""
+    readonly property string removal: Library.removalId
+    readonly property int running: (Library.tasks.imports || []).length
+    readonly property int finished: Library.finishedImports.length
+    readonly property string taskTone: Library.taskTone
+    function follow(on) { if (on) Library.start(); else Library.stop(); }
     function go(page, id) { Router.go(page, id ? { id: id } : {}); }
     function undo() { Library.undoRemoval(ok => window.undone = ok ? "yes" : "no"); }
     function pin(id) { AlbumsController.pin(id, true, -1, false, () => {}); }
@@ -60,6 +67,7 @@ Window {
     function isFavorite(key) { return Favorites.isFavorite({ id: key }); }
     function toggleAll(keys) { Favorites.bulk(keys.map(key => ({ id: key })), () => {}); }
     function back() { return Router.back(); }
+    readonly property string route: Router.page
     function saveSearch(name) {
         // Dated: no preview is looked up for it.
         SavedSearchesController.createSaved({ name: name, type: "search", query: name,
@@ -132,6 +140,15 @@ Window {
     void undo() { QMetaObject::invokeMethod(m_root.get(), "undo"); }
     QString undone() const { return m_root->property("undone").toString(); }
     int toasts() const { return m_root->property("toasts").toInt(); }
+    QString removal() const { return m_root->property("removal").toString(); }
+    /// The background tasks as the task bar has them.
+    QString tasks() const
+    {
+        return QString("%1 running, %2 finished, %3")
+            .arg(m_root->property("running").toInt())
+            .arg(m_root->property("finished").toInt())
+            .arg(m_root->property("taskTone").toString());
+    }
 
     /// The first shown item under the window for which `test` holds.
     QQuickItem *find(const std::function<bool(QQuickItem *)> &test) const
@@ -229,6 +246,10 @@ Window {
     width: 1000; height: 700; visible: true
     function go(page, id) { Router.go(page, id ? { id: id } : {}); }
     function sync(ids) { Favorites.sync(ids); }
+    readonly property string workspace: Workspace.phase === "ready" ? Workspace.currentId : ""
+    readonly property bool safe: Workspace.safeMode
+    function createWorkspace(name, safe) { Workspace.createWorkspace(name, safe); }
+    function openWorkspace(id) { Workspace.openWorkspace(id); }
     readonly property string removal: Library.removalId || ""
     Loader {
         objectName: "loader"
@@ -287,6 +308,25 @@ Window {
             QQuickItem *v = viewer();
             return v ? v->property("current").toMap().value("id").toString() : QString();
         }
+        /// The label of the viewer's album button (its tooltip and accessible name).
+        QString albumButton() const
+        {
+            const QQuickItem *button = find([](QQuickItem *i) {
+                return i->property("iconName").toString() == "book-image" && i->property("tint").isValid();
+            });
+            return button ? button->property("label").toString() : QString();
+        }
+        /// Creates a workspace and waits until it is open; returns its id.
+        QString createWorkspace(const QString &name, bool safe)
+        {
+            const QString before = root->property("workspace").toString();
+            QMetaObject::invokeMethod(root.get(), "createWorkspace", Q_ARG(QVariant, name),
+                                      Q_ARG(QVariant, safe));
+            const auto id = [&] { return root->property("workspace").toString(); };
+            if (!QTest::qWaitFor([&] { return !id().isEmpty() && id() != before; }))
+                qFatal("no workspace");
+            return id();
+        }
         /// Opens post `index` and waits until the viewer covers the page.
         void open(int index)
         {
@@ -296,11 +336,11 @@ Window {
     };
 
     /// Favorite number `n` with a stored original, favorited and posted later than those before it.
-    static QString storeFavorite(TestBackend &tb, int n, int score = 5)
+    static QString storeFavorite(TestBackend &tb, int n, int score = 5, const QString &tag = "solo")
     {
         const QString remoteId = QString::number(100 + n);
         const QString id = svc::addFavorite(svc::be(tb), QJsonObject{
-            {"remoteId", remoteId}, {"tags", QJsonArray{"solo"}}, {"width", 800}, {"height", 600},
+            {"remoteId", remoteId}, {"tags", QJsonArray{tag}}, {"width", 800}, {"height", 600},
             {"rating", "general"}, {"score", score}, {"postedAt", 1.6e12 + n * 60000.0},
             {"fileUrl", "https://img4.gelbooru.com/images/aa/bb/" + remoteId + ".jpg"}})
                                .data.toObject().value("itemId").toString();
@@ -308,6 +348,40 @@ Window {
         sqlValue(tb, QString("update favorites set favorited_at = %1 where item_id = '%2' returning 1")
                          .arg(1'700'000'000'000LL + n).arg(id));
         return id;
+    }
+
+    /// In a normal workspace, arms "Private" (not shown in safe mode) for quick add from the viewer
+    /// in Favorites. Returns that workspace.
+    static QString armHiddenAlbum(Scene &scene)
+    {
+        storeFavorite(scene.tb, 0);
+        const QString workspace = scene.createWorkspace("Normal", false);
+        AlbumsController albums(scene.tb.backend.get());
+        const QString album = await([&](auto cb) { albums.createAlbum("Private", cb); })
+                                  .data.toObject().value("id").toString();
+        scene.go("favorites", {});
+        if (!QTest::qWaitFor([&] { return scene.posts().size() == 1; }))
+            qFatal("no favorite");
+        scene.open(0);
+        QMetaObject::invokeMethod(scene.viewer(), "openPicker");
+        const QPointer<QObject> picker = scene.viewer()->property("_pickerObj").value<QObject *>();
+        if (!picker || !QTest::qWaitFor([&] { return picker->property("loaded").toBool(); }))
+            qFatal("no album picker");
+        QMetaObject::invokeMethod(picker, "armTarget",
+                                  Q_ARG(QVariant, (QVariantMap{{"id", album}, {"name", "Private"}})));
+        if (!QTest::qWaitFor([&] { return !picker->property("busy").toBool(); }))
+            qFatal("the album picker is busy");
+        QMetaObject::invokeMethod(scene.viewer(), "closePicker");
+        if (!QTest::qWaitFor([&] { return scene.viewer()->hasActiveFocus(); }))
+            qFatal("the viewer did not get the keys back");
+        return workspace;
+    }
+    /// Opens the post in Favorites unless the viewer still shows it.
+    static void openFavorite(Scene &scene)
+    {
+        QTRY_COMPARE(scene.posts().size(), 1);
+        if (!scene.viewer())
+            scene.open(0);
     }
 
 private slots:
@@ -677,6 +751,93 @@ Window {
         QCOMPARE(scene.view()->property("viewerIndex").toInt(), -1);
     }
 
+    // G129: the post in its place is one that is not blurred: the viewer stops on a blurred post
+    // only when it was opened on it (docs/features/tag-blacklist.md, "Viewer").
+    void unfavoritingTheOpenPostSkipsBlurredPosts()
+    {
+        Scene scene;
+        const QString last = storeFavorite(scene.tb, 0);
+        const QString blurred = storeFavorite(scene.tb, 1, 5, "gore");
+        const QString first = storeFavorite(scene.tb, 2);
+        scene.tb.backend->setBlacklist("ws", panbooru::core::BlacklistList{{"gore"}, {}});
+        scene.go("favorites", {});
+        QTRY_COMPARE(scene.posts(), QStringList({first, blurred, last}));
+        QMetaObject::invokeMethod(scene.root.get(), "sync",
+                                  Q_ARG(QVariant, QStringList({"100", "101", "102"})));
+        scene.open(0);
+        QCOMPARE(scene.shownId(), first);
+        QTest::keyClick(scene.window(), Qt::Key_Right); // stepping leaves the blurred post out
+        QTRY_COMPARE(scene.shownId(), last);
+        QTest::keyClick(scene.window(), Qt::Key_Left);
+        QTRY_COMPARE(scene.shownId(), first);
+        const auto favorite = [&] {
+            QVariant on;
+            QMetaObject::invokeMethod(scene.viewer(), "isFavorite", Q_RETURN_ARG(QVariant, on));
+            return on.toBool();
+        };
+        QTRY_VERIFY(favorite());
+        QTest::keyClick(scene.window(), Qt::Key_W);
+        QTRY_COMPARE(scene.posts(), QStringList({blurred, last}));
+        QTRY_VERIFY(scene.shownId() != first);
+        QCOMPARE(scene.shownId(), last);
+    }
+
+    // G130: an album that is not marked "Show in safe mode" does not exist in the UI of a safe
+    // workspace (docs/SAFE-MODE-PLAN.md): the viewer does not name it as the quick add album.
+    void safeWorkspaceDoesNotNameAHiddenQuickAddAlbum()
+    {
+        const auto clear = qScopeGuard([] { QSettings().remove("quick/albums"); });
+        Scene scene;
+        armHiddenAlbum(scene);
+        QCOMPARE(scene.albumButton(), "Toggle in Private");
+        scene.createWorkspace("Safe", true);
+        QVERIFY(scene.root->property("safe").toBool());
+        openFavorite(scene);
+        QTRY_VERIFY(scene.viewer());
+        QTRY_VERIFY2_WITH_TIMEOUT(!scene.albumButton().contains("Private"),
+                                  qPrintable(scene.albumButton()), 2000);
+        QVERIFY(!scene.albumButton().isEmpty());
+    }
+
+    // G130: an album marked "Show in safe mode" stays the quick add album in a safe workspace.
+    void safeWorkspaceNamesAShownQuickAddAlbum()
+    {
+        const auto clear = qScopeGuard([] { QSettings().remove("quick/albums"); });
+        Scene scene;
+        armHiddenAlbum(scene);
+        AlbumsController albums(scene.tb.backend.get());
+        const panbooru::backend::Result list = await([&](auto cb) { albums.refresh(cb); });
+        const QString id =
+            list.data.toObject().value("albums").toArray().at(0).toObject().value("id").toString();
+        QVERIFY(await([&](auto cb) { albums.setShowInSafeMode(id, true, cb); }).ok);
+        scene.createWorkspace("Safe", true);
+        QVERIFY(scene.root->property("safe").toBool());
+        openFavorite(scene);
+        QTRY_VERIFY(scene.viewer());
+        QTRY_COMPARE(scene.albumButton(), "Toggle in Private");
+    }
+
+    // G130: and the album key there does not disarm it for the workspaces that do show it.
+    void safeWorkspaceKeepsAHiddenQuickAddAlbumArmed()
+    {
+        const auto clear = qScopeGuard([] { QSettings().remove("quick/albums"); });
+        Scene scene;
+        const QString normal = armHiddenAlbum(scene);
+        QCOMPARE(scene.albumButton(), "Toggle in Private");
+        scene.createWorkspace("Safe", true);
+        openFavorite(scene);
+        QTRY_VERIFY(scene.viewer());
+        QTest::keyClick(scene.window(), Qt::Key_S);
+        QTRY_VERIFY(scene.viewer()->property("albumOpen").toBool());
+        QMetaObject::invokeMethod(scene.viewer(), "closePicker");
+        QMetaObject::invokeMethod(scene.root.get(), "openWorkspace", Q_ARG(QVariant, normal));
+        QTRY_COMPARE(scene.root->property("workspace").toString(), normal);
+        QVERIFY(!scene.root->property("safe").toBool());
+        openFavorite(scene);
+        QTRY_VERIFY(scene.viewer());
+        QTRY_COMPARE_WITH_TIMEOUT(scene.albumButton(), "Toggle in Private", 2000);
+    }
+
     // G70: the album picker takes the open post out of the album it is viewed in. The viewer stays
     // on that post while the picker is open, so another album gets the post on screen, and goes on
     // once the picker closes.
@@ -824,6 +985,38 @@ Window {
         scene.undo();
         QTRY_COMPARE(scene.undone(), "yes");
         QCOMPARE(kept(), "3 posts, 3 originals");
+    }
+
+    // G115: undoing the removal of a whole search that is still going ends it, which is not
+    // "All tasks finished".
+    void undoneRunningRemovalIsNotAFinishedTask()
+    {
+        TestBackend tb;
+        const QString item = storeFavorite(tb, 0);
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QStringList released;
+            QVERIFY(panbooru::backend::library::removeMemberships(
+                db, {{item, "favorite", {}}}, QDateTime::currentMSecsSinceEpoch(), &released, nullptr,
+                "removal"));
+            QSqlQuery q(db);
+            QVERIFY2(q.exec("insert into collection_imports (id, operation, destination_kind, "
+                            "source_kind, query, rating, media, sort, posted_from, posted_to, "
+                            "random_seed, excluded_ids, page_cursor, added_count, state, created_at, "
+                            "updated_at) values ('removal', 'remove', 'favorite', 'gelbooru', 'cat', "
+                            "'[]', '[]', 'Newest', '', '', 0, '[]', 1, 1, 'paused', 1, 1)"),
+                     qPrintable(q.lastError().text()));
+        });
+        PagesScene scene(tb, "");
+        scene.call("follow", true);
+        QTRY_COMPARE(scene.tasks(), "1 running, 0 finished, running");
+        QTRY_COMPARE(scene.removal(), "removal");
+        scene.undo();
+        QTRY_COMPARE(scene.undone(), "yes");
+        QTRY_VERIFY(scene.tasks().startsWith("0 running"));
+        QTest::qWait(200);
+        QCOMPARE(scene.tasks(), "0 running, 0 finished, running");
+        QCOMPARE(sqlValue(tb, "select count(*) from favorites").toInt(), 1);
+        scene.call("follow", false);
     }
 
     // G79: so is unfavoriting a selection in Explore.
@@ -1062,6 +1255,207 @@ Window {
         QVERIFY(QMetaObject::invokeMethod(scene.page(), "editCover", Q_ARG(QVariant, album)));
         QTRY_COMPARE(drawnSharp(items[1]), 3); // and its place and candidate in the editor
         QCOMPARE(drawnSharp(items[0]), sharp ? 3 : 0);
+    }
+
+    // G135: a name being typed survives a change of another album (an import filling it, say).
+    void renameSurvivesAnotherAlbumsChange()
+    {
+        TestBackend tb;
+        QStringList ids;
+        for (const char *name : {"Cats", "Dogs"})
+            ids << svc::createAlbum(svc::be(tb), QJsonObject{{"name", name}})
+                       .data.toObject().value("id").toString();
+        const QString item = storeFavorite(tb, 0);
+        PagesScene scene(tb, "albums");
+        QTRY_COMPARE(scene.page()->property("albums").toList().size(), 2);
+        scene.window()->grabWindow(); // the cards are in place
+        const auto field = [&] {
+            return scene.find([](QQuickItem *i) {
+                return i->inherits("QQuickTextField") && i->property("maximumLength").toInt() == 80;
+            });
+        };
+        scene.page()->setProperty("renameId", ids[0]); // what Rename in the card's menu does
+        QTRY_VERIFY(field() && field()->hasActiveFocus());
+        for (const char key : {'l', 'i', 'o', 'n', 's'})
+            QTest::keyClick(scene.window(), key);
+        QCOMPARE(field()->property("text").toString(), "lions");
+
+        auto *albums = qmlEngine(scene.page())
+                           ->singletonInstance<AlbumsController *>("Panbooru", "AlbumsController");
+        QVERIFY(albums);
+        QSignalSpy changed(albums, &AlbumsController::contentChanged);
+        QVERIFY(svc::addAlbumItem(svc::be(tb), ids[1], QJsonObject{{"itemId", item}}).ok);
+        QTRY_VERIFY(!changed.isEmpty());
+        // The page asked for the albums before this does: it has them by now.
+        QVERIFY(await([&](auto cb) { albums->loadPage(cb); }).ok);
+        QCoreApplication::processEvents();
+        QVERIFY2(field(), "the rename was closed");
+        QCOMPARE(field()->property("text").toString(), "lions");
+        QVERIFY(field()->hasActiveFocus());
+        QTest::keyClick(scene.window(), Qt::Key_Return);
+        QTRY_COMPARE(sqlValue(tb, "select name from albums where id = '" + ids[0] + "'").toString(),
+                     "lions");
+        // Then the page catches up on both.
+        const auto album = [&](const QString &id) {
+            for (const QVariant &a : scene.page()->property("albums").toList())
+                if (a.toMap().value("id").toString() == id)
+                    return a.toMap();
+            return QVariantMap();
+        };
+        QTRY_COMPARE(album(ids[1]).value("itemCount").toInt(), 1);
+        QTRY_COMPARE(album(ids[0]).value("name").toString(), "lions");
+        QCOMPARE(scene.window()->property("route").toString(), "albums"); // Enter only ended the rename
+
+        // A rename that ends without a new name lets the page load again too: by Escape, or when
+        // its card is scrolled out of sight.
+        for (int a = 0; a < 60; ++a)
+            QVERIFY(svc::createAlbum(svc::be(tb), QJsonObject{{"name", QString("Album %1").arg(a)}}).ok);
+        QTRY_COMPARE(scene.page()->property("albums").toList().size(), 62);
+        for (const bool scrolled : {false, true}) {
+            scene.window()->grabWindow();
+            // Not the first: the grid keeps that card, its current item.
+            scene.page()->setProperty(
+                "renameId", scene.page()->property("visibleAlbums").toList().at(1).toMap().value("id"));
+            QTRY_VERIFY(field() && field()->hasActiveFocus());
+            QVERIFY(svc::createAlbum(svc::be(tb), QJsonObject{{"name", "Late"}}).ok);
+            QTRY_VERIFY(scene.page()->property("reloadHeld").toBool());
+            if (scrolled) {
+                auto *grid = scene.find([](QQuickItem *i) { return i->inherits("QQuickGridView"); });
+                grid->setProperty("contentY", 3000);
+                scene.window()->grabWindow();
+            } else {
+                QTest::keyClick(scene.window(), Qt::Key_Escape);
+            }
+            QTRY_COMPARE(scene.page()->property("albums").toList().size(), scrolled ? 64 : 63);
+        }
+    }
+
+    // G135: the same on Saved searches.
+    void renameSurvivesAnotherSavedSearchsChange()
+    {
+        TestBackend tb;
+        PagesScene scene(tb, "saved");
+        scene.call("saveSearch", "Cats");
+        const auto searches = [&] { return scene.page()->property("searches").toList(); };
+        QTRY_VERIFY(scene.page());
+        QTRY_COMPARE(searches().size(), 1);
+        scene.window()->grabWindow();
+        const auto field = [&] {
+            return scene.find([](QQuickItem *i) {
+                return i->inherits("QQuickTextField") && i->property("maximumLength").toInt() == 80;
+            });
+        };
+        scene.page()->setProperty("renameId", searches().first().toMap().value("id"));
+        QTRY_VERIFY(field() && field()->hasActiveFocus());
+        for (const char key : {'l', 'i', 'o', 'n', 's'})
+            QTest::keyClick(scene.window(), key);
+        scene.call("saveSearch", "Dogs");
+        QTRY_VERIFY(scene.page()->property("reloadHeld").toBool());
+        QVERIFY2(field(), "the rename was closed");
+        QCOMPARE(field()->property("text").toString(), "lions");
+        QVERIFY(field()->hasActiveFocus());
+        QTest::keyClick(scene.window(), Qt::Key_Return);
+        const auto names = [&] {
+            QStringList out;
+            for (const QVariant &s : searches())
+                out << s.toMap().value("name").toString();
+            out.sort();
+            return out;
+        };
+        QTRY_COMPARE(names(), (QStringList{"Dogs", "lions"}));
+        QCOMPARE(scene.window()->property("route").toString(), "saved"); // Enter only ends the rename
+    }
+
+    // G135: the page can change while a card's menu is open. Rename then still opens the name field,
+    // also when the card went out of sight, and not at all when it is gone: the page never waits for
+    // a rename that nobody sees.
+    void renameAfterThePageChangedUnderTheMenu_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<bool>("deleted");
+        for (const char *name : {"albums", "saved"}) {
+            QTest::addRow("%s, out of sight", name) << name << false;
+            QTest::addRow("%s, deleted", name) << name << true;
+        }
+    }
+    void renameAfterThePageChangedUnderTheMenu()
+    {
+        QFETCH(QString, name);
+        QFETCH(bool, deleted);
+        const bool albums = name == "albums";
+        TestBackend tb;
+        PagesScene scene(tb, name);
+        const auto create = [&](const QString &title) {
+            if (albums)
+                QVERIFY(svc::createAlbum(svc::be(tb), QJsonObject{{"name", title}}).ok);
+            else
+                scene.call("saveSearch", title);
+        };
+        const auto count = [&] {
+            return scene.page()->property(albums ? "albums" : "searches").toList().size();
+        };
+        const auto cardOf = [&](const QString &title) {
+            return scene.find([&](QQuickItem *i) {
+                return QByteArray(i->metaObject()->className()).startsWith("CollectionCard")
+                       && i->property("title").toString() == title;
+            });
+        };
+        const auto field = [&] {
+            return scene.find([](QQuickItem *i) {
+                return i->inherits("QQuickTextField") && i->property("maximumLength").toInt() == 80;
+            });
+        };
+        const auto rename = [&] {
+            return scene.find([](QQuickItem *i) {
+                return i->objectName() == "menuLabel" && i->property("text").toString() == "Rename";
+            });
+        };
+        const auto menuOpened = [&] {
+            for (const QObject *o : scene.page()->findChildren<QObject *>())
+                if (QByteArray(o->metaObject()->className()).startsWith("ContextMenu")
+                    && o->property("opened").toBool())
+                    return true;
+            return false;
+        };
+        QTRY_VERIFY(scene.page());
+        create("Cats");
+        QTRY_VERIFY(cardOf("Cats"));
+        scene.window()->grabWindow();
+        scene.click(cardOf("Cats"), Qt::RightButton);
+        QTRY_VERIFY(rename() && menuOpened());
+
+        int expected = 1;
+        if (deleted) {
+            sqlValue(tb, QString("delete from %1 returning 1").arg(albums ? "albums" : "saved_searches"));
+            expected = 0;
+        }
+        const int added = deleted ? 2 : 60; // newer ones come first
+        for (int n = 0; n < added; ++n)
+            create(QString("New %1").arg(n));
+        expected += added;
+        QTRY_COMPARE(count(), expected);
+        scene.window()->grabWindow();
+        const auto *grid = scene.find([](QQuickItem *i) { return i->inherits("QQuickGridView"); });
+        QVERIFY(grid);
+        const double before = grid->property("contentY").toDouble();
+        QVERIFY(!cardOf("Cats"));
+
+        scene.click(rename());
+        QTRY_VERIFY(!rename());
+        if (deleted) {
+            QCOMPARE(scene.page()->property("renameId").toString(), "");
+            QVERIFY(!field());
+        } else {
+            QTRY_VERIFY(field() && field()->hasActiveFocus());
+            QCOMPARE(field()->property("text").toString(), "Cats");
+            QVERIFY(grid->property("contentY").toDouble() > before);
+            const QRectF shown = field()->mapRectToScene(field()->boundingRect());
+            QVERIFY(QRectF(0, 0, scene.window()->width(), scene.window()->height()).contains(shown));
+            QTest::keyClick(scene.window(), Qt::Key_Escape);
+            QTRY_VERIFY(!field());
+        }
+        create("Later");
+        QTRY_COMPARE(count(), expected + 1);
     }
 
     // G86: a new saved search leaves the Saved searches grid where it was scrolled to.

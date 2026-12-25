@@ -937,7 +937,7 @@ Item {
         property bool capturing: false
         property string conflictId: ""
         readonly property int rev: Shortcuts.revision
-        readonly property var chordList: { rev; return Shortcuts.chords(shortcutId); }
+        readonly property var chordList: rev >= 0 ? Shortcuts.chords(shortcutId) : []
 
         implicitHeight: Shell.compact ? info.implicitHeight + 8 + controls.height + 16
                                       : Math.max(48, info.implicitHeight + 14)
@@ -1048,7 +1048,7 @@ Item {
             TaskButton {
                 text: qsTr("Reset")
                 quiet: true
-                visible: Shortcuts.isCustom(sc.shortcutId) && sc.rev >= 0
+                visible: sc.rev >= 0 && Shortcuts.isCustom(sc.shortcutId) // rev first: && stops at false
                 height: Math.max(30, Theme.touchTarget)
                 onClicked: {
                     sc.conflictId = "";
