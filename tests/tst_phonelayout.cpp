@@ -937,6 +937,26 @@ private slots:
         QCOMPARE(others, QStringList());
     }
 
+    // G75: a pointer resting over the list does not take the highlight from the keys when the rows
+    // move under it. Moved, it does.
+    void restingPointerLeavesTheKeysChoice()
+    {
+        PickerScene scene(6, {1280, 900});
+        QTest::mouseMove(scene.window(), PhoneScene::center(label(scene, scene.rowName(4))).toPoint());
+        QTRY_COMPARE(scene.picker()->property("highlighted").toInt(), 4);
+        QTest::keyClick(scene.window(), Qt::Key_Up);
+        const int row = scene.picker()->property("highlighted").toInt();
+        QCOMPARE(row, 3);
+        const QString chosen = scene.rowName(row);
+        QTest::keyClick(scene.window(), Qt::Key_Return);
+        QTRY_COMPARE(scene.albumsWithPost(), QStringList{chosen});
+        QTRY_VERIFY(scene.saved());
+        QTest::qWait(100);
+        QCOMPARE(scene.rowName(scene.picker()->property("highlighted").toInt()), chosen);
+        QTest::mouseMove(scene.window(), PhoneScene::center(label(scene, scene.rowName(4))).toPoint());
+        QTRY_COMPARE(scene.picker()->property("highlighted").toInt(), 4);
+    }
+
     // G76: the picker stays open to choose several albums; choosing one far down the list leaves
     // the list where it is.
     void choosingAnAlbumKeepsThePickersPlace()
@@ -991,6 +1011,7 @@ private slots:
     void pickerRowsAreTouchSize()
     {
         PickerScene scene(3, PhoneScene::pixel);
+        scene.shot("album-picker");
         QCOMPARE(smallTargets(scene.root()), QString());
     }
 

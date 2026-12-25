@@ -7,8 +7,8 @@ import Panbooru
 // albums the posts are in, a separator line and the other albums. Clicking a row adds the posts to
 // that album or removes them; the row moves to the other side of the line. Each row's right edge
 // holds the view's quick add button (the album S and the tile button add to without opening the
-// picker): always shown, green, on the quick add album, and on the hovered row elsewhere. Typing a
-// name no album has offers "Create album “name”" as the last row.
+// picker): always shown, green, on the quick add album, and on the hovered row elsewhere (with
+// fingers, on every row). Typing a name no album has offers "Create album “name”" as the last row.
 //
 //   AlbumPicker { id: picker }
 //   picker.openFor(anchorItem, dragPosts, { viewId: "...", whole: false, selectionKey: "..." })
@@ -42,11 +42,17 @@ Popover {
 
     // The row under the pointer or chosen with Up/Down: index into `entries`, -1 for none.
     property int highlighted: -1
+    // The album the keys chose, "" when the pointer did or none is: the highlight follows it when
+    // the rows are regrouped, so that Enter twice takes the album back out.
+    property string _keyAlbum: ""
+    // Where the pointer was then: rows that come under it while it rests do not take the highlight.
+    property point _restingAt
 
-    // Dense rows: 28 px high with a 20 px cover 4 from the left, top and bottom; labels at labelX.
-    readonly property int rowHeight: 28
+    // Dense rows: 28 px high (48 on the phone) with a 20 px cover as far from the left as from the
+    // top and bottom; labels at labelX.
+    readonly property int rowHeight: Math.max(28, Theme.touchTarget)
     readonly property int coverSize: 20
-    readonly property int labelX: 32
+    readonly property int labelX: rowHeight + 4
     readonly property int separatorHeight: 9
 
     signal changed()
@@ -80,11 +86,26 @@ Popover {
     }
 
     onEntriesChanged: {
-        if (highlighted >= entries.length || (highlighted >= 0 && entries[highlighted].kind === "separator"))
+        list.show(entries);
+        if (_keyAlbum !== "") {
+            highlighted = entries.findIndex(e => e.kind === "album" && e.album.id === _keyAlbum);
+            if (highlighted >= 0)
+                list.positionViewAtIndex(highlighted, ListView.Contain);
+        } else if (highlighted >= entries.length || (highlighted >= 0 && entries[highlighted].kind === "separator"))
             highlighted = -1;
     }
     // Typing highlights the first match (after the rows have followed the text).
-    onFilterTextChanged: Qt.callLater(function () { root.highlighted = root.query ? root._step(-1, 1) : -1; })
+    onFilterTextChanged: Qt.callLater(function () {
+        list.positionViewAtBeginning();
+        root._highlight(root.query ? root._step(-1, 1) : -1);
+    })
+
+    function _highlight(index) {
+        highlighted = index;
+        const e = entries[index];
+        _keyAlbum = e && e.kind === "album" ? e.album.id : "";
+        _restingAt = pointer.point.scenePosition;
+    }
 
     function openFor(item, dragPosts, options) {
         const o = options || {};
@@ -98,7 +119,7 @@ Popover {
         memberships = [];
         pending = ({});
         _queue = [];
-        highlighted = -1;
+        _highlight(-1);
         loaded = false;
         if (!whole && posts.length === 0)
             return;
@@ -272,7 +293,7 @@ Popover {
 
     function moveHighlight(dir) {
         const start = highlighted < 0 && dir < 0 ? entries.length : highlighted;
-        highlighted = _step(start, dir);
+        _highlight(_step(start, dir));
         if (highlighted >= 0)
             list.positionViewAtIndex(highlighted, ListView.Contain);
     }
@@ -287,7 +308,8 @@ Popover {
 
     ColumnLayout {
         id: column
-        width: 240
+        HoverHandler { id: pointer }
+        width: Shell.compact ? 280 : 240 // the larger rows leave as much for the names
         spacing: 4
 
         Text {
@@ -335,7 +357,17 @@ Popover {
             Layout.preferredHeight: Math.min(contentHeight, 320)
             visible: root.entries.length > 0
             clip: true
-            model: root.entries
+            // Set by show(): a new list of rows would otherwise start at its top again.
+            model: []
+            function show(rows) {
+                const y = contentY;
+                model = rows;
+                if (y > 0) {
+                    forceLayout();
+                    contentY = y;
+                    returnToBounds();
+                }
+            }
             boundsBehavior: Flickable.StopAtBounds
             // A row is the 20 px cover 4 from the left, top and bottom and the name at labelX; the
             // quick add button sits 2 from the right, top and bottom. The create row has a plus
@@ -367,7 +399,14 @@ Popover {
                 HoverHandler {
                     id: rowHover
                     enabled: entry.kind !== "separator"
-                    onHoveredChanged: if (hovered) root.highlighted = entry.index
+                    onHoveredChanged: {
+                        const p = point.scenePosition;
+                        if (!hovered || root._keyAlbum !== ""
+                                && p.x === root._restingAt.x && p.y === root._restingAt.y)
+                            return;
+                        root._keyAlbum = "";
+                        root.highlighted = entry.index;
+                    }
                 }
 
                 AbstractButton {
@@ -447,11 +486,12 @@ Popover {
                     anchors.rightMargin: 2
                     anchors.verticalCenter: parent.verticalCenter
                     visible: root.targetable && entry.kind === "album"
-                    opacity: active || entry.hot || activeFocus ? 1 : 0
+                    // No finger hovers: always drawn where one may tap it.
+                    opacity: Shell.touch || active || entry.hot || activeFocus ? 1 : 0
                     iconName: "target"
                     iconSize: 14
-                    implicitWidth: 24
-                    implicitHeight: 24
+                    implicitWidth: Math.max(24, Theme.touchTarget)
+                    implicitHeight: implicitWidth
                     active: entry.isTarget
                     label: active ? qsTr("Stop quick add") : qsTr("Quick add here")
                     shortcut: Shortcuts.revision >= 0 ? Shortcuts.label("album") : ""

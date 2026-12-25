@@ -21,18 +21,22 @@ behaviour of the button and S) still holds.
 
 - **Find or create album** is always the first row and has focus when the picker opens (not in
   the phone layout, where it would bring up the keyboard). Typing filters; Up/Down move the
-  highlight, Enter acts on it. The first Escape clears the text, the next closes the picker.
-  While the field has focus, S and Shift+S type letters: Escape or the button closes.
+  highlight, Enter acts on it. The highlight goes with the album it acted on, so a second Enter
+  takes the change back; rows that come under a resting pointer do not take it. The first Escape
+  clears the text, the next closes the picker. While the field has focus, S and Shift+S type
+  letters: Escape or the button closes.
 - **Albums the posts are in come first**, then a separator line, then the others. There are no
   check marks: the side of the line is the state. With a selection, an album only some of the
   posts are in stays above the line and says how many ("2 of 5"); clicking it adds the rest.
 - **Clicking a row** adds the posts or removes them, and the row moves across the line at once.
   Saves run one after another in the background, so quick clicks on several albums all count.
-  A failed save moves the row back and shows "Album could not be updated".
+  The list stays scrolled where it is. A failed save moves the row back and shows "Album could
+  not be updated".
 - **Quick add** owns each row's right edge, 2 px from the row's right, top and bottom: the green
   target icon on the quick add album, always shown; a muted one on the highlighted row
-  elsewhere ("Quick add here", with the album shortcut in the tooltip). The gallery's status
-  pill says "Quick add to *album*".
+  elsewhere ("Quick add here", with the album shortcut in the tooltip). In the phone layout and
+  on Android every row shows it, since a finger does not hover. The gallery's status pill says
+  "Quick add to *album*".
 - **Creating**: a name no album has (ignoring case) adds a last row, "Create album “name”".
   Clicking it, or Enter while it is highlighted, creates the album and adds the posts.
 - **In the viewer** the picker offers quick add for the view the viewer was opened from. With a
@@ -44,4 +48,6 @@ behaviour of the button and S) still holds.
   quick add; choosing an album starts the import.
 
 Rows stay 28 px with a 20 px cover 4 from the left, top and bottom and the name at 32; the
-separator is a 1 px line in a 9 px row. Mockup: `mockups/album-picker/picker.qml`.
+separator is a 1 px line in a 9 px row. In the phone layout rows and quick add buttons are 48 px
+(the cover 14 from each edge, the name at 52) and the picker is 280 wide instead of 240, so that
+names keep their room. Mockup: `mockups/album-picker/picker.qml`.
