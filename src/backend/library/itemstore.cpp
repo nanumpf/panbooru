@@ -622,7 +622,8 @@ void restartOriginal(QSqlDatabase &db, const QString &itemId, const QString &fil
 }
 
 bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removals, qint64 now,
-                       QStringList *releasedPaths, QStringList *removedItems)
+                       QStringList *releasedPaths, QStringList *removedItems,
+                       const QString &actionId)
 {
     const QStringList released = expireRemovals(db, now); // purged, whatever happens below
     if (releasedPaths)
@@ -668,7 +669,7 @@ bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removal
         }
         if (entries.isEmpty())
             return false;
-        more = recordHold(db, entries, now);
+        more = recordHold(db, entries, now, {}, actionId);
         if (!tx.commit())
             return false;
     }

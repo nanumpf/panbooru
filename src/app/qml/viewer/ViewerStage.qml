@@ -169,7 +169,7 @@ Item {
     readonly property bool previewReady: preview.status === Image.Ready
     function hold() {
         heldImage.source = "";
-        if (!post || isVideo || animated)
+        if (!post || blurred || isVideo || animated) // a blurred post is never drawn sharp
             return;
         const src = orig.status === Image.Ready ? orig : fg.status === Image.Ready ? fg : null;
         if (!src)

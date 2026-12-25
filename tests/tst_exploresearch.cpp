@@ -913,6 +913,33 @@ private slots:
         QVERIFY(!endless.search.exhausted());
     }
 
+    // G131: posts uploaded since the last page push the ones already shown onto the next page. That
+    // page is no end: the one after it follows by itself, since the gallery asks no further after a
+    // page that brought nothing (asksNothingAfterAPageWithoutPosts in tst_gallerypreload).
+    void pageOfKnownPostsLoadsTheNext()
+    {
+        std::atomic<int> total = 60;
+        Fixture fx([&total](const FakeRequest &r) {
+            return FakeResponse::json(200, gelbooruPage(pidOf(r), total));
+        });
+        QVERIFY(fx.openWorkspace());
+        fx.search.restart(fx.workspace.activeId(), "", filters());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.posts().size(), 20);
+        const QStringList first = idsOf(fx.search.posts());
+
+        total = 80;
+        QTest::qWait(300); // the gap between two pages
+        fx.search.loadMore();
+        QVERIFY(fx.waitIdle());
+        QTRY_COMPARE_WITH_TIMEOUT(fx.search.posts().size(), 40, 3000);
+        const QStringList shown = idsOf(fx.search.posts());
+        QCOMPARE(shown.first(20), first);
+        QCOMPARE(QSet<QString>(shown.begin(), shown.end()).size(), 40);
+        QCOMPARE(shown.last(), QString::number(1'000'000 + 21));
+        QVERIFY(!fx.search.exhausted());
+    }
+
     // ---- controller ----
 
     void firstPageThenLaterPagesUntilShort()

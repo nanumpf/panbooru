@@ -17,6 +17,7 @@
 #include <QRegularExpression>
 #include <QTimer>
 #include <cmath>
+#include <utility>
 
 namespace panbooru::backend
 {
@@ -144,8 +145,11 @@ struct CollectionImportService::DetailContext {
 CollectionImportService::CollectionImportService(Backend &backend) : Service(backend)
 {
     connect(&backend, &Backend::maintenanceChanged, this, [this](bool on) {
-        if (!on)
-            kick();
+        if (on || m_stopped)
+            return;
+        if (const auto work = std::exchange(m_deferred, {}))
+            work();
+        kick();
     });
 }
 
@@ -194,13 +198,20 @@ void CollectionImportService::pump()
         return;
     m_busy = true;
     auto row = std::make_shared<std::optional<ImportRow>>();
-    backend().db().run([row](QSqlDatabase &db) { *row = claimNext(db, nowMs()); }, this, [this, row] {
+    auto left = std::make_shared<bool>(false);
+    const auto claim = [row, left](QSqlDatabase &db) {
+        *row = claimNext(db, nowMs());
+        *left = !*row && hasQueued(db);
+    };
+    backend().db().run(claim, this, [this, row, left] {
         if (m_stopped) {
             m_busy = false;
             return;
         }
         if (!*row) {
             m_busy = false;
+            if (*left) // the claim could not be stored (a full disk)
+                QTimer::singleShot(m_retryMs, this, &CollectionImportService::pump);
             emit idle();
             return;
         }
@@ -217,6 +228,14 @@ void CollectionImportService::finishPass()
     m_busy = false;
     emit backend().changed(QStringLiteral("imports"));
     pump();
+}
+
+void CollectionImportService::write(std::function<void(QSqlDatabase &)> work, Done done)
+{
+    if (backend().inMaintenance()) // a page may delete originals, which a backup is copying
+        m_deferred = [this, work, done] { write(work, done); };
+    else
+        backend().db().run(std::move(work), this, std::move(done));
 }
 
 void CollectionImportService::interruptIfCurrent(const QString &id)
@@ -241,16 +260,15 @@ QString CollectionImportService::errorFor(const UpstreamResult &u)
 void CollectionImportService::fail(const ImportRow &row, const QString &error, Done done)
 {
     const QString id = row.id;
-    backend().db().run([id, error](QSqlDatabase &db) { markFailed(db, id, error, nowMs()); }, this,
-                       [this, done = std::move(done)] {
-                           emit backend().changed(QStringLiteral("imports"));
-                           done();
-                       });
+    write([id, error](QSqlDatabase &db) { markFailed(db, id, error, nowMs()); },
+          [this, done = std::move(done)] {
+              emit backend().changed(QStringLiteral("imports"));
+              done();
+          });
 }
 
 void CollectionImportService::noteChanged(const ImportRow &row, const PageEffects &effects)
 {
-    library::releaseFiles(backend().paths().root, effects.releasedPaths);
     if (effects.added <= 0)
         return;
     const bool album = row.destinationKind == QLatin1String("album");
@@ -269,8 +287,8 @@ void CollectionImportService::applyPage(
     std::function<void(QSqlDatabase &, PageEffects &, PageCommit &)> work, Done done)
 {
     auto effects = std::make_shared<PageEffects>();
-    backend().db().run(
-        [row, work = std::move(work), effects](QSqlDatabase &db) {
+    write(
+        [row, work = std::move(work), effects, root = backend().paths().root](QSqlDatabase &db) {
             library::Transaction tx(db);
             if (!canApply(db, row))
                 return; // paused-then-resumed, cancelled or retried meanwhile: the page is redone
@@ -289,9 +307,11 @@ void CollectionImportService::applyPage(
             if (!tx.commit()) { // e.g. the disk is full: nothing changed, so no file goes either
                 *effects = {};
                 markFailed(db, row.id, QStringLiteral("library could not be written"), nowMs());
+                return;
             }
+            library::releaseFiles(root, effects->releasedPaths);
         },
-        this, [this, row, effects, done = std::move(done)] {
+        [this, row, effects, done = std::move(done)] {
             noteChanged(row, *effects);
             done();
         });
@@ -565,11 +585,14 @@ void CollectionImportService::detailStep(std::shared_ptr<DetailContext> context,
                                                           : library::snapshotJson(metadataFromPost(posts.first()));
                      const QString id = context->row.id;
                      const int position = entry.position;
-                     backend().db().run([id, position, text](QSqlDatabase &db) {
-                         storeEntryMetadata(db, id, position, text);
-                     });
-                     ++context->index;
-                     detailStep(context, done);
+                     write(
+                         [id, position, text](QSqlDatabase &db) {
+                             storeEntryMetadata(db, id, position, text);
+                         },
+                         [this, context, done] {
+                             ++context->index;
+                             detailStep(context, done);
+                         });
                  });
     });
 }
@@ -772,16 +795,15 @@ void CollectionImportService::removeGelbooruFavorites(Reply reply)
     if (refuseWrite(reply))
         return;
     interruptIfCurrent({}); // cheap and safe: the pass re-reads state before committing
-    auto paths = std::make_shared<QStringList>();
     const bool safe = backend().safeMode();
-    runDb(std::move(reply), [paths, safe](QSqlDatabase &db) {
+    const QString root = backend().paths().root;
+    runDb(std::move(reply), [root, safe](QSqlDatabase &db) {
         const RemovedFavorites r = removeImportedFavorites(db, nowMs(), safe);
-        *paths = r.releasedPaths;
+        library::releaseFiles(root, r.releasedPaths);
         return Result::success(QJsonObject{{"removed", r.removed}, {"cancelled", r.cancelled}});
     });
-    // Files go once the removal committed (the DB job above ran first).
-    backend().db().run([](QSqlDatabase &) {}, this, [this, paths] {
-        library::releaseFiles(backend().paths().root, *paths);
+    // Announced once the removal committed (the DB job above ran first).
+    backend().db().run([](QSqlDatabase &) {}, this, [this] {
         emit backend().changed(QStringLiteral("favorites"));
         emit backend().changed(QStringLiteral("items"));
     });

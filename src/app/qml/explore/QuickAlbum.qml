@@ -6,7 +6,8 @@ import Panbooru
 // quick-album.svelte.ts and the album helpers of selection.svelte.ts). Target state itself is
 // kept by the `Selection` singleton (persisted per view).
 //
-//   QuickAlbum.target(viewId)                 {id, name} or {}
+//   QuickAlbum.target(viewId)                 {id, name} or {}; in a safe workspace also {} for an
+//                                             album that is not shown there (it stays armed)
 //   QuickAlbum.inAlbum(albumId, postId)       reactive on `revision` (membership of loaded posts)
 //   QuickAlbum.sync(albumId, ids)             look up which posts are in the album
 //                                             (both take acted keys, ViewerSupport.actId)
@@ -26,8 +27,11 @@ QtObject {
     property var _checked: ({})
 
     function target(viewId) {
-        Selection.quickRevision;
-        return Selection.quickTarget(viewId);
+        const armed = Selection.quickRevision >= 0 ? Selection.quickTarget(viewId) : ({});
+        if (!armed.id || !Workspace.safeMode)
+            return armed;
+        // The list can still be the one of the workspace before, hence the album's own mark.
+        return Library.albums.some(a => a.id === armed.id && a.showInSafeMode) ? armed : ({});
     }
 
     function inAlbum(albumId, postId) {
@@ -135,12 +139,14 @@ QtObject {
 
     /** Toggle the post in the view's target album. */
     function toggle(viewId, post, cb) {
-        const target = Selection.quickTarget(viewId);
+        const target = root.target(viewId);
         if (!target.id) { cb("noop"); return; }
         loadChoices([post], function (loaded) {
             if (!loaded) { cb("failed"); return; }
             if (!loaded.albums.some(a => a.id === target.id)) {
-                Selection.clearQuickTarget(viewId);
+                // In a safe workspace it may only be hidden: it stays armed for the others.
+                if (!Workspace.safeMode)
+                    Selection.clearQuickTarget(viewId);
                 cb("gone");
                 return;
             }

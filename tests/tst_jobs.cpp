@@ -253,6 +253,58 @@ private slots:
         QVERIFY(env.jobError(item).contains("policy"));
     }
 
+    // G125: without a network the host's address can't be looked up. That blocks nothing by policy:
+    // the originals are retried like any broken transfer, and download once the network is back.
+    void failedLookupsAreRetried()
+    {
+        constexpr int kPosts = 4;
+        const QByteArray bytes = png();
+        FakeHttpServer server([&](const FakeRequest &) {
+            FakeResponse out;
+            out.body = bytes;
+            return out;
+        });
+        TestBackend tb;
+        auto *fetcher = qobject_cast<GelbooruFetcher *>(tb.backend->fetcher());
+        QVERIFY(fetcher);
+        fetcher->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        fetcher->setBackoff(20, 20);
+        int lookups = 0;
+        fetcher->setTestResolver([&](const QString &) { // offline
+            ++lookups;
+            return QList<QHostAddress>();
+        });
+        tb.svc<JobService>()->setBackoffMs(100);
+
+        QVERIFY(svc::pauseJobs(*tb.backend).ok);
+        for (int i = 0; i < kPosts; ++i) {
+            const QString id = QString::number(6000 + i);
+            const QJsonObject post{
+                {"remoteId", id}, {"tags", QJsonArray{"a"}}, {"width", 64}, {"height", 32},
+                {"rating", "general"},
+                {"fileUrl", "https://img3.gelbooru.com/images/aa/bb/" + id + ".png"}};
+            QVERIFY(svc::addFavorite(*tb.backend, post).ok);
+        }
+        const auto jobs = [&](const QString &state) {
+            int n = -1;
+            tb.backend->db().runBlocking([&](QSqlDatabase &c) {
+                QSqlQuery q(c);
+                MUST(q.exec("select count(*) from jobs where state = '" + state + "'") && q.next());
+                n = q.value(0).toInt();
+            });
+            return n;
+        };
+        QCOMPARE(jobs("queued"), kPosts);
+        QVERIFY(svc::resumeJobs(*tb.backend).ok);
+        // As many lookups as posts: fewer than the attempts of any one of them.
+        static_assert(kPosts < JobService::kMaxAttempts);
+        QVERIFY(waitFor([&] { return lookups >= kPosts; }));
+        fetcher->setTestHostOverride("img3.gelbooru.com", QUrl(server.baseUrl())); // back online
+        QVERIFY(waitFor([&] { return jobs("queued") + jobs("leased") == 0; }));
+        QCOMPARE(jobs("failed"), 0);
+        QCOMPARE(jobs("done"), kPosts);
+    }
+
     void unavailableFileFailsWithoutRetry()
     {
         Env env(newDir());
@@ -525,6 +577,41 @@ private slots:
         QTest::qWait(300); // verify, the retry backoff (5 ms) and a second attempt
         QCOMPARE(fetcher->downloads, 1);
         QCOMPARE(env.jobState(item), QString("dismissed"));
+    }
+
+    // G120: a job whose claim cannot be stored (the disk is full) is not started over and over:
+    // every start is one more request for the same file.
+    void claimThatCannotBeStoredDoesNotRepeatTheDownload()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/full.png";
+        env.fetcher->files[url] = png();
+        env.fetcher->stall.insert(url); // the download stays under way
+        const QString item = env.seedItem(url);
+        env.enqueue(item, url);
+        env.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            MUST(q.exec("create trigger disk_full before update of state on jobs "
+                        "when new.state = 'leased' "
+                        "begin select raise(fail, 'database or disk is full'); end"));
+        });
+        env.svc<JobService>()->kick();
+        // Each round lets the database thread and then this one finish what they were given.
+        for (int round = 0; round < 50; ++round) {
+            env.backend->db().runBlocking([](QSqlDatabase &) {});
+            QCoreApplication::processEvents();
+        }
+        QVERIFY2(env.fetcher->downloads <= 1,
+                 qPrintable(QString("%1 downloads of one file").arg(env.fetcher->downloads)));
+
+        // Once there is room again, the queue goes on by itself.
+        env.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            MUST(q.exec("drop trigger disk_full"));
+        });
+        QVERIFY(waitFor([&] { return env.svc<JobService>()->activeCount() == 1; }));
+        QCOMPARE(env.jobState(item), QString("leased"));
+        QCOMPARE(env.fetcher->downloads, 1);
     }
 
     // G89: a saved post whose original was cancelled has no file. Adding it to an album "queues

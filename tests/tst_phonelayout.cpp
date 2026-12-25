@@ -233,6 +233,8 @@ constexpr const char *kApp = R"(
     property alias picker: picker
     readonly property string quickAlbum: (Selection.quickRevision, Selection.quickTarget(Workspace.activeId).id || "")
     TaskLogic { id: logic }
+    ImportDownloadSheet { id: importSheet; info: ({ ok: true, name: "Cats", posts: 12, existing: 0, missingFiles: 0 }) }
+    function importDownload() { importSheet.open(); }
     AppShell { anchors.fill: parent }
     Toaster {}
     Item { id: corner; x: parent.width - 48; y: 60; width: 48; height: 48 }
@@ -1220,6 +1222,75 @@ private slots:
         QTest::qWait(300);
         QVERIFY2(findCard(), "Back left the page");
         QTRY_VERIFY2_WITH_TIMEOUT(!label(scene, top), "Back left it open", 2000);
+    }
+
+    // G139: Back closes a dialog of the workspace picker too, and leaves the picker.
+    void backClosesTheWorkspacePickersDialog()
+    {
+        AppScene scene;
+        scene.call("setAndroid", true);
+        scene.call("workspaces");
+        QTRY_VERIFY(label(scene, "Choose a workspace"));
+        scene.tap(button(scene, "New workspace"));
+        QTRY_VERIFY(button(scene, "Create"));
+        QTest::qWait(300); // until it takes keys
+        // Whether the app took the key: otherwise Android sends the app to the background.
+        const auto taken = [&](QEvent::Type type) {
+            QKeyEvent event(type, Qt::Key_Back, Qt::NoModifier);
+            QCoreApplication::sendEvent(scene.window(), &event);
+            return event.isAccepted();
+        };
+        QVERIFY(taken(QEvent::KeyPress));
+        QVERIFY(taken(QEvent::KeyRelease));
+        QTRY_VERIFY2_WITH_TIMEOUT(!button(scene, "Create"), "Back left the dialog open", 2000);
+        QVERIFY(label(scene, "Choose a workspace"));
+        QVERIFY(!scene.window()->property("ready").toBool());
+        // The picker itself stays, and Back is left to Android.
+        QVERIFY(!taken(QEvent::KeyPress));
+        QVERIFY(!taken(QEvent::KeyRelease));
+        QTest::qWait(300);
+        QVERIFY(label(scene, "Choose a workspace"));
+        QVERIFY(!scene.window()->property("ready").toBool());
+    }
+
+    // G142: Back closes the open list of a select box, not what the box stands on.
+    void backClosesASelectBoxFirst_data()
+    {
+        QTest::addColumn<bool>("dialog");
+        QTest::newRow("in a Settings section") << false;
+        QTest::newRow("in a dialog") << true;
+    }
+    void backClosesASelectBoxFirst()
+    {
+        QFETCH(bool, dialog);
+        AppScene scene;
+        scene.call("setAndroid", true);
+        if (dialog) {
+            scene.call("importDownload");
+        } else {
+            scene.call("go", "settings");
+            QTRY_VERIFY(label(scene, "Viewer"));
+            scene.tap(label(scene, "Viewer"));
+        }
+        const QString under = dialog ? "Import “Cats”" : "Viewer image size";
+        QTRY_VERIFY(label(scene, under));
+        QTest::qWait(300);
+        QQuickItem *box = nullptr;
+        walk(dialog ? dialogBox(scene) : scene.root(), [&](QQuickItem *item) {
+            if (item->inherits("QQuickComboBox"))
+                box = item;
+        });
+        QVERIFY(box);
+        const auto *list = box->property("popup").value<QObject *>();
+        scene.tap(box);
+        QTRY_VERIFY(list->property("opened").toBool());
+        QTest::keyClick(scene.window(), Qt::Key_Back);
+        QTRY_VERIFY_WITH_TIMEOUT(!list->property("visible").toBool(), 2000);
+        QTest::qWait(300);
+        QVERIFY2(label(scene, under), "Back closed what is under the list");
+        // The next Back closes that.
+        QTest::keyClick(scene.window(), Qt::Key_Back);
+        QTRY_VERIFY(!label(scene, under));
     }
 };
 

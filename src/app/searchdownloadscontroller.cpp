@@ -151,17 +151,15 @@ void SearchDownloadsController::previewNamesAsync(const QString &templateText,
         app::library::callJs(this, callback, {previewNames(templateText, posts)});
         return;
     }
-    QPointer<SearchDownloadsController> guard(this);
+    using Tags = backend::SourceService::TagsResult;
     source->lookupTagsOn(
         core::booruOrGelbooru(booru), tags, this,
-        [guard, templateText, posts, callback](backend::SourceService::TagsResult r) {
-            if (!guard)
-                return;
+        app::callbackOn<Tags>(this, [this, templateText, posts, callback](const Tags &r) {
             QHash<QString, QString> categories;
             for (const auto &t : r.tags)
                 categories.insert(t.name, categoryName(t.category));
-            app::library::callJs(guard, callback, {guard->names(templateText, posts, categories)});
-        });
+            app::library::callJs(this, callback, {names(templateText, posts, categories)});
+        }));
 }
 
 QVariantMap SearchDownloadsController::viewRequest(const QVariantMap &view) const
@@ -206,20 +204,18 @@ void SearchDownloadsController::previewImport(const QUrl &folder, const QJSValue
     auto *archives = service<backend::jobs::ArchiveImportService>();
     if (!archives)
         return;
-    QPointer<SearchDownloadsController> guard(this);
+    using Preview = backend::jobs::DownloadFolderPreview;
     archives->previewDownloadFolder(
         localFolder(folder), this,
-        [guard, callback](const backend::jobs::DownloadFolderPreview &p) {
-            if (!guard)
-                return;
-            app::library::callJs(guard, callback,
+        app::callbackOn<Preview>(this, [this, callback](const Preview &p) {
+            app::library::callJs(this, callback,
                                  {QVariantMap{{"ok", p.ok},
                                               {"error", p.error},
                                               {"name", p.name},
                                               {"posts", p.posts},
                                               {"existing", p.existing},
                                               {"missingFiles", p.missingFiles}}});
-        });
+        }));
 }
 
 void SearchDownloadsController::importFolder(const QUrl &folder, const QString &destination,
@@ -228,19 +224,18 @@ void SearchDownloadsController::importFolder(const QUrl &folder, const QString &
     auto *archives = service<backend::jobs::ArchiveImportService>();
     if (!archives)
         return;
-    QPointer<SearchDownloadsController> guard(this);
-    archives->importDownloadFolder(localFolder(folder), destination, albumName, this,
-                                   [guard, callback](const backend::jobs::ArchiveImportResult &r) {
-                                       if (!guard)
-                                           return;
-                                       app::library::callJs(guard, callback,
-                                                            {QVariantMap{{"ok", r.ok},
-                                                                         {"imported", r.imported},
-                                                                         {"existing", r.existing},
-                                                                         {"originals", r.originals},
-                                                                         {"skipped", r.skipped},
-                                                                         {"message", r.error}}});
-                                   });
+    using Imported = backend::jobs::ArchiveImportResult;
+    archives->importDownloadFolder(
+        localFolder(folder), destination, albumName, this,
+        app::callbackOn<Imported>(this, [this, callback](const Imported &r) {
+            app::library::callJs(this, callback,
+                                 {QVariantMap{{"ok", r.ok},
+                                              {"imported", r.imported},
+                                              {"existing", r.existing},
+                                              {"originals", r.originals},
+                                              {"skipped", r.skipped},
+                                              {"message", r.error}}});
+        }));
 }
 
 void SearchDownloadsController::act(const QString &id, const QString &action)

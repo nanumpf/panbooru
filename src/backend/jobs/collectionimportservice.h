@@ -22,7 +22,8 @@ namespace panbooru::backend
 ///
 /// Execution: one page (20 posts) at a time, oldest queued import first. The page's effects and
 /// its cursor are committed in ONE transaction after the upstream read, so a crash anywhere
-/// leaves the page either fully applied or not at all (exactly-once additions). The 60 s lease of
+/// leaves the page either fully applied or not at all (exactly-once additions). A page that arrives
+/// while a backup or restore runs is applied after it: writes are blocked then. The 60 s lease of
 /// the legacy queue is a startup recovery step plus the in-memory claim (`m_current`); the
 /// persisted columns stay. Emits `Backend::changed("imports")` on every change, plus
 /// "favorites"/"albums"/"items"/"jobs" when a page changed memberships.
@@ -38,7 +39,8 @@ public:
 
     /// Gap between post detail requests of a favorites import (rate limit), default 110 ms.
     void setRequestGapMs(int ms) { m_gapMs = ms; }
-    /// First wait before retrying a failed favorites request; doubles each time. Default 1000 ms.
+    /// First wait before retrying a failed favorites request; doubles each time. Also the
+    /// wait after a claim that could not be stored. Default 1000 ms.
     void setRetryDelayMs(int ms) { m_retryMs = ms; }
     bool busy() const { return m_busy; }
     /// Looks for work now (after a create/resume, or once maintenance ended).
@@ -88,6 +90,9 @@ private:
 
     void pump();
     void finishPass();
+    /// Runs `work` on the DB thread, then `done` here; once it has ended if a backup or restore
+    /// runs. For what the current pass writes.
+    void write(std::function<void(QSqlDatabase &)> work, Done done);
     void runPage(const jobs::ImportRow &row, Done done);
     void runRemotePage(const jobs::ImportRow &row, Done done);
     void runLocalPage(const jobs::ImportRow &row, Done done);
@@ -119,6 +124,7 @@ private:
     bool m_stopped = false;
     bool m_interrupted = false;
     QString m_current; ///< The claimed import (the in-memory half of the lease).
+    std::function<void()> m_deferred; ///< The `write` that waits; there is one pass at a time.
     int m_gapMs = 110;
     int m_retryMs = 1000;
 };

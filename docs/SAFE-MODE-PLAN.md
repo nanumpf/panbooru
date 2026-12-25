@@ -117,8 +117,9 @@ In a safe workspace:
 | Fallback cover (`firstItems`) | First four **safe** members |
 | Stored cover slots | A slot that points at an unsafe item shows as `null`. If no stored slot survives, fall back to safe first items. A slot whose post left the library counts as unsafe: its kept preview is never served in a safe workspace |
 | `albumLookup`, `albumMemberships`, album picker, QuickAlbum choices | Unmarked albums left out; unsafe items have no memberships |
+| Quick add album | An unmarked album armed elsewhere (Favorites and albums share theirs across workspaces) counts as none: it is not named, and it stays armed for the other workspaces |
 | Pin order | Worked out over the visible albums. Hidden albums keep their stored `pin_order` |
-| Create album | Created with `show_in_safe_mode = 1`: an album made in a safe workspace is meant to be seen there, also one made by importing a download folder. Created anywhere else it gets `0` |
+| Create album | Created with `show_in_safe_mode = 1`: an album made in a safe workspace is meant to be seen there, also one made by importing a download folder (a hidden album of the same name is left alone). Created anywhere else it gets `0` |
 | Delete album | Only visible albums can be deleted. Deleting releases hidden members too, so in a safe workspace the confirm dialog says so in one generic sentence (no count of hidden posts) |
 | Marking | Not possible in a safe workspace (that would be a way to reveal albums) |
 
