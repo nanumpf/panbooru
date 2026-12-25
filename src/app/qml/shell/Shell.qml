@@ -204,15 +204,35 @@ QtObject {
                                       || Router.history.length > 0
     readonly property bool canGoForward: _forwardSteps.length > 0
 
+    /** Whether a history entry is the page already shown, with the same search. */
+    function samePage(entry) {
+        return entry.page === Router.page && entry.params.id === Router.params.id
+            && JSON.stringify(entry.params.search) === JSON.stringify(Router.params.search);
+    }
+
+    /** Drops the newest history entries whose page was closed meanwhile (a deleted or closed
+        album), and with them the ones that would then lead to the page already shown. */
+    function skipClosedPages() {
+        let skipped = false;
+        while (Router.history.length > 0) {
+            const last = Router.history[Router.history.length - 1];
+            if (!pageOpen(last.page, last.params))
+                skipped = true;
+            else if (!skipped || !samePage(last))
+                return;
+            Router.dropBack();
+        }
+    }
+
     function back() {
         _stepping = true;
         if (Router.page === "explore" && Workspace.canGoBack) {
             Workspace.back();
             _forwardSteps = _forwardSteps.concat(["view"]);
-        } else if (Router.back()) {
-            // Skip pages closed meanwhile (a deleted or closed album).
-            while (!pageOpen(Router.page, Router.params) && Router.drop()) {}
-            _forwardSteps = _forwardSteps.concat(["page"]);
+        } else {
+            skipClosedPages();
+            if (Router.back())
+                _forwardSteps = _forwardSteps.concat(["page"]);
         }
         _stepping = false;
     }
@@ -220,6 +240,7 @@ QtObject {
     function forward() {
         _stepping = true;
         let steps = _forwardSteps;
+        let skipped = false;
         while (steps.length > 0) {
             const step = steps[steps.length - 1];
             steps = steps.slice(0, steps.length - 1);
@@ -230,7 +251,10 @@ QtObject {
                 }
             } else if (Router.future.length > 0) {
                 const next = Router.future[Router.future.length - 1];
-                if (pageOpen(next.page, next.params)) {
+                // As in skipClosedPages().
+                if (!pageOpen(next.page, next.params))
+                    skipped = true;
+                else if (!skipped || !samePage(next)) {
                     Router.forward();
                     break;
                 }

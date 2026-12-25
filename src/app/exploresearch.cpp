@@ -332,6 +332,18 @@ void ExploreSearch::restart(const QString &viewId, const QString &query, const Q
                            currentBlacklist(), off));
 }
 
+void ExploreSearch::restore(const QString &viewId)
+{
+    const QVariantMap view = m_workspace ? m_workspace->viewById(viewId) : QVariantMap();
+    if (view.isEmpty())
+        return;
+    const QString query = view.value("query").toString();
+    if (viewBlacklist(view).applied)
+        restartWith(viewId, query, filtersOf(view), view.value("applied").toMap());
+    else
+        restart(viewId, query, filtersOf(view));
+}
+
 void ExploreSearch::toggleBlacklist(const QString &viewId)
 {
     if (!m_workspace)

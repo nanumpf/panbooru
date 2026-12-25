@@ -3118,6 +3118,34 @@ private slots:
                      "g60_cat");
         QCOMPARE(row->property("draftRating").toStringList(), QStringList{"General"});
         QCOMPARE(workspace->activeViewMap().value("sort").toString(), "Oldest");
+        // Searched again with them.
+        QTRY_COMPARE(askedTags("g60_cat").size(), 2);
+        QCOMPARE(askedTags("g60_cat").last(), askedTags("g60_cat").first());
+    }
+
+    // G60: Back also keeps the blacklist that search was made with (docs/features/tag-blacklist.md).
+    void backKeepsTheBlacklistOfThatSearch()
+    {
+        m_gelbooruPosts = gelbooruPage({501});
+        QQuickWindow *window = app("G60 blacklist");
+        const auto noBlacklist = qScopeGuard([this] {
+            m_backend->setBlacklist(m_backend->blacklistWorkspace(), {});
+        });
+        m_backend->setBlacklist(m_backend->blacklistWorkspace(), {{"gore"}, {}});
+        QVERIFY(search(window, "g60_fish"));
+        m_backend->setBlacklist(m_backend->blacklistWorkspace(), {{"guro"}, {}});
+        QVERIFY(search(window, "g60_crab"));
+        QVERIFY(askedTags("g60_crab").first().contains("-guro"));
+        const auto pages = [this] { // without the counts of what was left out
+            QList<QStringList> out = askedTags("g60_fish");
+            out.removeIf([](const QStringList &tags) { return tags.size() == 1; });
+            return out;
+        };
+        QCOMPARE(pages().size(), 1);
+        QMetaObject::invokeMethod(window, "back");
+        QTRY_COMPARE(pages().size(), 2);
+        QVERIFY(pages().last().contains("-gore"));
+        QVERIFY(!pages().last().contains("-guro"));
     }
 
     // G60: a Back step always leads somewhere: after a search that changed only the order, it does
@@ -3135,6 +3163,13 @@ private slots:
         QCOMPARE(shownSearch(), "g60_bird, Oldest");
         QMetaObject::invokeMethod(window, "back");
         QTRY_VERIFY2(shownSearch() != "g60_bird, Oldest", "Back changed nothing");
+        QCOMPARE(shownSearch(), "g60_bird, Newest");
+        QTRY_COMPARE(askedTags("g60_bird").size(), 3);
+        QVERIFY(!askedTags("g60_bird").last().contains("sort:id:asc"));
+        QMetaObject::invokeMethod(window, "forward");
+        QCOMPARE(shownSearch(), "g60_bird, Oldest");
+        QTRY_COMPARE(askedTags("g60_bird").size(), 4);
+        QVERIFY(askedTags("g60_bird").last().contains("sort:id:asc"));
     }
 
     // G61: a workspace too large to be saved says so (docs/spec/Panbooru-UI-Decisions.md: "A save

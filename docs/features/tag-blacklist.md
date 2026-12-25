@@ -103,7 +103,8 @@ Both lists use the same field:
   progress ("165 left"), "Mark reviewed up to here", the frontier tick and paging are all exact,
   because the blacklisted posts are not in the results at all.
 - **The tags are fixed when a search starts.** The view keeps the list it was searched with, for
-  its next pages, back/forward and the workspace checkpoint. Editing the blacklist applies from
+  its next pages, back/forward and the workspace checkpoint. (Back/forward leave the switch below
+  as it is in the tab.) Editing the blacklist applies from
   the next search; it never reshuffles the positions of a search that is partly reviewed.
 - **The query wins.** A tag the query asks for (`gore`) or a rating the view's rating filter
   selects is not sent as `-tag` for that search, so searching for a blacklisted tag shows its

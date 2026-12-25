@@ -77,6 +77,8 @@
 /// Methods:
 /// - `restart(viewId, query, filters)`: a new search in the active view: clears the results and
 ///   progress, records `filters` as applied, loads the first page
+/// - `restore(viewId)`: searches again what back or forward brought back to the view: like
+///   `restart`, with the filters, order and blacklist it was searched with
 /// - `load(viewId, query, filters)`: first page only (the list is replaced when it arrives)
 /// - `adopt(viewId)`: shows a view's stored results (view switch); returns false when it has none
 ///   and needs a search (a Multi-Booru feed still waiting for its first posts needs none)
@@ -168,6 +170,7 @@ public:
     int blacklistRevision() const { return m_blacklistRevision; }
 
     Q_INVOKABLE void restart(const QString &viewId, const QString &query, const QVariantMap &filters);
+    Q_INVOKABLE void restore(const QString &viewId);
     Q_INVOKABLE void load(const QString &viewId, const QString &query, const QVariantMap &filters);
     Q_INVOKABLE bool adopt(const QString &viewId);
     Q_INVOKABLE void loadMore();

@@ -64,6 +64,12 @@ QtObject {
         return true;
     }
 
+    /** Drop the newest history entry without going there (it no longer exists). */
+    function dropBack() {
+        if (history.length > 0)
+            history = history.slice(0, history.length - 1);
+    }
+
     /** Drop the newest forward entry without going there (it no longer exists). */
     function dropForward() {
         if (future.length > 0)

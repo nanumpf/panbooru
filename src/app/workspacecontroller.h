@@ -116,7 +116,9 @@ private:
 ///   `moveView(id, to)` moves a view to sidebar row `to` (clamped); the model moves the row
 ///   rather than resetting, so a delegate being dragged survives
 /// - `replaceTag(tag)`, `appendTag(tag)`: change the active view's query, history entry added;
-///   `back()`, `forward()`; `branchTag(tag)` opens a background view and returns its id (empty
+///   `back()`, `forward()` bring the earlier query back with its filters, order and blacklist
+///   (the booru and Multi-Booru state stay) and count `searchesRestored` up when that changed the
+///   search; the caller searches it. `branchTag(tag)` opens a background view and returns its id (empty
 ///   when nothing was created) on the active view's booru. A new search resets mode, post, scroll
 ///   and result paging
 /// - `showPost(postId)`, `hideViewer()`
@@ -178,6 +180,8 @@ class WorkspaceController : public QObject
     Q_PROPERTY(QAbstractItemModel *views READ views CONSTANT)
     Q_PROPERTY(QString activeId READ activeId NOTIFY activeViewChanged)
     Q_PROPERTY(QVariantMap activeView READ activeViewMap NOTIFY activeViewChanged)
+    /// Counts the back() and forward() steps that changed the active view's search.
+    Q_PROPERTY(int searchesRestored READ searchesRestored NOTIFY activeViewChanged)
     Q_PROPERTY(int viewCount READ viewCount NOTIFY viewsChanged)
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY historyChanged)
     Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY historyChanged)
@@ -205,6 +209,7 @@ public:
     QAbstractItemModel *views() { return &m_model; }
     QString activeId() const { return m_nav.activeId; }
     QVariantMap activeViewMap() const { return m_activeMap; }
+    int searchesRestored() const { return m_searchesRestored; }
     int viewCount() const { return int(m_nav.views.size()); }
     bool canGoBack() const { return !m_nav.past.isEmpty(); }
     bool canGoForward() const { return !m_nav.future.isEmpty(); }
@@ -297,6 +302,7 @@ signals:
     void busyChanged();
     void viewsChanged();
     void activeViewChanged();
+    /// Only when the history itself changed (a new query, back, forward, another workspace).
     void historyChanged();
     void closedChanged();
     void postsChanged(const QString &viewId);
@@ -344,6 +350,8 @@ private:
 
     // state
     void apply(const panbooru::core::NavigationState &next);
+    /// `apply` for back() and forward().
+    void applyRestored(const panbooru::core::NavigationState &next);
     /// Changes the Multi-Booru state of a view: drops its posts and result paging, checkpoints,
     /// announces `viewMultiChanged` and `postsChanged`.
     void changeMultiState(const QString &viewId,
@@ -360,7 +368,8 @@ private:
     void showWorkspace(const std::optional<panbooru::core::WorkspaceCheckpoint> &checkpoint);
     void persist();
     void trackProgress();
-    void emitState();
+    /// `newHistory`: announce the history even when it looks the same (another workspace).
+    void emitState(bool newHistory = false);
     void pushClosed(const panbooru::core::ClosedCheckpoint &entry);
     QVariantMap viewMap(const panbooru::core::ExplorationView &view) const;
     void updateView(const QString &viewId,
@@ -374,6 +383,10 @@ private:
     WorkspaceViewsModel m_model;
     panbooru::core::NavigationState m_nav = panbooru::core::createNavigation();
     QVariantMap m_activeMap;
+    int m_searchesRestored = 0;
+    /// The history `historyChanged` last announced.
+    QList<panbooru::core::HistoryEntry> m_announcedPast;
+    QList<panbooru::core::HistoryEntry> m_announcedFuture;
 
     QString m_phase = QStringLiteral("booting");
     QVariantList m_workspaces;

@@ -650,11 +650,15 @@ void WorkspaceController::closeForQuit()
 
 // --- navigation state --------------------------------------------------------------------------
 
-void WorkspaceController::emitState()
+void WorkspaceController::emitState(bool newHistory)
 {
     m_model.sync(m_nav);
     emit viewsChanged();
-    emit historyChanged();
+    if (newHistory || m_nav.past != m_announcedPast || m_nav.future != m_announcedFuture) {
+        m_announcedPast = m_nav.past;
+        m_announcedFuture = m_nav.future;
+        emit historyChanged();
+    }
     const QVariantMap map = viewMap(activeView(m_nav));
     if (map != m_activeMap) {
         m_activeMap = map;
@@ -705,6 +709,16 @@ void WorkspaceController::apply(const NavigationState &next)
     persist();
 }
 
+void WorkspaceController::applyRestored(const NavigationState &next)
+{
+    // Counted before `activeViewChanged`, which it goes with: the view's map changes then too.
+    const QVariantMap view = viewMap(activeView(next));
+    if (view.value("query") != m_activeMap.value("query") ||
+        view.value("applied") != m_activeMap.value("applied"))
+        ++m_searchesRestored;
+    apply(next);
+}
+
 void WorkspaceController::rememberHashes(const QList<panbooru::core::CheckpointView> &views)
 {
     if (!m_backend)
@@ -745,7 +759,7 @@ void WorkspaceController::showWorkspace(const std::optional<WorkspaceCheckpoint>
         placeNewViews({});
     m_nav.side = side;
     m_applyingShared = false;
-    emitState();
+    emitState(true);
     emit closedChanged();
     // A new workspace starts with one blank view. Keep it so a reload finds it.
     if (empty && checkpoint)
@@ -946,12 +960,12 @@ void WorkspaceController::appendTag(const QString &tag)
 
 void WorkspaceController::back()
 {
-    apply(panbooru::core::back(m_nav));
+    applyRestored(panbooru::core::back(m_nav));
 }
 
 void WorkspaceController::forward()
 {
-    apply(panbooru::core::forward(m_nav));
+    applyRestored(panbooru::core::forward(m_nav));
 }
 
 void WorkspaceController::showPost(const QString &postId)
