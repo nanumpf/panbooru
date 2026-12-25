@@ -42,6 +42,9 @@ qint64 nowMs()
 }
 
 constexpr int kMaxAttempts = 3;
+/// Rate limits (and 5xx) one post's tag lookup waits out. The fetcher's waits double, so this is
+/// about two minutes without a Retry-After.
+constexpr int kMaxTagWaits = 6;
 /// Posts in flight at once. One connection runs at what a single CDN stream gives; older posts
 /// are larger, so one at a time slows a long download down as it goes.
 constexpr int kParallel = 3;
@@ -144,6 +147,7 @@ struct SearchDownloadService::Run {
     int next = 0; ///< Index in `posts` of the next post to start.
     QList<std::shared_ptr<Slot>> inFlight; ///< Posts in flight.
     int apiAttempts = 0;
+    int tagsGivenUp = 0; ///< Posts of this batch written without all their tag categories.
     std::optional<qint64> lowest;
     std::optional<qint64> total;
     bool last = false;
@@ -156,6 +160,9 @@ struct SearchDownloadService::Run {
 struct SearchDownloadService::Slot {
     int index = 0;
     int attempts = 0;
+    int tagAttempts = 0;      ///< Failed tag lookups (another booru), rate limits aside.
+    int tagWaits = 0;         ///< Tag lookups refused by a rate limit or a 5xx.
+    bool tagsGivenUp = false; ///< The post is written with the categories known by then.
     QString name; ///< The name chosen for the post (released if it fails).
 };
 
@@ -917,6 +924,7 @@ void SearchDownloadService::takeBatch(std::shared_ptr<Run> run, QList<DownloadPo
             }
             run->next = 0;
             run->categories.clear();
+            run->tagsGivenUp = 0;
             if (run->booru != core::kGelbooru) {
                 // One request per tag there: each post asks for its own when it starts.
                 fill(run);
@@ -1002,7 +1010,7 @@ void SearchDownloadService::startPost(std::shared_ptr<Run> run, std::shared_ptr<
     const DownloadPost post = run->posts.at(slot->index);
     auto *source = backend().service<SourceService>();
     QStringList missing;
-    if (run->booru != core::kGelbooru)
+    if (run->booru != core::kGelbooru && !slot->tagsGivenUp)
         for (const QString &t : post.tags)
             if (!run->categories.contains(t) && !missing.contains(t))
                 missing << t;
@@ -1020,18 +1028,50 @@ void SearchDownloadService::startPost(std::shared_ptr<Run> run, std::shared_ptr<
                                  if (t.category != QLatin1String("unknown"))
                                      run->categories.insert(t.name, categoryName(t.category));
                              if (lookupFailed(r)) {
-                                 // Asked again like a failed file; what came back is cached.
-                                 const bool limited = r.upstream.reason ==
-                                                      UpstreamResult::Reason::RateLimited;
-                                 postFailed(run, slot,
-                                            run->booruName + QStringLiteral(" is not reachable"),
-                                            limited ? qMax<qint64>(r.upstream.retryAfterMs, m_retryMs)
-                                                    : -1,
-                                            !limited);
+                                 tagsFailed(run, slot, r.upstream);
                                  return;
                              }
                              preparePost(run, slot);
                          });
+}
+
+void SearchDownloadService::tagsFailed(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot,
+                                       const UpstreamResult &u)
+{
+    if (m_pending != Pending::None) {
+        release(run, slot);
+        return;
+    }
+    using Reason = UpstreamResult::Reason;
+    auto *source = backend().service<SourceService>();
+    if (const QString reason = source ? source->unusableReason(run->booru) : QString();
+        !reason.isEmpty()) {
+        failRow(run, reason);
+        return;
+    }
+    // The stored key was refused. A site that closes only its tag list to visitors without a key
+    // (or answers a plain 401 or 403 there) still gives its files.
+    GelbooruClient *client = source ? source->clientFor(run->booru) : nullptr;
+    if (u.reason == Reason::Credentials ||
+        (u.reason == Reason::Auth && u.authReply && client && client->hasStoredCredentials())) {
+        failRow(run, run->booruName + QStringLiteral(" rejected the credentials"));
+        return;
+    }
+    // Asked again a few times; the tags that came back are cached. After that the file matters
+    // more than its categories. Once several posts of the batch ended that way, the others ask
+    // once: a booru without a working tag list must not make each of them wait.
+    const bool limited = u.reason == Reason::RateLimited;
+    const int failures = limited ? ++slot->tagWaits : ++slot->tagAttempts;
+    const bool again = limited ? failures <= kMaxTagWaits : failures < kMaxAttempts;
+    if (!again || run->tagsGivenUp >= kMaxAttempts) {
+        ++run->tagsGivenUp;
+        slot->tagsGivenUp = true;
+        preparePost(run, slot);
+        return;
+    }
+    const qint64 wait = limited ? qMax<qint64>(u.retryAfterMs, m_retryMs)
+                                : qint64(m_retryMs) * (failures <= 1 ? 1 : 2);
+    waitThen(wait, [this, run, slot] { startPost(run, slot); });
 }
 
 void SearchDownloadService::preparePost(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot)
