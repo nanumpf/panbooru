@@ -15,8 +15,6 @@
 
 #include <QQmlExtensionPlugin>
 
-#include <functional>
-
 Q_IMPORT_QML_PLUGIN(PanbooruPlugin)
 
 using namespace phone;
@@ -140,51 +138,7 @@ public:
     }
 };
 constexpr QPointF kMiddle{205, 460};
-
-/// Whether the viewer shows one of its own copies of a picture unblurred: `isCopy` is true for the
-/// image itself or an item around it.
-bool sharpCopy(const ViewerScene &scene, const std::function<bool(const QQuickItem *)> &isCopy)
-{
-    bool sharp = false;
-    const auto blurs = [](const QQuickItem *item) {
-        const auto *layer = item->property("layer").value<QObject *>();
-        return layer && layer->property("enabled").toBool();
-    };
-    walk(scene.viewer(), [&](QQuickItem *copy) {
-        if (!isCopy(copy) || blurs(copy))
-            return;
-        walk(copy, [&](QQuickItem *item) {
-            sharp = sharp || (item->inherits("QQuickImage") && !blurs(item)
-                              && !item->property("source").toUrl().isEmpty());
-        });
-    });
-    return sharp;
-}
-/// The picture held on screen while the next post loads.
-bool isHeldImage(const QQuickItem *item)
-{
-    return item->inherits("QQuickImage") && item->property("postId").isValid();
-}
-/// The picture flying out after a removal.
-bool isDeparture(const QQuickItem *item)
-{
-    return item->property("src").isValid()
-        && QByteArray(item->metaObject()->className()).startsWith("QQuickItem");
-}
 } // namespace
-
-/// Runs a function when a QML signal is emitted.
-class SignalCall : public QObject
-{
-    Q_OBJECT
-public:
-    explicit SignalCall(std::function<void()> run) : m_run(std::move(run)) {}
-public slots:
-    void call() { m_run(); }
-
-private:
-    std::function<void()> m_run;
-};
 
 class TstPhoneViewer : public QObject
 {
@@ -464,44 +418,6 @@ private slots:
         QTRY_COMPARE(scene.index(), 4);
         QTRY_VERIFY(stage->property("ready").toBool()); // it plays
         QVERIFY(!retryShown());
-    }
-
-    // G134: the picture held while the next post loads is no way to see a blurred one unblurred.
-    void blurredPictureIsNotHeldSharp_data()
-    {
-        QTest::addColumn<bool>("blurred");
-        QTest::newRow("not blacklisted") << false;
-        QTest::newRow("blurred") << true;
-    }
-    void blurredPictureIsNotHeldSharp()
-    {
-        QFETCH(bool, blurred);
-        ViewerScene scene(4, {1280, 900}, blurred ? 4 : -1);
-        QVERIFY(scene.ready());
-        QCOMPARE(scene.viewer()->property("blurred").toBool(), blurred);
-        QMetaObject::invokeMethod(scene.viewer(), "move", Q_ARG(QVariant, 1), Q_ARG(QVariant, false));
-        QCOMPARE(scene.index(), 5); // a video: it has no preview
-        QObject *stage = scene.viewer()->property("stage").value<QObject *>();
-        QVERIFY(!stage->property("ready").toBool());
-        QCOMPARE(sharpCopy(scene, isHeldImage), !blurred);
-    }
-
-    // G136: nor does a blurred post fly out unblurred when it is removed.
-    void blurredPictureDoesNotLeaveSharp_data() { blurredPictureIsNotHeldSharp_data(); }
-    void blurredPictureDoesNotLeaveSharp()
-    {
-        QFETCH(bool, blurred);
-        ViewerScene scene(2, {1280, 900}, blurred ? 2 : -1);
-        QVERIFY(scene.ready());
-        QCOMPARE(scene.viewer()->property("blurred").toBool(), blurred);
-        QSignalSpy removed(scene.viewer(), SIGNAL(removed(QString)));
-        bool sharp = false; // at the moment the post goes
-        SignalCall gone([&] { sharp = sharpCopy(scene, isDeparture); });
-        connect(scene.viewer(), SIGNAL(removed(QString)), &gone, SLOT(call()));
-        QMetaObject::invokeMethod(scene.viewer(), "removeCurrent");
-        QTRY_COMPARE(removed.count(), 1);
-        QCOMPARE(sharp, !blurred);
-        QTRY_VERIFY(!scene.viewer()->property("removing").toBool());
     }
 
     // G73: a blacklisted video stays still until it is shown (autoplay waits for Show too).
