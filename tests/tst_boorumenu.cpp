@@ -1956,6 +1956,8 @@ private slots:
 
         // TBIB has no OR: the title alone, no second line, no button.
         QVERIFY(QMetaObject::invokeMethod(row, "booruPicked", Q_ARG(QString, "tbib.org")));
+        // The pick searched TBIB at once. Its request has to be in before TBIB's are counted below.
+        QTRY_VERIFY(!m_tbib.requests().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(page, "runSearch", Q_ARG(QVariant, "{cat ~ dog}"),
                                           Q_ARG(QVariant, filters)));
         QTRY_VERIFY(unsupported->isVisible());
@@ -1982,11 +1984,15 @@ private slots:
                 toGelbooru = i;
         });
         QVERIFY(toGelbooru);
+        const qsizetype gelbooruBefore = m_gelbooru.requests().size();
         QTest::mouseClick(qobject_cast<QQuickWindow *>(root), Qt::LeftButton, {},
                           toGelbooru->mapToScene({toGelbooru->width() / 2, toGelbooru->height() / 2})
                               .toPoint());
         QTRY_COMPARE(booru(), QString("gelbooru"));
         QTRY_VERIFY(!safeOnly->isVisible());
+        // Gelbooru was asked after that, so a request to TBIB would be in by now.
+        QTRY_VERIFY(m_gelbooru.requests().size() > gelbooruBefore);
+        QCOMPARE(m_tbib.requests().size(), tbibAsked);
         m_backend->setSafeMode(false);
         QVERIFY(QMetaObject::invokeMethod(row, "booruPicked", Q_ARG(QString, "tbib.org")));
         QCOMPARE(booru(), QString("tbib.org"));
