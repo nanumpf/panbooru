@@ -162,7 +162,7 @@ The rest of the card:
 - Local items show **File** (the file name; clicking it reveals the file in Finder), not
   "Original post".
 - Linked items show both "Original post · Gelbooru" and **File**.
-- The viewer's "open Gelbooru page" icon is disabled for items that have no source post.
+- The viewer's "Open booru page" icon is disabled for items that have no source post.
 
 **Tag card.** Machine suggestions are drawn in their **category color at about 60% opacity**. The
 confidence ("88%") replaces the post count.

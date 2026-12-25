@@ -3306,6 +3306,21 @@ private slots:
         QTRY_VERIFY(viewer()->property("morphPhase").toString().isEmpty());
         QTest::keyClick(window, Qt::Key_Right);
         QTRY_COMPARE(shownId(), QString("13"));
+
+        // G104: a view whose open post is not in its list (safe mode hides it) keeps its place.
+        const QString hidden = workspace->newView("bird", true);
+        workspace->storeViewPosts(hidden, {post("31"), post("32")});
+        workspace->chooseView(hidden);
+        workspace->showPost("999");
+        workspace->chooseView(first);
+        QTRY_COMPARE(shownId(), QString("13"));
+        QTRY_VERIFY(viewer()->property("chromeIn").toBool()
+                    && viewer()->property("morphPhase").toString().isEmpty());
+        workspace->chooseView(hidden);
+        QTRY_COMPARE(page->property("posts").toList().first().toMap().value("id").toString(),
+                     QString("31"));
+        QTest::qWait(100); // the viewer reacts to its new list a moment later
+        QCOMPARE(workspace->activeViewMap().value("postId").toString(), QString("999"));
     }
 
     // G55: a search opened from the Saved searches page leaves the blacklisted tags out, as every

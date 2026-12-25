@@ -197,6 +197,15 @@ QStringList unretainedPaths(QSqlDatabase &db, const QStringList &itemIds)
     return paths;
 }
 
+QStringList unheldPaths(QSqlDatabase &db, const QStringList &itemIds)
+{
+    QStringList unheld = itemIds;
+    unheld.removeIf([&db](const QString &id) {
+        return exists(db, QStringLiteral("select 1 from removal_memberships where item_id = ?"), {id});
+    });
+    return unretainedPaths(db, unheld);
+}
+
 void releaseFiles(const QString &root, const QStringList &relativePaths)
 {
     for (const QString &path : relativePaths) {

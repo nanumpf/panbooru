@@ -494,6 +494,70 @@ private slots:
                  QString("a4"));
     }
 
+    // G99: taking back an add is no removal: the open one keeps its hold, also when it holds the
+    // very post, and a post nothing else keeps goes at once.
+    void takeBackLeavesTheOpenRemovalAlone()
+    {
+        TestBackend t;
+        const QString album = createAlbum(t, "Take back");
+        for (const char *id : {"before", "held", "loose"})
+            addItem(t, id, id, "x");
+        sql(t, "insert into favorites (item_id, favorited_at) values ('before', 1), ('held', 1)");
+        const auto takeBack = [&](const QString &id) {
+            return runOn(*t.backend, &AlbumService::takeBackAlbumItem, album, id);
+        };
+        QVERIFY(runOn(*t.backend, &panbooru::backend::library::ItemService::removeFavorites,
+                      QStringList{"before", "held"}).ok);
+        const QString open = scalar(t, "select id from removal_actions").toString();
+        QVERIFY(!open.isEmpty());
+        for (const char *id : {"held", "loose"})
+            QVERIFY(svc::addAlbumItem(svc::be(t), album, QJsonObject{{"itemId", id}}).ok);
+        QVERIFY(takeBack("held").ok);
+        QVERIFY(takeBack("loose").ok);
+        QCOMPARE(takeBack("loose").code, QString("NOT_FOUND"));
+        QCOMPARE(scalar(t, "select count(*) from album_items").toInt(), 0);
+        QCOMPARE(scalar(t, "select id from removal_actions").toString(), open);
+        QCOMPARE(scalar(t, "select count(*) from removal_memberships").toInt(), 2);
+        QCOMPARE(scalar(t, "select group_concat(id) from (select id from saved_items order by id)").toString(),
+                 QString("before,held"));
+        QVERIFY(runOn(*t.backend, &panbooru::backend::library::ItemService::undoRemoval, open).ok);
+        QCOMPARE(scalar(t, "select count(*) from favorites").toInt(), 2);
+    }
+
+    // G100: the face of a cover image whose post is gone is its kept preview. Its tags and rating
+    // are gone too: with a blacklist it counts as a match, and a safe workspace never gets it.
+    void coverFaceOfAGonePost()
+    {
+        TestBackend t;
+        auto *service = t.backend->service<AlbumService>();
+        const QString root = t.backend->paths().root;
+        QDir().mkpath(root + "/originals");
+        const QString album = createAlbum(t, "Gone");
+        QImage image(200, 100, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(root + "/originals/k.png"));
+        addItem(t, "k1", "1", "x", "originals/k.png");
+        QVERIFY(svc::addAlbumItem(svc::be(t), album, QJsonObject{{"itemId", "k1"}}).ok);
+        QVERIFY(svc::albumCover(svc::be(t), album, QJsonObject{{"slots", QJsonArray{"k1", QJsonValue::Null,
+                                                        QJsonValue::Null, QJsonValue::Null}}}).ok);
+        QVERIFY(runOn(*t.backend, &AlbumService::setAlbumShownInSafeMode, album, true).ok);
+        QTRY_VERIFY_WITH_TIMEOUT(service->covers().idle(), 10000);
+        QVERIFY(runOn(*t.backend, &AlbumService::takeBackAlbumItem, album, QString("k1")).ok);
+        QCOMPARE(scalar(t, "select count(*) from saved_items").toInt(), 0);
+        const auto face = [&] {
+            const Result page = svc::listAlbums(svc::be(t));
+            return data(page).value("albums").toArray().first().toObject().value("cover").toObject()
+                .value("slots").toArray().first();
+        };
+        QVERIFY(!face().toObject().value("available").toBool());
+        QCOMPARE(face().toObject().value("src").toString(), QString("/api/library/cover-previews/k1"));
+        QVERIFY(!face().toObject().value("blacklisted").toBool());
+        t.backend->setBlacklist("ws", panbooru::core::BlacklistList{{"gore"}, {}});
+        QVERIFY(face().toObject().value("blacklisted").toBool());
+        t.backend->setSafeMode(true);
+        QVERIFY(face().isNull());
+    }
+
     void previewsOutliveMembership()
     {
         TestBackend t;

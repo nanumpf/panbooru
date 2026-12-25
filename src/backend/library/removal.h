@@ -57,6 +57,10 @@ UndoResult undoRemoval(QSqlDatabase &db, const QString &actionId, qint64 now);
 /// row when nothing else uses it. Returns the media files to delete.
 QStringList unretainedPaths(QSqlDatabase &db, const QStringList &itemIds);
 
+/// As `unretainedPaths`, for memberships that are taken back without a removal of their own: items
+/// the open removal holds stay, so that its undo still finds them.
+QStringList unheldPaths(QSqlDatabase &db, const QStringList &itemIds);
+
 /// Deletes the files (relative paths; absolute or `..` paths are ignored) under `root`.
 void releaseFiles(const QString &root, const QStringList &relativePaths);
 

@@ -4,6 +4,9 @@
 #include "mediatestutil.h"
 #include "svccall.h"
 
+#include "backend/library/albumdeps.h"
+#include "backend/library/removal.h"
+
 #include <QDirIterator>
 #include <QSignalSpy>
 
@@ -938,6 +941,109 @@ private slots:
         QVERIFY2(neverAsked.isEmpty(),
                  qPrintable(QStringLiteral("%1 of %2 originals failed without a request")
                                 .arg(neverAsked.size()).arg(kPosts)));
+    }
+
+    // G99: a quick add taken back while its original is on the way (Ctrl/Cmd+Z right after S).
+    // The post is released at once; its download must not leave a file behind.
+    void takenBackAddLeavesNoFile_data()
+    {
+        QTest::addColumn<QString>("when");
+        QTest::newRow("downloading") << "downloading";
+        QTest::newRow("verifying") << "verifying";
+        // The release is not announced yet: only the recording step can notice it.
+        QTest::newRow("verifying, unannounced") << "unannounced";
+    }
+    void takenBackAddLeavesNoFile()
+    {
+        QFETCH(QString, when);
+        Env env(newDir());
+        auto *jobs = env.svc<JobService>();
+        auto owned = std::make_unique<CancelAfterTransferFetcher>();
+        CancelAfterTransferFetcher *fetcher = owned.get();
+        env.backend->setFetcher(std::move(owned));
+        const QString url = "https://img.example/images/aa/bb/back.png";
+        fetcher->files[url] = png();
+        if (when == "downloading")
+            fetcher->stall.insert(url);
+        const QString item = env.seedItem(url);
+        const auto run = [&](const QString &sql) {
+            env.backend->db().runBlocking([&](QSqlDatabase &c) {
+                QSqlQuery q(c);
+                MUST(q.exec(sql));
+            });
+        };
+        run("insert into albums (id, name, created_at, updated_at) values ('a', 'A', 1, 1)");
+        run("insert into album_items (album_id, item_id, added_at) values ('a', '" + item + "', 1)");
+        env.enqueue(item, url);
+
+        bool taken = false;
+        const auto takeBack = [&] {
+            if (when == "unannounced") {
+                env.backend->db().runBlocking([&](QSqlDatabase &c) {
+                    taken = collection::takeBackAlbumMembership(c, env.backend->paths(), "a", item, 2);
+                });
+                return;
+            }
+            env.svc<AlbumService>()->takeBackAlbumItem("a", item,
+                                                       [&](const Result &r) { taken = r.ok; });
+        };
+        if (when != "downloading")
+            fetcher->afterTransfer = takeBack;
+        jobs->kick();
+        if (when == "downloading") {
+            QVERIFY(waitFor([&] { return jobs->activeCount() == 1; }));
+            takeBack();
+        }
+        QVERIFY(waitFor([&] { return taken; }));
+        QVERIFY(waitFor([&] { return jobs->activeCount() == 0; })); // aborted, not left to finish
+        QCOMPARE(fetcher->downloads, 1);
+        const auto files = [](const QString &folder) {
+            QStringList out;
+            QDirIterator it(folder, QDir::Files, QDirIterator::Subdirectories);
+            while (it.hasNext())
+                out << it.next();
+            return out;
+        };
+        QCOMPARE(files(env.backend->paths().originals()), QStringList());
+        QCOMPARE(files(env.backend->paths().tmp()), QStringList());
+        int rows = -1;
+        env.backend->db().runBlocking([&](QSqlDatabase &c) {
+            QSqlQuery q(c);
+            MUST(q.exec("select (select count(*) from media_objects) + (select count(*) from jobs) "
+                        "+ (select count(*) from saved_items)") && q.next());
+            rows = q.value(0).toInt();
+        });
+        QCOMPARE(rows, 0);
+    }
+
+    // The same file reached by another post stays when the first post is taken back.
+    void takenBackAddKeepsASharedFile()
+    {
+        Env env(newDir());
+        const QByteArray bytes = png();
+        const QString kept = env.seedItem("https://img.example/images/aa/bb/kept.png");
+        env.storeOriginal(kept, bytes, "png");
+        auto *jobs = env.svc<JobService>();
+        auto owned = std::make_unique<CancelAfterTransferFetcher>();
+        CancelAfterTransferFetcher *fetcher = owned.get();
+        env.backend->setFetcher(std::move(owned));
+        const QString url = "https://img.example/images/aa/bb/same.png";
+        fetcher->files[url] = bytes;
+        const QString item = env.seedItem(url);
+        env.enqueue(item, url);
+        bool released = false;
+        fetcher->afterTransfer = [&] {
+            env.backend->db().runBlocking([&](QSqlDatabase &c) {
+                library::releaseFiles(env.backend->paths().root, library::unretainedPaths(c, {item}));
+            });
+            released = true;
+        };
+        jobs->kick();
+        QVERIFY(waitFor([&] { return released && jobs->activeCount() == 0; }));
+        QVERIFY(QFileInfo::exists(env.backend->paths().root + "/" +
+                                  OriginalStore::relativePathFor(sha256(bytes), "png")));
+        QCOMPARE(svc::original(*env.backend, kept).data.toObject().value("original").toString(),
+                 QString("ready"));
     }
 };
 
