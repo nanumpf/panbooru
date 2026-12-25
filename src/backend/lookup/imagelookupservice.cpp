@@ -259,7 +259,7 @@ void ImageLookupService::checkGelbooru()
             if (posts.isEmpty()) {
                 // Only a list that says it is empty counts as "Gelbooru doesn't have it".
                 if (!u.json.toObject().value(QLatin1String("@attributes")).isObject() ||
-                    gelbooru::totalCount(u.json)) {
+                    gelbooru::totalCount(u.json) != 0) {
                     fail(Step::Exact, State::Failed,
                          QStringLiteral("Gelbooru returned an unreadable response"));
                     return;

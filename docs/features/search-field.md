@@ -42,9 +42,10 @@ the viewer tag panel. The sidebar colors a view title by its **first** tag only 
 There is no count while typing. The applied search already gets Gelbooru's total in
 `searchFinished(..., total, ...)`, and the progress pill uses it (§27).
 
-One backend detail matters here: `gelboorunormalize.cpp` `totalCount()` returns `nullopt` for
-`count == 0`. So today "zero matches" looks the same as "no count given". This must change before
-any zero-result signal can work.
+The backend already tells "zero matches" from "no count given": `gelboorunormalize.cpp`
+`totalCount()` returns `0` for a reported zero, and `nullopt` for a missing or invalid count or for a
+zero in a reply that has posts. `SourceService::countOn` and `searchFinished` still give 0 for both,
+so a zero-result signal must not be built on them as they are.
 
 ## Design
 
@@ -206,8 +207,9 @@ gallery shows the quiet **No results**.
 - **`src/core/querytokens.{h,cpp}`** (new): tokenizer and normalizer for the cache key. Vector
   tests in `tests/`.
 - **`src/backend/source/sourceservice`**: `count(query, filters)` returns `{count}`, with the LRU
-  cache, the token bucket, and the `count` `FetchKind` through `SafeFetcher`. `totalCount()` must
-  return `0` for a real zero (keep `nullopt` only for a missing field). The UI never sees the URL.
+  cache, the token bucket, and the `count` `FetchKind` through `SafeFetcher`. `totalCount()`
+  returns `0` for a real zero and `nullopt` for an unknown count: `count` must pass that difference
+  on. The UI never sees the URL.
 - **`src/backend/net/gelboorufetcher`**: a third backoff lane for counts.
 - **`src/app/sourcecontroller`**: `count(query, filters) -> token; countFinished(token, ok, count)`.
   Plus `culprit(query, filters)`, which runs the leave-one-out sequence in the backend and answers
@@ -255,5 +257,5 @@ Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is
 | Phase | Scope | Agent | Owner | Risk |
 |---|---|---|---|---|
 | 1. Colors | Tokenizer and vectors, category map, `TextEdit` switch, highlighter | Done | | |
-| 2. Count | `totalCount` zero fix, `SourceService::count` with cache, bucket and lane, field slot and states | S | Q1, Q4; light feel | `live` |
+| 2. Count | `SourceService::count` with cache, bucket and lane, field slot and states | S | Q1, Q4; light feel | `live` |
 | 3. Zero hints | Unknown-tag culprit with suggestion, tooltip, autocomplete *Did you mean* row; then conflicts via leave-one-out and the filter case | M | Q2, Q5; light feel | `live` |

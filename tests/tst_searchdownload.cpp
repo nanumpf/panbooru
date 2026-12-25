@@ -2119,6 +2119,41 @@ private slots:
         QCOMPARE(viewOf(*b, id).value("total").toInt(), 250);
     }
 
+    void searchWithoutPostsHasATotalOfZero()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 0;
+        install(*b, up);
+        const QString id = create(*b, request(m_out.path() + "/none"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(viewOf(*b, id).value("total").toInt(-1), 0);
+    }
+
+    // A booru that claims a count of 0 next to its posts: all of them come, the total is unknown.
+    void postsWithACountOfZeroAreDownloaded()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.host = "safebooru.org";
+        up.total = 130; // two batches
+        FakeFetcher *fake = install(*b, up);
+        fake->handler = [&up](const QUrlQuery &q) {
+            static const QRegularExpression count(QStringLiteral("<posts count=\"\\d+\""));
+            return std::optional<QByteArray>(QString::fromUtf8(up.answer(q))
+                                                 .replace(count, QStringLiteral("<posts count=\"0\""))
+                                                 .toUtf8());
+        };
+        const QString folder = m_out.path() + "/claims-none";
+        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 30000);
+        QCOMPARE(mediaFiles(folder).size(), 130);
+        QVERIFY(!viewOf(*b, id).contains("total"));
+    }
+
     void unwritableFolderFails()
     {
         jobstest::DataDir data;

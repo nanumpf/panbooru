@@ -413,7 +413,8 @@ void CollectionImportService::runRemotePage(const ImportRow &row, Done done)
                                   metas.append(meta);
                           }
                           std::optional<qint64> total = reportedCount(u.json);
-                          if (!total)
+                          // A 0 after the first page only says that the list ended.
+                          if (!total || (*total == 0 && row.pageCursor > 0))
                               total = row.total;
                           const qint64 seen = qint64(row.pageCursor + 1) * kImportPageLimit;
                           const qsizetype read = other ? page.size() : posts.size();
