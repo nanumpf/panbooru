@@ -16,10 +16,11 @@
 
 using namespace panbooru::core;
 
-/// One shared posted-window lookup on one booru. `done` with no `result` never stays in the
-/// cache.
+/// One shared posted-window lookup on one booru. `done` with no `result`, or with a To day that
+/// isn't over yet (no `toId`), never stays in the cache.
 struct ExploreSearch::WindowEntry {
     QString key;
+    bool toDay = false; // a To day is looked up
     bool done = false;
     std::optional<SearchFilters> result; // only fromId / toId are meaningful
     Failure failure;                     // when the lookup failed
@@ -260,6 +261,7 @@ void ExploreSearch::resolveWindow(const Filters &f, WindowHandler handler)
     if (!entry && m_source) {
         entry = std::make_shared<WindowEntry>();
         entry->key = key;
+        entry->toDay = !f.postedTo.isEmpty();
         m_windows.insert(key, entry);
         m_bounds.insert(m_source->dateBounds(f.postedFrom, f.postedTo, f.booru), entry);
     }
@@ -291,9 +293,9 @@ void ExploreSearch::onDateBoundsFinished(int token, bool ok, const QVariantMap &
         entry->result = window;
     } else {
         entry->failure = {code, bounds.value("retryAfterMs").toLongLong()};
-        if (m_windows.value(entry->key) == entry)
-            m_windows.remove(entry->key);
     }
+    if ((!ok || (entry->toDay && !entry->result->toId)) && m_windows.value(entry->key) == entry)
+        m_windows.remove(entry->key);
     const QList<WindowHandler> waiters = std::exchange(entry->waiters, {});
     for (const WindowHandler &waiter : waiters)
         waiter(entry->result.has_value(), entry->result.value_or(Filters{}), entry->failure);
@@ -431,7 +433,7 @@ void ExploreSearch::load(const QString &viewId, const QString &query, const QVar
             full.fromId = window.fromId;
         if (window.toId)
             full.toId = window.toId;
-        if (f.dated() && window.resolved() && m_workspace)
+        if (f.dated() && (window.fromId || window.toId) && m_workspace)
             m_workspace->setApplied(viewId, appliedMap(query, full, blacklist.list, blacklist.off));
         const QString tags = upstreamQuery(query, full);
         if (m_workspace) {
@@ -491,6 +493,9 @@ bool ExploreSearch::adopt(const QString &viewId)
     m_viewId = viewId;
     m_paging = false;
     m_loading = false;
+    m_resolvingDates = false;
+    m_resolvingFrom.clear();
+    m_resolvingTo.clear();
     m_error.clear();
     m_errorCode.clear();
     m_batchError.clear();
@@ -533,18 +538,50 @@ void ExploreSearch::fetchMore()
 {
     if (!m_workspace)
         return;
+    const QString viewId = m_workspace->activeId();
+    const QString tags = m_workspace->resultTagsFor(viewId);
+    m_paging = true;
+    m_rateLimitTimer.stop();
+    m_batchError.clear();
+    changed();
+    if (!tags.isEmpty()) {
+        fetchNext(tags);
+        return;
+    }
+    // Restored posts. Their search may have run before its To day was over: that end is looked up
+    // now, or posts of later days would follow.
+    const QVariantMap view = m_workspace->activeViewMap();
+    const Filters f = viewFilters(view);
+    const QPointer<ExploreSearch> self(this);
+    resolveWindow(f, [self, this, id = m_requestId, viewId, query = view.value("query").toString(),
+                      f](bool resolved, const Filters &window, const Failure &failure) {
+        if (!self || id != m_requestId || !m_workspace || m_workspace->activeId() != viewId)
+            return;
+        if (!resolved) {
+            m_paging = false;
+            m_lastPageAt = nowMs();
+            m_batchError = failureText(failure, f.booru, tr("Could not load more results"));
+            changed();
+            return;
+        }
+        Filters full = f;
+        if (window.fromId)
+            full.fromId = window.fromId;
+        if (window.toId)
+            full.toId = window.toId;
+        const QString tags = upstreamQuery(query, full);
+        m_workspace->rememberResultTags(viewId, tags);
+        fetchNext(tags);
+    });
+}
+
+void ExploreSearch::fetchNext(const QString &tags)
+{
     const int id = m_requestId;
     const QString viewId = m_workspace->activeId();
     const QVariantMap view = m_workspace->activeViewMap();
     const Filters f = viewFilters(view);
     const int page = m_workspace->resultPage(viewId, int(m_posts.size()), explorePageSize);
-    QString tags = m_workspace->resultTagsFor(viewId);
-    if (tags.isEmpty())
-        tags = upstreamQuery(view.value("query").toString(), f);
-    m_paging = true;
-    m_rateLimitTimer.stop();
-    m_batchError.clear();
-    changed();
     const BlacklistList blacklist = viewBlacklist(view).sent();
     fetchPage(tags, page, f, blacklist,
               [this, id, viewId, page, booru = f.booru](bool ok, const QVariantList &list, double total,

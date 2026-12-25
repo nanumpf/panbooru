@@ -220,6 +220,49 @@ class TstExploreSearch : public QObject
         return out;
     }
 
+    // Post id 1000 + n was uploaded n hours after 1 May 2024, up to 9 May.
+    static constexpr int kFirst = 1000;
+    static constexpr int kLast = kFirst + 200;
+    static FakeResponse hourlyPosts(const FakeRequest &r)
+    {
+        const QDateTime epoch(QDate(2024, 5, 1), QTime(0, 0), QTimeZone::systemTimeZone());
+        static const QJsonObject sample = samplePost();
+        const QUrlQuery query(QUrl(QString::fromUtf8(r.target)).query());
+        if (query.queryItemValue("s") != "post")
+            return FakeResponse::json(200, "[]");
+        int low = kFirst;
+        int high = kLast;
+        bool ascending = false;
+        for (const QString &tag : FakeSite::tagsOf(r).split(' ', Qt::SkipEmptyParts)) {
+            if (tag.startsWith("id:>="))
+                low = std::max(low, tag.mid(5).toInt());
+            else if (tag.startsWith("id:<"))
+                high = std::min(high, tag.mid(4).toInt() - 1);
+            else if (tag == "sort:id:asc")
+                ascending = true;
+        }
+        const int limit = query.queryItemValue("limit").toInt();
+        const int skip = query.queryItemValue("pid").toInt() * limit;
+        QJsonArray posts;
+        for (int i = skip; i < skip + limit && low + i <= high; ++i) {
+            const int id = ascending ? low + i : high - i;
+            const QDateTime at = epoch.addSecs((id - kFirst) * 3600).toUTC();
+            const QString md5 = QStringLiteral("%1").arg(id, 32, 10, QLatin1Char('0'));
+            QJsonObject p = sample;
+            p.insert("id", id);
+            p.insert("md5", md5);
+            p.insert("image", md5 + ".jpg");
+            p.insert("created_at",
+                     QLocale::c().toString(at, "ddd MMM dd HH:mm:ss +0000 yyyy"));
+            posts.append(p);
+        }
+        QJsonObject root{{"@attributes", QJsonObject{{"limit", limit}, {"offset", skip},
+                                                     {"count", std::max(0, high - low + 1)}}}};
+        if (!posts.isEmpty())
+            root.insert("post", posts);
+        return FakeResponse::json(200, QJsonDocument(root).toJson(QJsonDocument::Compact));
+    }
+
 private slots:
     void initTestCase()
     {
@@ -241,7 +284,7 @@ private slots:
         QCOMPARE(core::mediaTag({}), QString());
         QCOMPARE(core::mediaTag({"Videos"}), QString("video"));
         QCOMPARE(core::mediaTag({"Animated images"}), QString("animated"));
-        QCOMPARE(core::mediaTag({"Animated images", "Videos"}), QString());
+        QCOMPARE(core::mediaTag({"Animated images", "Videos"}), QString("{animated ~ video}"));
         QCOMPARE(core::mediaTag({"Images"}), QString("-video -animated"));
         QCOMPARE(core::mediaTag({"Images", "Videos"}), QString("-animated"));
         QCOMPARE(core::mediaTag({"Images", "Animated images"}), QString("-video"));
@@ -1613,47 +1656,7 @@ private slots:
     // ends with the day it names.
     void rangeThatEndedTodayKeepsItsEnd()
     {
-        // Post id 1000 + n was uploaded n hours after 1 May 2024, up to 9 May.
-        constexpr int kFirst = 1000;
-        constexpr int kLast = kFirst + 200;
-        const QDateTime epoch(QDate(2024, 5, 1), QTime(0, 0), QTimeZone::systemTimeZone());
-        static const QJsonObject sample = samplePost();
-        Fixture fx([&](const FakeRequest &r) {
-            const QUrlQuery query(QUrl(QString::fromUtf8(r.target)).query());
-            if (query.queryItemValue("s") != "post")
-                return FakeResponse::json(200, "[]");
-            int low = kFirst;
-            int high = kLast;
-            bool ascending = false;
-            for (const QString &tag : FakeSite::tagsOf(r).split(' ', Qt::SkipEmptyParts)) {
-                if (tag.startsWith("id:>="))
-                    low = std::max(low, tag.mid(5).toInt());
-                else if (tag.startsWith("id:<"))
-                    high = std::min(high, tag.mid(4).toInt() - 1);
-                else if (tag == "sort:id:asc")
-                    ascending = true;
-            }
-            const int limit = query.queryItemValue("limit").toInt();
-            const int skip = query.queryItemValue("pid").toInt() * limit;
-            QJsonArray posts;
-            for (int i = skip; i < skip + limit && low + i <= high; ++i) {
-                const int id = ascending ? low + i : high - i;
-                const QDateTime at = epoch.addSecs((id - kFirst) * 3600).toUTC();
-                const QString md5 = QStringLiteral("%1").arg(id, 32, 10, QLatin1Char('0'));
-                QJsonObject p = sample;
-                p.insert("id", id);
-                p.insert("md5", md5);
-                p.insert("image", md5 + ".jpg");
-                p.insert("created_at",
-                         QLocale::c().toString(at, "ddd MMM dd HH:mm:ss +0000 yyyy"));
-                posts.append(p);
-            }
-            QJsonObject root{{"@attributes", QJsonObject{{"limit", limit}, {"offset", skip},
-                                                         {"count", std::max(0, high - low + 1)}}}};
-            if (!posts.isEmpty())
-                root.insert("post", posts);
-            return FakeResponse::json(200, QJsonDocument(root).toJson(QJsonDocument::Compact));
-        });
+        Fixture fx(hourlyPosts);
         QVERIFY(fx.openWorkspace());
         const QString view = fx.workspace.activeId();
         fx.workspace.replaceTag("cat");
@@ -1678,6 +1681,33 @@ private slots:
         // The newest post of 2 May comes first, not the newest of all.
         QCOMPARE(fx.search.posts().first().toMap().value("id").toString(),
                  QString::number(kFirst + 47));
+    }
+
+    // G46: so do the posts a later session restores: what "more" adds is still in the range.
+    void restoredRangeThatEndedTodayKeepsItsEnd()
+    {
+        Fixture fx(hourlyPosts);
+        QVERIFY(fx.openWorkspace());
+        const QString view = fx.workspace.activeId();
+        fx.workspace.replaceTag("cat");
+        core::SearchFilters f = core::defaultSearchFilters();
+        f.postedFrom = "2024-05-01";
+        f.postedTo = "2024-05-02";
+        f.fromId = kFirst;
+        fx.workspace.setApplied(view, core::appliedMap("cat", f));
+        QVariantList stored;
+        for (int id = kFirst + 47; id > kFirst + 47 - core::explorePageSize; --id)
+            stored.append(QVariantMap{{"id", QString::number(id)}, {"rating", "general"}});
+        fx.workspace.storePosts(stored);
+        QVERIFY(fx.search.adopt(view));
+
+        fx.search.loadMore();
+        QVERIFY(fx.waitIdle(20'000));
+        QCOMPARE(fx.search.batchError(), QString());
+        const QVariantList posts = fx.search.posts();
+        QCOMPARE(posts.size(), 2 * core::explorePageSize);
+        for (int i = 0; i < posts.size(); ++i)
+            QCOMPARE(posts.at(i).toMap().value("id").toString(), QString::number(kFirst + 47 - i));
     }
 
     // G47: a dated search left while its days were looked up doesn't show that lookup in the view
