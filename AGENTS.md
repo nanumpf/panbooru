@@ -41,6 +41,8 @@ Agents: use it for every full build or test run, so the owner can follow along. 
 background, and at the start open the page in the thread's browser tab if it is not open yet (T3 Code:
 `preview_open` with port 8766). Leave the tab open. The time left comes from earlier runs, so it is off
 while several agents build at once. Runs started with `cmake` or `ctest` directly don't appear.
+`check` and `tools/dev/reload` wait for each other's builds in the same folder. `cmake --build` does not:
+don't run it next to them, two builds at once damage Ninja's records and it rebuilds too much from then on.
 Arguments after `--` go to ctest: `tools/dev/check dev -- -R '^albums$'`. The page's code is in
 `tools/dev/progress/`.
 

@@ -1,6 +1,8 @@
 """tools/dev/check: runs the build and the tests and records their progress for the page."""
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import http.client
 import json
 import os
@@ -17,6 +19,7 @@ import estimate
 import parse
 
 JOBS = os.cpu_count() or 4
+APP_ONLY = "app only"
 
 
 class Stopped(Exception):
@@ -78,6 +81,7 @@ class Run:
             "branch": common.git("branch", "--show-current"),
             "label": label,
             "status": "running",
+            "waiting": False,
             "started": now,
             "updated": now,
             "finished": None,
@@ -96,7 +100,11 @@ class Run:
         self.ended = threading.Event()
         self.folder.mkdir(parents=True, exist_ok=True)
         self.build.mkdir(parents=True, exist_ok=True)
-        self.log = (self.build / "check.log").open("w", encoding="utf-8")
+        # A new file, not an emptied one: an earlier run may still be writing the old one.
+        log = self.build / ("reload.log" if label == APP_ONLY else "check.log")
+        log.unlink(missing_ok=True)
+        self.log = log.open("w", encoding="utf-8")
+        self.lock_file = (self.build / ".build-lock").open("w")
         common.prune(self.folder, self.record)
         self.save()
         self.writer = threading.Thread(target=self._keep_saving, daemon=True)
@@ -140,12 +148,13 @@ class Run:
             self.record["step"] = ""
         self.save()
 
-    def execute(self, command: list[str], feed, env: dict | None = None) -> int:
+    def execute(self, command: list[str], feed, env: dict | None = None,
+                pass_fds: tuple = ()) -> int:
         """Runs a command, handing each output line to `feed` under the lock."""
         self.child = subprocess.Popen(
             command, cwd=common.ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-            env={**os.environ, **(env or {})})
+            env={**os.environ, **(env or {})}, pass_fds=pass_fds)
         for line in self.child.stdout:
             line = parse.ANSI.sub("", line.rstrip("\r\n"))
             self.log.write(line + "\n")
@@ -155,18 +164,40 @@ class Run:
         self.log.flush()
         return code
 
-    def finish(self, status: str) -> None:
+    @contextlib.contextmanager
+    def only_build(self, report: Reporter):
+        """Waits until no other run builds in this folder: two Ninjas there damage its records."""
+        try:
+            fcntl.flock(self.lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.record["waiting"] = True
+            self.save()
+            report.say("Waiting", "for another build in this folder")
+            fcntl.flock(self.lock_file, fcntl.LOCK_EX)
+            self.record["waiting"] = False
+            self.save()
+        try:
+            yield
+        finally:
+            self.end_child()  # when stopped: the next build starts after this one has ended
+            fcntl.flock(self.lock_file, fcntl.LOCK_UN)
+
+    def end_child(self) -> None:
         if self.child and self.child.poll() is None:
             self.child.terminate()
             try:
                 self.child.wait(5)
             except subprocess.TimeoutExpired:
                 self.child.kill()
+                self.child.wait()
+
+    def finish(self, status: str) -> None:
+        self.end_child()
         self.ended.set()
         self.writer.join()
         with self.lock:
             self.refresh = lambda: None
-            self.record.update(status=status, finished=time.time())
+            self.record.update(status=status, waiting=False, finished=time.time())
         self.save()
         self.log.close()
 
@@ -200,13 +231,16 @@ class Reporter:
 def configure(run: Run, report: Reporter) -> bool:
     phase = run.begin("Configure", lambda: None)
     lines: list[str] = []
-    code = run.execute(["cmake", "--preset", run.preset], lines.append)
+    code = run.execute(["cmake", "--preset", run.preset], lines.append,
+                       pass_fds=(run.lock_file.fileno(),))
     if code:
         failure = {"name": "CMake", "reason": "did not configure", "output": ""}
         for line in lines:
             parse.add_output(failure, line)
         run.record["failures"].append(failure)
         report.failure(failure)
+        if report.quiet:
+            print("\n".join(lines))
     run.end(phase, code == 0)
     return code == 0
 
@@ -247,9 +281,10 @@ def build(run: Run, report: Reporter, target: str | None) -> bool:
     command = ["cmake", "--build", "--preset", run.preset]
     if target:
         command += ["--target", target]
-    code = run.execute(command, feed, {"NINJA_STATUS": ninja_status(run.build)})
+    code = run.execute(command, feed, {"NINJA_STATUS": ninja_status(run.build)},
+                       pass_fds=(run.lock_file.fileno(),))  # held on if this runner is killed
     if code and not output.failures:
-        failure = {"name": "Build", "reason": f"exit status {code}, see check.log", "output": ""}
+        failure = {"name": "Build", "reason": f"exit status {code}, see {Path(run.log.name).name}", "output": ""}
         run.record["failures"].append(failure)
         report.failure(failure)
     run.end(phase, code == 0)
@@ -311,7 +346,7 @@ def test(run: Run, report: Reporter, args: list[str]) -> bool:
     run.refresh = refresh
     code = run.execute(["ctest", "--preset", run.preset, *args], feed)
     if code and not output.failures:
-        failure = {"name": "CTest", "reason": f"exit status {code}, see check.log", "output": ""}
+        failure = {"name": "CTest", "reason": f"exit status {code}, see {Path(run.log.name).name}", "output": ""}
         run.record["failures"].append(failure)
         report.failure(failure)
     run.end(phase, code == 0)
@@ -370,8 +405,11 @@ def main(argv: list[str], usage: str) -> int:
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, stop)
     report = Reporter(quiet=app_only)
-    phases = ["Build"] if app_only else ["Configure", "Build", "Tests"]
-    label = "app only" if app_only else preset + (" (some tests)" if extra else "")
+    new = not (common.ROOT / "build" / preset / "build.ninja").exists()
+    phases = ["Configure", "Build", "Tests"]
+    if app_only:
+        phases = ["Configure", "Build"] if new else ["Build"]
+    label = APP_ONLY if app_only else preset + (" (some tests)" if extra else "")
     run = Run(preset, label, phases)
     status = "stopped"
     try:
@@ -380,14 +418,17 @@ def main(argv: list[str], usage: str) -> int:
         else:
             report.say("Page", f"not available: port {common.port()} is taken")
         if app_only:
-            ok = build(run, report, "panbooru")
+            with run.only_build(report):
+                ok = (not new or configure(run, report)) and build(run, report, "panbooru")
         else:
-            ok = configure(run, report)
-            if ok:
-                names, _, _ = plan_tests(run, extra)
-                report.say("Plan", f"build, then {len(names)} tests "
-                                   f"({about(run.phase('Tests')['left'])})")
-                ok = build(run, report, None) and test(run, report, extra)
+            with run.only_build(report):
+                ok = configure(run, report)
+                if ok:
+                    names, _, _ = plan_tests(run, extra)
+                    report.say("Plan", f"build, then {len(names)} tests "
+                                       f"({about(run.phase('Tests')['left'])})")
+                    ok = build(run, report, None)
+            ok = ok and test(run, report, extra)
         status = "passed" if ok else "failed"
     except Stopped:
         print("check: stopped", file=sys.stderr)

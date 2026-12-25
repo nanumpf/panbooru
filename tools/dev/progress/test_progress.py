@@ -155,32 +155,79 @@ class Records(unittest.TestCase):
         self.assertEqual(get("/api/runs", "evil.example")[0], 403)
 
 
-class Terminating(unittest.TestCase):
+class Running(unittest.TestCase):
+    """Runs tools/dev/check in an empty folder with a cmake that notes its pid and sleeps."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+        self.child = self.folder / "child"
+        fake = self.folder / "bin/cmake"
+        fake.parent.mkdir()
+        fake.write_text(f"#!/bin/sh\necho $$ > {self.child}\nexec sleep 60\n")
+        fake.chmod(0o755)
+
+    def start(self, *args):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import common, runner; "
+                "from pathlib import Path; common.ROOT = Path(sys.argv[2]); "
+                "runner.ensure_server = lambda: False; sys.exit(runner.main(sys.argv[3:], ''))")
+        process = subprocess.Popen(
+            [sys.executable, "-B", "-c", code, str(Path(__file__).parent), str(self.folder), *args],
+            env={**os.environ, "PATH": f"{self.folder}/bin:{os.environ['PATH']}",
+                 "PANBOORU_PROGRESS_DIR": f"{self.folder}/records"},
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process
+
+    def runs(self):
+        return common.visible_runs(self.folder / "records")
+
+    def wait_for(self, condition):
+        deadline = time.time() + 20
+        while not condition():
+            self.assertLess(time.time(), deadline, "timed out")
+            time.sleep(0.05)
+
+    def cmake_started(self):
+        return self.child.exists() and self.child.read_text().strip()
+
     def test_terminated_run_says_stopped_and_ends_its_child(self):
-        with tempfile.TemporaryDirectory() as folder:
-            tools = Path(folder, "bin")
-            tools.mkdir()
-            fake = tools / "cmake"
-            fake.write_text(f"#!/bin/sh\necho $$ > {folder}/child\nexec sleep 60\n")
-            fake.chmod(0o755)
-            code = ("import sys; sys.path.insert(0, sys.argv[1]); import common, runner; "
-                    "from pathlib import Path; common.ROOT = Path(sys.argv[2]); "
-                    "runner.ensure_server = lambda: False; sys.exit(runner.main([], ''))")
-            process = subprocess.Popen(
-                [sys.executable, "-B", "-c", code, str(Path(__file__).parent), folder],
-                env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}",
-                     "PANBOORU_PROGRESS_DIR": f"{folder}/records"},
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            child = Path(folder, "child")
-            deadline = time.time() + 20
-            while not (child.exists() and child.read_text().strip()) and time.time() < deadline:
-                time.sleep(0.05)
-            process.send_signal(signal.SIGTERM)
-            self.assertEqual(process.wait(20), 130)
-            runs = common.visible_runs(Path(folder, "records"))
-            self.assertEqual([r["status"] for r in runs], ["stopped"])
-            with self.assertRaises(ProcessLookupError):
-                os.kill(int(child.read_text()), 0)
+        process = self.start()
+        self.wait_for(self.cmake_started)
+        process.send_signal(signal.SIGTERM)
+        self.assertEqual(process.wait(20), 130)
+        self.assertEqual([r["status"] for r in self.runs()], ["stopped"])
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(self.child.read_text()), 0)
+
+    def test_builds_in_one_folder_wait_for_each_other(self):
+        first = self.start()
+        self.wait_for(self.cmake_started)
+        self.child.unlink()
+        second = self.start("--app")
+        self.wait_for(lambda: any(r["waiting"] for r in self.runs()))
+        time.sleep(0.5)
+        self.assertFalse(self.child.exists())
+        self.assertEqual({r["label"]: r["waiting"] for r in self.runs()},
+                         {"dev": False, "app only": True})
+        first.send_signal(signal.SIGTERM)
+        self.wait_for(self.cmake_started)
+        self.wait_for(lambda: not any(r["waiting"] for r in self.runs()))
+        second.send_signal(signal.SIGTERM)
+        self.assertEqual(second.wait(20), 130)
+
+    def test_other_folders_and_stopped_waiters(self):
+        self.start()
+        self.wait_for(self.cmake_started)
+        waiter = self.start("--app")
+        self.wait_for(lambda: any(r["waiting"] for r in self.runs()))
+        waiter.send_signal(signal.SIGTERM)
+        self.assertEqual(waiter.wait(20), 130)
+        self.child.unlink()
+        self.start("asan")
+        self.wait_for(self.cmake_started)  # another build folder: no waiting
 
 
 if __name__ == "__main__":

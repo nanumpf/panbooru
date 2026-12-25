@@ -35,4 +35,7 @@ Not included: notifications, charts of earlier runs, CI runs.
 - Build time left is Ninja's own estimate (1.12 or newer). A new worktree has no history, so it is
   computed from the main checkout's Ninja log.
 - Test time left spreads CTest's recorded averages over the preset's jobs, longest first.
+- Runs in one build folder take a lock (`.build-lock`) while they configure and build, so `check` and
+  `reload` wait for each other and the page says so. Two Ninjas in one folder damage `.ninja_deps`,
+  after which it rebuilds hundreds of steps every time. Tests run outside the lock.
 - Python 3.9 or newer, standard library only. Without `python3`, `reload` builds as before.

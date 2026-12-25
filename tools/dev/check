@@ -9,7 +9,8 @@
 The page shows the runs of the main checkout and of every worktree. Its server starts with the
 first run, accepts connections from this computer only, and quits after an hour without a run or
 an open page. PANBOORU_PROGRESS_PORT moves it. The full output of a run is in
-build/<preset>/check.log. Exit status is non-zero when the build or a test fails.
+build/<preset>/check.log (--app: reload.log). Runs in one build folder wait for each other's builds,
+not for their tests. Exit status is non-zero when the build or a test fails.
 """
 import sys
 from pathlib import Path

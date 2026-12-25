@@ -117,6 +117,7 @@
 			? el("span", "soft", `${run.label}, started ${when(run.started)}, ${clock(now - run.started)} so far`)
 			: el("span", "soft", el("span", run.status, `${run.status} after ${clock(run.finished - run.started)}`), `, ${run.label}, ${when(run.finished)}`);
 		const rows = [el("div", "title", el("h2", "", name), state)];
+		if (running && run.waiting) rows.push(el("div", "phase slow", "Waiting for another build in this folder"));
 		for (const phase of run.phases) rows.push(phaseRow(phase, run, now));
 		if (running && run.running.length)
 			rows.push(el("div", "now", ...[...run.running].sort((a, b) => a.started - b.started).map(t => testRow(t, now))));
