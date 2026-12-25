@@ -4,11 +4,14 @@
 
 #include "phonescene.h"
 #include "backend/jobs/originalstore.h"
+#include "springvalue.h"
 #include "viewerlogic.h"
 
 #include <QClipboard>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
+#include <QSignalSpy>
 
 #include <QQmlExtensionPlugin>
 
@@ -204,6 +207,44 @@ private slots:
         ViewerScene scene(5);
         scene.swipe({300, 460}, {80, 460});
         QTRY_COMPARE(scene.index(), 6);
+    }
+
+    // G77b: a video that starts loading again (it stalls, or is tried again) just before the slide
+    // to the next post lands: the landing must not happen inside that change, or the stage takes the
+    // picture it lands on for one that never finishes loading.
+    void videoWaitsAsTheSwipeLands()
+    {
+        ViewerScene scene(5);
+        auto *stage = scene.viewer()->property("stage").value<QObject *>();
+        auto *surface = stage->property("videoSurface").value<QObject *>();
+        QTRY_VERIFY(surface->property("resolved").toBool());
+        // Not loading, whatever this machine's player makes of the file: its download failed.
+        QMetaObject::invokeMethod(stage->property("player").value<QObject *>(), "unload");
+        surface->setProperty("_loadFailed", true);
+        QVERIFY(!stage->property("loading").toBool());
+
+        scene.swipe({300, 460}, {80, 460}, 500); // slowly: the slide lasts more than a few frames
+        SpringValue *slide = nullptr;
+        for (SpringValue *spring : scene.viewer()->findChildren<SpringValue *>()) {
+            if (spring->running())
+                slide = spring;
+        }
+        QVERIFY(slide);
+        QVERIFY(QSignalSpy(slide, &SpringValue::valueChanged).wait()); // its first frame
+        // Up to where the next frame, however short, lands it (at 4 px). No event is processed, so
+        // that frame stays due.
+        QElapsedTimer sinceFrame;
+        sinceFrame.start();
+        while (qAbs(slide->target() - slide->value()) > 4.02)
+            slide->advance(0.0001);
+        while (sinceFrame.elapsed() < 2) { } // the frame clock counts whole milliseconds
+        QCOMPARE(scene.index(), 5);
+        surface->setProperty("_loadFailed", false); // as a retry does
+
+        QTRY_COMPARE(scene.index(), 6);
+        QTRY_VERIFY(stage->property("ready").toBool());
+        QTRY_VERIFY(!stage->property("loading").toBool());
+        QVERIFY(!scene.viewer()->property("showSpinner").toBool());
     }
 
     void swipeDownCloses()

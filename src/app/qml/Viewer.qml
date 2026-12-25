@@ -1495,13 +1495,20 @@ FocusScope {
     // Loading ring and failed-load retry.
     Timer { id: spinDelay; interval: 220; onTriggered: root.showSpinner = true }
     property bool showSpinner: false
+    function _armSpinner() {
+        if (_alive && stage.loading)
+            spinDelay.restart();
+    }
     Connections {
         target: stage
         // The first image starts out loading, so no change fires for it: arm the delay here too.
         Component.onCompleted: if (stage.loading) spinDelay.restart()
         function onLoadingChanged() {
+            // Later: starting a timer advances every running animation at once. A swipe's slide could
+            // land right here and switch the post while the stage is still updating `loading`,
+            // which would then stay true.
             if (stage.loading)
-                spinDelay.restart();
+                Qt.callLater(root._armSpinner);
             else {
                 spinDelay.stop();
                 root.showSpinner = false;
