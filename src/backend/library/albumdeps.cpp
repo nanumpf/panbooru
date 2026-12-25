@@ -74,6 +74,13 @@ QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QStr
     return out;
 }
 
+bool inAlbum(QSqlDatabase &db, const QString &albumId, const QString &itemId)
+{
+    return exec(db, "select 1 from album_items where album_id = ? and item_id = ?",
+                {albumId, itemId})
+        .next();
+}
+
 QStringList removeAlbumMemberships(QSqlDatabase &db, const DataPaths &paths, const QString &albumId,
                                    const QStringList &itemIds, qint64 now)
 {
@@ -196,6 +203,8 @@ AlbumSave saveAlbumItem(QSqlDatabase &db, const QJsonObject &body, const QString
                                       "insert into album_items (album_id, item_id, added_at) values "
                                       "(?, ?, ?) on conflict (album_id, item_id) do nothing",
                                       {albumId, request.itemId, now});
+            if (failed(inserted))
+                return {Result::notStored(), false};
             const bool added = inserted.numRowsAffected() > 0;
             if (added)
                 exec(db, "update albums set updated_at = ? where id = ?", {now, albumId});
@@ -208,11 +217,11 @@ AlbumSave saveAlbumItem(QSqlDatabase &db, const QJsonObject &body, const QString
         // Purged since the post was shown: saved again below.
     }
     library::PostMetadata metadata;
-    if (!library::resolveSaveRequest(db, request, &metadata))
+    if (!library::resolveSaveRequest(db, request, &metadata) || !library::validMetadata(metadata))
         return {Result::badRequest(QStringLiteral("Post metadata is invalid")), false};
     const library::SaveResult saved = library::saveAlbumMembership(db, metadata, albumId, now);
     if (!saved.ok)
-        return {Result::badRequest(QStringLiteral("Post metadata is invalid")), false};
+        return {Result::notStored(), false};
     library::restartOriginal(db, saved.itemId, request.copyUrl);
     return {Result::success(QJsonObject{{"itemId", saved.itemId},
                                         {"membership", saved.membership},

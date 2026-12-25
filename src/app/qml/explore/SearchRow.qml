@@ -352,11 +352,11 @@ Item {
         if (names.length === 0)
             return;
         const forBooru = tagBooru;
-        categoryLookup(names.slice(0, 50), function (found) {
+        categoryLookup(names.slice(0, 50), function (found, unanswered) {
             if (!root || !found)
                 return;   // gone, or failed: the next search or edit asks again
             const next = Object.assign({}, root.categoryCache[forBooru] || {});
-            for (const n of names.slice(0, 50))
+            for (const n of names.slice(0, 50).filter(n => (unanswered || []).indexOf(n) < 0))
                 next[n] = found[n] || "unknown";
             root.learnCategories(forBooru, next);
         });

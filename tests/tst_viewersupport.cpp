@@ -13,8 +13,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QSqlQuery>
 #include <QUrlQuery>
 #include <QtTest>
+#include <utility>
 
 using namespace panbooru::backend;
 
@@ -154,6 +156,63 @@ private slots:
         QCOMPARE(meta(viewer, "ann", "rule34.xxx:9").value("count").toDouble(), 3.0);
         QCOMPARE(server.requests().size(), 1);
         QCOMPARE(queryOf(server.requests().at(0)).queryItemValue("id"), QString("9"));
+    }
+
+    // G145: a lookup that failed for some names says so. Those are asked again at the next post,
+    // also when others of the post's tags were already known.
+    void tagsOfAFailedLookupAreAskedAgain_data()
+    {
+        QTest::addColumn<QString>("booru");
+        QTest::addColumn<QString>("post");
+        QTest::newRow("gelbooru") << "gelbooru" << "15358368";
+        QTest::newRow("safebooru") << "safebooru.org" << "safebooru.org:7000100";
+    }
+
+    void tagsOfAFailedLookupAreAskedAgain()
+    {
+        QFETCH(QString, booru);
+        QFETCH(QString, post);
+        TestBackend tb;
+        // The first request fails; from then on "ann" is an artist.
+        bool failed = false;
+        FakeHttpServer server([&failed](const FakeRequest &r) {
+            if (!std::exchange(failed, true))
+                return FakeResponse::json(500, "");
+            if (queryOf(r).hasQueryItem("json"))
+                return FakeResponse::json(200, R"({"@attributes":{"count":1},"tag":[{"id":1,)"
+                                               R"("name":"ann","type":1,"count":3,"ambiguous":0}]})");
+            FakeResponse xml;
+            xml.add("Content-Type", "text/xml");
+            xml.body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><tags type=\"array\"><tag type=\"1\" "
+                       "count=\"3\" name=\"ann\" ambiguous=\"false\" id=\"1\"/></tags>";
+            return xml;
+        });
+        auto *fetcher = qobject_cast<GelbooruFetcher *>(tb.backend->fetcher());
+        fetcher->setBackoff(1, 1);
+        if (booru == "gelbooru")
+            fetcher->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        else
+            QVERIFY(addBooru(tb, server, booru));
+        tb.backend->db().runBlocking([&booru](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("insert into source_tags (source, name, category, count, fetched_at) values "
+                      "(?, 'sky', 'general', 100, ?)");
+            q.addBindValue(booru);
+            q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+            QVERIFY(q.exec());
+        });
+
+        ViewerSupport viewer(tb.backend.get());
+        viewer.ensureTags({"sky", "ann"}, post);
+        QTRY_VERIFY(failed);
+        // Each further post with the tag asks for it, once the failed lookup is over.
+        const auto nextPost = [&] {
+            viewer.ensureTags({"sky", "ann"}, post);
+            return meta(viewer, "ann", post).value("category").toString();
+        };
+        QTRY_COMPARE(nextPost(), QString("artist"));
+        QCOMPARE(meta(viewer, "ann", post).value("count").toDouble(), 3.0);
+        QCOMPARE(meta(viewer, "sky", post).value("category").toString(), QString("general"));
     }
 
     void actsOnTheActedCopy()

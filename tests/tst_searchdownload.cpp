@@ -329,6 +329,23 @@ public:
     }
 };
 
+/// A FakeFetcher whose API answers `apiResult` first, where that has one.
+class FlakyApi : public FakeFetcher
+{
+public:
+    std::function<std::optional<backend::FetchResult>(const QUrlQuery &)> apiResult;
+    void fetch(const QUrl &url, backend::FetchKind kind, QObject *context, Done done,
+               qint64 maxBytes) override
+    {
+        if (const auto r = apiResult ? apiResult(QUrlQuery(url)) : std::nullopt) {
+            requests.append(QUrlQuery(url));
+            QTimer::singleShot(0, context, [done = std::move(done), r] { done(*r); });
+            return;
+        }
+        FakeFetcher::fetch(url, kind, context, std::move(done), maxBytes);
+    }
+};
+
 /// Answers tag requests with `tagResult` where it gives one; the rest is FakeFetcher.
 class FailingTagApi : public FakeFetcher
 {
@@ -392,6 +409,14 @@ public:
         FakeFetcher::fetch(url, kind, context, std::move(done), maxBytes);
     }
 };
+
+void execSql(Backend &b, const QString &statement)
+{
+    b.db().runBlocking([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        QVERIFY2(q.exec(statement), qPrintable(q.lastError().text()));
+    });
+}
 
 SearchDownloadService *service(Backend &b)
 {
@@ -1021,6 +1046,53 @@ private slots:
         QCOMPARE(tagInfo, 1);
     }
 
+    // G146: a tag request that failed is not "no category": the post waits for its tags, so that
+    // name, tag file and manifest are right. The post's other tag is answered at once.
+    void failedTagLookupIsWaitedOut()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "safebooru.org");
+        Upstream up;
+        up.host = "safebooru.org";
+        up.total = 1;
+        auto api = std::make_unique<FlakyApi>();
+        FlakyApi *fake = api.get();
+        fake->handler = [&up](const QUrlQuery &q) {
+            if (q.queryItemValue("s") == QLatin1String("tag") &&
+                q.queryItemValue("name") == QLatin1String("tag1000"))
+                return std::optional(jobstest::booruTagsXml({{"tag1000", 0}}));
+            return std::optional(up.answer(q));
+        };
+        fake->mediaHandler = [](const QUrl &url) {
+            return std::optional(jobstest::mediaBytes(idOf(url)));
+        };
+        int failures = 0;
+        fake->apiResult = [&failures](const QUrlQuery &q) -> std::optional<backend::FetchResult> {
+            if (q.queryItemValue("s") != QLatin1String("tag") ||
+                q.queryItemValue("name") != QLatin1String("cat") || failures > 0)
+                return std::nullopt;
+            ++failures;
+            backend::FetchResult r;
+            r.status = 503;
+            r.errorCode = QStringLiteral("RATE_LIMITED");
+            r.error = QStringLiteral("Upstream busy (HTTP 503)");
+            return r;
+        };
+        b->setFetcher(std::move(api));
+        service(*b)->setRetryDelayMs(10);
+        const QString folder = m_out.path() + "/flaky-tags";
+        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"},
+                                                      {"template", "{character}_{id}.{ext}"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(failures, 1);
+        QCOMPARE(mediaFiles(folder), QStringList{"cat_1000.jpg"});
+        const auto manifest = manifestIn(folder);
+        QVERIFY(manifest);
+        QCOMPARE(manifest->posts.size(), 1);
+        QVERIFY(manifest->posts.first().tags.contains({"character", {"cat"}}));
+    }
+
     // A booru removed while its posts download fails the download as soon as a post fails,
     // without spending every post's attempts first.
     void removedMidDownloadFails()
@@ -1232,6 +1304,224 @@ private slots:
         QCOMPARE(view.value("phase").toString(), QStringLiteral("walk"));
         QCOMPARE(fake->downloadsOf("1001.jpg"), 1);
         QCOMPARE(manifestIn(folder)->posts.size(), 5);
+    }
+
+    // G147: when the library can't store what became of a skipped post (its disk is full, the
+    // folder is on another one), the download ends with a message instead of starting over on the
+    // same post forever.
+    void retrySkippedEndsWhenTheLibraryCannotStoreTheResult_data()
+    {
+        QTest::addColumn<bool>("deleted");
+        QTest::newRow("downloaded") << false;
+        QTest::newRow("deleted on the booru") << true;
+    }
+
+    void retrySkippedEndsWhenTheLibraryCannotStoreTheResult()
+    {
+        QFETCH(bool, deleted);
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 2;
+        FakeFetcher *fake = install(*b, up);
+        fake->mediaHandler = [](const QUrl &url) {
+            const int id = idOf(url);
+            return id == 1001 ? std::optional<QByteArray>()
+                              : std::optional<QByteArray>(jobstest::mediaBytes(id));
+        };
+        service(*b)->setRetryDelayMs(1);
+        const QString folder = m_out.path() + (deleted ? "/full-deleted" : "/full-written");
+        const QString id = create(*b, request(folder));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 1);
+
+        fake->mediaHandler = [](const QUrl &url) {
+            return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
+        };
+        if (deleted)
+            up.gone.insert(1001);
+        execSql(*b, "create trigger disk_full before insert on search_download_files begin select "
+                    "raise(abort, 'database or disk is full'); end");
+        fake->requests.clear();
+        fake->downloads.clear();
+        QVERIFY(runOn(*b, &SearchDownloadService::retrySkipped, id).ok);
+        const auto asked = [&] { return fake->requests.size() + fake->downloads.size(); };
+        constexpr int plenty = 40; // a few attempts are fine
+        QTRY_VERIFY_WITH_TIMEOUT(asked() > plenty || stateOf(*b, id) == QLatin1String("failed"),
+                                 10000);
+        QVERIFY2(asked() <= plenty, qPrintable(QStringLiteral("%1 API requests, %2 downloads, files: %3")
+                                                   .arg(fake->requests.size())
+                                                   .arg(fake->downloads.size())
+                                                   .arg(mediaFiles(folder).join(u' '))));
+        QVERIFY(mediaFiles(folder).filter("1001").size() <= 1);
+        QVERIFY(!viewOf(*b, id).value("error").toString().isEmpty());
+    }
+
+    // G147: `Retry skipped` that can't be stored says so and can be pressed again.
+    void unstoredRetrySkippedKeepsTheSkipped()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 2;
+        FakeFetcher *fake = install(*b, up);
+        fake->mediaHandler = [](const QUrl &url) {
+            const int id = idOf(url);
+            return id == 1001 ? std::optional<QByteArray>()
+                              : std::optional<QByteArray>(jobstest::mediaBytes(id));
+        };
+        service(*b)->setRetryDelayMs(1);
+        const QString folder = m_out.path() + "/unstored-retry-skipped";
+        const QString id = create(*b, request(folder));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        fake->mediaHandler = [](const QUrl &url) {
+            return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
+        };
+        // The files are taken back, then the row is refused.
+        execSql(*b, "create trigger disk_full before update on search_downloads when old.state = "
+                    "'done' begin select raise(fail, 'database or disk is full'); end");
+        QCOMPARE(runOn(*b, &SearchDownloadService::retrySkipped, id).code, QString("INTERNAL"));
+        QCOMPARE(stateOf(*b, id), QStringLiteral("done"));
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 1);
+        execSql(*b, "drop trigger disk_full");
+        QVERIFY(runOn(*b, &SearchDownloadService::retrySkipped, id).ok);
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(folder + "/1001.jpg"), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 0);
+    }
+
+    // The same for the other buttons of a download nothing runs.
+    void unstoredActionsAreErrors_data()
+    {
+        QTest::addColumn<QString>("state");
+        QTest::newRow("pause") << "queued";
+        QTest::newRow("resume") << "paused";
+        QTest::newRow("retry") << "failed";
+    }
+
+    void unstoredActionsAreErrors()
+    {
+        QFETCH(QString, state);
+        const auto method = state == "queued"   ? &SearchDownloadService::pause
+                            : state == "paused" ? &SearchDownloadService::resume
+                                                : &SearchDownloadService::retry;
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 1;
+        install(*b, up);
+        const QString id = create(*b, request(m_out.path() + "/unstored-act-" + state));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        execSql(*b, "update search_downloads set state = '" + state + "'");
+        execSql(*b, "create trigger disk_full before update on search_downloads begin select "
+                    "raise(fail, 'database or disk is full'); end");
+        QCOMPARE(runOn(*b, method, id).code, QString("INTERNAL"));
+        QCOMPARE(stateOf(*b, id), state);
+        execSql(*b, "drop trigger disk_full");
+        QVERIFY(runOn(*b, method, id).ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QString(state == "queued" ? "paused" : "done"),
+                                  10000);
+        // A button that no longer fits (pressed twice) is no error.
+        QVERIFY(runOn(*b, method, id).ok);
+    }
+
+    // G148: a batch whose progress can't be stored doesn't leave the row "running" with nothing
+    // running it: once the library takes writes again, it goes on or shows an error.
+    void unstoredProgressDoesNotStrandTheDownload()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        install(*b, up);
+        service(*b)->setRetryDelayMs(10);
+        // raise(fail) keeps the note of the refused update.
+        execSql(*b, "create table refused (n integer)");
+        execSql(*b, "create trigger disk_full before update on search_downloads when old.state = "
+                    "'running' begin insert into refused values (1); select raise(fail, 'database "
+                    "or disk is full'); end");
+        const QString folder = m_out.path() + "/unstored";
+        const QString id = create(*b, request(folder));
+        QTRY_VERIFY_WITH_TIMEOUT(jobstest::scalar(*b, "select count(*) from refused").toInt() > 0,
+                                 10000);
+        QCOMPARE(stateOf(*b, id), QStringLiteral("running"));
+        execSql(*b, "drop trigger disk_full");
+        QTRY_VERIFY2_WITH_TIMEOUT(stateOf(*b, id) != QLatin1String("running"),
+                                  service(*b)->busy() ? "still at work"
+                                                      : "\"running\", but nothing runs it",
+                                  10000);
+        QTRY_VERIFY_WITH_TIMEOUT(QStringList({"done", "failed"}).contains(stateOf(*b, id)), 10000);
+        if (stateOf(*b, id) == QLatin1String("failed"))
+            QVERIFY(!viewOf(*b, id).value("error").toString().isEmpty());
+        QCOMPARE(mediaFiles(folder).size(), 3);
+    }
+
+    // G148: the other ends of a download the library refuses to store: starting it, its failure, a
+    // pause and a cancel. None leaves a row nothing runs once the library takes writes again.
+    void unstoredEndingsAreStoredLater_data()
+    {
+        QTest::addColumn<QString>("refused"); // the trigger
+        QTest::addColumn<QString>("action");
+        QTest::addColumn<QString>("state"); // in the end
+        QTest::newRow("start") << "update on search_downloads when old.state = 'queued'" << "start"
+                               << "done";
+        QTest::newRow("failure") << "update on search_downloads when old.state = 'running'" << "fail"
+                                 << "failed";
+        QTest::newRow("pause") << "update on search_downloads when old.state = 'running'" << "pause"
+                               << "paused";
+        QTest::newRow("cancel") << "delete on search_downloads" << "cancel" << "";
+    }
+
+    void unstoredEndingsAreStoredLater()
+    {
+        QFETCH(QString, refused);
+        QFETCH(QString, action);
+        QFETCH(QString, state);
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        const bool waits = action == "pause" || action == "cancel";
+        if (waits) // still at work when it is paused or cancelled
+            fake->mediaResult = [](const QUrl &) { return std::optional(rateLimited(60000)); };
+        service(*b)->setRetryDelayMs(10);
+        execSql(*b, "create table refused (n integer)");
+        execSql(*b, "create trigger disk_full before " + refused +
+                        " begin insert into refused values (1); select raise(fail, 'database or "
+                        "disk is full'); end");
+        const auto refusals = [&] {
+            return jobstest::scalar(*b, "select count(*) from refused").toInt();
+        };
+        const QString folder = m_out.path() + "/ending-" + action;
+        const QString id = create(*b, request(folder));
+        if (action == "fail")
+            QVERIFY(QDir(folder).removeRecursively());
+        if (waits) {
+            QTRY_COMPARE(fake->downloads.size(), 3);
+            // It stops all the same, so neither is an error.
+            QVERIFY(runOn(*b, action == "pause" ? &SearchDownloadService::pause
+                                                : &SearchDownloadService::cancel, id).ok);
+        }
+        if (action == "cancel") // deleted in a transaction, which takes the notes back as well
+            QCOMPARE(stateOf(*b, id), QStringLiteral("running"));
+        else
+            QTRY_VERIFY_WITH_TIMEOUT(refusals() > 1, 10000); // refused, and tried again
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        execSql(*b, "drop trigger disk_full");
+        if (state.isEmpty())
+            QTRY_COMPARE_WITH_TIMEOUT(rowCount(*b), 0, 10000);
+        else
+            QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), state, 10000);
+        if (action != "pause")
+            return;
+        fake->mediaResult = nullptr;
+        QVERIFY(runOn(*b, &SearchDownloadService::resume, id).ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(mediaFiles(folder).size(), 3);
     }
 
     void retrySkippedKeepsDeletedPosts()

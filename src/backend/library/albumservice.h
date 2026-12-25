@@ -108,6 +108,9 @@ public:
     /// Call after a post was added to an album: recalculates the automatic cover (no-op for manual
     /// or stopped covers).
     void refreshAutomaticCover(const QString &albumId);
+    /// Call after a deleted album came back: gives the posts on its cover their small previews
+    /// again, which outlive the posts.
+    void keepCoverPreviews(const QString &albumId, const QStringList &slotIds);
     /// Call when a saved search was opened with fetched results (id + image file or bytes).
     void refreshSavedSearchCover(const QString &id, const QList<cover::Candidate> &results);
 

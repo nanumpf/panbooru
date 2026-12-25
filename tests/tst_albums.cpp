@@ -69,6 +69,33 @@ class TstAlbums : public QObject
             {"snap-" + id, id, snapshot, remoteId});
     }
 
+    /// A saved item whose ready original is a picture of one colour.
+    static void addImageItem(TestBackend &t, const QString &id, const QColor &color)
+    {
+        const QString path = "originals/" + id + ".png";
+        const QString root = t.backend->paths().root;
+        QDir().mkpath(root + "/originals");
+        QImage image(200, 100, QImage::Format_RGB32);
+        image.fill(color);
+        QVERIFY(image.save(root + "/" + path));
+        addItem(t, id, "r-" + id, "x", path);
+    }
+
+    /// The cover editor's four slots: these ids, the rest empty.
+    static QJsonObject slotsBody(const QStringList &ids)
+    {
+        QJsonArray four;
+        for (int i = 0; i < 4; ++i)
+            four.append(i < ids.size() ? QJsonValue(ids.at(i)) : QJsonValue(QJsonValue::Null));
+        return {{"slots", four}};
+    }
+
+    static QJsonObject coverSlot(TestBackend &t, const QString &album, int index)
+    {
+        return data(svc::album(svc::be(t), album)).value("cover").toObject().value("slots")
+            .toArray().at(index).toObject();
+    }
+
     static QString createAlbum(TestBackend &t, const QString &name)
     {
         const Result r = svc::createAlbum(svc::be(t), QJsonObject{{"name", name}});
@@ -627,6 +654,174 @@ private slots:
         sql(t, "update removal_actions set expires_at = 1");
         QVERIFY(svc::currentRemoval(svc::be(t)).isEmpty());
         QCOMPARE(previews.entryList(QDir::Files), QStringList());
+    }
+
+    // G157: undoing an album's deletion brings the cover back whole: its pictures outlive their
+    // posts again, also those whose posts were still in the library.
+    void undoneAlbumDeletionKeepsTheCoverIndependentOfItsPosts()
+    {
+        TestBackend t;
+        auto *service = t.backend->service<AlbumService>();
+        const QString root = t.backend->paths().root;
+        const QString album = createAlbum(t, "Keep");
+        addImageItem(t, "k1", Qt::blue);
+        QVERIFY(svc::addAlbumItem(svc::be(t), album, QJsonObject{{"itemId", "k1"}}).ok);
+        QVERIFY(svc::albumCover(svc::be(t), album, slotsBody({"k1"})).ok);
+        QTRY_VERIFY_WITH_TIMEOUT(service->covers().idle(), 10000);
+        const QDir previews(root + "/cover-previews");
+        QCOMPARE(previews.entryList(QDir::Files).size(), 1);
+
+        QVERIFY(svc::deleteAlbum(svc::be(t), album).ok);
+        QVERIFY(svc::undoRemoval(svc::be(t), svc::currentRemoval(svc::be(t))).ok);
+        QTRY_VERIFY_WITH_TIMEOUT(service->covers().idle(), 10000);
+        QCOMPARE(coverSlot(t, album, 0).value("itemId").toString(), QString("k1"));
+
+        // Later the post leaves the album, and the library when the undo minute is over.
+        QVERIFY(svc::removeAlbumItem(svc::be(t), album, "k1").ok);
+        sql(t, "update removal_actions set expires_at = 1");
+        QVERIFY(svc::currentRemoval(svc::be(t)).isEmpty());
+        QCOMPARE(scalar(t, "select count(*) from saved_items").toInt(), 0);
+        QCOMPARE(coverSlot(t, album, 0).value("itemId").toString(), QString("k1"));
+        QCOMPARE(coverSlot(t, album, 0).value("src").toString(),
+                 QString("/api/library/cover-previews/k1"));
+    }
+
+    // G156: a cover keeps the picture of a post that left the album, so the editor sends it back
+    // with the others. Changing another picture must work and leave that one alone.
+    void coverWithADepartedPictureCanBeEdited()
+    {
+        TestBackend t;
+        auto *service = t.backend->service<AlbumService>();
+        const QString album = createAlbum(t, "Edit");
+        for (const auto &[id, color] : {std::pair{"a", Qt::red}, {"b", Qt::green}, {"c", Qt::blue}}) {
+            addImageItem(t, id, color);
+            QVERIFY(svc::addAlbumItem(svc::be(t), album, QJsonObject{{"itemId", id}}).ok);
+        }
+        addImageItem(t, "stranger", Qt::white);
+        QVERIFY(svc::albumCover(svc::be(t), album, slotsBody({"a", "b"})).ok);
+        QTRY_VERIFY_WITH_TIMEOUT(service->covers().idle(), 10000);
+
+        QVERIFY(svc::removeAlbumItem(svc::be(t), album, "b").ok);
+        sql(t, "update removal_actions set expires_at = 1");
+        QVERIFY(svc::currentRemoval(svc::be(t)).isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(service->covers().idle(), 10000);
+        const QString kept = "/api/library/cover-previews/b";
+        QCOMPARE(coverSlot(t, album, 1).value("src").toString(), kept);
+
+        const Result saved = svc::albumCover(svc::be(t), album, slotsBody({"c", "b"}));
+        QVERIFY2(saved.ok, qPrintable(saved.message));
+        QTRY_VERIFY_WITH_TIMEOUT(service->covers().idle(), 10000);
+        QCOMPARE(coverSlot(t, album, 0).value("itemId").toString(), QString("c"));
+        QCOMPARE(coverSlot(t, album, 1).value("src").toString(), kept);
+
+        // Neither in the album nor on its cover: still refused.
+        QVERIFY(!svc::albumCover(svc::be(t), album, slotsBody({"stranger", "b"})).ok);
+        QVERIFY(!svc::albumCover(svc::be(t), album, slotsBody({"a1", "b"})).ok);
+    }
+
+    // G149: what the library could not store (a full disk) is no success, and the failure doesn't
+    // blame the album or the post.
+    void unstoredLibraryChangesAreErrors_data()
+    {
+        QTest::addColumn<QString>("trigger");
+        QTest::addColumn<QString>("action");
+        // A single statement fails itself. In a transaction the full disk shows at COMMIT, where
+        // SQLite also reports a broken deferred constraint.
+        const QString refuse = " begin select raise(abort, 'database or disk is full'); end";
+        QTest::newRow("add to album") << "insert on album_items" + refuse << "add";
+        QTest::newRow("rename album") << "update on albums" + refuse << "rename";
+        QTest::newRow("create album") << "insert on albums" + refuse << "create";
+        QTest::newRow("favorite")
+            << "insert on favorites begin insert into t_child values (42); end" << "favorite";
+        QTest::newRow("favorite, one statement") << "insert on favorites" + refuse << "favorite";
+        QTest::newRow("add an unknown post") << "insert on album_items" + refuse << "add post";
+        QTest::newRow("remove favorite") << "delete on favorites" + refuse << "unfavorite";
+        QTest::newRow("remove from album") << "delete on album_items" + refuse << "remove";
+        QTest::newRow("pin album") << "update on albums" + refuse << "pin";
+        QTest::newRow("open album") << "update on albums" + refuse << "open";
+        QTest::newRow("close album") << "update on albums" + refuse << "close";
+        QTest::newRow("show in safe mode") << "update on albums" + refuse << "show";
+        QTest::newRow("album cover") << "update on albums" + refuse << "cover";
+        QTest::newRow("delete album") << "delete on albums" + refuse << "delete";
+        QTest::newRow("undo") << "delete on removal_actions begin insert into t_child values (42); end"
+                              << "undo";
+        QTest::newRow("rename saved search") << "update on saved_searches" + refuse << "rename saved";
+        QTest::newRow("saved search cover")
+            << "update of cover_unsafe on saved_searches" + refuse << "saved cover";
+        QTest::newRow("delete saved search") << "delete on saved_searches" + refuse << "delete saved";
+    }
+
+    void unstoredLibraryChangesAreErrors()
+    {
+        QFETCH(QString, trigger);
+        QFETCH(QString, action);
+        TestBackend t;
+        const QString album = createAlbum(t, "Before");
+        addItem(t, "k1", "1", "x");
+        addItem(t, "k2", "2", "x");
+        const QString filled = createAlbum(t, "Filled");
+        QVERIFY(svc::addAlbumItem(svc::be(t), filled, QJsonObject{{"itemId", "k2"}}).ok);
+        const QString favorite =
+            data(svc::addFavorite(svc::be(t), QJsonObject{{"itemId", "k2"}})).value("itemId").toString();
+        QVERIFY(!favorite.isEmpty());
+        const QString search =
+            data(svc::createSaved(svc::be(t), QJsonObject{{"query", "cat"}})).value("id").toString();
+        QVERIFY(!search.isEmpty());
+        QString removal;
+        if (action == "undo") {
+            QVERIFY(svc::removeFavorite(svc::be(t), favorite).ok);
+            removal = svc::currentRemoval(svc::be(t));
+        }
+        const auto act = [&] {
+            if (action == "add post")
+                return svc::addAlbumItem(svc::be(t), album,
+                                         QJsonObject{{"remoteId", "77"},
+                                                     {"tags", QJsonArray{"x"}},
+                                                     {"width", 10},
+                                                     {"height", 20},
+                                                     {"fileUrl", "https://img.example/a/77.jpg"},
+                                                     {"rating", "general"}});
+            if (action == "unfavorite")
+                return svc::removeFavorite(svc::be(t), favorite);
+            if (action == "remove")
+                return svc::removeAlbumItem(svc::be(t), filled, "k2");
+            if (action == "pin")
+                return svc::pinAlbum(svc::be(t), album, QJsonObject{{"pinned", true}});
+            if (action == "open")
+                return svc::openAlbum(svc::be(t), album);
+            if (action == "close")
+                return svc::closeAlbum(svc::be(t), album);
+            if (action == "show")
+                return svc::showInSafeMode(svc::be(t), album, QJsonObject{{"showInSafeMode", true}});
+            if (action == "cover")
+                return svc::albumCover(svc::be(t), filled, slotsBody({"k2"}));
+            if (action == "delete")
+                return svc::deleteAlbum(svc::be(t), filled);
+            if (action == "undo")
+                return svc::undoRemoval(svc::be(t), removal);
+            if (action == "rename saved")
+                return svc::updateSaved(svc::be(t), search, QJsonObject{{"name", "Cats"}});
+            if (action == "saved cover")
+                return svc::savedCover(svc::be(t), search, slotsBody({"k2"}));
+            if (action == "delete saved")
+                return svc::deleteSaved(svc::be(t), search);
+            if (action == "add")
+                return svc::addAlbumItem(svc::be(t), album, QJsonObject{{"itemId", "k1"}});
+            if (action == "rename")
+                return svc::renameAlbum(svc::be(t), album, QJsonObject{{"name", "After"}});
+            if (action == "create")
+                return svc::createAlbum(svc::be(t), QJsonObject{{"name", "Second"}});
+            return svc::addFavorite(svc::be(t), QJsonObject{{"itemId", "k1"}});
+        };
+        sql(t, "create table t_parent (id integer primary key)");
+        sql(t, "create table t_child (ref integer references t_parent (id) deferrable initially deferred)");
+        sql(t, "create trigger disk_full before " + trigger);
+        const Result r = act();
+        QVERIFY2(!r.ok, "reported as done, though nothing was stored");
+        QVERIFY2(r.code != "NOT_FOUND" && r.code != "BAD_REQUEST", qPrintable(r.message));
+        sql(t, "drop trigger disk_full");
+        const Result again = act();
+        QVERIFY2(again.ok, qPrintable(again.message));
     }
 };
 

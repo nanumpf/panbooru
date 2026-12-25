@@ -214,7 +214,8 @@ void lookupDerivative(QSqlDatabase &conn, const QString &root, DerivativeService
     if (relative.isEmpty() || relative.contains(QLatin1String("..")))
         return;
     const QString path = root + QLatin1Char('/') + relative;
-    if (!QFileInfo::exists(path))
+    // An empty file (older versions could leave one when the disk was full) is made again.
+    if (QFileInfo(path).size() <= 0)
         return;
     plan.cachedHit = true;
     plan.cachedPath = path;
@@ -762,8 +763,10 @@ RenderResult renderAndWrite(const std::shared_ptr<DerivativeService::Plan> &plan
     QDir().mkpath(QFileInfo(finalPath).absolutePath());
     const QString tmp = tmpDir + QStringLiteral("/derivative-") + id;
     QFile out(tmp);
-    if (!out.open(QIODevice::WriteOnly) || out.write(r.bytes) != r.bytes.size() || !(out.close(), true) ||
-        !QFile::rename(tmp, finalPath)) {
+    bool written = out.open(QIODevice::WriteOnly) && out.write(r.bytes) == r.bytes.size();
+    out.close(); // writes what is still buffered: only now is a full disk noticed
+    written = written && out.error() == QFileDevice::NoError;
+    if (!written || !QFile::rename(tmp, finalPath)) {
         QFile::remove(tmp);
         RenderResult bad;
         bad.errorCode = QStringLiteral("IO");

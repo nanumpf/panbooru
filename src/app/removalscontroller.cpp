@@ -76,8 +76,8 @@ void RemovalsController::undo(const QString &id, library::Done done)
     if (!items)
         return;
     items->undoRemoval(id, replyOn(this, [this, id, done = std::move(done)](const backend::Result &r) {
-        // A used (or expired) removal cannot be undone again either way.
-        if (m_removalId == id)
+        // A used (or expired) removal cannot be undone again; one whose undo could not be stored can.
+        if (m_removalId == id && (r.ok || r.code == QLatin1String("NOT_FOUND")))
             note(QString());
         if (r.ok)
             emit undone();

@@ -44,8 +44,9 @@ Result pinAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, boo
 Result openTemporaryAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, qint64 now,
                           bool safe);
 Result closeTemporaryAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe);
-/// Manual cover; every set slot must be a member (with `safe`, a General member). With `safe`, a
-/// cleared slot that holds a hidden member keeps it. `written` receives the slots stored.
+/// Manual cover; every set slot must be a member or already on the cover, which keeps a picture whose
+/// post left the album (with `safe`, a General post either way). With `safe`, a cleared slot that
+/// holds a hidden picture keeps it. `written` receives the slots stored.
 Result saveAlbumCover(QSqlDatabase &db, const DataPaths &paths, const QString &id,
                       const std::array<QString, 4> &slotIds, qint64 now, bool safe,
                       std::array<QString, 4> *written = nullptr);

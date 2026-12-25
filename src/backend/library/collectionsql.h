@@ -26,6 +26,13 @@ inline QSqlQuery exec(QSqlDatabase &db, const QString &sql, const QVariantList &
     return q;
 }
 
+/// Whether the statement failed (a full disk), which `numRowsAffected` doesn't tell apart from one
+/// that changed nothing.
+inline bool failed(const QSqlQuery &q)
+{
+    return q.lastError().isValid();
+}
+
 /// A bindable NULL-able string: null strings bind as SQL NULL.
 inline QVariant nullable(const QString &value)
 {

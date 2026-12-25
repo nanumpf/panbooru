@@ -35,6 +35,9 @@ QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId, bool safe);
 QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QString &pattern,
                             bool safe);
 
+/// Whether the item is in the album.
+bool inAlbum(QSqlDatabase &db, const QString &albumId, const QString &itemId);
+
 /// Removes album memberships as one undoable action: replaces the open `removal_actions` row,
 /// holds the memberships in `removal_memberships`, releases items nothing retains any more.
 /// Returns the items that were in the album.

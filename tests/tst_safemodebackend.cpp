@@ -620,6 +620,27 @@ private slots:
                  (QStringList{L.g1.id, QString(), L.q.id, QString()}));
     }
 
+    // G156: a picture whose post left the album stays on the cover. A safe workspace may send a
+    // General one back, and never learns of (or clears) another one.
+    void albumCoverSaveKeepsDepartedPictures()
+    {
+        TestBackend tb;
+        Backend &b = *tb.backend;
+        const Library L = buildLibrary(b); // stored [e, g1, q, -]
+        QVERIFY(svc::removeAlbumItems(svc::be(tb), L.marked, {L.e.id, L.g1.id}).ok);
+        b.setSafeMode(true);
+        QCOMPARE(coverSlotIds(obj(svc::album(svc::be(tb), L.marked))),
+                 (QStringList{QString(), L.g1.id, QString(), QString()}));
+        QCOMPARE(svc::albumCover(svc::be(tb), L.marked, QJsonObject{{"slots", slots4(L.e.id, L.g1.id)}}).code,
+                 QString("BAD_REQUEST"));
+        const Result saved = svc::albumCover(svc::be(tb), L.marked, QJsonObject{{"slots", slots4(QString(), L.g1.id)}});
+        QVERIFY2(saved.ok, qPrintable(saved.message));
+        QCOMPARE(coverSlotIds(obj(saved)), (QStringList{QString(), L.g1.id, QString(), QString()}));
+        b.setSafeMode(false);
+        QCOMPARE(coverSlotIds(obj(svc::album(svc::be(tb), L.marked))),
+                 (QStringList{L.e.id, L.g1.id, L.q.id, QString()}));
+    }
+
     void albumDeleteOnlyVisible()
     {
         TestBackend tb;
