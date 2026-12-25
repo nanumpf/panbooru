@@ -65,6 +65,9 @@ public:
     void setAlbumCover(const QString &id, const QStringList &slotIds, Reply reply);
     /// Deletes the album and releases items nothing else retains.
     void deleteAlbum(const QString &id, Reply reply);
+    /// Takes back an album that was only just created: as `takeBackAlbumItem`, it opens no removal
+    /// and leaves an open one alone.
+    void discardAlbum(const QString &id, Reply reply);
     /// Saves `post` (post metadata, any shape the item service's save accepts) and adds it to the
     /// album; queues the original download. NOT_FOUND for a missing album, or for a post that is
     /// not General in a safe workspace.
@@ -74,6 +77,10 @@ public:
     /// Removes several items as one removal, which one undo restores (the removal id of the item
     /// service): `{removed: true, itemIds: [those that were in the album]}`. NOT_FOUND when none was.
     void removeAlbumItems(const QString &albumId, const QStringList &itemIds, Reply reply);
+    /// Takes back an add (the quick undo): no removal of its own, so an open one keeps its hold and
+    /// its undo, and the post is released at once when nothing else keeps it. `{removed: true}`.
+    /// NOT_FOUND when it is not in the album.
+    void takeBackAlbumItem(const QString &albumId, const QString &itemId, Reply reply);
 
     // ---- saved searches ----
     /// `{savedSearches: [savedSearch]}`, newest first; `q` filters by name, `type` by kind (empty:

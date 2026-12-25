@@ -87,6 +87,27 @@ QStringList removeAlbumMemberships(QSqlDatabase &db, const DataPaths &paths, con
     return removed;
 }
 
+bool takeBackAlbumMembership(QSqlDatabase &db, const DataPaths &paths, const QString &albumId,
+                             const QString &itemId, qint64 now)
+{
+    QStringList released = library::expireRemovals(db, now);
+    bool taken = false;
+    {
+        library::Transaction tx(db);
+        taken = exec(db, "delete from album_items where album_id = ? and item_id = ?",
+                     {albumId, itemId})
+                    .numRowsAffected() > 0;
+        if (taken) {
+            exec(db, "update albums set updated_at = ? where id = ?", {now, albumId});
+            released += library::unheldPaths(db, {itemId});
+        }
+        if (!tx.commit())
+            return false;
+    }
+    library::releaseFiles(paths.root, released);
+    return taken;
+}
+
 int releaseUnretainedItems(QSqlDatabase &db, const DataPaths &paths, const QStringList &itemIds)
 {
     const QSet<QString> unique(itemIds.begin(), itemIds.end());

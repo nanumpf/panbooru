@@ -314,6 +314,18 @@ void AlbumService::deleteAlbum(const QString &id, Reply reply)
         {"albums", "items"});
 }
 
+void AlbumService::discardAlbum(const QString &id, Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    const DataPaths paths = backend().paths();
+    const bool safe = backend().safeMode();
+    runDb(
+        std::move(reply),
+        [=](QSqlDatabase &db) { return collection::discardAlbum(db, paths, id, safe); },
+        {"albums", "items"});
+}
+
 void AlbumService::addAlbumItem(const QString &albumId, const QJsonObject &body, Reply reply)
 {
     if (refuseWrite(reply))
@@ -382,6 +394,29 @@ void AlbumService::removeAlbumItems(const QString &albumId, const QStringList &i
             const QJsonArray removed = result.data.toObject().value("itemIds").toArray();
             for (const QJsonValue &id : removed)
                 emit backend().delta({LibraryDelta::Kind::AlbumItemRemoved, id.toString(), {}, albumId});
+        });
+}
+
+void AlbumService::takeBackAlbumItem(const QString &albumId, const QString &itemId, Reply reply)
+{
+    if (refuseWrite(reply))
+        return;
+    const DataPaths paths = backend().paths();
+    const bool safe = backend().safeMode();
+    const qint64 at = now();
+    runDb(
+        std::move(reply),
+        [=](QSqlDatabase &db) {
+            const bool visible = !safe || (collection::albumExists(db, albumId, true)
+                                           && library::isSafeItem(db, itemId));
+            if (!visible || !collection::takeBackAlbumMembership(db, paths, albumId, itemId, at))
+                return Result::notFound(QStringLiteral("Album post was not found"));
+            return Result::success(QJsonObject{{"removed", true}});
+        },
+        {"albums", "items"},
+        [=, this](const Result &result) {
+            if (result.ok)
+                emit backend().delta({LibraryDelta::Kind::AlbumItemRemoved, itemId, {}, albumId});
         });
 }
 

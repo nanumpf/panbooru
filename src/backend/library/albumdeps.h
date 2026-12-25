@@ -41,6 +41,12 @@ QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QStr
 QStringList removeAlbumMemberships(QSqlDatabase &db, const DataPaths &paths, const QString &albumId,
                                    const QStringList &itemIds, qint64 now);
 
+/// Takes a post out of the album without a removal: the open one stays as it is, there is nothing
+/// to undo, and the post is released at once when nothing else keeps it. False when it was not in
+/// the album.
+bool takeBackAlbumMembership(QSqlDatabase &db, const DataPaths &paths, const QString &albumId,
+                             const QString &itemId, qint64 now);
+
 /// Deletes saved items (and their media files) that no favorite or album retains. Returns the
 /// number of items released.
 int releaseUnretainedItems(QSqlDatabase &db, const DataPaths &paths, const QStringList &itemIds);
