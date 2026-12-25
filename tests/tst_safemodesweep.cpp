@@ -472,12 +472,12 @@ private slots:
                 for (const QString sort : {"", "Oldest"})
                     addTyped("AlbumService::albumPage", id + " " + q + " " + sort,
                              [albumService, id, q, sort](Reply r) {
-                                 albumService->albumPage(id, q, sort,
+                                 albumService->albumPage(id, q, sort, 0,
                                                          library::SearchBlacklist::Mode::Blur,
                                                          std::move(r));
                              });
             addTyped("AlbumService::albumPage", id, [albumService, id](Reply r) {
-                albumService->albumPage(id, {}, {}, library::SearchBlacklist::Mode::Blur,
+                albumService->albumPage(id, {}, {}, 0, library::SearchBlacklist::Mode::Blur,
                                         std::move(r));
             });
         }
@@ -501,12 +501,12 @@ private slots:
         for (const QString &p : patterns)
             addTyped("ItemService::favoriteSuggestions", p, [items, p](Reply r) { items->favoriteSuggestions(p, std::move(r)); });
         addTyped("ItemService::favoritesPage", "", [items](Reply r) {
-            items->favoritesPage({}, {}, library::SearchBlacklist::Mode::Blur, std::move(r));
+            items->favoritesPage({}, {}, 0, library::SearchBlacklist::Mode::Blur, std::move(r));
         });
         for (const QString &q : queries)
             for (const QString sort : {"Newest", "Oldest", "Score", "Random"})
                 addTyped("ItemService::favoritesPage", q + " " + sort, [items, q, sort](Reply r) {
-                    items->favoritesPage(q, sort, library::SearchBlacklist::Mode::Blur,
+                    items->favoritesPage(q, sort, 0, library::SearchBlacklist::Mode::Blur,
                                          std::move(r));
                 });
         addTyped("ItemService::currentRemoval", "", [items](Reply r) { items->currentRemoval(std::move(r)); });

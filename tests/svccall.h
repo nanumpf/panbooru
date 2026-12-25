@@ -107,9 +107,10 @@ inline Result favoriteSuggestions(Backend &b, const QString &pattern)
 /// The Favorites page object `{favorites, query, searched, explanation, sort}`.
 inline Result favoritesPage(Backend &b, const QString &query = {}, const QString &sort = {},
                             panbooru::backend::library::SearchBlacklist::Mode blacklist =
-                                panbooru::backend::library::SearchBlacklist::Mode::Show)
+                                panbooru::backend::library::SearchBlacklist::Mode::Show,
+                            qint64 seed = 0)
 {
-    return runOn(b, &ItemService::favoritesPage, query, sort, blacklist);
+    return runOn(b, &ItemService::favoritesPage, query, sort, seed, blacklist);
 }
 /// The open removal id ("" when none).
 inline QString currentRemoval(Backend &b)
@@ -146,9 +147,10 @@ inline Result albumsPage(Backend &b) { return runOn(b, &AlbumService::albumsPage
 inline Result albumPage(Backend &b, const QString &id, const QString &q = {},
                         const QString &sort = {},
                         panbooru::backend::library::SearchBlacklist::Mode blacklist =
-                            panbooru::backend::library::SearchBlacklist::Mode::Show)
+                            panbooru::backend::library::SearchBlacklist::Mode::Show,
+                        qint64 seed = 0)
 {
-    return runOn(b, &AlbumService::albumPage, id, q, sort, blacklist);
+    return runOn(b, &AlbumService::albumPage, id, q, sort, seed, blacklist);
 }
 inline Result memberships(Backend &b, const QString &itemId, const QString &remoteId)
 {

@@ -487,7 +487,7 @@ void ItemService::itemsById(const QStringList &ids, SearchBlacklist::Mode mode, 
         [items, reply] { reply(Result::success(QJsonObject{{QStringLiteral("items"), *items}})); });
 }
 
-void ItemService::favoritesPage(const QString &query, const QString &sortArg,
+void ItemService::favoritesPage(const QString &query, const QString &sortArg, qint64 seed,
                                 SearchBlacklist::Mode mode, Reply reply)
 {
     const QString sort = core::collectionSort(sortArg);
@@ -497,10 +497,11 @@ void ItemService::favoritesPage(const QString &query, const QString &sortArg,
     const bool safe = backend().safeMode();
     const SearchBlacklist blacklist{mode, backend().blacklist()};
     backend().db().read(
-        [query, sort, searched, page, safe, blacklist](QSqlDatabase &db) {
+        [query, sort, seed, searched, page, safe, blacklist](QSqlDatabase &db) {
             SearchSpec spec;
             spec.query = query;
             spec.sort = sort;
+            spec.seed = seed;
             spec.safeOnly = safe;
             spec.blacklist = blacklist;
             const SearchResult result = searchItems(db, spec);

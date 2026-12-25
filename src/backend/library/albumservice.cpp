@@ -157,7 +157,7 @@ void AlbumService::albumsPage(Reply reply)
 }
 
 void AlbumService::albumPage(const QString &id, const QString &query, const QString &rawSort,
-                             library::SearchBlacklist::Mode mode, Reply reply)
+                             qint64 seed, library::SearchBlacklist::Mode mode, Reply reply)
 {
     const DataPaths paths = backend().paths();
     const QString sort = core::collectionSort(rawSort);
@@ -169,7 +169,7 @@ void AlbumService::albumPage(const QString &id, const QString &query, const QStr
         if (!album)
             return albumMissing();
         const SearchedPosts found =
-            collection::searchAlbumPosts(db, id, query, sort, safe, blacklist);
+            collection::searchAlbumPosts(db, id, query, sort, seed, safe, blacklist);
         return Result::success(QJsonObject{{"album", *album},
                                            {"posts", found.posts},
                                            {"query", query},

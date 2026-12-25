@@ -45,7 +45,7 @@ AlbumItemSaver &saverHook()
 } // namespace
 
 SearchedPosts searchAlbumPosts(QSqlDatabase &db, const QString &albumId, const QString &query,
-                               const QString &sort, bool safe,
+                               const QString &sort, qint64 seed, bool safe,
                                const library::SearchBlacklist &blacklist)
 {
     library::SearchSpec spec;
@@ -53,6 +53,7 @@ SearchedPosts searchAlbumPosts(QSqlDatabase &db, const QString &albumId, const Q
     spec.albumId = albumId;
     spec.query = query;
     spec.sort = sort;
+    spec.seed = seed;
     spec.safeOnly = safe;
     spec.blacklist = blacklist;
     const library::SearchResult found = library::searchItems(db, spec);
@@ -62,7 +63,7 @@ SearchedPosts searchAlbumPosts(QSqlDatabase &db, const QString &albumId, const Q
 QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId, bool safe,
                           const core::BlacklistList &blacklist)
 {
-    return searchAlbumPosts(db, albumId, {}, QStringLiteral("Date added"), safe,
+    return searchAlbumPosts(db, albumId, {}, QStringLiteral("Date added"), 0, safe,
                             {library::SearchBlacklist::Mode::Blur, blacklist})
         .posts;
 }

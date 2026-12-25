@@ -47,15 +47,16 @@ The owner's instinct is right: server-side Random is the better tool for Explore
 already there.
 
 **Collections** (albums and Favorites) are finite and local, so a true shuffle is easy and
-useful, and Random already exists there too. One flaw matters for slideshows and the screensaver:
-`collectionOrder()` sorts Random by
-`(length(id) * 17 + unicode(first char) + seed) % 9973, id`. Item ids are UUIDs of equal length,
-so the seed only **rotates** about 16 buckets keyed on the first hex digit. Inside each bucket the
-order is plain id order. "Random" therefore looks random (UUIDs are random), but **reseeding barely
-changes the sequence**: every screensaver run would show nearly the same order. Fix it by sorting
-on a seed-mixed hash of the whole id (a deterministic C++ function registered with SQLite, such
-as a 64-bit mix of `seed` and the id bytes). The function is ported, so the owner must approve
-breaking TypeScript parity, and the change needs a new vector.
+useful, and Random already exists there too. Each seed gives its own order: the posts are sorted by
+a 64-bit mix of the seed and the whole item id (`core::randomOrderKey`). The same seed gives the
+same order, also after a restart, on another platform and page by page. Every search submitted in
+Random order draws a new seed; the page keeps it in its route, so a reload and back or forward show
+the same sequence.
+
+Until 25 December 2026 this was broken twice. The order was ported from TypeScript, where the seed
+only **rotated** about 16 groups of ids, and the pages never passed a seed at all, so the order was
+always the same. The owner approved departing from TypeScript for collection Random only; the other
+sorts still match it.
 
 ## Design
 
@@ -198,8 +199,10 @@ A **Slideshow** section after Playback. The two screensaver rows ship in phase 2
 - `DisplayWake` holds off display sleep. `apphidden` tells of Cmd+H, which no window state shows. `VideoPlayback.loop` and `ended` let a video play once.
 - **Screensaver:** idle detection with an application-wide event filter in `main.cpp`'s app object
   (input events only), plus a source query through the existing collection service on `DbThread`.
-- **Collection Random fix:** `core/collectionsort.cpp` and a SQLite function registered on the
-  `DbThread` connection (`src/store/`). Add a vector case first.
+- **Collection Random (built):** `core::randomOrderKey` (`core/collectionsort.cpp`), applied where a
+  collection's rows are loaded (`backend/library/search.cpp`). It sorts there and not in SQL: all
+  rows are read anyway, and a SQLite function would have to be registered on every connection. The
+  screensaver passes its own seed.
 
 ## Alternatives considered
 

@@ -91,11 +91,12 @@ public:
     /// unknown, used or expired. A remove import that made it and is not done ends with it.
     void undoRemoval(const QString &removalId, Reply reply);
     /// The Favorites page: `{favorites, query, searched, explanation, sort}`. `searched` is true
-    /// for a non-empty query; `sort` is normalized (core::collectionSort).
+    /// for a non-empty query; `sort` is normalized (core::collectionSort). `seed` picks the Random
+    /// order; the other sorts ignore it.
     /// `blacklist`: Blur marks matching posts (`blacklisted`, `blacklistTag`), Hide leaves them
     /// out, Show changes nothing; the list is the current `Backend::blacklist()`.
-    void favoritesPage(const QString &query, const QString &sort, SearchBlacklist::Mode blacklist,
-                       Reply reply);
+    void favoritesPage(const QString &query, const QString &sort, qint64 seed,
+                       SearchBlacklist::Mode blacklist, Reply reply);
     /// `{items: [post]}` for the given library item ids (the shape of the pages' posts), for
     /// patching a view after a LibraryDelta. Unknown or hidden ids are left out.
     void itemsById(const QStringList &ids, Reply reply);

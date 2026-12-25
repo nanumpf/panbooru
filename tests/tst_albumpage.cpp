@@ -1274,6 +1274,40 @@ Window {
                  "grid 103 101 102 100, a click on 101 opens 101");
     }
 
+    // Every submitted search in Random order draws a new sequence; a reload keeps it, and back
+    // returns to the one before.
+    void randomSearchDrawsANewOrder()
+    {
+        TestBackend tb;
+        for (int n = 0; n < 40; ++n)
+            storeFavorite(tb, n);
+        PagesScene scene(tb, "favorites");
+        QTRY_VERIFY(scene.posts().startsWith("139 138 "));
+        const auto searchRandom = [&] {
+            return QMetaObject::invokeMethod(scene.view(), "search", Q_ARG(QVariant, ""),
+                                             Q_ARG(QVariant, "Random"), Q_ARG(QVariant, QVariantList()),
+                                             Q_ARG(QVariant, QVariantList()));
+        };
+        const QString byDate = scene.posts();
+        QVERIFY(searchRandom());
+        QTRY_VERIFY(scene.posts() != byDate);
+        const QString first = scene.posts();
+        QVERIFY(searchRandom());
+        QTRY_VERIFY(scene.posts() != first);
+        const QString second = scene.posts();
+        QVERIFY(second != byDate);
+
+        QSignalSpy loaded(scene.view(), SIGNAL(postsChanged()));
+        QVERIFY(QMetaObject::invokeMethod(scene.view(), "reload"));
+        QTRY_VERIFY(!loaded.isEmpty());
+        QCOMPARE(scene.posts(), second);
+
+        QVERIFY(QMetaObject::invokeMethod(scene.window(), "back"));
+        QTRY_COMPARE(scene.posts(), first);
+        QVERIFY(QMetaObject::invokeMethod(scene.window(), "back"));
+        QTRY_COMPARE(scene.posts(), byDate);
+    }
+
     // G83: Rename in an album's menu opens the name field every time, also after a cancelled rename.
     void renameAgainAfterCancelling()
     {

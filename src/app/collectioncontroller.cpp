@@ -4,6 +4,7 @@
 #include "backend/library/albumservice.h"
 #include "backend/library/itemservice.h"
 #include "backendaccess.h"
+#include "core/exploresearch.h"
 #include "removalscontroller.h"
 
 #include <QJsonArray>
@@ -130,7 +131,7 @@ backend::library::SearchBlacklist::Mode CollectionController::mode() const
     return backend::library::SearchBlacklist::modeFromString(m_blacklistMode);
 }
 
-void CollectionController::load(const QString &query, const QString &sort, Done done)
+void CollectionController::load(const QString &query, const QString &sort, Done done, qint64 seed)
 {
     // Every load also refreshes the undoable removal (it used to ride along in the page layout).
     const auto shape = [](const QJsonObject &page, const QString &itemsKey, bool album) {
@@ -155,19 +156,28 @@ void CollectionController::load(const QString &query, const QString &sort, Done 
     };
     if (isAlbum()) {
         service<backend::AlbumService>()->albumPage(
-            m_albumId, query, sort, mode(),
+            m_albumId, query, sort, seed, mode(),
             replyOn(this, [finish](const Result &r) { finish(r, QStringLiteral("posts"), true); }));
         return;
     }
     if (auto *items = service<backend::library::ItemService>())
-        items->favoritesPage(query, sort, mode(), replyOn(this, [finish](const Result &r) {
+        items->favoritesPage(query, sort, seed, mode(), replyOn(this, [finish](const Result &r) {
                                  finish(r, QStringLiteral("favorites"), false);
                              }));
 }
 
-void CollectionController::load(const QString &query, const QString &sort, const QJSValue &callback)
+void CollectionController::load(const QString &query, const QString &sort, const QJSValue &callback,
+                                qint64 seed)
 {
-    load(query, sort, library::jsDone(this, callback));
+    load(query, sort, library::jsDone(this, callback), seed);
+}
+
+double CollectionController::newSeed(double current) const
+{
+    double seed = panbooru::core::newRandomSeed();
+    while (seed == current)
+        seed = panbooru::core::newRandomSeed();
+    return seed;
 }
 
 void CollectionController::suggest(const QString &pattern, Done done)

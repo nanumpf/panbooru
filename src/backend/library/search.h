@@ -50,7 +50,7 @@ struct SearchSpec {
     /// "Date added" (default), "Newest", "Oldest", "Highest score", "Random". Unknown values fall
     /// back to "Date added".
     QString sort = QStringLiteral("Date added");
-    qint64 seed = 0; ///< Salt for "Random": same seed, same order.
+    qint64 seed = 0; ///< For "Random": another seed, another order; same seed, same order.
     /// Optional window on the post's own creation time (snapshot postedAt, ms): [from, to).
     /// Native extension for saved searches/imports; the library UI does not use it. Items without
     /// a postedAt never match when a bound is set.
