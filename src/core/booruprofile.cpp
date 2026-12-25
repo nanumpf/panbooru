@@ -61,6 +61,7 @@ BooruProfile gelbooruProfile()
     p.orStyle = OrStyle::Braces;
     p.hasGeneral = true;
     p.needsKey = true;
+    p.apiPerSecond = 10;
     return p;
 }
 
@@ -134,6 +135,8 @@ std::optional<BooruProfile> profileFromJson(const QString &id, const QJsonObject
             site = k;
     p.postTagInfo = json.value(QStringLiteral("postTagInfo")).toBool(site.postTagInfo);
     p.apiPerMinute = qMax(0, json.value(QStringLiteral("apiPerMinute")).toInt(site.apiPerMinute));
+    if (p.id == kGelbooru)
+        p.apiPerSecond = gelbooruProfile().apiPerSecond;
     return p;
 }
 

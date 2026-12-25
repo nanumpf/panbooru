@@ -32,6 +32,10 @@ struct BooruProfile {
     /// tag lookups included; 0 when unknown. rule34.xxx: 60 (measured 21 December 2026; its 429
     /// has no Retry-After, and refused requests don't lengthen the wait).
     int apiPerMinute = 0;
+    /// The same per second, for a booru that counts so; 0 otherwise. Gelbooru: 10 in each second
+    /// of the clock, searches and tag lookups together; the count starts over with the next second
+    /// and its 429 has no Retry-After (measured 25 December 2026). Built in, not part of the JSON.
+    int apiPerSecond = 0;
     bool operator==(const BooruProfile &) const = default;
 };
 

@@ -107,7 +107,7 @@ Item {
         for (const s of missing) {
             const id = s.id;
             if (!previews[id])
-                SavedSearchesController.loadCover(s, picks => { if (page) page.setPreview(id, picks); });
+                SavedSearchesController.loadCover(s, picks => { if (page && page.setPreview) page.setPreview(id, picks); });
         }
     }
     function setPreview(id, picks) {
@@ -120,7 +120,7 @@ Item {
         if (s.postedFrom || s.postedTo) // resolved in Explore; no sample here
             return;
         SavedSearchesController.loadPreview(s, function (picks) {
-            if (!page) return; // left before the reply came
+            if (!page || !page.setPreview) return; // left before the reply came
             page.setPreview(s.id, picks);
             if (done) done(picks);
         });

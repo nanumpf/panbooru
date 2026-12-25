@@ -171,6 +171,7 @@ DestinationOptions DestinationOptions::forProfile(const core::BooruProfile &prof
     o.iconHost = profile.siteHost;
     o.numberedMediaDirs = true;
     o.apiPerMinute = profile.apiPerMinute;
+    o.apiPerSecond = profile.apiPerSecond;
     return o;
 }
 

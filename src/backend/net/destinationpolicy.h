@@ -44,6 +44,8 @@ struct DestinationOptions {
     bool mediaOnly = false;
     /// `BooruProfile::apiPerMinute`: the fetcher keeps the booru's API requests under it.
     int apiPerMinute = 0;
+    /// `BooruProfile::apiPerSecond`, likewise. Gelbooru's, as the other defaults.
+    int apiPerSecond = 10;
 
     bool operator==(const DestinationOptions &) const = default;
 

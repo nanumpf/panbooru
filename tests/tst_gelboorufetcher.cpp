@@ -222,7 +222,7 @@ private slots:
         QVERIFY(r.hostUnreached);
     }
 
-    /// Other boorus' API requests are spaced; Gelbooru's and media are not.
+    /// Boorus' API requests are spaced, Gelbooru's to its own budget; media are not.
     void otherBoorusApiIsPaced()
     {
         FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(200, "{}"); });
@@ -241,11 +241,11 @@ private slots:
                 return qint64(-1);
             return timer.elapsed();
         };
-        // The third to fifth wait 400, 800 and 1200 ms.
+        // The third to fifth wait 400, 800 and 1200 ms; Gelbooru's fifth 200 ms.
         const qint64 paced = timeFor(kTbibApi, FetchKind::Api, 5);
         QVERIFY2(paced >= 1180 && paced < 4000, qPrintable(QString::number(paced)));
         const qint64 gelbooru = timeFor(kApi, FetchKind::Api, 5);
-        QVERIFY2(gelbooru >= 0 && gelbooru < 1000, qPrintable(QString::number(gelbooru)));
+        QVERIFY2(gelbooru >= 180 && gelbooru < 1000, qPrintable(QString::number(gelbooru)));
         const qint64 media = timeFor(kTbibMedia, FetchKind::Media, 5);
         QVERIFY2(media >= 0 && media < 1000, qPrintable(QString::number(media)));
     }
@@ -315,6 +315,54 @@ private slots:
         for (qsizetype i = 54; i < sentAt.size(); ++i)
             QVERIFY2(sentAt.at(i) - sentAt.at(i - 54) >= 1150,
                      qPrintable(QString("%1: %2 ms").arg(i).arg(sentAt.at(i) - sentAt.at(i - 54))));
+    }
+
+    /// Gelbooru allows 10 requests per second: no second ever holds more than 9 of ours, searches
+    /// and tag lookups together, however many are asked at once.
+    void gelbooruStaysWithinItsSecond()
+    {
+        FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(200, "{}"); });
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        f.setTestBudgetWindowMs(GelbooruFetcher::kSecondWindowMs);
+        const QUrl tag("https://gelbooru.com/index.php?page=dapi&s=tag&q=index&names=cat");
+        QList<qint64> answeredAt;
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < 24; ++i)
+            f.fetch(i % 3 ? kApi : tag, FetchKind::Api, this, [&](const FetchResult &r) {
+                QVERIFY(r.ok());
+                answeredAt.append(timer.elapsed());
+            });
+        QTRY_COMPARE_WITH_TIMEOUT(answeredAt.size(), 24, 10000);
+        for (qsizetype i = 9; i < answeredAt.size(); ++i)
+            QVERIFY2(answeredAt.at(i) - answeredAt.at(i - 9) >= 950,
+                     qPrintable(QString("%1: %2 ms").arg(i).arg(answeredAt.at(i) - answeredAt.at(i - 9))));
+    }
+
+    /// Its 429 is over with the second: the request is asked again instead of failing, and one
+    /// that stays refused is reported.
+    void gelbooru429IsAskedAgain()
+    {
+        int refusals = 2;
+        FakeHttpServer server([&](const FakeRequest &) {
+            if (refusals-- > 0) {
+                FakeResponse refused;
+                refused.status = 429;
+                return refused;
+            }
+            return FakeResponse::json(200, "{}");
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        f.setTestApiPacing(1, 8, 20);
+        QVERIFY(run(f, kApi).ok());
+        QCOMPARE(server.requests().size(), 3);
+        QVERIFY(!f.rateLimit(FetchKind::Api).limited);
+        refusals = 100;
+        QCOMPARE(run(f, kApi).errorCode, QString("RATE_LIMITED"));
+        QCOMPARE(server.requests().size(), 6);
+        QVERIFY(f.rateLimit(FetchKind::Api).limited);
     }
 
     /// Its 429 has no Retry-After: everything waits out the minute, lookups and searches alike.

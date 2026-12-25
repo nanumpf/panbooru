@@ -90,7 +90,8 @@ public:
         m_busyRetryMs = busyRetryMs;
     }
     /// A booru with `apiPerMinute` gets that many per `ms` instead of per minute (and waits `ms`
-    /// after a 429); its requests to overridden hosts are paced too.
+    /// after a 429), one with `apiPerSecond` that many per `ms` instead of per second; their
+    /// requests to overridden hosts are paced too.
     void setTestBudgetWindowMs(qint64 ms)
     {
         m_budgetTest = true;
@@ -109,7 +110,7 @@ public:
     /// 0.6 MB/s after that, so a long download on one connection crawls.
     static constexpr qint64 kMediaConnectionBudget = 16 * 1024 * 1024;
 
-    /// API requests to a booru other than Gelbooru are spaced: `kApiBurst` may go at once, then
+    /// API requests to a booru without a known budget are spaced: `kApiBurst` may go at once, then
     /// one every `kApiPaceMs`, tag lookups (`s=tag`) after everything else that waits. xbooru.com answers more than about 17 at once, or 5 a second
     /// after that, with a plain 404 (measured 18 December 2026); its sister sites are assumed
     /// to do the same. Such a 404 is asked again up to `kBusyRetries` times, `kBusyRetryMs`
@@ -120,11 +121,17 @@ public:
     /// no minute ever holds more. Its 429 means the minute's budget is spent: every API request
     /// to it, tag lookups and searches alike, waits a whole minute (or the Retry-After when
     /// longer), since asking sooner only gets more 429s.
+    ///
+    /// A budget per second (`apiPerSecond`, Gelbooru) is paced the same way within the second. Its
+    /// 429 is over a second later, so the request is asked again up to `kBusyRetries` times,
+    /// `kBusyRetryMs` apart, before it is reported: another copy of the app may share the budget,
+    /// and a network stall can bunch requests that were sent apart.
     static constexpr qint64 kApiPaceMs = 250;
     static constexpr int kApiBurst = 8;
     static constexpr int kBudgetShare = 90;
     static constexpr int kBudgetBurst = 4;
     static constexpr qint64 kBudgetWindowMs = 60 * 1000;
+    static constexpr qint64 kSecondWindowMs = 1000;
     static constexpr int kBusyRetries = 2;
     static constexpr qint64 kBusyRetryMs = 1000;
 
@@ -158,7 +165,7 @@ private:
         /// posts' tags (`fields=tag_info`).
         bool tagLookup = false;
         bool hasSlot = false; ///< got its turn (`sendPaced`)
-        int busyRetries = 0;  ///< times a 404 was asked again
+        int busyRetries = 0;  ///< times a 404 or 429 was asked again
     };
     struct State {
         qint64 nextAllowedMs = 0;
@@ -193,6 +200,7 @@ private:
     void recordFailure(const StateKey &key, qint64 sentAtMs, qint64 retryAfterMs);
     /// `DestinationOptions::apiPerMinute` of `booru`; 0 when it has none.
     int apiPerMinute(const QString &booru) const;
+    int apiPerSecond(const QString &booru) const; ///< likewise
     struct Pace {
         qint64 paceMs = kApiPaceMs;
         int burst = kApiBurst;
@@ -200,7 +208,7 @@ private:
     /// How `booru`'s API requests are spaced (`sendPaced`).
     Pace pace(const QString &booru) const;
     void recordSuccess(const Job &job);
-    /// True for an API request to a booru other than Gelbooru (once routed).
+    /// True for an API request (once routed); those to overridden hosts only when a test asks.
     bool paced(const Job &job) const;
     /// Begins `booru`'s waiting API requests whose turn has come, tag lookups last, and comes
     /// back for the rest.

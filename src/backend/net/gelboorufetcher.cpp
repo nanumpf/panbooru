@@ -304,8 +304,9 @@ void GelbooruFetcher::recordSuccess(const Job &job)
 
 bool GelbooruFetcher::paced(const Job &job) const
 {
-    return job.kind == FetchKind::Api && job.booru != core::kGelbooru &&
-           (m_paceOverridden || (m_budgetTest && apiPerMinute(job.booru) > 0) ||
+    return job.kind == FetchKind::Api &&
+           (m_paceOverridden ||
+            (m_budgetTest && (apiPerMinute(job.booru) > 0 || apiPerSecond(job.booru) > 0)) ||
             !m_overrides.contains(job.url.host()));
 }
 
@@ -317,16 +318,26 @@ int GelbooruFetcher::apiPerMinute(const QString &booru) const
     return 0;
 }
 
+int GelbooruFetcher::apiPerSecond(const QString &booru) const
+{
+    for (const DestinationOptions &d : m_destinations)
+        if (d.booru == booru)
+            return d.apiPerSecond;
+    return 0;
+}
+
 GelbooruFetcher::Pace GelbooruFetcher::pace(const QString &booru) const
 {
-    const int perMinute = apiPerMinute(booru);
-    if (perMinute <= 0)
+    const int perSecond = apiPerSecond(booru);
+    const int allowed = perSecond > 0 ? perSecond : apiPerMinute(booru);
+    if (allowed <= 0)
         return {m_apiPaceMs, m_apiBurst};
+    const qint64 window = perSecond > 0 && !m_budgetTest ? kSecondWindowMs : m_budgetWindowMs;
     // `burst` at once and one every `paceMs` after that: at most burst + window / paceMs in any
     // window, which stays within the share of the budget.
-    const int budget = perMinute * kBudgetShare / 100;
+    const int budget = allowed * kBudgetShare / 100;
     const int burst = qBound(1, budget / 2, kBudgetBurst);
-    return {m_budgetWindowMs / qMax(1, budget - burst), burst};
+    return {window / qMax(1, budget - burst), burst};
 }
 
 void GelbooruFetcher::sendPaced(const QString &booru)
@@ -708,8 +719,10 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
             finish(job, r);
             return;
         }
-        if (status == 404 && paced(*job) && job->busyRetries < kBusyRetries) {
-            // How these sites say "too many requests" (see `kApiPaceMs`).
+        // How a booru without a known budget says "too many requests", and one with a budget per
+        // second (see `kApiPaceMs`).
+        const int busyStatus = apiPerSecond(job->booru) > 0 ? 429 : 404;
+        if (status == busyStatus && paced(*job) && job->busyRetries < kBusyRetries) {
             ++job->busyRetries;
             QTimer::singleShot(m_busyRetryMs, this, [this, job] { begin(job); });
             return;
