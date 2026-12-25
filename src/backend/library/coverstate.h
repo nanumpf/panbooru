@@ -32,17 +32,19 @@ struct CoverColumns {
     std::array<QString, 4> slotIds; ///< Null strings mean empty.
 };
 
-/// Face data for the QML fan: which items are in the library and the inline preview fallback.
+/// Face data for the QML fan: which items are in the library, and which gone ones still have
+/// their small cover preview.
 struct CoverContext {
     QSet<QString> known;
-    QHash<QString, QString> previews; ///< itemId -> `data:image/...;base64,...`
+    QSet<QString> previews; ///< drawn from `/api/library/cover-previews/<id>`
     /// Items that match the tag blacklist (docs/features/tag-blacklist.md, "Covers"). Each face
     /// gets `blacklisted`; QML draws it blurred unless the collections mode is "show".
     QSet<QString> blacklisted;
 };
 
 /// `known` for the ids that exist in `saved_items`; previews for stored slots that do not;
-/// `blacklisted` for the known ids whose snapshot matches `blacklist`.
+/// `blacklisted` for the known ids whose snapshot matches `blacklist`, and, unless that is empty,
+/// for every preview: the tags of a post that is gone can't be checked.
 CoverContext buildCoverContext(QSqlDatabase &db, const DataPaths &paths, const QStringList &stored,
                                const QStringList &firstItems,
                                const core::BlacklistList &blacklist = {});

@@ -32,7 +32,7 @@ QJsonObject itemView(const QString &itemId, const CoverContext &context)
         src = QStringLiteral("/api/library/originals/") +
               QString::fromLatin1(QUrl::toPercentEncoding(itemId));
     else if (context.previews.contains(itemId))
-        src = context.previews.value(itemId);
+        src = QStringLiteral("/api/library/cover-previews/") + itemId;
     return {{"itemId", itemId},
             {"available", available},
             {"src", src},
@@ -95,16 +95,12 @@ CoverContext buildCoverContext(QSqlDatabase &db, const DataPaths &paths, const Q
     for (const QString &id : stored) {
         if (id.isNull() || context.known.contains(id) || context.previews.contains(id))
             continue;
-        const QString path = coverPreviewFile(paths, id);
-        if (path.isEmpty())
+        if (coverPreviewFile(paths, id).isEmpty())
             continue;
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly))
-            continue;
-        const char *mime = path.endsWith(QLatin1String(".png")) ? "image/png" : "image/webp";
-        context.previews.insert(id, QStringLiteral("data:%1;base64,%2")
-                                        .arg(QLatin1String(mime),
-                                             QString::fromLatin1(file.readAll().toBase64())));
+        context.previews.insert(id);
+        // The post's tags went with it, so nothing says it does not match.
+        if (!blacklist.isEmpty())
+            context.blacklisted.insert(id);
     }
     return context;
 }

@@ -1,5 +1,6 @@
 #include "derivativeservice.h"
 #include "core/sha.h"
+#include "backend/library/coverstate.h"
 #include "backend/library/safesql.h"
 
 #include "backend/jobs/originalstore.h"
@@ -412,6 +413,28 @@ void DerivativeService::begin(quint64 id, const Request &req)
     const bool safe = backend().safeMode();
     if (safe && ref.kind == MediaRef::Kind::Remote && !backend().ratings().isSafeRef(req.ref)) {
         deliver(m_waiters.take(id), failure(QStringLiteral("NOT_FOUND"), QStringLiteral("Media was not found")));
+        return;
+    }
+    if (ref.kind == MediaRef::Kind::Cover) {
+        // No rating is left to judge a kept cover preview by: a safe workspace gets none.
+        const DataPaths paths = backend().paths();
+        auto path = std::make_shared<QString>();
+        backend().db().read(
+            [=](QSqlDatabase &) {
+                if (!safe)
+                    *path = collection::coverPreviewFile(paths, ref.itemId);
+            },
+            this, [this, id, path] {
+                if (!m_waiters.contains(id))
+                    return;
+                Result r = failure(QStringLiteral("NOT_FOUND"), QStringLiteral("Media was not found"));
+                if (!path->isEmpty()) {
+                    r = Result();
+                    r.ok = true;
+                    r.path = *path;
+                }
+                deliver(m_waiters.take(id), r);
+            });
         return;
     }
     const QUrl remoteUrl =

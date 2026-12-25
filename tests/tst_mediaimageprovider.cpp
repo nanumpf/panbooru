@@ -127,6 +127,32 @@ private slots:
         QCOMPARE(env.fetcher->fetches, 1); // not retryable
     }
 
+    // G100: the kept cover preview of a post that may be gone, for the album's cover. A safe
+    // workspace gets none, since nothing tells its rating.
+    void keptCoverPreview()
+    {
+        Env env(newDir());
+        const QString previews = env.backend->paths().coverPreviews();
+        QVERIFY(QDir().mkpath(previews));
+        QVERIFY(gradient(40, 20).save(previews + "/k1.png"));
+        QVERIFY(gradient(40, 20).save(env.backend->paths().root + "/secret.png"));
+        MediaImageProvider provider(env.backend.get());
+        const auto shown = request(provider, "library/cover-previews/k1?recipe=thumb");
+        QTRY_VERIFY(shown->finished);
+        QVERIFY2(shown->error.isEmpty(), qPrintable(shown->error));
+        QCOMPARE(shown->image.size(), QSize(40, 20));
+        for (const char *id : {"library/cover-previews/none", "library/cover-previews/..%2Fsecret"}) {
+            const auto refused = request(provider, id);
+            QTRY_VERIFY(refused->finished);
+            QVERIFY(!refused->error.isEmpty());
+        }
+        env.backend->setSafeMode(true);
+        MediaImageProvider::clearCache();
+        const auto hidden = request(provider, "library/cover-previews/k1?recipe=thumb");
+        QTRY_VERIFY(hidden->finished);
+        QVERIFY(!hidden->error.isEmpty());
+    }
+
     // G36: Qt cancels an image request from its own reader thread. DerivativeService belongs to
     // the GUI thread and has no lock: a tile that leaves the view must not change it from there,
     // only once the GUI thread gets to it.

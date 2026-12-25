@@ -115,7 +115,7 @@ In a safe workspace:
 | `readAlbum`, `PAGEDATA /albums/:id` | Unmarked album → `404 NOT_FOUND`, like a deleted album |
 | `itemCount` | Safe members only |
 | Fallback cover (`firstItems`) | First four **safe** members |
-| Stored cover slots | A slot that points at an unsafe item shows as `null`. If no stored slot survives, fall back to safe first items |
+| Stored cover slots | A slot that points at an unsafe item shows as `null`. If no stored slot survives, fall back to safe first items. A slot whose post left the library counts as unsafe: its kept preview is never served in a safe workspace |
 | `albumLookup`, `albumMemberships`, album picker, QuickAlbum choices | Unmarked albums left out; unsafe items have no memberships |
 | Pin order | Worked out over the visible albums. Hidden albums keep their stored `pin_order` |
 | Create album | Created with `show_in_safe_mode = 1`: an album made in a safe workspace is meant to be seen there, also one made by importing a download folder. Created anywhere else it gets `0` |
