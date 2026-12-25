@@ -90,11 +90,13 @@ bool metadataFromItem(QSqlDatabase &db, const QString &itemId, PostMetadata *out
 bool addMissingPreviewUrl(QSqlDatabase &db, const QString &itemId, const QString &previewUrl);
 
 /// The item a save of `metadata` would use, "" when it would add one: the item with the same
-/// metadata hash, else (unless the post itself is saved) the oldest item of another booru with the
-/// file's md5. Call on the DB thread.
+/// metadata hash, else the item of that post (source and id) unless both md5s are known and differ
+/// (the booru replaced the file: another item), else, when the post itself isn't saved, the oldest
+/// item of another booru with the file's md5. Of several items of the post: one with this md5, else
+/// the oldest. Call on the DB thread.
 QString existingItem(QSqlDatabase &db, const PostMetadata &metadata);
 
-/// Save as favorite: ensures the item (`existingItem`, enriching an older snapshot of the post),
+/// Save as favorite: ensures the item (`existingItem`, adding what an older snapshot of the post lacks),
 /// inserts the favorite (ignored when present) and queues the original download job. Runs in its
 /// own transaction. Call on the DB thread.
 SaveResult saveFavorite(QSqlDatabase &db, const PostMetadata &metadata, qint64 now,

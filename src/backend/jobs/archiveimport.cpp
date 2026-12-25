@@ -109,7 +109,8 @@ bool isImportItem(const ArchiveItem &item)
     return item.favorite || !item.albums.isEmpty();
 }
 
-/// Whether the same post is saved under other metadata only.
+/// Whether the same post is saved under other metadata only. An archive doesn't say which file of the
+/// booru its original is, so such an item is reported instead of merged.
 bool conflicts(QSqlDatabase &db, const ArchiveItem &item)
 {
     const QString hash = library::metadataHash(archiveMetadata(item));
@@ -243,16 +244,15 @@ ArchiveReport previewArchive(QSqlDatabase &db, const ArchiveManifest &manifest, 
 }
 
 ArchiveApplied applyArchiveItem(QSqlDatabase &db, const ArchiveItem &item, bool attachOriginal,
-                                const library::PostMetadata *existing, bool safe)
+                                const library::PostMetadata *given, bool safe)
 {
     ArchiveApplied out;
-    if (!existing && conflicts(db, item))
+    if (!given && conflicts(db, item))
         return out;
-    const library::PostMetadata metadata = existing ? *existing : archiveMetadata(item);
+    const library::PostMetadata metadata = given ? *given : archiveMetadata(item);
     const qint64 savedAt = qint64(item.savedAt);
     library::Transaction tx(db);
-    out.existed = exists(db, QStringLiteral("select 1 from saved_items where metadata_hash = ?"),
-                         {library::metadataHash(metadata)});
+    out.existed = !library::existingItem(db, metadata).isEmpty();
     QString itemId;
     if (item.favorite) {
         const library::SaveResult r = library::saveFavorite(db, metadata, savedAt);
@@ -395,16 +395,10 @@ QString sha256Of(const QString &path)
     return QString::fromLatin1(hash.result().toHex());
 }
 
-/// The saved item of a downloaded post: the post itself, whatever its metadata, else the same file
-/// saved from another booru. Empty when there is none.
+/// The saved item of a downloaded post: the post itself, whatever its tags, unless its file is known
+/// to be another one; else the same file saved from another booru. Empty when there is none.
 QString existingItem(QSqlDatabase &db, const core::DownloadedPost &post)
 {
-    const QString id =
-        scalar(db, QStringLiteral("select id from saved_items where source = ? and remote_id = ? limit 1"),
-               {post.source, post.id})
-            .toString();
-    if (!id.isEmpty())
-        return id;
     library::PostMetadata metadata;
     metadata.source = post.source;
     metadata.remoteId = post.id;
@@ -555,11 +549,13 @@ ArchiveImportResult ArchiveImportService::runFolder(const QString &folder, const
 
         ArchiveApplied applied;
         backend().db().runBlocking([&](QSqlDatabase &db) {
-            // A post already in the library joins the collection under its own metadata.
+            // A post already in the library joins the collection under its own metadata. One saved
+            // with another file is no conflict: this file becomes an item of its own.
             const QString itemId = existingItem(db, post);
             library::PostMetadata metadata;
-            const bool known = !itemId.isEmpty() && library::metadataFromItem(db, itemId, &metadata);
-            applied = applyArchiveItem(db, item, true, known ? &metadata : nullptr, safe);
+            if (itemId.isEmpty() || !library::metadataFromItem(db, itemId, &metadata))
+                metadata = archiveMetadata(item);
+            applied = applyArchiveItem(db, item, true, &metadata, safe);
             OriginalStore::dropUnrecorded(db, backend().paths().root, item.originalSha256,
                                           item.relativePath);
         });

@@ -82,12 +82,12 @@ ArchiveReport previewArchive(QSqlDatabase &db, const ArchiveManifest &manifest, 
 /// One transaction. Returns false when the item conflicts or could not be stored.
 struct ArchiveApplied {
     bool ok = false;
-    bool existed = false;      ///< The item was already in the library (same metadata hash).
+    bool existed = false;      ///< The item was already in the library (library::existingItem).
     bool attached = false;     ///< An original was attached.
     QStringList albumIds;      ///< Albums that gained the item.
 };
-/// With `metadata`, the item is saved under that metadata (an item already in the library, from
-/// `library::metadataFromItem`) instead of the synthetic import metadata, and never conflicts.
+/// With `metadata`, the item is saved under that metadata (of an item already in the library, from
+/// `library::metadataFromItem`, or of the import itself) and never conflicts.
 /// With `safe` (a safe workspace), an album it creates is marked "Show in safe mode".
 ArchiveApplied applyArchiveItem(QSqlDatabase &db, const ArchiveItem &item, bool attachOriginal,
                                 const library::PostMetadata *metadata = nullptr, bool safe = false);
@@ -113,7 +113,7 @@ struct DownloadFolderPreview {
     QString error;
     QString name;
     int posts = 0;        ///< Posts the manifest lists.
-    int existing = 0;     ///< Of those, already in the library (same source and id).
+    int existing = 0;     ///< Of those, already in the library (library::existingItem).
     int missingFiles = 0; ///< Of those, without their file in the folder.
 };
 
@@ -139,7 +139,8 @@ public:
     /// Imports a download folder's posts with their files as originals into `destination`
     /// (`favorites` | `album`; the album `albumName` is found or created by name). A post whose
     /// file is missing or does not match its sha256 is skipped and counted; nothing is fetched.
-    /// A post already in the library (same source and id) joins the collection as it is. In a
+    /// A post already in the library (same source and id, unless its file is known to be another
+    /// one) joins the collection as it is. In a
     /// safe workspace posts not rated General are skipped.
     void importDownloadFolder(const QString &folder, const QString &destination, const QString &albumName,
                               QObject *context, std::function<void(const ArchiveImportResult &)> done);

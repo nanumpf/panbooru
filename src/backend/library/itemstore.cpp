@@ -204,50 +204,68 @@ QVariant nullable(const QString &text)
     return text.isEmpty() ? QVariant(QMetaType::fromType<QString>()) : QVariant(text);
 }
 
-/// The item `metadata` belongs to (see `existingItem`). `sameHash`: found by metadata hash.
-bool findItem(QSqlDatabase &db, const PostMetadata &m, ItemRef *out, bool *sameHash)
+/// How an item was found for a post (findItem).
+struct ItemMatch {
+    bool samePost = false; ///< The item is of this very post; else of another booru's post.
+    bool sameFile = false; ///< Its file is known to be the post's.
+};
+
+/// The item `metadata` belongs to (see `existingItem`).
+bool findItem(QSqlDatabase &db, const PostMetadata &m, ItemRef *out, ItemMatch *match)
 {
     QSqlQuery q(db);
-    *sameHash = true;
-    if (run(db,
-            QStringLiteral(
-                "select id, snapshot_id, media_id from saved_items where metadata_hash = ?"),
-            {metadataHash(m)}, &q) &&
-        q.next()) {
+    const auto found = [&](const QString &where, const QVariantList &binds) {
+        q.finish();
+        if (!run(db, QStringLiteral("select id, snapshot_id, media_id, md5 from saved_items where ") + where,
+                 binds, &q) ||
+            !q.next())
+            return false;
         out->id = q.value(0).toString();
         out->snapshotId = q.value(1).toString();
         out->mediaId = q.value(2).toString();
         return true;
-    }
-    q.finish();
-    *sameHash = false;
-    // The same file from another booru is the same item; another post of the same booru, or this
-    // post saved under other metadata, is not (as before several boorus).
+    };
+    *match = {true, true};
+    if (found(QStringLiteral("metadata_hash = ?"), {metadataHash(m)}))
+        return true;
+    // The post itself, saved under other metadata (its tags changed since). With another md5 its
+    // file was replaced: that is another item, so neither file is lost. A library may hold several
+    // items of one post: the one known to have this file, else the oldest.
     const QString md5 = itemMd5(m);
+    if (md5.isEmpty()
+            ? found(QStringLiteral("source = ? and remote_id = ? order by saved_at, id limit 1"),
+                    {m.source, m.remoteId})
+            : found(QStringLiteral("source = ? and remote_id = ? and (md5 is null or md5 = ?) "
+                                   "order by md5 is null, saved_at, id limit 1"),
+                    {m.source, m.remoteId, md5})) {
+        PostMetadata stored;
+        match->sameFile = (!md5.isEmpty() && q.value(3).toString() == md5) ||
+                          (metadataFromItem(db, out->id, &stored) &&
+                           canonicalFileUrl(stored.fileUrl) == canonicalFileUrl(m.fileUrl));
+        return true;
+    }
+    // The same file from another booru is the same item; another post of the same booru, or
+    // another file of this post, is not.
+    match->samePost = false;
     if (md5.isEmpty() ||
         exists(db, QStringLiteral("select 1 from saved_items where source = ? and remote_id = ?"),
                {m.source, m.remoteId}))
         return false;
-    if (run(db,
-            QStringLiteral("select id, snapshot_id, media_id from saved_items where md5 = ? and "
-                           "source <> ? order by saved_at, id limit 1"),
-            {md5, m.source}, &q) &&
-        q.next()) {
-        out->id = q.value(0).toString();
-        out->snapshotId = q.value(1).toString();
-        out->mediaId = q.value(2).toString();
-        return true;
-    }
-    return false;
+    return found(QStringLiteral("md5 = ? and source <> ? order by saved_at, id limit 1"), {md5, m.source});
 }
 
-/// Existing item (enriched when it is this post) or a new one. Caller owns the transaction.
+/// Existing item (enriched when it is this post) or a new one. An existing one keeps its metadata
+/// hash and its tags, those it was saved with. Caller owns the transaction.
 bool ensureItem(QSqlDatabase &db, const PostMetadata &m, qint64 now, ItemRef *out)
 {
-    bool sameHash = false;
-    if (findItem(db, m, out, &sameHash)) {
-        if (sameHash) {
-            enrichSnapshot(db, out->id, out->snapshotId, m);
+    ItemMatch match;
+    if (findItem(db, m, out, &match)) {
+        if (match.samePost) {
+            // What only describes the file is not taken from what may be another one.
+            PostMetadata facts = m;
+            if (!match.sameFile)
+                facts.fileSize.reset();
+            enrichSnapshot(db, out->id, out->snapshotId, facts);
             // The stored date may be an estimate: the post's own replaces it.
             const bool ownDate = m.postedAt && std::isfinite(*m.postedAt);
             if (!run(db,
@@ -255,7 +273,7 @@ bool ensureItem(QSqlDatabase &db, const PostMetadata &m, qint64 now, ItemRef *ou
                          (ownDate ? QStringLiteral("coalesce(?, posted_at)")
                                   : QStringLiteral("coalesce(posted_at, ?)")) +
                          QStringLiteral(" where id = ?"),
-                     {nullable(itemMd5(m)), itemPostedAt(db, m), out->id}))
+                     {nullable(match.sameFile ? itemMd5(m) : QString()), itemPostedAt(db, m), out->id}))
                 qWarning("saved item: storing its md5 and upload date failed");
         }
         return true;
@@ -364,8 +382,8 @@ QHash<QString, QString> itemsForPosts(QSqlDatabase &db, const QList<PostRef> &po
 QString existingItem(QSqlDatabase &db, const PostMetadata &metadata)
 {
     ItemRef item;
-    bool sameHash = false;
-    return findItem(db, metadata, &item, &sameHash) ? item.id : QString();
+    ItemMatch match;
+    return findItem(db, metadata, &item, &match) ? item.id : QString();
 }
 
 QString canonicalFileUrl(const QString &input)

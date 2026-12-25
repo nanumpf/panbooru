@@ -342,6 +342,39 @@ private slots:
                  QString::fromLatin1(QCryptographicHash::hash(body(2), QCryptographicHash::Md5).toHex()));
     }
 
+    // The folder holds another file than the saved post of that id: both are kept.
+    void downloadFolderKeepsAReplacedFile()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        b.setFetcher(std::make_unique<FakeFetcher>());
+        const QString old(32, u'a');
+        QVERIFY(svc::addFavorite(svc::be(b), QJsonObject{{"remoteId", "1"},
+                                                         {"tags", QJsonArray{"x"}},
+                                                         {"width", 640},
+                                                         {"height", 480},
+                                                         {"fileUrl", "https://img3.gelbooru.com/images/aa/bb/" + old + ".jpg"}})
+                    .ok);
+        const QString folder = downloadFolder(data.dir.path() + "/replaced", {1});
+        QCOMPARE(previewFolder(b, folder).existing, 0);
+        const ArchiveImportResult r = importFolder(b, folder, "favorites");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.skipped, 0);
+        QCOMPARE(r.imported, 1);
+        QCOMPARE(scalar(b, "select count(*) from saved_items where remote_id = '1'").toInt(), 2);
+        QVERIFY(scalar(b, "select media_id from saved_items where md5 = '" + old + "'").isNull());
+        QCOMPARE(scalar(b, "select mo.content_hash from saved_items si join media_objects mo on mo.id = si.media_id")
+                     .toString(),
+                 sha(body(1)));
+        // Again: the item with the folder's file is there now.
+        QCOMPARE(previewFolder(b, folder).existing, 1);
+        const ArchiveImportResult again = importFolder(b, folder, "favorites");
+        QCOMPARE(again.existing, 1);
+        QCOMPARE(again.imported, 0);
+        QCOMPARE(scalar(b, "select count(*) from saved_items").toInt(), 2);
+    }
+
     // G12: an album made in a safe workspace is meant to be seen there (docs/SAFE-MODE-PLAN.md
     // section 4), also when a folder import makes it.
     void downloadFolderAlbumShowsInItsSafeWorkspace()

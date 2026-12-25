@@ -15,6 +15,7 @@
 #include <QDir>
 #include <QFile>
 #include <QSignalSpy>
+#include <QSqlError>
 #include <QSqlQuery>
 
 using namespace panbooru::backend;
@@ -59,6 +60,11 @@ class TstLibraryItems : public QObject
                 out = q.value(0);
         });
         return out;
+    }
+
+    static QString savedId(const Result &r)
+    {
+        return r.ok ? r.data.toObject().value("itemId").toString() : QString();
     }
 
 private slots:
@@ -473,6 +479,124 @@ private slots:
         const Result sameBooru = svc::addFavorite(svc::be(tb), post("6", "six.jpg"));
         QVERIFY(sameBooru.ok);
         QVERIFY(sameBooru.data.toObject().value("itemId").toString() != item);
+    }
+
+    // Gelbooru's tags change after a post was saved: saving it again finds the item by its id.
+    void changedTagsReuseTheItem()
+    {
+        TestBackend tb;
+        const QString item = savedId(svc::addFavorite(svc::be(tb), post("100", kMd5A + ".jpg", {"solo"})));
+        QVERIFY(!item.isEmpty());
+        const QString hash = scalar(tb, "select metadata_hash from saved_items").toString();
+        const QString snapshot = scalar(tb, "select snapshot from post_snapshots").toString();
+
+        const QJsonObject changed = post("100", kMd5A + ".jpg", {"solo", "hat"});
+        QCOMPARE(savedId(svc::addFavorite(svc::be(tb), changed)), item);
+        const QString album = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "A"}})
+                                  .data.toObject().value("id").toString();
+        QCOMPARE(savedId(svc::addAlbumItem(svc::be(tb), album, changed)), item);
+        QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 1);
+        QCOMPARE(scalar(tb, "select count(*) from favorites").toInt(), 1);
+        QCOMPARE(scalar(tb, "select count(*) from album_items").toInt(), 1);
+        QCOMPARE(scalar(tb, "select count(*) from jobs").toInt(), 1);
+        // The item keeps what it was saved with; new tags are the metadata refresh's work.
+        QCOMPARE(scalar(tb, "select metadata_hash from saved_items").toString(), hash);
+        QCOMPARE(scalar(tb, "select count(*) from post_snapshots").toInt(), 1);
+        QCOMPARE(scalar(tb, "select snapshot from post_snapshots").toString(), snapshot);
+    }
+
+    // Another file under the same id: both are kept, and each later save finds its own.
+    void replacedFileIsAnotherItem()
+    {
+        TestBackend tb;
+        const QString first = savedId(svc::addFavorite(svc::be(tb), post("100", kMd5A + ".jpg", {"solo"})));
+        // The new file saved from another booru doesn't stand in for it either.
+        tb.backend->postHashes().remember("rule34.xxx:9", kMd5B);
+        const QString other = savedId(svc::addFavorite(svc::be(tb), post("rule34.xxx:9", "r.jpg")));
+        const QString second = savedId(svc::addFavorite(svc::be(tb), post("100", kMd5B + ".jpg", {"solo"})));
+        QVERIFY(!second.isEmpty());
+        QVERIFY(second != first && second != other);
+        QCOMPARE(scalar(tb, "select md5 from saved_items where id = '" + first + "'").toString(), kMd5A);
+        QCOMPARE(savedId(svc::addFavorite(svc::be(tb), post("100", kMd5A + ".jpg", {"hat"}))), first);
+        QCOMPARE(savedId(svc::addFavorite(svc::be(tb), post("100", kMd5B + ".jpg", {"hat"}))), second);
+        QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 3);
+    }
+
+    // The post's own item goes before the same file of another booru, also under changed tags.
+    void ownItemGoesBeforeAnotherBoorusFile()
+    {
+        TestBackend tb;
+        const QString other = savedId(svc::addFavorite(svc::be(tb), post("tbib.org:1", "x.jpg")));
+        const QString own = savedId(svc::addFavorite(svc::be(tb), post("5", kMd5A + ".jpg", {"solo"})));
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("update saved_items set md5 = '" + kMd5A + "', saved_at = 1 where id = '" +
+                           other + "'"));
+        });
+        QCOMPARE(savedId(svc::addFavorite(svc::be(tb), post("5", kMd5A + ".jpg", {"hat"}))), own);
+        // A post that isn't saved itself is the same file of another booru, the oldest.
+        tb.backend->postHashes().remember("rule34.xxx:9", kMd5A);
+        QCOMPARE(savedId(svc::addFavorite(svc::be(tb), post("rule34.xxx:9", "r.jpg", {"hat"}))), other);
+        QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 2);
+    }
+
+    // Libraries may hold several items of one post, from before saves looked it up by id.
+    void savedTwiceAlreadyPicksOneItem()
+    {
+        TestBackend tb;
+        const QString a = savedId(svc::addFavorite(svc::be(tb), post("100", "a.jpg", {"solo"})));
+        const QString b = savedId(svc::addFavorite(svc::be(tb), post("101", "a.jpg", {"hat"})));
+        library::PostMetadata m;
+        m.remoteId = "100";
+        m.tags = QStringList{"hat"};
+        m.width = 800;
+        m.height = 600;
+        m.fileUrl = "https://img4.gelbooru.com/images/aa/bb/a.jpg";
+        const auto exec = [&](const QString &sql) {
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                QVERIFY2(q.exec(sql), qPrintable(q.lastError().text()));
+            });
+        };
+        exec("update saved_items set remote_id = '100', saved_at = 1, metadata_hash = '" +
+             library::metadataHash(m) + "' where id = '" + b + "'");
+        exec("update saved_items set saved_at = 2 where id = '" + a + "'");
+
+        const auto save = [&](const QString &file, const QString &tag) {
+            return savedId(svc::addFavorite(svc::be(tb), post("100", file, {tag})));
+        };
+        QCOMPARE(save("a.jpg", "solo"), a); // the exact one
+        QCOMPARE(save("a.jpg", "hat"), b);
+        QCOMPARE(save("a.jpg", "new"), b); // else the oldest
+        exec("update saved_items set saved_at = 1");
+        QCOMPARE(save("a.jpg", "new"), qMin(a, b));
+        // One known to have this file goes before an older one whose file is unknown.
+        exec("update saved_items set saved_at = 3, md5 = '" + kMd5A + "' where id = '" + a + "'");
+        QCOMPARE(save(kMd5A + ".jpg", "new"), a);
+        QCOMPARE(save(kMd5B + ".jpg", "new"), b);
+        QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 2);
+    }
+
+    // An item whose file's md5 is unknown takes the facts about the file only when it is the same.
+    void unknownFileKeepsNoFactsOfAnother()
+    {
+        TestBackend tb;
+        const auto save = [&](const QString &file, const QString &tag) {
+            QJsonObject p = post("100", file, {tag});
+            p.insert("fileSize", 1234);
+            p.insert("postedAt", 5000);
+            tb.backend->postHashes().remember("100", kMd5A);
+            return savedId(svc::addFavorite(svc::be(tb), p));
+        };
+        const QString item = savedId(svc::addFavorite(svc::be(tb), post("100", "a.jpg", {"solo"})));
+        QCOMPARE(save("b.jpg", "hat"), item);
+        QVERIFY(scalar(tb, "select md5 from saved_items").isNull());
+        QVERIFY(!scalar(tb, "select snapshot from post_snapshots").toString().contains("fileSize"));
+        QCOMPARE(scalar(tb, "select posted_at from saved_items").toLongLong(), 5000);
+
+        QCOMPARE(save("a.jpg", "hat"), item);
+        QCOMPARE(scalar(tb, "select md5 from saved_items").toString(), kMd5A);
+        QVERIFY(scalar(tb, "select snapshot from post_snapshots").toString().contains("\"fileSize\":1234"));
     }
 
     void savedRowsNameTheirBooru()

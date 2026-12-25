@@ -325,6 +325,45 @@ private slots:
         QCOMPARE(scalar(*backend, "select count(*) from album_items").toInt(), 1);
     }
 
+    // Posts saved before under other tags are the same items: an import counts only those that are
+    // new to its destination.
+    void changedTagsAreAlreadySaved()
+    {
+        DataDir data;
+        auto backend = data.open();
+        install(*backend, searchHandler(5));
+        const QString first = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, first), QString("succeeded"), 10000);
+
+        install(*backend, [](const QUrlQuery &q) -> std::optional<QByteArray> {
+            QJsonObject page =
+                QJsonDocument::fromJson(postsPage(q.queryItemValue("pid").toInt(), 6)).object();
+            QJsonArray posts;
+            for (const QJsonValue &v : page.value("post").toArray()) {
+                QJsonObject p = v.toObject();
+                p.insert("tags", p.value("tags").toString() + " new_tag");
+                posts.append(p);
+            }
+            page.insert("post", posts);
+            return QJsonDocument(page).toJson(QJsonDocument::Compact);
+        });
+        const auto added = [&](const QString &id) {
+            return scalar(*backend, "select added_count from collection_imports where id = '" + id + "'").toInt();
+        };
+        const QString again = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, again), QString("succeeded"), 10000);
+        QCOMPARE(added(again), 1);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 6);
+
+        QJsonObject body = importBody("album", "gelbooru", "cat");
+        body.insert("albumId", svc::createAlbum(svc::be(backend), QJsonObject{{"name", "A"}})
+                                   .data.toObject().value("id").toString());
+        const QString album = create(*backend, body);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, album), QString("succeeded"), 10000);
+        QCOMPARE(added(album), 6);
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items").toInt(), 6);
+    }
+
     // Excluded posts arrive as keys: only those of the import's booru count, as bare ids.
     void excludedKeysAreBare()
     {

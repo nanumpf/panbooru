@@ -85,8 +85,8 @@ Found independent of any feature. Two are fixed; the other four are still real (
 - `gelboorunormalize.cpp` `totalCount()` drops `count == 0`, so a real zero looks the same as a missing
   count. ([search-field](search-field.md))
 - `gelboorunormalize.cpp` drops `parent_id` and `has_children`. ([related-posts-and-reading](related-posts-and-reading.md))
-- Saving the same post again after its tags changed on Gelbooru creates a second item, because the
-  metadata hash includes the tags (`itemstore.cpp`). ([metadata-refresh](metadata-refresh.md))
+- Fixed: saving the same post again after its tags changed on Gelbooru created a second item, because
+  the metadata hash includes the tags (`itemstore.cpp`). It now finds the item by source and id. ([metadata-refresh](metadata-refresh.md))
 - Fixed: the gallery drag put post JSON on `text/plain`. It now carries the post payload and
   `text/uri-list` only. ([drag-and-hover-actions](drag-and-hover-actions.md))
 - Collection Random sort with UUID ids only rotates about 16 groups, so reseeding barely changes the

@@ -47,12 +47,12 @@ waits for the owner.
   point of the feature, but it must not happen mid-scroll: changes land through the existing
   `postsUpdated` patch path and searches re-run only on the next query. Stored covers are never
   changed by a refresh.
-- **Metadata-hash deduplication.** `metadataHash` (itemstore.cpp) includes the tags. Today, a
-  post whose tags changed upstream and is saved again from Explore creates a *second* item for
-  the same Gelbooru id (media is still shared). A refresh must keep the item's `metadata_hash`
-  as the save-time identity and attach revisions to it; and the save path should also look up
-  `(source, remote_id)` before creating a new item (open question below, since it touches
-  ported behavior).
+- **Metadata-hash deduplication.** `metadataHash` (itemstore.cpp) includes the tags, so it changes
+  when they do. A save therefore looks for the exact hash first and then for `(source, remote_id)`,
+  and reuses that item with the hash and tags it was saved with. (Before, saving a post again after
+  its tags changed made a *second* item; libraries may still hold such pairs, which nothing merges.)
+  Only when both md5s are known and differ is it a new item, since the file was replaced. A refresh
+  must keep the item's `metadata_hash` as the save-time identity and attach revisions to it.
 - **Rate limits and cost.** 10k posts at one request each is 10k requests. Batch by id: one
   `post&q=index` call with up to 100 ids (`id:1 ~ id:2 ~ …` OR-groups, limit 100) turns a full
   pass into about 100 requests. Background pace: one batch per minute, at most 2,000 posts a day,
@@ -215,8 +215,9 @@ rows that would *reveal* a post (→ General) are omitted; they wait for a norma
 
 1. Does Gelbooru's API accept `id:` OR-groups of 100 in one query, and does it return deleted
    posts at all (or always an empty result)? Needs a live check before batching is relied on.
-2. Should the save path dedupe on `(source, remote_id)` before the metadata hash? It fixes the
-   duplicate-item problem but changes ported behavior (needs a vector case first).
+2. Settled (25 December 2026): the save path looks for `(source, remote_id)` when no item has the
+   exact metadata hash. The owner approved this departure from the ported behavior; the hash function
+   and its vectors are unchanged. Existing duplicates are not merged.
 3. Large-removal cap (3 tags / 15%) is a guess; tune on a real refresh of the owner's library.
 4. Should "Use" on an old revision pin forever, or until the next manual refresh (proposed)?
 5. Notes/translations: out of scope until Gelbooru support is verified (spec 7.2).
@@ -227,7 +228,7 @@ Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is
 
 | Phase | Scope | Agent | Owner | Risk |
 |---|---|---|---|---|
-| 1. Single post | Schema, `metadatadiff`, manual refresh of one post in the viewer, deleted detection | M | Q2 | `migration`, `live` (Q1) |
+| 1. Single post | Schema, `metadatadiff`, manual refresh of one post in the viewer, deleted detection | M | None | `migration`, `live` (Q1) |
 | 2. Review | Change card, history, Use, held changes and review dialog, safe-mode stricter rating | M | Q4; light feel | `invariant` (safe mode) |
 | 3. Batched refresh | Library and album refresh task, Tasks integration, Settings > Library | M | Q3 (tuned on the real library) | `live` |
 | 4. Background | Background trickle, on-open checks, hover chip, album-info count and filter | S | Light feel | None |

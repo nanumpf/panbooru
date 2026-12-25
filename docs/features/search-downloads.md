@@ -218,7 +218,8 @@ its manifest and shows a sheet with the counts (`1,204 posts`, `41 already in yo
 the destination: `Favorites`, or an album by name (an existing album, or a new one; the default
 name is the download's). The import runs on the archive import path: a post that is already saved
 joins the collection as the item it is, and so does a file already saved from another booru (same
-md5, never between two posts of one booru). Tags come from the manifest, and originals come from the
+md5, never between two posts of one booru). A post saved with another file (both md5s known, and
+different) keeps it, and the folder's file becomes an item of its own. Tags come from the manifest, and originals come from the
 folder, checked against sha256. In a safe workspace a new album is marked "Show in safe mode", as
 every album created there. A file listed in the manifest but missing from the folder is skipped and counted;
 it is not fetched from Gelbooru.
@@ -291,7 +292,8 @@ The design above shipped with these changes and findings:
 
 - **Posts already in the library on import.** Importing a download folder adds a post that is
   already saved (same source and id, or the same file saved from another booru) to the chosen favorites or
-  album as the item it is, and counts it as `already in your library`. Only new posts get the
+  album as the item it is, and counts it as `already in your library`. When both md5s are known and
+  differ, the booru replaced the file: the folder's becomes a new item. Only new posts get the
   import's own metadata.
 - **A manifest with a file name that leaves the folder** (`../x`, a slash) is refused as a whole:
   `This folder is not a Panbooru download`.
