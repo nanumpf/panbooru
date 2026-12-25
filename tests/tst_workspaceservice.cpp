@@ -137,6 +137,48 @@ private slots:
         QVERIFY(tb.run(&WorkspaceService::open, id).ok);
         QCOMPARE(tb.backend->remoteMedia().url(ref), url);
     }
+    // G112: a workspace left alone for longer than the retention keeps the images of its open
+    // tabs; the start-up prune only forgets refs that nothing uses.
+    void openResolvesCheckpointRefsAfterALongBreak()
+    {
+        TestBackend tb;
+        const QUrl url("https://img3.gelbooru.com/images/aa/bb/c.png");
+        const QString ref = tb.backend->remoteMedia().remember(url);
+        const QString id = tb.run(&WorkspaceService::create, "A", false).data.toObject()["id"].toString();
+        QJsonObject checkpoint = sampleCheckpoint();
+        QJsonArray views = checkpoint["views"].toArray();
+        QJsonObject view = views[0].toObject();
+        view["posts"] = QJsonArray{QJsonObject{{"id", "1"}, {"width", 1}, {"height", 1},
+                                               {"tags", QJsonArray{"x"}}, {"mediaRef", ref}}};
+        views[0] = view;
+        checkpoint["views"] = views;
+        QVERIFY(tb.run(&WorkspaceService::writeCheckpoint, id, qint64(5000000000000),
+                       QJsonValue(checkpoint))
+                    .ok);
+        // Last seen a day before the limit.
+        int aged = 0;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("update remote_media set seen_at = ? where ref = ?");
+            q.addBindValue(QDateTime::currentMSecsSinceEpoch() - RemoteMedia::kRetentionMs -
+                           24LL * 60 * 60 * 1000);
+            q.addBindValue(ref);
+            if (q.exec())
+                aged = q.numRowsAffected();
+        });
+        QCOMPARE(aged, 1);
+
+        const DataPaths paths = tb.backend->paths();
+        tb.backend.reset();
+        tb.backend = std::make_unique<Backend>(paths);
+        QVERIFY(tb.backend->open());
+        const Result opened = tb.run(&WorkspaceService::open, id);
+        QVERIFY(opened.ok);
+        const QJsonObject post = opened.data.toObject()["checkpoint"].toObject()["views"]
+                                     .toArray()[0].toObject()["posts"].toArray()[0].toObject();
+        QCOMPARE(post["mediaRef"].toString(), ref); // the tab still shows the post
+        QCOMPARE(tb.backend->remoteMedia().url(ref), url);
+    }
     void legacyRefsAndPruning()
     {
         TestBackend tb;

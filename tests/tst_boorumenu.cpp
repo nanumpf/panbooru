@@ -41,6 +41,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QUrlQuery>
 
 #include <algorithm>
 #include <functional>
@@ -113,9 +114,12 @@ class TstBooruMenu : public QObject
     bool m_holdGelbooru = false; ///< its searches wait for `release`
     QByteArray m_safebooruPosts;
     /// Every booru the Explore tests reach: nothing goes out.
+    std::function<FakeResponse(const FakeRequest &)> m_gelbooruSearch; ///< instead of those
     FakeHttpServer m_gelbooru{[this](const FakeRequest &r) {
         if (!r.target.contains("s=post"))
             return FakeResponse::json(200, "[]");
+        if (m_gelbooruSearch)
+            return m_gelbooruSearch(r);
         FakeResponse page = FakeResponse::json(200, m_gelbooruPosts);
         page.hold = m_holdGelbooru;
         return page;
@@ -480,6 +484,107 @@ class TstBooruMenu : public QObject
         return out;
     }
 
+    // ---- tabs of Explore ----
+
+    /// How often Gelbooru was asked for posts with `tag`.
+    qsizetype searched(const QByteArray &tag) const
+    {
+        return std::ranges::count_if(m_gelbooru.requests(), [&](const FakeRequest &r) {
+            return r.target.contains("s=post") && r.target.contains(tag);
+        });
+    }
+    /// Gelbooru's page of `r` in a result set of `total` posts, 20 a page.
+    static FakeResponse searchPage(const FakeRequest &r, int total)
+    {
+        QFile fixture(QFileInfo(QStringLiteral(__FILE__)).absolutePath() +
+                      "/fixtures/gelbooru/posts.json");
+        if (!fixture.open(QIODevice::ReadOnly))
+            qFatal("missing fixture posts.json");
+        QJsonObject post = QJsonDocument::fromJson(fixture.readAll())
+                               .object().value("post").toArray().first().toObject();
+        const int pid = QUrlQuery(QUrl(QString::fromUtf8(r.target)).query())
+                            .queryItemValue("pid").toInt();
+        QJsonArray posts;
+        for (int i = pid * 20; i < std::min(total, (pid + 1) * 20); ++i) {
+            post.insert("id", 1000 + total - i);
+            post.insert("md5", QStringLiteral("%1").arg(1000 + total - i, 32, 10, QChar('0')));
+            posts.append(post);
+        }
+        return FakeResponse::json(
+            200, QJsonDocument(QJsonObject{{"@attributes", QJsonObject{{"limit", 20},
+                                                                       {"offset", pid * 20},
+                                                                       {"count", total}}},
+                                           {"post", posts}})
+                     .toJson(QJsonDocument::Compact));
+    }
+    /// A fresh workspace with one view.
+    WorkspaceController *freshWorkspace(const QString &name)
+    {
+        WorkspaceController *workspace = m_context->workspace();
+        const QString before = workspace->currentId();
+        workspace->createWorkspace(name, false);
+        if (!QTest::qWaitFor([&] {
+                return workspace->currentId() != before && workspace->phase() == "ready";
+            }))
+            qFatal("no workspace");
+        if (workspace->activeId().isEmpty())
+            workspace->startSearch();
+        return workspace;
+    }
+    /// A window with Explore and the sidebar.
+    QQuickItem *explore()
+    {
+        QObject *root = make("Window { width: 1200; height: 900; visible: true\n"
+                             "Sidebar { objectName: 'bar'; width: 246; height: parent.height }\n"
+                             "ExplorePage { objectName: 'page'; x: 246; width: 954\n"
+                             "  height: parent.height } }");
+        if (!QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(root)))
+            qFatal("not exposed");
+        auto *page = root->findChild<QQuickItem *>("page");
+        if (!QTest::qWaitFor([&] { return page->property("ready").toBool(); }))
+            qFatal("not ready");
+        return page;
+    }
+    static void search(QQuickItem *page, const QString &query)
+    {
+        QMetaObject::invokeMethod(
+            page, "runSearch", Q_ARG(QVariant, query),
+            Q_ARG(QVariant, (QVariantMap{{"rating", QVariantList{}}, {"media", QVariantList{}},
+                                         {"sort", "Newest"}})));
+    }
+    static qsizetype postCount(QQuickItem *page)
+    {
+        return page->property("posts").toList().size();
+    }
+    static QQuickItem *galleryOf(QQuickItem *page)
+    {
+        QQuickItem *out = nullptr;
+        collect(page, [&](QQuickItem *i) {
+            if (QByteArray(i->metaObject()->className()).startsWith("Gallery_QMLTYPE"))
+                out = i;
+        });
+        if (!out)
+            qFatal("no gallery");
+        return out;
+    }
+    /// Saves the active view's search from its sidebar row; the saved search's id.
+    QString saveFromSidebar(QQuickItem *page, const QString &view)
+    {
+        auto *bar = page->window()->findChild<QQuickItem *>("bar");
+        QMetaObject::invokeMethod(bar, "saveSearch", Q_ARG(QVariant, view));
+        QString id;
+        const QString query = m_context->workspace()->viewById(view).value("query").toString();
+        (void)QTest::qWaitFor([&] {
+            const auto r = runOn(*m_backend, &panbooru::backend::AlbumService::listSavedSearches,
+                                 QString(), QString());
+            for (const QJsonValue &s : r.data.toObject().value("savedSearches").toArray())
+                if (s.toObject().value("query").toString() == query)
+                    id = s.toObject().value("id").toString();
+            return !id.isEmpty();
+        });
+        return id;
+    }
+
 public slots:
     void openedUrl(const QUrl &url) { m_opened << url.toString(); }
 
@@ -521,6 +626,7 @@ private slots:
         m_made.clear();
         BlankImages::fail({});
         m_holdGelbooru = false;
+        m_gelbooruSearch = {};
         m_gelbooruPosts = "[]";
         m_safebooruPosts.clear();
         QSettings().remove("panbooru-search-pins");
@@ -2863,6 +2969,134 @@ private slots:
         m_made.clear();
         QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::remove,
                       QString("safebooru.org")).ok);
+    }
+
+    // ---- tabs of Explore ----
+
+    // G108: a finished search has nothing more to ask for when its tab is shown again.
+    void finishedTabAsksForNothingOnReturn()
+    {
+        m_gelbooruSearch = [](const FakeRequest &r) { return searchPage(r, 5); };
+        freshWorkspace("Finished");
+        QQuickItem *page = explore();
+        search(page, "few_posts");
+        QTRY_COMPARE(postCount(page), 5);
+        QTRY_VERIFY(!galleryOf(page)->property("loading").toBool());
+        QVERIFY(galleryOf(page)->property("exhausted").toBool());
+        const qsizetype asked = searched("few_posts");
+        QCOMPARE(asked, 1);
+
+        // To another page and back.
+        m_made.clear();
+        page = explore();
+        QTRY_COMPARE(postCount(page), 5);
+        (void)QTest::qWaitFor([&] { return searched("few_posts") > asked; }, 500);
+        QCOMPARE(searched("few_posts"), asked);
+    }
+
+    // G108: a search left while its second page was on the way goes on when its tab is shown
+    // again, whatever the tab shown in between had left.
+    void unfinishedTabGoesOnAfterAFinishedOne()
+    {
+        bool hold = true;
+        m_gelbooruSearch = [&hold](const FakeRequest &r) {
+            if (!r.target.contains("many_posts"))
+                return searchPage(r, 5);
+            FakeResponse page = searchPage(r, 60);
+            page.hold = hold && r.target.contains("pid=1");
+            return page;
+        };
+        WorkspaceController *workspace = freshWorkspace("Unfinished");
+        QQuickItem *page = explore();
+        const QString finished = workspace->activeId();
+        search(page, "few_posts");
+        QTRY_COMPARE(postCount(page), 5);
+        workspace->startSearch();
+        const QString unfinished = workspace->activeId();
+        search(page, "many_posts");
+        QTRY_COMPARE(m_gelbooru.held(), 1);
+        QCOMPARE(postCount(page), 20);
+        hold = false;
+
+        workspace->chooseView(finished);
+        QTRY_COMPARE(postCount(page), 5);
+        QTRY_VERIFY(galleryOf(page)->property("exhausted").toBool());
+        QTRY_VERIFY(!galleryOf(page)->property("loading").toBool());
+        workspace->chooseView(unfinished);
+        QTRY_COMPARE(postCount(page), 60);
+    }
+
+    // G110: the search row's bookmark fills when its search is saved from the sidebar.
+    void bookmarkNoticesASearchSavedInTheSidebar()
+    {
+        WorkspaceController *workspace = freshWorkspace("Bookmark");
+        QQuickItem *page = explore();
+        search(page, "bookmark_a");
+        QTRY_COMPARE(workspace->activeViewMap().value("query").toString(), QString("bookmark_a"));
+        QTRY_VERIFY(!galleryOf(page)->property("loading").toBool());
+        QVERIFY(!page->property("savedMatch").toBool());
+        const QString id = saveFromSidebar(page, workspace->activeId());
+        QVERIFY(!id.isEmpty());
+        QTRY_VERIFY(page->property("savedMatch").toBool());
+        QTRY_COMPARE(page->property("savedId").toString(), id);
+    }
+
+    // G110: once the bookmark shows a search as saved, it can remove it, also when a click on it
+    // is what found the search saved already.
+    void bookmarkOfAnAlreadySavedSearchCanRemoveIt()
+    {
+        WorkspaceController *workspace = freshWorkspace("Bookmark again");
+        QQuickItem *page = explore();
+        search(page, "bookmark_b");
+        QTRY_COMPARE(workspace->activeViewMap().value("query").toString(), QString("bookmark_b"));
+        QTRY_VERIFY(!galleryOf(page)->property("loading").toBool());
+        const QString id = saveFromSidebar(page, workspace->activeId());
+        QVERIFY(!id.isEmpty());
+        if (!page->property("savedMatch").toBool())
+            QVERIFY(QMetaObject::invokeMethod(page, "requestSaveSearch")); // the bookmark's click
+        QTRY_VERIFY(page->property("savedMatch").toBool());
+        QTRY_COMPARE(page->property("savedId").toString(), id);
+    }
+
+    // G111: a tab left right after scrolling comes back where it was.
+    void tabLeftWhileScrollingKeepsItsPlace_data()
+    {
+        QTest::addColumn<bool>("toAnotherTab");
+        QTest::newRow("another tab") << true;
+        QTest::newRow("another page") << false;
+    }
+    void tabLeftWhileScrollingKeepsItsPlace()
+    {
+        QFETCH(bool, toAnotherTab);
+        m_gelbooruSearch = [](const FakeRequest &r) {
+            return searchPage(r, r.target.contains("many_posts") ? 60 : 5);
+        };
+        WorkspaceController *workspace = freshWorkspace("Scroll");
+        QQuickItem *page = explore();
+        const QString scrolled = workspace->activeId();
+        const QString other = workspace->newView("few_posts", true, "gelbooru");
+        search(page, "many_posts");
+        QTRY_COMPARE(postCount(page), 60);
+        const auto flick = [&] {
+            return galleryOf(page)->property("flick").value<QQuickItem *>();
+        };
+        QTRY_VERIFY(flick()->property("contentHeight").toDouble() > 1500 + flick()->height());
+        QTRY_VERIFY(page->property("acceptScroll").toBool());
+        flick()->setProperty("contentY", 1500);
+
+        if (toAnotherTab) {
+            workspace->chooseView(other);
+            QTRY_COMPARE(postCount(page), 5);
+            QTRY_VERIFY(page->property("acceptScroll").toBool());
+            workspace->chooseView(scrolled);
+        } else {
+            m_made.clear();
+            page = explore();
+        }
+        QTRY_COMPARE(postCount(page), 60);
+        QTRY_VERIFY(page->property("acceptScroll").toBool());
+        const double y = flick()->property("contentY").toDouble();
+        QVERIFY2(qAbs(y - 1500) < 100, qPrintable("back at " + QString::number(y)));
     }
 };
 

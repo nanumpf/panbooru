@@ -110,6 +110,18 @@ QtObject {
         return steps.join(" ");
     }
 
+    // G109: a page opened after some queries is the first step back once Explore is open again.
+    function backIntoExplore() {
+        start();
+        Workspace.replaceTag("b");
+        Router.go("album", { id: "x" });
+        Router.go("explore");
+        Shell.back(); at();
+        Shell.back(); at();
+        Shell.back(); at();
+        return steps.join(" ");
+    }
+
     // A new query clears every forward step, pages included.
     function newQuery() {
         start();
@@ -226,6 +238,11 @@ QtObject {
     void mixed()
     {
         QCOMPARE(run("mixed"), "explore/:b explore/:a explore/:b album/x:b album/x:b false");
+    }
+    // G109: Back retraces pages and queries in the order they happened (Router.qml).
+    void backRetracesPagesAndQueriesInOrder()
+    {
+        QCOMPARE(run("backIntoExplore"), "album/x:b explore/:b explore/:a");
     }
     void newQuery() { QCOMPARE(run("newQuery"), "explore/:a false explore/:c"); }
     void newPage() { QCOMPARE(run("newPage"), "explore/:a settings/:a"); }
