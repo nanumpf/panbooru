@@ -76,8 +76,18 @@ std::function<void()> SafeFetcher::fetchRange(const QUrl &, FetchKind, qint64, q
     return [] {};
 }
 
+namespace
+{
+std::function<QList<QHostAddress>(const QString &)> &testDefaultResolver()
+{
+    static std::function<QList<QHostAddress>(const QString &)> resolver;
+    return resolver;
+}
+} // namespace
+
 GelbooruFetcher::GelbooruFetcher(QObject *parent) : SafeFetcher(), m_nam(this)
 {
+    m_resolver = testDefaultResolver();
     setParent(parent);
     m_nam.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy);
     // No cookies, ever (docs/NATIVE-PLAN.md N3).
@@ -203,6 +213,12 @@ void GelbooruFetcher::setTestHostOverride(const QString &host, const QUrl &targe
 {
     m_overrides.insert(host.toLower(), target);
     qWarning() << "GelbooruFetcher: test host override active for" << host;
+}
+
+void GelbooruFetcher::setTestDefaultResolver(
+    std::function<QList<QHostAddress>(const QString &)> resolver)
+{
+    testDefaultResolver() = std::move(resolver);
 }
 
 void GelbooruFetcher::setTestResolver(std::function<QList<QHostAddress>(const QString &)> resolver)

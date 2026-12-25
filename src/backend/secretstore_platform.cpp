@@ -341,7 +341,11 @@ public:
         if (!file.isEmpty())
             return file;
         const int since = m_held->changes();
-        const std::optional<QString> value = m_primary->read(key);
+        std::optional<QString> value = m_primary->read(key);
+        // Gone although it was there: deleted outside the app, or `secret-tool` says so of a keyring
+        // that was locked meanwhile. Only one that still takes a value tells.
+        if (value && value->isEmpty() && m_held->contains(key))
+            value = probe(*m_primary) ? m_primary->read(key) : std::nullopt;
         if (value)
             m_held->seen(key, !value->isEmpty(), since);
         else if (neverStored(key))
