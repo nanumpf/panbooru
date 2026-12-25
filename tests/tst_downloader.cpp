@@ -279,6 +279,33 @@ private slots:
         QCOMPARE(names(a->path()), QStringList{"one.png"});
         QCOMPARE(names(b->path()), QStringList{"two.png"});
     }
+
+    // G42: the same for single files that were given the same name.
+    void downloadsAtTheSameTimeKeepTheirOwnFile()
+    {
+        Env env(newDir());
+        QTemporaryDir out;
+        Downloader downloader(env.backend.get());
+        downloader.setDirectory(out.path());
+        QList<QByteArray> bodies;
+        QList<Download *> running;
+        for (int i = 0; i < 6; ++i) {
+            bodies << QByteArray(8 * 1024 * 1024, char('a' + i));
+            const QString item =
+                env.seedItem(QStringLiteral("https://img.example/images/aa/bb/%1.png").arg(i));
+            env.storeOriginal(item, bodies.last(), "png");
+            running << downloader.get("/api/library/originals/" + item, "same.png");
+        }
+        for (int i = 0; i < running.size(); ++i) {
+            QVERIFY(waitFinished(running.at(i)));
+            QCOMPARE(running.at(i)->state(), Download::State::Finished);
+        }
+        for (int i = 0; i < running.size(); ++i) {
+            QFile file(running.at(i)->path());
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QVERIFY2(file.readAll() == bodies.at(i), qPrintable(file.fileName()));
+        }
+    }
 };
 
 QTEST_MAIN(TstDownloader)

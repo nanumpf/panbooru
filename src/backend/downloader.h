@@ -122,17 +122,25 @@ public:
     /// Strips directories, control characters and leading dots; empty when nothing usable remains.
     static QString sanitizeFileName(const QString &name);
     /// `name`, `name (1).ext`, ... — first that does not exist in `directory`.
-    static QString uniquePath(const QString &directory, const QString &fileName);
+    /// Also not one that `taken` (optional) returns true for.
+    static QString uniquePath(const QString &directory, const QString &fileName,
+                              const std::function<bool(const QString &path)> &taken = {});
 
 signals:
     void downloadAdded(panbooru::backend::Download *download);
     void downloadRemoved(quint64 id);
 
 private:
+    struct Targets;
+    /// `uniquePath` that no other running download or export writes to. The path is this one's
+    /// until the last copy of `hold` is gone. Any thread.
+    static QString claimPath(const std::shared_ptr<Targets> &targets, const QString &directory,
+                             const QString &fileName, std::shared_ptr<void> *hold);
     Download *create(const QString &suggestedName);
     void copyFile(Download *d, const QString &source);
     panbooru::backend::Backend *m_backend;
     QString m_directory;
+    std::shared_ptr<Targets> m_targets; ///< shared: a copy may outlive this object
     QList<Download *> m_downloads;
     quint64 m_nextId = 1;
 };
