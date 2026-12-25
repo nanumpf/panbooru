@@ -607,7 +607,8 @@ bool markFailed(QSqlDatabase &db, const QString &id, const QString &error, qint6
     return update(db,
                   QStringLiteral("update collection_imports set state = 'failed', error = ?, lease_until "
                                  "= null, updated_at = ? where id = ? and state = 'leased'"),
-                  {error, now, id}) > 0;
+                  {error, now, id}) > 0 ||
+           importState(db, id) != QLatin1String("leased");
 }
 
 bool albumMissing(QSqlDatabase &db, const ImportRow &row)
@@ -625,19 +626,18 @@ std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now)
                                .toString();
         if (id.isEmpty())
             return std::nullopt;
+        Transaction tx(db); // one whose album is gone is not left claimed
         if (update(db,
                    QStringLiteral("update collection_imports set state = 'leased', lease_until = ?, "
                                   "updated_at = ? where id = ? and state = 'queued'"),
                    {now + kImportLeaseMs, now, id}) != 1)
             return std::nullopt; // could not be stored (a full disk): the same row would come again
         auto row = readImport(db, id);
-        if (!row)
-            continue;
-        if (albumMissing(db, *row)) {
-            markFailed(db, id, kAlbumMissing, now);
-            continue;
-        }
-        return row;
+        const bool missing = row && albumMissing(db, *row);
+        if ((missing && !markFailed(db, id, kAlbumMissing, now)) || !tx.commit())
+            return std::nullopt;
+        if (row && !missing)
+            return row;
     }
 }
 

@@ -140,6 +140,8 @@ std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now);
 bool hasQueued(QSqlDatabase &db);
 
 QString importState(QSqlDatabase &db, const QString &id);
+/// Fails the claimed import `id`. False when that could not be stored (a full disk): it is still
+/// claimed then. One that was paused, cancelled or removed meanwhile stays as it is.
 bool markFailed(QSqlDatabase &db, const QString &id, const QString &error, qint64 now);
 
 /// The applied search stored on a row (nullopt when unreadable).

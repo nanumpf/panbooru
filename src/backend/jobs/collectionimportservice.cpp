@@ -264,9 +264,17 @@ QString CollectionImportService::errorFor(const UpstreamResult &u, const QString
 
 void CollectionImportService::fail(const ImportRow &row, const QString &error, Done done)
 {
-    const QString id = row.id;
-    write([id, error](QSqlDatabase &db) { markFailed(db, id, error, nowMs()); },
-          [this, done = std::move(done)] {
+    auto stored = std::make_shared<bool>(false);
+    write([id = row.id, error, stored](
+              QSqlDatabase &db) { *stored = markFailed(db, id, error, nowMs()); },
+          [this, row, error, stored, done = std::move(done)] {
+              if (!*stored) {
+                  QTimer::singleShot(m_retryMs, this, [this, row, error, done] {
+                      if (!m_stopped) // else it is taken again at the next start
+                          fail(row, error, done);
+                  });
+                  return;
+              }
               emit backend().changed(QStringLiteral("imports"));
               done();
           });
@@ -292,15 +300,17 @@ void CollectionImportService::applyPage(
     std::function<void(QSqlDatabase &, PageEffects &, PageCommit &)> work, Done done)
 {
     auto effects = std::make_shared<PageEffects>();
+    auto unstored = std::make_shared<QString>(); // a failure that could not be stored
     write(
-        [row, work = std::move(work), effects, root = backend().paths().root](QSqlDatabase &db) {
+        [row, work = std::move(work), effects, unstored,
+         root = backend().paths().root](QSqlDatabase &db) {
             library::Transaction tx(db);
             if (!canApply(db, row))
                 return; // paused-then-resumed, cancelled or retried meanwhile: the page is redone
             if (albumMissing(db, row)) {
                 // Deleted while the page was on its way: the page is redone after Undo and Retry.
-                markFailed(db, row.id, kAlbumMissing, nowMs());
-                tx.commit();
+                if (!markFailed(db, row.id, kAlbumMissing, nowMs()) || !tx.commit())
+                    *unstored = kAlbumMissing;
                 return;
             }
             PageCommit commit;
@@ -311,12 +321,18 @@ void CollectionImportService::applyPage(
                 dropEntries(db);
             if (!tx.commit()) { // e.g. the disk is full: nothing changed, so no file goes either
                 *effects = {};
-                markFailed(db, row.id, QStringLiteral("library could not be written"), nowMs());
+                const QString error = QStringLiteral("library could not be written");
+                if (!markFailed(db, row.id, error, nowMs()))
+                    *unstored = error;
                 return;
             }
             library::releaseFiles(root, effects->releasedPaths);
         },
-        [this, row, effects, done = std::move(done)] {
+        [this, row, effects, unstored, done = std::move(done)] {
+            if (!unstored->isEmpty()) {
+                fail(row, *unstored, done);
+                return;
+            }
             noteChanged(row, *effects);
             done();
         });

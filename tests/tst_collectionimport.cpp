@@ -1392,6 +1392,87 @@ private slots:
         QVERIFY2(QTest::qWaitFor(ended, 5000), qPrintable("The import is still " + stateOf(*backend, id)));
     }
 
+    // G171: the same wherever an import fails, and only for as long as it is still going.
+    void unstoredFailureIsTriedAgain_data()
+    {
+        QTest::addColumn<QString>("why");
+        QTest::addColumn<QString>("meanwhile");
+        QTest::addColumn<QString>("state");
+        QTest::addColumn<QString>("error");
+        QTest::newRow("the source fails") << "source" << "" << "failed" << "source response was unreadable";
+        QTest::newRow("the album goes with a page on its way")
+            << "album" << "" << "failed" << "album was not found";
+        QTest::newRow("the album is gone before the first page")
+            << "gone" << "" << "failed" << "album was not found";
+        QTest::newRow("cancelled meanwhile") << "source" << "cancel" << "cancelled" << "";
+        QTest::newRow("paused meanwhile") << "source" << "pause" << "paused" << "";
+        QTest::newRow("a backup meanwhile")
+            << "source" << "backup" << "failed" << "source response was unreadable";
+        QTest::newRow("the app restarts meanwhile")
+            << "source" << "restart" << "failed" << "source response was unreadable";
+    }
+    void unstoredFailureIsTriedAgain()
+    {
+        QFETCH(QString, why);
+        QFETCH(QString, meanwhile);
+        QFETCH(QString, state);
+        QFETCH(QString, error);
+        DataDir data;
+        auto backend = data.open();
+        const auto handler = [source = why == "source"](const QUrlQuery &q) -> std::optional<QByteArray> {
+            if (source && q.queryItemValue("tags").contains("cat"))
+                return QByteArray("no JSON");
+            return postsPage(q.queryItemValue("pid").toInt(), 5);
+        };
+        FakeFetcher *fake = install(*backend, handler);
+        backend->service<CollectionImportService>()->setRetryDelayMs(20);
+        const QString album = svc::createAlbum(svc::be(backend), QJsonObject{{"name", "Cats"}})
+                                  .data.toObject().value("id").toString();
+        exec(*backend, "create trigger t_full before update on collection_imports when new.state = "
+                       "'failed' begin select raise(abort, 'database or disk is full'); end");
+        if (why == "gone") // as the import is stored
+            exec(*backend, "create trigger t_gone after insert on collection_imports begin "
+                           "delete from albums; end");
+        fake->hold = true;
+        QJsonObject body = importBody("album", "gelbooru", "cat");
+        body.insert("albumId", album);
+        const QString id = create(*backend, body);
+        QVERIFY(!id.isEmpty());
+        if (why != "gone")
+            QTRY_COMPARE(fake->pending.size(), 1);
+        if (why == "album")
+            QVERIFY(svc::deleteAlbum(*backend, album).ok);
+        fake->hold = false;
+        fake->flush();
+        QTest::qWait(100); // a few tries
+        QCOMPARE(stateOf(*backend, id), QString(why == "gone" ? "queued" : "leased"));
+
+        if (meanwhile == "cancel" || meanwhile == "pause")
+            QVERIFY(svc::importAction(*backend, id, meanwhile).ok);
+        if (meanwhile == "backup") {
+            backend->setMaintenance(true);
+            QTest::qWait(50);
+        }
+        if (meanwhile == "restart") {
+            backend.reset();
+            backend = data.open();
+            install(*backend, handler);
+            backend->service<CollectionImportService>()->setRetryDelayMs(20);
+        }
+        exec(*backend, "drop trigger t_full");
+        if (meanwhile == "backup") {
+            QTest::qWait(50);
+            QCOMPARE(stateOf(*backend, id), QString("leased")); // nothing is written during it
+            backend->setMaintenance(false);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), state, 5000);
+        QCOMPARE(scalar(*backend, "select error from collection_imports").toString(), error);
+        // The next one runs.
+        const QString next = create(*backend, importBody("favorite", "gelbooru", "dog"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, next), QString("succeeded"), 5000);
+        QCOMPARE(stateOf(*backend, id), state);
+    }
+
     // G159: a newer removal replaces the one of a remove import that is still going, and the
     // import's next pages do not take that back: the newer one can be undone for its whole time
     // (docs/spec/Panbooru-UI-Decisions.md section 26).
