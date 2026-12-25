@@ -527,6 +527,41 @@ private slots:
         QCOMPARE(env.jobState(item), QString("dismissed"));
     }
 
+    // G120: a job whose claim cannot be stored (the disk is full) is not started over and over:
+    // every start is one more request for the same file.
+    void claimThatCannotBeStoredDoesNotRepeatTheDownload()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/full.png";
+        env.fetcher->files[url] = png();
+        env.fetcher->stall.insert(url); // the download stays under way
+        const QString item = env.seedItem(url);
+        env.enqueue(item, url);
+        env.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            MUST(q.exec("create trigger disk_full before update of state on jobs "
+                        "when new.state = 'leased' "
+                        "begin select raise(fail, 'database or disk is full'); end"));
+        });
+        env.svc<JobService>()->kick();
+        // Each round lets the database thread and then this one finish what they were given.
+        for (int round = 0; round < 50; ++round) {
+            env.backend->db().runBlocking([](QSqlDatabase &) {});
+            QCoreApplication::processEvents();
+        }
+        QVERIFY2(env.fetcher->downloads <= 1,
+                 qPrintable(QString("%1 downloads of one file").arg(env.fetcher->downloads)));
+
+        // Once there is room again, the queue goes on by itself.
+        env.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            MUST(q.exec("drop trigger disk_full"));
+        });
+        QVERIFY(waitFor([&] { return env.svc<JobService>()->activeCount() == 1; }));
+        QCOMPARE(env.jobState(item), QString("leased"));
+        QCOMPARE(env.fetcher->downloads, 1);
+    }
+
     // G89: a saved post whose original was cancelled has no file. Adding it to an album "queues
     // original-media retention when needed" (Panbooru-UI-Decisions 18), so it downloads then.
     void savingAgainDownloadsACancelledOriginal()

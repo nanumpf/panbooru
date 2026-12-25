@@ -126,8 +126,10 @@ struct MembershipRemoval {
 /// one). Items left in no favorite/album are purged and their now-unreferenced media rows deleted;
 /// the relative paths of the files to delete are returned in `releasedPaths` (relative to
 /// DataPaths::root; pass them to `releaseFiles`), the items that had their membership in
-/// `removedItems`. Returns false when nothing matched.
+/// `removedItems`. Calls with the same `actionId` are one removal (recordHold). Returns false when
+/// nothing matched.
 bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removals, qint64 now,
-                       QStringList *releasedPaths, QStringList *removedItems = nullptr);
+                       QStringList *releasedPaths, QStringList *removedItems = nullptr,
+                       const QString &actionId = {});
 
 } // namespace panbooru::backend::library

@@ -4,6 +4,7 @@
 #include "backend/jobs/originalstore.h"
 #include "backend/library/albumservice.h"
 #include "backend/library/itemservice.h"
+#include "backend/library/itemstore.h"
 #include "backend/net/gelboorufetcher.h"
 #include "backend/posthashes.h"
 #include "fakehttpserver.h"
@@ -21,6 +22,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSettings>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 
@@ -50,6 +52,11 @@ Window {
     property alias page: loader.item
     readonly property int toasts: Toasts.count
     property string undone: ""
+    readonly property string removal: Library.removalId
+    readonly property int running: (Library.tasks.imports || []).length
+    readonly property int finished: Library.finishedImports.length
+    readonly property string taskTone: Library.taskTone
+    function follow(on) { if (on) Library.start(); else Library.stop(); }
     function go(page, id) { Router.go(page, id ? { id: id } : {}); }
     function undo() { Library.undoRemoval(ok => window.undone = ok ? "yes" : "no"); }
     function pin(id) { AlbumsController.pin(id, true, -1, false, () => {}); }
@@ -129,6 +136,15 @@ Window {
     void undo() { QMetaObject::invokeMethod(m_root.get(), "undo"); }
     QString undone() const { return m_root->property("undone").toString(); }
     int toasts() const { return m_root->property("toasts").toInt(); }
+    QString removal() const { return m_root->property("removal").toString(); }
+    /// The background tasks as the task bar has them.
+    QString tasks() const
+    {
+        return QString("%1 running, %2 finished, %3")
+            .arg(m_root->property("running").toInt())
+            .arg(m_root->property("finished").toInt())
+            .arg(m_root->property("taskTone").toString());
+    }
 
     /// The first shown item under the window for which `test` holds.
     QQuickItem *find(const std::function<bool(QQuickItem *)> &test) const
@@ -821,6 +837,38 @@ Window {
         scene.undo();
         QTRY_COMPARE(scene.undone(), "yes");
         QCOMPARE(kept(), "3 posts, 3 originals");
+    }
+
+    // G115: undoing the removal of a whole search that is still going ends it, which is not
+    // "All tasks finished".
+    void undoneRunningRemovalIsNotAFinishedTask()
+    {
+        TestBackend tb;
+        const QString item = storeFavorite(tb, 0);
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QStringList released;
+            QVERIFY(panbooru::backend::library::removeMemberships(
+                db, {{item, "favorite", {}}}, QDateTime::currentMSecsSinceEpoch(), &released, nullptr,
+                "removal"));
+            QSqlQuery q(db);
+            QVERIFY2(q.exec("insert into collection_imports (id, operation, destination_kind, "
+                            "source_kind, query, rating, media, sort, posted_from, posted_to, "
+                            "random_seed, excluded_ids, page_cursor, added_count, state, created_at, "
+                            "updated_at) values ('removal', 'remove', 'favorite', 'gelbooru', 'cat', "
+                            "'[]', '[]', 'Newest', '', '', 0, '[]', 1, 1, 'paused', 1, 1)"),
+                     qPrintable(q.lastError().text()));
+        });
+        PagesScene scene(tb, "");
+        scene.call("follow", true);
+        QTRY_COMPARE(scene.tasks(), "1 running, 0 finished, running");
+        QTRY_COMPARE(scene.removal(), "removal");
+        scene.undo();
+        QTRY_COMPARE(scene.undone(), "yes");
+        QTRY_VERIFY(scene.tasks().startsWith("0 running"));
+        QTest::qWait(200);
+        QCOMPARE(scene.tasks(), "0 running, 0 finished, running");
+        QCOMPARE(sqlValue(tb, "select count(*) from favorites").toInt(), 1);
+        scene.call("follow", false);
     }
 
     // G79: so is unfavoriting a selection in Explore.

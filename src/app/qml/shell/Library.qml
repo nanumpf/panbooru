@@ -109,6 +109,8 @@ QtObject {
     function undoRemoval(cb) {
         const id = removalId;
         if (!id) { if (cb) cb(false); return; }
+        // A removal that is still going has its import's id and ends with the undo.
+        jobs.noteImportEnded(id);
         RemovalsController.undo(id, function (r) {
             if (r.ok) {
                 root.refreshAlbums();

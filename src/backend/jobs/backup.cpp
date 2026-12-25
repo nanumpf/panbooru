@@ -210,6 +210,17 @@ void BackupService::backup(const QString &destination, QObject *context,
                     QMetaObject::invokeMethod(this, [this, copied, total] { emit progress(copied, total); },
                                               Qt::QueuedConnection);
                 }
+                int previews = 0;
+                for (const FileCopy &f : ok ? listFiles(paths.coverPreviews()) : QList<FileCopy>()) {
+                    const QString from = paths.coverPreviews() + QLatin1Char('/') + f.relative;
+                    if (copyFile(from, folder + QStringLiteral("/cover-previews/") + f.relative, f.size,
+                                 &error)) {
+                        ++previews;
+                    } else if (QFileInfo::exists(from)) { // else released since: no cover uses it
+                        ok = false;
+                        break;
+                    }
+                }
                 if (ok) {
                     QFile prefs(folder + QStringLiteral("/settings.json"));
                     if (!prefs.open(QIODevice::WriteOnly) ||
@@ -223,7 +234,8 @@ void BackupService::backup(const QString &destination, QObject *context,
                                          {"schemaVersion", store::latestVersion()},
                                          {"createdAt", QDateTime::currentMSecsSinceEpoch()},
                                          {"originals", copied},
-                                         {"bytes", double(bytes)}};
+                                         {"bytes", double(bytes)},
+                                         {"coverPreviews", previews}};
                     QFile out(folder + QStringLiteral("/backup.json"));
                     if (!out.open(QIODevice::WriteOnly) ||
                         out.write(QJsonDocument(manifest).toJson()) < 0) {
@@ -236,6 +248,7 @@ void BackupService::backup(const QString &destination, QObject *context,
                 result->error = error;
                 result->originals = copied;
                 result->bytes = bytes;
+                result->coverPreviews = previews;
                 result->schemaVersion = store::latestVersion();
                 QMetaObject::invokeMethod(this, [finish, result] { finish(*result); }, Qt::QueuedConnection);
             });
@@ -286,6 +299,7 @@ BackupResult inspectBackup(const QString &backupFolder)
     info.folder = backupFolder;
     info.schemaVersion = actual;
     info.originals = manifest.value(QStringLiteral("originals")).toInt(-1); // -1: not described
+    info.coverPreviews = manifest.value(QStringLiteral("coverPreviews")).toInt(-1);
     info.bytes = qint64(manifest.value(QStringLiteral("bytes")).toDouble());
     info.createdAt = qint64(manifest.value(QStringLiteral("createdAt")).toDouble());
     return info;
@@ -353,6 +367,17 @@ BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths, 
         return failure(QStringLiteral("The backup is incomplete: %1 of %2 originals found")
                            .arg(result.originals)
                            .arg(expected));
+    const QString sourcePreviews = folder.filePath(QStringLiteral("cover-previews"));
+    for (const FileCopy &f : listFiles(sourcePreviews)) {
+        if (!copyFile(sourcePreviews + QLatin1Char('/') + f.relative,
+                      paths.coverPreviews() + QLatin1Char('/') + f.relative, f.size, &error))
+            return failure(error);
+        ++result.coverPreviews;
+    }
+    if (info.coverPreviews >= 0 && info.coverPreviews != result.coverPreviews)
+        return failure(QStringLiteral("The backup is incomplete: %1 of %2 cover previews found")
+                           .arg(result.coverPreviews)
+                           .arg(info.coverPreviews));
 
     QDir().mkpath(paths.root);
     for (const QString &suffix : {QString(), QStringLiteral("-wal"), QStringLiteral("-shm")})
@@ -362,7 +387,7 @@ BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths, 
     if (!QFile::copy(source, part) || !QFile::rename(part, paths.database()))
         return failure(QStringLiteral("The library database could not be restored"));
 
-    // Derivatives and cover previews are not in a backup; forget their rows so they regenerate.
+    // Derivatives are not in a backup; forget their rows so they regenerate.
     const bool cleaned = withConnection(paths.database(), false, [](QSqlDatabase &db) {
         QSqlQuery q(db);
         return q.exec(QStringLiteral("delete from derivatives"));

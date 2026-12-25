@@ -7,6 +7,7 @@
 
 #include <QFile>
 #include <QGuiApplication>
+#include <QImage>
 #include <QProcess>
 #include <QSettings>
 #include <QtTest>
@@ -526,6 +527,94 @@ private slots:
         QVERIFY(!backend->inMaintenance());
         QVERIFY(svc::createAlbum(svc::be(backend), QJsonObject{{"name", "After"}}).ok);
         QCOMPARE(scalar(*backend, "select count(*) from albums where name = 'Late'").toInt(), 0);
+    }
+
+    // G117: the small preview of a chosen album cover outlives its post (docs/spec
+    // Panbooru-Specification.md, backup: "cover previews whose originals were cleaned cannot be
+    // regenerated and must be backed up").
+    void coverOfARemovedPostSurvivesTheRestore()
+    {
+        const auto cover = [](Backend &b, const QString &album) {
+            return svc::album(b, album).data.toObject().value("cover").toObject()
+                .value("slots").toArray().first().toObject().value("src").toString();
+        };
+        DataDir source;
+        const QString backupFolder = source.dir.path() + "/kept";
+        QString album, item, before, preview;
+        QByteArray pixels;
+        {
+            auto backend = source.open();
+            auto fake = std::make_unique<FakeFetcher>();
+            fake->holdMedia = true;
+            backend->setFetcher(std::move(fake));
+            album = svc::createAlbum(*backend, QJsonObject{{"name", "Cats"}})
+                        .data.toObject().value("id").toString();
+            const Result added = svc::addAlbumItem(
+                *backend, album,
+                QJsonObject{{"remoteId", "7"},
+                            {"tags", QJsonArray{"cat"}},
+                            {"width", 64},
+                            {"height", 64},
+                            {"fileUrl", "https://img3.gelbooru.com/images/aa/bb/7.png"}});
+            QVERIFY2(added.ok, qPrintable(added.message));
+            item = scalar(*backend, "select id from saved_items").toString();
+            QImage image(64, 64, QImage::Format_RGB32);
+            image.fill(Qt::darkCyan);
+            QVERIFY(image.save(backend->paths().originals() + "/seven.png"));
+            exec(*backend, "insert into media_objects (id, content_hash, relative_path, mime, byte_size, "
+                           "state) values ('m', 'seven', 'originals/seven.png', 'image/png', 1, 'ready')");
+            exec(*backend, "update saved_items set media_id = 'm'");
+            QVERIFY(svc::albumCover(*backend, album, QJsonArray{item, QJsonValue(), QJsonValue(), QJsonValue()}).ok);
+            const auto previews = [&] {
+                return QDir(backend->paths().coverPreviews()).entryList({item + ".*"}, QDir::Files);
+            };
+            QTRY_COMPARE(previews().size(), 1);
+
+            // The post leaves the album, and the time to undo that passes.
+            QVERIFY(svc::removeAlbumItem(*backend, album, item).ok);
+            exec(*backend, "update removal_actions set expires_at = 1");
+            QCOMPARE(svc::currentRemoval(*backend), QString());
+            QCOMPARE(scalar(*backend, "select count(*) from saved_items").toInt(), 0);
+            QCOMPARE(previews().size(), 1);
+            before = cover(*backend, album);
+            QCOMPARE(before, "/api/library/cover-previews/" + item);
+            preview = previews().constFirst();
+            pixels = readFile(backend->paths().coverPreviews() + "/" + preview);
+            QVERIFY(!pixels.isEmpty());
+
+            QTemporaryDir target;
+            const BackupResult r = runBackup(*backend, target.path());
+            QVERIFY2(r.ok, qPrintable(r.error));
+            QCOMPARE(r.originals, 0); // the previews are counted on their own
+            QCOMPARE(r.coverPreviews, 1);
+            QVERIFY(QDir().rename(r.folder, backupFolder));
+        }
+        DataDir fresh;
+        const BackupResult restored = restoreBackup(backupFolder, fresh.paths());
+        QVERIFY2(restored.ok, qPrintable(restored.error));
+        auto backend = fresh.open();
+        QCOMPARE(scalar(*backend, "select cover_primary from albums").toString(), item);
+        const QString after = cover(*backend, album);
+        QVERIFY2(!after.isEmpty(), "The restored album has no picture for its cover");
+        QVERIFY(after == before);
+        QCOMPARE(readFile(backend->paths().coverPreviews() + "/" + preview), pixels);
+
+        // A preview the backup's description counts must be there, and must be a file of its own.
+        const QString stored = backupFolder + "/cover-previews/" + preview;
+        const QString outside = source.dir.path() + "/outside";
+        QVERIFY(QFile::rename(stored, outside) && QFile::link(outside, stored));
+        DataDir partial;
+        QVERIFY(!restoreBackup(backupFolder, partial.paths()).ok);
+
+        // A backup made before previews were part of it still restores.
+        QVERIFY(QDir(backupFolder + "/cover-previews").removeRecursively());
+        QJsonObject manifest =
+            QJsonDocument::fromJson(readFile(backupFolder + "/backup.json")).object();
+        manifest.remove("coverPreviews");
+        writeFile(backupFolder + "/backup.json", QJsonDocument(manifest).toJson());
+        DataDir older;
+        const BackupResult old = restoreBackup(backupFolder, older.paths());
+        QVERIFY2(old.ok, qPrintable(old.error));
     }
 
     void failedBackupLeavesNothingBehindAndReleasesTheLock()

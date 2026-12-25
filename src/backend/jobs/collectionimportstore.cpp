@@ -619,7 +619,7 @@ std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now)
                    QStringLiteral("update collection_imports set state = 'leased', lease_until = ?, "
                                   "updated_at = ? where id = ? and state = 'queued'"),
                    {now + kImportLeaseMs, now, id}) != 1)
-            continue;
+            return std::nullopt; // could not be stored (a full disk): the same row would come again
         auto row = readImport(db, id);
         if (!row)
             continue;
@@ -755,7 +755,8 @@ int applyPost(QSqlDatabase &db, const ImportRow &row, const library::PostMetadat
                 id, row.destinationKind == QLatin1String("favorite") ? QStringLiteral("favorite")
                                                                      : QStringLiteral("album"),
                 row.destinationAlbumId};
-            if (library::removeMemberships(db, {removal}, now, &paths))
+            // The whole import is one removal, which one undo restores.
+            if (library::removeMemberships(db, {removal}, now, &paths, nullptr, row.id))
                 ++removed;
             effects->releasedPaths += paths;
         }

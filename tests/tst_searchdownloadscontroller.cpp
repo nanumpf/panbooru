@@ -169,6 +169,52 @@ private slots:
             QVERIFY2(picks.first().toMap().contains(field), field);
     }
 
+    // G121: the QML functions given to these calls stay on the GUI thread. The engine's value
+    // storage is not thread-safe: copying or freeing one on a database or pool thread corrupts it
+    // (app::replyOn; the same as sizeCallbackStaysOnItsThread in tst_viewersupport).
+    void callbacksStayOnTheirThread_data()
+    {
+        QTest::addColumn<QString>("call");
+        QTest::newRow("file names") << "names";
+        QTest::newRow("folder preview") << "preview";
+        QTest::newRow("folder import") << "import";
+    }
+    void callbacksStayOnTheirThread()
+    {
+        QFETCH(QString, call);
+        jobstest::DataDir data;
+        auto b = data.open();
+        b->setFetcher(std::make_unique<FakeFetcher>());
+        const QString now = QString::number(QDateTime::currentMSecsSinceEpoch());
+        for (const char *tag : {"cat", "blue_sky"})
+            jobstest::exec(*b, QString("insert into source_tags (source, name, category, count, "
+                                       "fetched_at) values ('gelbooru', '%1', 'general', 1, %2)")
+                                   .arg(QLatin1String(tag), now));
+        SearchDownloadsController c(b.get());
+        QJSEngine engine;
+        QJSEngine::setObjectOwnership(&c, QJSEngine::CppOwnership);
+        const QJSValue self = engine.newQObject(&c);
+        engine.evaluate("var calls = 0; function answered(r) { ++calls; }");
+        const QJSValue answered = engine.evaluate("answered");
+        const QUrl folder = QUrl::fromLocalFile(data.dir.path() + "/no-download");
+        constexpr int count = 4000;
+        QList<QJSValue> churn;
+        for (int i = 0; i < count; ++i) {
+            if (call == "names")
+                c.previewNamesAsync("{id}.{ext}", {post(1)}, "gelbooru", answered);
+            else if (call == "preview")
+                c.previewImport(folder, answered);
+            else
+                c.importFolder(folder, "favorites", {}, answered);
+            churn.append(engine.newObject());
+            if (churn.size() > 300)
+                churn.clear();
+            if (i % 50 == 0)
+                QCoreApplication::processEvents();
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(engine.evaluate("calls").toInt(), count, 20000);
+    }
+
     void viewRequestCarriesTheViewsFilters()
     {
         SearchDownloadsController c;

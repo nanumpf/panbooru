@@ -358,6 +358,29 @@ private slots:
         QVERIFY2(album.ok, qPrintable(album.code + ": " + album.message));
     }
 
+    // G118: a hidden album of the same name does not exist for a safe workspace
+    // (docs/SAFE-MODE-PLAN.md): the import makes one that shows there and leaves the hidden one.
+    void downloadFolderDoesNotFillAHiddenAlbum()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        const QString hidden = svc::createAlbum(b, QJsonObject{{"name", "cats"}})
+                                   .data.toObject().value("id").toString();
+        QVERIFY(!hidden.isEmpty());
+        b.setSafeMode(true);
+        QCOMPARE(svc::album(b, hidden).code, QString("NOT_FOUND"));
+        const ArchiveImportResult r =
+            importFolder(b, downloadFolder(data.dir.path() + "/cats", {1, 2}, "cats"), "album", "cats");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.imported, 2);
+        QCOMPARE(scalar(b, "select count(*) from album_items where album_id = '" + hidden + "'").toInt(), 0);
+        QCOMPARE(scalar(b, "select count(*) from album_items join albums on albums.id = album_id "
+                           "where name = 'cats' and show_in_safe_mode = 1")
+                     .toInt(),
+                 2);
+    }
+
     void downloadFolderSafeWorkspaceSkipsNonGeneral()
     {
         DataDir data;

@@ -52,7 +52,8 @@ public:
     Result writeCheckpointNow(const QString &id, qint64 updatedAt, const QJsonValue &checkpoint);
 
     /// Validates `checkpoint` and serializes it into `text`, or returns why it can't be stored
-    /// (BAD_REQUEST, PAYLOAD_TOO_LARGE). Touches no state, so callers may run it on any thread:
+    /// (BAD_REQUEST, PAYLOAD_TOO_LARGE). One past `kCheckpointMaxBytes` first loses its closed
+    /// views, those closed longest ago first, until the rest fits. Touches no state, so callers may run it on any thread:
     /// for a large workspace it takes long enough to stall the GUI thread.
     static std::optional<Result> prepareCheckpoint(const QJsonValue &checkpoint, QString *text);
 };
