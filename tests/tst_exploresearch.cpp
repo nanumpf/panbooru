@@ -1606,10 +1606,15 @@ private slots:
         QVERIFY(QTest::qWaitFor([&] { return !fx.search.batchError().isEmpty(); }, 20'000));
         QCOMPARE(fx.search.error(), QString());
         QCOMPARE(fx.search.posts().size(), 20);
+        // A slideshow goes on asking: this is no end of the results.
+        QVERIFY(fx.search.exhausted() && fx.search.moreComing());
         fx.s.status = 200;
-        fx.search.retry();
+        fx.search.loadMore(); // scrolling does not try again
+        QVERIFY(!fx.search.batchError().isEmpty());
+        fx.search.keepLoading();
         QCOMPARE(fx.search.batchError(), QString());
         QVERIFY(QTest::qWaitFor([&] { return fx.search.exhausted(); }, 20'000));
+        QVERIFY(!fx.search.moreComing());
         QCOMPARE(fx.search.posts().size(), 30);
         QCOMPARE(fx.s.pids(), (QList<int>{0, 1, 1}));
     }

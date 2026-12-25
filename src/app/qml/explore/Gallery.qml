@@ -25,7 +25,7 @@ import Panbooru
 //   tileRect(id) -> {left, top, width, height} in this item's coordinates (viewer morph origin),
 //   toggleSelectAll(), deselectAll(), exitSelection(), bulkAlbum(anchor), bulkFavorite(),
 //   bulkDownload(), openAlbumPicker(post, anchor), toggleFavorite(post), downloadPost(post),
-//   selectedPosts(), updatePosts(posts) (shown posts changed in place: a Multi-Booru tile gained a
+//   startSlideshow() (P), selectedPosts(), updatePosts(posts) (shown posts changed in place: a Multi-Booru tile gained a
 //   copy; `posts` alone does not say so), startOver() (the next `posts` replace what is shown even
 //   if they look like the same list: another view).
 // Post ids here are the tiles' own (`post.id`); what reaches a booru or the library uses
@@ -86,6 +86,8 @@ Item {
     property alias picker: albumPicker
 
     signal openPost(int index)
+    /// Open that post and start a slideshow there.
+    signal slideshowRequested(int index)
     signal loadMore()
     signal retry()
     signal postsRemoved(var ids)
@@ -521,6 +523,20 @@ Item {
         });
     }
 
+    /// A slideshow from the first selected post, or from the first one: never a blurred one.
+    /// False when there is nothing to start from.
+    function startSlideshow() {
+        if (!enabled)
+            return false;
+        const fits = p => p && !(p.blacklisted && revealed[p.id] !== true)
+            && (p.availability === undefined || p.availability === "ready");
+        const post = selectedPosts().find(fits) || posts.find(fits);
+        if (!post)
+            return false;
+        slideshowRequested(posts.findIndex(p => p && p.id === post.id));
+        return true;
+    }
+
     function _menuItems(post) {
         const fav = Favorites.isFavorite(post) || favoritesScope;
         const items = [
@@ -529,6 +545,7 @@ Item {
         ];
         if (source === "gelbooru" && progressTracking)
             items.push({ id: "progress", label: qsTr("Mark reviewed up to here"), icon: "check" });
+        items.push({ id: "slideshow", label: qsTr("Slideshow from here"), icon: "play" });
         items.push({ id: "download", label: qsTr("Download"), icon: "download" });
         if (hasSource(post)) {
             items.push({ id: "source", label: qsTr("Open booru page"), icon: "external",
@@ -551,7 +568,7 @@ Item {
     function selectionMenu(anchor) {
         const posts = selectedPosts();
         const one = !Selection.selectionQuery(selectionKey) && posts.length === 1 ? posts[0] : null;
-        const items = one ? _menuItems(one).filter(it => ["progress", "source", "copy-link", "copy-md5"].includes(it.id)) : [];
+        const items = one ? _menuItems(one).filter(it => ["progress", "slideshow", "source", "copy-link", "copy-md5"].includes(it.id)) : [];
         const separator = items.length > 0;
         if (!scope.multi)
             items.push({ id: "select-all", label: qsTr("Select all"), icon: "check", separator: separator });
@@ -609,6 +626,7 @@ Item {
                 break;
             case "favorite": root.toggleFavorite(post); break;
             case "progress": root.progressRequested(post); break;
+            case "slideshow": root.slideshowRequested(root.posts.findIndex(p => p && p.id === post.id)); break;
             case "download": root.downloadPost(post); break;
             case "source": root.openSource(post, false); break;
             case "copy-link": root.copyLink(post); break;
@@ -884,7 +902,14 @@ Item {
         else if (Shell.keyGallery === root)
             Shell.keyGallery = null;
     }
-    Component.onDestruction: if (Shell.keyGallery === root) Shell.keyGallery = null
+    Component.onDestruction: {
+        if (Shell.keyGallery === root)
+            Shell.keyGallery = null;
+        if (Shell.gallery === root)
+            Shell.gallery = null;
+    }
+    readonly property bool _onScreen: visible
+    on_OnScreenChanged: if (_onScreen) Shell.gallery = root
 
     HoverHandler {
         // Scrolling re-delivers hover at the same scene position; only a real move counts.

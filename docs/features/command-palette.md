@@ -150,7 +150,7 @@ do not apply where you are are **hidden, not disabled**.
 | | Switch to / leave safe workspace | | a safe workspace exists | Quick privacy switch |
 | Settings | Each section, and each individual setting (via the page's search index) | | always (as destinations) | "Where was that toggle?" |
 
-Not included: slideshow (no such feature yet; it slots in under Viewer once it exists), raw tag
+Not included: slideshow (P starts it; it could slot in under Viewer), raw tag
 search, and anything destructive without its own confirmation. *Delete album* is left out of the
 palette entirely: Enter is too quick for that.
 

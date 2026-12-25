@@ -40,10 +40,11 @@ qt_add_library(panbooru_app STATIC ${PANBOORU_APP_SOURCES})
 # whose compiler detection can disagree with an existing build directory's C++ one (SDK paths).
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     # reducedmotion_mac.mm reads the system's reduce-motion setting the same way.
-    target_sources(panbooru_app PRIVATE trackpadfingers_mac.mm reducedmotion_mac.mm)
-    set_source_files_properties(trackpadfingers_mac.mm reducedmotion_mac.mm PROPERTIES
+    target_sources(panbooru_app PRIVATE apphidden_mac.mm trackpadfingers_mac.mm reducedmotion_mac.mm)
+    set_source_files_properties(apphidden_mac.mm trackpadfingers_mac.mm reducedmotion_mac.mm PROPERTIES
         LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
-    target_link_libraries(panbooru_app PRIVATE "-framework AppKit")
+    # IOKit: displaywake.cpp.
+    target_link_libraries(panbooru_app PRIVATE "-framework AppKit" "-framework IOKit")
 endif()
 
 qt_add_qml_module(panbooru_app
@@ -75,6 +76,10 @@ target_link_libraries(panbooru_app PUBLIC
     Qt6::Multimedia
     Qt6::Svg
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # displaywake.cpp, on Linux.
+    target_link_libraries(panbooru_app PRIVATE Qt6::DBus)
+endif()
 
 qt_add_executable(panbooru main.cpp)
 target_link_libraries(panbooru PRIVATE panbooru_app panbooru_appplugin)

@@ -96,6 +96,30 @@ private slots:
         QCOMPARE(prefs.searchPins(), QStringList({"rating", "order"}));
     }
 
+    void slideshow()
+    {
+        Prefs prefs;
+        QCOMPARE(prefs.slideshowInterval(), 5);
+        QCOMPARE(prefs.slideshowVideosToEnd(), true);
+        QCOMPARE(prefs.slideshowLongestVideo(), 120);
+        QSignalSpy spy(&prefs, &Prefs::slideshowChanged);
+        prefs.setSlideshowInterval(0);
+        QCOMPARE(prefs.slideshowInterval(), 1);
+        prefs.setSlideshowInterval(5000);
+        QCOMPARE(prefs.slideshowInterval(), 600);
+        prefs.setSlideshowVideosToEnd(false);
+        QCOMPARE(prefs.slideshowVideosToEnd(), false);
+        prefs.setSlideshowLongestVideo(30);
+        QCOMPARE(prefs.slideshowLongestVideo(), 30);
+        QCOMPARE(spy.count(), 4);
+        prefs.setSlideshowLongestVideo(30);
+        QCOMPARE(spy.count(), 4);
+        // The number fields in Settings write by key.
+        prefs.set("slideshow/interval", "10");
+        QCOMPARE(prefs.slideshowInterval(), 10);
+        QCOMPARE(spy.count(), 5);
+    }
+
     void motionOffWhenReduced()
     {
         Motion motion;

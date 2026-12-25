@@ -56,6 +56,16 @@ void VideoPlayback::setMuted(bool muted)
     m_audio.setMuted(muted);
 }
 
+void VideoPlayback::setLoop(bool loop)
+{
+    if (loop == m_loop)
+        return;
+    m_loop = loop;
+    if (m_player)
+        m_player->setLoops(loop ? QMediaPlayer::Infinite : QMediaPlayer::Once);
+    Q_EMIT loopChanged();
+}
+
 void VideoPlayback::load(const QUrl &url, qint64 positionMs, bool play)
 {
     unload();
@@ -92,7 +102,7 @@ void VideoPlayback::open()
     m_player = new QMediaPlayer; // no parent: `retire` decides when it goes
     m_player->setAudioOutput(&m_audio);
     m_player->setVideoSink(m_sink);
-    m_player->setLoops(QMediaPlayer::Infinite);
+    m_player->setLoops(m_loop ? QMediaPlayer::Infinite : QMediaPlayer::Once);
     connect(m_player, &QMediaPlayer::mediaStatusChanged, this, &VideoPlayback::statusChanged);
     connect(m_player, &QMediaPlayer::positionChanged, this, &VideoPlayback::playerMoved);
     connect(m_player, &QMediaPlayer::durationChanged, this, [this](qint64 duration) {
@@ -117,6 +127,7 @@ void VideoPlayback::retire()
     m_seekTimer.stop();
     m_watch.stop();
     m_seekTo = m_seeking = m_heldFor = -1;
+    m_atEnd = false;
     set(m_ready, false, &VideoPlayback::readyChanged);
     set(m_stalled, false, &VideoPlayback::stalledChanged);
     if (!m_player)
@@ -142,6 +153,19 @@ void VideoPlayback::retire()
 
 void VideoPlayback::statusChanged(QMediaPlayer::MediaStatus status)
 {
+    if (status == QMediaPlayer::EndOfMedia && m_ready && !m_loop) {
+        m_atEnd = true;
+        m_seekTimer.stop();
+        m_seekTo = m_seeking = m_heldFor = -1;
+        // The player is not paused: on macOS that takes it back to its first picture.
+        const bool played = m_playing;
+        m_playedFor.invalidate();
+        set(m_playing, false, &VideoPlayback::playingChanged);
+        set(m_stalled, false, &VideoPlayback::stalledChanged);
+        if (played)
+            Q_EMIT ended();
+        return;
+    }
     if (m_ready || (status != QMediaPlayer::LoadedMedia && status != QMediaPlayer::BufferedMedia))
         return;
     set(m_ready, true, &VideoPlayback::readyChanged);
@@ -161,7 +185,7 @@ void VideoPlayback::statusChanged(QMediaPlayer::MediaStatus status)
 
 void VideoPlayback::playerMoved(qint64 position)
 {
-    if (!m_ready || m_seekTo >= 0)
+    if (!m_ready || m_atEnd || m_seekTo >= 0)
         return; // loading, or the user is ahead of the player
     if (m_seeking >= 0) {
         if (position == m_seeking)
@@ -183,6 +207,11 @@ void VideoPlayback::play()
         return;
     set(m_playing, true, &VideoPlayback::playingChanged);
     m_moved.start();
+    if (m_atEnd) { // a new player: the backends differ in what one does after its end
+        setPositionValue(0);
+        open();
+        return;
+    }
     if (m_player && m_ready && m_heldFor < 0)
         m_player->play();
 }
@@ -193,8 +222,15 @@ void VideoPlayback::pause()
     set(m_stalled, false, &VideoPlayback::stalledChanged);
     m_playedFor.invalidate();
     m_heldFor = -1; // paused for real
-    if (m_player && m_ready)
+    if (m_player && m_ready && !m_atEnd)
         m_player->pause();
+}
+
+void VideoPlayback::replay()
+{
+    if (!m_atEnd)
+        seek(0);
+    play();
 }
 
 void VideoPlayback::seek(qint64 positionMs)
@@ -209,6 +245,7 @@ void VideoPlayback::seek(qint64 positionMs)
     m_playedFor.invalidate();
     if (!m_ready)
         return; // `statusChanged` starts there
+    m_atEnd = false;
     m_seekTo = target;
     if (!m_seekTimer.isActive())
         applySeek();

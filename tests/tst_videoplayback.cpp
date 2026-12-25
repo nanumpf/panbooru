@@ -206,6 +206,141 @@ private slots:
         }
     }
 
+    // A slideshow plays a video once: it ends, stays there, and is not taken for one that stalled.
+    void endsOnceWithoutLoop()
+    {
+        Output output;
+        VideoPlayback p;
+        p.setMuted(true);
+        p.setTestTimings(600, 200);
+        p.setVideoOutput(&output);
+        QSignalSpy ended(&p, &VideoPlayback::ended);
+        qint64 picture = -1;
+        connect(output.videoSink(), &QVideoSink::videoFrameChanged, &p, [&](const QVideoFrame &f) {
+            if (f.isValid())
+                picture = f.startTime() / 1000;
+        });
+        p.load(QUrl::fromLocalFile(kClip), 11000, true);
+        QTRY_VERIFY(p.position() > 11200);
+        p.setLoop(false); // while it plays: the slideshow starts on a video that is on
+        QTRY_COMPARE(ended.count(), 1);
+        QVERIFY(!p.playing());
+        QMediaPlayer *player = p.testPlayer();
+        QTest::qWait(1500); // past the stall and the restart that follows one
+        QCOMPARE(ended.count(), 1);
+        QVERIFY(!p.stalled() && !p.failed());
+        QCOMPARE(p.testPlayer(), player);
+        QVERIFY2(picture > 11000, qPrintable(QString::number(picture))); // its last one stays
+
+        p.play(); // from the start again
+        QVERIFY(p.playing());
+        QTRY_VERIFY(p.position() > 200 && p.position() < 5000);
+        p.replay(); // also from the middle
+        QVERIFY(p.position() < 200);
+        QTRY_VERIFY(p.position() > 200 && p.position() < 5000);
+
+        // Back from the end by hand.
+        p.seek(11500);
+        QTRY_COMPARE(ended.count(), 2);
+        p.seek(3000);
+        QCOMPARE(p.position(), 3000);
+        p.play();
+        QTRY_VERIFY(p.position() > 3200);
+        QVERIFY(p.position() < 6000);
+    }
+
+    void loopsByDefault()
+    {
+        VideoPlayback p;
+        p.setMuted(true);
+        QSignalSpy ended(&p, &VideoPlayback::ended);
+        p.load(QUrl::fromLocalFile(kClip), 11200, true);
+        QTRY_VERIFY(p.position() > 11300);
+        QTRY_VERIFY(p.position() > 100 && p.position() < 5000);
+        QVERIFY(p.playing());
+        QCOMPARE(ended.count(), 0);
+    }
+
+    // The slideshow's rules for the surface: from the start whatever was remembered, held while
+    // it is paused, and nothing remembered.
+    void surfaceInASlideshow()
+    {
+        mt::Env env(m_dir.path() + "/slideshow");
+        const QString url = "https://img.example/images/aa/bb/show.mp4";
+        env.fetcher->files[url] = clipBytes();
+        const QString base = "/api/media/" + env.backend->remoteMedia().remember(QUrl(url));
+        ApiBridge bridge(env.backend.get());
+        panbooru::app::AppContext context(env.backend.get(), &bridge);
+        QQmlEngine engine;
+        panbooru::app::AppContext::attach(&engine, &context);
+        QQmlComponent component(&engine);
+        component.setData(R"(import QtQuick
+import Panbooru
+VideoSurface {
+    width: 320; height: 180; post: ({ id: "a" }); mediaBase: ""; volume: 0
+    property int toggles: 0
+    property int ends: 0
+    onEnded: ++ends
+    function save(s) { MediaLogic.savePosition("a", s) }
+    function saved() { return MediaLogic.savedPosition("a") }
+    function route(on) { playbackToggle = on ? () => { ++toggles } : null }
+})",
+                          QUrl("inline:surface.qml"));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *player = root->property("player").value<VideoPlayback *>();
+        auto saved = [&] {
+            QVariant v;
+            QMetaObject::invokeMethod(root.get(), "saved", Q_RETURN_ARG(QVariant, v));
+            return v.toDouble();
+        };
+        auto call = [&](const char *f, const QVariant &a) {
+            QVERIFY(QMetaObject::invokeMethod(root.get(), f, Q_ARG(QVariant, a)));
+        };
+        call("save", 6);
+        root->setProperty("forceMuted", true);
+        QVERIFY(player->muted());
+        QVERIFY(!root->property("muted").toBool()); // the remembered sound is left alone
+        root->setProperty("slideshow", true);
+        root->setProperty("loop", false);
+        root->setProperty("mediaBase", base);
+        QTRY_VERIFY(player->position() > 300);
+        QVERIFY(player->position() < 5000);
+        QVERIFY(player->playing());
+
+        root->setProperty("holdPlayback", true);
+        QVERIFY(!player->playing());
+        // Free only for a moment, as when a step moves on to another post: it does not play.
+        QSignalSpy playing(player, &VideoPlayback::playingChanged);
+        root->setProperty("holdPlayback", false);
+        root->setProperty("holdPlayback", true);
+        QTest::qWait(50);
+        QCOMPARE(playing.count(), 0);
+        root->setProperty("holdPlayback", false);
+        QTRY_VERIFY(player->playing());
+        // Stopped while paused: it stays paused.
+        root->setProperty("holdPlayback", true);
+        QMetaObject::invokeMethod(root.get(), "forgetHold");
+        root->setProperty("holdPlayback", false);
+        QTest::qWait(50);
+        QVERIFY(!player->playing());
+
+        call("route", true); // Space, a click and the bar's Play are about the slideshow
+        QMetaObject::invokeMethod(root.get(), "togglePlayback");
+        QCOMPARE(root->property("toggles").toInt(), 1);
+        QVERIFY(!player->playing());
+        call("route", false);
+        QMetaObject::invokeMethod(root.get(), "togglePlayback");
+        QVERIFY(player->playing());
+
+        player->seek(11500);
+        QTRY_COMPARE(root->property("ends").toInt(), 1);
+        QMetaObject::invokeMethod(root.get(), "remember");
+        QCOMPARE(saved(), 6.0);
+        QMetaObject::invokeMethod(root.get(), "replay");
+        QTRY_VERIFY(player->playing() && player->position() > 200 && player->position() < 5000);
+    }
+
     void scrubbingEndsWhereItStopped()
     {
         VideoPlayback p;

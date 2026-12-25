@@ -59,6 +59,9 @@ QtObject {
     /** The gallery whose tile is under the pointer (null when none): AppShell sends it the
         favorite / album / download keys, so they reach the hovered tile wherever focus is. */
     property Item keyGallery: null
+    /** The gallery shown last (null when it is gone; check that it is visible): AppShell sends it
+        the slideshow key. */
+    property Item gallery: null
     /** Set by Main.qml to the window; used by the View menu. */
     property var window: null
 

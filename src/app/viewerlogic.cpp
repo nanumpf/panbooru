@@ -70,6 +70,22 @@ QVariantMap ViewerLogic::neighbors(const QJSValue &posts, const QString &current
             {QStringLiteral("next"), viewerStepSkipping(ids, skipped, currentId, 1)}};
 }
 
+int ViewerLogic::nextShown(const QJSValue &posts, int from, const QJSValue &revealed,
+                           bool loop) const
+{
+    const int count = posts.isObject() ? posts.property(QStringLiteral("length")).toInt() : 0;
+    const int last = loop && from >= 0 ? from + count : count - 1;
+    for (int i = from + 1; i <= last; ++i) {
+        const QJSValue post = posts.property(quint32(i % count));
+        if (!post.isObject())
+            continue;
+        if (!post.property(QStringLiteral("blacklisted")).toBool()
+            || revealed.property(post.property(QStringLiteral("id")).toString()).toBool())
+            return i % count;
+    }
+    return -1;
+}
+
 bool ViewerLogic::swipeCloses(double dx, double dy) const
 {
     return dy >= 120 && dy > 1.5 * std::abs(dx);

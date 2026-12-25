@@ -11,6 +11,10 @@ set(PANBOORU_QT_COMPONENTS Core Gui Qml Quick QuickControls2 Network Multimedia 
 if(NOT ANDROID)
     list(APPEND PANBOORU_QT_COMPONENTS Test)
 endif()
+# Keeping the display on during a slideshow (src/app/displaywake.cpp).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND PANBOORU_QT_COMPONENTS DBus)
+endif()
 # 6.12: before it, text from an input method or on-screen keyboard does not reach the search field
 # (no TextEdit.textEdited), and 6.8 cannot load the pages at all. CI builds with 6.12.0.
 find_package(Qt6 6.12 REQUIRED COMPONENTS ${PANBOORU_QT_COMPONENTS})

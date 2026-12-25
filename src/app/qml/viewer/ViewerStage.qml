@@ -24,6 +24,8 @@ Item {
     /// (the media keeps loading underneath so Show is instant). Video does not autoplay, and zoom
     /// and pan are off.
     property bool blurred: false
+    /// The viewer's ViewerSlideshow: it decides over a video's playback while it is active.
+    property var slideshow: null
     /// Horizontal offset of a trackpad swipe in progress (the viewer drives it).
     property real slideX: 0
     /// A trackpad swipe holds the post: its wheel events are the viewer's until the fingers lift,
@@ -51,6 +53,7 @@ Item {
     /// The drawn artwork (the viewer's note bubbles blur it behind them).
     readonly property alias artwork: content
     readonly property alias player: videoSurface.player
+    readonly property alias animation: anim
     readonly property alias videoSurface: videoSurface
     readonly property bool isVideo: post !== null && post.kind === "video"
     readonly property bool videoPlayable: isVideo && MediaLogic.playable(post.mediaType || "")
@@ -169,7 +172,8 @@ Item {
     readonly property bool previewReady: preview.status === Image.Ready
     function hold() {
         heldImage.source = "";
-        if (!post || isVideo || animated)
+        // Drawn sharp: never a blurred one.
+        if (!post || isVideo || animated || blurred)
             return;
         const src = orig.status === Image.Ready ? orig : fg.status === Image.Ready ? fg : null;
         if (!src)
@@ -184,6 +188,7 @@ Item {
     }
     Image {
         id: heldImage
+        objectName: "heldImage"
         transform: Translate { x: root.slideX }
         property string postId: ""
         visible: source.toString() !== "" && status === Image.Ready && !root.mediaHidden
@@ -295,7 +300,11 @@ Item {
             post: root.post || ({ id: "" })
             mediaBase: root.videoPlayable ? root.mediaBase : ""
             posterUrl: root.videoPlayable ? root.thumbUrl : ""
-            holdPlayback: root.blurred
+            slideshow: root.slideshow !== null && root.slideshow.active
+            loop: !slideshow || !Prefs.slideshowVideosToEnd
+            forceMuted: slideshow && !Prefs.slideshowVideosToEnd
+            holdPlayback: root.blurred || slideshow && root.slideshow.controller.standing
+            playbackToggle: slideshow ? () => root.slideshow.toggle() : null
             onFullscreenToggle: root.fullscreenToggle()
             onInteracted: root.interacted()
         }

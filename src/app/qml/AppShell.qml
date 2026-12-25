@@ -84,7 +84,9 @@ FocusScope {
         else if (Shortcuts.matches(event, "reopen")) Shell.reopenClosed();
         else if (Shortcuts.matches(event, "close")) Shell.closeActive();
         else if (Shortcuts.matches(event, "undo") && Library.removalId) Library.undoRemoval();
-        else if (!(Shell.keyGallery && Shell.keyGallery.actionKey(event))) return;
+        else if (Shell.keyGallery && Shell.keyGallery.actionKey(event)) {}
+        else if (event.isAutoRepeat || !Shortcuts.matches(event, "slideshow") || !Shell.gallery
+                 || !Shell.gallery.visible || !Shell.gallery.startSlideshow()) return;
         event.accepted = true;
     }
 

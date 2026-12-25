@@ -13,6 +13,9 @@ constexpr auto safeDefaultKey = "panbooru-safe-mode-default";
 constexpr auto squareTilesKey = "panbooru-square-tiles";
 constexpr auto developerModeKey = "panbooru-developer-mode";
 constexpr auto searchPinsKey = "panbooru-search-pins";
+constexpr auto slideshowIntervalKey = "slideshow/interval";
+constexpr auto slideshowVideosToEndKey = "slideshow/videosToEnd";
+constexpr auto slideshowLongestVideoKey = "slideshow/longestVideo";
 
 bool isCollectionsMode(const QString &mode)
 {
@@ -91,6 +94,18 @@ QStringList Prefs::searchPins() const
         return {QStringLiteral("rating"), QStringLiteral("order")};
     return normalisedPins(s.value(QLatin1String(searchPinsKey)).toStringList());
 }
+int Prefs::slideshowInterval() const
+{
+    return clamped(slideshowIntervalKey, 5, 1, 600);
+}
+bool Prefs::slideshowVideosToEnd() const
+{
+    return flag(slideshowVideosToEndKey, true);
+}
+int Prefs::slideshowLongestVideo() const
+{
+    return clamped(slideshowLongestVideoKey, 120, 10, 3600);
+}
 
 void Prefs::setRowHeight(int v)
 {
@@ -150,6 +165,23 @@ void Prefs::setSearchPins(const QStringList &pins)
     set(QLatin1String(searchPinsKey), next);
     emit searchPinsChanged();
 }
+void Prefs::setSlideshowInterval(int seconds)
+{
+    seconds = std::clamp(seconds, 1, 600);
+    if (seconds != slideshowInterval())
+        set(QLatin1String(slideshowIntervalKey), seconds);
+}
+void Prefs::setSlideshowVideosToEnd(bool v)
+{
+    if (v != slideshowVideosToEnd())
+        set(QLatin1String(slideshowVideosToEndKey), v ? "1" : "0");
+}
+void Prefs::setSlideshowLongestVideo(int seconds)
+{
+    seconds = std::clamp(seconds, 10, 3600);
+    if (seconds != slideshowLongestVideo())
+        set(QLatin1String(slideshowLongestVideoKey), seconds);
+}
 
 QVariant Prefs::get(const QString &key, const QVariant &fallback) const
 {
@@ -161,4 +193,6 @@ void Prefs::set(const QString &key, const QVariant &value)
 {
     QSettings().setValue(key, value);
     emit changed(key);
+    if (key.startsWith(QLatin1String("slideshow/")))
+        emit slideshowChanged();
 }

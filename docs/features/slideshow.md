@@ -4,6 +4,17 @@ The viewer advances on its own at a set interval, in the current view's order. V
 end, up to a cap. Everything is controlled from one small glass bar that fades away. An in-app
 idle mode later reuses the same engine as a screensaver over a saved collection.
 
+> **Status (25 December 2026):** phase 1 is built, on macOS, Linux and Android. Phase 2 (the
+> screensaver and the change to collection Random) is not started. The sections below describe what
+> was built; the mockups are the original ones. What changed from the first design:
+>
+> - Posts switch at once, without a crossfade, and a hairline that waits stays full instead of
+>   pulsing.
+> - There is no prefetch scheduler: the slideshow loads the next post itself.
+> - It works on phones, where the ⋮ menus start it.
+> - Holding off display sleep on Windows is left out. So is "Next after add", which does not exist
+>   yet.
+
 ## What the owner asked for
 
 > "Yeah why not. Could later even be used as a screensaver. Although when starting a slideshow on
@@ -65,13 +76,17 @@ never resizes when controls come and go. From left to right:
   follows playback position, up to the cap.
 
 The back button and the icon bar behave as in the viewer. The previous/next edge buttons are
-hidden while playing; the bar has its own.
+hidden while playing; the bar has its own. Over a video, the bar sits above the video bar.
+
+On a phone it is a pill like the video bar, with 48 px targets. It fits a 360 px wide screen and
+stays clear of the system bars.
 
 ### At rest
 
 ![Slideshow at rest: everything faded except the interval hairline along the window's bottom edge](img/slideshow-idle.png)
 
-After 2 s without pointer movement, everything fades (as viewer controls already do). Only a
+After 2 s without pointer movement, everything fades (as viewer controls already do); on a phone a
+tap shows or hides it all. Only a
 **2 px hairline** along the window's bottom edge remains, at 35% white, so the progress stays
 readable. The cursor hides too. In fullscreen, that is the whole UI.
 
@@ -96,7 +111,10 @@ A **Slideshow** section after Playback. The two screensaver rows ship in phase 2
 - **P** in the viewer starts from the current post (customizable; listed under Keyboard
   shortcuts). **P** in a gallery starts from the first selected post, or from the first post
   when nothing is selected.
+  Neither starts on a blurred post when there is another. P in the viewer also stops it.
 - Tile context menu: **Slideshow from here**.
+- On a phone: **Slideshow from here** in the ⋮ menu of the selection bar while one post is selected
+  (a long-press selects it), and **Slideshow** in the viewer's ⋮ menu.
 - No new button in the viewer's icon bar: six icons is the limit, and the bar is for actions on
   the post. The tooltip on the fullscreen button mentions **P**.
 - Starting does not force fullscreen. **F** toggles it as usual, and stopping restores whatever
@@ -104,32 +122,39 @@ A **Slideshow** section after Playback. The two screensaver rows ship in phase 2
 
 **Timing**
 
-- The interval starts when the post is **displayed** at its chosen tier (see `smart-prefetch.md`),
-  not when navigation begins. Slow networks stretch the interval; they never cut it short.
+- The interval starts when the post is **displayed**, not when navigation begins. Slow networks
+  stretch the interval; they never cut it short. A new interval starts the current post's over.
 - If the next post is not ready when the interval ends, the current one stays, and the hairline
-  pulses slowly. After 10 s, that post is skipped, and the skip is counted in the dev log.
-- Crossfade of 300 ms between posts in a slideshow only. Manual stepping keeps the viewer's
-  instant switch. No pan or zoom effects.
+  stays full. After 10 s, that post is skipped, and the dev log says so. A next post that fails is
+  passed over after 1 s, up to five of them ahead of time. Of a video only the poster loads ahead, so it is gone to
+  when it is due, and left again if it does not play within 10 s.
+- When a whole list (or 30 posts in a row) cannot be shown, the slideshow stops with a message.
+- Posts switch at once, as when stepping by hand. No crossfade, pan or zoom effects.
 - Animated GIF and WebP: the interval, but at least one full loop when the loop is shorter than
-  30 s.
+  30 s (estimated from its frames).
 
 **Videos**
 
 - "Play videos to end" on: the video plays once (looping is off during a slideshow), then the
-  slideshow advances. Videos longer than **Longest video** (default 2 min) advance at the cap.
+  slideshow advances. Videos longer than **Longest video** (default 2 min) advance at the cap,
+  counted from where the video started. It always starts at the beginning, not at a remembered
+  place, except the video that was open when the slideshow began.
 - Off: the video plays muted for one interval.
 - Sound follows the remembered mute and volume state (spec 6.4). The screensaver is always muted.
 - A codec failure skips after the interval, never stalls.
 
 **Interaction while playing**
 
-- Left/Right and A/D step and restart the interval. Space pauses the slideshow (and the video).
-  J/L still seek inside a video.
-- Opening the album picker, the side panel or any popover **pauses**, and closing it resumes.
-  Zooming pauses; resetting zoom resumes.
+- Left/Right, A/D and a swipe step and restart the interval. Space pauses the slideshow (and the
+  video), as do the video bar's Play and a click on the video. J/L still seek inside a video.
+- Opening the album picker, the side panel, the interval list or the ⋮ menu **pauses**, and closing
+  it resumes. Zooming pauses; resetting zoom resumes. Play goes on beside the open side panel or
+  while zoomed, until something else pauses it.
+- A blurred post (tag blacklist) is never the next one. Started on one, it stays blurred for one
+  interval.
 - **Escape** stops the slideshow first (topmost-layer rule). The next Escape exits fullscreen,
-  then the viewer.
-- A quick add with "Next after add" just advances and restarts the interval.
+  then the viewer. Android's Back does the same.
+- Closing the viewer, another view or workspace, and an emptied list stop it.
 - Removing the current post from the viewed collection follows the existing automatic advance
   rules.
 
@@ -137,13 +162,16 @@ A **Slideshow** section after Playback. The two screensaver rows ship in phase 2
 
 - Collections loop. Explore keeps loading pages until Gelbooru runs out, then stops on the last
   post with "End" in the position slot. Stopping on the last post is better than looping a
-  search that changes underneath.
+  search that changes underneath. Play there starts over from the first post. If more posts do not
+  arrive within 2 min, it stops with a message; until then it asks again, also after a failure (in a
+  Multi-Booru search, when every booru failed).
 
 **System**
 
-- While playing, display sleep is held off (macOS `IOPMAssertionCreateWithName`, Windows
-  `SetThreadExecutionState`, Linux `org.freedesktop.ScreenSaver.Inhibit`) and released on stop,
-  pause, or when the window is minimized.
+- While playing, display sleep is held off (macOS `IOPMAssertionCreateWithName`, Linux
+  `org.freedesktop.ScreenSaver.Inhibit`, Android `FLAG_KEEP_SCREEN_ON`; nothing on Windows) and
+  released on stop, pause, at the end, and when the window is minimized or the app is hidden, which
+  also pauses.
 
 ### Screensaver (phase 2): in-app idle mode
 
@@ -161,21 +189,17 @@ A **Slideshow** section after Playback. The two screensaver rows ship in phase 2
 
 ## Architecture fit
 
-- **No backend changes for phase 1.** The slideshow is viewer state: a `SlideshowController`
-  (C++, in `src/app`, constructed with its `BackendClient`, no singleton) holds `playing`,
-  `intervalMs`, `elapsed` and `videoPolicy`, and exposes `advanceRequested()`. The timer runs on
-  the GUI thread and does no I/O.
-- Display readiness comes from `ViewerStage` (the same signals that drive the held-still
-  logic). Prefetch uses the smart-prefetch scheduler with a known dwell time (the interval),
-  which gives perfect lookahead.
+- **No backend changes for phase 1.** The slideshow is viewer state. `SlideshowController` (C++, one
+  per viewer, no I/O) is its clock: it is told what is on screen and whether the next post is ready,
+  and says when to go on, skip or stop. Tests move its clock by hand.
+- `viewer/ViewerSlideshow.qml` connects it to the viewer: the next post (`ViewerLogic.nextShown`) and
+  its loading, what pauses and stops it, and the Escape layer. `viewer/SlideshowBar.qml` draws the
+  bar.
+- `DisplayWake` holds off display sleep. `apphidden` tells of Cmd+H, which no window state shows. `VideoPlayback.loop` and `ended` let a video play once.
 - **Screensaver:** idle detection with an application-wide event filter in `main.cpp`'s app object
   (input events only), plus a source query through the existing collection service on `DbThread`.
 - **Collection Random fix:** `core/collectionsort.cpp` and a SQLite function registered on the
   `DbThread` connection (`src/store/`). Add a vector case first.
-- **Files:** new `src/app/slideshowcontroller.*`, `src/app/qml/viewer/SlideshowBar.qml`;
-  `Viewer.qml`, `ViewerStage.qml` (crossfade, ready signal), `VideoSurface.qml` (no loop while
-  playing), `shortcutscontroller.*` (P), `SettingsPage.qml`, `prefs.*`, and a platform sleep
-  inhibitor in `src/app`.
 
 ## Alternatives considered
 
@@ -190,11 +214,11 @@ A **Slideshow** section after Playback. The two screensaver rows ship in phase 2
 ## Risks and open questions
 
 1. Approve breaking TypeScript parity for collection Random (reseeding should really reshuffle)?
-2. A default cap of 2 min for long videos: right number?
+2. A default cap of 2 min for long videos: right number? **Yes** (25 December 2026).
 3. Should the screensaver also start when the app is in the background but visible (a second
    monitor)? That needs OS idle time instead of app input. Proposed: no.
 4. Show Gelbooru's `sort:random` caveat ("order changes as Gelbooru updates") anywhere? Proposed:
-   no, since dedupe hides it.
+   no, since dedupe hides it. **No** (25 December 2026).
 
 ## Phases and effort
 
@@ -202,5 +226,5 @@ Sizes, owner time and risk flags as defined in [Effort](README.md#effort). Qn is
 
 | Phase | Scope | Agent | Owner | Risk |
 |---|---|---|---|---|
-| 1. Slideshow | Controller, bar, interval list, video rules, P, context menu, sleep inhibit, Settings rows | M | Q2, Q4; heavy feel | `platform` (sleep inhibit) |
+| 1. Slideshow (**built**) | Controller, bar, interval list, video rules, P, context menu, sleep inhibit, Settings rows, phone | M | Q2, Q4; heavy feel | `platform` (sleep inhibit) |
 | 2. Screensaver and Random fix | Idle filter, source picker, restore state; seeded hash for collection Random and its vector | S | Q1, Q3; light feel | `invariant` (breaks TypeScript parity, Q1) |

@@ -16,6 +16,9 @@
 ///                                   one pass. Reads only each post's `id` and `blacklisted` from
 ///                                   the JS array (no copy of the whole list with its tags), so the
 ///                                   viewer can afford it on every move
+///   nextShown(posts, from, revealed, loop) -> the slideshow's next post: the first one after index
+///                                   `from` (-1: from the start) that is not blurred, -1 when there
+///                                   is none. With `loop` the list starts over, up to `from` itself
 ///   isBlurred(post, revealed)       -> bool
 ///   wantsMore(index, count)         -> bool: ask the host to load more posts
 ///   afterRemoval(posts, removedId)  -> {nextId, direction}
@@ -53,6 +56,8 @@ public:
                                   const QVariantMap &revealed) const;
     Q_INVOKABLE QVariantMap neighbors(const QJSValue &posts, const QString &currentId,
                                       const QJSValue &revealed) const;
+    Q_INVOKABLE int nextShown(const QJSValue &posts, int from, const QJSValue &revealed,
+                              bool loop) const;
     Q_INVOKABLE bool swipeCloses(double dx, double dy) const;
     Q_INVOKABLE QString noteText(const QString &body) const;
     Q_INVOKABLE QVariantMap noteBubble(const QVariantMap &box, double bubbleWidth,

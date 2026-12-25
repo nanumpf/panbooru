@@ -152,6 +152,7 @@ Item {
             id: bb
             property string iconName
             property string label
+            property string hint: label // the tooltip
             property bool active: false
             property color tint: "white"
             signal clicked()
@@ -168,7 +169,7 @@ Item {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: bb.clicked()
             }
-            PbToolTip { text: bb.label; visible: bma.containsMouse && !bma.pressed }
+            PbToolTip { text: bb.hint; visible: bma.containsMouse && !bma.pressed }
         }
 
         Row {
@@ -188,7 +189,14 @@ Item {
             BarButton { iconName: "external"; label: qsTr("Open Gelbooru page"); visible: !Shell.compact; onClicked: root.externalClicked() }
             BarButton { iconName: "link"; label: qsTr("Copy Gelbooru link"); visible: !Shell.compact; onClicked: root.copyLinkClicked() }
             BarButton { iconName: "hash"; label: qsTr("Copy MD5"); visible: root.canCopyMd5 && !Shell.compact; onClicked: root.copyMd5Clicked() }
-            BarButton { iconName: "full"; label: qsTr("Fullscreen"); visible: !Shell.compact; active: root.fullscreen; onClicked: root.fullscreenClicked() }
+            BarButton {
+                iconName: "full"
+                label: qsTr("Fullscreen")
+                hint: Shortcuts.label("slideshow") ? qsTr("Fullscreen (%1: slideshow)").arg(Shortcuts.label("slideshow")) : label
+                visible: !Shell.compact
+                active: root.fullscreen
+                onClicked: root.fullscreenClicked()
+            }
             BarButton { iconName: "notes"; label: qsTr("Notes"); visible: root.hasNotes && !Shell.compact; active: root.notesShown; tint: root.notesShown ? "white" : "#99ffffff"; onClicked: root.notesClicked() }
             BarButton { objectName: "viewerDetails"; iconName: "panel"; label: qsTr("Details and tags"); active: root.panelOpen; onClicked: root.panelClicked() }
             BarButton {

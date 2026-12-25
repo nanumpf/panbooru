@@ -308,6 +308,14 @@ FocusScope {
         viewerIndex = i;
     }
 
+    function startSlideshow(i) {
+        if (viewer)
+            return;
+        openViewer(i);
+        if (viewerLoader.item)
+            viewerLoader.item.startSlideshow();
+    }
+
     readonly property Item galleryItem: gallery.item
     // The last post left while it was open: the viewer is on the one before it now.
     onPostsChanged: if (viewerIndex >= posts.length && posts.length > 0) viewerIndex = posts.length - 1
@@ -428,6 +436,7 @@ FocusScope {
             emptyText: view.emptyText
             emptyAction: view.safeFilterEmpty ? showGeneralButton : null
             onOpenPost: i => view.openViewer(i)
+            onSlideshowRequested: i => view.startSlideshow(i)
             onRetry: view.reload()
             onScrolled: (top, dy) => view.onScrolled(top, dy)
             onPostsRemoved: ids => view.galleryRemoved(ids)

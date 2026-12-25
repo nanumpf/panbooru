@@ -30,6 +30,8 @@ class VideoPlayback : public QObject
     Q_PROPERTY(QObject *videoOutput READ videoOutput WRITE setVideoOutput NOTIFY videoOutputChanged)
     Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
+    /// Starts over at its end (the default); otherwise it stays there and `ended` is emitted.
+    Q_PROPERTY(bool loop READ loop WRITE setLoop NOTIFY loopChanged)
     /// Milliseconds. Writing seeks; while a seek is under way this is its target.
     Q_PROPERTY(qint64 position READ position WRITE seek NOTIFY positionChanged)
     Q_PROPERTY(qint64 duration READ duration NOTIFY durationChanged)
@@ -53,6 +55,8 @@ public:
     Q_INVOKABLE void unload();
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();
+    /// Plays from the start, also after its end.
+    Q_INVOKABLE void replay();
     Q_INVOKABLE void seek(qint64 positionMs);
 
     QObject *videoOutput() const { return m_videoOutput; }
@@ -61,6 +65,8 @@ public:
     void setVolume(qreal volume);
     bool muted() const { return m_audio.isMuted(); }
     void setMuted(bool muted);
+    bool loop() const { return m_loop; }
+    void setLoop(bool loop);
     qint64 position() const { return m_position; }
     qint64 duration() const { return m_duration; }
     bool playing() const { return m_playing; }
@@ -83,6 +89,8 @@ Q_SIGNALS:
     void videoOutputChanged();
     void volumeChanged();
     void mutedChanged();
+    void loopChanged();
+    void ended();
     void positionChanged();
     void durationChanged();
     void playingChanged();
@@ -125,6 +133,8 @@ private:
     qint64 m_heldFor = -1;
     bool m_heldArrived = false; ///< that picture is there, but another seek was already waiting
     QElapsedTimer m_heldSince;
+    bool m_loop = true;
+    bool m_atEnd = false; ///< played to its end, and still there
     bool m_playing = false;
     bool m_ready = false;
     bool m_hasFrame = false;

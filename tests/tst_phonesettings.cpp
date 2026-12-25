@@ -34,8 +34,8 @@ constexpr const char *kShell = R"(
     AppShell { anchors.fill: parent }
 )";
 
-const QStringList kSections{"appearance", "gallery",    "viewer", "playback",  "downloads", "blacklist",
-                            "workspaces", "backup",     "developer", "boorus", "shortcuts"};
+const QStringList kSections{"appearance", "gallery",    "viewer", "playback",  "slideshow", "downloads",
+                            "blacklist", "workspaces", "backup",     "developer", "boorus", "shortcuts"};
 
 class SettingsScene : public PhoneScene
 {
@@ -97,6 +97,29 @@ class TstPhoneSettings : public QObject
 private slots:
     void initTestCase() { isolateSettings(m_settingsDir); }
     void init() { QTest::failOnWarning(QRegularExpression("Error:|Binding loop|Unable to assign")); }
+
+    void slideshowRows()
+    {
+        SettingsScene scene;
+        scene.open("slideshow");
+        QCOMPARE(scene.shown(), QStringList{"slideshow"});
+        QCOMPARE(smallTargets(scene.page()), QString());
+        QCOMPARE(outside(scene.page()), QString());
+        const auto pref = [&](const char *key) {
+            QVariant out;
+            QMetaObject::invokeMethod(scene.window(), "pref", Q_RETURN_ARG(QVariant, out),
+                                      Q_ARG(QVariant, key));
+            return out.toString();
+        };
+        QQuickItem *videos = scene.item("slideshowVideosToEnd");
+        QVERIFY(videos && scene.item("slideshowLongestVideo"));
+        QVERIFY(videos->property("checked").toBool());
+        QCOMPARE(scene.item("slideshowLongestVideo")->property("currentIndex").toInt(), 2); // 2 min
+        QMetaObject::invokeMethod(scene.item("slideshowLongestVideo"), "activated", Q_ARG(int, 0));
+        QCOMPARE(pref("slideshow/longestVideo"), QString("30"));
+        scene.tap(videos);
+        QCOMPARE(pref("slideshow/videosToEnd"), QString("0"));
+    }
 
     void listFirst()
     {
