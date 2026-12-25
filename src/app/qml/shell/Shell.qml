@@ -13,6 +13,10 @@ QtObject {
     readonly property int compactBreakpoint: 700
     readonly property bool compact: window !== null && window !== undefined
                                     && window.width < compactBreakpoint
+    /** Android at any width (a test can set it): fingers, and a Back button. */
+    property bool android: Qt.platform.os === "android"
+    /** Meant for fingers and Back, also where the window is wide enough for the desktop layout. */
+    readonly property bool touch: compact || android
 
     /** The sidebar toggle / back / forward pill (NavPill) at the left of every page's top row: not
         in a window too narrow to fit it next to a search field. */

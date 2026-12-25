@@ -80,7 +80,7 @@ Item {
     readonly property alias flick: list
     readonly property alias rows: rowsModel
     readonly property int rowCount: rowsModel.count
-    readonly property var selection: (Selection.revision, Selection.snapshot(selectionKey))
+    readonly property var selection: Selection.revision >= 0 ? Selection.snapshot(selectionKey) : ({})
     readonly property bool selecting: selection.active
     readonly property int selectedCount: (Selection.revision, selectedPosts().length)
     property alias picker: albumPicker

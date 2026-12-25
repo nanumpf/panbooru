@@ -110,7 +110,9 @@ drifts. Rejected: it works against the parity goal.
 ### Back gesture and history
 
 - Android Back (gesture or button) does what the mouse Back button does today: `Layers.closeTop()`
-  (drawer, popover, dialog, sheet, viewer, inline edit), else `Shell.back()`.
+  (drawer, popover, dialog, sheet, viewer, inline edit), else `Shell.back()`. On Android popovers
+  and dialogs count at every window width (`Shell.touch`), so also with the phone held sideways;
+  in a wide desktop window the mouse Back button leaves them alone.
 - With nothing to close and no history, Back leaves the app (Android's default: the activity goes
   to the background, the process keeps running).
 - No Forward on phones: Android apps have Back only, and the owner asked whether one is needed
@@ -160,6 +162,7 @@ viewer. Drag stays enabled at desktop width (DeX, mouse).
   Swipe down: close the viewer. Swiping works at the first zoom, and always on videos and
   blacklisted posts; a zoomed image pans instead.
 - Pinch or double-tap zooms. A second finger during a swipe turns it into a pinch.
+  After a pinch, the finger that stays down moves the picture or the post only as far as it goes.
 - The icon bar holds album, favorite, download, details and ⋮. The ⋮ menu has Choose album (with a
   quick-add album set), Open booru page, Edit on booru, Copy booru link, Copy MD5 (developer mode),
   Notes (if the post has any), Fullscreen and Remove (in an album or Favorites).

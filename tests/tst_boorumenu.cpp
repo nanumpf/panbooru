@@ -3031,6 +3031,98 @@ private slots:
         QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::remove,
                       QString("safebooru.org")).ok);
     }
+
+    // Next to G69: arming quick add for the view shows on the page at once (the pill and the
+    // progress follow `quickTarget`).
+    void quickAddShowsOnThePage()
+    {
+        waitForBoorus(*m_backend);
+        WorkspaceController *workspace = m_context->workspace();
+        const QString before = workspace->currentId();
+        workspace->createWorkspace("Quick add", false);
+        QTRY_VERIFY(workspace->currentId() != before && workspace->phase() == "ready");
+        if (workspace->activeId().isEmpty())
+            workspace->startSearch();
+        QObject *root = make("Window { width: 1200; height: 900; visible: true\n"
+                             "function arm() { Selection.setQuickTarget(Workspace.activeId, 'a1', 'Cats'); }\n"
+                             "function disarm() { Selection.clearQuickTarget(Workspace.activeId); }\n"
+                             "ExplorePage { objectName: 'page'; anchors.fill: parent } }");
+        auto *page = root->findChild<QQuickItem *>("page");
+        QVERIFY(!page->property("tracking").toBool());
+        QMetaObject::invokeMethod(root, "arm");
+        QTRY_COMPARE_WITH_TIMEOUT(page->property("quickTarget").toMap().value("name").toString(),
+                                  QString("Cats"), 1000);
+        QVERIFY(page->property("tracking").toBool());
+        QMetaObject::invokeMethod(root, "disarm");
+        QTRY_VERIFY_WITH_TIMEOUT(!page->property("tracking").toBool(), 1000);
+    }
+
+    // G69: two Explore views, each left with a post open. Closing the one in front (Cmd/Ctrl+W)
+    // shows the other with its own post, and the arrow keys step through its posts.
+    void eachViewOpensItsOwnPost_data()
+    {
+        QTest::addColumn<int>("opened");
+        QTest::newRow("same place in both") << 1;
+        QTest::newRow("another place") << 2;
+    }
+    void eachViewOpensItsOwnPost()
+    {
+        QFETCH(int, opened);
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        waitForBoorus(*m_backend);
+        WorkspaceController *workspace = m_context->workspace();
+        const QString before = workspace->currentId();
+        workspace->createWorkspace(QString("Views %1").arg(opened), false);
+        QTRY_VERIFY(workspace->currentId() != before && workspace->phase() == "ready");
+        if (workspace->activeId().isEmpty())
+            workspace->startSearch();
+        const QString first = workspace->activeId();
+        workspace->storeViewPosts(first, {post("11"), post("12"), post("13"), post("14")});
+        QObject *root = make("Window { width: 1200; height: 900; visible: true\n"
+                             "ExplorePage { objectName: 'page'; anchors.fill: parent } }");
+        auto *window = qobject_cast<QQuickWindow *>(root);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *page = root->findChild<QQuickItem *>("page");
+        QTRY_COMPARE(page->property("posts").toList().size(), 4);
+        const auto viewer = [&] {
+            QQuickItem *found = nullptr;
+            collect(page, [&](QQuickItem *i) {
+                if (QByteArray(i->metaObject()->className()).startsWith("Viewer_QMLTYPE"))
+                    found = i;
+            });
+            return found;
+        };
+        const auto shownId = [&] {
+            QQuickItem *v = viewer();
+            return v ? v->property("current").toMap().value("id").toString() : QString();
+        };
+        workspace->showPost("12");
+        QTRY_COMPARE(shownId(), QString("12"));
+
+        const QString second = workspace->newView("dog", true);
+        workspace->storeViewPosts(second, {post("21"), post("22"), post("23"), post("24")});
+        workspace->chooseView(second);
+        QTRY_COMPARE(page->property("posts").toList().first().toMap().value("id").toString(),
+                     QString("21"));
+        QTRY_VERIFY(!viewer());
+        const QString other = QString::number(21 + opened);
+        workspace->showPost(other);
+        QTRY_COMPARE(shownId(), other);
+        QTRY_VERIFY(viewer()->property("chromeIn").toBool()
+                    && viewer()->property("morphPhase").toString().isEmpty());
+
+        QSignalSpy shown(viewer(), SIGNAL(currentChanged()));
+        workspace->removeView(second);
+        QCOMPARE(workspace->activeId(), first);
+        QTRY_COMPARE(page->property("posts").toList().first().toMap().value("id").toString(),
+                     QString("11"));
+        QCOMPARE(workspace->activeViewMap().value("postId").toString(), QString("12"));
+        QTRY_COMPARE_WITH_TIMEOUT(shownId(), QString("12"), 2000);
+        QCOMPARE(shown.count(), 1); // straight there: no other post is loaded on the way
+        QTRY_VERIFY(viewer()->property("morphPhase").toString().isEmpty());
+        QTest::keyClick(window, Qt::Key_Right);
+        QTRY_COMPARE(shownId(), QString("13"));
+    }
 };
 
 QTEST_MAIN(TstBooruMenu)

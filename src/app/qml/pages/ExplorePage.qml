@@ -59,8 +59,10 @@ Item {
 
     readonly property var viewerComponent: Qt.createComponent("Panbooru", "Viewer")
     readonly property bool viewerAvailable: viewerComponent && viewerComponent.status === Component.Ready
-    readonly property int viewerIndex: viewing ? (posts, results.indexOf(viewPostId)) : -1
-    readonly property var quickTarget: (Selection.quickRevision, Selection.quickTarget(viewId))
+    // Reads that only make a binding follow a change must count for its value: the compiler drops
+    // the others, `(posts, ...)` for one.
+    readonly property int viewerIndex: viewing && posts.length > 0 ? results.indexOf(viewPostId) : -1
+    readonly property var quickTarget: Selection.quickRevision >= 0 ? Selection.quickTarget(viewId) : ({})
     /// Review progress is tracked (and shown) only while an album is armed for this view.
     readonly property bool tracking: quickTarget.id !== undefined && quickTarget.id !== ""
     readonly property int furthest: tracking && progress && progress.furthest ? progress.furthest : 0
@@ -93,8 +95,9 @@ Item {
 
     /// {state, leftOut, skipped, hidden} of the active view's search: the list it was applied
     /// with, and how many posts it hid (-1 while unknown).
-    readonly property var blacklistIndicator: (results.blacklistRevision, results.settledKey,
-                                               results.blacklistIndicator(Workspace.activeView))
+    readonly property var blacklistIndicator:
+        results.blacklistRevision >= 0 && results.settledKey.length >= 0
+        ? results.blacklistIndicator(Workspace.activeView) : ({})
     /// Tag categories of the listed terms on `tagBooru`, for the tooltip colors, keyed
     /// "<booru>\n<term>" ("" while unknown).
     property var blacklistCategories: ({})

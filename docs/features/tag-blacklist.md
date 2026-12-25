@@ -153,8 +153,8 @@ positions to keep stable).
 A blacklisted post opened in the viewer (a blurred album tile, or a post opened by id) shows the
 image and its backdrop blurred, with one glass card: eye, **Blacklisted**, the matching tag in
 its tag color, **Show** and **Next**. Show reveals it until the viewer leaves this post.
-Keyboard navigation works; video does not autoplay while blurred. The details and tag panel stay
-readable, so the owner can see why it matched.
+Keyboard navigation works; video does not autoplay while blurred, and Space does not play it. The
+details and tag panel stay readable, so the owner can see why it matched.
 
 **Stepping skips blurred posts.** Next and previous (arrow keys, the viewer's buttons, the
 card's Next) skip posts that are blurred, so moving through an album never lands on one. The

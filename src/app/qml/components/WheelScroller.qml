@@ -42,6 +42,13 @@ WheelHandler {
         anim.stop();
     }
 
+    /// The content was given new coordinates, `dy` further on: a running motion goes on in them.
+    function shift(dy) {
+        _goal += dy;
+        if (anim.running)
+            anim.shift(dy);
+    }
+
     function _clamp(y) {
         const f = flickable;
         const top = f.originY - f.topMargin;
