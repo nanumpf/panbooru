@@ -126,7 +126,8 @@ bool blacklistSwitchedOff(const QVariantMap &view);
 /// The `-term`s `SourceService::search` sends for `list`, given the tags and the rating
 /// restriction it was called with (`ratings`: any case, empty or all four = no restriction).
 /// Applies the safe-mode rewrite first, like the search: in a safe workspace the query's own
-/// rating terms are dropped and no rating terms are sent.
+/// rating terms are dropped and no rating terms are sent. None for a lone `id:<number>`: it asks
+/// for that one post.
 UpstreamTerms searchBlacklistTerms(const QString &tags, const QStringList &ratings,
                                    const BlacklistList &list, bool safe);
 

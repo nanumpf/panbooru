@@ -202,6 +202,8 @@ QList<Post> normalizePosts(const QJsonValue &json, const core::BooruProfile &pro
             o.insert(QStringLiteral("hasNotes"), hasNotes.toBool());
         else if (hasNotes.isString())
             o.insert(QStringLiteral("hasNotes"), hasNotes.toString() == QLatin1String("true"));
+        if (str(p.value(QStringLiteral("status"))) == QLatin1String("deleted"))
+            o.insert(QStringLiteral("deleted"), true);
         post.json = o;
         out.append(post);
     }

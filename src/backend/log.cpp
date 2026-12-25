@@ -49,6 +49,9 @@ const QList<Rule> &rules()
             {QRegularExpression(QStringLiteral(
                  R"(([?&]id=)[^&#\s"']+(?=(?:&[^\s"'#]*)?&s=favorite(?:[&#\s"']|$)))")),
              QStringLiteral("\\1<redacted>")},
+            // The hash of a file that was looked up (image lookup, `md5:` searches).
+            {QRegularExpression(QStringLiteral(R"((md5(?::|=|%3A))[0-9a-f]{32})"), ci),
+             QStringLiteral("\\1<redacted>")},
             // Opaque media references and original ids in API paths.
             {QRegularExpression(QStringLiteral(R"((/api/media/)[A-Za-z0-9_\-]{16,})")),
              QStringLiteral("\\1<ref>")},

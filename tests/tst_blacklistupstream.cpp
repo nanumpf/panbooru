@@ -194,6 +194,12 @@ private slots:
         QCOMPARE(t.skipped, (QStringList{"blood"}));
 
         QVERIFY(core::searchBlacklistTerms("cat", {}, {}, false).terms.isEmpty());
+
+        // One post asked for by its id opens whatever its tags.
+        for (const bool safe : {false, true})
+            QVERIFY(core::searchBlacklistTerms("id:123", {}, l, safe).terms.isEmpty());
+        for (const char *query : {"id:>123", "id:123 cat", "id:abc", ""})
+            QVERIFY2(!core::searchBlacklistTerms(query, {}, l, false).terms.isEmpty(), query);
     }
 
     void viewBlacklistFollowsTheAppliedQuery()

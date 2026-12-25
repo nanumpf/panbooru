@@ -52,6 +52,11 @@ private slots:
                                  << "ABCDEF0123456789";
         QTest::newRow("user_id") << "https://x/index.php?api_key=ABCDEF0123456789&user_id=424242"
                                  << "424242";
+        QTest::newRow("looked up hash")
+            << "https://x/index.php?tags=md5%3A0a1b2c3d4e5f60718293a4b5c6d7e8f9&limit=1"
+            << "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+        QTest::newRow("typed hash") << "tags md5:0A1B2c3d4e5f60718293a4b5c6d7e8f9 cat"
+                                    << "0A1B2c3d4e5f60718293a4b5c6d7e8f9";
         // Bug hunt F5: the favorites import sends the account's user id as `id=`.
         QTest::newRow("favorites id")
             << "https://gelbooru.com/index.php?page=dapi&s=favorite&q=index&id=424242"

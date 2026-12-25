@@ -18,7 +18,7 @@ namespace panbooru::backend::gelbooru
 struct Post {
     QString id;
     QJsonObject json; ///< id, tags, width, height, rating, score?, fileSize?, postedAt?, kind, mediaType,
-                      ///< hasNotes? (from `has_notes`)
+                      ///< hasNotes? (from `has_notes`), deleted? (true, from `status`)
     QUrl fileUrl;
     QUrl previewUrl;
     QUrl sampleUrl; ///< Empty when the post has no distinct sample.

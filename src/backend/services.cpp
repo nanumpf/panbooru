@@ -6,6 +6,7 @@
 #include "jobs/collectionimportservice.h"
 #include "library/albumservice.h"
 #include "library/itemservice.h"
+#include "lookup/imagelookupservice.h"
 #include "media/mediaservices.h"
 #include "notes/notesservice.h"
 #include "source/booruregistry.h"
@@ -36,6 +37,7 @@ void installServices(Backend &backend)
     backend.addService<WorkspaceService>();
     backend.addService<BlacklistService>();
     installMediaServices(backend);
+    backend.addService<ImageLookupService>();
 }
 
 } // namespace panbooru::backend
