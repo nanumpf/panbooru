@@ -593,10 +593,60 @@ private slots:
         QCOMPARE(listed(), QStringList{"failed"});
         exec(*backend, "update collection_imports set created_at = 1");
 
+        // Imports with other filters or another operation did not do its work: it stays listed.
         *broken = false;
+        const QList<QPair<QString, QJsonValue>> others{{"rating", QJsonArray{"Explicit"}},
+                                                       {"media", QJsonArray{"Videos"}},
+                                                       {"excludedIds", QJsonArray{"1001"}},
+                                                       {"operation", "remove"}};
+        for (const auto &[field, value] : others) {
+            QJsonObject body = importBody("favorite", "gelbooru", "cat");
+            body.insert(field, value);
+            const QString other = create(*backend, body);
+            QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, other), QString("succeeded"), 10000);
+            QVERIFY2(listed() == QStringList{"failed"}, qPrintable(field));
+        }
+
         const QString again = create(*backend, importBody("favorite", "gelbooru", "cat"));
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, again), QString("succeeded"), 10000);
         QTRY_COMPARE(listed(), QStringList());
+    }
+
+    // The same for album sources, whose query is empty, and for the posted days.
+    void anotherAlbumOrDayDoesNotReplaceTheFailedImport()
+    {
+        DataDir data;
+        auto backend = data.open();
+        const auto album = [&](const char *name) {
+            return svc::createAlbum(svc::be(backend), QJsonObject{{"name", name}})
+                .data.toObject().value("id").toString();
+        };
+        const auto fromAlbum = [](const QString &albumId) {
+            QJsonObject body = importBody("favorite", "album");
+            body.insert("sourceAlbumId", albumId);
+            return body;
+        };
+        const auto listed = [&] { return svc::jobs(*backend).data.toObject().value("imports").toArray().size(); };
+        const QString a = album("A");
+        const QString b = album("B");
+        const QString failed = create(*backend, fromAlbum(a));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, failed), QString("succeeded"), 10000);
+        exec(*backend, "update collection_imports set state = 'failed', created_at = 1");
+        QCOMPARE(listed(), 1);
+
+        QJsonObject from = fromAlbum(a);
+        from.insert("postedFrom", "2024-01-01");
+        QJsonObject to = fromAlbum(a);
+        to.insert("postedTo", "2023-12-31");
+        for (const QJsonObject &body : {fromAlbum(b), from, to}) {
+            const QString other = create(*backend, body);
+            QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, other), QString("succeeded"), 10000);
+            QCOMPARE(listed(), 1);
+        }
+
+        const QString again = create(*backend, fromAlbum(a));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, again), QString("succeeded"), 10000);
+        QTRY_COMPARE(listed(), 0);
     }
 
     void crashAndResumeAddsEachPostOnce()

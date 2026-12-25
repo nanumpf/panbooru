@@ -165,13 +165,22 @@ bool memberExists(QSqlDatabase &db, const library::PostMetadata &metadata, const
                            {row.destinationAlbumId, item});
 }
 
-/// SQL: a failed import that a newer attempt replaced.
+/// SQL: a failed import that a newer attempt replaced: the same operation on the same posts and
+/// destination. One with other filters did not do its work, so the failure stays.
 QString supersededSql()
 {
     return QStringLiteral("(state = 'failed' and exists ("
                           "select 1 from collection_imports as newer "
-                          "where newer.source_kind = collection_imports.source_kind "
+                          "where newer.operation = collection_imports.operation "
+                          "and newer.source_kind = collection_imports.source_kind "
+                          "and ifnull(newer.source_album_id, '') = ifnull(collection_imports.source_album_id, '') "
                           "and newer.query = collection_imports.query "
+                          "and newer.rating = collection_imports.rating "
+                          "and newer.media = collection_imports.media "
+                          "and newer.posted_from = collection_imports.posted_from "
+                          "and newer.posted_to = collection_imports.posted_to "
+                          "and newer.excluded_ids = collection_imports.excluded_ids "
+                          "and newer.safe = collection_imports.safe "
                           "and newer.booru = collection_imports.booru "
                           "and newer.destination_kind = collection_imports.destination_kind "
                           "and ifnull(newer.destination_album_id, '') = ifnull(collection_imports.destination_album_id, '') "
