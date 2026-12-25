@@ -531,7 +531,7 @@ Item {
                 readonly property real fullHeight: count === 0 ? 0
                                                    : Math.min(count * root.albumRowPitch - 2, root.albumCap)
                 clip: true
-                model: Library.sidebarAlbums
+                model: KeyedListModel { items: Library.sidebarAlbums }   // rows outlive a change of an album
                 boundsBehavior: Flickable.StopAtBounds
                 spacing: 2
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }

@@ -152,10 +152,10 @@ class TstSidebarRows : public QObject
         )", {1280, 800}};
         TaskLogic logic;
 
-        void progress(int written)
+        void progress(int written, const QString &state = "running")
         {
             const QVariantMap download{{"id", "d1"}, {"name", "blue_sky"}, {"folderName", "blue_sky"},
-                                       {"state", "running"}, {"phase", "walk"}, {"error", ""},
+                                       {"state", state}, {"phase", "walk"}, {"error", ""},
                                        {"written", written}, {"skipped", 0}, {"bytes", 2048 * written},
                                        {"total", 1000}};
             scene.window()->setProperty("tasks", logic.update(QVariantMap{
@@ -544,6 +544,25 @@ private slots:
         QCOMPARE(focused(), name);
     }
 
+    // G151: an album pinned while the list is at its top shows there.
+    void newlyPinnedAlbumShowsAtTheTop()
+    {
+        AlbumSidebar s;
+        QTRY_VERIFY(s.list() && s.list()->property("count").toInt() == 20);
+        s.scene.window()->grabWindow();
+        const QString id = svc::createAlbum(svc::be(s.backend()), QJsonObject{{"name", "New"}})
+                               .data.toObject().value("id").toString();
+        QVERIFY(s.backend().run(&panbooru::backend::AlbumService::pinAlbum, id, true, 0, false).ok);
+        QTRY_COMPARE(s.list()->property("count").toInt(), 21);
+        PhoneScene::settle();
+        s.scene.window()->grabWindow();
+        QCOMPARE(s.place("New"), QString("0"));
+        QCOMPARE(s.place(s.rowAt(1)->property("label").toString()), QString("35"));
+        // And its row follows a rename.
+        QVERIFY(s.backend().run(&panbooru::backend::AlbumService::renameAlbum, id, QString("Renamed")).ok);
+        QTRY_COMPARE(s.place("Renamed"), QString("0"));
+    }
+
     void albumMenuActsAfterAChange_data()
     {
         QTest::addColumn<bool>("change");
@@ -604,6 +623,21 @@ private slots:
         QCOMPARE(tasks.calls(), call + call);
     }
 
+    // G153: the x of a card is Cancel, then Dismiss once the task failed: a press on Cancel does not
+    // dismiss a task that fails before the release.
+    void cancelNeverBecomesDismiss()
+    {
+        Tasks tasks;
+        tasks.progress(100);
+        QVERIFY(tasks.button("Cancel"));
+        const QPoint at = PhoneScene::center(tasks.button("Cancel")).toPoint();
+        QTest::mousePress(tasks.scene.window(), Qt::LeftButton, {}, at);
+        tasks.progress(110, "failed");
+        QVERIFY(tasks.button("Dismiss"));
+        QTest::mouseRelease(tasks.scene.window(), Qt::LeftButton, {}, at);
+        QCOMPARE(tasks.calls(), QString());
+    }
+
     // G153: nor does it take the keyboard focus off the button.
     void taskButtonKeepsFocusThroughProgress()
     {
@@ -612,9 +646,20 @@ private slots:
         QVERIFY(tasks.button("Pause"));
         tasks.button("Pause")->forceActiveFocus(Qt::TabFocusReason);
         QVERIFY(tasks.button("Pause")->hasActiveFocus());
+        const auto detail = [&] {
+            QString text;
+            phone::walk(tasks.scene.window()->contentItem(), [&](QQuickItem *item) {
+                if (QByteArray(item->metaObject()->className()).startsWith("TaskCard"))
+                    text = item->property("detail").toString();
+            });
+            return text;
+        };
+        const QString before = detail();
+        QVERIFY(!before.isEmpty());
         tasks.progress(110);
         QVERIFY(tasks.button("Pause"));
         QVERIFY(tasks.button("Pause")->hasActiveFocus());
+        QVERIFY(detail() != before); // the card still follows its task
     }
 };
 
