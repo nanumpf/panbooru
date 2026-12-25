@@ -133,7 +133,8 @@ private:
 ///   `rememberTotal(viewId, total)`, `resetProgress(viewId)`, `progressFor(viewId)` returns
 ///   `{furthest, total, known, percent, count, totalText, left, leftText, title}` or an empty map. Moves of 24 or
 ///   more positions emit `progressMoved(viewId, from, to)` so the UI can offer Undo
-/// - `rememberGalleryScroll(scroll, anchorId, anchorOffset)` for the active view
+/// - `rememberGalleryScroll(scroll, anchorId, anchorOffset)` for the active view,
+///   `rememberViewScroll(viewId, ...)` for any (nothing when it is closed)
 ///
 /// ## Posts (kept per view; maps with the fields of the web client's ExplorationPost:
 /// `id, remoteId?, addedAt?, width, height, tags[], mediaRef, rating?, score?, fileSize?,
@@ -267,6 +268,8 @@ public:
     Q_INVOKABLE void rememberTotal(const QString &viewId, double total);
     Q_INVOKABLE void resetProgress(const QString &viewId);
     Q_INVOKABLE QVariantMap progressFor(const QString &viewId) const;
+    Q_INVOKABLE void rememberViewScroll(const QString &viewId, double scroll,
+                                        const QString &anchorId = {}, double anchorOffset = 0);
     Q_INVOKABLE void rememberGalleryScroll(double scroll, const QString &anchorId = {},
                                            double anchorOffset = 0);
 

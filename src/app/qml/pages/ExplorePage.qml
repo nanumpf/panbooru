@@ -167,6 +167,15 @@ Item {
         searchHidden = false;
     }
 
+    // Saved, renamed or deleted elsewhere: in the sidebar, on the Saved searches page.
+    Connections {
+        target: SavedSearchesController
+        function onSavedSearchesChanged() {
+            if (page.ready && page.handledId !== "")
+                page.matchSaved();
+        }
+    }
+
     Connections {
         target: SourceController
         function onSuggestionsReady(token, list) {
@@ -183,6 +192,7 @@ Item {
         function onSaveSearchFinished(ok, code, conflict, id, label) {
             if (conflict) {
                 page.savedMatch = true;
+                page.savedId = id;
                 return;
             }
             if (!ok) {
@@ -319,6 +329,8 @@ Item {
         if (v.id === handledId && v.query === handledQuery && !restored)
             return;
         const switched = v.id !== handledId;
+        if (switched)
+            storeScroll(); // of the view left, whose posts the gallery still shows
         handledId = v.id;
         handledQuery = v.query;
         handledRestores = Workspace.searchesRestored;
@@ -501,12 +513,11 @@ Item {
     }
 
     function refreshSaved() {
-        if (savedToken) SourceController.cancel(savedToken);
         savedMatch = false;
         savedId = "";
         savedLabel = "";
         tagCategory = "";
-        savedToken = SourceController.matchSaved(results.savedPayload(Workspace.activeView));
+        matchSaved();
         const token = results.loneTag(Workspace.activeView.query || "");
         if (token) {
             SourceController.tagCategories([token], function (r) {
@@ -516,6 +527,12 @@ Item {
                     page.tagCategory = category;
             }, tagBooru);
         }
+    }
+
+    /// Looks the applied search up among the saved ones again; what is shown stays until then.
+    function matchSaved() {
+        if (savedToken) SourceController.cancel(savedToken);
+        savedToken = SourceController.matchSaved(results.savedPayload(Workspace.activeView));
     }
 
     function saveType() {
@@ -656,11 +673,22 @@ Item {
         id: saveScroll
         interval: 220
         onTriggered: {
-            if (!page.acceptScroll || page.viewing || !page.ready)
-                return;
-            const a = gallery.captureAnchor();
-            Workspace.rememberGalleryScroll(gallery.scrollTop, a ? a.id : "", a ? a.offset : 0);
+            if (page.acceptScroll && !page.viewing && page.ready)
+                page.rememberScroll();
         }
+    }
+
+    function rememberScroll() {
+        const a = gallery.captureAnchor();
+        Workspace.rememberViewScroll(handledId, gallery.scrollTop, a ? a.id : "", a ? a.offset : 0);
+    }
+
+    /// The view shown is left: a position that still waits for the timer is stored now.
+    function storeScroll() {
+        if (!saveScroll.running)
+            return;
+        saveScroll.stop();
+        rememberScroll();
     }
 
     // Direction comes from dy (the raw contentY change), not from top: top is measured from
@@ -889,7 +917,10 @@ Item {
         target: gallery
         function onSelectingChanged() { page.syncSelectionLayer(); }
     }
-    Component.onDestruction: Layers.remove(gallery)
+    Component.onDestruction: {
+        storeScroll();
+        Layers.remove(gallery);
+    }
 
     // Floating pill: search progress and the armed album.
     Rectangle {

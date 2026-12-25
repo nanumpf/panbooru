@@ -3364,7 +3364,8 @@ private slots:
         workspace->startSearch();
         const QString unfinished = workspace->activeId();
         search(page, "many_posts");
-        QTRY_COMPARE(m_gelbooru.held(), 1);
+        // Its second page is asked for and held. (`held` may still count one of an earlier test.)
+        QTRY_COMPARE(searched("many_posts&limit=20&pid=1"), 1);
         QCOMPARE(postCount(page), 20);
         hold = false;
 
