@@ -9,7 +9,7 @@ foreach(source IN LISTS PANBOORU_TESTS)
     target_compile_definitions(${target} PRIVATE
         VECTORS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/vectors")
     add_test(NAME ${name} COMMAND ${target})
-    set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PANBOORU_REDUCED_MOTION=0")
 endforeach()
 
 # Benchmarks (tests/bench_<name>.cpp): built with the tests, registered under the "bench" label,
@@ -22,7 +22,7 @@ foreach(source IN LISTS PANBOORU_BENCHES)
     target_compile_definitions(${target} PRIVATE VECTORS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/vectors")
     add_test(NAME ${target} COMMAND ${target})
     set_tests_properties(${target} PROPERTIES LABELS bench TIMEOUT 600
-                         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+                         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PANBOORU_REDUCED_MOTION=0")
 endforeach()
 
 # Loads the real Panbooru QML module (sidebar rows).
@@ -66,7 +66,7 @@ target_link_libraries(tst_downloadssingleton PRIVATE panbooru_appplugin Qt6::Qui
 target_link_libraries(tst_videoplayback PRIVATE panbooru_appplugin Qt6::Quick)
 if(APPLE)
     # AVFoundation reports through the main dispatch queue, which the offscreen platform never runs.
-    set_tests_properties(videoplayback PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
+    set_tests_properties(videoplayback PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=cocoa;PANBOORU_REDUCED_MOTION=0")
 endif()
 
 # Loads the real Panbooru QML module (opening an album from the Albums page).

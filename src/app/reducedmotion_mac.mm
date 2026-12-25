@@ -1,12 +1,12 @@
-// macOS side of systemReducedMotion (see reducedmotion.h). Built with ARC.
-#include "reducedmotion.h"
+// macOS side of systemReducedMotion (see reducedmotion.cpp). Built with ARC.
 
 #import <AppKit/AppKit.h>
 
 namespace panbooru::app
 {
 
-bool systemReducedMotion()
+bool platformReducedMotion();
+bool platformReducedMotion()
 {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }

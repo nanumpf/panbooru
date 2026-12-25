@@ -454,7 +454,7 @@ private slots:
         const QQuickItem *pill = scene.item("navPill");
         QVERIFY(pill);
         QCOMPARE(title->mapToScene(QPointF()).x() - pill->mapToScene(QPointF(pill->width(), 0)).x(), 14.0);
-        QVERIFY(qAbs(PhoneScene::center(title).y() - PhoneScene::center(pill).y()) <= 1);
+        QTRY_VERIFY(qAbs(PhoneScene::center(title).y() - PhoneScene::center(pill).y()) <= 1);
         scene.shot("title-" + page);
     }
 
@@ -551,9 +551,9 @@ private slots:
         });
         QCOMPARE(buttons.size(), 1);
         const QQuickItem *title = scene.item("pageTitle");
-        QCOMPARE(buttons[0]->mapToScene(QPointF()), QPointF(12, 8));
+        QTRY_COMPARE(buttons[0]->mapToScene(QPointF()), QPointF(12, 8));
         QCOMPARE(title->mapToScene(QPointF()).x(), 12.0 + 48 + 8);
-        QVERIFY(qAbs(PhoneScene::center(title).y() - PhoneScene::center(buttons[0]).y()) <= 1);
+        QTRY_VERIFY(qAbs(PhoneScene::center(title).y() - PhoneScene::center(buttons[0]).y()) <= 1);
         scene.shot("menu-" + page);
     }
 

@@ -1588,7 +1588,7 @@ private slots:
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(": No icon"));
         auto *none = qobject_cast<QQuickItem *>(
             make("BooruIcon { name: 'tbib'; icon: 'image://booru/tbib.org?r=1' }"));
-        QTest::qWait(50);
+        QTRY_COMPARE(none->findChild<QQuickItem *>("booruImage")->property("status").toInt(), 3); // Image.Error
         QVERIFY(none->findChild<QQuickItem *>("booruLetter")->isVisible());
     }
 
