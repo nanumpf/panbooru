@@ -7,9 +7,9 @@ import Panbooru
 // supporting images in a centered row, a tag-searchable candidate grid below. Drag a supporting
 // image to reorder (swaps slots), drop anything on the primary to swap/replace it, or click a
 // candidate to place it in the first free slot. Everything is provisional until Save; Cancel and
-// Escape discard, outside clicks do nothing.
+// Escape discard, outside clicks do nothing. Blacklisted posts are drawn blurred, as on the cover.
 //
-//   editor.openWith(slots, candidates)   // slots: 4 picks or null, picks: {itemId, src, available, tags[]}
+//   editor.openWith(slots, candidates)   // slots: 4 picks or null, picks: {itemId, src, available, blacklisted, tags[]}
 //   onSaveRequested: ids => ...          // ids: 4 item ids or null; call editor.finish(errorText)
 PbDialog {
     id: root
@@ -128,6 +128,31 @@ PbDialog {
         return t || qsTr("Cover image");
     }
 
+    // The picture of a pick.
+    component Face: Item {
+        id: faceItem
+        property var pick: null
+        property real radius: 0   // of the blurred one
+        property alias sourceSize: sharp.sourceSize
+        property alias asynchronous: sharp.asynchronous
+        readonly property string url: CollectionData.faceSource(pick)
+        readonly property bool blurred: CollectionData.faceBlurred(pick) && url !== ""
+        anchors.fill: parent
+        Image {
+            id: sharp
+            anchors.fill: parent
+            visible: faceItem.url !== "" && !faceItem.blurred
+            source: faceItem.blurred ? "" : faceItem.url
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+        }
+        Loader {
+            anchors.fill: parent
+            active: faceItem.blurred
+            sourceComponent: BlurredCover { radius: faceItem.radius; source: faceItem.url }
+        }
+    }
+
     ColumnLayout {
         width: parent.width
         spacing: 0
@@ -143,12 +168,9 @@ PbDialog {
             border.width: root.overSlot === 0 ? 2 : 0
             border.color: "#a9c8ee"
             Accessible.name: qsTr("Primary cover")
-            Image {
-                anchors.fill: parent
-                visible: root.draft[0] !== null && source != ""
-                source: root.draft[0] ? CollectionData.faceSource(root.draft[0]) : ""
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
+            Face {
+                pick: root.draft[0]
+                radius: mainSlot.radius
                 sourceSize: Qt.size(340, 370)
             }
             Icon {
@@ -191,12 +213,9 @@ PbDialog {
                     border.color: "#afc8f2"
                     Accessible.name: pick ? qsTr("Supporting image %1").arg(slotIndex)
                                           : qsTr("Empty supporting image %1").arg(slotIndex)
-                    Image {
-                        anchors.fill: parent
-                        visible: slot.pick !== null && source != ""
-                        source: slot.pick ? CollectionData.faceSource(slot.pick) : ""
-                        fillMode: Image.PreserveAspectCrop
-                        asynchronous: true
+                    Face {
+                        pick: slot.pick
+                        radius: slot.radius
                         sourceSize: Qt.size(152, 168)
                     }
                     Icon {
@@ -265,11 +284,9 @@ PbDialog {
                         color: "#191e27"
                         clip: true
                         Accessible.name: root.labelFor(modelData)
-                        Image {
-                            anchors.fill: parent
-                            source: CollectionData.faceSource(cand.modelData)
-                            fillMode: Image.PreserveAspectCrop
-                            asynchronous: true
+                        Face {
+                            pick: cand.modelData
+                            radius: cand.radius
                             sourceSize: Qt.size(120, 130)
                         }
                         Rectangle {
@@ -336,11 +353,11 @@ PbDialog {
             radius: 8
             color: "#191e27"
             clip: true
-            Image {
-                anchors.fill: parent
-                source: root.dragPick ? CollectionData.faceSource(root.dragPick) : ""
-                fillMode: Image.PreserveAspectCrop
+            Face {
+                pick: root.dragPick
+                radius: 8
                 sourceSize: Qt.size(128, 128)
+                asynchronous: false
             }
         }
     }

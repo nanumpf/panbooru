@@ -59,9 +59,12 @@ SearchedPosts searchAlbumPosts(QSqlDatabase &db, const QString &albumId, const Q
     return {library::presentItems(found.rows), found.explanation};
 }
 
-QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId, bool safe)
+QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId, bool safe,
+                          const core::BlacklistList &blacklist)
 {
-    return searchAlbumPosts(db, albumId, {}, QStringLiteral("Date added"), safe).posts;
+    return searchAlbumPosts(db, albumId, {}, QStringLiteral("Date added"), safe,
+                            {library::SearchBlacklist::Mode::Blur, blacklist})
+        .posts;
 }
 
 QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QString &pattern,

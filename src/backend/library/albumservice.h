@@ -31,7 +31,7 @@ public:
     /// The album map. NOT_FOUND.
     void getAlbum(const QString &id, Reply reply);
     /// `{albums, albumSidebar, albumPosts}`; `albumPosts` maps album id -> library posts in
-    /// "Date added" order (cover editor candidates). The albums grid.
+    /// "Date added" order (cover editor candidates), blacklisted ones marked. The albums grid.
     void albumsPage(Reply reply);
     /// `{album, posts, query, searched, explanation, sort}`: one album's posts matching the tag
     /// `query`, ordered by `sort` (a `core::collectionSort` name). `searched` is true when `query`

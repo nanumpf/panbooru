@@ -28,8 +28,10 @@ SearchedPosts searchAlbumPosts(QSqlDatabase &db, const QString &albumId, const Q
                                const QString &sort, bool safe,
                                const library::SearchBlacklist &blacklist = {});
 
-/// All members in "Date added" order (cover editor candidates); with `safe`, General ones only.
-QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId, bool safe);
+/// All members in "Date added" order (cover editor candidates), those on `blacklist` marked; with
+/// `safe`, General ones only.
+QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId, bool safe,
+                          const core::BlacklistList &blacklist);
 
 /// `[{name, count}]`: tags of the album's posts starting with `pattern`, by count then name.
 QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QString &pattern,
