@@ -136,9 +136,10 @@ public:
     /// the stored ones. SOURCE_AUTH_REQUIRED when rejected.
     void validateSettings(const QString &userId, const QString &apiKey, Reply reply);
     void clearSettings(Reply reply);
-    /// `validateSettings` for any registered booru (switched off too: it then can't be reached),
-    /// asking it for one post with only these credentials and storing them under
-    /// `secretKeys(booru)`. Data as `settings`, for that booru. NOT_FOUND for an unknown booru.
+    /// `validateSettings` for any registered booru, asking it for one post with only these
+    /// credentials and storing them under `secretKeys(booru)`. Data as `settings`, for that booru.
+    /// NOT_FOUND for an unknown booru and for one removed before it answered (nothing is stored),
+    /// BOORU_UNAVAILABLE for one that is switched off.
     /// Calls BooruRegistry::credentialsChanged once the keys are written.
     void validateSettingsOn(const QString &booru, const QString &userId, const QString &apiKey,
                             Reply reply);

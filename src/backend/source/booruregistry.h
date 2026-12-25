@@ -98,7 +98,7 @@ private:
     /// Pushes the destinations and secret preloads, then emits `changed`.
     void publish();
     void pushDestinations();
-    /// One wait at a time for enabled boorus' keys still being read; `changed` once they are in.
+    /// One wait at a time for the boorus' keys still being read; `changed` once they are in.
     void watchPendingKeys();
     QList<DestinationOptions> destinations() const;
     const Entry *find(const QString &id) const;

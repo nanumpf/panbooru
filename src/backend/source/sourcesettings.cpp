@@ -134,12 +134,24 @@ void SourceService::validateSettingsOn(const QString &booru, const QString &rawU
                                        const QString &rawApiKey, Reply reply)
 {
     std::optional<core::BooruProfile> profile;
+    bool enabled = true;
     if (booru == core::kGelbooru)
         profile = m_client.profile();
-    else if (auto *registry = backend().service<BooruRegistry>())
-        profile = registry->profile(booru);
+    if (auto *registry = backend().service<BooruRegistry>()) {
+        for (const BooruRegistry::Entry &e : registry->entries()) {
+            if (e.profile.id == booru) {
+                profile = e.profile;
+                enabled = e.enabled;
+            }
+        }
+    }
     if (!profile) {
         reply(Result::notFound(QStringLiteral("No such booru")));
+        return;
+    }
+    if (!enabled) { // only its media may be asked for
+        reply(Result::error(QStringLiteral("BOORU_UNAVAILABLE"),
+                            profile->name + QStringLiteral(" is switched off")));
         return;
     }
     const BooruSecretKeys keys = secretKeys(booru);
@@ -172,6 +184,9 @@ void SourceService::validateSettingsOn(const QString &booru, const QString &rawU
     std::unique_ptr<GelbooruClient> own;
     GelbooruClient *client = &m_client;
     if (booru != core::kGelbooru) {
+        // The client is gone when the page arrives, so it can't ask for the ratings again; the
+        // key check doesn't need them.
+        profile->jsonRatings = false;
         own = std::make_unique<GelbooruClient>(backend(), *profile);
         client = own.get();
     }
@@ -179,6 +194,12 @@ void SourceService::validateSettingsOn(const QString &booru, const QString &rawU
     client->request(
         {{"s", "post"}, {"q", "index"}, {"limit", "1"}}, this,
         [this, reply, probe, keys, booru, name, explicitCredentials](UpstreamResult u) {
+            // Removed while the check was out: its keys are deleted and must stay so.
+            auto *registry = backend().service<BooruRegistry>();
+            if (booru != core::kGelbooru && (!registry || !registry->profile(booru))) {
+                reply(Result::notFound(QStringLiteral("No such booru")));
+                return;
+            }
             // A 200 with a JSON `success: false` body is how the API says "bad key".
             bool rejected = u.reason == UpstreamResult::Reason::Auth ||
                             u.reason == UpstreamResult::Reason::Invalid;

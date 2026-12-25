@@ -152,7 +152,8 @@ Other boorus (design: [multi-booru](superpowers/specs/2026-12-17-multi-booru-des
   is the only owner of the network allow-list: each booru has its own API host, media hosts and icon host,
   and a URL goes only to the booru that owns its host. The list grows only through `BooruSetup`, which
   probes a typed address (at most eight requests) before anything is stored. A switched-off booru keeps
-  media-only destinations so saved posts still download; a removed one gets none.
+  media-only destinations so saved posts still download (its key can't be checked either); a removed one
+  gets none.
 - `SourceService` keeps one `GelbooruClient` per booru and translates Gelbooru query syntax to the booru's
   (`core::translateQuery`). XML replies are converted to the JSON shape the one normalizer reads. The
   replies of other boorus are checked locally for rating and blacklist.

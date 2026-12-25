@@ -892,8 +892,8 @@ private slots:
         QCOMPARE(s.secret(keys.validated), QString());
     }
 
-    // G24: Settings offers Validate for a switched-off booru too. A working key is then either
-    // accepted or refused for the real reason, not because the site "could not be reached".
+    // G24: a switched-off booru gets media requests only, so its key can't be checked. That is
+    // said, not that the site "could not be reached".
     void keyCheckOfASwitchedOffBooruDoesNotBlameTheSite()
     {
         Setup s({"api.rule34.xxx", "rule34.xxx"});
@@ -902,7 +902,23 @@ private slots:
         QVERIFY(s.tb.run(&BooruRegistry::setEnabled, QString("rule34.xxx"), false).ok);
         const Result r =
             s.tb.run(&SourceService::validateSettingsOn, QString("rule34.xxx"), kUser, kKey);
-        QVERIFY2(r.ok || !r.message.contains("could not be reached"), qPrintable(r.message));
+        QCOMPARE(r.code, QString("BOORU_UNAVAILABLE"));
+        QCOMPARE(r.message, QString("Rule34.xxx is switched off"));
+    }
+
+    // G21: a key check of a booru whose ratings come from the JSON page needs only the first page
+    // (its client is gone by the time that one arrives).
+    void keyCheckOnABooruWithJsonRatings()
+    {
+        Setup s({"mybooru.net"});
+        s.site.generalAsQ = true;
+        QVERIFY(s.add("mybooru.net").ok);
+        QVERIFY(s.entry("mybooru.net")->profile.jsonRatings);
+        s.site.postsBody = posts(1, {post(1, "q", "tree")});
+        const Result r =
+            s.tb.run(&SourceService::validateSettingsOn, QString("mybooru.net"), kUser, kKey);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(s.secret(secretKeys("mybooru.net").apiKey), kKey);
     }
 
     // ---- an icon fetched later (Gelbooru's, or one missing since the add) ----
