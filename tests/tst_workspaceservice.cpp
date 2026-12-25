@@ -259,6 +259,18 @@ private slots:
         const Result opened = tb.run(&WorkspaceService::open, id);
         QVERIFY2(opened.ok || opened.code != "NOT_FOUND", qPrintable(opened.message));
         QCOMPARE(tb.run(&WorkspaceService::open, "nope").code, QString("NOT_FOUND"));
+
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            if (!q.exec("create trigger full_rename before update of name on workspaces "
+                        "begin select raise(fail, 'database or disk is full'); end") ||
+                !q.exec("create trigger full_remove before delete on workspaces "
+                        "begin select raise(fail, 'database or disk is full'); end"))
+                qFatal("the triggers were not made");
+        });
+        QCOMPARE(tb.run(&WorkspaceService::rename, id, "B").code, QString("INTERNAL"));
+        QCOMPARE(tb.run(&WorkspaceService::remove, id).code, QString("INTERNAL"));
+        QCOMPARE(tb.run(&WorkspaceService::remove, "nope").code, QString("NOT_FOUND"));
     }
     void limit()
     {

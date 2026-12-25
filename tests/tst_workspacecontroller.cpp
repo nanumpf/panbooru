@@ -318,6 +318,16 @@ private slots:
         QCOMPARE(notices.value(0).value(0).toString(), QString());
         QVERIFY(!workspace.saveFailed());
         QCOMPARE(stored(tb).value("last").size(), 5);
+        // As many closed views as fit stay, the last closed ones; this session still has them all.
+        QString text;
+        tb.backend->db().runBlocking([&text](QSqlDatabase &db) {
+            QSqlQuery q("select checkpoint from workspaces", db);
+            if (q.next())
+                text = q.value(0).toString();
+        });
+        QVERIFY(text.contains("long_9"));
+        QVERIFY(!text.contains("long_0"));
+        QCOMPARE(workspace.closedCount(), 10);
     }
 
     // Shell drops its forward steps on historyChanged, so scrolling or opening a post must not
