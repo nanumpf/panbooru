@@ -155,7 +155,21 @@ FocusScope {
             _takeCopies(posts[i]);
         }
         if (i >= 0 && i !== index && !removing)
+            Qt.callLater(_followMovedPost); // later, as above
+    }
+    /// The open post is at another place of the list. In a collection it moved there: the host's
+    /// index follows it. Explore's index names the post stored for its view, so if that is still
+    /// another one, the list is another view's that has the open post too: that view's post is shown.
+    function _followMovedPost() {
+        if (!_alive || !current || removing)
+            return;
+        const i = indexOfId(current.id);
+        if (i < 0 || i === index)
+            return;
+        if (library)
             indexMoved(i);
+        else
+            showIndex(index);
     }
     /// The open post left the list other than through removeCurrent (its heart, the album picker, or
     /// another Explore view's list came in): on to the post in its place, as after a removal: past

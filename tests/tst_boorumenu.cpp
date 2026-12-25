@@ -3543,6 +3543,8 @@ private slots:
         QTest::newRow("another place") << 2 << others;
         // G133: also when the post open in the closed view is a result of the other view too.
         QTest::newRow("a post of both views") << 2 << QStringList{"21", "22", "13", "23"};
+        // Then the index stays the same when the views change.
+        QTest::newRow("a post of both views, same place") << 1 << QStringList{"21", "13", "22", "23"};
     }
     void eachViewOpensItsOwnPost()
     {

@@ -94,12 +94,11 @@ Item {
             for (const booru in byBooru) {
                 const names = byBooru[booru];
                 SourceController.tagCategories(names, function (r) {
-                    if (!root) // the sidebar went away before the answer came
+                    if (!root || !r.ok) // it went away, or failed: the next view or edit asks again
                         return;
-                    const found = r && r.ok ? r.categories : {};
                     const next = Object.assign({}, root.categories);
                     for (const n of names)
-                        next[root.categoryKey(booru, n)] = (found && found[n]) || "general";
+                        next[root.categoryKey(booru, n)] = r.categories[n] || "general";
                     root.categories = next;
                 }, booru);
             }
