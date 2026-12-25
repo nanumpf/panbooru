@@ -116,7 +116,7 @@ Item {
         if (names.length === 0)
             return;
         SourceController.tagCategories(names, function (r) {
-            if (!r.ok)
+            if (!page || !r.ok) // no page: it went away before the answer came
                 return;
             const next = Object.assign({}, page.blacklistCategories);
             for (const name of names)
@@ -510,7 +510,7 @@ Item {
         const token = results.loneTag(Workspace.activeView.query || "");
         if (token) {
             SourceController.tagCategories([token], function (r) {
-                if (!r.ok) return;
+                if (!page || !r.ok) return;
                 const category = r.categories[token];
                 if (category && results.loneTag(Workspace.activeView.query || "") === token)
                     page.tagCategory = category;

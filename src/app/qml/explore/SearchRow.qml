@@ -353,8 +353,8 @@ Item {
             return;
         const forBooru = tagBooru;
         categoryLookup(names.slice(0, 50), function (found) {
-            if (!found)
-                return;   // failed: the next search or edit asks again
+            if (!root || !found)
+                return;   // gone, or failed: the next search or edit asks again
             const next = Object.assign({}, root.categoryCache[forBooru] || {});
             for (const n of names.slice(0, 50))
                 next[n] = found[n] || "unknown";

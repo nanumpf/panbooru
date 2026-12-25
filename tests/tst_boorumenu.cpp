@@ -112,6 +112,7 @@ class TstBooruMenu : public QObject
 
     QTemporaryDir m_dir;
     QTemporaryDir m_settingsDir;
+    QString m_appWorkspace; ///< the workspace `app` made last
     /// What the boorus answer to a post search; no posts unless a test sets some.
     QByteArray m_gelbooruPosts = "[]";
     /// What it answers a search that doesn't leave out `gore`; as `m_gelbooruPosts` when empty.
@@ -517,30 +518,6 @@ class TstBooruMenu : public QObject
             {"@attributes", QJsonObject{{"limit", 20}, {"offset", 0}, {"count", ids.size()}}},
             {"post", posts}}).toJson(QJsonDocument::Compact);
     }
-    /// An engine like `m_engine` that reads the module's QML from the source tree, as the dev app
-    /// does (DevReloader), and not as compiled in.
-    std::unique_ptr<QQmlEngine> engineFromSource()
-    {
-        class Source : public QQmlAbstractUrlInterceptor
-        {
-        public:
-            QUrl intercept(const QUrl &url, DataType type) override
-            {
-                const QString module = "/qt/qml/Panbooru/";
-                if (type == QmldirFile || url.scheme() != "qrc" || !url.path().startsWith(module))
-                    return url;
-                const QString local =
-                    QStringLiteral(VECTORS_DIR "/../../src/app/") + url.path().mid(module.size());
-                return QFileInfo::exists(local) ? QUrl::fromLocalFile(QDir::cleanPath(local)) : url;
-            }
-        };
-        static Source source;
-        auto engine = std::make_unique<QQmlEngine>();
-        engine->addUrlInterceptor(&source);
-        engine->addImageProvider("api", new BlankImages);
-        panbooru::app::AppContext::attach(engine.get(), m_context.get());
-        return engine;
-    }
     /// The app's shell (sidebar and routed page) on Explore, in a new workspace.
     QQuickWindow *app(const QString &workspaceName)
     {
@@ -552,7 +529,13 @@ class TstBooruMenu : public QObject
                 return workspace->currentId() != before && workspace->phase() == "ready" &&
                        m_backend->blacklistWorkspace() == workspace->currentId();
             }))
-            qFatal("no workspace");
+            qFatal("no workspace: phase %s, busy %d, changed %d, error \"%s\"",
+                   qPrintable(workspace->phase()), workspace->busy(),
+                   workspace->currentId() != before, qPrintable(workspace->error()));
+        // There is a limit to how many a library holds: the one of the last test goes.
+        if (!m_appWorkspace.isEmpty())
+            workspace->deleteWorkspace(m_appWorkspace);
+        m_appWorkspace = workspace->currentId();
         auto *window = qobject_cast<QQuickWindow *>(
             make("import QtQuick.Controls.Basic\n"
                  "ApplicationWindow { width: 1200; height: 800; visible: true\n"
@@ -3542,15 +3525,10 @@ private slots:
 
     // G64: leaving Explore with posts selected leaves nothing for Back to close: the next Back
     // press goes back.
-    // On the QML from the source tree, as in the dev app: compiled by Qt 6.12, `Gallery.selection`
-    // loses its read of `Selection.revision`, so Explore never notices that a selection began.
+    // G113: on the compiled-in QML, as in a release build. Qt 6.12's compiler drops a property read
+    // whose value is unused, and `Gallery.selection` then never noticed that a selection began.
     void backWorksAfterLeavingASelection()
     {
-        std::unique_ptr<QQmlEngine> compiled = std::exchange(m_engine, engineFromSource());
-        const auto restore = qScopeGuard([&] {
-            m_made.clear();
-            m_engine = std::move(compiled);
-        });
         m_gelbooruPosts = gelbooruPage({501, 502, 503});
         QQuickWindow *window = app("G64");
         QVERIFY(search(window, "g64_cat"));

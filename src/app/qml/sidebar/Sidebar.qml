@@ -94,6 +94,8 @@ Item {
             for (const booru in byBooru) {
                 const names = byBooru[booru];
                 SourceController.tagCategories(names, function (r) {
+                    if (!root) // the sidebar went away before the answer came
+                        return;
                     const found = r && r.ok ? r.categories : {};
                     const next = Object.assign({}, root.categories);
                     for (const n of names)
