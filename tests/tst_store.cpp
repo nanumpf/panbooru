@@ -16,13 +16,36 @@
 #include <atomic>
 #include <optional>
 
+#ifdef Q_OS_UNIX
+#include <csignal>
+#include <sys/resource.h>
+#endif
+
 using namespace panbooru;
 
 namespace
 {
+/// Version 16 changed only data: forgetting it is enough to run it again.
+void undoVersion16(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    QVERIFY(q.exec("delete from schema_migrations where version = 16"));
+}
+
+/// Turns a migrated database back into a version-14 one.
+void undoVersion15(QSqlDatabase &db)
+{
+    undoVersion16(db);
+    QSqlQuery q(db);
+    QVERIFY(q.exec("drop index saved_items_media"));
+    QVERIFY(q.exec("alter table collection_imports drop column safe"));
+    QVERIFY(q.exec("delete from schema_migrations where version = 15"));
+}
+
 /// Turns a migrated database back into a version-13 one.
 void undoVersion14(QSqlDatabase &db)
 {
+    undoVersion15(db);
     QSqlQuery q(db);
     QVERIFY(q.exec("drop index saved_searches_applied"));
     for (const char *table : {"tag_matches", "tag_evidence", "tag_evidence_posts"})
@@ -203,7 +226,7 @@ private slots:
             // A new library has nothing to keep.
             QVERIFY2(store::migrate(db, &err, dir.path()), qPrintable(err));
             QVERIFY(QDir(dir.path()).entryList({"*backup*"}).isEmpty());
-            undoVersion14(db);
+            undoVersion16(db);
 
             // Without room for the copy, nothing is migrated.
             QVERIFY(!store::migrate(db, &err, dir.filePath("missing")));
@@ -220,6 +243,107 @@ private slots:
         QSqlDatabase::removeDatabase("backup-check");
         QCOMPARE(maxVersion(path), store::latestVersion());
         QSqlDatabase::removeDatabase("backup-check");
+    }
+
+    // G1: an upgrade that ran out of disk space finishes on a later start with room again. The
+    // file size limit stands for the full disk: the version-12 rows no longer fit into the write
+    // ahead log, which shows at the commit, while the small step after it would still fit.
+    void upgradeInterruptedByAFullDiskFinishesLater()
+    {
+#ifndef Q_OS_UNIX
+        QSKIP("Needs a file size limit");
+#else
+        QTemporaryDir dir;
+        const QString path = dir.filePath("library.sqlite");
+        QString err;
+        {
+            QSqlDatabase db = store::openConnection(path, "full-disk");
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            undoVersion12(db);
+            QVERIFY(db.transaction());
+            for (int i = 0; i < 4000; ++i)
+                saveV11Item(db, QStringLiteral("item-%1").arg(i), "gelbooru", QString::number(i + 1),
+                            QStringLiteral("https://img4.gelbooru.com/images/aa/bb/%1.jpg")
+                                .arg(i, 32, 16, QLatin1Char('0')),
+                            1000.0 + i);
+            QVERIFY(db.commit());
+            db.close(); // empties the write ahead log
+        }
+        QSqlDatabase::removeDatabase("full-disk");
+
+        bool upgraded = false;
+        {
+            QSqlDatabase db = store::openConnection(path, "full-disk");
+            rlimit before{};
+            QCOMPARE(getrlimit(RLIMIT_FSIZE, &before), 0);
+            const auto handler = std::signal(SIGXFSZ, SIG_IGN); // the write fails instead
+            rlimit full = before;
+            full.rlim_cur = 256 * 1024;
+            QCOMPARE(setrlimit(RLIMIT_FSIZE, &full), 0);
+            upgraded = store::migrate(db, &err);
+            QCOMPARE(setrlimit(RLIMIT_FSIZE, &before), 0);
+            std::signal(SIGXFSZ, handler);
+            db.close();
+        }
+        QSqlDatabase::removeDatabase("full-disk");
+        QVERIFY(!upgraded);
+
+        // The next start, with free space.
+        {
+            QSqlDatabase db = store::openConnection(path, "full-disk");
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select count(*) from saved_items where posted_at is not null and md5 is "
+                           "not null"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toInt(), 4000);
+            q.finish();
+            db.close();
+        }
+        QSqlDatabase::removeDatabase("full-disk");
+#endif
+    }
+
+    // Schema 16 (G53): an unfinished import of Animated images and Videos reads its search from the
+    // start, since that search now leaves the still images out and has other pages.
+    void v16RestartsImportsOfAnimatedAndVideos()
+    {
+        TestBackend tb;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            undoVersion16(db);
+            const QString both = R"(["Animated images","Videos"])";
+            const auto add = [&](const char *id, const char *source, const QString &media,
+                                 const char *state) {
+                execOrDie(db,
+                          "insert into collection_imports (id, operation, destination_kind, "
+                          "source_kind, query, rating, media, sort, random_seed, excluded_ids, "
+                          "page_cursor, added_count, total, state, created_at, updated_at) values "
+                          "(?, 'add', 'favorite', ?, 'cat', '[]', ?, 'Newest', 1, '[]', 10, 150, "
+                          "900, ?, 1, 1)",
+                          {id, source, media, state});
+            };
+            add("queued", "gelbooru", both, "queued");
+            add("leased", "gelbooru", both, "leased");
+            add("paused", "saved-search", R"(["Videos","Animated images"])", "paused");
+            add("failed", "gelbooru", both, "failed");
+            add("keep-done", "gelbooru", both, "succeeded");
+            add("keep-local", "favorites", both, "queued");
+            add("keep-videos", "gelbooru", R"(["Videos"])", "queued");
+            add("keep-all", "gelbooru", R"(["Images","Animated images","Videos"])", "queued");
+            QString err;
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select id, page_cursor, total, added_count from collection_imports"));
+            int rows = 0;
+            for (; q.next(); ++rows) {
+                const QString id = q.value(0).toString();
+                const bool kept = id.startsWith("keep-");
+                QVERIFY2(q.value(1).toInt() == (kept ? 10 : 0), qPrintable(id));
+                QVERIFY2(q.value(2).isNull() != kept, qPrintable(id));
+                QCOMPARE(q.value(3).toInt(), 150);
+            }
+            QCOMPARE(rows, 8);
+        });
     }
 
     // Schema 14: saved searches gain `multi` and `left_out`; rows keep their content and identity.
@@ -304,7 +428,7 @@ private slots:
     void tagSafetyTables()
     {
         TestBackend tb;
-        QCOMPARE(store::latestVersion(), 14);
+        QCOMPARE(store::latestVersion(), 16);
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
             QSqlQuery q(db);
             QVERIFY(q.exec("insert into tag_safety values ('gelbooru', 'hat', 10, 100, 1)"));
@@ -363,6 +487,21 @@ private slots:
                         .contains("saved_items_remote"));
             QVERIFY(plan("select 1 from album_items where item_id = 'x'").contains("album_items_item"));
         });
+    }
+    // G4: purging removed items asks for each original whether another item still uses it
+    // (library::unretainedPaths, and the foreign key check of the deleted media row). That may not
+    // read the whole library per item: the writer is blocked meanwhile.
+    void itemsOfAnOriginalAreFoundByIndex()
+    {
+        TestBackend tb;
+        QString plan;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("explain query plan select 1 from saved_items where media_id = 'x'"));
+            while (q.next())
+                plan += q.value(3).toString() + QLatin1Char('\n');
+        });
+        QVERIFY2(plan.contains("SEARCH saved_items"), qPrintable(plan));
     }
     void blacklistListsComeWithVersion6()
     {

@@ -125,6 +125,20 @@ private slots:
         }
     }
 
+    // Native: a slot may hold a post key of any booru (core::PostKey), which the original never had.
+    void coverSlotsTakePostKeys()
+    {
+        const auto first = [](const QString &id) {
+            const auto ids = parseCoverSlots(
+                QJsonArray{id, QJsonValue::Null, QJsonValue::Null, QJsonValue::Null});
+            return ids ? ids->first() : QStringLiteral("refused");
+        };
+        QCOMPARE(first("safebooru.org:555"), "safebooru.org:555");
+        for (const char *bad : {"gelbooru:555", "Safebooru.org:555", "nohost:555", "safebooru.org:",
+                                ":555", "safebooru.org:5/5", "https://safebooru.org:555"})
+            QCOMPARE(first(bad), "refused");
+    }
+
     void typeAndNameMatch()
     {
         const QJsonObject v = vectors::load("cover");

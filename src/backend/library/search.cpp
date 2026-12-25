@@ -8,6 +8,8 @@
 #include "tags.h"
 
 #include <QCollator>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QHash>
 #include <QLocale>
 #include <QSet>

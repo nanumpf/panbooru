@@ -170,6 +170,8 @@ void RangeDownload::startFetch(qint64 pos)
         for (const Fetch &other : std::as_const(m_fetches))
             if (other.pos > pos)
                 f.end = qMin(f.end, other.pos);
+        if (m_linear) // always from the start: a server that honours this range must get to the end
+            f.end = m_total;
     }
     m_fetches.append(f);
     if (!m_fetcher)

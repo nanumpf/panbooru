@@ -180,7 +180,7 @@ private slots:
             QVERIFY(q.exec(
                 "insert into albums (id, name, created_at, updated_at) values ('al', 'A', 1, 1)"));
             int at = 1;
-            for (const QString &remote : {"2", "1", "4"})
+            for (const QString remote : {"2", "1", "4"})
                 QVERIFY(
                     q.exec(QString("insert into album_items (album_id, item_id, added_at) values "
                                    "('al', '%1', %2)")

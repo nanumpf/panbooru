@@ -43,6 +43,7 @@ struct ArchiveItem {
     bool favorite = false;
     QStringList albums;
     QString originalSha256; ///< Empty: the archive carries no bytes for this item.
+    QString md5;            ///< Download folders only: the file's md5 as its booru gave it.
     QString relativePath;   ///< Set by the importer once the original is stored (OriginalStore layout).
     QString mime;
 };
@@ -86,8 +87,9 @@ struct ArchiveApplied {
 };
 /// With `metadata`, the item is saved under that metadata (an item already in the library, from
 /// `library::metadataFromItem`) instead of the synthetic import metadata, and never conflicts.
+/// With `safe` (a safe workspace), an album it creates is marked "Show in safe mode".
 ArchiveApplied applyArchiveItem(QSqlDatabase &db, const ArchiveItem &item, bool attachOriginal,
-                                const library::PostMetadata *metadata = nullptr);
+                                const library::PostMetadata *metadata = nullptr, bool safe = false);
 
 struct ArchiveImportResult {
     bool ok = false;

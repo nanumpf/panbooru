@@ -42,14 +42,23 @@ const QByteArray kJpeg = "jpeg-bytes-0123456789";
 const QByteArray kMp4 = "mp4-bytes-abcdefghij-longer";
 
 /// A tiny legacy data dir: the legacy schema equals the native one plus rows, and originals are
-/// stored flat as media/originals/<hash>.
-void makeLegacy(const QString &dir, bool dropVideo = false, bool corruptVideo = false)
+/// stored flat as media/originals/<hash>. With `serverSchema` the database has only what the Node
+/// server created (migration 1), none of the columns later native versions added.
+void makeLegacy(const QString &dir, bool dropVideo = false, bool corruptVideo = false,
+                bool serverSchema = false)
 {
     QDir().mkpath(dir + "/db");
     {
         QSqlDatabase db = store::openConnection(dir + "/db/panbooru.sqlite", "legacy-make");
         QString err;
-        QVERIFY2(store::migrate(db, &err), qPrintable(err));
+        if (serverSchema) {
+            for (const QString &statement :
+                 store::migrations().first().sql.split(QStringLiteral(";\n"), Qt::SkipEmptyParts))
+                if (!statement.trimmed().isEmpty())
+                    exec(db, statement.trimmed());
+        } else {
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+        }
         exec(db, "insert into media_objects values (?, ?, ?, 'image/jpeg', ?, 1, 'ready')",
              {"m1", sha(kJpeg), "media/originals/" + sha(kJpeg), kJpeg.size()});
         exec(db, "insert into media_objects values (?, ?, ?, 'video/mp4', ?, 1, 'ready')",
@@ -148,6 +157,45 @@ private slots:
 
         // The legacy directory was not touched.
         QVERIFY(QFileInfo(tmp.path() + "/legacy/media/originals/" + sha(kJpeg)).isFile());
+    }
+    // G3: a library the Node server wrote lacks every column the native app added since.
+    void importsALibraryTheServerWrote()
+    {
+        QTemporaryDir tmp;
+        makeLegacy(tmp.path() + "/legacy", false, false, true);
+        importer::Options o{tmp.path() + "/legacy", tmp.path() + "/native"};
+        importer::Report r;
+        QString err;
+        QVERIFY2(importer::run(o, &r, &err), qPrintable(err));
+        QVERIFY2(r.ok(), qPrintable(importer::format(o, r)));
+        const QString db = tmp.path() + "/native/library.sqlite";
+        QCOMPARE(nativeCount(db, "select count(*) from saved_items"), 3);
+        QCOMPARE(nativeCount(db, "select count(*) from favorites"), 1);
+        QCOMPARE(nativeCount(db, "select count(*) from workspaces"), 1);
+    }
+    // G9: --verify-only accepts an import in which the tag decode dropped a row, as the import's
+    // own report does.
+    void verifyOnlyAcceptsRowsTheTagDecodeDropped()
+    {
+        QTemporaryDir tmp;
+        makeLegacy(tmp.path() + "/legacy");
+        {
+            QSqlDatabase db = store::openConnection(tmp.path() + "/legacy/db/panbooru.sqlite", "legacy-tags");
+            // One tag under its escaped and its plain name: the import keeps the plain one.
+            exec(db, "insert into source_tags values ('gelbooru', 'girls&#039;_frontline', 'copyright', 1, 9)");
+            exec(db, "insert into source_tags values ('gelbooru', 'girls''_frontline', 'copyright', 1, 9)");
+            db.close();
+        }
+        QSqlDatabase::removeDatabase("legacy-tags");
+        importer::Options o{tmp.path() + "/legacy", tmp.path() + "/native"};
+        importer::Report r;
+        QString err;
+        QVERIFY2(importer::run(o, &r, &err), qPrintable(err));
+        QVERIFY2(r.ok(), qPrintable(importer::format(o, r)));
+
+        o.verifyOnly = true;
+        QVERIFY2(importer::run(o, &r, &err), qPrintable(err));
+        QVERIFY2(r.ok(), qPrintable(importer::format(o, r)));
     }
     void copiesWhenAsked()
     {

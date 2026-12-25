@@ -197,7 +197,16 @@ Popover {
     Item {
         id: content
         objectName: "filterListContent"
-        width: 292
+        // 292, or what the longest order's name needs next to the order icons in a wider system
+        // font (Linux): the rest is the row's icon, margins and pin (FilterListRow).
+        width: Math.max(292, 37 + orderNameWidth + 2 + orderChoices.width + 39)
+        readonly property real orderNameWidth: {
+            let widest = 0;
+            for (const sort of root.row.sorts)
+                widest = Math.max(widest, nameFont.advanceWidth(root.row.orderName(sort)));
+            return Math.ceil(widest);
+        }
+        FontMetrics { id: nameFont; font.pixelSize: Theme.fontSize; font.family: Theme.fontFamily }
         height: scroll.height + searchSlot.height
 
         // Only a pointer that moved inside the panel counts: rows also move under one that rests,

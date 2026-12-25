@@ -191,9 +191,14 @@ void ViewerSupport::probeSize(const QString &path, const QJSValue &callback)
             cb.call({-1});
         return;
     }
-    svc->localSize(ref, this, [cb](qint64 bytes) mutable {
-        if (cb.isCallable())
-            cb.call({double(bytes)});
+    // The lookup copies and drops its callback on a database thread (replyOn).
+    const auto reply =
+        panbooru::app::replyOn(this, [cb](const panbooru::backend::Result &r) mutable {
+            if (cb.isCallable())
+                cb.call({r.data.toDouble()});
+        });
+    svc->localSize(ref, this, [reply](qint64 bytes) {
+        reply(panbooru::backend::Result::success(double(bytes)));
     });
 }
 

@@ -49,7 +49,12 @@ struct SearchFilters {
     QString booru = kGelbooru;
 
     bool dated() const { return !postedFrom.isEmpty() || !postedTo.isEmpty(); }
-    bool resolved() const { return fromId.has_value() || toId.has_value(); }
+    /// Every posted day has its id. A range up to a day that isn't over yet has no `toId`: its days
+    /// are looked up again for the next search.
+    bool resolved() const
+    {
+        return (postedFrom.isEmpty() || fromId) && (postedTo.isEmpty() || toId);
+    }
     bool operator==(const SearchFilters &) const = default;
 };
 
@@ -82,7 +87,8 @@ QVariantMap appliedMap(const QString &query, const SearchFilters &filters,
                        const BlacklistList &blacklist = {}, bool blacklistOff = false);
 /// "sort:id:asc", "sort:score", "sort:random:<seed>" or "" for Newest.
 QString sortTag(const QString &sort, double seed);
-/// The media restriction: "" (all or none), "video", "animated", or "-video" / "-animated" tags.
+/// The media restriction: "" (all or none), "video", "animated", "{animated ~ video}", or
+/// "-video" / "-animated" tags.
 QString mediaTag(const QStringList &media);
 /// The query sent upstream: the visible query plus window, sort and media tags.
 QString upstreamQuery(const QString &query, const SearchFilters &filters);
@@ -143,6 +149,8 @@ BlacklistIndicator blacklistIndicator(const ViewBlacklist &view, const QString &
                                       const QStringList &ratings, const BlacklistList &current,
                                       bool safe);
 
+/// A new seed for the Random order: a whole number from 0 to 10000.
+double newRandomSeed();
 /// The filters of a search the user ran from the search row. An unknown sort falls back to
 /// Newest; Random takes `randomSeed`. Ids already resolved for the same days are kept. The
 /// booru is `previous`'s (the view's).

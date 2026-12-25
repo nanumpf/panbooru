@@ -19,7 +19,7 @@ struct TableCount {
     qint64 legacy = 0;
     qint64 native = -1; ///< -1: not copied (skipped or no native library).
     bool skipped = false;
-    qint64 decoded = 0; ///< Rows the tag decode merged or dropped in this run (native has fewer).
+    qint64 decoded = 0; ///< Rows the tag decode merged or dropped (native has fewer).
     bool match() const { return skipped || native < 0 || legacy == native + decoded; }
 };
 

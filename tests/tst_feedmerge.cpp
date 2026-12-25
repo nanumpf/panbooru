@@ -96,6 +96,24 @@ private slots:
         QCOMPARE(feedOrder(""), FeedOrder::Turns);
     }
 
+    void orderOfTypedSort()
+    {
+        QCOMPARE(feedOrder("cat", "Newest"), FeedOrder::Newest);
+        QCOMPARE(feedOrder("cat", "Oldest"), FeedOrder::Oldest);
+        QCOMPARE(feedOrder("resort:id:asc -sort:score", "Newest"), FeedOrder::Newest);
+        QCOMPARE(feedOrder("cat sort:id:asc", "Newest"), FeedOrder::Oldest);
+        QCOMPARE(feedOrder("SORT:ID:ASC cat", "Oldest"), FeedOrder::Oldest);
+        QCOMPARE(feedOrder("cat sort:id", "Newest"), FeedOrder::Newest);
+        QCOMPARE(feedOrder("cat sort:id:desc", "Newest"), FeedOrder::Newest);
+        QCOMPARE(feedOrder("cat sort:score", "Newest"), FeedOrder::Turns);
+        QCOMPARE(feedOrder("cat sort:random:4", "Newest"), FeedOrder::Turns);
+        QCOMPARE(feedOrder("cat sort:updated:asc", "Newest"), FeedOrder::Turns);
+        // Two orders at once: which one a booru follows isn't known.
+        QCOMPARE(feedOrder("cat sort:id:asc", "Highest score"), FeedOrder::Turns);
+        QCOMPARE(feedOrder("cat sort:id:desc", "Oldest"), FeedOrder::Turns);
+        QCOMPARE(feedOrder("sort:id:asc sort:id:desc", "Newest"), FeedOrder::Turns);
+    }
+
     void states()
     {
         FeedMerge m({g, s}, FeedOrder::Newest, 2);

@@ -74,12 +74,15 @@ QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QStr
     return out;
 }
 
-bool removeAlbumMembership(QSqlDatabase &db, const DataPaths &paths, const QString &albumId,
-                           const QString &itemId, qint64 now)
+QStringList removeAlbumMemberships(QSqlDatabase &db, const DataPaths &paths, const QString &albumId,
+                                   const QStringList &itemIds, qint64 now)
 {
+    QList<library::MembershipRemoval> removals;
+    for (const QString &id : itemIds)
+        removals.append({id, QStringLiteral("album"), albumId});
     QStringList released;
-    const bool removed = library::removeMemberships(
-        db, {{itemId, QStringLiteral("album"), albumId}}, now, &released);
+    QStringList removed;
+    library::removeMemberships(db, removals, now, &released, &removed);
     library::releaseFiles(paths.root, released);
     return removed;
 }

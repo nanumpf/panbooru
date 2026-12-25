@@ -166,6 +166,68 @@ QtObject {
         return steps.join(" ");
     }
 
+    // The album between two visits of the Albums page was closed.
+    function backSkipsSamePage() {
+        start();
+        Router.go("albums");
+        Router.go("album", { id: "x" });
+        Router.go("albums");
+        Library.albums = {};
+        Shell.back(); at();
+        return steps.join(" ");
+    }
+
+    // The same with nothing else left: the page stays, and there is no step to go forward to.
+    function backStaysWithoutAnotherPage() {
+        steps = []; Library.albums = { x: {} }; Router.reset("albums");
+        Router.go("album", { id: "x" });
+        Router.go("albums");
+        Library.albums = {};
+        Shell.back(); at();
+        steps.push(Shell.canGoBack, Shell.canGoForward);
+        return steps.join(" ");
+    }
+
+    // Back is off as soon as the only page to go back to is closed, and on again when it reopens.
+    function backOffWithoutAnotherPage() {
+        start();
+        Router.go("album", { id: "x" });
+        Router.go("explore");
+        steps.push(Shell.canGoBack);
+        Library.albums = {};
+        steps.push(Shell.canGoBack);
+        Library.albums = { x: {} };
+        steps.push(Shell.canGoBack);
+        Shell.back(); at();
+        return steps.join(" ");
+    }
+
+    // A closed album with another page behind it leaves Back on, and it goes there.
+    function backOnWithAnotherPage() {
+        start();
+        Router.go("settings");
+        Router.go("album", { id: "x" });
+        Router.go("explore");
+        Library.albums = {};
+        steps.push(Shell.canGoBack);
+        Shell.back(); at();
+        steps.push(Shell.canGoBack);
+        return steps.join(" ");
+    }
+
+    // Skipping a closed album and the page already shown, going forward.
+    function forwardSkipsSamePage() {
+        start();
+        Router.go("albums");
+        Router.go("album", { id: "x" });
+        Router.go("albums");
+        Router.go("settings");
+        Shell.back(); Shell.back(); Shell.back(); at();
+        Library.albums = {};
+        Shell.forward(); at();
+        return steps.join(" ");
+    }
+
     // Forward skips an album deleted meanwhile.
     function deletedAlbum() {
         start();
@@ -236,6 +298,22 @@ QtObject {
     }
     void closeLeavesPage() { QCOMPARE(run("closeLeavesPage"), "explore/:a"); }
     void backSkipsDeleted() { QCOMPARE(run("backSkipsDeleted"), "explore/:a"); }
+    // G62: Back over an album closed meanwhile leaves the page: it does not land on the page
+    // already shown.
+    void backSkipsSamePage() { QCOMPARE(run("backSkipsSamePage"), "explore/:a"); }
+    void backStaysWithoutAnotherPage()
+    {
+        QCOMPARE(run("backStaysWithoutAnotherPage"), "albums/:a false false");
+    }
+    void backOffWithoutAnotherPage()
+    {
+        QCOMPARE(run("backOffWithoutAnotherPage"), "true false true album/x:a");
+    }
+    void backOnWithAnotherPage()
+    {
+        QCOMPARE(run("backOnWithAnotherPage"), "true settings/:a true");
+    }
+    void forwardSkipsSamePage() { QCOMPARE(run("forwardSkipsSamePage"), "albums/:a settings/:a"); }
     void deletedAlbum() { QCOMPARE(run("deletedAlbum"), "explore/:a settings/:a"); }
 };
 

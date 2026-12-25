@@ -58,7 +58,7 @@ Popup {
 
     onOpened: {
         (initialFocus ? initialFocus : danger ? cancelBtn : confirmBtn).forceActiveFocus();
-        if (Shell.compact)
+        if (Shell.touch)
             Layers.push(root, () => root.reject()); // Android Back
     }
 

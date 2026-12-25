@@ -76,12 +76,36 @@ ColumnLayout {
         wrapMode: Text.Wrap
     }
 
+    // One row per booru, kept by id: a change of a booru must not rebuild the rows, which hold
+    // what is being typed and which details are open.
+    ListModel { id: rows }
+    function syncRows() {
+        const ids = BoorusController.boorus.map(b => b.id);
+        for (let i = rows.count - 1; i >= 0; --i)
+            if (!ids.includes(rows.get(i).booruId))
+                rows.remove(i);
+        for (let i = 0; i < ids.length; ++i) {
+            let at = i;
+            while (at < rows.count && rows.get(at).booruId !== ids[i])
+                ++at;
+            if (at === rows.count)
+                rows.insert(i, { booruId: ids[i] });
+            else if (at !== i)
+                rows.move(at, i, 1);
+        }
+    }
+    Component.onCompleted: syncRows()
+    Connections {
+        target: BoorusController
+        function onBoorusChanged() { section.syncRows(); }
+    }
     Repeater {
-        model: BoorusController.boorus
+        model: rows
         delegate: BooruRow {
-            required property var modelData
+            required property string booruId
             Layout.fillWidth: true
-            booru: modelData
+            booru: BoorusController.boorus.find(b => b.id === booruId)
+                   || ({ id: booruId, name: "" }) // just removed: this row goes too
         }
     }
 
@@ -141,6 +165,8 @@ ColumnLayout {
         booruName: addressField.text.trim()
         busy: BoorusController.busy
         onEdited: section.addError = ""
+        // Only fills the fields: adding stores a new booru, so that takes a press of Add.
+        onPasted: whole => section.addError = whole ? "" : pasteWholeLine
         onSubmitted: section.addBooru()
     }
 
@@ -193,7 +219,12 @@ ColumnLayout {
         property alias userId: userIdField.text
         property alias apiKey: apiKeyField.text
         readonly property bool complete: /^\d+$/.test(userIdField.text.trim()) && apiKeyField.text.length > 0
-        signal edited(string text)
+        readonly property string pasteWholeLine:
+            qsTr("Paste the whole “&api_key=…&user_id=…” line from %1's account options.").arg(booruName)
+        signal edited()
+        /// The site's "&api_key=…&user_id=…" line went into a field: `whole` when it had both
+        /// values, which then fill both fields.
+        signal pasted(bool whole)
         signal submitted()
         Layout.fillWidth: true
         spacing: 4
@@ -206,6 +237,18 @@ ColumnLayout {
             userIdField.text = user;
             apiKeyField.text = key;
         }
+        function take(text) {
+            if (!line.looksLikeCredentials(text)) {
+                edited();
+                return;
+            }
+            const r = line.parseCredentials(text);
+            if (r.ok)
+                fill(r.userId, r.apiKey);
+            pasted(r.ok);
+        }
+
+        SettingsController { id: line } // only splits that line
 
         FieldRow {
             label: qsTr("User ID")
@@ -217,8 +260,7 @@ ColumnLayout {
                 placeholderText: kf.configured ? qsTr("Enter to replace") : qsTr("User ID")
                 inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
                 Accessible.name: qsTr("%1 user ID").arg(kf.booruName)
-                // The site shows "&api_key=…&user_id=…": a paste of it fills both fields.
-                onTextChanged: kf.edited(text)
+                onTextChanged: kf.take(text)
                 onAccepted: kf.submitted()
             }
         }
@@ -239,7 +281,7 @@ ColumnLayout {
                     Accessible.name: qsTr("%1 API key").arg(kf.booruName)
                     onTextChanged: {
                         if (text === "") showKey.checked = false;
-                        kf.edited(text);
+                        kf.take(text);
                     }
                     onAccepted: kf.submitted()
                 }
@@ -262,6 +304,11 @@ ColumnLayout {
         property string booruName
         /// Gelbooru: its favorites import follows the fields.
         property bool withImport: false
+        /// As BoorusController lists the booru. One that is switched off can't check a key.
+        property bool booruEnabled: true
+        property bool booruConfigured: false
+        readonly property string unreadable:
+            qsTr("The keychain could not be read, so %1 requests are not authenticated. Allow access and reopen Settings.").arg(booruName)
         property string credStatus: ""
         property bool credStatusError: false
         readonly property bool credBusy: settings.validating || settings.saving
@@ -273,9 +320,13 @@ ColumnLayout {
             booru: cf.booru
             onStateChanged: {
                 if (unavailable) {
-                    cf.credStatus = qsTr("The keychain could not be read, so %1 requests are not authenticated. Allow access and reopen Settings.").arg(cf.booruName);
+                    cf.credStatus = cf.unreadable;
                     cf.credStatusError = true;
-                } else if (configured && cf.credStatus === "") {
+                    return;
+                }
+                if (cf.credStatus === cf.unreadable)
+                    cf.credStatus = "";
+                if (configured && cf.credStatus === "") {
                     cf.credStatus = qsTr("Credentials saved");
                     cf.credStatusError = false;
                 }
@@ -301,26 +352,12 @@ ColumnLayout {
             onImportStarted: Library.refreshJobs()
         }
         Component.onCompleted: settings.refresh()
+        onBooruConfiguredChanged: settings.refresh() // e.g. the keychain was read meanwhile
 
         function validate() {
-            if (credBusy || !keys.complete) return;
+            if (credBusy || !booruEnabled || !keys.complete) return;
             credStatus = "";
             settings.validate(keys.userId.trim(), keys.apiKey.trim());
-        }
-
-        // A pasted "&api_key=…&user_id=…" (either order, either field) fills both fields and
-        // starts validation; nothing is stored unless that succeeds.
-        function takeCredentialString(text) {
-            if (!settings.looksLikeCredentials(text)) return;
-            const r = settings.parseCredentials(text);
-            if (!r.ok) {
-                credStatus = qsTr("Paste the whole “&api_key=…&user_id=…” line from %1's account options.").arg(booruName);
-                credStatusError = true;
-                return;
-            }
-            keys.fill(r.userId, r.apiKey);
-            credStatus = "";
-            Qt.callLater(cf.validate);
         }
 
         Text {
@@ -338,7 +375,14 @@ ColumnLayout {
             booruName: cf.booruName
             busy: cf.credBusy
             configured: settings.configured
-            onEdited: text => cf.takeCredentialString(text)
+            enabled: cf.booruEnabled
+            // The whole line also starts validation; nothing is stored unless that succeeds.
+            onPasted: whole => {
+                cf.credStatus = whole ? "" : pasteWholeLine;
+                cf.credStatusError = !whole;
+                if (whole)
+                    Qt.callLater(cf.validate);
+            }
             onSubmitted: cf.validate()
         }
         RowLayout {
@@ -346,7 +390,7 @@ ColumnLayout {
             PbButton {
                 text: settings.validating ? qsTr("Validating…") : settings.saving ? qsTr("Saving…") : qsTr("Validate")
                 variant: "primary"
-                enabled: !cf.credBusy && keys.complete
+                enabled: !cf.credBusy && cf.booruEnabled && keys.complete
                 onClicked: cf.validate()
             }
         }
@@ -549,6 +593,8 @@ ColumnLayout {
                         booru: br.booru.id
                         booruName: br.booru.name
                         withImport: br.isGelbooru
+                        booruEnabled: br.booru.enabled === true
+                        booruConfigured: br.booru.configured === true
                     }
                 }
                 PbButton {

@@ -33,10 +33,20 @@ int activeIndex(const NavigationState &state)
     return index < 0 ? 0 : index;
 }
 
+HistoryEntry entryOf(const ExplorationView &view)
+{
+    HistoryEntry entry{view.id, view.query};
+    if (view.applied && view.applied->query == view.query) {
+        entry.applied = view.applied;
+        entry.applied->fromId.reset();
+        entry.applied->toId.reset();
+    }
+    return entry;
+}
+
 NavigationState remember(NavigationState state)
 {
-    const ExplorationView &current = state.views.at(activeIndex(state));
-    state.past.push_back({current.id, current.query});
+    state.past.push_back(entryOf(state.views.at(activeIndex(state))));
     state.future.clear();
     return state;
 }
@@ -51,6 +61,21 @@ NavigationState setQuery(NavigationState state, const QString &query)
         view.postId.reset();
         view.scroll = 0;
         view.scrollAnchor.reset();
+    }
+    return state;
+}
+
+NavigationState restore(NavigationState state, const HistoryEntry &entry)
+{
+    state = setQuery(std::move(state), entry.query);
+    if (!entry.applied)
+        return state;
+    for (ExplorationView &view : state.views) {
+        if (view.id != state.activeId)
+            continue;
+        const bool off = view.applied && view.applied->blacklistOff;
+        view.applied = entry.applied;
+        view.applied->blacklistOff = off;
     }
     return state;
 }
@@ -198,11 +223,10 @@ NavigationState back(const NavigationState &state)
     if (state.past.isEmpty())
         return state;
     const HistoryEntry previous = state.past.last();
-    const ExplorationView &current = activeView(state);
     NavigationState next = state;
     next.past.removeLast();
-    next.future.push_front({current.id, current.query});
-    return setQuery(next, previous.query);
+    next.future.push_front(entryOf(activeView(state)));
+    return restore(next, previous);
 }
 
 NavigationState forward(const NavigationState &state)
@@ -210,11 +234,10 @@ NavigationState forward(const NavigationState &state)
     if (state.future.isEmpty())
         return state;
     const HistoryEntry following = state.future.first();
-    const ExplorationView &current = activeView(state);
     NavigationState next = state;
     next.future.removeFirst();
-    next.past.push_back({current.id, current.query});
-    return setQuery(next, following.query);
+    next.past.push_back(entryOf(activeView(state)));
+    return restore(next, following);
 }
 
 NavigationState openPost(const NavigationState &state, const QString &postId)

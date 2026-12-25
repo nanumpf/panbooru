@@ -94,6 +94,7 @@ const QHash<QString, QString> kNotSwept{
     {"ItemService::cachedTagCategories", "categories of the given tag names, no posts"},
     {"ItemService::addFavorite", "write; returns the item id only"},
     {"ItemService::removeFavorite", "write"},
+    {"ItemService::removeFavorites", "write; hidden items are left out (tst_safemodebackend)"},
     {"ItemService::undoRemoval", "write; safe-mode previews are covered by tst_safemodebackend"},
     {"JobService::pauseAll", "write; replies {paused}"},
     {"JobService::resumeAll", "write; replies {paused}"},
@@ -136,6 +137,7 @@ const QHash<QString, QString> kNotSwept{
     {"AlbumService::deleteAlbum", "write"},
     {"AlbumService::addAlbumItem", "write"},
     {"AlbumService::removeAlbumItem", "write"},
+    {"AlbumService::removeAlbumItems", "write; hidden items are left out (tst_safemodebackend)"},
     {"AlbumService::createSavedSearch", "write"},
     {"AlbumService::updateSavedSearch", "write"},
     {"AlbumService::deleteSavedSearch", "write"},
@@ -462,7 +464,7 @@ private slots:
                     albumService->albumSuggestions(id, p, std::move(r));
                 });
             for (const QString &q : queries)
-                for (const QString &sort : {"", "Oldest"})
+                for (const QString sort : {"", "Oldest"})
                     addTyped("AlbumService::albumPage", id + " " + q + " " + sort,
                              [albumService, id, q, sort](Reply r) {
                                  albumService->albumPage(id, q, sort,
@@ -474,7 +476,7 @@ private slots:
                                         std::move(r));
             });
         }
-        for (const QString &q : {"", "cat", "dog", "fish", "rating"})
+        for (const QString q : {"", "cat", "dog", "fish", "rating"})
             addTyped("AlbumService::listSavedSearches", q, [albumService, q](Reply r) { albumService->listSavedSearches(q, {}, std::move(r)); });
         addTyped("AlbumService::listSavedSearches", "type=search", [albumService](Reply r) {
             albumService->listSavedSearches({}, "search", std::move(r));
@@ -483,7 +485,7 @@ private slots:
             addTyped("AlbumService::getSavedSearch", id, [albumService, id](Reply r) { albumService->getSavedSearch(id, std::move(r)); });
         addTyped("AlbumService::albumsPage", "", [albumService](Reply r) { albumService->albumsPage(std::move(r)); });
         // The saved searches of the fixture (safemodefixture.h) by their applied query.
-        for (const QString &q : {"cat", "dog", "bird", "fish", "rating:explicit"})
+        for (const QString q : {"cat", "dog", "bird", "fish", "rating:explicit"})
             addTyped("AlbumService::matchSavedSearch", q, [albumService, q](Reply r) {
                 albumService->matchSavedSearch(QJsonObject{{"query", q}}, std::move(r));
             });
@@ -497,7 +499,7 @@ private slots:
             items->favoritesPage({}, {}, library::SearchBlacklist::Mode::Blur, std::move(r));
         });
         for (const QString &q : queries)
-            for (const QString &sort : {"Newest", "Oldest", "Score", "Random"})
+            for (const QString sort : {"Newest", "Oldest", "Score", "Random"})
                 addTyped("ItemService::favoritesPage", q + " " + sort, [items, q, sort](Reply r) {
                     items->favoritesPage(q, sort, library::SearchBlacklist::Mode::Blur,
                                          std::move(r));

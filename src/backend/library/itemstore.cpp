@@ -248,9 +248,13 @@ bool ensureItem(QSqlDatabase &db, const PostMetadata &m, qint64 now, ItemRef *ou
     if (findItem(db, m, out, &sameHash)) {
         if (sameHash) {
             enrichSnapshot(db, out->id, out->snapshotId, m);
+            // The stored date may be an estimate: the post's own replaces it.
+            const bool ownDate = m.postedAt && std::isfinite(*m.postedAt);
             if (!run(db,
-                     QStringLiteral("update saved_items set md5 = coalesce(md5, ?), posted_at = "
-                                    "coalesce(posted_at, ?) where id = ?"),
+                     QStringLiteral("update saved_items set md5 = coalesce(md5, ?), posted_at = ") +
+                         (ownDate ? QStringLiteral("coalesce(?, posted_at)")
+                                  : QStringLiteral("coalesce(posted_at, ?)")) +
+                         QStringLiteral(" where id = ?"),
                      {nullable(itemMd5(m)), itemPostedAt(db, m), out->id}))
                 qWarning("saved item: storing its md5 and upload date failed");
         }
@@ -588,7 +592,7 @@ SaveResult saveAlbumMembership(QSqlDatabase &db, const PostMetadata &metadata, c
 }
 
 bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removals, qint64 now,
-                       QStringList *releasedPaths)
+                       QStringList *releasedPaths, QStringList *removedItems)
 {
     QStringList released = expireRemovals(db, now);
     QList<HeldMembership> entries;
@@ -639,6 +643,9 @@ bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removal
         if (!tx.commit())
             return false;
     }
+    if (removedItems)
+        for (const HeldMembership &held : std::as_const(entries))
+            removedItems->append(held.itemId);
     released += more;
     if (releasedPaths)
         *releasedPaths = released;

@@ -7,6 +7,7 @@
 #include "viewerlogic.h"
 
 #include <QClipboard>
+#include <QFile>
 #include <QImage>
 
 #include <QQmlExtensionPlugin>
@@ -118,6 +119,19 @@ public:
         tap(at);
         QTest::qWait(30);
         tap(at);
+    }
+    /// Two fingers, the first down a moment before the second, moved together. Both stay down.
+    void pinch(QPoint from0, QPoint to0, QPoint from1, QPoint to1)
+    {
+        touch().press(0, from0, window());
+        QTest::qWait(20);
+        touch().stationary(0).press(1, from1, window());
+        for (int i = 1; i <= 10; ++i) {
+            QTest::qWait(15);
+            touch().move(0, from0 + (to0 - from0) * i / 10, window())
+                .move(1, from1 + (to1 - from1) * i / 10, window());
+        }
+        QTest::qWait(20);
     }
 };
 constexpr QPointF kMiddle{205, 460};
@@ -253,6 +267,130 @@ private slots:
         QVERIFY(scene.window()->property("scale").toReal() > fit * 1.2);
         QCOMPARE(scene.index(), 2);
         QCOMPARE(scene.slideX(), 0.0);
+    }
+
+    // G67: two fingers pinched together at the fit have nothing to zoom out to. They land and lift one
+    // after the other, as fingers do, and that is no swipe: the viewer stays open on its post.
+    void pinchInAtTheFitIsNoSwipe_data()
+    {
+        QTest::addColumn<QPoint>("last");
+        QTest::newRow("low on the screen") << QPoint(150, 560);
+        QTest::newRow("at the right") << QPoint(330, 200);
+    }
+    void pinchInAtTheFitIsNoSwipe()
+    {
+        QFETCH(QPoint, last);
+        ViewerScene scene;
+        QVERIFY(scene.ready());
+        const qreal fit = scene.window()->property("scale").toReal();
+        const QPoint other = last + QPoint(-40, 50);
+        scene.pinch(last + QPoint(20, -50), last, other + QPoint(-20, 50), other);
+        QCOMPARE(scene.window()->property("scale").toReal(), fit);
+        QCOMPARE(scene.slideX(), 0.0);
+        scene.touch().stationary(0).release(1, other, scene.window());
+        QTest::qWait(20);
+        scene.touch().move(0, last + QPoint(1, 1), scene.window());
+        QTest::qWait(20);
+        const qreal slid = scene.slideX();
+        scene.touch().release(0, last + QPoint(1, 1), scene.window());
+        QTest::qWait(500);
+        QVERIFY(!scene.viewer()->property("closing").toBool());
+        QCOMPARE(scene.window()->property("closed").toInt(), 0);
+        QCOMPARE(scene.index(), 2);
+        QVERIFY2(qAbs(slid) < 20, qPrintable(QString::number(slid)));
+    }
+
+    // G68: a zoomed picture pinched further stays where the fingers left it when they lift one after
+    // the other: the last one pans by as much as it moves.
+    void lastFingerOfAPinchPansByItsOwnWay()
+    {
+        ViewerScene scene;
+        QVERIFY(scene.ready());
+        const qreal fit = scene.window()->property("scale").toReal();
+        const auto zoom = [&](const char *name) {
+            return scene.viewer()->property("stage").value<QObject *>()->property("zoom")
+                .value<QObject *>()->property(name);
+        };
+        scene.doubleTap(kMiddle);
+        QTRY_VERIFY(scene.window()->property("scale").toReal() > fit * 1.5 && !zoom("moving").toBool());
+        const qreal zoomed = scene.window()->property("scale").toReal();
+        const QPoint last(150, 390), other(260, 530);
+        scene.pinch({190, 440}, last, {220, 480}, other);
+        QVERIFY(scene.window()->property("scale").toReal() > zoomed * 1.2);
+        const auto place = [&] {
+            return QPointF(zoom("imageLeft").toReal(), zoom("imageTop").toReal());
+        };
+        const QPointF before = place();
+        scene.touch().stationary(0).release(1, other, scene.window());
+        QTest::qWait(20);
+        scene.touch().move(0, last + QPoint(2, 2), scene.window());
+        QTest::qWait(20);
+        const QPointF moved = place() - before;
+        scene.touch().release(0, last + QPoint(2, 2), scene.window());
+        QVERIFY2(qAbs(moved.x()) < 20 && qAbs(moved.y()) < 20,
+                 qPrintable(QString("a move by 2, 2 panned by %1, %2").arg(moved.x()).arg(moved.y())));
+    }
+
+    // G72: an animation that could not be loaded says nothing about the next one.
+    void oneFailedAnimationLeavesTheNextAlone()
+    {
+        ViewerScene scene(2, {1280, 900});
+        QVERIFY(scene.ready());
+        QVariantList posts = scene.window()->property("posts").toList();
+        const auto animate = [&](int i, const QString &ref) {
+            QVariantMap post = posts[i].toMap();
+            post["mediaType"] = "image/gif";
+            post["mediaRef"] = ref;
+            posts[i] = post;
+        };
+        const QString good = posts[4].toMap()["id"].toString();
+        const QByteArray gif = QByteArray::fromBase64(
+            "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
+        const QString file = "originals/anim.gif";
+        {
+            QFile out(scene.backend().dir.path() + "/data/" + file);
+            QVERIFY(out.open(QIODevice::WriteOnly) && out.write(gif) == gif.size());
+        }
+        scene.backend().backend->db().runBlocking([&](QSqlDatabase &db) {
+            panbooru::backend::OriginalStore::recordOriginal(db, good, "hash-gif", file, "image/gif",
+                                                             gif.size());
+        });
+        QVariantMap gone = posts[3].toMap();
+        gone["id"] = "gone";
+        posts[3] = gone;
+        animate(3, "i:gone");
+        animate(4, "i:" + good);
+        scene.window()->setProperty("posts", posts);
+
+        QObject *stage = scene.viewer()->property("stage").value<QObject *>();
+        const auto retryShown = [&] {
+            bool shown = false;
+            walk(scene.viewer(), [&](QQuickItem *item) {
+                shown = shown || item->property("iconName").toString() == "retry";
+            });
+            return shown;
+        };
+        QTest::keyClick(scene.window(), Qt::Key_Right);
+        QTRY_COMPARE(scene.index(), 3);
+        QTRY_VERIFY(retryShown());
+        QTest::keyClick(scene.window(), Qt::Key_Right);
+        QTRY_COMPARE(scene.index(), 4);
+        QTRY_VERIFY(stage->property("ready").toBool()); // it plays
+        QVERIFY(!retryShown());
+    }
+
+    // G73: a blacklisted video stays still until it is shown (autoplay waits for Show too).
+    void spaceDoesNotPlayABlurredVideo()
+    {
+        ViewerScene scene(5, {1280, 900}, 5, true);
+        QObject *viewer = scene.viewer();
+        QObject *surface = viewer->property("stage").value<QObject *>()
+                               ->property("videoSurface").value<QObject *>();
+        QTRY_VERIFY(surface->property("resolved").toBool()); // its file is open
+        QVERIFY(viewer->property("blurred").toBool());
+        QVERIFY(!surface->property("playing").toBool());
+        QTest::keyClick(scene.window(), Qt::Key_Space);
+        QVERIFY(!(viewer->property("blurred").toBool() && surface->property("playing").toBool()));
     }
 
     void tapTogglesControls()

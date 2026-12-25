@@ -137,6 +137,8 @@ void GalleryLayout::refill(int anchor)
                 starts[row++] = i;
             sum += m_ratios[i];
         }
+        // A very wide post can be worth several rows: they are fewer then.
+        starts.remove(row, topRows - row);
     }
     for (qsizetype r = 0; r < starts.size(); ++r) {
         const int next = r + 1 < starts.size() ? starts[r + 1] : anchor;

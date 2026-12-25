@@ -53,13 +53,32 @@ private slots:
 
         // A removal drops the row in place, without a reload.
         QSignalSpy removed(&favorites, &CollectionController::postsRemoved);
-        QVERIFY(await([&](auto cb) { favorites.removeItem(item, cb); }).ok);
+        QVERIFY(await([&](auto cb) { favorites.removeItems({item}, cb); }).ok);
         QTRY_COMPARE(removed.count(), 1);
         QCOMPARE(removed.first().first().toStringList(), QStringList{item});
         QTest::qWait(150);
         QCOMPARE(content.count(), 0);
         QVERIFY(await([&](auto cb) { favorites.load("", "Date added", cb); })
                     .data.toObject().value("items").toArray().isEmpty());
+    }
+
+    // Removing a selection is one removal, and the view hears of it once.
+    void removesSeveralAtOnce()
+    {
+        TestBackend tb;
+        CollectionController favorites(tb.backend.get());
+        const QStringList ids{makeItem(tb, "5", "a.jpg"), makeItem(tb, "6", "b.jpg")};
+        QTest::qWait(100); // the additions are announced
+        QSignalSpy removed(&favorites, &CollectionController::postsRemoved);
+        const Result r = await([&](auto cb) { favorites.removeItems(ids + QStringList{"missing"}, cb); });
+        QVERIFY(r.ok);
+        QCOMPARE(r.data.toObject().value("itemIds").toArray(), QJsonArray::fromStringList(ids));
+        QTRY_COMPARE(removed.count(), 1);
+        QCOMPARE(removed.first().first().toStringList(), ids);
+        QVERIFY(svc::undoRemoval(svc::be(tb), svc::currentRemoval(svc::be(tb))).ok);
+        QCOMPARE(await([&](auto cb) { favorites.load("", "Date added", cb); })
+                     .data.toObject().value("items").toArray().size(), 2);
+        QCOMPARE(await([&](auto cb) { favorites.removeItems({"missing"}, cb); }).code, QString("NOT_FOUND"));
     }
 
     void albumCollection()
@@ -87,14 +106,14 @@ private slots:
         QCOMPARE(added.first().first().toList().first().toMap().value("id").toString(), second);
         QTest::qWait(100);
         QCOMPARE(favoritesAdded.count(), 0);
-        QVERIFY(await([&](auto cb) { collection.removeItem(second, cb); }).ok);
+        QVERIFY(await([&](auto cb) { collection.removeItems({second}, cb); }).ok);
         const Result loaded = await([&](auto cb) { collection.load("", "Date added", cb); });
         QVERIFY(loaded.ok);
         const QJsonObject data = loaded.data.toObject();
         QCOMPARE(data.value("album").toObject().value("name").toString(), QString("Mine"));
         QCOMPARE(data.value("items").toArray().size(), 1);
 
-        QVERIFY(await([&](auto cb) { collection.removeItem(item, cb); }).ok);
+        QVERIFY(await([&](auto cb) { collection.removeItems({item}, cb); }).ok);
         QVERIFY(await([&](auto cb) { collection.load("", "Date added", cb); })
                     .data.toObject().value("items").toArray().isEmpty());
 

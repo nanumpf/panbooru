@@ -861,6 +861,7 @@ Item {
     readonly property string restoreNotice: restoreNoticeFor(backups.lastRestore)
     function restoreNoticeFor(r) {
         if (!r || r.ok === undefined) return "";
+        if (!r.ok && r.replaced) return qsTr("The restore did not finish: %1 Part of the previous library is still in %2.").arg(r.error).arg(r.replaced);
         if (!r.ok) return qsTr("The restore did not finish: %1 The library was left as it was.").arg(r.error);
         return r.replaced ? qsTr("Restored %1 originals from %2. The previous library is in %3.").arg(r.originals).arg(r.folder).arg(r.replaced)
                           : qsTr("Restored %1 originals from %2.").arg(r.originals).arg(r.folder);
@@ -902,7 +903,19 @@ Item {
         validator: IntValidator { bottom: nf.lo; top: nf.hi }
         text: String(Prefs.get(prefKey, fallback))
         Accessible.name: prefKey
-        onEditingFinished: {
+        /// Typed into since the last save. Leaving the section or the page saves that too: an item
+        /// that is hidden or destroyed does not finish editing.
+        property bool typed: false
+        onTextEdited: typed = true
+        onEditingFinished: save()
+        onVisibleChanged: if (!visible) saveTyped()
+        Component.onDestruction: saveTyped()
+        function saveTyped() {
+            if (typed && acceptableInput)
+                save();
+        }
+        function save() {
+            typed = false;
             const v = Math.max(lo, Math.min(hi, Math.round(Number(text))));
             const n = isNaN(v) ? fallback : v;
             text = String(n);
