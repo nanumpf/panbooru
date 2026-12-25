@@ -71,6 +71,10 @@ public:
     static bool recordOriginal(QSqlDatabase &conn, const QString &itemId, const QString &sha256,
                                const QString &relativePath, const QString &mime, qint64 size,
                                QString *error = nullptr);
+    /// Deletes a promoted original no `media_objects` row stands for: its item was purged before it
+    /// was recorded, or needed none. Runs on the DB thread, as `recordOriginal`.
+    static void dropUnrecorded(QSqlDatabase &conn, const QString &root, const QString &sha256,
+                               const QString &relativePath);
     /// Reads one item (DB thread).
     static OriginalInfo readInfo(QSqlDatabase &conn, const QString &root, const QString &itemId);
 

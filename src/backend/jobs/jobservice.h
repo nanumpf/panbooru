@@ -42,6 +42,9 @@ struct TransferInfo {
 /// it to `leased` (persisted, with `lease_until` for information) plus an in-memory active entry;
 /// startup recovery turns every `leased` row back into `queued`, which is how a crash resumes.
 /// Failures retry with exponential backoff (1 s, 2 s, ... capped at 60 s) up to `kMaxAttempts`.
+/// A rate limit (the host's, or the fetcher refusing to ask during its wait) and a host that can't
+/// be reached are waited out: no attempt is charged, so an outage fails no original that was never
+/// asked for.
 /// Bytes come only from `Backend::fetcher()`; they land in `tmp/`, are verified (announced size,
 /// SHA-256 against `expected_hash` when set) and then promoted atomically into `originals/`
 /// through `OriginalStore`.
@@ -133,6 +136,10 @@ private:
     void settle(const QString &id, const QString &state, const QString &error, qint64 nextAttemptAt,
                 bool refundAttempt = false);
     void scheduleRetry(Active *job, const QString &error, qint64 minDelayMs = 0);
+    /// Back to the queue for `delayMs` without charging the attempt.
+    void waitOut(Active *job, const QString &error, qint64 delayMs);
+    /// The base delay doubled `times` times, at most 60 s.
+    qint64 backoffMs(int times) const;
     void fail(Active *job, const QString &error);
     void finishJob(Active *job);
     /// Ends a job the user cancelled: the row is dismissed, a partial file removed.
@@ -162,6 +169,7 @@ private:
     QSet<QString> m_cancelledWhileClaiming;
     int m_graceMs = 3000;
     qint64 m_backoffMs = 1000;
+    QHash<QString, int> m_unreached; ///< Failures to reach a host since it last answered.
     QTimer m_wake;
     QElapsedTimer m_lastEmit;
     ImportsProvider m_imports;

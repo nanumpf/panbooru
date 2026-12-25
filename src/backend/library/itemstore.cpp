@@ -289,6 +289,16 @@ void ensureOriginalJob(QSqlDatabase &db, const QString &itemId, const QString &f
         {newId(), itemId, dedup, canonicalFileUrl(fileUrl)});
 }
 
+/// Whether the item's original is stored.
+bool originalReady(QSqlDatabase &db, const QString &itemId)
+{
+    return exists(db,
+                  QStringLiteral("select 1 from saved_items join media_objects on media_objects.id = "
+                                 "saved_items.media_id where saved_items.id = ? and "
+                                 "media_objects.state = 'ready'"),
+                  {itemId});
+}
+
 QString originalState(QSqlDatabase &db, const QString &mediaId)
 {
     if (mediaId.isEmpty())
@@ -589,6 +599,17 @@ SaveResult saveAlbumMembership(QSqlDatabase &db, const PostMetadata &metadata, c
     if (!tx.commit())
         return failure(QStringLiteral("could not commit"));
     return r;
+}
+
+void restartOriginal(QSqlDatabase &db, const QString &itemId, const QString &fileUrl)
+{
+    if (originalReady(db, itemId))
+        return;
+    run(db,
+        QStringLiteral("update jobs set state = 'queued', attempts = 0, next_attempt_at = null, "
+                       "lease_until = null, progress = 0, error = null, file_url = coalesce(?, "
+                       "file_url) where dedup_key = ? and state in ('failed', 'dismissed')"),
+        {nullable(canonicalFileUrl(fileUrl)), QStringLiteral("original:") + itemId});
 }
 
 bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removals, qint64 now,

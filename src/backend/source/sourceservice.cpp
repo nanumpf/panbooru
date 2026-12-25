@@ -304,7 +304,9 @@ void SourceService::annotate(const QString &booru, const QList<gelbooru::Post> &
             ratings->rememberPost(key, rating);
             if (notes && o.value(QStringLiteral("hasNotes")).isBool())
                 notes->rememberHasNotes(key, o.value(QStringLiteral("hasNotes")).toBool());
-            for (const QUrl &url : {p.fileUrl, p.previewUrl, p.sampleUrl})
+            if (!p.fileUrl.isEmpty())
+                ratings->rememberRef(remote->rememberPost(key, p.fileUrl), rating);
+            for (const QUrl &url : {p.previewUrl, p.sampleUrl})
                 if (!url.isEmpty())
                     ratings->rememberRef(remote->remember(url), rating);
             // Backstop to the rewritten query: a safe workspace never receives other posts.

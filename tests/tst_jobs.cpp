@@ -556,6 +556,59 @@ private slots:
                  QString("ready"));
     }
 
+    // G89: a search shows a post whose file is saved by its library item, so the save names no URL.
+    // The file downloads from the booru it was saved from now all the same.
+    void savingAShownCopyDownloadsThatCopy()
+    {
+        Env env(newDir());
+        const QString gone = "https://img.example/images/aa/bb/gone3.png";
+        const QString live = "https://safe.example/images/1/live3.png";
+        env.fetcher->files[live] = png();
+        const QString item = svc::addFavorite(*env.backend, post("5152", gone))
+                                 .data.toObject().value("itemId").toString();
+        QVERIFY(waitFor([&] { return env.jobState(item) == "failed"; }));
+        env.backend->remoteMedia().rememberPost("safebooru.org:78", QUrl(live));
+
+        QJsonObject shown = post("safebooru.org:78", {});
+        shown.remove("fileUrl");
+        shown.insert("mediaRef", "i:" + item);
+        const QString album = svc::createAlbum(*env.backend, QJsonObject{{"name", "Keep"}})
+                                  .data.toObject().value("id").toString();
+        QVERIFY(svc::addAlbumItem(*env.backend, album, shown).ok);
+        QVERIFY(waitFor([&] { return env.jobState(item) == "done"; }, 3000));
+    }
+
+    // G89: a library item put into an album downloads from where it was last asked for; a stored
+    // original is not fetched again.
+    void savingALibraryItemRestartsItsOriginal()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/item.png";
+        env.fetcher->status[url] = 404;
+        const QString item = svc::addFavorite(*env.backend, post("5153", url))
+                                 .data.toObject().value("itemId").toString();
+        QVERIFY(waitFor([&] { return env.jobState(item) == "failed"; }));
+        env.fetcher->status.clear();
+        env.fetcher->files[url] = png();
+        const auto addToNewAlbum = [&](const QString &name) {
+            const QString album = svc::createAlbum(*env.backend, QJsonObject{{"name", name}})
+                                      .data.toObject().value("id").toString();
+            return svc::addAlbumItem(*env.backend, album, QJsonObject{{"itemId", item}});
+        };
+        QVERIFY(addToNewAlbum("One").ok);
+        QVERIFY(waitFor([&] { return env.jobState(item) == "done"; }, 3000));
+        QCOMPARE(env.fetcher->downloads, 2);
+
+        env.backend->db().runBlocking([](QSqlDatabase &c) {
+            QSqlQuery q(c);
+            MUST(q.exec("update jobs set state = 'dismissed'"));
+        });
+        const Result again = addToNewAlbum("Two");
+        QCOMPARE(again.data.toObject().value("original").toString(), QString("ready"));
+        QCOMPARE(env.jobState(item), QString("dismissed"));
+        QCOMPARE(env.fetcher->downloads, 2);
+    }
+
     // G90: a post removed for good while its original downloads leaves no file behind: nothing
     // in the library names it, so nothing could ever delete it.
     void originalOfAPurgedPostIsNotKept()
@@ -581,6 +634,51 @@ private slots:
         const QString originals = env.backend->paths().originals();
         waitFor([&] { return filesBelow(originals).isEmpty(); }, 1000);
         QCOMPARE(filesBelow(originals), QStringList());
+    }
+
+    // G90: the file of a purged post stays when another post has the same content.
+    void originalOfAPurgedPostStaysForAnotherPost()
+    {
+        Env env(newDir());
+        auto owned = std::make_unique<HeldFetcher>();
+        HeldFetcher *fetcher = owned.get();
+        env.backend->setFetcher(std::move(owned));
+        const QString url = "https://img.example/images/aa/bb/shared.png";
+        fetcher->files[url] = png();
+        const QString item = env.seedItem(url, {}, true);
+        const QString other = env.seedItem("https://img.example/images/aa/bb/o2.png", {}, true);
+        const QString twin = env.seedItem("https://img.example/images/aa/bb/twin.png", {}, true);
+        env.enqueue(item, url);
+        env.svc<JobService>()->kick();
+        QVERIFY(waitFor([&] { return fetcher->held.size() == 1; }));
+        QVERIFY(svc::removeFavorite(*env.backend, item).ok);
+        QVERIFY(svc::removeFavorite(*env.backend, other).ok);
+        env.storeOriginal(twin, png(), "png");
+        fetcher->release();
+        QVERIFY(waitFor([&] { return env.svc<JobService>()->activeCount() == 0; }));
+        QCOMPARE(filesBelow(env.backend->paths().originals()).size(), 1);
+        QCOMPARE(svc::original(*env.backend, twin).data.toObject().value("original").toString(),
+                 QString("ready"));
+    }
+
+    // G97: offline, or a host that is down: nothing was sent, so no attempt is charged, however
+    // long it lasts. The waits grow, so the queue does not spin.
+    void unreachableHostIsWaitedOut()
+    {
+        Env env(newDir());
+        env.svc<JobService>()->setBackoffMs(20);
+        const QString url = "https://img.example/images/aa/bb/offline.png";
+        env.fetcher->files[url] = png();
+        constexpr int kMisses = JobService::kMaxAttempts + 1;
+        env.fetcher->unreached[url] = kMisses;
+        const QString item = env.seedItem(url);
+        env.enqueue(item, url);
+        QElapsedTimer clock;
+        clock.start();
+        env.svc<JobService>()->kick();
+        QVERIFY(waitFor([&] { return env.jobState(item) == "done"; }));
+        QCOMPARE(env.fetcher->downloads, kMisses + 1);
+        QVERIFY(clock.elapsed() >= 20 * ((1 << kMisses) - 1)); // 20, 40, 80, ...
     }
 
     // G97: while the media host is backing off, the fetcher refuses downloads without sending

@@ -764,6 +764,9 @@ int applyPost(QSqlDatabase &db, const ImportRow &row, const library::PostMetadat
     else
         saved = library::saveAlbumMembership(db, metadata, row.destinationAlbumId, now);
     const int n = (!existed && saved.ok) ? 1 : 0;
+    // A post that was there already may only be met again: its cancelled download stays cancelled.
+    if (n)
+        library::restartOriginal(db, saved.itemId, itemId.isEmpty() ? metadata.fileUrl : QString());
     effects->added += n;
     return n;
 }

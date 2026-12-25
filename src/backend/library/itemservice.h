@@ -26,6 +26,9 @@ struct SaveRequest {
     QString error;
     QString itemId;          ///< Set for library-item requests; resolve with `resolveSaveRequest`.
     PostMetadata metadata;   ///< Set for post requests.
+    /// File URL of the post the request names, also when that post is shown by its library item
+    /// (`RemoteMedia::withFileUrl`); "" when unknown.
+    QString copyUrl;
 };
 
 SaveRequest parseSaveRequest(const QJsonValue &body);

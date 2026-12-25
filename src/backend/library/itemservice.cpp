@@ -65,6 +65,7 @@ SaveRequest parseSaveRequest(const QJsonValue &bodyValue)
         return req;
     }
     const QJsonObject body = bodyValue.toObject();
+    req.copyUrl = body.value(QLatin1String("copyUrl")).toString();
     const QString itemId = body.value(QLatin1String("itemId")).toString();
     const QString mediaRef = body.value(QLatin1String("mediaRef")).toString();
     const bool hasRemoteId =
@@ -120,6 +121,7 @@ SaveRequest parseSaveRequest(const QJsonValue &bodyValue)
     }
     req.valid = true;
     req.metadata = m;
+    req.copyUrl = m.fileUrl;
     return req;
 }
 
@@ -194,6 +196,8 @@ void ItemService::addFavorite(const QJsonObject &body, Reply reply)
                 return;
             }
             out->saved = saveFavorite(db, meta, QDateTime::currentMSecsSinceEpoch());
+            if (out->saved.ok)
+                restartOriginal(db, out->saved.itemId, save.copyUrl);
             out->remoteId = core::PostKey{meta.source, meta.remoteId}.toString();
         },
         this,

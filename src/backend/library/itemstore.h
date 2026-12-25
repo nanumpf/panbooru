@@ -105,6 +105,13 @@ SaveResult saveFavorite(QSqlDatabase &db, const PostMetadata &metadata, qint64 n
 SaveResult saveAlbumMembership(QSqlDatabase &db, const PostMetadata &metadata, const QString &albumId,
                                qint64 now);
 
+/// The user saved an item again whose original download was cancelled, dismissed or failed: queues
+/// it afresh, from `fileUrl`, the file of the copy being saved (the same file can come from another
+/// booru; empty: from where it was asked for last). No change when the original is stored or its
+/// download is still open. The saves above leave an ended download alone: only call this for a save
+/// the user asked for.
+void restartOriginal(QSqlDatabase &db, const QString &itemId, const QString &fileUrl);
+
 /// Ensures the item row and the original job without adding any membership (importers).
 SaveResult ensureSavedItem(QSqlDatabase &db, const PostMetadata &metadata, qint64 now);
 

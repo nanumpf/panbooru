@@ -92,12 +92,14 @@ private slots:
         const FetchResult r = run(f, kApi);
         QCOMPARE(r.errorCode, QString("POLICY_REJECTED"));
         QVERIFY(r.error.contains("address"));
+        QVERIFY(!r.hostUnreached); // refused, not unreachable
         QCOMPARE(asked, QStringList{"gelbooru.com"});
 
         f.setTestResolver([](const QString &) { return QList<QHostAddress>{QHostAddress("::1")}; });
         QCOMPARE(run(f, kApi).errorCode, QString("POLICY_REJECTED"));
         f.setTestResolver([](const QString &) { return QList<QHostAddress>{}; });
         QVERIFY(run(f, kApi).error.contains("dns"));
+        QVERIFY(run(f, kApi).hostUnreached);
     }
 
     void okRequestHasNoOriginOrCookies()
@@ -189,7 +191,9 @@ private slots:
         }
         GelbooruFetcher f;
         f.setTestHostOverride("gelbooru.com", QUrl(QString("http://127.0.0.1:%1").arg(port)));
-        QCOMPARE(run(f, kApi).errorCode, QString("NETWORK"));
+        const FetchResult r = run(f, kApi);
+        QCOMPARE(r.errorCode, QString("NETWORK"));
+        QVERIFY(r.hostUnreached);
     }
 
     /// Other boorus' API requests are spaced; Gelbooru's and media are not.

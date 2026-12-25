@@ -178,6 +178,7 @@ AlbumSave saveAlbumItem(QSqlDatabase &db, const QJsonObject &body, const QString
         const bool added = inserted.numRowsAffected() > 0;
         if (added)
             exec(db, "update albums set updated_at = ? where id = ?", {now, albumId});
+        library::restartOriginal(db, request.itemId, request.copyUrl);
         return {Result::success(QJsonObject{{"itemId", request.itemId},
                                             {"membership", "album"},
                                             {"original", ready ? "ready" : "queued"}}),
@@ -189,6 +190,7 @@ AlbumSave saveAlbumItem(QSqlDatabase &db, const QJsonObject &body, const QString
     const library::SaveResult saved = library::saveAlbumMembership(db, metadata, albumId, now);
     if (!saved.ok)
         return {Result::badRequest(QStringLiteral("Post metadata is invalid")), false};
+    library::restartOriginal(db, saved.itemId, request.copyUrl);
     return {Result::success(QJsonObject{{"itemId", saved.itemId},
                                         {"membership", saved.membership},
                                         {"original", saved.original}}),

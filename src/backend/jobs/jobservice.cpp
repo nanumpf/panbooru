@@ -325,14 +325,21 @@ void JobService::onTransferDone(const QString &id, const FetchResult &result)
         release(id, false);
         return;
     }
+    const QString host = QUrl(job->fileUrl).host();
+    if (!result.hostUnreached)
+        m_unreached.remove(host);
     if (!result.ok()) {
         QFile::remove(job->tmpPath);
-        if (result.errorCode == QLatin1String("POLICY_REJECTED"))
+        if (result.hostUnreached)
+            waitOut(job, QStringLiteral("host unreachable"), backoffMs(m_unreached[host]++));
+        else if (result.errorCode == QLatin1String("POLICY_REJECTED"))
             fail(job, QStringLiteral("blocked by download policy"));
         else if (result.status == 404 || result.status == 410)
             fail(job, QStringLiteral("unavailable"));
-        else if (result.errorCode == QLatin1String("RATE_LIMITED") || result.status == 429 ||
-                 result.status == 503)
+        else if (result.status == 429) // also the fetcher's own refusal, which sent nothing
+            waitOut(job, QStringLiteral("rate limited"),
+                    std::max(m_backoffMs, result.retryAfterMs));
+        else if (result.errorCode == QLatin1String("RATE_LIMITED") || result.status == 503)
             scheduleRetry(job, QStringLiteral("rate limited"), result.retryAfterMs);
         else
             scheduleRetry(job, QStringLiteral("download failed"));
@@ -385,7 +392,7 @@ void JobService::verify(Active *job)
         }
         QMetaObject::invokeMethod(
             this,
-            [this, id, out] {
+            [this, id, out, root] {
                 Active *job = m_active.value(id);
                 if (!job)
                     return;
@@ -400,15 +407,22 @@ void JobService::verify(Active *job)
                 // Promoted before the cancel arrived: the original is kept and recorded, the
                 // job still ends dismissed (below).
                 auto recorded = std::make_shared<bool>(false);
+                auto gone = std::make_shared<bool>(false);
                 auto err = std::make_shared<QString>();
                 const QString itemId = job->itemId;
                 backend().db().run(
                     [=](QSqlDatabase &conn) {
+                        // Another item's job with the same content may have dropped the file.
+                        *gone = !QFileInfo::exists(root + QLatin1Char('/') + out->relativePath);
+                        if (*gone)
+                            return;
                         *recorded = OriginalStore::recordOriginal(conn, itemId, out->sha256,
                                                                   out->relativePath, out->mime,
                                                                   out->size, err.get());
+                        if (!*recorded) // e.g. the item was purged meanwhile
+                            OriginalStore::dropUnrecorded(conn, root, out->sha256, out->relativePath);
                     },
-                    this, [this, id, recorded, err, out] {
+                    this, [this, id, recorded, gone, err, out] {
                         Active *job = m_active.value(id);
                         if (!job)
                             return;
@@ -417,6 +431,8 @@ void JobService::verify(Active *job)
                             release(id, *recorded);
                         } else if (*recorded) {
                             finishJob(job);
+                        } else if (*gone) {
+                            scheduleRetry(job, QStringLiteral("verification failed"));
                         } else {
                             fail(job, *err);
                         }
@@ -451,10 +467,21 @@ void JobService::scheduleRetry(Active *job, const QString &error, qint64 minDela
         fail(job, error);
         return;
     }
-    const qint64 backoff = std::min<qint64>(60'000, m_backoffMs << std::min(job->attempts - 1, 10));
-    const qint64 delay = std::max(backoff, minDelayMs);
+    const qint64 delay = std::max(backoffMs(job->attempts - 1), minDelayMs);
     settle(job->id, QStringLiteral("queued"), error, QDateTime::currentMSecsSinceEpoch() + delay);
     release(job->id, false);
+}
+
+void JobService::waitOut(Active *job, const QString &error, qint64 delayMs)
+{
+    settle(job->id, QStringLiteral("queued"), error, QDateTime::currentMSecsSinceEpoch() + delayMs,
+           true);
+    release(job->id, false);
+}
+
+qint64 JobService::backoffMs(int times) const
+{
+    return std::min<qint64>(60'000, m_backoffMs << std::min(times, 10));
 }
 
 void JobService::fail(Active *job, const QString &error)

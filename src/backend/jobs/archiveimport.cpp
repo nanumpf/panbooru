@@ -554,6 +554,8 @@ ArchiveImportResult ArchiveImportService::runFolder(const QString &folder, const
             library::PostMetadata metadata;
             const bool known = !itemId.isEmpty() && library::metadataFromItem(db, itemId, &metadata);
             applied = applyArchiveItem(db, item, true, known ? &metadata : nullptr, safe);
+            OriginalStore::dropUnrecorded(db, backend().paths().root, item.originalSha256,
+                                          item.relativePath);
         });
         if (!applied.ok) {
             ++result.skipped;
@@ -671,7 +673,12 @@ ArchiveImportResult ArchiveImportService::run(const QString &zipPath, bool dryRu
             ++result.originals;
         }
         ArchiveApplied applied;
-        backend().db().runBlocking([&](QSqlDatabase &db) { applied = applyArchiveItem(db, stored, true); });
+        backend().db().runBlocking([&](QSqlDatabase &db) {
+            applied = applyArchiveItem(db, stored, true);
+            if (!stored.relativePath.isEmpty())
+                OriginalStore::dropUnrecorded(db, backend().paths().root, stored.originalSha256,
+                                              stored.relativePath);
+        });
         if (!applied.ok) {
             result.conflicts.push_back({item.source, item.remoteId, {}});
             continue;

@@ -973,6 +973,34 @@ private slots:
         QCOMPARE(scalar(*backend, "select count(*) from album_items").toInt(), total);
     }
 
+    // G89: an import adds a post whose download was cancelled: it downloads. A post that is there
+    // already is only met again, which the user did not ask for: it stays cancelled.
+    void importRestartsOnlyTheOriginalsOfPostsItAdds()
+    {
+        DataDir data;
+        auto backend = data.open();
+        install(*backend, searchHandler(3));
+        QVERIFY(svc::pauseJobs(*backend).ok);
+        const QString album = svc::createAlbum(svc::be(backend), QJsonObject{{"name", "Cats"}})
+                                  .data.toObject().value("id").toString();
+        QJsonObject body = importBody("album", "gelbooru", "cat");
+        body.insert("albumId", album);
+        const auto importOnce = [&](const QJsonObject &draft) {
+            const QString id = create(*backend, draft);
+            QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
+        };
+        const auto queued = [&] {
+            return scalar(*backend, "select count(*) from jobs where state = 'queued'").toInt();
+        };
+        importOnce(body);
+        QCOMPARE(queued(), 3);
+        exec(*backend, "update jobs set state = 'dismissed'");
+        importOnce(body); // every post is in the album
+        QCOMPARE(queued(), 0);
+        importOnce(importBody("favorite", "gelbooru", "cat"));
+        QCOMPARE(queued(), 3);
+    }
+
     // G96: a page whose COMMIT fails (a full disk) changed nothing, so the originals of the posts
     // it would have removed stay.
     void failedCommitKeepsTheOriginals()
