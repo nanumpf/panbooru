@@ -87,16 +87,20 @@ QHash<QString, StoredMatch> readMatches(QSqlDatabase &db, const QString &booru,
     return out;
 }
 
-/// `name` with all its separators as `_`, as `-`, and without any; those that differ from it.
-QStringList separatorSpellings(const QString &name)
+/// `name` with all its separators as `_`, as `-`, and without any, and with capitals also its
+/// lower-case form and that one's; those that differ from it.
+QStringList otherSpellings(const QString &name)
 {
     static const QRegularExpression separator(QStringLiteral("[ _-]"));
     QStringList out;
-    for (const QString &as : {QStringLiteral("_"), QStringLiteral("-"), QString()}) {
-        QString spelling = name;
-        spelling.replace(separator, as);
+    const auto add = [&](const QString &spelling) {
         if (!spelling.isEmpty() && spelling != name && !out.contains(spelling))
             out.append(spelling);
+    };
+    for (const QString &base : {name, name.toLower()}) {
+        add(base);
+        for (const QString &as : {QStringLiteral("_"), QStringLiteral("-"), QString()})
+            add(QString(base).replace(separator, as));
     }
     return out;
 }
@@ -316,13 +320,13 @@ TagMatcher::TagMatcher(Backend &backend, SourceService &source, QObject *parent)
 }
 
 void TagMatcher::cached(const QString &booru, const QStringList &names, QObject *context,
-                        std::function<void(Matches known, QStringList unknown)> done)
+                        std::function<void(Matches known, QStringList unknown, Matches stale)> done)
 {
     QStringList unique = names;
     unique.removeDuplicates();
     unique.removeAll(QString());
     if (unique.isEmpty()) {
-        done({}, {});
+        done({}, {}, {});
         return;
     }
     auto rows = std::make_shared<QHash<QString, StoredMatch>>();
@@ -330,18 +334,21 @@ void TagMatcher::cached(const QString &booru, const QStringList &names, QObject 
         [booru, unique, rows](QSqlDatabase &db) { *rows = readMatches(db, booru, unique); },
         context ? context : this, [this, booru, unique, rows, done = std::move(done)] {
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
-            Matches known;
+            Matches known, stale;
             QStringList unknown;
             for (const QString &name : unique) {
                 const auto it = rows->constFind(name);
-                if (it != rows->constEnd() && it->fresh(now))
+                const bool fresh = it != rows->constEnd() && it->fresh(now);
+                if (it != rows->constEnd() && !fresh && it->match.how != How::Missing)
+                    stale.insert(name, it->match);
+                if (fresh)
                     known.insert(name, it->match);
                 else if (const Pause *pause = pauseOf(booru, name); pause && pause->ok)
                     known.insert(name, pause->match);
                 else
                     unknown.append(name);
             }
-            done(known, unknown);
+            done(known, unknown, stale);
         });
 }
 
@@ -361,7 +368,8 @@ void TagMatcher::resolveNames(const QString &booru, const QStringList &names, QO
     QObject *ctx = context ? context : this;
     cached(booru, names, ctx,
            [this, booru, ctx, background, done = std::move(done)](const Matches &known,
-                                                      const QStringList &unknown) {
+                                                                  const QStringList &unknown,
+                                                                  const Matches &) {
                if (unknown.isEmpty()) {
                    done(true, known);
                    return;
@@ -480,7 +488,7 @@ void TagMatcher::askSame(const LookupPtr &lookup)
 void TagMatcher::askSpellings(const LookupPtr &lookup)
 {
     // The suggestions go by prefix, so `hatsune-miku` never finds `hatsune_miku` there.
-    askAll(lookup, separatorSpellings(lookup->name),
+    askAll(lookup, otherSpellings(lookup->name),
            [this, lookup](const QList<TagCandidate> &found) {
                if (found.isEmpty())
                    askSuggestions(lookup);
@@ -497,7 +505,7 @@ void TagMatcher::askSuggestions(const LookupPtr &lookup)
             finishUnstored(lookup, false);
             return;
         }
-        const QStringList asked = separatorSpellings(lookup->name) << lookup->name;
+        const QStringList asked = otherSpellings(lookup->name) << lookup->name;
         QStringList spellings;
         for (const QString &name : names)
             if (!asked.contains(name) && sameWhenFolded(lookup->name, name))
@@ -524,8 +532,9 @@ void TagMatcher::askQualified(const LookupPtr &lookup)
         else
             askCategory(lookup, found);
     };
-    const QString base = core::withoutQualifier(lookup->name);
-    if (base != lookup->name) {
+    const QString lower = lookup->name.toLower(); // as the boorus write their tags
+    const QString base = core::withoutQualifier(lower);
+    if (base != lower) {
         askAll(lookup, {base}, choose);
         return;
     }
@@ -538,7 +547,7 @@ void TagMatcher::askQualified(const LookupPtr &lookup)
         }
         QStringList qualified;
         for (const QString &name : names)
-            if (name != base && core::withoutQualifier(name) == base)
+            if (name.toLower() != base && core::withoutQualifier(name.toLower()) == base)
                 qualified.append(name);
         // A candidate left out could fit as well: "exactly one" can't be told.
         if (!complete || qualified.size() > kMaxCandidates)
@@ -566,7 +575,7 @@ void TagMatcher::askCategory(const LookupPtr &lookup, const QList<TagCandidate> 
             store(lookup, match);
     };
     askInTurn(lookup, core::kGelbooru, [this, lookup, answered] {
-        m_source.lookupTags({lookup->name}, lookup->guard, answered);
+        m_source.lookupTags({lookup->name.toLower()}, lookup->guard, answered);
     });
 }
 

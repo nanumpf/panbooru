@@ -83,12 +83,14 @@ struct UpstreamTerms {
 /// - `query` is the search's tags as sent (after the safe-mode rewrite), whitespace separated.
 ///   A tag the query asks for (`gore`, also inside an OR group `{gore ~ blood}` or as `~gore`) is
 ///   skipped and listed in `skipped`. A tag the query already excludes (`-gore`) is not sent
-///   twice and not listed. Tags are compared by name only (aliases are not resolved).
+///   twice and not listed; as one alternative of an OR group (`{cat ~ -gore}`) it excludes
+///   nothing, so the tag is sent. Tags are compared by name only (aliases are not resolved).
 /// - `selectedRatings` is the view's rating restriction (any case, full names), empty when the
 ///   view does not restrict ratings. With a restriction no rating term is sent: a rating it
 ///   selects is skipped (listed in `skipped` as `rating:x`), and the others are already left out
 ///   by the restriction. A `rating:x` term in the query works the same way (`-rating:x` in the
-///   query excludes it already).
+///   query excludes it already), but as one alternative of an OR group it only skips its own
+///   rating.
 /// - `safe`: a safe workspace sends no rating terms at all (safe mode already limits the search
 ///   to General) and lists none as skipped.
 UpstreamTerms upstreamTerms(const BlacklistList &list, const QString &query,

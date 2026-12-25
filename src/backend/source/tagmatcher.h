@@ -45,9 +45,10 @@ public:
     TagMatcher(Backend &backend, SourceService &source, QObject *parent = nullptr);
 
     /// Stored, fresh matches and the unconfirmed misses of a pause; nothing is asked.
-    /// `unknown`: the names without one.
+    /// `unknown`: the names without one. `stale`: the stored matches past their age, misses aside;
+    /// their names are not left out of the other two.
     void cached(const QString &booru, const QStringList &names, QObject *context,
-                std::function<void(Matches known, QStringList unknown)> done);
+                std::function<void(Matches known, QStringList unknown, Matches stale)> done);
     /// `cached`, then a lookup of each unknown name; the results are stored. `ok` false when the
     /// booru could not be asked for a name: nothing is stored for it, and `matches` lacks it (all
     /// of them when the booru isn't usable). Names in a pause are not asked again.
@@ -108,9 +109,9 @@ private:
     void resolveNames(const QString &booru, const QStringList &names, QObject *context,
                       bool background, std::function<void(bool ok, Matches matches)> done);
 
-    /// The steps of one lookup: the stored row, the name itself, its other separator spellings,
-    /// the spellings the booru suggests, the names with a qualifier more or less (only when all
-    /// of them are known), the typed tag's category.
+    /// The steps of one lookup: the stored row, the name itself, its other spellings (lower case,
+    /// separators), the spellings the booru suggests, the names with a qualifier more or less (only
+    /// when all of them are known), the typed tag's category.
     void start(const LookupPtr &lookup);
     void askSame(const LookupPtr &lookup);
     void askSpellings(const LookupPtr &lookup);

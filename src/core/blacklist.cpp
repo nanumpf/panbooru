@@ -1,5 +1,7 @@
 #include "blacklist.h"
 
+#include "queryitems.h"
+
 #include <QJsonArray>
 #include <QRegularExpression>
 
@@ -33,32 +35,46 @@ struct QueryTerms {
     QSet<QString> excludedTags;
     QSet<QString> askedRatings;
     QSet<QString> excludedRatings;
+    bool restrictsRatings = false; ///< every post has an asked rating, not as one alternative
 };
 
 QueryTerms queryTerms(const QString &query)
 {
     QueryTerms out;
-    for (QString token : query.toLower().split(whitespace(), Qt::SkipEmptyParts)) {
+    // `alternative`: one of several terms of an OR group. The posts found need not match it, so it
+    // excludes nothing for the others and doesn't restrict their rating.
+    const auto add = [&out](QString term, bool alternative) {
+        const bool excluded = term.startsWith(QLatin1Char('-'));
+        if (excluded)
+            term.remove(0, 1);
+        if (term.isEmpty() || (excluded && alternative))
+            return;
+        if (!term.startsWith(kRatingPrefix)) {
+            (excluded ? out.excludedTags : out.askedTags).insert(term);
+            return;
+        }
+        const QString rating = normalizeRating(QStringView(term).mid(kRatingPrefix.size()));
+        if (rating.isEmpty())
+            return;
+        (excluded ? out.excludedRatings : out.askedRatings).insert(rating);
+        if (!excluded && !alternative)
+            out.restrictsRatings = true;
+    };
+    const QString lower = query.toLower();
+    if (const auto items = parseQueryItems(lower)) {
+        for (const QueryItem &item : *items)
+            for (const QString &term : item.terms)
+                add(term, item.terms.size() > 1);
+        return out;
+    }
+    // Broken syntax: the terms as they stand.
+    for (QString token : lower.split(whitespace(), Qt::SkipEmptyParts)) {
         while (token.startsWith(QLatin1Char('{')))
             token.remove(0, 1);
         while (token.endsWith(QLatin1Char('}')))
             token.chop(1);
-        bool excluded = false;
-        if (token.startsWith(QLatin1Char('-'))) {
-            excluded = true;
-            token.remove(0, 1);
-        } else if (token.startsWith(QLatin1Char('~'))) {
-            token.remove(0, 1);
-        }
-        if (token.isEmpty())
-            continue;
-        if (token.startsWith(kRatingPrefix)) {
-            const QString rating = normalizeRating(QStringView(token).mid(kRatingPrefix.size()));
-            if (!rating.isEmpty())
-                (excluded ? out.excludedRatings : out.askedRatings).insert(rating);
-            continue;
-        }
-        (excluded ? out.excludedTags : out.askedTags).insert(token);
+        const bool alternative = token.startsWith(QLatin1Char('~'));
+        add(alternative ? token.mid(1) : token, alternative);
     }
     return out;
 }
@@ -194,7 +210,7 @@ UpstreamTerms upstreamTerms(const BlacklistList &list, const QString &query,
         }
         // A restriction that leaves this rating out (or a query that asks for other ratings)
         // already excludes it.
-        if (!restriction.isEmpty() || !q.askedRatings.isEmpty())
+        if (!restriction.isEmpty() || q.restrictsRatings)
             continue;
         out.terms.append(QLatin1Char('-') + ratingTerm(rating));
     }

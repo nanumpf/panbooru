@@ -107,7 +107,9 @@ Both lists use the same field:
   the next search; it never reshuffles the positions of a search that is partly reviewed.
 - **The query wins.** A tag the query asks for (`gore`) or a rating the view's rating filter
   selects is not sent as `-tag` for that search, so searching for a blacklisted tag shows its
-  posts instead of returning nothing. A tag the query already excludes is not sent twice.
+  posts instead of returning nothing. A tag the query already excludes is not sent twice. An
+  exclusion or a rating that is only one alternative of an OR group (`{cat ~ -gore}`,
+  `{rating:general ~ cat}`) doesn't hold for every post found, so the blacklist stays on for it.
 - **Blacklist filter**: when the search was sent with blacklisted tags, the filter list has a
   Blacklist row with a switch, and, if pinned, the search bar has an `eye` item (no text). Their
   tooltip lists the tags that were left out, and the ones skipped because the query asks for them.

@@ -79,7 +79,8 @@ public:
     /// query was right (a tag that could not be looked up stays as typed), otherwise the booru is
     /// searched again. Blacklist tags never wait: their stored matches are used (a missing one is
     /// not sent, the reply is checked for both names), unknown ones are sent as typed and looked
-    /// up for later searches (TagMatcher::resolveInBackground).
+    /// up for later searches (TagMatcher::resolveInBackground). One past its age is used too, and
+    /// looked up the same way.
     ///
     /// Data also gains `matched`, an opaque object of what was sent. Given back with the same
     /// search, for another page of the same result, it is used as it is: nothing is read or
