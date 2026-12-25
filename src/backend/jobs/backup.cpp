@@ -17,12 +17,16 @@
 #include <QSqlQuery>
 #include <QTimer>
 #include <QUuid>
+#include <algorithm>
 #include <memory>
 
 namespace panbooru::backend::jobs
 {
 namespace
 {
+/// Set in backup.json when settings.json holds the app's own preferences only.
+constexpr QLatin1String kOwnSettings("ownSettings");
+
 BackupResult failure(const QString &message)
 {
     BackupResult r;
@@ -160,7 +164,9 @@ void BackupService::backup(const QString &destination, QObject *context,
     m_cancel = false;
     backend().setMaintenance(true); // writes are refused from here on
     // Preferences are read here, on the GUI thread; the pool only writes the file.
-    const QJsonObject settings = exportSettings(*m_settings());
+    const std::unique_ptr<QSettings> source = m_settings();
+    source->setFallbacksEnabled(false); // on macOS they are the preferences of the whole system
+    const QJsonObject settings = exportSettings(*source);
 
     auto finish = [this, folder, reply](BackupResult r) {
         r.folder = folder;
@@ -223,7 +229,8 @@ void BackupService::backup(const QString &destination, QObject *context,
                                          {"schemaVersion", store::latestVersion()},
                                          {"createdAt", QDateTime::currentMSecsSinceEpoch()},
                                          {"originals", copied},
-                                         {"bytes", double(bytes)}};
+                                         {"bytes", double(bytes)},
+                                         {kOwnSettings, true}};
                     QFile out(folder + QStringLiteral("/backup.json"));
                     if (!out.open(QIODevice::WriteOnly) ||
                         out.write(QJsonDocument(manifest).toJson()) < 0) {
@@ -288,6 +295,7 @@ BackupResult inspectBackup(const QString &backupFolder)
     info.originals = manifest.value(QStringLiteral("originals")).toInt(-1); // -1: not described
     info.bytes = qint64(manifest.value(QStringLiteral("bytes")).toDouble());
     info.createdAt = qint64(manifest.value(QStringLiteral("createdAt")).toDouble());
+    info.ownSettings = manifest.value(kOwnSettings).toBool();
     return info;
 }
 
@@ -301,6 +309,25 @@ QJsonObject exportSettings(const QSettings &settings)
     }
     return out;
 }
+
+namespace
+{
+/// The app's own keys among `values`, the settings.json of a backup without `kOwnSettings`. The
+/// list holds what the app stored up to then, so later preferences do not belong in it.
+QJsonObject withoutSystemSettings(const QJsonObject &values)
+{
+    static const QStringList own{
+        QStringLiteral("panbooru-"),  QStringLiteral("panbooru."), QStringLiteral("quick/"),
+        QStringLiteral("workspace/"), QStringLiteral("viewer/"),   QStringLiteral("blacklist/"),
+        QStringLiteral("searchDownload/")};
+    QJsonObject out;
+    for (auto it = values.begin(); it != values.end(); ++it) {
+        if (std::ranges::any_of(own, [&](const QString &p) { return it.key().startsWith(p); }))
+            out.insert(it.key(), it.value());
+    }
+    return out;
+}
+} // namespace
 
 void importSettings(QSettings &settings, const QJsonObject &values)
 {
@@ -371,8 +398,12 @@ BackupResult restoreBackup(const QString &backupFolder, const DataPaths &paths, 
         return failure(QStringLiteral("The restored library could not be opened"));
     if (settings) {
         QFile prefs(folder.filePath(QStringLiteral("settings.json")));
-        if (prefs.open(QIODevice::ReadOnly)) // older backups have none
-            importSettings(*settings, QJsonDocument::fromJson(prefs.readAll()).object());
+        if (prefs.open(QIODevice::ReadOnly)) { // older backups have none
+            QJsonObject values = QJsonDocument::fromJson(prefs.readAll()).object();
+            if (!info.ownSettings)
+                values = withoutSystemSettings(values);
+            importSettings(*settings, values);
+        }
     }
     result.ok = true;
     result.folder = backupFolder;

@@ -198,6 +198,56 @@ private slots:
         QCOMPARE(after.value("local/only").toString(), QString("kept"));
     }
 
+    // G144: backups made before then also hold what macOS keeps for every app. Restoring one skips
+    // that, on any system.
+    void restoreSkipsTheSystemsPreferences()
+    {
+        DataDir source;
+        const QString backupFolder = source.dir.path() + "/kept";
+        {
+            auto backend = source.open();
+            QTemporaryDir target;
+            const BackupResult r = runBackup(*backend, target.path());
+            QVERIFY2(r.ok, qPrintable(r.error));
+            QVERIFY(QDir().rename(r.folder, backupFolder));
+        }
+        const QJsonObject own{{"panbooru-row-height", 230},
+                              {"panbooru.volume", "0.5"},
+                              {"quick/advance", "0"},
+                              {"workspace/last", "w"},
+                              {"viewer/notes", false},
+                              {"viewer/favorites/panelWidth", 400},
+                              {"blacklist/collectionsMode", "hide"},
+                              {"searchDownload/template", "%id%"}};
+        QJsonObject all = own;
+        all.insert("AppleLocale", "xx_XX");
+        all.insert("NSUserDictionaryReplacementItems", QJsonArray{"omw"});
+        all.insert("com/apple/sound/beep/volume", 1);
+        all.insert("KeyRepeat", 2);
+        const auto write = [&](const QString &name, const QJsonObject &content) {
+            QFile f(backupFolder + '/' + name);
+            return f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(content).toJson()) > 0;
+        };
+        QVERIFY(write("settings.json", all));
+        QJsonObject description =
+            QJsonDocument::fromJson(readFile(backupFolder + "/backup.json")).object();
+        QVERIFY(description.contains("ownSettings"));
+        description.remove("ownSettings"); // as the app wrote it before
+        QVERIFY(write("backup.json", description));
+
+        DataDir fresh;
+        QTemporaryDir prefs;
+        QSettings after(prefs.path() + "/after.ini", QSettings::IniFormat);
+        const BackupResult restored = restoreBackup(backupFolder, fresh.paths(), &after);
+        QVERIFY2(restored.ok, qPrintable(restored.error));
+        QStringList keys = after.allKeys();
+        keys.sort();
+        QStringList expected = own.keys();
+        expected.sort();
+        QCOMPARE(keys, expected);
+        QCOMPARE(after.value("panbooru-row-height").toInt(), 230);
+    }
+
 #ifdef Q_OS_MACOS
     // G144: a backup holds the app's own preferences, not those macOS keeps for every app
     // (languages, text replacements). Only read here: this app never stored any.

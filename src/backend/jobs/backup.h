@@ -16,9 +16,12 @@
 /// A backup is a folder `Panbooru-backup-<yyyyMMdd-HHmmss>` inside the chosen folder:
 ///   library.sqlite      a consistent copy made with SQLite's `VACUUM INTO`
 ///   originals/<file>    the stored originals, copied byte for byte
-///   backup.json         {format: "panbooru-backup-1", schemaVersion, createdAt, originals, bytes}
+///   backup.json         {format: "panbooru-backup-1", schemaVersion, createdAt, originals, bytes,
+///                       ownSettings: true}
 ///   settings.json       the interface preferences (QSettings: thumbnail size, viewer options,
-///                       shortcuts, ...); restored over the current ones, other keys are kept
+///                       shortcuts, ...); restored over the current ones, other keys are kept.
+///                       Only the app's own: backups without `ownSettings` made on macOS also hold
+///                       the system's preferences, which a restore skips
 /// Derivatives, cover previews, credentials and the cache are not part of it: images are
 /// regenerated lazily and the user re-enters their Gelbooru credentials once.
 ///
@@ -40,6 +43,7 @@ struct BackupResult {
     qint64 bytes = 0;
     int schemaVersion = 0;
     qint64 createdAt = 0;  ///< Backup time (ms since epoch), from its description.
+    bool ownSettings = false; ///< Its settings.json holds the app's own preferences only.
     /// applyPendingRestore: where the previous library was moved. After a failed restore only set
     /// when (part of) it could not be moved back.
     QString replaced;
