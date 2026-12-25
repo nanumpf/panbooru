@@ -1,0 +1,6 @@
+{
+	"header": {
+		"status": -2,
+		"message": "<strong>Search Rate Too High.</strong><br /><br />0 is limited to 4 searches every 30 seconds."
+	}
+}

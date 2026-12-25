@@ -1,0 +1,187 @@
+{
+	"header": {
+		"user_id": "0",
+		"account_type": "1",
+		"short_limit": "4",
+		"long_limit": "100",
+		"long_remaining": 87,
+		"short_remaining": 0,
+		"status": 0,
+		"results_requested": "8",
+		"index": {
+			"25": {
+				"status": 0,
+				"parent_id": 9,
+				"id": 25,
+				"results": 8
+			}
+		},
+		"search_depth": "128",
+		"minimum_similarity": 46.17,
+		"query_image_display": "/userdata/a.jpg.png",
+		"query_image": "a.jpg",
+		"results_returned": 8
+	},
+	"results": [
+		{
+			"header": {
+				"similarity": "92.41",
+				"thumbnail": "https://img3.saucenao.com/booru/a/b/ab_2.jpg",
+				"index_id": 25,
+				"index_name": "Index #25: Gelbooru - ab_2.jpg",
+				"dupes": 0,
+				"hidden": 0
+			},
+			"data": {
+				"ext_urls": [
+					"https://gelbooru.com/index.php?page=post&s=view&id=12438576"
+				],
+				"gelbooru_id": 12438576,
+				"creator": "",
+				"material": "",
+				"characters": "",
+				"source": ""
+			}
+		},
+		{
+			"header": {
+				"similarity": "45.17",
+				"thumbnail": "https://img3.saucenao.com/booru/a/b/ab_2.jpg",
+				"index_id": 25,
+				"index_name": "Index #25: Gelbooru - ab_2.jpg",
+				"dupes": 0,
+				"hidden": 0
+			},
+			"data": {
+				"ext_urls": [
+					"https://gelbooru.com/index.php?page=post&s=view&id=4189462"
+				],
+				"gelbooru_id": 4189462,
+				"creator": "",
+				"material": "",
+				"characters": "",
+				"source": ""
+			}
+		},
+		{
+			"header": {
+				"similarity": "43.83",
+				"thumbnail": "https://img3.saucenao.com/booru/a/b/ab_2.jpg",
+				"index_id": 25,
+				"index_name": "Index #25: Gelbooru - ab_2.jpg",
+				"dupes": 0,
+				"hidden": 0
+			},
+			"data": {
+				"ext_urls": [
+					"https://gelbooru.com/index.php?page=post&s=view&id=11269369"
+				],
+				"gelbooru_id": 11269369,
+				"creator": "",
+				"material": "",
+				"characters": "",
+				"source": ""
+			}
+		},
+		{
+			"header": {
+				"similarity": "43.68",
+				"thumbnail": "https://img3.saucenao.com/booru/a/b/ab_2.jpg",
+				"index_id": 25,
+				"index_name": "Index #25: Gelbooru - ab_2.jpg",
+				"dupes": 0,
+				"hidden": 0
+			},
+			"data": {
+				"ext_urls": [
+					"https://gelbooru.com/index.php?page=post&s=view&id=11269368"
+				],
+				"gelbooru_id": 11269368,
+				"creator": "",
+				"material": "",
+				"characters": "",
+				"source": ""
+			}
+		},
+		{
+			"header": {
+				"similarity": "43.29",
+				"thumbnail": "https://img3.saucenao.com/booru/a/b/ab_2.jpg",
+				"index_id": 25,
+				"index_name": "Index #25: Gelbooru - ab_2.jpg",
+				"dupes": 0,
+				"hidden": 0
+			},
+			"data": {
+				"ext_urls": [
+					"https://gelbooru.com/index.php?page=post&s=view&id=655374"
+				],
+				"gelbooru_id": 655374,
+				"creator": "",
+				"material": "",
+				"characters": "",
+				"source": ""
+			}
+		},
+		{
+			"header": {
+				"similarity": "43.25",
+				"thumbnail": "https://img3.saucenao.com/booru/a/b/ab_2.jpg",
+				"index_id": 25,
+				"index_name": "Index #25: Gelbooru - ab_2.jpg",
+				"dupes": 0,
+				"hidden": 0
+			},
+			"data": {
+				"ext_urls": [
+					"https://gelbooru.com/index.php?page=post&s=view&id=4703255"
+				],
+				"gelbooru_id": 4703255,
+				"creator": "",
+				"material": "",
+				"characters": "",
+				"source": ""
+			}
+		},
+		{
+			"header": {
+				"similarity": "42.93",
+				"thumbnail": "https://img3.saucenao.com/booru/a/b/ab_2.jpg",
+				"index_id": 25,
+				"index_name": "Index #25: Gelbooru - ab_2.jpg",
+				"dupes": 0,
+				"hidden": 0
+			},
+			"data": {
+				"ext_urls": [
+					"https://gelbooru.com/index.php?page=post&s=view&id=11269372"
+				],
+				"gelbooru_id": 11269372,
+				"creator": "",
+				"material": "",
+				"characters": "",
+				"source": ""
+			}
+		},
+		{
+			"header": {
+				"similarity": "42.74",
+				"thumbnail": "https://img3.saucenao.com/booru/a/b/ab_2.jpg",
+				"index_id": 25,
+				"index_name": "Index #25: Gelbooru - ab_2.jpg",
+				"dupes": 0,
+				"hidden": 0
+			},
+			"data": {
+				"ext_urls": [
+					"https://gelbooru.com/index.php?page=post&s=view&id=11269370"
+				],
+				"gelbooru_id": 11269370,
+				"creator": "",
+				"material": "",
+				"characters": "",
+				"source": ""
+			}
+		}
+	]
+}

@@ -1,0 +1,6 @@
+{
+	"header": {
+		"status": -2,
+		"message": "<strong>Daily Search Limit Exceeded.</strong><br /><br />0 is limited to 100 searches every 24 hours."
+	}
+}
