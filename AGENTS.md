@@ -48,8 +48,8 @@ Arguments after `--` go to ctest: `tools/dev/check dev -- -R '^albums$'`. The pa
 
 GitHub CI (`.github/workflows/ci.yml`): the owner's pushes to `native` and `ci/**` build Linux on the owner's
 own runner, in a fresh container that refuses every other job; macOS and all pull requests run on GitHub's
-machines. If the Linux job stays queued, that runner is off: `gh workflow run ci.yml --ref <branch> -f
-github_runners=true` uses GitHub's instead.
+machines. If the Linux job stays queued, that runner is off: the owner can start `ci` by hand on
+GitHub (Actions, ci, Run workflow) with "Use GitHub's runners only". Agents' logins may not start it.
 
 The dev preset builds with `-Wall -Wextra -Wpedantic -Werror`. The `asan` preset (AddressSanitizer
 and UBSan) builds into `build/asan`: `cmake --preset asan && cmake --build --preset asan && ctest
