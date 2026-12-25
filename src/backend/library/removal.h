@@ -24,7 +24,7 @@ namespace panbooru::backend::library
 /// a failed commit the rows still name the files. Do so on the database thread: a removal can hold
 /// thousands of files.
 
-constexpr qint64 kRemovalHoldMs = 60'000;
+constexpr qint64 kRemovalHoldMs = 60'000; ///< Without the time a backup runs (`extendRemovals`).
 
 struct HeldMembership {
     QString itemId;
@@ -40,6 +40,10 @@ QString openRemoval(QSqlDatabase &db, qint64 now);
 /// Drops removals whose hold ended and purges items nothing references any more. Returns files to
 /// release, none when the purge could not be stored. Runs in its own transaction.
 QStringList expireRemovals(QSqlDatabase &db, qint64 now);
+
+/// A backup that refused every undo ran from `since` to `now`: the removal that was open then is held
+/// for that much longer.
+void extendRemovals(QSqlDatabase &db, qint64 since, qint64 now);
 
 /// Records `entries` as THE open removal (replacing the previous one). `album`: the row of a
 /// deleted album (column -> value), put back first on undo. `actionId`: the removal's id (empty: a

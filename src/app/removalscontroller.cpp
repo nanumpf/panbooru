@@ -22,12 +22,18 @@ RemovalsController::RemovalsController(panbooru::backend::Backend *backend, QObj
 void RemovalsController::backendChanged()
 {
     // Removals and undos announce themselves as favorite, album or item changes.
-    if (backend::Backend *be = appBackend())
+    if (backend::Backend *be = appBackend()) {
         connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
             if (kind == QLatin1String("favorites") || kind == QLatin1String("albums")
                 || kind == QLatin1String("items"))
                 m_refresh.start();
         });
+        // Its time to undo goes on after a backup, also when it seemed over during that.
+        connect(be, &backend::Backend::maintenanceChanged, this, [this](bool on) {
+            if (!on)
+                m_refresh.start();
+        });
+    }
     m_refresh.start();
 }
 
