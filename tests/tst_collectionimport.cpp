@@ -362,6 +362,53 @@ private slots:
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 45);
     }
 
+    // G21: a site whose XML writes General as `q` has such posts' ratings read from the same page
+    // as JSON. Switched off between the two, the page must not be saved with `q` read as
+    // Questionable; once the booru is back, the import ends with every post rated General.
+    void switchedOffMidImportKeepsRatingsRight()
+    {
+        DataDir data;
+        auto backend = data.open();
+        panbooru::core::BooruProfile site;
+        for (const auto &profile : panbooru::core::knownBoorus())
+            if (profile.id == QLatin1String("safebooru.org"))
+                site = profile;
+        site.jsonRatings = true; // as measured when it is added in Settings
+        QVERIFY(runOn(*backend, &BooruRegistry::add, site, QByteArray()).ok);
+        FakeFetcher *fake = install(*backend, [](const QUrlQuery &q) -> std::optional<QByteArray> {
+            const int from = q.queryItemValue("pid").toInt() * 20;
+            QList<QByteArray> xml;
+            QJsonArray json;
+            for (int i = from; i < qMin(from + 20, 45); ++i) {
+                xml << booruPostXml("safebooru.org", 1000 + i, "q");
+                json << QJsonObject{{"id", 1000 + i}, {"rating", "general"}};
+            }
+            return q.hasQueryItem("json") ? QJsonDocument(json).toJson() : booruPostsXml(45, xml);
+        });
+        fake->hold = true;
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("booru", "safebooru.org");
+        const QString id = create(*backend, body);
+        QTRY_COMPARE(fake->pending.size(), 1);
+        QVERIFY(!fake->requests.first().hasQueryItem("json")); // page 0's XML is out
+        QVERIFY(runOn(*backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);
+        fake->hold = false;
+        fake->flush();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("failed"), 10000);
+
+        QVERIFY(runOn(*backend, &BooruRegistry::setEnabled, QString("safebooru.org"), true).ok);
+        QVERIFY(svc::importAction(*backend, id, "retry").ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 45);
+        QCOMPARE(scalar(*backend,
+                        "select group_concat(n, ', ') from (select json_extract(p.snapshot, "
+                        "'$.rating') || ' ' || count(*) as n from saved_items i "
+                        "join post_snapshots p on p.id = i.snapshot_id group by "
+                        "json_extract(p.snapshot, '$.rating') order by n)")
+                     .toString(),
+                 QString("general 45"));
+    }
+
     // At launch a booru's keys are read after the imports resume: a recovered import on a booru
     // that needs them waits for them instead of failing.
     void recoveredImportWaitsForPendingKeys()

@@ -338,9 +338,7 @@ void BooruRegistry::publish()
 {
     pushDestinations();
     QStringList keys;
-    for (const Entry &e : m_entries) {
-        if (!e.enabled)
-            continue;
+    for (const Entry &e : m_entries) { // switched off too: Settings shows whether it has a key
         const BooruSecretKeys k = secretKeys(e.profile.id);
         keys << k.userId << k.apiKey << k.validated;
     }
@@ -356,8 +354,6 @@ void BooruRegistry::watchPendingKeys()
     SecretStore &secrets = backend().secrets();
     QStringList pending;
     for (const Entry &e : std::as_const(m_entries)) {
-        if (!e.enabled)
-            continue;
         const BooruSecretKeys k = secretKeys(e.profile.id);
         for (const QString &key : {k.userId, k.apiKey})
             if (secrets.pending(key))

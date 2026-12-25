@@ -487,6 +487,39 @@ private:
     QStringList m_opened;
     Saves m_saves;
 
+    // ---- Settings' Boorus section ----
+
+    /// Settings' Boorus section in a window of its own, with TBIB added.
+    QQuickItem *boorusSectionWithTbib()
+    {
+        waitForBoorus(*m_backend);
+        if (!runOn(*m_backend, &panbooru::backend::BooruRegistry::add, known("tbib.org"),
+                   QByteArray())
+                 .ok)
+            qFatal("tbib.org not added");
+        QObject *root = make("Window { width: 800; height: 1200; visible: true\n"
+                             "BoorusSection { objectName: 'section'; width: 760 } }");
+        if (!QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(root)))
+            qFatal("not exposed");
+        return root->findChild<QQuickItem *>("section");
+    }
+    void removeTbib()
+    {
+        m_made.clear();
+        runOn(*m_backend, &panbooru::backend::BooruRegistry::remove, QString("tbib.org"));
+    }
+    /// The shown text fields whose hint is `placeholder`, in tree order.
+    static QList<QQuickItem *> fields(QQuickItem *root, const char *placeholder)
+    {
+        QList<QQuickItem *> out;
+        collect(root, [&](QQuickItem *i) {
+            if (i->isVisible() && i->inherits("QQuickTextField") &&
+                i->property("placeholderText").toString() == QLatin1String(placeholder))
+                out << i;
+        });
+        return out;
+    }
+
 private slots:
     void initTestCase()
     {
@@ -1563,6 +1596,134 @@ private slots:
         QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::remove,
                       QString("tbib.org"))
                     .ok);
+    }
+
+    // G16: switching one booru off must not empty the key being typed for another.
+    void typedKeySurvivesAnotherBoorusChange()
+    {
+        QQuickItem *section = boorusSectionWithTbib();
+        const auto tidy = qScopeGuard([this] { removeTbib(); });
+        QCOMPARE(fields(section, "API key").size(), 1); // Gelbooru's
+        QQuickItem *key = fields(section, "API key").first();
+        key->forceActiveFocus();
+        for (char ch : QByteArray("half"))
+            QTest::keyClick(section->window(), ch);
+        QCOMPARE(key->property("text").toString(), QString("half"));
+        QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::setEnabled,
+                      QString("tbib.org"), false).ok);
+        QCOMPARE(fields(section, "API key").size(), 1);
+        QCOMPARE(fields(section, "API key").first()->property("text").toString(), QString("half"));
+    }
+
+    // G16: a booru's open details stay open when it is switched off.
+    void openDetailsSurviveABooruChange()
+    {
+        QQuickItem *section = boorusSectionWithTbib();
+        const auto tidy = qScopeGuard([this] { removeTbib(); });
+        const auto disclosures = shown(section, "booruDisclosure");
+        QCOMPARE(disclosures.size(), 2);
+        QVERIFY(!shownTexts(section).contains("Remove"));
+        click(disclosures.at(1));
+        QTRY_VERIFY(shownTexts(section).contains("Remove"));
+        QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::setEnabled,
+                      QString("tbib.org"), false).ok);
+        QVERIFY(shownTexts(section).contains("Remove"));
+    }
+
+    // G17: the line the site shows, pasted into the add form's User ID, fills both fields as it
+    // does for a booru's stored key, so the API key does not stand there readable.
+    void pastedCredentialLineFillsTheAddFormsFields()
+    {
+        QObject *root = make("Window { width: 800; height: 1200; visible: true\n"
+                             "BoorusSection { objectName: 'section'; width: 760 } }");
+        auto *window = qobject_cast<QQuickWindow *>(root);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *section = root->findChild<QQuickItem *>("section");
+        auto *controller = m_engine->singletonInstance<BoorusController *>("Panbooru",
+                                                                          "BoorusController");
+        emit controller->keyRequired();
+        QCOMPARE(fields(section, "API key").size(), 2); // Gelbooru's, then the add form's
+        QQuickItem *user = fields(section, "User ID").last();
+        QQuickItem *key = fields(section, "API key").last();
+        user->forceActiveFocus();
+        QGuiApplication::clipboard()->setText("&api_key=KEY1&user_id=42");
+        QTest::keySequence(window, QKeySequence::Paste);
+        QTRY_VERIFY(!user->property("text").toString().isEmpty());
+        QCOMPARE(user->property("text").toString(), QString("42"));
+        QCOMPARE(key->property("text").toString(), QString("KEY1"));
+    }
+
+    // G17: the paste only fills the add form; adding the booru takes a press of Add.
+    void pastedCredentialLineDoesNotStartTheAdd()
+    {
+        QObject *root = make("Window { width: 800; height: 1200; visible: true\n"
+                             "BoorusSection { objectName: 'section'; width: 760 } }");
+        QVERIFY(QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(root)));
+        auto *section = root->findChild<QQuickItem *>("section");
+        auto *controller = m_engine->singletonInstance<BoorusController *>("Panbooru",
+                                                                          "BoorusController");
+        fields(section, "Booru address").first()->setProperty("text", "localhost");
+        emit controller->keyRequired();
+        QSignalSpy busy(controller, &BoorusController::busyChanged);
+        fields(section, "User ID").last()->setProperty("text", "&api_key=KEY1&user_id=42");
+        QCOMPARE(fields(section, "User ID").last()->property("text").toString(), QString("42"));
+        QTest::qWait(50);
+        QCOMPARE(busy.size(), 0);
+        // Half of the line fills nothing and is said so.
+        fields(section, "User ID").last()->setProperty("text", "&api_key=KEY2");
+        QVERIFY(shownTexts(section).join('\n').contains("Paste the whole"));
+        QCOMPARE(fields(section, "API key").last()->property("text").toString(), QString("KEY1"));
+    }
+
+    // G24: a switched-off booru can't check a key, so its fields wait, with what was typed.
+    void keyFieldsOfASwitchedOffBooruWait()
+    {
+        waitForBoorus(*m_backend);
+        QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::add, known("rule34.xxx"),
+                      QByteArray()).ok);
+        const auto tidy = qScopeGuard([this] {
+            m_made.clear();
+            runOn(*m_backend, &panbooru::backend::BooruRegistry::remove, QString("rule34.xxx"));
+        });
+        QObject *root = make("Window { width: 800; height: 1200; visible: true\n"
+                             "BoorusSection { objectName: 'section'; width: 760 } }");
+        QVERIFY(QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(root)));
+        auto *section = root->findChild<QQuickItem *>("section");
+        click(shown(section, "booruDisclosure").at(1));
+        QTRY_COMPARE(fields(section, "API key").size(), 2);
+        QQuickItem *key = fields(section, "API key").last();
+        key->setProperty("text", "half");
+        QVERIFY(key->isEnabled());
+        const auto setEnabled = [this](bool on) {
+            return runOn(*m_backend, &panbooru::backend::BooruRegistry::setEnabled,
+                         QString("rule34.xxx"), on).ok;
+        };
+        QVERIFY(setEnabled(false));
+        QVERIFY(!key->isEnabled());
+        QVERIFY(fields(section, "API key").first()->isEnabled()); // Gelbooru's
+        QVERIFY(setEnabled(true));
+        QVERIFY(key->isEnabled());
+        QCOMPARE(key->property("text").toString(), QString("half"));
+    }
+
+    // G16: rows are added and removed by booru, so a removal leaves the others as they are.
+    void removedBooruLeavesOtherRowsAlone()
+    {
+        QQuickItem *section = boorusSectionWithTbib();
+        QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::add, known("xbooru.com"),
+                      QByteArray()).ok);
+        const auto tidy = qScopeGuard([this] {
+            m_made.clear();
+            runOn(*m_backend, &panbooru::backend::BooruRegistry::remove, QString("xbooru.com"));
+        });
+        QTRY_COMPARE(shown(section, "booruDisclosure").size(), 3);
+        click(shown(section, "booruDisclosure").at(2));
+        QTRY_VERIFY(shownTexts(section).contains("Remove"));
+        QVERIFY(runOn(*m_backend, &panbooru::backend::BooruRegistry::remove,
+                      QString("tbib.org")).ok);
+        QTRY_COMPARE(shown(section, "booruDisclosure").size(), 2);
+        QVERIFY(shownTexts(section).contains("Remove"));
+        QVERIFY(shownTexts(section).contains(known("xbooru.com").name));
     }
 
     // ---- the copy a tile acts on ----

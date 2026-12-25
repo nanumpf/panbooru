@@ -141,6 +141,7 @@ struct FakeBooru {
     bool needsKey = false;           ///< answers <error> without kUser/kKey
     QByteArray postsBody;            ///< replaces the 20 posts when set
     int postsStatus = 200;           ///< the 20 posts' status, `postsBody` its body
+    bool holdPosts = false;          ///< the 20 posts wait for the server's `release`
     int postsDelayMs = 0;
     int countStatus = 200; ///< `tags=sky`
     FakeResponse icon = iconResponse(pngIcon(64));
@@ -188,6 +189,7 @@ struct FakeBooru {
                                      : postsBody);
             r.status = postsStatus;
             r.delayMs = postsDelayMs;
+            r.hold = holdPosts;
             return r;
         }
         const auto some = [](qint64 count) {
@@ -865,6 +867,58 @@ private slots:
         QCOMPARE(
             s.tb.run(&SourceService::validateSettingsOn, QString("nowhere.net"), kUser, kKey).code,
             QString("NOT_FOUND"));
+    }
+
+    // G15: a key check still out when its booru is removed must not put the key back into the
+    // keychain: nothing in the app could delete it from there any more.
+    void removedBooruKeepsNoKeyFromACheckStillOut()
+    {
+        Setup s({"api.rule34.xxx", "rule34.xxx"});
+        s.site.needsKey = true;
+        QVERIFY(s.add("rule34.xxx", kUser, kKey).ok);
+        s.site.holdPosts = true;
+        std::optional<Result> checked;
+        s.tb.svc<SourceService>()->validateSettingsOn(
+            "rule34.xxx", kUser, kKey, Reply([&](const Result &r) { checked = r; }));
+        QTRY_COMPARE(s.server.held(), 1);
+        QVERIFY(s.tb.run(&BooruRegistry::remove, QString("rule34.xxx")).ok);
+        const BooruSecretKeys keys = secretKeys("rule34.xxx");
+        QCOMPARE(s.secret(keys.apiKey), QString());
+        s.server.release(); // the site accepts the key
+        QTRY_VERIFY(checked);
+        QVERIFY(!s.entry("rule34.xxx"));
+        QCOMPARE(s.secret(keys.userId), QString());
+        QCOMPARE(s.secret(keys.apiKey), QString());
+        QCOMPARE(s.secret(keys.validated), QString());
+    }
+
+    // G24: a switched-off booru gets media requests only, so its key can't be checked. That is
+    // said, not that the site "could not be reached".
+    void keyCheckOfASwitchedOffBooruDoesNotBlameTheSite()
+    {
+        Setup s({"api.rule34.xxx", "rule34.xxx"});
+        s.site.needsKey = true;
+        QVERIFY(s.add("rule34.xxx", kUser, kKey).ok);
+        QVERIFY(s.tb.run(&BooruRegistry::setEnabled, QString("rule34.xxx"), false).ok);
+        const Result r =
+            s.tb.run(&SourceService::validateSettingsOn, QString("rule34.xxx"), kUser, kKey);
+        QCOMPARE(r.code, QString("BOORU_UNAVAILABLE"));
+        QCOMPARE(r.message, QString("Rule34.xxx is switched off"));
+    }
+
+    // G21: a key check of a booru whose ratings come from the JSON page needs only the first page
+    // (its client is gone by the time that one arrives).
+    void keyCheckOnABooruWithJsonRatings()
+    {
+        Setup s({"mybooru.net"});
+        s.site.generalAsQ = true;
+        QVERIFY(s.add("mybooru.net").ok);
+        QVERIFY(s.entry("mybooru.net")->profile.jsonRatings);
+        s.site.postsBody = posts(1, {post(1, "q", "tree")});
+        const Result r =
+            s.tb.run(&SourceService::validateSettingsOn, QString("mybooru.net"), kUser, kKey);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(s.secret(secretKeys("mybooru.net").apiKey), kKey);
     }
 
     // ---- an icon fetched later (Gelbooru's, or one missing since the add) ----

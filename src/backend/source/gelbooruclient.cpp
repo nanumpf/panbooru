@@ -43,8 +43,10 @@ Credentials GelbooruClient::storedCredentials() const
 {
     const BooruSecretKeys keys = secretKeys(m_profile.id);
     Credentials c;
-    c.userId = m_backend.secrets().get(keys.userId);
-    c.apiKey = m_backend.secrets().get(keys.apiKey);
+    do { // again when new credentials came in between the two reads
+        c.userId = m_backend.secrets().get(keys.userId);
+        c.apiKey = m_backend.secrets().get(keys.apiKey);
+    } while (c.isComplete() && m_backend.secrets().get(keys.userId) != c.userId);
     return c;
 }
 
@@ -237,16 +239,22 @@ void GelbooruClient::send(const Params &params, Format format, QObject *context,
         return;
     }
     // This booru's XML writes General as `q`: such posts' ratings come from the same page as
-    // JSON. Without that answer nothing is delivered, so a General post is never taken for a
-    // Questionable one for lack of it, nor the other way round.
+    // JSON. Without that answer (also when this client is gone by then: the booru was switched
+    // off) nothing is delivered, so a General post is never taken for a Questionable one for
+    // lack of it, nor the other way round.
     QUrl jsonUrl = url;
     jsonUrl.setQuery(url.query(QUrl::FullyEncoded) + QStringLiteral("&json=1"), QUrl::StrictMode);
     QPointer<GelbooruClient> self(this);
     fetch(
         url, format, context,
         [self, jsonUrl, context, maxBytes, done = std::move(done)](UpstreamResult xml) mutable {
-            if (!self || !xml.ok || !hasUnclearRating(xml.json))
+            if (!xml.ok || !hasUnclearRating(xml.json))
                 return done(std::move(xml));
+            if (!self) {
+                UpstreamResult gone;
+                gone.reason = UpstreamResult::Reason::Unavailable;
+                return done(std::move(gone));
+            }
             self->fetch(
                 jsonUrl, Format::Json, context,
                 [xml = std::move(xml), done = std::move(done)](UpstreamResult json) mutable {

@@ -3,6 +3,9 @@
 #include "fakehttpserver.h"
 
 #include <QEventLoop>
+#include <QLocale>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest>
@@ -409,6 +412,25 @@ private slots:
         QCOMPARE(server.requests().size(), 1);
     }
 
+    // G23: servers may give Retry-After as an HTTP date (RFC 9110), which always ends in "GMT".
+    void retryAfterAsAnHttpDateIsKept()
+    {
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse r;
+            r.status = 429;
+            const QDateTime until = QDateTime::currentDateTimeUtc().addSecs(60);
+            r.add("Retry-After",
+                  QLocale::c().toString(until, "ddd, dd MMM yyyy hh:mm:ss").toLatin1() + " GMT");
+            return r;
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        const FetchResult r = run(f, kApi);
+        QCOMPARE(r.errorCode, QString("RATE_LIMITED"));
+        QVERIFY2(r.retryAfterMs > 50000 && r.retryAfterMs <= 60000,
+                 qPrintable(QString("waits %1 ms").arg(r.retryAfterMs)));
+    }
+
     void fiveHundredBacksOffExponentially()
     {
         FakeHttpServer server([&](const FakeRequest &) {
@@ -584,6 +606,50 @@ private slots:
         for (const auto &abort : aborts)
             abort();
         QTRY_COMPARE(f.testRangedRequests(), (QList<int>{0, 0}));
+    }
+
+    // G22: a connection opened ahead asks for one byte. A server without range support answers
+    // with the whole file, which must not be downloaded a second time for nothing.
+    void warmUpDoesNotDownloadTheWholeFile()
+    {
+        constexpr qint64 kFile = 64 * 1024 * 1024;
+        const QByteArray block(256 * 1024, 'x');
+        qint64 warmSent = 0;
+        bool warmAsked = false, warmClosed = false;
+        QTcpServer server; // answers `Range` with 200 and the file, at the client's pace
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            QTcpSocket *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                const QByteArray head = socket->readAll().toLower();
+                if (!head.contains("range: bytes=0-0\r\n"))
+                    return; // the part of the video itself: left unanswered
+                warmAsked = true;
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: " +
+                              QByteArray::number(kFile) + "\r\n\r\n");
+                const auto more = [&, socket] {
+                    while (warmSent < kFile && socket->bytesToWrite() < block.size()) {
+                        socket->write(block);
+                        warmSent += block.size();
+                    }
+                };
+                connect(socket, &QTcpSocket::bytesWritten, socket, more);
+                connect(socket, &QTcpSocket::disconnected, socket, [&] { warmClosed = true; });
+                more();
+            });
+        });
+        GelbooruFetcher f;
+        f.setTestHostOverride("img3.gelbooru.com",
+                              QUrl(QString("http://127.0.0.1:%1").arg(server.serverPort())));
+        QObject context;
+        const auto abort = f.fetchRange(kMedia, FetchKind::Media, 0, 1000, 60000, &context,
+                                        [](const auto &) {}, [](const FetchResult &) {});
+        QTRY_VERIFY(warmAsked);
+        // Over once the file went out or the client hung up (or stopped reading).
+        (void)QTest::qWaitFor([&] { return warmSent >= kFile || warmClosed; }, 10000);
+        abort();
+        QVERIFY2(warmSent < kFile / 2, qPrintable(QString("%1 MB of a %2 MB file sent for one byte")
+                                                      .arg(warmSent >> 20).arg(kFile >> 20)));
     }
 
     // The destination is opened on the first data; a successful empty body still leaves a file.
