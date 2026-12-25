@@ -118,8 +118,15 @@ same library as the main dev app, so only one of the two can run at a time.
 Several agents often work at the same time. In the shared checkout, `tools/dev/reload` builds only
 the app, so another agent's unfinished test does not block it; an unfinished change of theirs under
 `src/` still can. Then wait or say so; never edit or revert their files. For a larger or longer
-change, work in a git worktree on its own branch off `native`, and merge it back when done. A
-worktree has its own `build/`, and `tools/dev/reload` there runs its own dev app on its own library
+change, work in a git worktree on its own branch off `native`, and merge it back when done. In T3 Code,
+move the thread into its worktree with `t3_worktree_handoff` (`baseRef: "native"`, `startFromOrigin:
+false`, since local `native` is often ahead of the remote; call it last in the turn), not with `git
+worktree add` or another tool: the sidebar shows each thread's branch, and it stays on `native` for a
+worktree T3 Code didn't make. A thread that already has a worktree stays in it. Subagents don't hand
+off; a separate thread or delegate gets its worktree when it is launched. Outside T3 Code, use `git
+worktree add`.
+
+A worktree has its own `build/`, and `tools/dev/reload` there runs its own dev app on its own library
 (`build/dev/dev-data`, cloned copy-on-write from the main library on first launch by
 `tools/dev/worktree-data`), next to the main dev app: one process may open a library at a time.
 Delete `build/dev/dev-data` for a fresh copy. A worktree's debug build carries the worktree's folder name in
