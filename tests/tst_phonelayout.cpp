@@ -1234,8 +1234,20 @@ private slots:
         scene.tap(button(scene, "New workspace"));
         QTRY_VERIFY(button(scene, "Create"));
         QTest::qWait(300); // until it takes keys
-        QTest::keyClick(scene.window(), Qt::Key_Back);
+        // Whether the app took the key: otherwise Android sends the app to the background.
+        const auto taken = [&](QEvent::Type type) {
+            QKeyEvent event(type, Qt::Key_Back, Qt::NoModifier);
+            QCoreApplication::sendEvent(scene.window(), &event);
+            return event.isAccepted();
+        };
+        QVERIFY(taken(QEvent::KeyPress));
+        QVERIFY(taken(QEvent::KeyRelease));
         QTRY_VERIFY2_WITH_TIMEOUT(!button(scene, "Create"), "Back left the dialog open", 2000);
+        QVERIFY(label(scene, "Choose a workspace"));
+        QVERIFY(!scene.window()->property("ready").toBool());
+        // The picker itself stays.
+        QTest::keyClick(scene.window(), Qt::Key_Back);
+        QTest::qWait(300);
         QVERIFY(label(scene, "Choose a workspace"));
         QVERIFY(!scene.window()->property("ready").toBool());
     }
