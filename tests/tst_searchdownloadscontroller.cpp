@@ -164,6 +164,8 @@ private slots:
         const QVariantMap r = c.previewNames("{id}.{ext}", picks);
         QVERIFY(r.value("ok").toBool());
         QCOMPARE(r.value("names").toStringList(), QStringList({"12.webm", "11.jpg"}));
+        for (const char *field : {"md5", "rating", "score", "width", "height"})
+            QVERIFY2(picks.first().toMap().contains(field), field);
     }
 
     void viewRequestCarriesTheViewsFilters()

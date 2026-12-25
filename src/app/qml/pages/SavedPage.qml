@@ -11,7 +11,7 @@ Item {
     property var params: ({})
 
     property var searches: []
-    property var previews: ({})          // id -> [{itemId, src, available, tags}]
+    property var previews: ({})          // id -> [{itemId, src, available, tags, ...}] (loadPreview)
     property bool loaded: false
     property string errorText: ""
     property string filter: ""

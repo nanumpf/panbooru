@@ -196,13 +196,20 @@ void SavedSearchesController::loadPreview(const QString &query, const QStringLis
                              continue;
                          seen.append(id);
                          const QString ref = p.value("mediaRef").toString();
-                         picks.append(QVariantMap{
+                         QVariantMap pick{
                              {"itemId", id},
                              {"src", ref.isEmpty() ? QVariant()
                                                    : QVariant(QStringLiteral("/api/media/") + ref
                                                               + QStringLiteral("?recipe=thumb"))},
                              {"available", !ref.isEmpty()},
-                             {"tags", p.value("tags").toArray().toVariantList()}});
+                             {"tags", p.value("tags").toArray().toVariantList()}};
+                         // What the download sheet's example file names are made of.
+                         for (const char *key :
+                              {"id", "mediaType", "md5", "rating", "score", "width", "height"})
+                             if (p.contains(QLatin1String(key)))
+                                 pick.insert(QLatin1String(key),
+                                             p.value(QLatin1String(key)).toVariant());
+                         picks.append(pick);
                      }
                  }
                  done(picks);
