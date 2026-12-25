@@ -1,6 +1,7 @@
 #include "apibridge.h"
 #include "appcontext.h"
 #include "backend/backend.h"
+#include "steadymotion.h"
 
 #include <QtTest>
 
@@ -1133,6 +1134,7 @@ private slots:
     // a pick and after a tick.
     void pickingABooruLeavesTheField()
     {
+        const SteadyMotion steady;
         NEEDS_MOTION();
         for (const bool pinned : {true, false}) {
             pin(pinned ? QStringList{"booru", "posted"} : QStringList{"posted"});
@@ -2255,6 +2257,7 @@ private slots:
 
     void barItemLeavesWithoutAJump()
     {
+        const SteadyMotion steady;
         NEEDS_MOTION();
         QQuickItem *r = row();
         r->setProperty("resultTotal", 42);
@@ -2291,6 +2294,7 @@ private slots:
 
     void barItemEntersFromZero()
     {
+        const SteadyMotion steady;
         NEEDS_MOTION();
         QQuickItem *r = row();
         QVERIFY(drawn(r));
@@ -2346,6 +2350,7 @@ private slots:
     // The query keeps its 120 px while an item goes; the count comes when there is room for it.
     void countWaitsForTheLeavingItem()
     {
+        const SteadyMotion steady;
         NEEDS_MOTION();
         QQuickItem *r = row();
         r->setProperty("resultTotal", 42);
@@ -2445,6 +2450,7 @@ private slots:
 
     void sectionAnimatesAsOne()
     {
+        const SteadyMotion steady;
         NEEDS_MOTION();
         QQuickItem *r = row();
         QQuickItem *list = one(openList(r), "filterListContent");
@@ -2508,6 +2514,7 @@ private slots:
     // One section closes while the other opens, and the panel goes straight to its new height.
     void switchingSectionsIsOneMovement()
     {
+        const SteadyMotion steady;
         NEEDS_MOTION();
         QQuickItem *r = row();
         r->setProperty("boorus", twoBoorus());
@@ -2532,6 +2539,7 @@ private slots:
     // A closing section looks as it did open, and nothing in it can be used any more.
     void closingSectionKeepsItsLook()
     {
+        const SteadyMotion steady;
         NEEDS_MOTION();
         QQuickItem *r = row();
         r->setProperty("boorus", twoBoorus());
@@ -2604,6 +2612,7 @@ private slots:
     // Nor does what else fades out turn pale first.
     void closingPopoverKeepsItsLook()
     {
+        const SteadyMotion steady;
         NEEDS_MOTION();
         pin({"posted"});
         QQuickItem *r = row();
@@ -2629,6 +2638,7 @@ private slots:
     // Toggled with the mouse, the header's hover fill and the box fade into each other.
     void hoverFillFadesIntoTheBox()
     {
+        const SteadyMotion steady;
         NEEDS_MOTION();
         QQuickItem *r = row();
         QQuickItem *list = openList(r);
@@ -2951,6 +2961,7 @@ private slots:
     // In a low window the rows scroll along with the section, without a step either way.
     void sectionGlidesInALowWindow()
     {
+        const SteadyMotion steady;
         NEEDS_MOTION();
         QQuickItem *r = row();
         r->setProperty("blacklistState", "on");
@@ -3000,6 +3011,7 @@ private slots:
 
     void searchButtonSlidesIn()
     {
+        const SteadyMotion steady;
         NEEDS_MOTION();
         QQuickItem *r = row();
         QQuickItem *list = one(openList(r), "filterListContent");
@@ -3048,6 +3060,7 @@ private slots:
 
     void livelyPopoversGrowFromTheOpener()
     {
+        const SteadyMotion steady;
         NEEDS_MOTION();
         pin({"rating", "media", "posted", "order", "booru"});
         QQuickItem *r = row();
@@ -3142,6 +3155,7 @@ private slots:
 
     void reducedMotionIsInstant()
     {
+        const SteadyMotion steady;
         QQuickItem *r = listRow();
         QVERIFY(drawn(r));
         QObject *pop = popup(r, "filterList");

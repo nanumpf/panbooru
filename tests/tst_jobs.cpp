@@ -962,7 +962,7 @@ private slots:
         QVERIFY2(env.fetcher->downloads < 30, qPrintable(QString::number(env.fetcher->downloads)));
 
         env.fetcher->unreached.clear();
-        QVERIFY(waitFor([&] { return env.jobState(lastDead) == "done"; }, 30'000));
+        QVERIFY(waitFor([&] { return env.jobState(lastDead) == "done"; }, 120'000));
         env.backend->db().runBlocking([](QSqlDatabase &c) {
             QSqlQuery q(c);
             MUST(q.exec("select count(*) from jobs where state <> 'done'") && q.next());

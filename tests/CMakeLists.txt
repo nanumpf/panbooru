@@ -94,3 +94,9 @@ add_dependencies(tst_startup panbooru)
 # machine they need it to themselves: CI runs them one at a time, after the others.
 set_tests_properties(boorumenu phonelayout phoneviewer searchbar videoplayback viewerflight
                      PROPERTIES LABELS realtime)
+
+# The clock of Qt's animations (tests/steadymotion.h) is private.
+set(QT_NO_PRIVATE_MODULE_WARNING ON)
+find_package(Qt6 REQUIRED COMPONENTS CorePrivate)
+target_link_libraries(tst_phonelayout PRIVATE Qt6::CorePrivate)
+target_link_libraries(tst_searchbar PRIVATE Qt6::CorePrivate)

@@ -56,6 +56,21 @@ inline void waitForBoorus(panbooru::backend::Backend &backend)
         qFatal("booru registry did not load");
 }
 
+/// Waits until lookups asked for before have read what they need from the database (some read a few
+/// times in a row) and are queued or sent.
+inline void waitForReads(panbooru::backend::Backend &backend)
+{
+    for (int i = 0; i < 6; ++i) {
+        bool done = false;
+        backend.db().read([](QSqlDatabase &) {}, qApp, [&done] { done = true; });
+        QDeadlineTimer deadline(10000);
+        while (!done && !deadline.hasExpired())
+            QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 5);
+        if (!done)
+            qFatal("the database did not answer");
+    }
+}
+
 /// A Backend over a temp data dir with all installed services. For service tests.
 struct TestBackend {
     QTemporaryDir dir;

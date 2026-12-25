@@ -2686,8 +2686,8 @@ private slots:
         bool called = false;
         source->lookupTagsOn("safebooru.org", {"x"}, caller,
                              [&](SourceService::TagsResult) { called = true; });
-        QTest::qWait(100); // "x" waits behind the four out
-        QCOMPARE(server.requests().size(), 4);
+        waitForReads(*tb.backend); // "x" waits behind the four out
+        QTRY_COMPARE(server.requests().size(), 4);
         delete caller;
         QTRY_VERIFY(busyDone);
         QTest::qWait(100);

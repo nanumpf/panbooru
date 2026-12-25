@@ -146,8 +146,7 @@ private slots:
         // The switch alone must refresh the bar (nothing else is signalled in the app).
         const int before = updated.count();
         t.backend->setSafeMode(true);
-        QTest::qWait(300);
-        const bool refreshedOnSwitch = updated.count() > before;
+        const bool refreshedOnSwitch = QTest::qWaitFor([&] { return updated.count() > before; });
 
         // Any later jobs/imports change refreshes it: the hidden import must not count as finished.
         emit t.backend->changed("imports");

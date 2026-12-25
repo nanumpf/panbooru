@@ -2,6 +2,7 @@
 // module at a phone's window size (docs/superpowers/specs/2026-12-22-phone-screens-design.md).
 
 #include "phonescene.h"
+#include "steadymotion.h"
 
 #include "backend/jobs/originalstore.h"
 #include "backend/library/albumservice.h"
@@ -128,16 +129,19 @@ constexpr const char *kSheet = R"(
     }
 )";
 
-/// The places `at` was seen at during the next `ms`, each once.
+/// The places `at` was seen at, each once, from the start of its motion until it has stayed at one
+/// for `ms`.
 QList<qreal> places(const std::function<qreal()> &at, int ms = 450)
 {
     QList<qreal> seen{at()};
     QElapsedTimer timer;
     timer.start();
-    while (timer.elapsed() < ms) {
+    while (timer.elapsed() < (seen.size() > 1 ? ms : 5000)) {
         QTest::qWait(5);
-        if (at() != seen.last())
+        if (at() != seen.last()) {
             seen << at();
+            timer.start();
+        }
     }
     return seen;
 }
@@ -351,6 +355,7 @@ private slots:
     // It slides in and out, every time it is opened.
     void sheetSlidesEveryTime()
     {
+        const SteadyMotion steady;
         PhoneScene scene(kSheet);
         QQuickItem *body = nullptr;
         qreal rest = 0;
@@ -374,6 +379,7 @@ private slots:
     // So does a popover that opens as a sheet.
     void popoverSheetSlidesEveryTime()
     {
+        const SteadyMotion steady;
         PhoneScene scene(R"(
             function openIt() { pop.openAt(window.contentItem, 10, 10); }
             function closeIt() { pop.closeExplicit(); }
@@ -396,6 +402,7 @@ private slots:
     // The drawer slides both ways.
     void drawerSlidesBothWays()
     {
+        const SteadyMotion steady;
         PhoneScene scene(kShell);
         QMetaObject::invokeMethod(scene.window(), "create");
         QTRY_VERIFY(scene.window()->property("ready").toBool());
