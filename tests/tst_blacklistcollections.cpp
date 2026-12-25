@@ -246,6 +246,32 @@ private slots:
         controller.setBlacklistMode("hide");
         QVERIFY(reload.wait(1000));
     }
+
+    // G166: the album in the reply to opening, pinning or closing it goes straight into the
+    // sidebar's list, so its cover faces are marked as in that list ("a blurred post used as a
+    // cover is drawn blurred on album cards and the sidebar thumbnail").
+    void openedPinnedAndClosedAlbumsMarkTheirCover()
+    {
+        TestBackend tb;
+        tb.backend->setBlacklist("ws", list({"gore"}));
+        const QString album = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "A"}})
+                                  .data.toObject().value("id").toString();
+        QVERIFY(svc::addAlbumItem(svc::be(tb), album, post("2", {"gore"})).ok);
+
+        const auto marked = [](const QJsonValue &a) {
+            const QJsonArray faces =
+                a.toObject().value("cover").toObject().value("firstItems").toArray();
+            return faces.size() == 1 && faces.at(0).toObject().value("blacklisted").toBool();
+        };
+        const auto replied = [&](const Result &r) {
+            return r.ok && marked(r.data.toObject().value("album"));
+        };
+        QVERIFY(marked(svc::listAlbums(svc::be(tb)).data.toObject().value("albums").toArray().at(0)));
+        QVERIFY2(replied(svc::openAlbum(svc::be(tb), album)), "opened");
+        QVERIFY2(replied(svc::closeAlbum(svc::be(tb), album)), "closed");
+        QVERIFY2(replied(svc::pinAlbum(svc::be(tb), album, QJsonObject{{"pinned", true}})), "pinned");
+        QVERIFY2(replied(svc::pinAlbum(svc::be(tb), album, QJsonObject{{"pinned", false}})), "unpinned");
+    }
 };
 
 QTEST_MAIN(TstBlacklistCollections)

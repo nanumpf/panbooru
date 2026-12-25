@@ -1313,6 +1313,140 @@ private slots:
         for (const QString &file : files)
             QVERIFY2(QFileInfo::exists(file), qPrintable(file));
     }
+
+    // G159: a newer removal replaces the one of a remove import that is still going, and the
+    // import's next pages do not take that back: the newer one can be undone for its whole time
+    // (docs/spec/Panbooru-UI-Decisions.md section 26).
+    void runningRemovalKeepsANewerUndo_data()
+    {
+        QTest::addColumn<bool>("album");
+        QTest::newRow("another favorite is removed") << false;
+        QTest::newRow("an album is deleted") << true;
+    }
+    void runningRemovalKeepsANewerUndo()
+    {
+        QFETCH(bool, album);
+        DataDir data;
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, searchHandler(65)); // four pages
+        fake->holdMedia = true;
+        const QString add = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, add), QString("succeeded"), 10000);
+        // A post the search does not have, in Favorites or in an album only.
+        QString albumId;
+        if (album) {
+            albumId = svc::createAlbum(svc::be(backend), QJsonObject{{"name", "Mine"}})
+                          .data.toObject().value("id").toString();
+            QVERIFY(svc::addAlbumItem(*backend, albumId, postBody(9000)).ok);
+        } else {
+            QVERIFY(svc::addFavorite(svc::be(backend), postBody(9000)).ok);
+        }
+        storeOriginals(*backend);
+        const QString item =
+            scalar(*backend, "select id from saved_items where remote_id = '9000'").toString();
+        QVERIFY(!item.isEmpty());
+        const QStringList original{"originals/" + item + ".jpg"};
+        QCOMPARE(filesOnDisk(backend->paths().root, original), 1);
+
+        fake->holdIf = [](const QUrlQuery &q) { return q.queryItemValue("pid") == "2"; };
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("operation", "remove");
+        const QString import = create(*backend, body);
+        QTRY_COMPARE_WITH_TIMEOUT(fake->pending.size(), 1, 10000);
+
+        if (album)
+            QVERIFY(svc::deleteAlbum(*backend, albumId).ok);
+        else
+            QVERIFY(svc::removeFavorites(*backend, {item}).ok);
+        const QString newer = svc::currentRemoval(*backend);
+        QVERIFY(!newer.isEmpty());
+        QVERIFY(newer != import);
+        QCOMPARE(filesOnDisk(backend->paths().root, original), 1);
+
+        fake->holdIf = {};
+        fake->flush();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, import), QString("succeeded"), 10000);
+
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items where remote_id = '9000'").toInt(), 1);
+        QCOMPARE(filesOnDisk(backend->paths().root, original), 1);
+        QVERIFY(svc::undoRemoval(*backend, newer).ok);
+        QCOMPARE(scalar(*backend, album ? "select count(*) from album_items join albums on "
+                                          "albums.id = album_items.album_id"
+                                        : "select count(*) from favorites join saved_items on "
+                                          "saved_items.id = item_id where remote_id = '9000'")
+                     .toInt(),
+                 1);
+    }
+
+    // G163: a booru that is switched off is not asked for its favorites either, and the message
+    // names it, as for a whole search (AGENTS.md: "fails it with a message").
+    void favoritesImportNeedsGelbooruSwitchedOn_data()
+    {
+        QTest::addColumn<bool>("running");
+        QTest::newRow("off before it starts") << false;
+        QTest::newRow("switched off while it runs") << true;
+    }
+    void favoritesImportNeedsGelbooruSwitchedOn()
+    {
+        QFETCH(bool, running);
+        DataDir data;
+        auto backend = data.open();
+        auto *service = backend->service<CollectionImportService>();
+        service->setRequestGapMs(0);
+        service->setRetryDelayMs(1);
+        QVERIFY(svc::saveSettings(svc::be(backend), QJsonObject{{"userId", "42"}, {"apiKey", "SECRETKEY"}}).ok);
+        addBooru(*backend, "safebooru.org");
+        QVERIFY(runOn(*backend, &BooruRegistry::setDefault, QString("safebooru.org")).ok);
+        // The destination policy refuses API requests to a booru that is off.
+        struct Fetcher : FakeFetcher {
+            bool refuse = false;
+            void fetch(const QUrl &url, FetchKind kind, QObject *context, Done done, qint64 max) override
+            {
+                if (!refuse)
+                    return FakeFetcher::fetch(url, kind, context, std::move(done), max);
+                requests.append(QUrlQuery(url));
+                FetchResult r;
+                r.error = QStringLiteral("media-only");
+                r.errorCode = QStringLiteral("POLICY_REJECTED");
+                QTimer::singleShot(0, context, [done = std::move(done), r] { done(r); });
+            }
+        };
+        auto fetcher = std::make_unique<Fetcher>();
+        Fetcher *fake = fetcher.get();
+        backend->setFetcher(std::move(fetcher));
+        fake->handler = [](const QUrlQuery &q) -> std::optional<QByteArray> {
+            const int pid = q.queryItemValue("pid").toInt();
+            QJsonObject o{{"@attributes", QJsonObject{{"count", 45}}}};
+            QJsonArray list;
+            for (int i = pid * 20; i < qMin(45, (pid + 1) * 20); ++i)
+                list.append(QJsonObject{{"favorite", QString::number(5000 + i)}, {"added", "1700000000"}});
+            o.insert("favorite", list);
+            return QJsonDocument(o).toJson(QJsonDocument::Compact);
+        };
+        fake->hold = true;
+        const auto switchOff = [&] {
+            fake->refuse = true;
+            return runOn(*backend, &BooruRegistry::setEnabled, QString("gelbooru"), false).ok;
+        };
+        if (!running) {
+            QVERIFY(switchOff());
+            const Result refused = svc::importFavorites(*backend, QJsonObject{{"userId", "42"}});
+            QVERIFY2(!refused.ok, "the import was started");
+            QCOMPARE(refused.message, QString("Gelbooru is switched off"));
+            QCOMPARE(fake->requests.size(), 0);
+            return;
+        }
+        const Result created = svc::importFavorites(*backend, QJsonObject{{"userId", "42"}});
+        QVERIFY2(created.ok, qPrintable(created.message));
+        const QString id = created.data.toObject().value("import").toObject().value("id").toString();
+        QTRY_COMPARE_WITH_TIMEOUT(fake->pending.size(), 1, 10000);
+        QVERIFY(switchOff());
+        fake->flush(); // the page already asked for
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("failed"), 10000);
+        QCOMPARE(scalar(*backend, "select error from collection_imports").toString(),
+                 QString("Gelbooru is switched off"));
+        QCOMPARE(fake->requests.size(), 1); // not asked again
+    }
 };
 
 QTEST_MAIN(TstCollectionImport)

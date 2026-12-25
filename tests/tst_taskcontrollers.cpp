@@ -4,6 +4,7 @@
 
 #include "backendaccess.h"
 #include "backendtestutil.h"
+#include "jobsfakes.h"
 #include "svccall.h"
 #include "importscontroller.h"
 #include "jobsmodel.h"
@@ -184,6 +185,96 @@ private slots:
         QTRY_VERIFY(jobs.paused());
         jobs.resumeAll();
         QTRY_VERIFY(!jobs.paused());
+    }
+
+    // G162: a failed import's card tells why it failed and names its own booru.
+    void failedImportSaysWhy_data()
+    {
+        QTest::addColumn<QString>("booru");
+        QTest::addColumn<QString>("says");
+        QTest::newRow("switched off") << "safebooru.org" << "Safebooru is switched off";
+        QTest::newRow("rejected key") << "rule34.xxx" << "Rule34";
+    }
+    void failedImportSaysWhy()
+    {
+        QFETCH(QString, booru);
+        QFETCH(QString, says);
+        const bool off = booru == "safebooru.org";
+        jobstest::DataDir data;
+        auto backend = data.open();
+        waitForBoorus(*backend);
+        for (const auto &profile : panbooru::core::knownBoorus())
+            if (profile.id == booru) {
+                const auto r = runOn(*backend, &panbooru::backend::BooruRegistry::add, profile, QByteArray());
+                QVERIFY2(r.ok, qPrintable(r.message));
+            }
+        if (!off) {
+            const auto keys = panbooru::backend::secretKeys(booru);
+            backend->secrets().set(keys.userId, "42");
+            backend->secrets().set(keys.apiKey, "a-revoked-key");
+        }
+        auto fetcher = std::make_unique<FakeFetcher>();
+        FakeFetcher *fake = fetcher.get();
+        fake->holdMedia = true;
+        fake->handler = [off, booru](const QUrlQuery &q) -> std::optional<QByteArray> {
+            if (!off)
+                return QByteArray("\"Missing authentication.\"");
+            return jobstest::booruPostsPage(booru, q.queryItemValue("pid").toInt(), 45);
+        };
+        fake->hold = off;
+        backend->setFetcher(std::move(fetcher));
+
+        JobsModel jobs(backend.get());
+        jobs.setActive(true);
+        const auto created = svc::createImport(
+            *backend, QJsonObject{{"destination", "favorite"}, {"source", "gelbooru"},
+                                  {"query", "cat"}, {"booru", booru}});
+        QVERIFY2(created.ok, qPrintable(created.message));
+        if (off) {
+            QTRY_COMPARE_WITH_TIMEOUT(fake->pending.size(), 1, 10000);
+            QVERIFY(runOn(*backend, &panbooru::backend::BooruRegistry::setEnabled, booru, false).ok);
+            fake->flush();
+        }
+        const auto card = [&] {
+            const QVariantList imports = jobs.tasks().value("imports").toList();
+            return imports.isEmpty() ? QVariantMap() : imports.first().toMap();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(card().value("state").toString(), QString("failed"), 10000);
+        const QString failure = card().value("failure").toString();
+        QVERIFY2(failure.contains(says, Qt::CaseInsensitive), qPrintable(failure));
+        QVERIFY2(!failure.contains("Gelbooru"), qPrintable(failure));
+    }
+
+    // G164: the posts of a failed-downloads card are marked like every other place that draws a
+    // saved post, so that a blacklisted one can be drawn blurred (docs/features/tag-blacklist.md,
+    // "Albums and Favorites: blur").
+    void failedOriginalsMarkBlacklistedPosts()
+    {
+        jobstest::DataDir data;
+        auto backend = data.open();
+        backend->setFetcher(std::make_unique<FakeFetcher>()); // every download answers 404
+        backend->setBlacklist("ws", {{"gore"}, {}});
+        const auto favorite = [&](const QString &id, const QString &tag) {
+            return svc::addFavorite(*backend,
+                                    QJsonObject{{"remoteId", id}, {"tags", QJsonArray{tag}},
+                                                {"width", 10}, {"height", 10}, {"rating", "general"},
+                                                {"fileUrl", "https://img3.gelbooru.com/images/ab/cd/" + id + ".jpg"}})
+                .ok;
+        };
+        QVERIFY(favorite("1", "gore"));
+        QVERIFY(favorite("2", "solo"));
+        JobsModel jobs(backend.get());
+        jobs.setActive(true);
+        const auto posts = [&] {
+            QHash<QString, QVariantMap> out;
+            for (const QVariant &group : jobs.tasks().value("failedGroups").toList())
+                for (const QVariant &post : group.toMap().value("posts").toList())
+                    out.insert(post.toMap().value("postId").toString(), post.toMap());
+            return out;
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(posts().size(), 2, 10000);
+        QVERIFY(!posts().value("2").value("blacklisted").toBool());
+        QVERIFY(posts().value("1").value("blacklisted").toBool());
     }
 };
 
