@@ -64,7 +64,9 @@ void writeManualCover(QSqlDatabase &db, CoverTable table, const QString &id,
 bool writeCoverPreview(const DataPaths &paths, const QString &itemId,
                        const cover::Candidate &image);
 
-/// Removes preview files no album or saved search references.
+/// Removes preview files no album or saved search references. The cover of a deleted album that
+/// Undo can still bring back counts for the posts that are gone from the library: their preview is
+/// the last copy of the picture.
 void releaseUnreferencedCoverPreviews(QSqlDatabase &db, const DataPaths &paths);
 
 /// Chunked `select id from saved_items where id in (...)`.

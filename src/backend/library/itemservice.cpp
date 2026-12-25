@@ -1,6 +1,7 @@
 #include "itemservice.h"
 
 #include "backend/library/albumservice.h"
+#include "backend/library/coverstate.h"
 #include "backend/media/mediaref.h"
 #include "itemjson.h"
 #include "removal.h"
@@ -325,10 +326,17 @@ void ItemService::currentRemoval(Reply reply)
 {
     auto id = std::make_shared<QString>();
     auto released = std::make_shared<QStringList>();
+    // A backup copies the originals it has listed: an expired removal is purged after it.
+    const bool purge = !backend().inMaintenance();
+    const DataPaths paths = backend().paths();
     backend().db().run(
-        [id, released](QSqlDatabase &db) {
-            *released = expireRemovals(db, QDateTime::currentMSecsSinceEpoch());
-            *id = openRemoval(db);
+        [id, released, purge, paths](QSqlDatabase &db) {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            if (purge) {
+                *released = expireRemovals(db, now);
+                collection::releaseUnreferencedCoverPreviews(db, paths); // of a deleted album
+            }
+            *id = openRemoval(db, now);
         },
         this,
         [this, id, released, reply] {

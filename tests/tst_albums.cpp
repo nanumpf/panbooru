@@ -555,6 +555,14 @@ private slots:
         QVERIFY(svc::deleteAlbum(svc::be(t), album).ok);
         QVERIFY(svc::undoRemoval(svc::be(t), svc::currentRemoval(svc::be(t))).ok);
         QCOMPARE(coverSrc(), before);
+
+        // Without Undo the picture goes when the undo minute is over.
+        const QDir previews(root + "/cover-previews");
+        QVERIFY(svc::deleteAlbum(svc::be(t), album).ok);
+        QCOMPARE(previews.entryList(QDir::Files).size(), 1);
+        sql(t, "update removal_actions set expires_at = 1");
+        QVERIFY(svc::currentRemoval(svc::be(t)).isEmpty());
+        QCOMPARE(previews.entryList(QDir::Files), QStringList());
     }
 };
 

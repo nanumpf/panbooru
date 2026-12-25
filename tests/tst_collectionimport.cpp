@@ -1038,8 +1038,7 @@ private slots:
         QVERIFY(!create(*backend, body).isEmpty());
         QTRY_VERIFY_WITH_TIMEOUT(idle.size() > 0, 10000);
 
-        // A constraint leaves the transaction open; a full disk would have rolled it back.
-        backend->db().runBlocking([](QSqlDatabase &db) { QSqlQuery(db).exec("rollback"); });
+        QCOMPARE(scalar(*backend, "select state from collection_imports").toString(), QString("failed"));
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 4);
         QCOMPARE(scalar(*backend, "select count(*) from media_objects where state = 'ready'").toInt(), 4);
         for (const QString &file : files)

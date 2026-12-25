@@ -102,7 +102,8 @@ int releaseUnretainedItems(QSqlDatabase &db, const DataPaths &paths, const QStri
     {
         library::Transaction tx(db);
         released = library::unretainedPaths(db, itemIds);
-        tx.commit();
+        if (!tx.commit())
+            return 0;
     }
     library::releaseFiles(paths.root, released);
     return before - present();

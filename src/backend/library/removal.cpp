@@ -12,9 +12,10 @@
 namespace panbooru::backend::library
 {
 
-QString openRemoval(QSqlDatabase &db)
+QString openRemoval(QSqlDatabase &db, qint64 now)
 {
-    return scalar(db, QStringLiteral("select id from removal_actions")).toString();
+    return scalar(db, QStringLiteral("select id from removal_actions where expires_at > ?"), {now})
+        .toString();
 }
 
 static QStringList itemIdsOf(QSqlDatabase &db, const QString &sql, const QVariantList &args = {})
@@ -38,8 +39,7 @@ QStringList expireRemovals(QSqlDatabase &db, qint64 now)
     Transaction tx(db);
     run(db, QStringLiteral("delete from removal_actions where expires_at <= ?"), {now});
     const QStringList paths = unretainedPaths(db, expired);
-    tx.commit();
-    return paths;
+    return tx.commit() ? paths : QStringList(); // not purged: the files are still in use
 }
 
 QStringList recordHold(QSqlDatabase &db, const QList<HeldMembership> &entries, qint64 now,

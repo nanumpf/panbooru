@@ -615,7 +615,9 @@ void restartOriginal(QSqlDatabase &db, const QString &itemId, const QString &fil
 bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removals, qint64 now,
                        QStringList *releasedPaths, QStringList *removedItems)
 {
-    QStringList released = expireRemovals(db, now);
+    const QStringList released = expireRemovals(db, now); // purged, whatever happens below
+    if (releasedPaths)
+        *releasedPaths = released;
     QList<HeldMembership> entries;
     QStringList more;
     {
@@ -655,11 +657,8 @@ bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removal
                 entries.append(held);
             }
         }
-        if (entries.isEmpty()) {
-            if (releasedPaths)
-                *releasedPaths = released;
+        if (entries.isEmpty())
             return false;
-        }
         more = recordHold(db, entries, now);
         if (!tx.commit())
             return false;
@@ -667,9 +666,8 @@ bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removal
     if (removedItems)
         for (const HeldMembership &held : std::as_const(entries))
             removedItems->append(held.itemId);
-    released += more;
     if (releasedPaths)
-        *releasedPaths = released;
+        *releasedPaths += more;
     return true;
 }
 

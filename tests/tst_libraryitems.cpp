@@ -181,6 +181,45 @@ private slots:
         QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 0);
     }
 
+    // G96b: an expired removal whose purge can't be stored (a full disk) is still in the library,
+    // so its files stay.
+    void failedPurgeKeepsTheFiles()
+    {
+        TestBackend tb;
+        const QString id = svc::addFavorite(svc::be(tb), post("9", "i.png"))
+                               .data.toObject().value("itemId").toString();
+        const QString file = tb.backend->paths().root + "/originals/9.png";
+        QDir().mkpath(tb.backend->paths().originals());
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly) && f.write("x") == 1);
+        f.close();
+        const auto sql = [&](const QString &statement) {
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                QVERIFY2(q.exec(statement), qPrintable(statement));
+            });
+        };
+        sql("insert into media_objects (id, content_hash, relative_path, state) values ('m', 'h', "
+            "'originals/9.png', 'ready')");
+        sql("update saved_items set media_id = 'm'");
+        QVERIFY(svc::removeFavorite(svc::be(tb), id).ok);
+        sql("update removal_actions set expires_at = 1");
+        // Stands in for the full disk: a deferred constraint, which SQLite reports at COMMIT.
+        sql("create table t_parent (id integer primary key)");
+        sql("create table t_child (ref integer references t_parent (id) deferrable initially deferred)");
+        sql("create trigger t_break after delete on saved_items begin insert into t_child values (1); end");
+
+        QVERIFY(svc::currentRemoval(svc::be(tb)).isEmpty());
+        QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 1);
+        QVERIFY(QFileInfo::exists(file));
+
+        // The next look purges it.
+        sql("drop trigger t_break");
+        QVERIFY(svc::currentRemoval(svc::be(tb)).isEmpty());
+        QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 0);
+        QVERIFY(!QFileInfo::exists(file));
+    }
+
     void undoWithinHold()
     {
         TestBackend tb;

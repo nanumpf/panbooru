@@ -600,6 +600,12 @@ bool markFailed(QSqlDatabase &db, const QString &id, const QString &error, qint6
                   {error, now, id}) > 0;
 }
 
+bool albumMissing(QSqlDatabase &db, const ImportRow &row)
+{
+    return (row.destinationKind == QLatin1String("album") && !albumExists(db, row.destinationAlbumId)) ||
+           (row.sourceKind == QLatin1String("album") && !albumExists(db, row.sourceAlbumId));
+}
+
 std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now)
 {
     for (;;) {
@@ -617,9 +623,8 @@ std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now)
         auto row = readImport(db, id);
         if (!row)
             continue;
-        if ((row->destinationKind == QLatin1String("album") && !albumExists(db, row->destinationAlbumId)) ||
-            (row->sourceKind == QLatin1String("album") && !albumExists(db, row->sourceAlbumId))) {
-            markFailed(db, id, QStringLiteral("album was not found"), now);
+        if (albumMissing(db, *row)) {
+            markFailed(db, id, kAlbumMissing, now);
             continue;
         }
         return row;
