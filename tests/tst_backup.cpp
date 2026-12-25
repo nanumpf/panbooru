@@ -357,18 +357,63 @@ private slots:
         QCOMPARE(process.exitStatus(), QProcess::NormalExit);
         QCOMPARE(process.exitCode(), 0);
 
-        // The next start, as main.cpp does it.
-        if (restorePending(app.paths()))
-            applyPendingRestore(app.paths());
+        // The next start, as main.cpp does it: the previous library is back and the failure is
+        // reported; the restore is not tried again.
+        QVERIFY(restorePending(app.paths()));
+        BackupResult outcome;
+        QVERIFY(applyPendingRestore(app.paths(), &outcome));
+        QVERIFY(!outcome.ok);
+        QVERIFY2(outcome.error.contains("closed before"), qPrintable(outcome.error));
+        QCOMPARE(outcome.replaced, QString());
+        QVERIFY(!restorePending(app.paths()));
+        QCOMPARE(QDir(app.paths().root).entryList({"Replaced-library-*"}, QDir::Dirs), QStringList());
         auto backend = app.open();
-        const int mine = scalar(*backend, "select count(*) from workspaces where name = 'Mine'").toInt();
-        const int restored = scalar(*backend, "select count(*) from saved_items").toInt();
-        QVERIFY2(mine == 1 || restored == 5,
-                 qPrintable(QString("The library is empty: %1 workspaces 'Mine', %2 items; in the data folder: %3")
-                                .arg(mine)
-                                .arg(restored)
-                                .arg(QDir(app.paths().root).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).join(", "))));
+        QCOMPARE(scalar(*backend, "select count(*) from workspaces where name = 'Mine'").toInt(), 1);
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items").toInt(), 0);
+        QVERIFY(QDir(app.paths().originals()).isEmpty());
 #endif
+    }
+
+    // G5: the same at points the test above cannot time: while the library is moved aside, while
+    // the backup is copied, and while the library is being put back.
+    void interruptedRestoreIsUndone_data()
+    {
+        QTest::addColumn<QStringList>("moved");  // in the Replaced-library folder
+        QTest::addColumn<QStringList>("copied"); // written by the restore
+        QTest::newRow("nothing moved") << QStringList() << QStringList();
+        QTest::newRow("half moved") << QStringList{"library.sqlite"} << QStringList();
+        QTest::newRow("half copied") << QStringList{"library.sqlite", "originals"}
+                                     << QStringList{"originals"};
+        QTest::newRow("all copied") << QStringList{"library.sqlite", "originals"}
+                                    << QStringList{"originals", "library.sqlite", "library.sqlite-wal"};
+        QTest::newRow("half back") << QStringList{"originals"} << QStringList{"originals"};
+    }
+    void interruptedRestoreIsUndone()
+    {
+        QFETCH(QStringList, moved);
+        QFETCH(QStringList, copied);
+        DataDir app;
+        const QString root = app.paths().root;
+        const auto put = [](const QString &folder, const QString &entry, const QByteArray &bytes) {
+            writeFile(folder + "/" + entry + (entry == "originals" ? "/ab/a.bin" : ""), bytes);
+        };
+        for (const QString &entry : {QString("library.sqlite"), QString("originals")})
+            put(moved.contains(entry) ? root + "/Replaced-library-x" : root, entry, "mine");
+        QDir().mkpath(root + "/Replaced-library-x");
+        for (const QString &entry : std::as_const(copied))
+            put(root, entry, "backup");
+        writeFile(root + "/restore-pending.json",
+                  "{\"folder\": \"/nowhere\", \"aside\": \"Replaced-library-x\", "
+                  "\"entries\": [\"library.sqlite\", \"originals\"]}");
+        BackupResult outcome;
+        QVERIFY(applyPendingRestore(app.paths(), &outcome));
+        QVERIFY(!outcome.ok);
+        QCOMPARE(outcome.replaced, QString());
+        QCOMPARE(readFile(root + "/library.sqlite"), QByteArray("mine"));
+        QCOMPARE(readFile(root + "/originals/ab/a.bin"), QByteArray("mine"));
+        QVERIFY(!QFileInfo::exists(root + "/library.sqlite-wal"));
+        QVERIFY(!QFileInfo::exists(root + "/Replaced-library-x"));
+        QVERIFY(!restorePending(app.paths()));
     }
 
     void restoreRefusesNewerSchemasAndDamage()
