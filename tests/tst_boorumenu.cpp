@@ -1313,7 +1313,7 @@ private slots:
         QTRY_VERIFY(withIcon->findChild<QQuickItem *>("booruImage")->isVisible());
         QVERIFY(!withIcon->findChild<QQuickItem *>("booruLetter")->isVisible());
         // An id without an icon keeps the letter.
-        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("QQuickImage: No icon"));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(": No icon"));
         auto *none = qobject_cast<QQuickItem *>(
             make("BooruIcon { name: 'tbib'; icon: 'image://booru/tbib.org?r=1' }"));
         QTest::qWait(50);
