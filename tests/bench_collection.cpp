@@ -161,7 +161,8 @@ private slots:
         };
         const QList<Case> cases{{"all", "", "Date added", count},
                                 {"one tag", "some_tag_name_1", "Date added", count / 2},
-                                {"all, by score", "", "Highest score", count}};
+                                {"all, by score", "", "Highest score", count},
+                                {"all, random", "", "Random", count}};
         for (const Case &c : cases) {
             QList<double> total, backend, stall;
             for (int run = 0; run < kRuns; ++run) {

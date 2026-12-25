@@ -57,9 +57,14 @@ public:
     QString blacklistMode() const { return m_blacklistMode; }
     void setBlacklistMode(const QString &mode);
 
-    /// Loads the collection (page data). Also notes the removal id of the page layout.
-    Q_INVOKABLE void load(const QString &query, const QString &sort, const QJSValue &callback);
-    void load(const QString &query, const QString &sort, Done done);
+    /// Loads the collection (page data). Also notes the removal id of the page layout. `seed` picks
+    /// the Random order (the same seed, the same order); the other sorts ignore it.
+    Q_INVOKABLE void load(const QString &query, const QString &sort, const QJSValue &callback,
+                          qint64 seed = 0);
+    void load(const QString &query, const QString &sort, Done done, qint64 seed = 0);
+
+    /// A seed for a new Random order, never `current`.
+    Q_INVOKABLE double newSeed(double current) const;
 
     /// Tag suggestions for the typed term: `data.suggestions = [{name, count, category}]`.
     Q_INVOKABLE void suggest(const QString &pattern, const QJSValue &callback);

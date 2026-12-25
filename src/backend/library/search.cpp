@@ -15,6 +15,8 @@
 #include <QSet>
 #include <algorithm>
 #include <numeric>
+#include <utility>
+#include <vector>
 
 namespace panbooru::backend::library
 {
@@ -55,10 +57,26 @@ bool allowsMedia(const QStringList &selected, const QString &fileUrl)
     return selected.contains(QStringLiteral("Images"));
 }
 
-QList<SavedRow> loadRows(QSqlDatabase &db, Scope scope, const QString &albumId, const QString &sort,
-                         qint64 seed)
+/// Puts `rows`, which come ordered by id, in the Random order of `seed`.
+QList<SavedRow> shuffled(QList<SavedRow> rows, qint64 seed)
 {
-    const QString order = core::collectionOrder(core::collectionSort(sort), timeColumn(scope), double(seed));
+    std::vector<std::pair<quint64, qsizetype>> places; // key, index: equal keys stay ordered by id
+    places.reserve(size_t(rows.size()));
+    for (qsizetype i = 0; i < rows.size(); ++i)
+        places.emplace_back(core::randomOrderKey(rows.at(i).id, seed), i);
+    std::sort(places.begin(), places.end());
+    QList<SavedRow> out;
+    out.reserve(rows.size());
+    for (const auto &place : places)
+        out.append(std::move(rows[place.second]));
+    return out;
+}
+
+QList<SavedRow> loadRows(QSqlDatabase &db, Scope scope, const QString &albumId,
+                         const QString &rawSort, qint64 seed)
+{
+    const QString sort = core::collectionSort(rawSort);
+    const QString order = core::collectionOrder(sort, timeColumn(scope));
     QSqlQuery q(db);
     q.setForwardOnly(true);
     q.prepare(QStringLiteral("select %1 from %2 order by %3")
@@ -70,6 +88,8 @@ QList<SavedRow> loadRows(QSqlDatabase &db, Scope scope, const QString &albumId, 
         return rows;
     while (q.next())
         rows.append(savedRowFromQuery(q));
+    if (sort == QLatin1String("Random"))
+        return shuffled(std::move(rows), seed);
     return rows;
 }
 

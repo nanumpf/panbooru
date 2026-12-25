@@ -35,10 +35,10 @@ public:
     void albumsPage(Reply reply);
     /// `{album, posts, query, searched, explanation, sort}`: one album's posts matching the tag
     /// `query`, ordered by `sort` (a `core::collectionSort` name). `searched` is true when `query`
-    /// is not empty. NOT_FOUND.
+    /// is not empty. `seed` picks the Random order; the other sorts ignore it. NOT_FOUND.
     /// `blacklist`: the tag blacklist mode of albums (see `ItemService::favoritesPage`).
     /// Cover faces of every album map carry `blacklisted` (the current list, whatever the mode).
-    void albumPage(const QString &id, const QString &query, const QString &sort,
+    void albumPage(const QString &id, const QString &query, const QString &sort, qint64 seed,
                    library::SearchBlacklist::Mode blacklist, Reply reply);
     /// `{memberships: [{albumId, itemId}]}` for one post, by library `itemId` or `remoteId` (a
     /// post key).

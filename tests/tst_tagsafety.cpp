@@ -472,7 +472,7 @@ private slots:
                 ts.warmupProgress();
             else
                 backend.service<library::ItemService>()->favoritesPage(
-                    {}, {}, library::SearchBlacklist::Mode::Show, [](const Result &) {});
+                    {}, {}, 0, library::SearchBlacklist::Mode::Show, [](const Result &) {});
             shortest = std::min(shortest, t.elapsed());
         }
         QVERIFY2(shortest < 100, qPrintable(QStringLiteral("every call blocked the caller for at "

@@ -25,13 +25,14 @@ same); galleries convert with `CollectionData.toPost` (tags to array, `mediaRef 
 
 | Call | Reply |
 |---|---|
-| `ItemService::favoritesPage(query, sort)` | `{favorites: [post], query, searched, explanation, sort}` |
-| `AlbumService::albumPage(id, query, sort)` | `{album, posts: [post], query, searched, explanation, sort}`; unknown id: `NOT_FOUND` |
+| `ItemService::favoritesPage(query, sort, seed)` | `{favorites: [post], query, searched, explanation, sort}` |
+| `AlbumService::albumPage(id, query, sort, seed)` | `{album, posts: [post], query, searched, explanation, sort}`; unknown id: `NOT_FOUND` |
 | `AlbumService::albumsPage()` | `{albums, albumSidebar: {temporary, pinned}, albumPosts: {<albumId>: [post]}}` (albumPosts feeds the cover editor candidates) |
 | `AlbumService::listSavedSearches(q, type)` | `{savedSearches: [saved]}` |
 
 `query` is free text (tag terms); `sort` is one of Date added / Newest / Oldest / Highest score /
 Random. Newest and Oldest go by upload date, then id (ids of different boorus are not comparable).
+`seed` picks the Random order: the same seed is the same order; the other sorts ignore it.
 `explanation` is a non-empty string when the query could not be applied (show it instead of
 results).
 

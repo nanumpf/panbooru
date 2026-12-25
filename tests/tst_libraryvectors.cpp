@@ -89,6 +89,24 @@ QJsonArray byUploadDate(QJsonArray posts, const QString &sort,
     return out;
 }
 
+/// Random has its own order here (tst_collectionrandom), so its cases only tell which posts match:
+/// both sides are compared ordered by id. Other sorts are returned as they are.
+QJsonArray comparable(const QJsonArray &posts, const QString &sort)
+{
+    if (sort != QLatin1String("Random"))
+        return posts;
+    QList<QJsonValue> list(posts.begin(), posts.end());
+    const auto id = [](const QJsonValue &v) {
+        return v.isString() ? v.toString() : v.toObject().value("id").toString();
+    };
+    std::sort(list.begin(), list.end(),
+              [&](const QJsonValue &a, const QJsonValue &b) { return id(a) < id(b); });
+    QJsonArray out;
+    for (const QJsonValue &v : std::as_const(list))
+        out.append(v);
+    return out;
+}
+
 QJsonObject stripNative(QJsonObject post)
 {
     post.remove("mediaRef"); // native addition; the legacy payload has no such key
@@ -296,10 +314,13 @@ private slots:
                 QJsonArray actual;
                 for (const QJsonValue &p : presentItems(result.rows))
                     actual.append(stripNative(p.toObject()));
+                actual = comparable(actual, spec.sort);
                 const QString what = QStringLiteral("%1 sort=%2 q='%3' ratings=%4")
                                          .arg(c.value("scope").toString(), spec.sort, spec.query, spec.ratings.join(','));
                 const QJsonArray expected =
-                    byUploadDate(withoutTagLists(c.value("posts").toArray()), spec.sort, postedAt);
+                    comparable(byUploadDate(withoutTagLists(c.value("posts").toArray()), spec.sort,
+                                            postedAt),
+                               spec.sort);
                 QVERIFY2(actual == expected,
                          qPrintable(what + "\nactual:   " +
                                     QJsonDocument(actual).toJson(QJsonDocument::Compact) +
@@ -332,11 +353,12 @@ private slots:
                     spec.albumId = "album-1";
                 spec.sort = c.value("sort").toString();
                 spec.seed = qint64(c.value("seed").toDouble());
-                QStringList ids;
+                QJsonArray ids;
                 for (const SavedRow &row : searchItems(db, spec).rows)
                     ids.append(row.id);
-                QCOMPARE(ids, vectors::strings(
-                                  byUploadDate(c.value("ids").toArray(), spec.sort, postedAt)));
+                QCOMPARE(vectors::strings(comparable(ids, spec.sort)),
+                         vectors::strings(comparable(
+                             byUploadDate(c.value("ids").toArray(), spec.sort, postedAt), spec.sort)));
             }
         });
     }

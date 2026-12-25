@@ -10,7 +10,7 @@ import Panbooru
 //   CollectionView { kind: "album"; albumId: "..."; route: page.params }
 //   CollectionView { kind: "favorites"; route: page.params }
 //
-// Each search is a page in the Router: `route.search` ({query, sort, rating, media}) is the
+// Each search is a page in the Router: `route.search` ({query, sort, seed, rating, media}) is the
 // applied search, a new search is Router.go() to the same page with the new one, and
 // Shell.back()/forward() step through searches as they do through Explore queries.
 //
@@ -28,6 +28,7 @@ FocusScope {
     property var posts: []                  // gallery posts (queued downloads hidden)
     property string query: ""               // applied query
     property string sort: "Date added"      // applied sort
+    property real seed: 0                   // the applied Random order; 0 for the other sorts
     // Applied rating / media filters. The library search takes only a query and a sort, so these
     // filter the loaded items locally (empty = everything).
     property var ratingFilter: []
@@ -98,7 +99,7 @@ FocusScope {
             view.posts = view.filtered(CollectionData.galleryPosts(view.items));
             if (fromTop)
                 gallery.item.scrollToTop();
-        });
+        }, seed);
     }
 
     readonly property var ratingNames: ({ g: "General", s: "Sensitive", q: "Questionable", e: "Explicit" })
@@ -130,11 +131,11 @@ FocusScope {
     readonly property string routePage: isAlbum ? "album" : "favorites"
 
     function searchState() {
-        return { query: query, sort: sort, rating: ratingFilter.slice(), media: mediaFilter.slice() };
+        return { query: query, sort: sort, seed: seed, rating: ratingFilter.slice(), media: mediaFilter.slice() };
     }
     function routeSearch() {
         const s = (route && route.search) || {};
-        return { query: s.query || "", sort: CollectionData.collectionSort(s.sort),
+        return { query: s.query || "", sort: CollectionData.collectionSort(s.sort), seed: s.seed || 0,
                  rating: (s.rating || []).slice(), media: (s.media || []).slice() };
     }
     function sameSearch(a, b) {
@@ -158,6 +159,7 @@ FocusScope {
         mediaFilter = next.media;
         // Back and forward stay with the post that was in view.
         _fromTop = !Router.returned;
+        seed = next.seed;
         load(next.query, next.sort);
     }
     onRouteChanged: applyRoute(false)
@@ -203,11 +205,14 @@ FocusScope {
         });
     }
 
-    /** A new search: a history entry, like a query in Explore. The same search again reloads. */
+    /** A new search: a history entry, like a query in Explore. The same search again reloads; in
+        Random order every search is a new one, with a new sequence. */
     function search(text, nextSort, nextRating, nextMedia) {
+        const order = CollectionData.collectionSort(nextSort !== undefined ? nextSort : sort);
         const next = {
             query: text.trim() === "" ? "" : text,
-            sort: CollectionData.collectionSort(nextSort !== undefined ? nextSort : sort),
+            sort: order,
+            seed: order === "Random" ? store.newSeed(seed) : 0,
             rating: (nextRating !== undefined ? nextRating || [] : ratingFilter).slice(),
             media: (nextMedia !== undefined ? nextMedia || [] : mediaFilter).slice()
         };

@@ -89,8 +89,9 @@ Found independent of any feature. Two are fixed; the other four are still real (
   metadata hash includes the tags (`itemstore.cpp`). ([metadata-refresh](metadata-refresh.md))
 - Fixed: the gallery drag put post JSON on `text/plain`. It now carries the post payload and
   `text/uri-list` only. ([drag-and-hover-actions](drag-and-hover-actions.md))
-- Collection Random sort with UUID ids only rotates about 16 groups, so reseeding barely changes the
-  order. ([slideshow](slideshow.md))
+- Fixed: collection Random order was always the same: the pages passed no seed, and a seed would only
+  have rotated about 16 groups of ids. Every Random search now draws a new order.
+  ([slideshow](slideshow.md))
 
 ## Settled between designs
 

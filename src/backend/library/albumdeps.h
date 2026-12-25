@@ -22,10 +22,10 @@ struct SearchedPosts {
 };
 
 /// The library post JSON of docs/library-shapes.md ("Library post") for every member of an album,
-/// ordered by `sort` (a `core::collectionSort` name) and filtered by a tag query. `safe`: only
+/// ordered by `sort` (a `core::collectionSort` name; `seed` for Random) and filtered by a tag query. `safe`: only
 /// General posts (docs/SAFE-MODE-PLAN.md). `blacklist` as in `SearchSpec` (default: none).
 SearchedPosts searchAlbumPosts(QSqlDatabase &db, const QString &albumId, const QString &query,
-                               const QString &sort, bool safe,
+                               const QString &sort, qint64 seed, bool safe,
                                const library::SearchBlacklist &blacklist = {});
 
 /// All members in "Date added" order (cover editor candidates), those on `blacklist` marked; with
