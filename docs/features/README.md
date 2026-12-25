@@ -77,7 +77,7 @@ size: the Compose milestones added 17,000 lines in about the time gesture physic
 
 ## Problems in the current code found along the way
 
-Found independent of any feature. Two are fixed; the other four are still real (17 December 2026):
+Found independent of any feature. Five are fixed; parent and child metadata is still missing (25 December 2026):
 
 - Fixed (`f107fba`): `ViewerSupport::warm()` was a no-op ("Cache warming went with the HTTP
   layer"), so every step to a remote post fetched cold. The viewer preloads neighbors again.
