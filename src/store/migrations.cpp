@@ -389,6 +389,16 @@ CREATE TABLE tag_evidence (
 CREATE TABLE tag_evidence_posts (source text not null, md5 text not null, primary key (source, md5));
 )SQL";
 
+// v15: imports of a search for Animated images and Videos start over: they read pages of all kinds before,
+// and the search now asks for these two only, whose pages are others. What they added stays and is
+// not added or counted again. A failed one can be retried, so it starts over too.
+const char *const kV15 = R"SQL(
+UPDATE collection_imports SET page_cursor = 0, total = null
+WHERE source_kind IN ('gelbooru', 'saved-search')
+	AND state IN ('queued', 'leased', 'paused', 'failed')
+	AND media LIKE '%"Animated images"%' AND media LIKE '%"Videos"%' AND media NOT LIKE '%"Images"%';
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -406,6 +416,7 @@ const QList<Migration> &all()
         {12, QString::fromUtf8(kV12), &fillItemColumns},
         {13, QString::fromUtf8(kV13)},
         {14, QString::fromUtf8(kV14)},
+        {15, QString::fromUtf8(kV15)},
     };
     return list;
 }
