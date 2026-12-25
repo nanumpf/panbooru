@@ -397,6 +397,16 @@ CREATE INDEX saved_items_media ON saved_items (media_id);
 ALTER TABLE collection_imports ADD COLUMN safe integer not null default 0;
 )SQL";
 
+// v16: imports of a search for Animated images and Videos start over: they read pages of all kinds before,
+// and the search now asks for these two only, whose pages are others. What they added stays and is
+// not added or counted again. A failed one can be retried, so it starts over too.
+const char *const kV16 = R"SQL(
+UPDATE collection_imports SET page_cursor = 0, total = null
+WHERE source_kind IN ('gelbooru', 'saved-search')
+	AND state IN ('queued', 'leased', 'paused', 'failed')
+	AND media LIKE '%"Animated images"%' AND media LIKE '%"Videos"%' AND media NOT LIKE '%"Images"%';
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -415,6 +425,7 @@ const QList<Migration> &all()
         {13, QString::fromUtf8(kV13)},
         {14, QString::fromUtf8(kV14)},
         {15, QString::fromUtf8(kV15)},
+        {16, QString::fromUtf8(kV16)},
     };
     return list;
 }

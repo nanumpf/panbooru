@@ -200,7 +200,7 @@ QString mediaTag(const QStringList &media)
     if (animated && !images && !videos)
         return QStringLiteral("animated");
     if (!images)
-        return {};
+        return QStringLiteral("{animated ~ video}");
     QStringList parts;
     if (!videos)
         parts.append(QStringLiteral("-video"));

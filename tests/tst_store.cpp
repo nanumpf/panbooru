@@ -25,9 +25,17 @@ using namespace panbooru;
 
 namespace
 {
+/// Version 16 changed only data: forgetting it is enough to run it again.
+void undoVersion16(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    QVERIFY(q.exec("delete from schema_migrations where version = 16"));
+}
+
 /// Turns a migrated database back into a version-14 one.
 void undoVersion15(QSqlDatabase &db)
 {
+    undoVersion16(db);
     QSqlQuery q(db);
     QVERIFY(q.exec("drop index saved_items_media"));
     QVERIFY(q.exec("alter table collection_imports drop column safe"));
@@ -218,7 +226,7 @@ private slots:
             // A new library has nothing to keep.
             QVERIFY2(store::migrate(db, &err, dir.path()), qPrintable(err));
             QVERIFY(QDir(dir.path()).entryList({"*backup*"}).isEmpty());
-            undoVersion15(db);
+            undoVersion16(db);
 
             // Without room for the copy, nothing is migrated.
             QVERIFY(!store::migrate(db, &err, dir.filePath("missing")));
@@ -294,6 +302,48 @@ private slots:
         }
         QSqlDatabase::removeDatabase("full-disk");
 #endif
+    }
+
+    // Schema 16 (G53): an unfinished import of Animated images and Videos reads its search from the
+    // start, since that search now leaves the still images out and has other pages.
+    void v16RestartsImportsOfAnimatedAndVideos()
+    {
+        TestBackend tb;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            undoVersion16(db);
+            const QString both = R"(["Animated images","Videos"])";
+            const auto add = [&](const char *id, const char *source, const QString &media,
+                                 const char *state) {
+                execOrDie(db,
+                          "insert into collection_imports (id, operation, destination_kind, "
+                          "source_kind, query, rating, media, sort, random_seed, excluded_ids, "
+                          "page_cursor, added_count, total, state, created_at, updated_at) values "
+                          "(?, 'add', 'favorite', ?, 'cat', '[]', ?, 'Newest', 1, '[]', 10, 150, "
+                          "900, ?, 1, 1)",
+                          {id, source, media, state});
+            };
+            add("queued", "gelbooru", both, "queued");
+            add("leased", "gelbooru", both, "leased");
+            add("paused", "saved-search", R"(["Videos","Animated images"])", "paused");
+            add("failed", "gelbooru", both, "failed");
+            add("keep-done", "gelbooru", both, "succeeded");
+            add("keep-local", "favorites", both, "queued");
+            add("keep-videos", "gelbooru", R"(["Videos"])", "queued");
+            add("keep-all", "gelbooru", R"(["Images","Animated images","Videos"])", "queued");
+            QString err;
+            QVERIFY2(store::migrate(db, &err), qPrintable(err));
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select id, page_cursor, total, added_count from collection_imports"));
+            int rows = 0;
+            for (; q.next(); ++rows) {
+                const QString id = q.value(0).toString();
+                const bool kept = id.startsWith("keep-");
+                QVERIFY2(q.value(1).toInt() == (kept ? 10 : 0), qPrintable(id));
+                QVERIFY2(q.value(2).isNull() != kept, qPrintable(id));
+                QCOMPARE(q.value(3).toInt(), 150);
+            }
+            QCOMPARE(rows, 8);
+        });
     }
 
     // Schema 14: saved searches gain `multi` and `left_out`; rows keep their content and identity.
@@ -378,7 +428,7 @@ private slots:
     void tagSafetyTables()
     {
         TestBackend tb;
-        QCOMPARE(store::latestVersion(), 15);
+        QCOMPARE(store::latestVersion(), 16);
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
             QSqlQuery q(db);
             QVERIFY(q.exec("insert into tag_safety values ('gelbooru', 'hat', 10, 100, 1)"));

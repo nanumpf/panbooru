@@ -9,6 +9,7 @@
 #include "backend/source/boorusearch.h"
 #include "backend/source/gelboorunormalize.h"
 #include "backend/source/sourceservice.h"
+#include "core/booruquery.h"
 #include "core/downloadmanifest.h"
 #include "core/downloadquery.h"
 #include "core/embedxmp.h"
@@ -247,6 +248,7 @@ void SearchDownloadService::freeze(const QJsonObject &request,
         ratings << r.toLower();
     const QStringList media = strings(request.value(QStringLiteral("media")));
     std::optional<QString> frozen;
+    std::optional<QString> mediaTerms = jobs::mediaTag(media);
     QJsonObject check;
     if (*booru == core::kGelbooru) {
         frozen = SourceService::frozenSearchTags(query, ratings, backend().blacklist(), safe);
@@ -259,7 +261,9 @@ void SearchDownloadService::freeze(const QJsonObject &request,
         // As interactive search sends it, and the reply checked as it is.
         const boorusearch::BooruSearch plan = boorusearch::booruSearch(
             query, ratings, backend().blacklist(), safe, client->profile());
-        if (plan.kind == boorusearch::BooruSearch::Kind::Unsupported) {
+        // An OR group for some choices, which the booru may not have.
+        mediaTerms = core::translateQuery(*mediaTerms, client->profile());
+        if (plan.kind == boorusearch::BooruSearch::Kind::Unsupported || !mediaTerms) {
             done(Result::badRequest(client->profile().name +
                                     QStringLiteral(" can't run this search")),
                  {});
@@ -275,8 +279,7 @@ void SearchDownloadService::freeze(const QJsonObject &request,
              {});
         return;
     }
-    // Media terms are plain tags on every booru.
-    QStringList parts{core::stripSortTerms(*frozen), jobs::mediaTag(media)};
+    QStringList parts{core::stripSortTerms(*frozen), *mediaTerms};
     if (!request.value(QStringLiteral("videos")).toBool(true))
         parts << QStringLiteral("-video");
     parts.removeAll(QString());

@@ -1005,6 +1005,13 @@ private slots:
                                      {{"booru", "tbib.org"}, {"query", "{a ~ b}"}}));
             QCOMPARE(r.code, QStringLiteral("BAD_REQUEST"));
             QCOMPARE(r.message, QStringLiteral("TBIB can't run this search"));
+            // Animated or video, without the still images, is an OR group too.
+            r = runOn(*b, method,
+                      request(m_out.path() + "/tbib",
+                              {{"booru", "tbib.org"},
+                               {"media", QJsonArray{"Animated images", "Videos"}}}));
+            QCOMPARE(r.code, QStringLiteral("BAD_REQUEST"));
+            QCOMPARE(r.message, QStringLiteral("TBIB can't run this search"));
             r = runOn(*b, method, request(m_out.path() + "/off", {{"booru", "safebooru.org"}}));
             QCOMPARE(r.code, QStringLiteral("BAD_REQUEST"));
             QCOMPARE(r.message, QStringLiteral("Safebooru is switched off"));

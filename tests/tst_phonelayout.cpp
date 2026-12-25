@@ -472,6 +472,34 @@ private slots:
         QVERIFY(scene.item("searchRow")->isAncestorOf(focus));
     }
 
+    // G54: Search in the filters sheet leaves the field, as every other search does: the keyboard
+    // doesn't come back over the results when the sheet has gone.
+    void searchInTheSheetLeavesTheField()
+    {
+        AppScene scene;
+        QQuickItem *row = scene.item("searchRow");
+        QVERIFY(row);
+        scene.tap(row->property("inputItem").value<QQuickItem *>());
+        QTRY_VERIFY(row->property("fieldFocused").toBool());
+        for (const char ch : QByteArray("cat"))
+            QTest::keyClick(scene.window(), ch);
+        QSignalSpy searches(row, SIGNAL(search(QString,QVariant)));
+        QObject *sheet = row->findChild<QObject *>("filtersSheet");
+        QVERIFY(sheet);
+        scene.tap(scene.item("filterButton"));
+        QTRY_VERIFY(sheet->property("opened").toBool());
+        PhoneScene::settle();
+        QQuickItem *search = button(scene, "Search");
+        QVERIFY(search);
+        QVERIFY(sheet->property("contentItem").value<QQuickItem *>()->isAncestorOf(search));
+        scene.tap(search);
+        QTRY_COMPARE(searches.count(), 1);
+        QCOMPARE(searches[0][0].toString().trimmed(), "cat");
+        QTRY_VERIFY(!sheet->property("visible").toBool());
+        PhoneScene::settle();
+        QVERIFY(!row->property("fieldFocused").toBool());
+    }
+
     // Enter on an on-screen keyboard arrives as a typed line break, not as a key: it searches. Line
     // breaks in pasted text still become spaces.
     void screenKeyboardEnterSearches()

@@ -523,7 +523,7 @@ FocusScope {
 
                 localSyntax: true
                 categoryLookup: (names, done) => store.tagCategories(names, function (r) {
-                    done(r.ok && r.data ? r.data.categories : {});
+                    done(r.ok && r.data ? r.data.categories : null);
                 })
                 onQueryEdited: (value, term) => view.suggest(value, term)
                 onSearch: (text, filters) => view.search(text, filters.sort, filters.rating, filters.media)

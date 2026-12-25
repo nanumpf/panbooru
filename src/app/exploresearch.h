@@ -235,6 +235,8 @@ private:
                           const Failure &failure, int fetched);
     /// The next page of the active view, without loadMore's checks (an empty view included).
     void fetchMore();
+    /// The request of `fetchMore`, with the upstream query `tags`.
+    void fetchNext(const QString &tags);
     /// A page whose every post the reply check dropped is not the end: the next one is asked for
     /// after the page gap, at most kMaxEmptyPages times in a row.
     void followEmptyPage();

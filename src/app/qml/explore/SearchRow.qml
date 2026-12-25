@@ -32,12 +32,14 @@ import Panbooru
 // Escape with nothing open, leave the field: it emits `focusReleased()` so the page takes focus
 // back (single-key shortcuts work again on the results). The page feeds
 // `suggestions` after `queryEdited(value, term)`; `term` is the tag at the caret up to the caret,
-// without its `-`, `{` or `~` (OR groups), which a picked suggestion keeps.
+// without its `-`, `{` or `~` (OR groups), which a picked suggestion keeps. They close when the caret
+// moves to another tag, until the next edit.
 //
 // The field colors the query (QueryHighlighter): tags by category, OR marks, meta-tags, and broken
 // syntax underlined. Categories come from suggestions and from `categoryLookup(names, done)`,
-// which the page sets: `done({name: category})`; they are kept per `booru`. `localSyntax` also
-// flags what the local search cannot apply.
+// which the page sets: `done({name: category})`, or `done(null)` when the lookup failed, which is
+// asked again with the next search or edit; they are kept per `booru`. `localSyntax` also flags what
+// the local search cannot apply.
 //
 // Booru (Explore): `booru` is the view's, `boorus` the usable ones (BoorusController.usable),
 // `defaultBooru` the default. The Booru item opens the booru menu and shows the layers icon, blue
@@ -148,6 +150,7 @@ Item {
         || (showDates && (draftFrom !== (dates.from || "") || draftTo !== (dates.to || "")))
     readonly property alias inputItem: input
 
+    signal draftReset()                 // `reset` ran: text not in the draft yet goes too
     signal queryEdited(string value, string term)
     signal search(string query, var filters)
     /// The field gave up keyboard focus (search sent, or Escape with nothing open).
@@ -177,6 +180,8 @@ Item {
     property string draftTo: ""
     property bool dismissed: false
     property int suggestIndex: -1
+    /// The term of the last `queryEdited`, which the suggestions are for.
+    property string suggestTerm: ""
     property string today: MediaLogic.today()
 
     readonly property var appliedRating: listed(ratingChoices, applied.rating)
@@ -304,6 +309,7 @@ Item {
         draftTo = dates.to || "";
         dismissed = true;
         suggestIndex = -1;
+        draftReset();
         // A search run again leaves the row being edited alone.
         if (!tagCard.editing)
             dismissTagCard();
@@ -347,9 +353,11 @@ Item {
             return;
         const forBooru = tagBooru;
         categoryLookup(names.slice(0, 50), function (found) {
+            if (!found)
+                return;   // failed: the next search or edit asks again
             const next = Object.assign({}, root.categoryCache[forBooru] || {});
             for (const n of names.slice(0, 50))
-                next[n] = (found && found[n]) || "unknown";
+                next[n] = found[n] || "unknown";
             root.learnCategories(forBooru, next);
         });
     }
@@ -500,53 +508,82 @@ Item {
         submit();
     }
 
-    function absorbRating(value, ratings) {
-        if (!showRating)
-            return { value: value, ratings: ratings };
-        // Safe workspace: typed rating tokens are absorbed but change nothing.
-        const keep = safeLocked;
-        const re = /(^|\s)rating:([gsqe])(?=\s)/gi;
-        if (!re.test(value))
-            return { value: value, ratings: ratings };
-        const byLetter = { g: "General", s: "Sensitive", q: "Questionable", e: "Explicit" };
-        let next = ratings.slice();
-        const replaced = value.replace(/(^|\s)rating:([gsqe])(?=\s)/gi, function (full, lead, letter) {
-            const choice = byLetter[letter.toLowerCase()];
-            if (!choice) return full;
-            if (keep) return lead;
-            if (next.length === ratingChoices.length) next = [choice];
-            else if (next.indexOf(choice) < 0) next = next.concat([choice]);
-            return lead;
-        });
-        return { value: replaced.replace(/[ \t]{2,}/g, " ").replace(/^ /, ""),
-                 ratings: listed(ratingChoices, next) };
+    /// Takes the tokens that match `pattern` (space before, token) and that `take(token)` accepts
+    /// out of `text.value`, each with the space after it up to `text.caret`: what is typed next goes
+    /// there and still has a space before the next tag. A token the caret is in or at the end of is
+    /// still being typed and stays (-1: no caret); with `text.ending` it is the only one taken.
+    /// Returns the {value, caret} after that.
+    function takeTokens(text, pattern, take) {
+        let value = "", from = 0, caret = text.caret, m;
+        while ((m = pattern.exec(text.value)) !== null) {
+            const start = m.index + m[1].length;
+            let end = start + m[2].length;
+            const atCaret = text.caret > start && text.caret <= end;
+            if (atCaret !== (text.ending === true) || !take(m[2]))
+                continue;
+            while (end !== text.caret && /\s/.test(text.value.charAt(end)))
+                ++end;
+            value += text.value.slice(from, start);
+            from = end;
+            if (text.caret > start)
+                caret -= end - start;
+        }
+        return { value: value + text.value.slice(from), caret: caret };
     }
 
-    function absorbDates(value) {
-        if (!showDates || !/(^|\s)date:\S+(?=\s)/i.test(value))
-            return value;
-        return value.replace(/(^|\s)(date:\S+)(?=\s)/gi, function (full, lead, token) {
+    function absorbRating(text) {
+        if (!showRating)
+            return text;
+        const byLetter = { g: "General", s: "Sensitive", q: "Questionable", e: "Explicit" };
+        return takeTokens(text, /(^|\s)(rating:[gsqe])(?=\s)/gi, function (token) {
+            // Safe workspace: typed rating tokens are absorbed but change nothing.
+            if (safeLocked)
+                return true;
+            const choice = byLetter[token.slice(-1).toLowerCase()];
+            draftRating = draftRating.length === ratingChoices.length
+                ? [choice] : listed(ratingChoices, draftRating.concat([choice]));
+            return true;
+        });
+    }
+
+    function absorbDates(text) {
+        if (!showDates)
+            return text;
+        return takeTokens(text, /(^|\s)(date:\S+)(?=\s)/gi, function (token) {
             const bound = MediaLogic.dateToken(token);
-            if (!bound) return full;
-            if (bound.from !== undefined) root.draftFrom = bound.from;
-            if (bound.to !== undefined) root.draftTo = bound.to;
-            return lead;
-        }).replace(/[ \t]{2,}/g, " ").replace(/^ /, "");
+            if (!bound) return false;
+            if (bound.from !== undefined) draftFrom = bound.from;
+            if (bound.to !== undefined) draftTo = bound.to;
+            return true;
+        });
     }
 
     function onDraftEdited() {
-        const absorbed = absorbRating(absorbDates(input.text), draftRating);
-        if (absorbed.value !== input.text) {
-            const pos = input.cursorPosition;
-            writeText(absorbed.value);
-            input.cursorPosition = Math.min(pos, input.length);
+        const left = absorbRating(absorbDates({ value: input.text, caret: input.cursorPosition }));
+        if (left.value !== input.text) {
+            writeText(left.value);
+            input.cursorPosition = left.caret;
         }
-        draft = absorbed.value;
-        draftRating = absorbed.ratings;
+        draft = left.value;
         suggestIndex = -1;
         dismissed = false;
-        queryEdited(draft, QuerySyntax.wordAt(input.text, input.cursorPosition).typed);
+        suggestTerm = typedAtCaret();
+        queryEdited(draft, suggestTerm);
         categoryTimer.restart();
+    }
+
+    /// The part of the tag at the caret that autocomplete completes.
+    function typedAtCaret() {
+        return QuerySyntax.wordAt(input.text, input.cursorPosition).typed;
+    }
+
+    /// The caret moved without an edit: the suggestions are for the tag it left.
+    function onCaretMoved() {
+        // `text` still has the old text when typing moves the caret.
+        if (input.getText(0, input.length) !== draft || typedAtCaret() === suggestTerm)
+            return;
+        dismissed = true;
+        suggestIndex = -1;
     }
 
     // Every change the field makes to its own text goes through here: one undoable step, so
@@ -793,8 +830,9 @@ Item {
         }
     }
 
-    /// The popover the last search was sent from while it closes. Closing gives the focus back to
-    /// where it was, so the field gives it up after that, unless another popover has it by then.
+    /// The popover (or the filters sheet) the last search was sent from while it closes. Closing
+    /// gives the focus back to where it was, so the field gives it up after that, unless another
+    /// popover has it by then.
     property var _searchedFrom: null
 
     function _itemPopClosed(pop) {
@@ -809,6 +847,7 @@ Item {
         // Text set without keystrokes (accessibility, dictation) does not emit textEdited.
         if (input.text !== draft)
             onDraftEdited();
+        const edited = draft !== initialQuery;
         // `{cat ~ }` -> `cat`: drop the empty slots an auto-closed group left behind.
         if (/[{}~]/.test(draft)) {
             const tidy = QuerySyntax.tidy(draft);
@@ -817,11 +856,16 @@ Item {
                 draft = tidy;
             }
         }
+        // Search ends a token the caret is still at. A `rating:` at the very end stays in the text, and
+        // so does one that was loaded: in a narrowed Rating filter it would widen the search.
         let value = draft;
-        if (showDates && /date:\S+\s*$/i.test(value)) {
-            const absorbed = absorbDates(value + " ");
-            if (absorbed !== value + " ")
-                value = absorbed.trimEnd();
+        if (edited)
+            value = absorbRating({ value: value, caret: input.cursorPosition, ending: true }).value;
+        const dated = absorbDates({ value: value + " ", caret: -1 }).value;
+        if (dated !== value + " ")
+            value = dated.replace(/\s+$/, "");
+        value = value.replace(/[ \t]{2,}/g, " ").replace(/^ /, "");
+        if (value !== draft) {
             writeText(value);
             draft = value;
         }
@@ -831,7 +875,8 @@ Item {
             return;
         }
         // The booru menu and the filter list stay: their choices search while they are open.
-        _searchedFrom = [orderItemPop, postedItemPop].find(pop => pop.visible) || _searchedFrom;
+        _searchedFrom = [orderItemPop, postedItemPop, filtersSheet].find(pop => pop.visible)
+            || _searchedFrom;
         closeFilterPopovers();
         dismissed = true;
         suggestIndex = -1;
@@ -854,6 +899,7 @@ Item {
         input.cursorPosition = edit.cursor;
         dismissed = true;
         suggestIndex = -1;
+        suggestTerm = "";
         queryEdited(draft, "");
         categoryTimer.restart();
         input.forceActiveFocus();
@@ -1027,7 +1073,11 @@ Item {
                             }
                         }
                         onPreeditTextChanged: root.dismissTagCard()
-                        onActiveFocusChanged: if (activeFocus) root.dismissed = false
+                        onActiveFocusChanged: {
+                            if (activeFocus && root.typedAtCaret() === root.suggestTerm)
+                                root.dismissed = false;
+                        }
+                        onCursorPositionChanged: root.onCaretMoved()
                         onCursorRectangleChanged: inputFlick.keepVisible(cursorRectangle)
 
                         QueryHighlighter {
@@ -1061,11 +1111,14 @@ Item {
 
                         Keys.onPressed: event => {
                             const plain = (event.modifiers & ~Qt.ShiftModifier) === 0 && input.selectedText === "";
+                            // Many layouts type `{` with Option or AltGr, which may arrive as Ctrl+Alt.
+                            const brace = event.text === "{"
+                                && ((event.modifiers & Qt.AltModifier)
+                                    || !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)));
                             let group = null;
-                            if (event.text === "{" && input.selectedText !== ""
-                                    && (event.modifiers & ~Qt.ShiftModifier) === 0)
+                            if (brace && input.selectedText !== "")
                                 group = QuerySyntax.wrapGroup(input.text, input.selectionStart, input.selectionEnd);
-                            else if (plain && event.text === "{")
+                            else if (brace)
                                 group = QuerySyntax.openGroup(input.text, input.cursorPosition);
                             else if (plain && event.key === Qt.Key_Space && event.modifiers === 0)
                                 group = QuerySyntax.advanceGroup(input.text, input.cursorPosition);
@@ -1303,6 +1356,8 @@ Item {
     FiltersSheet {
         id: filtersSheet
         row: root
+        onAboutToShow: root._searchedFrom = null
+        onClosed: root._itemPopClosed(filtersSheet)
     }
 
     // ---- selection bar ----

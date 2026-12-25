@@ -4,6 +4,7 @@
 #include "backend/library/sqlutil.h"
 #include "backend/source/gelboorunormalize.h"
 #include "core/booruquery.h"
+#include "core/exploresearch.h"
 #include "core/postedwindow.h"
 #include "core/postkey.h"
 #include "core/safemode.h"
@@ -212,23 +213,7 @@ int update(QSqlDatabase &db, const QString &sql, const QVariantList &args)
 
 QString mediaTag(const QStringList &selected)
 {
-    const bool images = selected.contains(QStringLiteral("Images"));
-    const bool animated = selected.contains(QStringLiteral("Animated images"));
-    const bool videos = selected.contains(QStringLiteral("Videos"));
-    if ((images && animated && videos) || (!images && !animated && !videos))
-        return {};
-    if (videos && !images && !animated)
-        return QStringLiteral("video");
-    if (animated && !images && !videos)
-        return QStringLiteral("animated");
-    if (!images)
-        return {};
-    QStringList parts;
-    if (!videos)
-        parts << QStringLiteral("-video");
-    if (!animated)
-        parts << QStringLiteral("-animated");
-    return parts.join(u' ');
+    return core::mediaTag(selected);
 }
 
 std::optional<ImportRow> readImport(QSqlDatabase &db, const QString &id)
@@ -717,7 +702,7 @@ boorusearch::BooruSearch booruUpstream(const ImportRow &row,
     QStringList extra = core::postedWindowTags(window);
     extra << sortTag(applied.sort, row.randomSeed) << mediaTag(applied.media);
     extra.removeAll(QString());
-    // Window, sort and media terms are plain; written as the booru reads them all the same.
+    // The media terms may be an OR group, which the booru may not have.
     const std::optional<QString> tags = core::translateQuery(extra.join(u' '), profile);
     if (!tags) {
         plan.kind = boorusearch::BooruSearch::Kind::Unsupported;

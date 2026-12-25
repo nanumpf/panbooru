@@ -856,7 +856,7 @@ Item {
         onLeftOutToggled: (id, leftOut) => page.setLeftOut(id, leftOut)
         onBooruRetried: id => results.retryBooru(id)
         categoryLookup: (names, done) => SourceController.tagCategories(names, function (r) {
-            done(r && r.ok ? r.categories : {});
+            done(r && r.ok ? r.categories : null);
         }, page.tagBooru)
         onQueryEdited: (value, term) => { suggestTimer.value = term; suggestTimer.restart(); }
         onSearch: (query, filters) => page.runSearch(query, filters)

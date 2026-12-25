@@ -218,6 +218,7 @@ private slots:
         QJsonObject body = importBody("favorite", "gelbooru", "{cat ~ dog}");
         body.insert("booru", "safebooru.org");
         body.insert("rating", QJsonArray{"General"});
+        body.insert("media", QJsonArray{"Animated images", "Videos"});
         const QString id = create(*backend, body);
         QVERIFY(!id.isEmpty());
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
@@ -228,7 +229,7 @@ private slots:
         for (const QUrl &url : fake->urls)
             QCOMPARE(url.host(), QString("safebooru.org"));
         QCOMPARE(fake->requests.at(0).queryItemValue("tags", QUrl::FullyDecoded),
-                 QString("( cat ~ dog ) rating:general"));
+                 QString("( cat ~ dog ) rating:general ( animated ~ video )"));
         // Five of the 25 are rated questionable: not what the search asked for.
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 20);
         QCOMPARE(scalar(*backend, "select count(*) from saved_items where source = 'safebooru.org'")
@@ -480,12 +481,18 @@ private slots:
         addBooru(*backend, "tbib.org");
         addBooru(*backend, "safebooru.org");
         FakeFetcher *fake = install(*backend, searchHandler(1));
-        const auto refused = [&](const QString &booru, const QString &query) {
+        const auto refused = [&](const QString &booru, const QString &query,
+                                 const QJsonArray &media = {}) {
             QJsonObject body = importBody("favorite", "saved-search", query);
             body.insert("booru", booru);
+            body.insert("media", media);
             return svc::createImport(*backend, body);
         };
         Result r = refused("tbib.org", "{a ~ b}");
+        QCOMPARE(r.code, QString("BAD_REQUEST"));
+        QCOMPARE(r.message, QString("TBIB can't run this search"));
+        // Animated or video, without the still images, is an OR group too.
+        r = refused("tbib.org", "cat", {"Animated images", "Videos"});
         QCOMPARE(r.code, QString("BAD_REQUEST"));
         QCOMPARE(r.message, QString("TBIB can't run this search"));
         QVERIFY(runOn(*backend, &BooruRegistry::setEnabled, QString("safebooru.org"), false).ok);

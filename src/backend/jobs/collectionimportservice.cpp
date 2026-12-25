@@ -7,6 +7,7 @@
 #include "backend/source/gelboorunormalize.h"
 #include "backend/source/sourceservice.h"
 #include "jobservice.h"
+#include "core/booruquery.h"
 #include "core/posteddate.h"
 #include "core/postkey.h"
 #include "core/safemode.h"
@@ -647,17 +648,21 @@ std::optional<Result> CollectionImportService::refusal(const QJsonObject &draft)
     const GelbooruClient *client = search->clientFor(*booru);
     if (!client)
         return Result::badRequest(search->unusableReason(*booru));
-    // The query and rating filter as each page sends them; blacklist terms the booru can't
-    // write are only checked in the reply, and window, sort and media terms are plain.
+    // The query, rating and media filters as each page sends them; blacklist terms the booru can't
+    // write are only checked in the reply, and window and sort terms are plain.
     QStringList ratings;
     for (const QJsonValue &r : draft.value(QStringLiteral("rating")).toArray())
         ratings << r.toString();
     const bool generalOnly =
         backend().safeMode() &&
         draft.value(QStringLiteral("operation")).toString() == QLatin1String("remove");
+    QStringList media;
+    for (const QJsonValue &m : draft.value(QStringLiteral("media")).toArray())
+        media << m.toString();
     if (boorusearch::booruSearch(draft.value(QStringLiteral("query")).toString(), ratings, {},
                                  generalOnly, client->profile())
-            .kind == boorusearch::BooruSearch::Kind::Unsupported)
+                .kind == boorusearch::BooruSearch::Kind::Unsupported ||
+        !core::translateQuery(mediaTag(media), client->profile()))
         return Result::badRequest(client->profile().name +
                                   QStringLiteral(" can't run this search"));
     return std::nullopt;
