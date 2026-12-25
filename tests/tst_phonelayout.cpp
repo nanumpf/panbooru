@@ -1245,8 +1245,9 @@ private slots:
         QTRY_VERIFY2_WITH_TIMEOUT(!button(scene, "Create"), "Back left the dialog open", 2000);
         QVERIFY(label(scene, "Choose a workspace"));
         QVERIFY(!scene.window()->property("ready").toBool());
-        // The picker itself stays.
-        QTest::keyClick(scene.window(), Qt::Key_Back);
+        // The picker itself stays, and Back is left to Android.
+        QVERIFY(!taken(QEvent::KeyPress));
+        QVERIFY(!taken(QEvent::KeyRelease));
         QTest::qWait(300);
         QVERIFY(label(scene, "Choose a workspace"));
         QVERIFY(!scene.window()->property("ready").toBool());

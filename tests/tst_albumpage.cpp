@@ -1114,6 +1114,98 @@ Window {
         QCOMPARE(scene.window()->property("route").toString(), "saved"); // Enter only ends the rename
     }
 
+    // G135: the page can change while a card's menu is open. Rename then still opens the name field,
+    // also when the card went out of sight, and not at all when it is gone: the page never waits for
+    // a rename that nobody sees.
+    void renameAfterThePageChangedUnderTheMenu_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<bool>("deleted");
+        for (const char *name : {"albums", "saved"}) {
+            QTest::addRow("%s, out of sight", name) << name << false;
+            QTest::addRow("%s, deleted", name) << name << true;
+        }
+    }
+    void renameAfterThePageChangedUnderTheMenu()
+    {
+        QFETCH(QString, name);
+        QFETCH(bool, deleted);
+        const bool albums = name == "albums";
+        TestBackend tb;
+        PagesScene scene(tb, name);
+        const auto create = [&](const QString &title) {
+            if (albums)
+                QVERIFY(svc::createAlbum(svc::be(tb), QJsonObject{{"name", title}}).ok);
+            else
+                scene.call("saveSearch", title);
+        };
+        const auto count = [&] {
+            return scene.page()->property(albums ? "albums" : "searches").toList().size();
+        };
+        const auto cardOf = [&](const QString &title) {
+            return scene.find([&](QQuickItem *i) {
+                return QByteArray(i->metaObject()->className()).startsWith("CollectionCard")
+                       && i->property("title").toString() == title;
+            });
+        };
+        const auto field = [&] {
+            return scene.find([](QQuickItem *i) {
+                return i->inherits("QQuickTextField") && i->property("maximumLength").toInt() == 80;
+            });
+        };
+        const auto rename = [&] {
+            return scene.find([](QQuickItem *i) {
+                return i->objectName() == "menuLabel" && i->property("text").toString() == "Rename";
+            });
+        };
+        const auto menuOpened = [&] {
+            for (const QObject *o : scene.page()->findChildren<QObject *>())
+                if (QByteArray(o->metaObject()->className()).startsWith("ContextMenu")
+                    && o->property("opened").toBool())
+                    return true;
+            return false;
+        };
+        QTRY_VERIFY(scene.page());
+        create("Cats");
+        QTRY_VERIFY(cardOf("Cats"));
+        scene.window()->grabWindow();
+        scene.click(cardOf("Cats"), Qt::RightButton);
+        QTRY_VERIFY(rename() && menuOpened());
+
+        int expected = 1;
+        if (deleted) {
+            sqlValue(tb, QString("delete from %1 returning 1").arg(albums ? "albums" : "saved_searches"));
+            expected = 0;
+        }
+        const int added = deleted ? 2 : 60; // newer ones come first
+        for (int n = 0; n < added; ++n)
+            create(QString("New %1").arg(n));
+        expected += added;
+        QTRY_COMPARE(count(), expected);
+        scene.window()->grabWindow();
+        const auto *grid = scene.find([](QQuickItem *i) { return i->inherits("QQuickGridView"); });
+        QVERIFY(grid);
+        const double before = grid->property("contentY").toDouble();
+        QVERIFY(!cardOf("Cats"));
+
+        scene.click(rename());
+        QTRY_VERIFY(!rename());
+        if (deleted) {
+            QCOMPARE(scene.page()->property("renameId").toString(), "");
+            QVERIFY(!field());
+        } else {
+            QTRY_VERIFY(field() && field()->hasActiveFocus());
+            QCOMPARE(field()->property("text").toString(), "Cats");
+            QVERIFY(grid->property("contentY").toDouble() > before);
+            const QRectF shown = field()->mapRectToScene(field()->boundingRect());
+            QVERIFY(QRectF(0, 0, scene.window()->width(), scene.window()->height()).contains(shown));
+            QTest::keyClick(scene.window(), Qt::Key_Escape);
+            QTRY_VERIFY(!field());
+        }
+        create("Later");
+        QTRY_COMPARE(count(), expected + 1);
+    }
+
     // G86: a new saved search leaves the Saved searches grid where it was scrolled to.
     void savedSearchChangeKeepsTheGridsPlace()
     {

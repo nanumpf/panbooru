@@ -39,6 +39,15 @@ Item {
         return items;
     }
 
+    /// Opens the name field on the card. The page may have changed under the menu: the card is
+    /// brought into view, and one that is gone is not renamed (nothing would end that).
+    function startRename(id) {
+        const index = visibleAlbums.findIndex(item => item.id === id);
+        if (index < 0) return;
+        grid.positionViewAtIndex(index, GridView.Contain);
+        grid.forceLayout();
+        renameId = id;
+    }
     /// A change came in while a name was being typed: loaded once that ends.
     property bool reloadHeld: false
     onRenameIdChanged: {
@@ -241,7 +250,7 @@ Item {
             if (action === "open") page.open(album.id);
             else if (action === "select") page.clickCard(album.id, Qt.ControlModifier);
             else if (action === "safe") page.setShownInSafeMode(album.id, !album.showInSafeMode);
-            else if (action === "rename") page.renameId = album.id;
+            else if (action === "rename") page.startRename(album.id);
             else if (action === "cover") page.editCover(album.id);
             else if (action === "pin") page.setPinned(album.id, !album.pinned, function () { page.changed(); Library.refresh(); });
             else if (action === "delete") { page.deleteError = ""; page.pendingDeleteId = album.id; confirmDelete.open(); }

@@ -171,7 +171,10 @@ private slots:
             QSettings s(before, QSettings::IniFormat);
             s.setValue("panbooru-row-height", 230);
             s.setValue("quick/advance", false);
-            s.setValue("shortcuts/next", QStringList{"J", "Right"});
+            s.setValue("panbooru-search-pins", QStringList{"rating", "order"});
+            // The system's, copied there by a restore of an older backup (G144).
+            s.setValue("AppleLocale", "xx_XX");
+            s.setValue("NSUserDictionaryReplacementItems", QStringList{"omw"});
         }
         QString backupFolder;
         {
@@ -184,6 +187,8 @@ private slots:
             const QJsonObject saved =
                 QJsonDocument::fromJson(readFile(r.folder + "/settings.json")).object();
             QCOMPARE(saved.value("panbooru-row-height").toInt(), 230);
+            QCOMPARE(saved.keys(),
+                     (QStringList{"panbooru-row-height", "panbooru-search-pins", "quick/advance"}));
             backupFolder = source.dir.path() + "/kept";
             QVERIFY(QDir().rename(r.folder, backupFolder));
         }
@@ -194,7 +199,7 @@ private slots:
         QVERIFY(restoreBackup(backupFolder, fresh.paths(), &after).ok);
         QCOMPARE(after.value("panbooru-row-height").toInt(), 230);
         QCOMPARE(after.value("quick/advance").toBool(), false);
-        QCOMPARE(after.value("shortcuts/next").toStringList(), (QStringList{"J", "Right"}));
+        QCOMPARE(after.value("panbooru-search-pins").toStringList(), (QStringList{"rating", "order"}));
         QCOMPARE(after.value("local/only").toString(), QString("kept"));
     }
 
@@ -224,16 +229,10 @@ private slots:
         all.insert("NSUserDictionaryReplacementItems", QJsonArray{"omw"});
         all.insert("com/apple/sound/beep/volume", 1);
         all.insert("KeyRepeat", 2);
-        const auto write = [&](const QString &name, const QJsonObject &content) {
-            QFile f(backupFolder + '/' + name);
-            return f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(content).toJson()) > 0;
-        };
-        QVERIFY(write("settings.json", all));
-        QJsonObject description =
-            QJsonDocument::fromJson(readFile(backupFolder + "/backup.json")).object();
-        QVERIFY(description.contains("ownSettings"));
-        description.remove("ownSettings"); // as the app wrote it before
-        QVERIFY(write("backup.json", description));
+        {
+            QFile f(backupFolder + "/settings.json");
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(all).toJson()) > 0);
+        }
 
         DataDir fresh;
         QTemporaryDir prefs;

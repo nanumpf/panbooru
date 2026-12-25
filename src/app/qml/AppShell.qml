@@ -91,10 +91,12 @@ FocusScope {
     // Mouse side buttons and Android's Back key. Back first closes the top layer (the viewer, a
     // popover), like Escape, and only then goes back; Forward always goes forward. With nothing to
     // close or go back to, Android's Back is left to Android (the app goes to the background).
-    // Without a workspace there is no history, but the picker's dialogs still close.
+    // Without a workspace there is no history, but the picker's dialogs still close; the picker
+    // itself does not, and would keep Back from Android.
     MouseNavigation {
         window: shell.Window.window
         backAvailable: Layers.depth > 0 || (shell.ready && Shell.canGoBack)
+        backToSystem: Workspace.phase === "picker"
         onBack: {
             if (!Layers.closeTop() && shell.ready)
                 Shell.back();
