@@ -127,7 +127,13 @@ bool conflicts(QSqlDatabase &db, const ArchiveItem &item)
 
 QString ensureAlbum(QSqlDatabase &db, const QString &name, qint64 now, bool safe, bool *created)
 {
-    const QString existing = scalar(db, QStringLiteral("select id from albums where name = ?"), {name}).toString();
+    // A hidden album does not exist for a safe workspace (docs/SAFE-MODE-PLAN.md).
+    const QString existing =
+        scalar(db,
+               safe ? QStringLiteral("select id from albums where name = ? and show_in_safe_mode = 1")
+                    : QStringLiteral("select id from albums where name = ?"),
+               {name})
+            .toString();
     if (!existing.isEmpty())
         return existing;
     const QString id = newId();

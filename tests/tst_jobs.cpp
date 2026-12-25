@@ -551,6 +551,15 @@ private slots:
         }
         QVERIFY2(env.fetcher->downloads <= 1,
                  qPrintable(QString("%1 downloads of one file").arg(env.fetcher->downloads)));
+
+        // Once there is room again, the queue goes on by itself.
+        env.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            MUST(q.exec("drop trigger disk_full"));
+        });
+        QVERIFY(waitFor([&] { return env.svc<JobService>()->activeCount() == 1; }));
+        QCOMPARE(env.jobState(item), QString("leased"));
+        QCOMPARE(env.fetcher->downloads, 1);
     }
 
     // G89: a saved post whose original was cancelled has no file. Adding it to an album "queues

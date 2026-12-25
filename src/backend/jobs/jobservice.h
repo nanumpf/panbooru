@@ -108,7 +108,8 @@ public:
 
     /// How long `stopGracefully()` lets in-flight transfers finish before aborting them.
     void setGraceMs(int ms) { m_graceMs = ms; }
-    /// Tests: base of the retry backoff (default 1000 ms; doubles per attempt, capped at 60 s).
+    /// Tests: base of the retry backoff (default 1000 ms; doubles per attempt, capped at 60 s). Also
+    /// the wait after a claim that could not be stored.
     void setBackoffMs(qint64 ms) { m_backoffMs = ms; }
     int activeCount() const { return int(m_active.size()); }
     /// Whether a claim is in flight on the writer (tests).
