@@ -1,6 +1,7 @@
 #include "albumscontroller.h"
 #include "apibridge.h"
 #include "appcontext.h"
+#include "backend/jobs/jobservice.h"
 #include "backend/jobs/originalstore.h"
 #include "backend/library/albumservice.h"
 #include "backend/library/itemservice.h"
@@ -11,6 +12,7 @@
 #include "librarytestutil.h"
 #include "mediaimageprovider.h"
 #include "phonescene.h"
+#include "prefs.h"
 
 #include <QDir>
 #include <QFile>
@@ -21,6 +23,7 @@
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -1195,6 +1198,63 @@ Window {
             QTest::keyClick(scene.window(), Qt::Key_Escape);
             QTRY_VERIFY(!nameField());
         }
+    }
+
+    void coverEditorBlursBlacklistedPosts_data()
+    {
+        QTest::addColumn<QString>("mode");
+        QTest::addColumn<bool>("sharp");
+        QTest::newRow("blur") << "blur" << false;
+        QTest::newRow("hide") << "hide" << false;
+        QTest::newRow("show") << "show" << true;
+    }
+
+    // G154: the cover editor does not show blacklisted posts sharp, neither among the candidates nor
+    // in the cover's places (docs/features/tag-blacklist.md, "Albums and Favorites: blur").
+    void coverEditorBlursBlacklistedPosts()
+    {
+        QFETCH(QString, mode);
+        QFETCH(bool, sharp);
+        TestBackend tb;
+        QVERIFY(tb.run(&panbooru::backend::JobService::pauseAll).ok);
+        const QString album = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "Cats"}})
+                                  .data.toObject().value("id").toString();
+        QStringList items;
+        for (const char *tag : {"gore", "solo"}) {
+            const QString remoteId = QString::number(100 + items.size());
+            items << svc::addFavorite(svc::be(tb), QJsonObject{
+                {"remoteId", remoteId}, {"tags", QJsonArray{tag}}, {"width", 800}, {"height", 600},
+                {"rating", "general"}, {"score", 5},
+                {"fileUrl", "https://img4.gelbooru.com/images/aa/bb/" + remoteId + ".jpg"}})
+                         .data.toObject().value("itemId").toString();
+            storeOriginal(tb, items.last());
+            QVERIFY(svc::addAlbumItem(svc::be(tb), album, QJsonObject{{"itemId", items.last()}}).ok);
+        }
+        tb.backend->setBlacklist("ws", {{"gore"}, {}});
+
+        PagesScene scene(tb, "albums");
+        auto *prefs = qmlEngine(scene.window())->singletonInstance<Prefs *>("Panbooru", "Prefs");
+        QVERIFY(prefs);
+        prefs->setBlacklistCollectionsMode(mode);
+        const auto restore = qScopeGuard([&] { prefs->setBlacklistCollectionsMode("blur"); });
+        QTRY_COMPARE(scene.page()->property("albums").toList().size(), 1);
+        // Shown pictures of the post that are not blurred, in the window with its dialogs.
+        const auto drawnSharp = [&](const QString &item) {
+            int images = 0;
+            QQuickItem *top = scene.window()->contentItem();
+            phone::walk(top->parentItem() ? top->parentItem() : top, [&](QQuickItem *i) {
+                if (i->property("source").toString().contains(item) && !i->property("blurred").toBool()
+                    && !QByteArray(i->metaObject()->className()).startsWith("BlurredCover"))
+                    ++images;
+            });
+            return images;
+        };
+        QTRY_COMPARE(drawnSharp(items[1]), 1); // the album's card
+        QCOMPARE(drawnSharp(items[0]), sharp ? 1 : 0);
+
+        QVERIFY(QMetaObject::invokeMethod(scene.page(), "editCover", Q_ARG(QVariant, album)));
+        QTRY_COMPARE(drawnSharp(items[1]), 3); // and its place and candidate in the editor
+        QCOMPARE(drawnSharp(items[0]), sharp ? 3 : 0);
     }
 
     // G135: a name being typed survives a change of another album (an import filling it, say).

@@ -127,7 +127,7 @@ struct MembershipRemoval {
 /// the relative paths of the files to delete are returned in `releasedPaths` (relative to
 /// DataPaths::root; pass them to `releaseFiles`), the items that had their membership in
 /// `removedItems`. Calls with the same `actionId` are one removal (recordHold). Returns false when
-/// nothing matched.
+/// nothing matched or nothing could be stored (the memberships are still there then).
 bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removals, qint64 now,
                        QStringList *releasedPaths, QStringList *removedItems = nullptr,
                        const QString &actionId = {});

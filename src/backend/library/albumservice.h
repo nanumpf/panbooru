@@ -31,7 +31,7 @@ public:
     /// The album map. NOT_FOUND.
     void getAlbum(const QString &id, Reply reply);
     /// `{albums, albumSidebar, albumPosts}`; `albumPosts` maps album id -> library posts in
-    /// "Date added" order (cover editor candidates). The albums grid.
+    /// "Date added" order (cover editor candidates), blacklisted ones marked. The albums grid.
     void albumsPage(Reply reply);
     /// `{album, posts, query, searched, explanation, sort}`: one album's posts matching the tag
     /// `query`, ordered by `sort` (a `core::collectionSort` name). `searched` is true when `query`
@@ -108,6 +108,9 @@ public:
     /// Call after a post was added to an album: recalculates the automatic cover (no-op for manual
     /// or stopped covers).
     void refreshAutomaticCover(const QString &albumId);
+    /// Call after a deleted album came back: gives the posts on its cover their small previews
+    /// again, which outlive the posts.
+    void keepCoverPreviews(const QString &albumId, const QStringList &slotIds);
     /// Call when a saved search was opened with fetched results (id + image file or bytes).
     void refreshSavedSearchCover(const QString &id, const QList<cover::Candidate> &results);
 

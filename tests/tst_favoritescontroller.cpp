@@ -101,6 +101,39 @@ private slots:
                      .data.toObject().value("favorites").toArray().size(), 1);
     }
 
+    // G149: an undo the library could not store (a full disk) can be tried again.
+    void unstoredUndoCanBeTriedAgain()
+    {
+        TestBackend tb;
+        FavoritesController favorites(tb.backend.get());
+        RemovalsController removals(tb.backend.get());
+        const QString item = makeItem(tb, "7", "g.gif");
+        QVERIFY(await([&](auto cb) { favorites.remove(item, cb); }).ok);
+        QTRY_VERIFY(!removals.removalId().isEmpty());
+        const QString id = removals.removalId();
+        const auto sql = [&tb](const QString &statement) {
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                QVERIFY(q.exec(statement));
+            });
+        };
+        // Refused at the commit.
+        sql("create table t_parent (id integer primary key)");
+        sql("create table t_child (ref integer references t_parent (id) deferrable initially deferred)");
+        sql("create trigger disk_full before delete on removal_actions begin insert into t_child "
+            "values (42); end");
+        QCOMPARE(await([&](auto cb) { removals.undo(id, cb); }).code, QString("INTERNAL"));
+        QCOMPARE(removals.removalId(), id);
+        sql("drop trigger disk_full");
+        QVERIFY(await([&](auto cb) { removals.undo(id, cb); }).ok);
+        QVERIFY(removals.removalId().isEmpty());
+
+        // One that is gone is forgotten.
+        removals.note("gone");
+        QCOMPARE(await([&](auto cb) { removals.undo("gone", cb); }).code, QString("NOT_FOUND"));
+        QVERIFY(removals.removalId().isEmpty());
+    }
+
 };
 
 QTEST_MAIN(TstFavoritesController)

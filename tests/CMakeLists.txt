@@ -89,3 +89,8 @@ target_link_libraries(tst_startupnotice PRIVATE Qt6::Quick)
 # Starts the app itself.
 target_compile_definitions(tst_startup PRIVATE PANBOORU_APP="$<TARGET_FILE:panbooru>")
 add_dependencies(tst_startup panbooru)
+
+# These measure real time (frames of a motion, how long a landing takes, video playback). On a slow
+# machine they need it to themselves: CI runs them one at a time, after the others.
+set_tests_properties(boorumenu phonelayout phoneviewer searchbar videoplayback viewerflight
+                     PROPERTIES LABELS realtime)

@@ -303,8 +303,12 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(phase() == QLatin1String("enter") && t() > 0, 2000);
         QElapsedTimer timer;
         timer.start();
-        QTRY_COMPARE_WITH_TIMEOUT(t(), 1.0, 3000);
-        QVERIFY2(timer.elapsed() <= 470, qPrintable(QString::number(timer.elapsed())));
+        // Looks after every event: QTRY_* looks only every so often, which adds up to 50 ms.
+        while (t() != 1.0 && timer.elapsed() < 3000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 100);
+        const qint64 took = timer.elapsed();
+        QCOMPARE(t(), 1.0);
+        QVERIFY2(took <= 470, qPrintable(QString::number(took)));
     }
 
     void closeDuringOpenTurnsAround()

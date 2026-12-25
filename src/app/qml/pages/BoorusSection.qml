@@ -474,7 +474,11 @@ ColumnLayout {
             Accessible.role: Accessible.AlertMessage
         }
         Repeater {
-            model: fi.favoriteTasks
+            // Cards stay through progress updates, but not when Cancel becomes Dismiss (see TaskList).
+            model: KeyedListModel {
+                key: "key"
+                items: fi.favoriteTasks.map(t => Object.assign({ key: t.id + (t.state === "failed" ? " failed" : "") }, t))
+            }
             delegate: TaskCard {
                 required property var modelData
                 Layout.fillWidth: true

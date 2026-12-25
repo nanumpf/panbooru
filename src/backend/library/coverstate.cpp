@@ -128,14 +128,15 @@ QJsonObject presentCover(const CoverColumns &cover, const QString &source,
             {"firstItems", first}};
 }
 
-void writeManualCover(QSqlDatabase &db, CoverTable table, const QString &id,
+bool writeManualCover(QSqlDatabase &db, CoverTable table, const QString &id,
                       const std::array<QString, 4> &slotIds, qint64 now)
 {
-    exec(db,
-         QStringLiteral("update %1 set cover_saved = 1, cover_primary = ?, cover_support_1 = ?, "
-                        "cover_support_2 = ?, cover_support_3 = ?, updated_at = ? where id = ?")
-             .arg(QLatin1String(tableName(table))),
-         {nullable(slotIds[0]), nullable(slotIds[1]), nullable(slotIds[2]), nullable(slotIds[3]), now, id});
+    return !failed(exec(
+        db,
+        QStringLiteral("update %1 set cover_saved = 1, cover_primary = ?, cover_support_1 = ?, "
+                       "cover_support_2 = ?, cover_support_3 = ?, updated_at = ? where id = ?")
+            .arg(QLatin1String(tableName(table))),
+        {nullable(slotIds[0]), nullable(slotIds[1]), nullable(slotIds[2]), nullable(slotIds[3]), now, id}));
 }
 
 bool writeCoverPreview(const DataPaths &paths, const QString &itemId, const cover::Candidate &image)

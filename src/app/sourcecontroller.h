@@ -62,7 +62,9 @@
 ///   lookupTags(names, booru)            -> token; tagsFinished(token, ok, tags)
 ///       ({name, category, count})
 ///   tagCategories(names, callback, booru) callback({ok, code, categories: {name: category}, tags,
-///                                       data: {tags}}) on the GUI thread; returns the token.
+///                                       unanswered: [name], data: {tags}}) on the GUI thread;
+///                                       returns the token. `unanswered`: names whose request
+///                                       failed. Don't remember those as unknown: ask again.
 ///   post(id)                            -> token; postFinished(token, ok, code, post)
 ///   cancel(token)
 ///

@@ -119,7 +119,8 @@ Item {
             if (!page || !r.ok) // no page: it went away before the answer came
                 return;
             const next = Object.assign({}, page.blacklistCategories);
-            for (const name of names)
+            // A name without an answer is asked for again with the next search.
+            for (const name of names.filter(n => r.unanswered.indexOf(n) < 0))
                 next[booru + "\n" + name] = r.categories[name] || "";
             page.blacklistCategories = next;
         }, booru);
@@ -892,7 +893,7 @@ Item {
         onLeftOutToggled: (id, leftOut) => page.setLeftOut(id, leftOut)
         onBooruRetried: id => results.retryBooru(id)
         categoryLookup: (names, done) => SourceController.tagCategories(names, function (r) {
-            done(r && r.ok ? r.categories : null);
+            done(r && r.ok ? r.categories : null, r ? r.unanswered : []);
         }, page.tagBooru)
         onQueryEdited: (value, term) => { suggestTimer.value = term; suggestTimer.restart(); }
         onSearch: (query, filters) => page.runSearch(query, filters)

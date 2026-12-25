@@ -299,6 +299,7 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
                 int pending = 0;
                 QHash<QString, gelbooru::Tag> fresh; ///< `category` "" for a miss
                 QSet<QString> capped;
+                QSet<QString> unanswered;
                 UpstreamResult failure;
                 bool failed = false;
                 bool finished = false; ///< answers can arrive synchronously (no fetcher)
@@ -307,7 +308,7 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
             round->fresh = reused;
             const std::shared_ptr<Booru> b = booru(id);
             auto finished = std::make_shared<std::function<void()>>();
-            *finished = [this, id, round, present, done, context]() {
+            *finished = [this, id, unique, round, present, done, context]() {
                 if (round->finished)
                     return;
                 round->finished = true;
@@ -315,6 +316,14 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
                 r.tags = present(round->fresh, round->capped);
                 r.ok = !round->failed || !r.tags.isEmpty();
                 r.upstream = round->failure;
+                if (round->failed) {
+                    QSet<QString> known; // also by a stale row
+                    for (const gelbooru::Tag &t : std::as_const(r.tags))
+                        known.insert(t.name);
+                    for (const QString &n : unique)
+                        if (round->unanswered.contains(n) && !known.contains(n))
+                            r.unanswered << n;
+                }
                 if (round->fresh.isEmpty()) {
                     done(r);
                     return;
@@ -324,7 +333,8 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
                     [id, toStore](QSqlDatabase &db) { storeTags(db, id, toStore); },
                     context ? context : this, [r, done] { done(r); });
             };
-            const auto failed = [round](const UpstreamResult &u) {
+            const auto failed = [round](const UpstreamResult &u, const QStringList &names) {
+                round->unanswered += QSet<QString>(names.cbegin(), names.cend());
                 if (!round->failed) {
                     round->failed = true;
                     round->failure = u;
@@ -334,7 +344,7 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
                 if (!refresh.isEmpty()) {
                     UpstreamResult u;
                     u.reason = UpstreamResult::Reason::Unavailable;
-                    failed(u);
+                    failed(u, refresh);
                 }
                 (*finished)();
                 return;
@@ -343,10 +353,11 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
                 const qsizetype chunks = (refresh.size() + kTagChunk - 1) / kTagChunk;
                 round->pending = int(chunks);
                 for (qsizetype i = 0; i < refresh.size(); i += kTagChunk) {
-                    const QString joined = refresh.mid(i, kTagChunk).join(QLatin1Char(' '));
+                    const QStringList chunk = refresh.mid(i, kTagChunk);
+                    const QString joined = chunk.join(QLatin1Char(' '));
                     b->client->request({{"s", "tag"}, {"q", "index"}, {"names", joined}},
                                        context ? context : this,
-                                       [round, finished, failed](UpstreamResult reply) {
+                                       [round, finished, failed, chunk](UpstreamResult reply) {
                                            const UpstreamResult u = checkedTagReply(reply);
                                            if (u.ok) {
                                                for (const gelbooru::Tag &t :
@@ -354,7 +365,7 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
                                                    if (!t.name.isEmpty())
                                                        round->fresh.insert(t.name, t);
                                            } else {
-                                               failed(u);
+                                               failed(u, chunk);
                                            }
                                            if (--round->pending == 0)
                                                (*finished)();
@@ -372,7 +383,7 @@ void SourceService::lookupTagsOn(const QString &id, const QStringList &names, QO
                     if (u.ok) {
                         round->fresh.insert(name, tagNamed(name, u.json));
                     } else {
-                        failed(u);
+                        failed(u, {name});
                     }
                     if (--round->pending == 0)
                         (*finished)();
@@ -589,7 +600,9 @@ void SourceService::tagsOn(const QString &id, const QStringList &names, Reply re
         QJsonArray tags;
         for (const gelbooru::Tag &t : r.tags)
             tags.append(tagJson(t));
-        reply(Result::success(QJsonObject{{"tags", tags}}));
+        reply(Result::success(
+            QJsonObject{{"tags", tags},
+                        {"unanswered", QJsonArray::fromStringList(r.unanswered)}}));
     });
 }
 

@@ -8,6 +8,11 @@
 #include <QProcess>
 #include <QStandardPaths>
 
+#ifdef Q_OS_UNIX
+#include <csignal>
+#include <sys/resource.h>
+#endif
+
 using namespace mt;
 using Svc = panbooru::backend::DerivativeService;
 
@@ -312,6 +317,53 @@ private slots:
         QVERIFY2(r.ok, qPrintable(r.code + ": " + r.error));
         QCOMPARE(sizeOf(r.path), QSize(250, 125));
         QCOMPARE(env.fetcher->fetches, 0);
+    }
+
+#ifdef Q_OS_UNIX
+    // G150: a thumbnail the disk had no room for is no thumbnail: the request fails, and the next
+    // one makes it. (A file size limit of 0 refuses every write, as a full disk does.)
+    void thumbThatCouldNotBeWrittenIsMadeAgain()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/small.png";
+        env.fetcher->files[url] = encode(gradient(40, 20), "png");
+        const QString ref = env.backend->remoteMedia().remember(QUrl(url));
+
+        rlimit before{};
+        QCOMPARE(getrlimit(RLIMIT_FSIZE, &before), 0);
+        const auto signalBefore = std::signal(SIGXFSZ, SIG_IGN); // the write then fails with EFBIG
+        rlimit full = before;
+        full.rlim_cur = 0;
+        QCOMPARE(setrlimit(RLIMIT_FSIZE, &full), 0);
+        const auto r = derive(env, ref, Recipe::Thumb);
+        const int restored = setrlimit(RLIMIT_FSIZE, &before);
+        std::signal(SIGXFSZ, signalBefore);
+        QCOMPARE(restored, 0);
+
+        const auto again = derive(env, ref, Recipe::Thumb);
+        QVERIFY2(again.ok, qPrintable(again.code));
+        QCOMPARE(sizeOf(again.path), QSize(40, 20));
+        QVERIFY(!r.ok);
+    }
+#endif
+
+    // G150: an empty thumbnail an older version left behind is made again.
+    void emptyStoredThumbIsMadeAgain()
+    {
+        const QString dir = newDir();
+        const QString url = "https://img.example/images/aa/bb/small.png";
+        {
+            Env env(dir);
+            env.fetcher->files[url] = encode(gradient(40, 20), "png");
+            const auto r = derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Thumb);
+            QVERIFY2(r.ok, qPrintable(r.code));
+            QVERIFY(QFile::resize(r.path, 0));
+        }
+        Env env(dir);
+        env.fetcher->files[url] = encode(gradient(40, 20), "png");
+        const auto r = derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Thumb);
+        QVERIFY2(r.ok, qPrintable(r.code));
+        QCOMPARE(sizeOf(r.path), QSize(40, 20));
     }
 
     void remoteRawIsCachedOnDisk()

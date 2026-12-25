@@ -111,7 +111,7 @@ public:
     /// `{post}` for a post key. BAD_REQUEST for a non-numeric id, NOT_FOUND (also for a hidden
     /// post in safe mode).
     void postById(const QString &id, Reply reply);
-    /// `{tags: [{name, category, count}]}`.
+    /// `{tags: [{name, category, count}], unanswered: [name]}`; `unanswered`: see TagsResult.
     void tags(const QStringList &names, Reply reply);
     /// `tags` on `booru`. Another booru is asked one `name=` per tag (at most 4 at once per
     /// booru), each reply filtered to the tag asked for. A tag whose category Gelbooru's cache
@@ -161,6 +161,9 @@ public:
     struct TagsResult {
         bool ok = false;
         QList<gelbooru::Tag> tags; ///< `count` -1: unknown (see `tagsOn`)
+        /// Names that are in neither `tags` nor known to be missing: their request failed (also
+        /// with `ok`, when others were answered). They must not pass for tags the booru lacks.
+        QStringList unanswered;
         UpstreamResult upstream;
         /// The booru isn't usable: nothing was asked or stored, `tags` are what the cache holds
         /// (stale rows too; Gelbooru's category for another booru), the rest category "unknown"

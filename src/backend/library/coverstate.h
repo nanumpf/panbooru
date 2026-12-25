@@ -57,8 +57,9 @@ QJsonObject presentCover(const CoverColumns &cover, const QString &source,
 /// Cover preview file for `itemId` if one exists, else empty. Ids must be `[\w-]+`.
 QString coverPreviewFile(const DataPaths &paths, const QString &itemId);
 
-/// Stores `slots` as the manual cover (locks automatic updates) and bumps `updated_at`.
-void writeManualCover(QSqlDatabase &db, CoverTable table, const QString &id,
+/// Stores `slots` as the manual cover (locks automatic updates) and bumps `updated_at`. False when
+/// it could not be stored.
+bool writeManualCover(QSqlDatabase &db, CoverTable table, const QString &id,
                       const std::array<QString, 4> &slotIds, qint64 now);
 
 /// Writes `preview` for `itemId` atomically (lossless WebP, PNG when no WebP writer is available).

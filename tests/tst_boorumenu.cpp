@@ -174,6 +174,27 @@ class TstBooruMenu : public QObject
         QVERIFY2(r.ok, qPrintable(r.message));
     }
 
+    /// A general tag Gelbooru has answered before.
+    void knowTag(const QString &name)
+    {
+        m_backend->db().runBlocking([&name](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("insert or replace into source_tags (source, name, category, count, fetched_at) "
+                      "values ('gelbooru', ?, 'general', 100, ?)");
+            q.addBindValue(name);
+            q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+            QVERIFY(q.exec());
+        });
+    }
+
+    /// A `var` property that holds a map.
+    static QVariantMap mapOf(const QObject *object, const char *property)
+    {
+        const QVariant map = object->property(property);
+        return (map.metaType() == QMetaType::fromType<QJSValue>() ? map.value<QJSValue>().toVariant()
+                                                                  : map).toMap();
+    }
+
     /// A booru by its id in the table of known sites.
     static panbooru::core::BooruProfile known(const QString &id)
     {
@@ -3069,8 +3090,20 @@ private slots:
     }
 
     // G52: a failed lookup says nothing about the tag: searching again asks again and colors it.
+    // G145: also when another tag of the search was known already.
+    void failedTagLookupIsAskedAgain_data()
+    {
+        QTest::addColumn<QString>("query");
+        QTest::addColumn<QString>("tag");
+        QTest::newRow("alone") << "quokka_girl" << "quokka_girl";
+        QTest::newRow("next to a known one") << "known_quokka quokka_boy" << "quokka_boy";
+    }
+
     void failedTagLookupIsAskedAgain()
     {
+        QFETCH(QString, query);
+        QFETCH(QString, tag);
+        knowTag("known_quokka");
         QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
         waitForBoorus(*m_backend);
         WorkspaceController *workspace = m_context->workspace();
@@ -3093,9 +3126,9 @@ private slots:
         auto *row = root->findChild<QQuickItem *>("searchRow");
         QVERIFY(page && row);
         QTRY_VERIFY(page->property("ready").toBool());
-        const auto search = [page] {
+        const auto search = [page, query] {
             QVERIFY(QMetaObject::invokeMethod(
-                page, "runSearch", Q_ARG(QVariant, "quokka_girl"),
+                page, "runSearch", Q_ARG(QVariant, query),
                 Q_ARG(QVariant, (QVariantMap{{"rating", QVariantList{}}, {"media", QVariantList{}},
                                              {"sort", "Newest"}}))));
         };
@@ -3106,34 +3139,84 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(root->property("answered").toInt() > 0, 20'000);
 
         m_gelbooruTagStatus = 200;
-        m_gelbooruTags = R"({"tag": [{"id": 7, "name": "quokka_girl", "count": 10, "type": 4}]})";
+        m_gelbooruTags = R"({"tag": [{"id": 7, "name": "TAG", "count": 10, "type": 4}]})";
+        m_gelbooruTags.replace("TAG", tag.toUtf8());
         search();
-        const auto category = [row] {
-            QVariant map = row->property("tagCategories");
-            if (map.metaType() == QMetaType::fromType<QJSValue>())
-                map = map.value<QJSValue>().toVariant();
-            return map.toMap().value("quokka_girl").toString();
+        QTRY_COMPARE(mapOf(row, "tagCategories").value(tag).toString(), QString("character"));
+    }
+
+    // G145: the same for the blacklisted tags in the tooltip.
+    void failedBlacklistTagLookupIsAskedAgain()
+    {
+        QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
+        waitForBoorus(*m_backend);
+        knowTag("known_gore");
+        WorkspaceController *workspace = m_context->workspace();
+        const QString before = workspace->currentId();
+        workspace->createWorkspace("Tooltip", false);
+        QTRY_VERIFY(workspace->currentId() != before && workspace->phase() == "ready");
+        QTRY_COMPARE(m_backend->blacklistWorkspace(), workspace->currentId());
+        const auto noBlacklist = qScopeGuard([this] {
+            m_backend->setBlacklist(m_backend->blacklistWorkspace(), {});
+        });
+        m_backend->setBlacklist(workspace->currentId(), {{"known_gore", "quokka_gore"}, {}});
+        QObject *root = make("Window { width: 1200; height: 900; visible: true\n"
+                             "ExplorePage { objectName: 'page'; anchors.fill: parent } }");
+        QVERIFY(QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(root)));
+        auto *page = root->findChild<QQuickItem *>("page");
+        QVERIFY(page);
+        QTRY_VERIFY(page->property("ready").toBool());
+        const auto search = [page](const QString &query) {
+            QVERIFY(QMetaObject::invokeMethod(
+                page, "runSearch", Q_ARG(QVariant, query),
+                Q_ARG(QVariant, (QVariantMap{{"rating", QVariantList{}}, {"media", QVariantList{}},
+                                             {"sort", "Newest"}}))));
         };
-        QTRY_COMPARE(category(), QString("character"));
+        const auto categories = [page] { return mapOf(page, "blacklistCategories"); };
+        m_gelbooruTagStatus = 403;
+        search("lynx");
+        QTRY_COMPARE_WITH_TIMEOUT(categories().value("gelbooru\nknown_gore").toString(),
+                                  QString("general"), 20'000);
+        QVERIFY(!categories().contains("gelbooru\nquokka_gore"));
+
+        m_gelbooruTagStatus = 200;
+        m_gelbooruTags = R"({"tag": [{"id": 9, "name": "quokka_gore", "count": 10, "type": 1}]})";
+        search("ocelot");
+        QTRY_COMPARE_WITH_TIMEOUT(categories().value("gelbooru\nquokka_gore").toString(),
+                                  QString("artist"), 20'000);
     }
 
     // G138: the same for the sidebar: the next view for that tag asks again and gets its icon.
+    // G145: also when another view's tag was known already.
+    void failedSidebarTagLookupIsAskedAgain_data()
+    {
+        QTest::addColumn<QString>("tag");
+        QTest::addColumn<bool>("known");
+        QTest::newRow("alone") << "numbat_artist" << false;
+        QTest::newRow("next to a known one") << "numbat_painter" << true;
+    }
+
     void failedSidebarTagLookupIsAskedAgain()
     {
+        QFETCH(QString, tag);
+        QFETCH(bool, known);
+        knowTag("known_numbat");
         QTest::failOnWarning(QRegularExpression("TypeError|ReferenceError|Binding loop"));
         waitForBoorus(*m_backend);
         WorkspaceController *workspace = m_context->workspace();
         const QString before = workspace->currentId();
         workspace->createWorkspace("Icons", false);
         QTRY_VERIFY(workspace->currentId() != before && workspace->phase() == "ready");
-        const auto asked = [this] {
+        const auto asked = [this, tag] {
             const QList<FakeRequest> requests = m_gelbooru.requests();
-            return std::ranges::count_if(requests, [](const FakeRequest &r) {
-                return r.target.contains("s=tag") && r.target.contains("numbat_artist");
+            return std::ranges::count_if(requests, [tag](const FakeRequest &r) {
+                return r.target.contains("s=tag") && r.target.contains(tag.toUtf8());
             });
         };
         m_gelbooruTagStatus = 403;
-        workspace->newView("numbat_artist", true, "gelbooru");
+        workspace->newView(tag, true, "gelbooru");
+        if (known)
+            workspace->newView("known_numbat", true, "gelbooru");
         QObject *root = make("Window { width: 300; height: 900; visible: true\n"
                              "property int answered: 0\n"
                              "function lookUp(tag) {\n"
@@ -3143,12 +3226,13 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(root)));
         QTRY_VERIFY(asked() > 0);
         // A lookup after the sidebar's is answered after it.
-        QVERIFY(QMetaObject::invokeMethod(root, "lookUp", Q_ARG(QVariant, "numbat_artist")));
+        QVERIFY(QMetaObject::invokeMethod(root, "lookUp", Q_ARG(QVariant, tag)));
         QTRY_COMPARE_WITH_TIMEOUT(root->property("answered").toInt(), 1, 20'000);
 
         m_gelbooruTagStatus = 200;
-        m_gelbooruTags = R"({"tag": [{"id": 8, "name": "numbat_artist", "count": 10, "type": 1}]})";
-        const QString second = workspace->newView("numbat_artist", true, "gelbooru");
+        m_gelbooruTags = R"({"tag": [{"id": 8, "name": "TAG", "count": 10, "type": 1}]})";
+        m_gelbooruTags.replace("TAG", tag.toUtf8());
+        const QString second = workspace->newView(tag, true, "gelbooru");
         const auto icon = [&] {
             QString name;
             collect(root->findChild<QQuickItem *>("bar"), [&](QQuickItem *i) {
