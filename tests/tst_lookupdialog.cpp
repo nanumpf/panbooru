@@ -277,6 +277,41 @@ private slots:
         QVERIFY(!scene.isOpen());
     }
 
+    void aRunningSlideshowWaitsBehindTheWindow()
+    {
+        LookupScene scene({1280, 860});
+        scene.saveKey();
+        scene.matches({{11, 92}});
+        scene.lookUp();
+        QTRY_COMPARE(scene.get("mode").toString(), "viewer");
+        QObject *slideshow = nullptr;
+        QTRY_VERIFY(([&] {
+            walk(scene.window()->contentItem(), [&](QQuickItem *i) {
+                if (QObject *o = i->property("slideshow").value<QObject *>())
+                    if (o->property("controller").isValid())
+                        slideshow = o;
+            });
+            return slideshow != nullptr;
+        }()));
+        QMetaObject::invokeMethod(slideshow, "start");
+        auto *controller = slideshow->property("controller").value<QObject *>();
+        QVERIFY(controller);
+        QVERIFY(slideshow->property("active").toBool());
+        QVERIFY(!controller->property("blocked").toBool());
+        QGuiApplication::clipboard()->setImage(red());
+        scene.sauce = R"({"header":{"status":0,"long_remaining":61},"results":[]})";
+        QTest::keySequence(scene.window(), QKeySequence::Paste);
+        QVERIFY(scene.isOpen());
+        QVERIFY(controller->property("blocked").toBool());
+        // Escape closes the window first, not the slideshow.
+        QTest::keyClick(scene.window(), Qt::Key_Escape);
+        PhoneScene::settle();
+        QVERIFY(!scene.isOpen());
+        QVERIFY(slideshow->property("active").toBool());
+        QVERIFY(!controller->property("blocked").toBool());
+        QGuiApplication::clipboard()->clear();
+    }
+
     /// The found post's view comes back empty: a later search in it must not open the viewer.
     void aFoundPostThatDoesNotLoadIsForgotten()
     {

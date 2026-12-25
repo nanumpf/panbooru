@@ -2,12 +2,15 @@
 
 #include "apibridge.h"
 #include "appcontext.h"
+#include "backend/jobs/originalstore.h"
 #include "backend/net/gelboorufetcher.h"
 #include "fakehttpserver.h"
 #include "librarytestutil.h"
 #include "mediaimageprovider.h"
 
 #include <QDir>
+#include <QFile>
+#include <QImage>
 #include <QPointingDevice>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -281,6 +284,35 @@ inline void isolateSettings(const QTemporaryDir &dir)
 {
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+}
+
+/// `count` library items with a decodable original on disk, post 5 a real video if `clip`; returns
+/// their ids.
+inline QStringList storeImages(TestBackend &tb, bool clip, int count = 7)
+{
+    const QString data = tb.dir.path() + "/data/";
+    const QString path = "originals/still.png";
+    QDir(data).mkpath("originals");
+    QImage image(200, 300, QImage::Format_RGB32);
+    image.fill(QColor(90, 120, 160));
+    if (!image.save(data + path))
+        qFatal("cannot store the test image");
+    const QString video = "originals/clip.mp4";
+    if (!QFile::copy(QStringLiteral(VECTORS_DIR "/../fixtures/video/clip.mp4"), data + video))
+        qFatal("cannot store the test video");
+    QStringList items;
+    for (int i = 0; i < count; ++i)
+        items << makeItem(tb, QString::number(900 + i), QString("still%1.jpg").arg(i));
+    tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+        for (int i = 0; i < count; ++i) {
+            const bool isVideo = clip && i == 5;
+            const QString file = isVideo ? video : path;
+            panbooru::backend::OriginalStore::recordOriginal(db, items[i], "hash-" + items[i], file,
+                                                             isVideo ? "video/mp4" : "image/png",
+                                                             QFileInfo(data + file).size());
+        }
+    });
+    return items;
 }
 
 } // namespace phone

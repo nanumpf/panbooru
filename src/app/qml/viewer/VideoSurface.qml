@@ -4,7 +4,7 @@ import Panbooru
 
 // Plays one video post: the stored original, or the remote file streamed while it downloads into
 // the cache. Autoplays on first open (paused at the remembered position on a revisit), loops, and
-// remembers volume/mute in MediaLogic.
+// remembers volume/mute in MediaLogic. ViewerSlideshow plays it once from the start instead.
 Item {
     id: root
 
@@ -15,6 +15,15 @@ Item {
     /// once it turns false.
     property bool holdPlayback: false
     property bool _held: false
+    /// In a slideshow: opens at the start, playing, and remembers no position.
+    property bool slideshow: false
+    /// Starts over at its end; otherwise `ended` follows.
+    property bool loop: true
+    /// Without sound, whatever is remembered.
+    property bool forceMuted: false
+    /// Called for Play and Pause instead, when set.
+    property var playbackToggle: null
+    signal ended()
     /// Clicks toggle playback after the double-click interval; double-click asks for fullscreen.
     signal fullscreenToggle()
     signal interacted()
@@ -36,10 +45,27 @@ Item {
     property real _stream: 0
 
     function togglePlayback() {
+        if (playbackToggle) {
+            playbackToggle();
+            return;
+        }
         if (player.playing)
             player.pause();
         else
             player.play();
+    }
+    /// From the start, again.
+    function replay() {
+        if (failed)
+            _open(0, true);
+        else if (holdPlayback)
+            player.seek(0);
+        else
+            player.replay();
+    }
+    /// What `holdPlayback` has paused stays paused when it ends.
+    function forgetHold() {
+        _held = false;
     }
     function seekBy(seconds) {
         player.seek(player.position + seconds * 1000);
@@ -54,7 +80,7 @@ Item {
         MediaLogic.writePlaybackPreference(volume, muted);
     }
     function remember() {
-        if (root.post && player.position > 0)
+        if (root.post && !slideshow && player.position > 0)
             MediaLogic.savePosition(root.post.id, player.position / 1000);
     }
 
@@ -74,7 +100,7 @@ Item {
     function _openPost() {
         if (!_loadedBase)
             return;
-        const saved = MediaLogic.savedPosition(root.post.id);
+        const saved = slideshow ? 0 : MediaLogic.savedPosition(root.post.id);
         const at = saved > 0 ? saved * 1000 : 0;
         _open(at, at === 0); // paused where it was left
     }
@@ -97,8 +123,9 @@ Item {
                 root._loadFailed = true;
                 return;
             }
-            root._held = play && root.holdPlayback;
-            player.load(url, at, play && !root.holdPlayback);
+            const plays = play || root.slideshow; // started while it was still loading, paused
+            root._held = plays && root.holdPlayback;
+            player.load(url, at, plays && !root.holdPlayback);
         }, function (ok) {
             if (root._loadedBase !== base)
                 return;
@@ -118,9 +145,15 @@ Item {
             player.pause();
             _held = true;
         } else if (!holdPlayback && _held) {
-            _held = false;
-            player.play();
+            // Later: a step or a stop may free it only for a moment.
+            Qt.callLater(root._resume);
         }
+    }
+    function _resume() {
+        if (holdPlayback || !_held)
+            return;
+        _held = false;
+        player.play();
     }
 
     Component.onCompleted: {
@@ -146,7 +179,9 @@ Item {
         id: player
         videoOutput: video
         volume: root.volume
-        muted: root.muted
+        muted: root.muted || root.forceMuted
+        loop: root.loop
+        onEnded: root.ended()
     }
 
     VideoOutput {
@@ -165,7 +200,8 @@ Item {
     }
     TapHandler {
         // On phones a tap is for the controls (ViewerStage); the bar has Play.
-        enabled: !root.holdPlayback && !Shell.compact
+        // Paused with a slideshow, a click plays that on.
+        enabled: (!root.holdPlayback || root.playbackToggle !== null) && !Shell.compact
         onTapped: (point, button) => {
             if (tapCount === 1)
                 clickTimer.restart();

@@ -145,7 +145,7 @@ drifts. Rejected: it works against the parity goal.
 - The **selection bar** (which already replaces the search row while selecting) gains the actions
   the desktop reaches through right-click and drag: favorite, add to album (the album picker),
   quick-add target, download, remove, and a ⋮ menu for Select all, Deselect all and the rest of
-  the tile menu.
+  the tile menu (with "Slideshow from here").
 - Hover-only tile affordances get touch forms: the blacklisted tile's "Show" is a tap on the eye;
   hover action buttons on a tile are not shown in compact (their actions are in the selection bar
   and the viewer).
@@ -167,7 +167,9 @@ viewer. Drag stays enabled at desktop width (DeX, mouse).
   After a pinch, the finger that stays down moves the picture or the post only as far as it goes.
 - The icon bar holds album, favorite, download, details and ⋮. The ⋮ menu has Choose album (with a
   quick-add album set), Open booru page, Edit on booru, Copy booru link, Copy MD5 (developer mode),
-  Notes (if the post has any), Fullscreen and Remove (in an album or Favorites).
+  Notes (if the post has any), Slideshow, Fullscreen and Remove (in an album or Favorites).
+- The [slideshow](slideshow.md)'s bar sits at the bottom, above the video bar. A tap shows and hides it
+  with the other controls; while the slideshow plays they also hide by themselves.
 - Details and tags open as a bottom sheet. Holding a tag opens its menu; choosing one closes the
   sheet. Widening the window swaps the sheet for the side panel.
 - The video bar has no volume slider, only mute.

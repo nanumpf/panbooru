@@ -73,7 +73,8 @@ ViewerGlass {
         IconButton {
             id: muteButton
             anchors.verticalCenter: parent.verticalCenter
-            iconName: root.surface.muted || root.surface.volume === 0 ? "volume-off" : "volume"
+            enabled: !root.surface.forceMuted
+            iconName: root.surface.muted || root.surface.forceMuted || root.surface.volume === 0 ? "volume-off" : "volume"
             label: root.surface.muted ? qsTr("Unmute") : qsTr("Mute")
             iconColor: "white"
             focusPolicy: Qt.TabFocus

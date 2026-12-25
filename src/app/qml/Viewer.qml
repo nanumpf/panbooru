@@ -14,6 +14,8 @@ import "viewer"
 //       onLoadMoreRequested: ...         // within a few posts of the end of `posts`
 //       onTagActivated: (tag, mode, anchor) => ...   // mode: "replace" | "append" | "branch"
 //       onRemoved: id => ...             // album/favorites removal succeeded (Cmd/Ctrl+Backspace)
+//       moreComing: true                 // the list may still grow (loadMoreRequested)
+//       onKeepLoadingRequested: ...      // the slideshow waits for more posts: also after a failure
 //       revealed: {...}                  // blacklisted posts shown with Show on the page (id -> true)
 //   }
 //
@@ -23,10 +25,12 @@ import "viewer"
 // (ViewerLogic.stepUnblurred); the viewer only stops on one when it was opened on it.
 //
 // Files: viewer/ViewerStage (artwork, zoom/pan input), ViewerChrome (back, icon bar, edge buttons),
-// SidePanel (DetailsPanel + TagPanel), VideoBar, VideoSurface, ViewerBackdrop.
+// SidePanel (DetailsPanel + TagPanel), VideoBar, VideoSurface, ViewerBackdrop, ViewerSlideshow
+// (with SlideshowBar; startSlideshow() starts it, also right after creation).
 // Keyboard: arrows/A/D navigate (even zoomed), F fullscreen, I details, W favorite,
 // S album: toggles the post in the view's quick add album when there is one, else the picker
-// (Shift+S: always the picker), Space/J/L video, Cmd/Ctrl+Backspace remove (album/favorites).
+// (Shift+S: always the picker), Space/J/L video, P slideshow (Space pauses it), Cmd/Ctrl+Backspace
+// remove (album/favorites).
 FocusScope {
     id: root
 
@@ -43,16 +47,20 @@ FocusScope {
     property var keyForward: []
     Keys.forwardTo: keyForward
     property var revealed: ({})
+    property bool moreComing: false
 
     signal closeRequested()
     signal indexMoved(int index)
     signal loadMoreRequested()
+    signal keepLoadingRequested()
     signal tagActivated(string tag, string mode, var anchor)
     signal removed(string id)
 
     readonly property bool library: source !== "gelbooru"
     readonly property bool fullscreen: Window.window !== null && Window.window.visibility === Window.FullScreen
     readonly property alias stage: stage
+    readonly property alias slideshow: slideshow
+    readonly property alias videoBarHeight: videoBar.height
     property var current: null
     /// What the stage draws: `current`, but when the open post gained a better copy, the copy it was
     /// opened with. The file is the same, so image, zoom and playback go on untouched.
@@ -755,6 +763,7 @@ FocusScope {
             { id: "link", label: qsTr("Copy booru link"), icon: "link" },
             { id: "md5", label: qsTr("Copy MD5"), icon: "hash", when: Prefs.developerMode && !!current && !!current.md5 },
             { id: "notes", label: qsTr("Notes"), icon: "notes", checked: notesShown, when: notes.length > 0 },
+            { id: "slideshow", label: qsTr("Slideshow"), icon: "play", checked: slideshow.active },
             { id: "fullscreen", label: qsTr("Fullscreen"), icon: "full", checked: fullscreen },
             { id: "remove", label: source === "album" ? qsTr("Remove from album") : qsTr("Remove from favorites"),
               icon: "trash", danger: true, separator: true, when: library }
@@ -768,9 +777,17 @@ FocusScope {
         case "link": copyLink(); break;
         case "md5": copyMd5(); break;
         case "notes": toggleNotes(); break;
+        case "slideshow": toggleSlideshow(); break;
         case "fullscreen": toggleFullscreen(); break;
         case "remove": removeCurrent(); break;
         }
+    }
+    function startSlideshow() { slideshow.start(); }
+    function toggleSlideshow() {
+        if (slideshow.active)
+            slideshow.stop();
+        else
+            slideshow.start();
     }
     function toggleDetails() {
         panelOpen = !panelOpen;
@@ -828,7 +845,7 @@ FocusScope {
             return;
         }
         revealControls();
-        if (!videoRuns)
+        if (!videoRuns && !slideshow.controller.running)
             hideTimer.stop();
     }
     readonly property bool videoRuns: stage.videoPlayable && stage.videoSurface.playing
@@ -838,7 +855,7 @@ FocusScope {
         interval: 2200
         onTriggered: {
             // A finger leaves the pointer where it last touched, so resting there says nothing.
-            const over = !Shell.compact && (chrome.pointerOverControls || videoBar.hovered);
+            const over = !Shell.compact && (chrome.pointerOverControls || videoBar.hovered || slideshow.barHovered);
             if (root.albumOpen || over || Shell.compact && videoBar.scrubbing)
                 hideTimer.restart();
             else
@@ -922,10 +939,14 @@ FocusScope {
             stage.videoSurface.seekBy(-10);
         } else if (stage.videoPlayable && matches(event, "seek-forward", Qt.Key_L)) {
             stage.videoSurface.seekBy(10);
+        } else if (slideshow.active && matches(event, "play", Qt.Key_Space)) {
+            slideshow.toggle();
         } else if (stage.videoPlayable && matches(event, "play", Qt.Key_Space)) {
             // Not behind the blur: Show comes first.
             if (!blurred)
                 stage.videoSurface.togglePlayback();
+        } else if (matches(event, "slideshow")) {
+            toggleSlideshow();
         } else {
             handled = false;
         }
@@ -1296,6 +1317,7 @@ FocusScope {
         post: root.stagePost
         library: root.library
         blurred: root.blurred
+        slideshow: root.slideshow
         reservedRight: root.reserved
         cursorHidden: !root.controlsShown && !chrome.pointerOverControls
         slideX: root.shownX
@@ -1420,6 +1442,7 @@ FocusScope {
     // Outgoing image after a removal: downward drift, slight tilt and shrink, fade (480 ms).
     Item {
         id: departure
+        objectName: "departure"
         anchors.fill: parent
         visible: false
         property alias src: depImage.source
@@ -1579,8 +1602,8 @@ FocusScope {
         anchors.rightMargin: root.SafeArea.margins.right
         controlsShown: root.controlsShown
         panelOpen: root.panelOpen
-        canPrev: root.neighborIndices.previous >= 0
-        canNext: root.neighborIndices.next >= 0
+        canPrev: root.neighborIndices.previous >= 0 && !slideshow.active // its bar has them
+        canNext: root.neighborIndices.next >= 0 && !slideshow.active
         favorite: root.isFavorite()
         albumOpen: root.albumOpen
         fullscreen: root.fullscreen
@@ -1645,12 +1668,19 @@ FocusScope {
         property bool hovered: barHover.hovered
         visible: stage.videoPlayable && opacity > 0.01 && !root.blurred
         surface: stage.videoSurface
-        shown: (root.controlsShown || !stage.videoSurface.playing) && root.morphPhase === "" && !root.closing
+        shown: (root.controlsShown || !stage.videoSurface.playing && !slideshow.active) && root.morphPhase === "" && !root.closing
         objectName: "videoBar"
         width: Shell.compact ? parent.width - 24 : Math.min(760, parent.width - root.reserved - 48)
         x: (parent.width - root.reserved - width) / 2
         y: parent.height - height - 20 - root.SafeArea.margins.bottom
         HoverHandler { id: barHover }
+    }
+    ViewerSlideshow {
+        id: slideshow
+        anchors.fill: parent
+        viewer: root
+        stage: root.stage
+        menuOpen: moreMenu.visible
     }
 
     // Zoom readout.
@@ -1659,7 +1689,7 @@ FocusScope {
         property bool shown: false
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.horizontalCenterOffset: -root.reserved / 2
-        y: parent.height - 48 - root.SafeArea.margins.bottom
+        y: parent.height - 48 - root.SafeArea.margins.bottom - (slideshow.active ? 58 : 0) // over its bar
         width: badgeText.implicitWidth + 22
         height: 26
         radius: 8

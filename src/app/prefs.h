@@ -26,6 +26,9 @@
 ///   searchPins (list of "rating", "media", "posted", "order", "booru", "blacklist", default
 ///     rating and order, "panbooru-search-pins")   filters pinned to the search pill; always
 ///     known keys only, once each, in that order
+///   slideshowInterval (seconds, 1..600, default 5, "slideshow/interval"), slideshowVideosToEnd
+///     (bool, default true, "slideshow/videosToEnd"), slideshowLongestVideo (seconds, 10..3600,
+///     default 120, "slideshow/longestVideo")   the viewer's slideshow (docs/features/slideshow.md)
 class Prefs : public QObject
 {
     Q_OBJECT
@@ -43,6 +46,12 @@ class Prefs : public QObject
     Q_PROPERTY(QString blacklistCollectionsMode READ blacklistCollectionsMode WRITE
                    setBlacklistCollectionsMode NOTIFY blacklistCollectionsModeChanged)
     Q_PROPERTY(QStringList searchPins READ searchPins WRITE setSearchPins NOTIFY searchPinsChanged)
+    Q_PROPERTY(int slideshowInterval READ slideshowInterval WRITE setSlideshowInterval NOTIFY
+                   slideshowChanged)
+    Q_PROPERTY(bool slideshowVideosToEnd READ slideshowVideosToEnd WRITE setSlideshowVideosToEnd
+                   NOTIFY slideshowChanged)
+    Q_PROPERTY(int slideshowLongestVideo READ slideshowLongestVideo WRITE setSlideshowLongestVideo
+                   NOTIFY slideshowChanged)
 public:
     static constexpr auto kBlacklistCollectionsModeKey = "blacklist/collectionsMode";
 
@@ -60,6 +69,9 @@ public:
     bool developerMode() const;
     QString blacklistCollectionsMode() const;
     QStringList searchPins() const;
+    int slideshowInterval() const;
+    bool slideshowVideosToEnd() const;
+    int slideshowLongestVideo() const;
     void setRowHeight(int v);
     void setSidebarWidth(int v);
     void setAlbumsFolded(bool v);
@@ -70,6 +82,9 @@ public:
     /// Ignores anything but "blur", "hide" and "show".
     void setBlacklistCollectionsMode(const QString &mode);
     void setSearchPins(const QStringList &pins);
+    void setSlideshowInterval(int seconds);
+    void setSlideshowVideosToEnd(bool v);
+    void setSlideshowLongestVideo(int seconds);
 
     Q_INVOKABLE QVariant get(const QString &key, const QVariant &fallback = {}) const;
     /// Start a new key with "panbooru-": a backup holds only keys with a known prefix (isOwnSetting
@@ -87,4 +102,6 @@ signals:
     void developerModeChanged();
     void blacklistCollectionsModeChanged();
     void searchPinsChanged();
+    /// Any of the slideshow's three, also when written with `set`.
+    void slideshowChanged();
 };

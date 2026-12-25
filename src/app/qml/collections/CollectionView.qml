@@ -310,6 +310,14 @@ FocusScope {
         viewerIndex = i;
     }
 
+    function startSlideshow(i) {
+        if (viewer)
+            return;
+        openViewer(i);
+        if (viewerLoader.item)
+            viewerLoader.item.startSlideshow();
+    }
+
     readonly property Item galleryItem: gallery.item
     // Keep the gallery on the viewer's post so the close morph lands on a visible tile.
     onViewerIndexChanged: {
@@ -428,6 +436,7 @@ FocusScope {
             emptyText: view.emptyText
             emptyAction: view.safeFilterEmpty ? showGeneralButton : null
             onOpenPost: i => view.openViewer(i)
+            onSlideshowRequested: i => view.startSlideshow(i)
             onRetry: view.reload()
             onScrolled: (top, dy) => view.onScrolled(top, dy)
             onPostsRemoved: ids => view.galleryRemoved(ids)

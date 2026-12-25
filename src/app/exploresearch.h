@@ -34,6 +34,8 @@
 /// - `ready` (writable): the workspace is ready; `loadMore` does nothing until then
 /// - `posts`: the loaded posts of the active view, in order
 /// - `loading` (first page), `paging` (a later page), `exhausted` (the last page arrived)
+/// - `moreComing`: not exhausted, or only because every booru failed; `keepLoading` then asks
+///   the failed ones again, which `loadMore` leaves to Retry
 /// - `error`: the first page failed (posts empty); `batchError`: a later page failed
 /// - `errorCode`: the backend's code for `error` ("" when fine). BOORU_UNAVAILABLE (the view's
 ///   booru is off, removed, or unusable in this workspace) and BOORU_UNSUPPORTED (the query can't
@@ -124,6 +126,7 @@ class ExploreSearch : public QObject
     Q_PROPERTY(bool loading READ loading NOTIFY stateChanged)
     Q_PROPERTY(bool paging READ paging NOTIFY stateChanged)
     Q_PROPERTY(bool exhausted READ exhausted NOTIFY stateChanged)
+    Q_PROPERTY(bool moreComing READ moreComing NOTIFY stateChanged)
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
     Q_PROPERTY(QString errorCode READ errorCode NOTIFY stateChanged)
     Q_PROPERTY(QString batchError READ batchError NOTIFY stateChanged)
@@ -156,6 +159,7 @@ public:
     bool loading() const { return m_loading; }
     bool paging() const { return m_paging; }
     bool exhausted() const { return m_exhausted; }
+    bool moreComing() const { return !m_exhausted || !m_batchError.isEmpty(); }
     QString error() const { return m_error; }
     QString errorCode() const { return m_errorCode; }
     QString batchError() const { return m_batchError; }
@@ -174,6 +178,7 @@ public:
     Q_INVOKABLE void load(const QString &viewId, const QString &query, const QVariantMap &filters);
     Q_INVOKABLE bool adopt(const QString &viewId);
     Q_INVOKABLE void loadMore();
+    Q_INVOKABLE void keepLoading();
     Q_INVOKABLE void retryUnavailable();
     Q_INVOKABLE void retry();
     Q_INVOKABLE void retryBooru(const QString &booru);

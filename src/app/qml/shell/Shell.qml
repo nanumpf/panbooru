@@ -59,6 +59,9 @@ QtObject {
     /** The gallery whose tile is under the pointer (null when none): AppShell sends it the
         favorite / album / download keys, so they reach the hovered tile wherever focus is. */
     property Item keyGallery: null
+    /** The gallery shown last (null when it is gone; check that it is visible): AppShell sends it
+        the slideshow key. */
+    property Item gallery: null
     /** A post that opens in the viewer as soon as its new view has loaded it ({view, query, id}, or null). */
     property var awaitedPost: null
     function openFoundPost(id) {

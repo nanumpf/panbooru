@@ -54,35 +54,6 @@ constexpr const char *kScene = R"(
     }
 )";
 
-/// Seven library items with a decodable original on disk, post 5 a real video if `clip`; returns
-/// their ids.
-QStringList storeImages(TestBackend &tb, bool clip)
-{
-    const QString data = tb.dir.path() + "/data/";
-    const QString path = "originals/still.png";
-    QDir(data).mkpath("originals");
-    QImage image(200, 300, QImage::Format_RGB32);
-    image.fill(QColor(90, 120, 160));
-    if (!image.save(data + path))
-        qFatal("cannot store the test image");
-    const QString video = "originals/clip.mp4";
-    if (!QFile::copy(QStringLiteral(VECTORS_DIR "/../fixtures/video/clip.mp4"), data + video))
-        qFatal("cannot store the test video");
-    QStringList items;
-    for (int i = 0; i < 7; ++i)
-        items << makeItem(tb, QString::number(900 + i), QString("still%1.jpg").arg(i));
-    tb.backend->db().runBlocking([&](QSqlDatabase &db) {
-        for (int i = 0; i < 7; ++i) {
-            const bool isVideo = clip && i == 5;
-            const QString file = isVideo ? video : path;
-            panbooru::backend::OriginalStore::recordOriginal(db, items[i], "hash-" + items[i], file,
-                                                             isVideo ? "video/mp4" : "image/png",
-                                                             QFileInfo(data + file).size());
-        }
-    });
-    return items;
-}
-
 class ViewerScene : public PhoneScene
 {
 public:
@@ -654,7 +625,7 @@ private slots:
             return out.toStringList();
         };
         scene.viewer()->setProperty("source", "gelbooru");
-        QCOMPARE(ids(), QStringList({"external", "edit", "link", "fullscreen"}));
+        QCOMPARE(ids(), QStringList({"external", "edit", "link", "slideshow", "fullscreen"}));
         scene.viewer()->setProperty("source", "favorites");
         QMetaObject::invokeMethod(scene.window(), "arm");
         QMetaObject::invokeMethod(scene.window(), "developer", Q_ARG(QVariant, true));
@@ -662,7 +633,7 @@ private slots:
             {"id", "1"}, {"x", 10}, {"y", 10}, {"width", 40}, {"height", 40}, {"body", "A note"}}});
         const QStringList all = ids();
         QMetaObject::invokeMethod(scene.window(), "developer", Q_ARG(QVariant, false));
-        QCOMPARE(all, QStringList({"picker", "external", "edit", "link", "md5", "notes", "fullscreen",
+        QCOMPARE(all, QStringList({"picker", "external", "edit", "link", "md5", "notes", "slideshow", "fullscreen",
                                    "remove"}));
     }
 

@@ -769,6 +769,11 @@ Item {
         progressTracking: page.tracking
         frontierIndex: page.furthest > 0 && !page.viewerCovers ? page.furthest - 1 : -1
         onOpenPost: index => Workspace.showPost(page.posts[index].id)
+        onSlideshowRequested: index => {
+            Workspace.showPost(page.posts[index].id);
+            if (viewerLoader.item)
+                viewerLoader.item.startSlideshow();
+        }
         onLoadMore: results.loadMore()
         onRetry: results.retry()
         onScrolled: (top, dy) => page.onScrolled(top, dy)
@@ -1080,6 +1085,7 @@ Item {
             item.albumId = "";
             item.viewKey = Qt.binding(() => page.viewId);
             item.gallery = gallery;
+            item.moreComing = Qt.binding(() => results.moreComing);
             item.keyForward = [page];
         }
     }
@@ -1093,6 +1099,7 @@ Item {
                 Workspace.showPost(page.posts[index].id);
         }
         function onLoadMoreRequested() { results.loadMore(); }
+        function onKeepLoadingRequested() { results.keepLoading(); }
         function onTagActivated(tag, mode, anchor) { page.tagAction(tag, mode, anchor); }
     }
 

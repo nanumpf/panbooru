@@ -16,6 +16,7 @@ Item {
         { id: "gallery", label: qsTr("Gallery") },
         { id: "viewer", label: qsTr("Viewer") },
         { id: "playback", label: qsTr("Playback") },
+        { id: "slideshow", label: qsTr("Slideshow") },
         { id: "downloads", label: qsTr("Downloads") },
         { id: "blacklist", label: qsTr("Blacklist") },
         { id: "workspaces", label: qsTr("Workspaces") },
@@ -546,6 +547,40 @@ Item {
                 title: qsTr("Playback")
                 keywords: "video sound volume mute loop autoplay"
                 Note { text: qsTr("Videos play on first open, with sound unless they were muted, and loop at the end. Volume and mute stay with the player.") }
+            }
+
+            Section {
+                sectionId: "slideshow"
+                title: qsTr("Slideshow")
+                keywords: "slideshow autoplay advance automatic"
+                SettingRow {
+                    label: qsTr("Interval")
+                    hint: qsTr("Seconds each post stays, 1 to 600")
+                    NumberField { prefKey: "slideshow/interval"; fallback: 5; lo: 1; hi: 600; Accessible.name: qsTr("Interval"); onSaved: page.flashSaved() }
+                }
+                SettingRow {
+                    label: qsTr("Play videos to end")
+                    hint: qsTr("Off plays them muted for one interval")
+                    PbSwitch {
+                        objectName: "slideshowVideosToEnd"
+                        checked: Prefs.slideshowVideosToEnd
+                        Accessible.name: qsTr("Play videos to end")
+                        onToggled: { Prefs.slideshowVideosToEnd = checked; page.flashSaved(); }
+                    }
+                }
+                SettingRow {
+                    label: qsTr("Longest video")
+                    hint: qsTr("Longer videos go on to the next post after this time")
+                    PbComboBox {
+                        objectName: "slideshowLongestVideo"
+                        readonly property var seconds: [30, 60, 120, 300, 600]
+                        model: [qsTr("30 s"), qsTr("1 min"), qsTr("2 min"), qsTr("5 min"), qsTr("10 min")]
+                        implicitWidth: 140
+                        Accessible.name: qsTr("Longest video")
+                        currentIndex: seconds.indexOf(Prefs.slideshowLongestVideo)
+                        onActivated: index => { Prefs.slideshowLongestVideo = seconds[index]; page.flashSaved(); }
+                    }
+                }
             }
 
             Section {

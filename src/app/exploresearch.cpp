@@ -570,6 +570,14 @@ void ExploreSearch::loadMore()
     fetchMore();
 }
 
+void ExploreSearch::keepLoading()
+{
+    if (m_exhausted && !m_batchError.isEmpty())
+        retry();
+    else
+        loadMore();
+}
+
 void ExploreSearch::fetchMore()
 {
     if (!m_workspace)

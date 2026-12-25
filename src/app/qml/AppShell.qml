@@ -87,7 +87,10 @@ FocusScope {
         else if (event.matches(StandardKey.Paste) && !Shortcuts.isTextFocused()) {
             if (!ImageLookup.paste())
                 return;
-        } else if (!(Shell.keyGallery && Shell.keyGallery.actionKey(event))) return;
+        }
+        else if (Shell.keyGallery && Shell.keyGallery.actionKey(event)) {}
+        else if (event.isAutoRepeat || !Shortcuts.matches(event, "slideshow") || !Shell.gallery
+                 || !Shell.gallery.visible || !Shell.gallery.startSlideshow()) return;
         event.accepted = true;
     }
 

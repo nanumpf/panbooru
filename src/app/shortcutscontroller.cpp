@@ -44,6 +44,8 @@ const QList<Definition> &definitionList()
         {"play", "Play or pause", "Video playback"},
         {"seek-back", "Seek back", "Video backward 10 seconds"},
         {"seek-forward", "Seek forward", "Video forward 10 seconds"},
+        {"slideshow", "Slideshow",
+         "Start or stop a slideshow in the viewer, or start one from the gallery"},
         {"select-all", "Select all",
          "Select the current query, including results not loaded yet. In a Multi-Booru search, "
          "only the loaded posts"},
@@ -90,6 +92,7 @@ const ShortcutMap &appDefaults()
         m.insert("play", {c(" ")});
         m.insert("seek-back", {c("j")});
         m.insert("seek-forward", {c("l")});
+        m.insert("slideshow", {c("p")});
         return m;
     }();
     return map;
