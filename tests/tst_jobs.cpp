@@ -1,3 +1,5 @@
+#include "backend/net/gelboorufetcher.h"
+#include "fakehttpserver.h"
 #include "mediatestutil.h"
 #include "svccall.h"
 
@@ -175,6 +177,58 @@ private slots:
         QVERIFY(waitFor([&] { return env.jobState(item) == "failed"; }));
         QCOMPARE(env.fetcher->downloads, 1);
         QVERIFY(env.jobError(item).contains("policy"));
+    }
+
+    // G125: without a network the host's address can't be looked up. That blocks nothing by policy:
+    // the originals are retried like any broken transfer, and download once the network is back.
+    void failedLookupsAreRetried()
+    {
+        constexpr int kPosts = 4;
+        const QByteArray bytes = png();
+        FakeHttpServer server([&](const FakeRequest &) {
+            FakeResponse out;
+            out.body = bytes;
+            return out;
+        });
+        TestBackend tb;
+        auto *fetcher = qobject_cast<GelbooruFetcher *>(tb.backend->fetcher());
+        QVERIFY(fetcher);
+        fetcher->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        fetcher->setBackoff(20, 20);
+        int lookups = 0;
+        fetcher->setTestResolver([&](const QString &) { // offline
+            ++lookups;
+            return QList<QHostAddress>();
+        });
+        tb.svc<JobService>()->setBackoffMs(100);
+
+        QVERIFY(svc::pauseJobs(*tb.backend).ok);
+        for (int i = 0; i < kPosts; ++i) {
+            const QString id = QString::number(6000 + i);
+            const QJsonObject post{
+                {"remoteId", id}, {"tags", QJsonArray{"a"}}, {"width", 64}, {"height", 32},
+                {"rating", "general"},
+                {"fileUrl", "https://img3.gelbooru.com/images/aa/bb/" + id + ".png"}};
+            QVERIFY(svc::addFavorite(*tb.backend, post).ok);
+        }
+        const auto jobs = [&](const QString &state) {
+            int n = -1;
+            tb.backend->db().runBlocking([&](QSqlDatabase &c) {
+                QSqlQuery q(c);
+                MUST(q.exec("select count(*) from jobs where state = '" + state + "'") && q.next());
+                n = q.value(0).toInt();
+            });
+            return n;
+        };
+        QCOMPARE(jobs("queued"), kPosts);
+        QVERIFY(svc::resumeJobs(*tb.backend).ok);
+        // As many lookups as posts: fewer than the attempts of any one of them.
+        static_assert(kPosts < JobService::kMaxAttempts);
+        QVERIFY(waitFor([&] { return lookups >= kPosts; }));
+        fetcher->setTestHostOverride("img3.gelbooru.com", QUrl(server.baseUrl())); // back online
+        QVERIFY(waitFor([&] { return jobs("queued") + jobs("leased") == 0; }));
+        QCOMPARE(jobs("failed"), 0);
+        QCOMPARE(jobs("done"), kPosts);
     }
 
     void unavailableFileFailsWithoutRetry()

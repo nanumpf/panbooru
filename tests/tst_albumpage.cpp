@@ -222,6 +222,10 @@ Window {
     width: 1000; height: 700; visible: true
     function go(page, id) { Router.go(page, id ? { id: id } : {}); }
     function sync(ids) { Favorites.sync(ids); }
+    readonly property string workspace: Workspace.phase === "ready" ? Workspace.currentId : ""
+    readonly property bool safe: Workspace.safeMode
+    function createWorkspace(name, safe) { Workspace.createWorkspace(name, safe); }
+    function openWorkspace(id) { Workspace.openWorkspace(id); }
     readonly property string removal: Library.removalId || ""
     Loader {
         objectName: "loader"
@@ -280,6 +284,25 @@ Window {
             QQuickItem *v = viewer();
             return v ? v->property("current").toMap().value("id").toString() : QString();
         }
+        /// The label of the viewer's album button (its tooltip and accessible name).
+        QString albumButton() const
+        {
+            const QQuickItem *button = find([](QQuickItem *i) {
+                return i->property("iconName").toString() == "book-image" && i->property("tint").isValid();
+            });
+            return button ? button->property("label").toString() : QString();
+        }
+        /// Creates a workspace and waits until it is open; returns its id.
+        QString createWorkspace(const QString &name, bool safe)
+        {
+            const QString before = root->property("workspace").toString();
+            QMetaObject::invokeMethod(root.get(), "createWorkspace", Q_ARG(QVariant, name),
+                                      Q_ARG(QVariant, safe));
+            const auto id = [&] { return root->property("workspace").toString(); };
+            if (!QTest::qWaitFor([&] { return !id().isEmpty() && id() != before; }))
+                qFatal("no workspace");
+            return id();
+        }
         /// Opens post `index` and waits until the viewer covers the page.
         void open(int index)
         {
@@ -289,11 +312,11 @@ Window {
     };
 
     /// Favorite number `n` with a stored original, favorited and posted later than those before it.
-    static QString storeFavorite(TestBackend &tb, int n, int score = 5)
+    static QString storeFavorite(TestBackend &tb, int n, int score = 5, const QString &tag = "solo")
     {
         const QString remoteId = QString::number(100 + n);
         const QString id = svc::addFavorite(svc::be(tb), QJsonObject{
-            {"remoteId", remoteId}, {"tags", QJsonArray{"solo"}}, {"width", 800}, {"height", 600},
+            {"remoteId", remoteId}, {"tags", QJsonArray{tag}}, {"width", 800}, {"height", 600},
             {"rating", "general"}, {"score", score}, {"postedAt", 1.6e12 + n * 60000.0},
             {"fileUrl", "https://img4.gelbooru.com/images/aa/bb/" + remoteId + ".jpg"}})
                                .data.toObject().value("itemId").toString();
@@ -301,6 +324,40 @@ Window {
         sqlValue(tb, QString("update favorites set favorited_at = %1 where item_id = '%2' returning 1")
                          .arg(1'700'000'000'000LL + n).arg(id));
         return id;
+    }
+
+    /// In a normal workspace, arms "Private" (not shown in safe mode) for quick add from the viewer
+    /// in Favorites. Returns that workspace.
+    static QString armHiddenAlbum(Scene &scene)
+    {
+        storeFavorite(scene.tb, 0);
+        const QString workspace = scene.createWorkspace("Normal", false);
+        AlbumsController albums(scene.tb.backend.get());
+        const QString album = await([&](auto cb) { albums.createAlbum("Private", cb); })
+                                  .data.toObject().value("id").toString();
+        scene.go("favorites", {});
+        if (!QTest::qWaitFor([&] { return scene.posts().size() == 1; }))
+            qFatal("no favorite");
+        scene.open(0);
+        QMetaObject::invokeMethod(scene.viewer(), "openPicker");
+        const QPointer<QObject> picker = scene.viewer()->property("_pickerObj").value<QObject *>();
+        if (!picker || !QTest::qWaitFor([&] { return picker->property("loaded").toBool(); }))
+            qFatal("no album picker");
+        QMetaObject::invokeMethod(picker, "armTarget",
+                                  Q_ARG(QVariant, (QVariantMap{{"id", album}, {"name", "Private"}})));
+        if (!QTest::qWaitFor([&] { return !picker->property("busy").toBool(); }))
+            qFatal("the album picker is busy");
+        QMetaObject::invokeMethod(scene.viewer(), "closePicker");
+        if (!QTest::qWaitFor([&] { return scene.viewer()->hasActiveFocus(); }))
+            qFatal("the viewer did not get the keys back");
+        return workspace;
+    }
+    /// Opens the post in Favorites unless the viewer still shows it.
+    static void openFavorite(Scene &scene)
+    {
+        QTRY_COMPARE(scene.posts().size(), 1);
+        if (!scene.viewer())
+            scene.open(0);
     }
 
 private slots:
@@ -448,6 +505,75 @@ Window {
         QTRY_VERIFY(scene.posts().isEmpty());
         QTRY_VERIFY(!scene.viewer());
         QCOMPARE(scene.view()->property("viewerIndex").toInt(), -1);
+    }
+
+    // G129: the post in its place is one that is not blurred: the viewer stops on a blurred post
+    // only when it was opened on it (docs/features/tag-blacklist.md, "Viewer").
+    void unfavoritingTheOpenPostSkipsBlurredPosts()
+    {
+        Scene scene;
+        const QString last = storeFavorite(scene.tb, 0);
+        const QString blurred = storeFavorite(scene.tb, 1, 5, "gore");
+        const QString first = storeFavorite(scene.tb, 2);
+        scene.tb.backend->setBlacklist("ws", panbooru::core::BlacklistList{{"gore"}, {}});
+        scene.go("favorites", {});
+        QTRY_COMPARE(scene.posts(), QStringList({first, blurred, last}));
+        QMetaObject::invokeMethod(scene.root.get(), "sync",
+                                  Q_ARG(QVariant, QStringList({"100", "101", "102"})));
+        scene.open(0);
+        QCOMPARE(scene.shownId(), first);
+        QTest::keyClick(scene.window(), Qt::Key_Right); // stepping leaves the blurred post out
+        QTRY_COMPARE(scene.shownId(), last);
+        QTest::keyClick(scene.window(), Qt::Key_Left);
+        QTRY_COMPARE(scene.shownId(), first);
+        const auto favorite = [&] {
+            QVariant on;
+            QMetaObject::invokeMethod(scene.viewer(), "isFavorite", Q_RETURN_ARG(QVariant, on));
+            return on.toBool();
+        };
+        QTRY_VERIFY(favorite());
+        QTest::keyClick(scene.window(), Qt::Key_W);
+        QTRY_COMPARE(scene.posts(), QStringList({blurred, last}));
+        QTRY_VERIFY(scene.shownId() != first);
+        QCOMPARE(scene.shownId(), last);
+    }
+
+    // G130: an album that is not marked "Show in safe mode" does not exist in the UI of a safe
+    // workspace (docs/SAFE-MODE-PLAN.md): the viewer does not name it as the quick add album.
+    void safeWorkspaceDoesNotNameAHiddenQuickAddAlbum()
+    {
+        const auto clear = qScopeGuard([] { QSettings().remove("quick/albums"); });
+        Scene scene;
+        armHiddenAlbum(scene);
+        QCOMPARE(scene.albumButton(), "Toggle in Private");
+        scene.createWorkspace("Safe", true);
+        QVERIFY(scene.root->property("safe").toBool());
+        openFavorite(scene);
+        QTRY_VERIFY(scene.viewer());
+        QTRY_VERIFY2_WITH_TIMEOUT(!scene.albumButton().contains("Private"),
+                                  qPrintable(scene.albumButton()), 2000);
+        QVERIFY(!scene.albumButton().isEmpty());
+    }
+
+    // G130: and the album key there does not disarm it for the workspaces that do show it.
+    void safeWorkspaceKeepsAHiddenQuickAddAlbumArmed()
+    {
+        const auto clear = qScopeGuard([] { QSettings().remove("quick/albums"); });
+        Scene scene;
+        const QString normal = armHiddenAlbum(scene);
+        QCOMPARE(scene.albumButton(), "Toggle in Private");
+        scene.createWorkspace("Safe", true);
+        openFavorite(scene);
+        QTRY_VERIFY(scene.viewer());
+        QTest::keyClick(scene.window(), Qt::Key_S);
+        QTRY_VERIFY(scene.viewer()->property("albumOpen").toBool());
+        QMetaObject::invokeMethod(scene.viewer(), "closePicker");
+        QMetaObject::invokeMethod(scene.root.get(), "openWorkspace", Q_ARG(QVariant, normal));
+        QTRY_COMPARE(scene.root->property("workspace").toString(), normal);
+        QVERIFY(!scene.root->property("safe").toBool());
+        openFavorite(scene);
+        QTRY_VERIFY(scene.viewer());
+        QTRY_COMPARE_WITH_TIMEOUT(scene.albumButton(), "Toggle in Private", 2000);
     }
 
     // G70: the album picker takes the open post out of the album it is viewed in. The viewer stays

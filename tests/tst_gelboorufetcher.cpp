@@ -100,6 +100,17 @@ private slots:
         QVERIFY(run(f, kApi).error.contains("dns"));
     }
 
+    // G125: a lookup without an answer (no network) is a passing failure, not a destination the
+    // policy refuses; callers give up for good on the latter.
+    void failedLookupIsNoPolicyRejection()
+    {
+        GelbooruFetcher f;
+        f.setTestResolver([](const QString &) { return QList<QHostAddress>{}; });
+        const FetchResult r = run(f, kApi);
+        QVERIFY(!r.ok());
+        QVERIFY2(r.errorCode != "POLICY_REJECTED", qPrintable(r.error));
+    }
+
     void okRequestHasNoOriginOrCookies()
     {
         FakeHttpServer server([](const FakeRequest &) {

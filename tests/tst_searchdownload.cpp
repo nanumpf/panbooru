@@ -329,6 +329,22 @@ public:
     }
 };
 
+/// Refuses the first tag request as the fetcher does after a 429 or 5xx; the rest is FakeFetcher.
+class BusyTagApi : public FakeFetcher
+{
+public:
+    int tagRequests = 0;
+    void fetch(const QUrl &url, backend::FetchKind kind, QObject *context, Done done,
+               qint64 maxBytes) override
+    {
+        if (QUrlQuery(url).queryItemValue("s") == QLatin1String("tag") && ++tagRequests == 1) {
+            QTimer::singleShot(0, context, [done = std::move(done)] { done(rateLimited(50)); });
+            return;
+        }
+        FakeFetcher::fetch(url, kind, context, std::move(done), maxBytes);
+    }
+};
+
 SearchDownloadService *service(Backend &b)
 {
     return b.service<SearchDownloadService>();
@@ -1258,6 +1274,56 @@ private slots:
         QVERIFY(QFile::exists(folder + "/1001.jpg"));
         QCOMPARE(fake->downloadsOf("1001.jpg"), 2);
         QCOMPARE(viewOf(*b, id).value("skipped").toInt(), 0);
+    }
+
+    // G126: a rate limit is waited out (docs/features/search-downloads.md), also when it hits the
+    // batch's tag request: the files are not named and tagged as if their artist were unknown.
+    void rateLimitedTagRequestIsWaitedOut_data()
+    {
+        QTest::addColumn<bool>("someCached");
+        QTest::newRow("no tag cached") << false;
+        QTest::newRow("some tags cached") << true;
+    }
+    void rateLimitedTagRequestIsWaitedOut()
+    {
+        QFETCH(bool, someCached);
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        auto owned = std::make_unique<BusyTagApi>();
+        BusyTagApi *fake = owned.get();
+        fake->handler = [&up](const QUrlQuery &q) {
+            if (q.queryItemValue("s") == QLatin1String("tag"))
+                return std::optional<QByteArray>(
+                    R"({"tag":[{"id":1,"name":"cat","count":5,"type":1,"ambiguous":0}]})");
+            return std::optional<QByteArray>(up.answer(q));
+        };
+        fake->mediaHandler = [](const QUrl &url) {
+            return std::optional<QByteArray>(jobstest::mediaBytes(idOf(url)));
+        };
+        b->setFetcher(std::move(owned));
+        if (someCached)
+            b->db().runBlocking([](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                q.prepare("insert into source_tags (source, name, category, count, fetched_at) "
+                          "values ('gelbooru', 'tag1001', 'general', 1, ?)");
+                q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+                QVERIFY(q.exec());
+            });
+        service(*b)->setRetryDelayMs(10);
+        const QString folder =
+            m_out.path() + (someCached ? "/busy-tags-cached" : "/busy-tags");
+        const QString id = create(*b, request(folder, {{"template", "{artist} - {id}.{ext}"},
+                                                       {"sidecars", QJsonArray{"json"}}}));
+        QVERIFY(!id.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QVERIFY(fake->tagRequests >= 1);
+        QCOMPARE(mediaFiles(folder),
+                 QStringList({"cat - 1000.jpg", "cat - 1001.jpg", "cat - 1002.jpg"}));
+        const QJsonObject sidecar =
+            QJsonDocument::fromJson(readAll(folder + "/cat - 1001.jpg.json")).object();
+        QCOMPARE(sidecar.value("tags_artist").toString(), QStringLiteral("cat"));
     }
 
     // G41: a cancel ends a download that only waits out a rate limit at once, not when the wait
