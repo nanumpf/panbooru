@@ -1459,6 +1459,7 @@ private slots:
             install(*backend, handler);
             backend->service<CollectionImportService>()->setRetryDelayMs(20);
         }
+        QSignalSpy changed(backend.get(), &Backend::changed);
         exec(*backend, "drop trigger t_full");
         if (meanwhile == "backup") {
             QTest::qWait(50);
@@ -1467,6 +1468,8 @@ private slots:
         }
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), state, 5000);
         QCOMPARE(scalar(*backend, "select error from collection_imports").toString(), error);
+        // The task cards are told, or they would go on saying "Queued".
+        QTRY_VERIFY_WITH_TIMEOUT(changed.contains(QVariantList{"imports"}), 5000);
         // The next one runs.
         const QString next = create(*backend, importBody("favorite", "gelbooru", "dog"));
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, next), QString("succeeded"), 5000);

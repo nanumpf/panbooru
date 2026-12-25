@@ -617,7 +617,7 @@ bool albumMissing(QSqlDatabase &db, const ImportRow &row)
            (row.sourceKind == QLatin1String("album") && !albumExists(db, row.sourceAlbumId));
 }
 
-std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now)
+std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now, bool &failed)
 {
     for (;;) {
         const QString id = scalar(db,
@@ -638,6 +638,7 @@ std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now)
             return std::nullopt;
         if (row && !missing)
             return row;
+        failed |= missing;
     }
 }
 

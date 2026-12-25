@@ -193,11 +193,12 @@ void CollectionImportService::pump()
     m_busy = true;
     auto row = std::make_shared<std::optional<ImportRow>>();
     auto left = std::make_shared<bool>(false);
-    const auto claim = [row, left](QSqlDatabase &db) {
-        *row = claimNext(db, nowMs());
+    auto failed = std::make_shared<bool>(false);
+    const auto claim = [row, left, failed](QSqlDatabase &db) {
+        *row = claimNext(db, nowMs(), *failed);
         *left = !*row && hasQueued(db);
     };
-    backend().db().run(claim, this, [this, row, left] {
+    backend().db().run(claim, this, [this, row, left, failed] {
         if (m_stopped) {
             m_busy = false;
             return;
@@ -206,6 +207,8 @@ void CollectionImportService::pump()
             m_busy = false;
             if (*left) // the claim could not be stored (a full disk)
                 QTimer::singleShot(m_retryMs, this, &CollectionImportService::pump);
+            if (*failed)
+                emit backend().changed(QStringLiteral("imports"));
             emit idle();
             return;
         }

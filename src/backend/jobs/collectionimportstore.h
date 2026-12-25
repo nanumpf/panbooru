@@ -134,9 +134,9 @@ inline const QString kAlbumMissing = QStringLiteral("album was not found");
 QString ownerMessage(const QString &error);
 
 /// Claims the oldest queued import (leased, lease persisted). Rows whose album vanished are
-/// failed on the way. Nullopt when nothing is queued or the claim could not be stored (then
-/// `hasQueued` still says so).
-std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now);
+/// failed on the way (`failed` is set when one was). Nullopt when nothing is queued or the claim
+/// could not be stored (then `hasQueued` still says so).
+std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now, bool &failed);
 bool hasQueued(QSqlDatabase &db);
 
 QString importState(QSqlDatabase &db, const QString &id);
