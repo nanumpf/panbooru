@@ -1,6 +1,7 @@
 #include "backend/jobs/backup.h"
 #include "backend/workspaces/workspaceservice.h"
 #include "backendtestutil.h"
+#include "backupcontroller.h"
 #include "jobsfakes.h"
 #include "svccall.h"
 
@@ -48,6 +49,16 @@ BackupResult runBackup(Backend &b, const QString &destination)
     if (!QTest::qWaitFor([&] { return finished; }, 15000))
         qFatal("backup did not finish");
     return out;
+}
+
+/// Opens the library with a fetcher that never answers, so queued originals stay off the network.
+std::unique_ptr<Backend> openOffline(const DataDir &data)
+{
+    auto backend = data.open();
+    auto fetcher = std::make_unique<FakeFetcher>();
+    fetcher->holdMedia = true;
+    backend->setFetcher(std::move(fetcher));
+    return backend;
 }
 
 #ifdef Q_OS_UNIX
@@ -593,6 +604,111 @@ private slots:
         const BackupResult r = runBackup(*backend, target.path() + "/file");
         QVERIFY(!r.ok);
         QVERIFY(!backend->inMaintenance());
+    }
+
+    // G91: asking for the open removal (the app does after every library change, e.g. a download
+    // that ends) must not purge an expired one while a backup runs: the backup has listed the
+    // originals and fails when one is gone.
+    void expiredRemovalWaitsForTheBackup()
+    {
+        DataDir source;
+        auto backend = openOffline(source);
+        populate(*backend);
+        const QString item =
+            scalar(*backend, "select id from saved_items where id not in (select item_id from "
+                             "album_items) limit 1").toString();
+        exec(*backend, "update saved_items set media_id = 'm3' where id = '" + item + "'");
+        const QString original =
+            backend->paths().originals() + "/" + QString("%1").arg(3, 64, 10, QChar('a'));
+        QVERIFY(QFileInfo::exists(original));
+        QVERIFY(svc::removeFavorite(svc::be(backend), item).ok);
+        exec(*backend, "update removal_actions set expires_at = 1");
+
+        QTemporaryDir target;
+        BackupResult out;
+        bool finished = false;
+        backend->service<BackupService>()->backup(target.path(), backend.get(), [&](const BackupResult &r) {
+            out = r;
+            finished = true;
+        });
+        QVERIFY(backend->inMaintenance());
+        bool answered = false;
+        backend->service<library::ItemService>()->currentRemoval([&](const Result &r) { answered = r.ok; });
+        QTRY_VERIFY_WITH_TIMEOUT(answered && finished, 15000);
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items where id = '" + item + "'").toInt(), 1);
+        QVERIFY(QFileInfo::exists(original));
+        QVERIFY2(out.ok, qPrintable(out.error));
+
+        // Afterwards it is purged as usual.
+        QVERIFY(svc::currentRemoval(svc::be(backend)).isEmpty());
+        QVERIFY(!QFileInfo::exists(original));
+    }
+
+    // G94: a backup cut short by quitting leaves no folder that looks like a backup but can't be
+    // restored.
+    void quittingLeavesNoPartialBackup_data()
+    {
+        QTest::addColumn<bool>("copying");
+        QTest::newRow("while the database is copied") << false;
+        QTest::newRow("while originals are copied") << true;
+    }
+    void quittingLeavesNoPartialBackup()
+    {
+        QFETCH(bool, copying);
+        DataDir source;
+        auto backend = openOffline(source);
+        populate(*backend);
+        if (copying)
+            for (int i = 0; i < 3000; ++i)
+                writeFile(backend->paths().originals() + QString("/many/%1").arg(i), "x");
+        QTemporaryDir target;
+        bool started = false;
+        connect(backend->service<BackupService>(), &BackupService::progress, this,
+                [&] { started = true; });
+        backend->service<BackupService>()->backup(target.path(), backend.get(), [](const BackupResult &) {});
+        if (copying)
+            QTRY_VERIFY_WITH_TIMEOUT(started, 15000);
+        backend.reset();
+        for (const QFileInfo &left :
+             QDir(target.path()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            const BackupResult r = inspectBackup(left.filePath());
+            QVERIFY2(r.ok, qPrintable(left.fileName() + " was left behind: " + r.error));
+        }
+    }
+
+    // G95: the Settings page (and its BackupController) goes away when the user opens another
+    // page. Its reply must go with it: the controller's callback uses the controller.
+    void replyIsDroppedWithItsContext()
+    {
+        DataDir source;
+        auto backend = openOffline(source);
+        populate(*backend);
+        QTemporaryDir target;
+        auto *service = backend->service<BackupService>();
+        auto page = std::make_unique<QObject>();
+        bool called = false;
+        service->backup(target.path(), page.get(), [&](const BackupResult &) { called = true; });
+        page.reset();
+        QTRY_VERIFY_WITH_TIMEOUT(!service->running(), 15000);
+        QCoreApplication::processEvents(); // the reply is posted as the run ends
+        QTest::qWait(0);
+        QVERIFY(!called);
+    }
+
+    // G95: a Settings page opened while a backup runs shows it, and is usable once it ended.
+    void pageOpenedDuringABackupSeesItEnd()
+    {
+        DataDir source;
+        auto backend = openOffline(source);
+        populate(*backend);
+        QTemporaryDir target;
+        auto *service = backend->service<BackupService>();
+        service->backup(target.path(), backend.get(), [](const BackupResult &) {});
+        BackupController page(backend.get());
+        QCOMPARE(page.phase(), QString("backup"));
+        QTRY_VERIFY_WITH_TIMEOUT(!service->running(), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.busy(), 1000);
+        QVERIFY2(inspectBackup(page.lastBackup()).ok, qPrintable(page.lastBackup()));
     }
 };
 

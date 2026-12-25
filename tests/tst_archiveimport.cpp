@@ -410,6 +410,32 @@ private slots:
         QCOMPARE(scalar(b, "select count(*) from saved_items").toInt(), 0);
     }
 
+    // G95: the reply goes with the page that asked for it; the import is announced all the same.
+    void replyIsDroppedWithItsContext()
+    {
+        DataDir data;
+        auto backend = data.open();
+        auto *service = backend->service<ArchiveImportService>();
+        QTemporaryDir tmp;
+        const QString folder = downloadFolder(tmp.path() + "/d", {1});
+        QSignalSpy changed(backend.get(), &Backend::changed);
+        bool called = false;
+        auto page = std::make_unique<QObject>();
+        service->previewDownloadFolder(folder, page.get(), [&](const DownloadFolderPreview &) { called = true; });
+        service->importDownloadFolder(folder, "favorites", {}, page.get(),
+                                      [&](const ArchiveImportResult &) { called = true; });
+        page.reset();
+        const auto announced = [&] {
+            for (const auto &args : changed)
+                if (args.at(0).toString() == "favorites")
+                    return true;
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(announced(), 15000);
+        QTest::qWait(0);
+        QVERIFY(!called);
+    }
+
     void downloadFolderPreview()
     {
         DataDir data;

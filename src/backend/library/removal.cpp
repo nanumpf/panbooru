@@ -1,7 +1,9 @@
 #include "removal.h"
 
+#include "backend/media/remotemedia.h"
 #include "sqlutil.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -12,9 +14,10 @@
 namespace panbooru::backend::library
 {
 
-QString openRemoval(QSqlDatabase &db)
+QString openRemoval(QSqlDatabase &db, qint64 now)
 {
-    return scalar(db, QStringLiteral("select id from removal_actions")).toString();
+    return scalar(db, QStringLiteral("select id from removal_actions where expires_at > ?"), {now})
+        .toString();
 }
 
 static QStringList itemIdsOf(QSqlDatabase &db, const QString &sql, const QVariantList &args = {})
@@ -38,8 +41,7 @@ QStringList expireRemovals(QSqlDatabase &db, qint64 now)
     Transaction tx(db);
     run(db, QStringLiteral("delete from removal_actions where expires_at <= ?"), {now});
     const QStringList paths = unretainedPaths(db, expired);
-    tx.commit();
-    return paths;
+    return tx.commit() ? paths : QStringList(); // not purged: the files are still in use
 }
 
 QStringList recordHold(QSqlDatabase &db, const QList<HeldMembership> &entries, qint64 now,
@@ -171,11 +173,25 @@ QStringList unretainedPaths(QSqlDatabase &db, const QStringList &itemIds)
             exists(db, QStringLiteral("select 1 from album_items where item_id = ?"), {itemId}))
             continue;
         QSqlQuery q(db);
-        if (!run(db, QStringLiteral("select media_id from saved_items where id = ?"), {itemId}, &q) ||
+        if (!run(db,
+                 QStringLiteral("select saved_items.media_id, post_snapshots.snapshot, "
+                                "saved_items.source from "
+                                "saved_items left join post_snapshots on "
+                                "post_snapshots.id = saved_items.snapshot_id "
+                                "where saved_items.id = ?"),
+                 {itemId}, &q) ||
             !q.next())
             continue;
         const QVariant mediaId = q.value(0);
+        const QJsonObject snapshot =
+            QJsonDocument::fromJson(q.value(1).toString().toUtf8()).object();
+        const QString booru = q.value(2).toString();
         q.finish();
+        // Explore may still show the post by its item ref.
+        RemoteMedia::rememberItem(db, itemId, booru,
+                                  {snapshot.value(QLatin1String("fileUrl")).toString(),
+                                   snapshot.value(QLatin1String("previewUrl")).toString()},
+                                  QDateTime::currentMSecsSinceEpoch());
         run(db, QStringLiteral("delete from jobs where item_id = ?"), {itemId});
         run(db, QStringLiteral("delete from album_items where item_id = ?"), {itemId});
         run(db, QStringLiteral("delete from favorites where item_id = ?"), {itemId});
@@ -195,6 +211,15 @@ QStringList unretainedPaths(QSqlDatabase &db, const QStringList &itemIds)
             paths.append(path);
     }
     return paths;
+}
+
+QStringList unheldPaths(QSqlDatabase &db, const QStringList &itemIds)
+{
+    QStringList unheld = itemIds;
+    unheld.removeIf([&db](const QString &id) {
+        return exists(db, QStringLiteral("select 1 from removal_memberships where item_id = ?"), {id});
+    });
+    return unretainedPaths(db, unheld);
 }
 
 void releaseFiles(const QString &root, const QStringList &relativePaths)

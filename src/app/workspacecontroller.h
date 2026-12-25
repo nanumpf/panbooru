@@ -87,7 +87,7 @@ private:
 ///   scrollAnchor: {id, offset}|null, furthest, total, lastViewedId, postCount, position,
 ///   applied|null, booru, multi, leftOut[]}`
 ///   (no posts; use `postsFor`). `position` is the 1-based viewer position, 0 in the gallery.
-/// - `viewCount`, `canGoBack`, `canGoForward`, `closedCount`
+/// - `viewCount`, `canGoBack`, `canGoForward`, `historyLength` (steps `back()` can go), `closedCount`
 ///
 /// ## Booru
 /// Each view searches one booru (`booru`, a core::PostKey::booru id; "gelbooru" for views from
@@ -133,7 +133,8 @@ private:
 ///   `rememberTotal(viewId, total)`, `resetProgress(viewId)`, `progressFor(viewId)` returns
 ///   `{furthest, total, known, percent, count, totalText, left, leftText, title}` or an empty map. Moves of 24 or
 ///   more positions emit `progressMoved(viewId, from, to)` so the UI can offer Undo
-/// - `rememberGalleryScroll(scroll, anchorId, anchorOffset)` for the active view
+/// - `rememberGalleryScroll(scroll, anchorId, anchorOffset)` for the active view,
+///   `rememberViewScroll(viewId, ...)` for any (nothing when it is closed)
 ///
 /// ## Posts (kept per view; maps with the fields of the web client's ExplorationPost:
 /// `id, remoteId?, addedAt?, width, height, tags[], mediaRef, rating?, score?, fileSize?,
@@ -189,6 +190,7 @@ class WorkspaceController : public QObject
     Q_PROPERTY(int viewCount READ viewCount NOTIFY viewsChanged)
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY historyChanged)
     Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY historyChanged)
+    Q_PROPERTY(int historyLength READ historyLength NOTIFY historyChanged)
     Q_PROPERTY(int closedCount READ closedCount NOTIFY closedChanged)
 
 public:
@@ -217,6 +219,7 @@ public:
     int viewCount() const { return int(m_nav.views.size()); }
     bool canGoBack() const { return !m_nav.past.isEmpty(); }
     bool canGoForward() const { return !m_nav.future.isEmpty(); }
+    int historyLength() const { return int(m_nav.past.size()); }
     int closedCount() const;
 
     // --- workspace management ---
@@ -265,6 +268,8 @@ public:
     Q_INVOKABLE void rememberTotal(const QString &viewId, double total);
     Q_INVOKABLE void resetProgress(const QString &viewId);
     Q_INVOKABLE QVariantMap progressFor(const QString &viewId) const;
+    Q_INVOKABLE void rememberViewScroll(const QString &viewId, double scroll,
+                                        const QString &anchorId = {}, double anchorOffset = 0);
     Q_INVOKABLE void rememberGalleryScroll(double scroll, const QString &anchorId = {},
                                            double anchorOffset = 0);
 
@@ -311,6 +316,8 @@ signals:
     void historyChanged();
     void closedChanged();
     void postsChanged(const QString &viewId);
+    /// `removeView` is about to close the view: the last chance to store something in it.
+    void viewClosing(const QString &viewId);
     /// `setViewBooru` moved the view to another booru.
     void viewBooruChanged(const QString &viewId);
     /// `setViewMulti` or `setViewLeftOut` changed something.

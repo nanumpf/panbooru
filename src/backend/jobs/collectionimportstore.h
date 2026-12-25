@@ -124,6 +124,11 @@ int recoverLeased(QSqlDatabase &db);
 /// so the results it has yet to read moved to earlier pages. Returns how many started over.
 int restartChangedWalks(QSqlDatabase &db);
 
+/// Whether the row's destination or source album is gone (its deletion may still be undone).
+bool albumMissing(QSqlDatabase &db, const ImportRow &row);
+/// The error of an import that failed for it (core::importFailure words it).
+inline const QString kAlbumMissing = QStringLiteral("album was not found");
+
 /// Claims the oldest queued import (leased, lease persisted). Rows whose album vanished are
 /// failed on the way. Nullopt when nothing is queued.
 std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now);

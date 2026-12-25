@@ -140,6 +140,17 @@ private slots:
         QCOMPARE(logic.indexOfId(posts, "b"), 1);
         QCOMPARE(logic.step(posts, "a", 1), 1);
         QCOMPARE(logic.afterRemoval(posts, "b").value("nextId").toString(), QString("a"));
+        // Past blurred posts, unless Show has shown them; only blurred ones left: none.
+        const auto post = [](const char *id, bool blacklisted) {
+            return QVariant(QVariantMap{{"id", id}, {"blacklisted", blacklisted}});
+        };
+        const QVariantList mixed{post("a", false), post("b", true), post("c", false), post("d", true)};
+        QCOMPARE(logic.afterRemoval(mixed, "a").value("nextId").toString(), QString("c"));
+        QCOMPARE(logic.afterRemoval(mixed, "a", {{"b", true}}).value("nextId").toString(), QString("b"));
+        QCOMPARE(logic.afterRemoval(mixed, "c").value("nextId").toString(), QString("a"));
+        QCOMPARE(logic.afterRemoval(mixed, "b").value("nextId").toString(), QString("c"));
+        QCOMPARE(logic.afterRemoval({post("a", false), post("b", true)}, "a").value("nextId").toString(),
+                 QString());
         QCOMPARE(logic.downloadName(posts.at(1).toMap()), QString("9"));
         // A drag-out names the file by the bare id, also for another booru's post.
         QCOMPARE(logic.shareName(QVariantMap{{"id", "safebooru.org:12"}}), QString("12"));

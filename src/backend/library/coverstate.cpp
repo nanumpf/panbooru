@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QImageWriter>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QUrl>
@@ -32,7 +33,7 @@ QJsonObject itemView(const QString &itemId, const CoverContext &context)
         src = QStringLiteral("/api/library/originals/") +
               QString::fromLatin1(QUrl::toPercentEncoding(itemId));
     else if (context.previews.contains(itemId))
-        src = context.previews.value(itemId);
+        src = QStringLiteral("/api/library/cover-previews/") + itemId;
     return {{"itemId", itemId},
             {"available", available},
             {"src", src},
@@ -95,16 +96,12 @@ CoverContext buildCoverContext(QSqlDatabase &db, const DataPaths &paths, const Q
     for (const QString &id : stored) {
         if (id.isNull() || context.known.contains(id) || context.previews.contains(id))
             continue;
-        const QString path = coverPreviewFile(paths, id);
-        if (path.isEmpty())
+        if (coverPreviewFile(paths, id).isEmpty())
             continue;
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly))
-            continue;
-        const char *mime = path.endsWith(QLatin1String(".png")) ? "image/png" : "image/webp";
-        context.previews.insert(id, QStringLiteral("data:%1;base64,%2")
-                                        .arg(QLatin1String(mime),
-                                             QString::fromLatin1(file.readAll().toBase64())));
+        context.previews.insert(id);
+        // The post's tags went with it, so nothing says it does not match.
+        if (!blacklist.isEmpty())
+            context.blacklisted.insert(id);
     }
     return context;
 }
@@ -188,6 +185,16 @@ void releaseUnreferencedCoverPreviews(QSqlDatabase &db, const DataPaths &paths)
             for (int i = 0; i < 4; ++i)
                 if (!q.value(i).isNull())
                     referenced.insert(q.value(i).toString());
+    }
+    QSqlQuery removals = exec(db, "select album from removal_actions where album is not null");
+    while (removals.next()) {
+        const QJsonObject album =
+            QJsonDocument::fromJson(removals.value(0).toString().toUtf8()).object();
+        QStringList held;
+        for (const char *slot : {"cover_primary", "cover_support_1", "cover_support_2", "cover_support_3"})
+            if (const QString id = album.value(QLatin1String(slot)).toString(); !id.isEmpty())
+                held.append(id);
+        referenced += QSet<QString>(held.cbegin(), held.cend()) - knownItems(db, held);
     }
     for (const QString &name : names) {
         if (!referenced.contains(QFileInfo(name).completeBaseName()))

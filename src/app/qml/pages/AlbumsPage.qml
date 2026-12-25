@@ -181,7 +181,7 @@ Item {
     function coverCandidates(id) {
         return (albumPosts[id] || []).map(p => ({
             itemId: p.id,
-            src: p.availability === "unavailable" ? null : p.src,
+            src: p.availability === "ready" ? p.src : null,
             available: p.availability === "ready",
             tags: CollectionData.splitTags(p.tags)
         }));

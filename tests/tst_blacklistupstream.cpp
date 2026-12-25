@@ -575,6 +575,7 @@ private slots:
         });
         QVERIFY(stored.isNull());
     }
+
 };
 
 QTEST_MAIN(TstBlacklistUpstream)

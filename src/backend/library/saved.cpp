@@ -77,7 +77,9 @@ QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q
     for (const QString &slot : cover.slotIds)
         if (!slot.isNull())
             stored.append(slot);
-    const CoverContext context = buildCoverContext(db, paths, stored, {});
+    CoverContext context = buildCoverContext(db, paths, stored, {});
+    if (safe)
+        context.previews.clear(); // a gone post's rating is gone too
     const QString postedFrom = q.value(7).toString();
     const QString postedTo = q.value(8).toString();
     const QString booru = core::booruOrGelbooru(q.value(18).toString());

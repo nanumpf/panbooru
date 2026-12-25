@@ -55,6 +55,8 @@ Result setAlbumShownInSafeMode(QSqlDatabase &db, const DataPaths &paths, const Q
 /// Deletes the album and its memberships, then releases items nothing else retains. Not undoable
 /// (the legacy server did not hold album deletes either).
 Result deleteAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe);
+/// Takes back an album that was only just created: no removal of its own, and the open one stays.
+Result discardAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe);
 
 /// `?remoteId=` or `?itemId=` -> `{memberships: [{albumId, itemId}]}`. A post's memberships are
 /// those of its item in an album (library::itemsForPosts: that post's, else the same file's).

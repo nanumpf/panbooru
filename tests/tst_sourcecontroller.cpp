@@ -259,6 +259,24 @@ private slots:
         QVERIFY(!post.at(0).at(3).toMap().value("id").toString().isEmpty());
     }
 
+    // G110: a conflict names the search that is saved already, so that it can be removed.
+    void savingASavedSearchNamesIt()
+    {
+        TestBackend tb;
+        SourceController c(tb.backend.get());
+        QSignalSpy saved(&c, &SourceController::saveSearchFinished);
+        const QVariantMap body{{"query", "sky"}, {"type", "search"}, {"name", "Sky"}};
+        c.saveSearch(body);
+        QTRY_COMPARE(saved.count(), 1);
+        QVERIFY(saved.at(0).at(0).toBool());
+        const QString id = saved.at(0).at(3).toString();
+        QVERIFY(!id.isEmpty());
+        c.saveSearch(body);
+        QTRY_COMPARE(saved.count(), 2);
+        QVERIFY(saved.at(1).at(2).toBool());
+        QCOMPARE(saved.at(1).at(3).toString(), id);
+    }
+
     void rateLimitStartsClear()
     {
         TestBackend tb;

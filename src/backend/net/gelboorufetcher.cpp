@@ -458,8 +458,11 @@ void GelbooruFetcher::begin(std::shared_ptr<Job> job)
         const Verdict dns = checkAddresses(answers);
         if (!dns.ok) {
             qCDebug(lcApi) << "fetch rejected by DNS check:" << dns.reason;
-            fail(job, QStringLiteral("POLICY_REJECTED"),
-                 QStringLiteral("Destination rejected (%1)").arg(dns.reason));
+            FetchResult r;
+            r.errorCode = QStringLiteral("POLICY_REJECTED");
+            r.error = QStringLiteral("Destination rejected (%1)").arg(dns.reason);
+            r.hostUnreached = answers.isEmpty();
+            finish(job, r);
             return;
         }
         // Connect to the address that was checked, not whatever a second lookup returns.
@@ -534,6 +537,8 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
     auto body = std::make_shared<QByteArray>();
     auto received = std::make_shared<qint64>(0);
     auto aborted = std::make_shared<QString>(); // error code when we aborted on purpose
+    auto sent = std::make_shared<bool>(false);
+    connect(reply, &QNetworkReply::requestSent, this, [sent] { *sent = true; });
 
     auto drain = [=, this] {
         if (!reply->isOpen())
@@ -674,6 +679,12 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
             r.errorCode = timeout ? QStringLiteral("TIMEOUT") : QStringLiteral("NETWORK");
             r.error = timeout ? QStringLiteral("Request timed out")
                               : QStringLiteral("Network error");
+            const QNetworkReply::NetworkError error = reply->error();
+            r.hostUnreached = (timeout && !*sent) || // no connection in all that time
+                              error == QNetworkReply::ConnectionRefusedError ||
+                              error == QNetworkReply::HostNotFoundError ||
+                              error == QNetworkReply::TemporaryNetworkFailureError ||
+                              error == QNetworkReply::UnknownNetworkError; // network or host unreachable
             finish(job, r);
             return;
         }

@@ -1,5 +1,7 @@
 #include "backend/log.h"
 #include "svccall.h"
+#include "backend/library/itemstore.h"
+#include "backend/library/removal.h"
 #include "backend/library/safesql.h"
 #include "backend/media/mediaref.h"
 #include "backend/net/gelboorufetcher.h"
@@ -2495,6 +2497,55 @@ private slots:
         QCOMPARE(posts.at(1).toObject().value("mediaRef").toString(), QString("i:own"));
         QTRY_VERIFY(snapshot("snap-own").contains("previewUrl"));
         QCOMPARE(snapshot("snap-other"), QString("{\"remoteId\":\"99\"}"));
+    }
+
+    // G107: a post shown by the ref of another booru's item of the same file is saved with its own
+    // URLs once that item is purged, never with the other booru's.
+    void purgedItemOfAnotherBooruIsSavedFromThePost()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &) {
+            return xmlResponse(booruFixture("safebooru.org/posts.xml"));
+        });
+        addBooru(tb, server, "safebooru.org");
+        const QString md5 = "44b684d3e13469bfcaefe087bf43983c"; // of safebooru.org:7000100
+        tb.backend->postHashes().remember("99", md5);
+        const Result saved = svc::addFavorite(
+            svc::be(tb),
+            QJsonObject{{"remoteId", "99"}, {"tags", QJsonArray{"a"}}, {"width", 10},
+                        {"height", 10}, {"rating", "general"},
+                        {"fileUrl", "https://img4.gelbooru.com/images/44/b6/" + md5 + ".jpg"}});
+        QVERIFY2(saved.ok, qPrintable(saved.message));
+        const QString item = saved.data.toObject().value("itemId").toString();
+
+        const QJsonObject post = searchOn(tb, "safebooru.org", "")
+                                     .data.toObject().value("posts").toArray().first().toObject();
+        QCOMPARE(post.value("mediaRef").toString(), "i:" + item);
+        QJsonObject body = panbooru::app::library::favoriteBody(post.toVariantMap());
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QStringList paths;
+            panbooru::backend::library::removeMemberships(db, {{item, "favorite", {}}}, 1000, &paths);
+            panbooru::backend::library::expireRemovals(db, 1000 + 60'000);
+        });
+        // A booru whose post of the file was never shown has no URL to save from.
+        QJsonObject unknown = body;
+        unknown["remoteId"] = "tbib.org:5";
+        QCOMPARE(svc::addFavorite(svc::be(tb), unknown).code, QString("BAD_REQUEST"));
+
+        const Result again = svc::addFavorite(svc::be(tb), body);
+        QVERIFY2(again.ok, qPrintable(again.message));
+        QJsonObject snapshot;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            if (q.exec("select snapshot from post_snapshots") && q.next())
+                snapshot = QJsonDocument::fromJson(q.value(0).toByteArray()).object();
+        });
+        QCOMPARE(snapshot.value("source").toString(), QString("safebooru.org"));
+        QCOMPARE(snapshot.value("remoteId").toString(), QString("7000100"));
+        for (const char *key : {"fileUrl", "previewUrl"}) {
+            const QString host = QUrl(snapshot.value(QLatin1String(key)).toString()).host();
+            QVERIFY2(host.endsWith("safebooru.org"), qPrintable(key + (": " + host)));
+        }
     }
 
     // `tagOn` wants the booru's own word: Gelbooru's category, also once stored for this booru
