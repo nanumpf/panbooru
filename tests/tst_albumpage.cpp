@@ -779,6 +779,24 @@ Window {
         QVERIFY(!scene.albumButton().isEmpty());
     }
 
+    // G130: an album marked "Show in safe mode" stays the quick add album in a safe workspace.
+    void safeWorkspaceNamesAShownQuickAddAlbum()
+    {
+        const auto clear = qScopeGuard([] { QSettings().remove("quick/albums"); });
+        Scene scene;
+        armHiddenAlbum(scene);
+        AlbumsController albums(scene.tb.backend.get());
+        const panbooru::backend::Result list = await([&](auto cb) { albums.refresh(cb); });
+        const QString id =
+            list.data.toObject().value("albums").toArray().at(0).toObject().value("id").toString();
+        QVERIFY(await([&](auto cb) { albums.setShowInSafeMode(id, true, cb); }).ok);
+        scene.createWorkspace("Safe", true);
+        QVERIFY(scene.root->property("safe").toBool());
+        openFavorite(scene);
+        QTRY_VERIFY(scene.viewer());
+        QTRY_COMPARE(scene.albumButton(), "Toggle in Private");
+    }
+
     // G130: and the album key there does not disarm it for the workspaces that do show it.
     void safeWorkspaceKeepsAHiddenQuickAddAlbumArmed()
     {

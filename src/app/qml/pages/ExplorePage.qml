@@ -63,7 +63,7 @@ Item {
     // Reads that only make a binding follow a change must count for its value: the compiler drops
     // the others, `(posts, ...)` for one.
     readonly property int viewerIndex: viewing && posts.length > 0 ? results.indexOf(viewPostId) : -1
-    readonly property var quickTarget: Selection.quickRevision >= 0 ? Selection.quickTarget(viewId) : ({})
+    readonly property var quickTarget: QuickAlbum.target(viewId)
     /// Review progress is tracked (and shown) only while an album is armed for this view.
     readonly property bool tracking: quickTarget.id !== undefined && quickTarget.id !== ""
     readonly property int furthest: tracking && progress && progress.furthest ? progress.furthest : 0
@@ -630,7 +630,7 @@ Item {
     }
 
     function syncTargetMembers() {
-        const t = Selection.quickTarget(viewId);
+        const t = QuickAlbum.target(viewId);
         if (t.id && posts.length > 0)
             QuickAlbum.sync(t.id, ViewerSupport.actIds(posts));
     }
@@ -642,6 +642,10 @@ Item {
     Connections {
         target: Selection
         function onQuickChanged() { page.syncTargetMembers(); }
+    }
+    Connections {
+        target: Library // in a safe workspace the target counts once the albums are known
+        function onAlbumsLoaded() { page.syncTargetMembers(); }
     }
 
     function undoQuick() {

@@ -370,8 +370,7 @@ Item {
                 active: model.active && Router.page === "explore"
                 closable: true
                 // Review progress only shows while an album is armed for the view.
-                readonly property bool tracking: (Selection.quickRevision, Selection.quickTarget(viewRow.id).id !== undefined
-                                                  && Selection.quickTarget(viewRow.id).id !== "")
+                readonly property bool tracking: !!QuickAlbum.target(viewRow.id).id
                 progress: tracking && progressKnown ? progressPercent : -1
                 draggable: viewList.count > 1
                 z: dragging || settle.running ? 1 : 0
