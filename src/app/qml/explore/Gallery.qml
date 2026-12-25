@@ -521,12 +521,17 @@ Item {
     }
 
     /// Phone layout: the selection bar's ⋮. The single-post entries of the tile menu when one post
-    /// is selected (the bar has the rest), then Deselect all.
+    /// is selected (the bar has the rest), then Select all (as the desktop bar's box: not for a
+    /// Multi-Booru search) and Deselect all.
     function selectionMenu(anchor) {
         const posts = selectedPosts();
         const one = !Selection.selectionQuery(selectionKey) && posts.length === 1 ? posts[0] : null;
         const items = one ? _menuItems(one).filter(it => ["progress", "source", "copy-link", "copy-md5"].includes(it.id)) : [];
-        items.push({ id: "deselect", label: qsTr("Deselect all"), icon: "x", separator: items.length > 0 });
+        const separator = items.length > 0;
+        if (!scope.multi)
+            items.push({ id: "select-all", label: qsTr("Select all"), icon: "check", separator: separator });
+        items.push({ id: "deselect", label: qsTr("Deselect all"), icon: "x",
+                     separator: separator && !!scope.multi });
         _menuPost = one;
         _menuAnchor = anchor;
         _menuPoint = Qt.point(anchor.width / 2, anchor.height);
@@ -559,6 +564,10 @@ Item {
     ContextMenu {
         id: menu
         onTriggered: id => {
+            if (id === "select-all") {
+                root.toggleSelectAll();
+                return;
+            }
             if (id === "deselect") {
                 root.deselectAll();
                 return;

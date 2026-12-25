@@ -141,7 +141,8 @@ drifts. Rejected: it works against the parity goal.
   Range select: long-press a second tile while selecting selects everything between.
 - The **selection bar** (which already replaces the search row while selecting) gains the actions
   the desktop reaches through right-click and drag: favorite, add to album (the album picker),
-  quick-add target, download, remove, select all, and a ⋮ menu for the rest of the tile menu.
+  quick-add target, download, remove, and a ⋮ menu for Select all, Deselect all and the rest of
+  the tile menu.
 - Hover-only tile affordances get touch forms: the blacklisted tile's "Show" is a tap on the eye;
   hover action buttons on a tile are not shown in compact (their actions are in the selection bar
   and the viewer).

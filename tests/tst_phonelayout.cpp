@@ -580,9 +580,12 @@ private slots:
         QFETCH(int, width);
         PhoneScene scene(kCollections, {width, 918});
         const QString item = makeItem(scene.backend(), "100", "a.jpg");
+        const QString second = makeItem(scene.backend(), "101", "b.jpg");
         scene.backend().backend->db().runBlocking([&](QSqlDatabase &db) {
             panbooru::backend::OriginalStore::recordOriginal(db, item, "hash", "originals/a.jpg", "image/jpeg", 1);
+            panbooru::backend::OriginalStore::recordOriginal(db, second, "hash2", "originals/b.jpg", "image/jpeg", 1);
         });
+        emit scene.backend().backend->changed("items"); // the page may have loaded them as queued
         const auto tile = [&] {
             QQuickItem *hit = nullptr;
             walk(scene.window()->contentItem(), [&](QQuickItem *i) {
@@ -608,6 +611,14 @@ private slots:
             wrong << QString("the count is %1 wide").arg(count ? count->width() : -1);
         wrong.removeAll(QString());
         QCOMPARE(wrong.join('\n'), QString());
+
+        // Select all is in the More menu here.
+        QVERIFY(!scene.item("selectAll"));
+        scene.tap(button(scene, "More"));
+        QTRY_VERIFY(label(scene, "Select all"));
+        QTest::qWait(250);
+        scene.tap(label(scene, "Select all"));
+        QTRY_COMPARE(count->property("text").toString(), "2");
     }
 
     void holdOpensMenuOnly()
