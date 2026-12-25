@@ -588,7 +588,7 @@ SaveResult saveAlbumMembership(QSqlDatabase &db, const PostMetadata &metadata, c
 }
 
 bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removals, qint64 now,
-                       QStringList *releasedPaths)
+                       QStringList *releasedPaths, QStringList *removedItems)
 {
     QStringList released = expireRemovals(db, now);
     QList<HeldMembership> entries;
@@ -639,6 +639,9 @@ bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removal
         if (!tx.commit())
             return false;
     }
+    if (removedItems)
+        for (const HeldMembership &held : std::as_const(entries))
+            removedItems->append(held.itemId);
     released += more;
     if (releasedPaths)
         *releasedPaths = released;

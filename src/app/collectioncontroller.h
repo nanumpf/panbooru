@@ -70,9 +70,10 @@ public:
     Q_INVOKABLE void tagCategories(const QStringList &names, const QJSValue &callback);
     void tagCategories(const QStringList &names, Done done);
 
-    /// Removes one library item from the collection (album membership or favorite).
-    Q_INVOKABLE void removeItem(const QString &itemId, const QJSValue &callback);
-    void removeItem(const QString &itemId, Done done);
+    /// Removes library items from the collection (album memberships or favorites) as one removal,
+    /// which one undo restores: `data.itemIds` are those that were in it.
+    Q_INVOKABLE void removeItems(const QStringList &itemIds, const QJSValue &callback);
+    void removeItems(const QStringList &itemIds, Done done);
 
 signals:
     void kindChanged();
@@ -97,5 +98,7 @@ private:
     /// Set while a LibraryDelta of this event was patched in: the `changed` that follows it
     /// needs no reload.
     bool m_patched = false;
+    /// Items removed since the last `postsRemoved`: a removal of many reaches the view at once.
+    QStringList m_removed;
     void onDelta(const panbooru::backend::LibraryDelta &change);
 };

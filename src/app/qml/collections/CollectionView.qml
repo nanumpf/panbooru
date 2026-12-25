@@ -277,21 +277,16 @@ FocusScope {
         if (ids.length === 0)
             return;
         actionError = "";
-        let left = ids.length;
-        const done = [];
-        for (const id of ids) {
-            store.removeItem(id, function (r) {
-                if (r.ok) done.push(id);
-                else view.actionError = qsTr("Post could not be removed");
-                if (--left === 0) {
-                    if (done.length > 0) {
-                        view.dropLocal(done);
-                        view.offerUndo(done.length);
-                        Library.refreshAlbums();
-                    }
-                }
-            });
-        }
+        store.removeItems(ids, function (r) {
+            const done = r.ok ? r.data.itemIds : [];
+            if (done.length < ids.length)
+                view.actionError = qsTr("Post could not be removed");
+            if (done.length === 0)
+                return;
+            view.dropLocal(done);
+            view.offerUndo(done.length);
+            Library.refreshAlbums();
+        });
     }
 
     // The viewer removed its current post itself.

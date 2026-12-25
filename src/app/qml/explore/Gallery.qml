@@ -192,8 +192,10 @@ Item {
         _appliedIds = library ? orderedIds() : [];
         if (n > 0 && selection.allQuery)
             Selection.adoptLoaded(selectionKey, orderedIds());
-        if (n > 0 && source === "gelbooru")
-            Favorites.sync(ViewerSupport.actIds(list.slice(Math.max(0, n - 200))));
+        // A feed grows by pages; a collection comes whole.
+        if (n > 0)
+            Favorites.sync(library ? list.map(p => Favorites.keyOf(p))
+                                   : ViewerSupport.actIds(list.slice(Math.max(0, n - 200))));
         _checkPreload();
     }
 
@@ -396,11 +398,19 @@ Item {
     // ---- actions ----
 
     function toggleFavorite(post) {
+        // Every post here is a favorite, known by its own id.
+        if (favoritesScope) {
+            Favorites.removeItems([post.id], function (failed) {
+                if (failed > 0)
+                    root.notify(qsTr("Favorites could not be updated."));
+                else
+                    root.postsRemoved([post.id]);
+            });
+            return;
+        }
         Favorites.toggle(post, function (result) {
             if (result === "failed")
                 root.notify(qsTr("Favorites could not be updated."));
-            if (result !== "failed" && root.favoritesScope && result === "remove")
-                root.postsRemoved([post.id]);
         });
     }
 
@@ -447,12 +457,16 @@ Item {
             bulkImport.start(body);
             return;
         }
-        Favorites.bulk(selectedPosts(), function (failed) {
+        const done = function (failed) {
             if (failed > 0)
                 root.notify(qsTr("Favorites could not be updated."));
             else if (root.favoritesScope)
                 root.postsRemoved([]);
-        });
+        };
+        if (favoritesScope)
+            Favorites.removeItems(selectedPosts().map(p => p.id), done);
+        else
+            Favorites.bulk(selectedPosts(), done);
     }
 
     function favoritesAllSelected() {

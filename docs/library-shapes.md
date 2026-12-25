@@ -62,7 +62,9 @@ Fan slots: if `saved` or no fallback use `slots`, else the first four distinct `
 
 ## Removals
 
-`removeFavorite` and `removeAlbumItem` reply `{removed: true}`. The removal they opened is read with
+`removeFavorites(itemIds)` and `removeAlbumItems(albumId, itemIds)` reply `{removed: true, itemIds}`
+with the items that were in it; `removeFavorite` and `removeAlbumItem` are the same for one item. Each
+call is one removal, so a selection goes in one call. The removal they opened is read with
 `ItemService::currentRemoval()` (`{removalId}`, empty when none; a removal can be undone for 60 s)
 and restored with `undoRemoval(id)` (`NOT_FOUND` once expired).
 

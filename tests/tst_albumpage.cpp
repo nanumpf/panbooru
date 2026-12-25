@@ -48,16 +48,24 @@ Window {
     function pin(id) { AlbumsController.pin(id, true, -1, false, () => {}); }
     function lookUp(keys) { Favorites.sync(keys); }
     function isFavorite(key) { return Favorites.isFavorite({ id: key }); }
+    function toggleAll(keys) { Favorites.bulk(keys.map(key => ({ id: key })), () => {}); }
+    function back() { return Router.back(); }
+    function saveSearch(name) {
+        // Dated: no preview is looked up for it.
+        SavedSearchesController.createSaved({ name: name, type: "search", query: name,
+                                              rating: [], media: [], sort: "Newest", postedFrom: "2024-01-01" }, () => {});
+    }
     Loader {
         id: loader
         anchors.fill: parent
         sourceComponent: Router.page === "album" ? album : Router.page === "favorites" ? favorites
-                       : Router.page === "albums" ? albums : null
+                       : Router.page === "albums" ? albums : Router.page === "saved" ? saved : null
         onLoaded: if (item && item.hasOwnProperty("params")) item.params = Qt.binding(() => Router.params)
     }
     Component { id: albums; AlbumsPage {} }
     Component { id: album; AlbumPage {} }
     Component { id: favorites; FavoritesPage {} }
+    Component { id: saved; SavedPage {} }
 }
 )", QUrl::fromLocalFile(tb.dir.filePath("scene.qml")));
         m_root.reset(component.create());
@@ -327,6 +335,36 @@ Window {
         QCOMPARE(kept(), "3 posts, 3 originals");
     }
 
+    // G79: so is unfavoriting a selection in Explore.
+    void undoRestoresUnfavoritedSelection()
+    {
+        TestBackend tb;
+        for (int n = 0; n < 3; ++n)
+            storeFavorite(tb, n);
+        const auto favorites = [&] { return sqlValue(tb, "select count(*) from favorites").toInt(); };
+        PagesScene scene(tb, "");
+        const QStringList keys{"100", "101", "102"};
+        scene.call("lookUp", keys);
+        QTRY_VERIFY(scene.call("isFavorite", "102").toBool());
+        scene.call("toggleAll", keys);
+        QTRY_COMPARE(favorites(), 0);
+        QTRY_VERIFY(!scene.call("isFavorite", "100").toBool());
+        QVERIFY(svc::undoRemoval(svc::be(tb), svc::currentRemoval(svc::be(tb))).ok);
+        QCOMPARE(favorites(), 3);
+    }
+
+    // G80: an album's posts show whether they are favorites.
+    void heartIsKnownInAnAlbum()
+    {
+        TestBackend tb;
+        const QString albumId = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "Album"}})
+                                    .data.toObject().value("id").toString();
+        QVERIFY(svc::addAlbumItem(svc::be(tb), albumId, QJsonObject{{"itemId", storeFavorite(tb, 0)}}).ok);
+        PagesScene scene(tb, "album", albumId);
+        QTRY_COMPARE(scene.tiles(), "100");
+        QTRY_VERIFY(scene.call("isFavorite", "100").toBool());
+    }
+
     void heartUnfavoritesOnTheFavoritesPage_data()
     {
         QTest::addColumn<bool>("selection");
@@ -402,6 +440,11 @@ Window {
         QTRY_VERIFY(scene.tiles().startsWith("100 101 "));
         scene.window()->grabWindow();
         QCOMPARE(scene.galleryY(), 0.0);
+        // Back stays with the post that was in view.
+        QVERIFY(QMetaObject::invokeMethod(scene.window(), "back"));
+        QTRY_VERIFY(scene.tiles().startsWith("159 158 "));
+        scene.window()->grabWindow();
+        QVERIFY(scene.galleryY() > 1000);
     }
 
     // G82: another order with the same first and last post is another list: the grid shows it, and a
@@ -471,6 +514,27 @@ Window {
             QTest::keyClick(scene.window(), Qt::Key_Escape);
             QTRY_VERIFY(!nameField());
         }
+    }
+
+    // G86: a new saved search leaves the Saved searches grid where it was scrolled to.
+    void savedSearchChangeKeepsTheGridsPlace()
+    {
+        TestBackend tb;
+        PagesScene scene(tb, "saved");
+        for (int s = 0; s < 60; ++s)
+            scene.call("saveSearch", QString("Search %1").arg(s));
+        const auto grid = [&] {
+            return scene.find([](QQuickItem *i) { return i->inherits("QQuickGridView"); });
+        };
+        QTRY_VERIFY(grid() && grid()->property("count").toInt() == 60);
+        scene.window()->grabWindow();
+        grid()->setProperty("contentY", 1500);
+        scene.window()->grabWindow();
+        QCOMPARE(grid()->property("contentY").toDouble(), 1500.0);
+        scene.call("saveSearch", "One more");
+        QTRY_COMPARE(grid()->property("count").toInt(), 61);
+        scene.window()->grabWindow();
+        QCOMPARE(grid()->property("contentY").toDouble(), 1500.0);
     }
 
     // G86: changing an album leaves the Albums grid where it was scrolled to.

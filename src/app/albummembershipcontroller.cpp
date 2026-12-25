@@ -152,13 +152,18 @@ void AlbumMembershipController::applyChoice(const QString &albumId, const QVaria
     // Each call starts one service request with the reply it is given.
     QList<std::function<void(backend::Reply)>> calls;
     QString kind = QStringLiteral("noop");
-    if (plan.kind == Kind::Remove) {
-        kind = QStringLiteral("remove");
-        for (const QString &itemId : plan.removeItemIds)
-            calls.push_back([this, albumId, itemId](backend::Reply reply) {
-                albumService()->removeAlbumItem(albumId, itemId, std::move(reply));
-            });
-    } else if (plan.kind == Kind::Add) {
+    if (plan.kind == Kind::Remove && !plan.removeItemIds.isEmpty()) {
+        // One removal, so that one undo restores all of it.
+        const qsizetype count = plan.removeItemIds.size();
+        albumService()->removeAlbumItems(
+            albumId, plan.removeItemIds, replyOn(this, [done, count](const Result &r) {
+                const bool all =
+                    r.ok && r.data.toObject().value(QStringLiteral("itemIds")).toArray().size() == count;
+                done(all ? QStringLiteral("remove") : QStringLiteral("failed"));
+            }));
+        return;
+    }
+    if (plan.kind == Kind::Add) {
         kind = QStringLiteral("add");
         for (const QVariant &post : posts) {
             const QJsonObject payload = panbooru::core::membershipPayload(dragFrom(post.toMap()));
