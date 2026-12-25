@@ -940,6 +940,39 @@ private slots:
         QCOMPARE(draft(), QString("cat bird dog"));
     }
 
+    // G48: Search or Enter takes the token the caret is still at the end of, also before other tags.
+    void enterTakesATokenBeforeATag()
+    {
+        QQuickItem *r = row();
+        auto *input = r->property("inputItem").value<QQuickItem *>();
+        QSignalSpy searches(r, SIGNAL(search(QString,QVariant)));
+        QVERIFY(QMetaObject::invokeMethod(
+            r, "reset", Q_ARG(QVariant, "cat dog"), Q_ARG(QVariant, QVariantMap()),
+            Q_ARG(QVariant, (QVariantMap{{"from", ""}, {"to", ""}}))));
+        input->forceActiveFocus();
+        input->setProperty("cursorPosition", 3);
+        typeText(r, " rating:g date:2024-01-05");
+        QCOMPARE(r->property("draft").toString(), QString("cat date:2024-01-05 dog"));
+        QCOMPARE(r->property("draftFrom").toString(), QString());
+        key(r, Qt::Key_Return);
+        QCOMPARE(searches.count(), 1);
+        QCOMPARE(searches[0][0].toString(), QString("cat dog"));
+        QVariant filters = searches[0][1];
+        if (filters.metaType() == QMetaType::fromType<QJSValue>())
+            filters = filters.value<QJSValue>().toVariant();
+        QCOMPARE(filters.toMap().value("postedFrom").toString(), QString("2024-01-05"));
+        QCOMPARE(filters.toMap().value("rating").toStringList(), QStringList{"General"});
+
+        // At the end of the text too.
+        input->forceActiveFocus();
+        input->setProperty("cursorPosition", input->property("length"));
+        typeText(r, " date:2024");
+        key(r, Qt::Key_Return);
+        QCOMPARE(searches.count(), 2);
+        QCOMPARE(searches[1][0].toString(), QString("cat dog"));
+        QCOMPARE(r->property("draftTo").toString(), QString("2024-12-31"));
+    }
+
     // G49: on many Mac keyboard layouts (German, French, Spanish) `{` is typed with Option.
     void braceTypedWithOptionOpensAGroup()
     {
@@ -981,6 +1014,12 @@ private slots:
         input->forceActiveFocus();
         typeText(r, "cat dog_e");
         QVERIFY(r->property("suggestOpen").toBool());
+        // The caret moves with every key too: the list stays open meanwhile.
+        QSignalSpy toggled(r, SIGNAL(suggestOpenChanged()));
+        key(r, Qt::Key_Backspace);
+        typeText(r, "e");
+        QVERIFY(r->property("suggestOpen").toBool());
+        QCOMPARE(toggled.count(), 2); // no suggestions for `dog_`
         input->setProperty("cursorPosition", 1); // a click into `cat`
         QCoreApplication::processEvents();
         key(r, Qt::Key_Tab);
@@ -1013,6 +1052,34 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(r, "openItem", Q_ARG(QVariant, "posted")));
         QTRY_VERIFY(opened(pop));
         QCOMPARE(named(contentOf(pop), "From day")->property("text").toString(), QString());
+    }
+
+    // G51: a quick range or Clear dates replaces text that never became a day, also when the draft
+    // has those days already.
+    void unfinishedDateGoesWithTheDates()
+    {
+        pin({"posted"});
+        QQuickItem *r = listRow();
+        QVERIFY(QMetaObject::invokeMethod(r, "openItem", Q_ARG(QVariant, "posted")));
+        QObject *pop = popup(r, "postedItemPop");
+        QTRY_VERIFY(opened(pop));
+        QQuickItem *to = named(contentOf(pop), "To day");
+        QQuickItem *today = named(contentOf(pop), "Today");
+        QVERIFY(to && today);
+        const QString day = r->property("today").toString();
+        for (int i = 0; i < 2; ++i) {
+            QVERIFY(QMetaObject::invokeMethod(today, "pick"));
+            QCOMPARE(to->property("text").toString(), day);
+            to->forceActiveFocus();
+            QVERIFY(QMetaObject::invokeMethod(to, "selectAll"));
+            typeText(r, "2024-1");
+            QCOMPARE(r->property("draftTo").toString(), day);
+        }
+        QQuickItem *clear = named(contentOf(pop), "Clear dates");
+        QVERIFY(clear);
+        QVERIFY(QMetaObject::invokeMethod(clear, "clicked"));
+        QCOMPARE(r->property("draftTo").toString(), QString());
+        QCOMPARE(to->property("text").toString(), QString());
     }
 
     // G51: the day fields stop at today, also when the range ends today already.

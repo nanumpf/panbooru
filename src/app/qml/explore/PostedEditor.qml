@@ -30,6 +30,30 @@ ColumnLayout {
             fromField.forceActiveFocus(Qt.OtherFocusReason);
         row.draftFrom = "";
         row.draftTo = "";
+        _showDays();
+    }
+
+    /// Binds the fields to the draft again. Its days replace the typed text only when they change,
+    /// so text that never reached the draft would stay.
+    function _showDays() {
+        fromField.text = Qt.binding(() => root.row.draftFrom);
+        toField.text = Qt.binding(() => root.row.draftTo);
+    }
+
+    Connections {
+        target: root.row
+        function onDraftReset() { root._showDays(); }
+    }
+
+    /// A whole day, or none, goes into the draft; one after today becomes today.
+    function _dayTyped(field, draftDay) {
+        const day = field.text;
+        if (day !== "" && !MediaLogic.isCivilDate(day))
+            return;
+        const late = day > row.today;
+        row[draftDay] = late ? row.today : day;
+        if (late)
+            field.text = Qt.binding(() => root.row[draftDay]);
     }
 
     function submit() {
@@ -55,6 +79,7 @@ ColumnLayout {
                 function pick() {
                     root.row.draftFrom = modelData.from;
                     root.row.draftTo = modelData.to;
+                    root._showDays();
                 }
 
                 objectName: "datePreset"
@@ -125,7 +150,7 @@ ColumnLayout {
             text: root.row.draftFrom
             error: text !== "" && !MediaLogic.isCivilDate(text)
             Accessible.name: qsTr("From day")
-            onTextEdited: if (MediaLogic.isCivilDate(text) || text === "") root.row.draftFrom = text > root.row.today ? root.row.today : text
+            onTextEdited: root._dayTyped(fromField, "draftFrom")
             onAccepted: root.submit()
             Keys.onPressed: root.keyUsed()
         }
@@ -136,13 +161,14 @@ ColumnLayout {
         Text { text: qsTr("To"); color: Theme.textMuted; Layout.preferredWidth: 34
                font.pixelSize: Theme.fontSize; font.family: Theme.fontFamily }
         PbTextField {
+            id: toField
             Layout.fillWidth: true
             implicitHeight: 32
             placeholderText: "YYYY-MM-DD"
             text: root.row.draftTo
             error: text !== "" && !MediaLogic.isCivilDate(text)
             Accessible.name: qsTr("To day")
-            onTextEdited: if (MediaLogic.isCivilDate(text) || text === "") root.row.draftTo = text > root.row.today ? root.row.today : text
+            onTextEdited: root._dayTyped(toField, "draftTo")
             onAccepted: root.submit()
             Keys.onPressed: root.keyUsed()
         }
