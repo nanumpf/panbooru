@@ -55,4 +55,9 @@ jobs:
         run: cmake --build --preset dev -- -k 0
 
       - name: Test
-        run: ctest --preset dev
+        run: ctest --preset ci
+
+      # Tests that measure real time, one at a time (tests/CMakeLists.txt).
+      - name: Test, real time
+        if: success() || failure()
+        run: ctest --preset ci-realtime
