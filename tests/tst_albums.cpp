@@ -518,6 +518,44 @@ private slots:
         QVERIFY(!QFileInfo::exists(root + "/cover-previews/k1.webp") &&
                 !QFileInfo::exists(root + "/cover-previews/k1.png"));
     }
+
+    // G93: a cover image whose post is gone lives on in its small preview only. Deleting the
+    // album and undoing that brings the album back with the picture.
+    void undoneAlbumDeletionKeepsTheCoverOfAPurgedPost()
+    {
+        TestBackend t;
+        auto *service = t.backend->service<AlbumService>();
+        const QString root = t.backend->paths().root;
+        QDir().mkpath(root + "/originals");
+        const QString album = createAlbum(t, "Keep");
+        QImage image(200, 100, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(root + "/originals/k.png"));
+        addItem(t, "k1", "1", "x", "originals/k.png");
+        QVERIFY(svc::addAlbumItem(svc::be(t), album, QJsonObject{{"itemId", "k1"}}).ok);
+        QVERIFY(svc::albumCover(svc::be(t), album,
+                                QJsonObject{{"slots", QJsonArray{"k1", QJsonValue::Null,
+                                                                 QJsonValue::Null, QJsonValue::Null}}})
+                    .ok);
+        QTRY_VERIFY_WITH_TIMEOUT(service->covers().idle(), 10000);
+        const auto coverSrc = [&] {
+            return data(svc::album(svc::be(t), album)).value("cover").toObject().value("slots")
+                .toArray().at(0).toObject().value("src").toString();
+        };
+
+        // The post leaves the album, and the library when the undo minute is over.
+        QVERIFY(svc::removeAlbumItem(svc::be(t), album, "k1").ok);
+        sql(t, "update removal_actions set expires_at = 1");
+        QVERIFY(svc::currentRemoval(svc::be(t)).isEmpty());
+        QCOMPARE(scalar(t, "select count(*) from saved_items").toInt(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(service->covers().idle(), 10000);
+        const QString before = coverSrc();
+        QVERIFY(!before.isEmpty());
+
+        QVERIFY(svc::deleteAlbum(svc::be(t), album).ok);
+        QVERIFY(svc::undoRemoval(svc::be(t), svc::currentRemoval(svc::be(t))).ok);
+        QCOMPARE(coverSrc(), before);
+    }
 };
 
 QTEST_MAIN(TstAlbums)
