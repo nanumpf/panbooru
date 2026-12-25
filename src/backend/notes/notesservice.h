@@ -31,7 +31,9 @@ public:
 
     /// `{notes: [{id, x, y, width, height, body}]}` for a QML post map: a saved item when its
     /// `mediaRef` is an item ref, else the remote post `id` (a post key); `hasNotes` (bool) when
-    /// known.
+    /// known. For another booru's copy of a saved file these are the saved item's notes.
+    /// None, and none stored, while the post's booru can't be asked (switched off, or another
+    /// booru than Gelbooru in a safe workspace).
     /// Upstream failures come back as SourceService::failureFor does. In a safe workspace a post
     /// that is not General (or a remote post it was never shown) is NOT_FOUND.
     void notes(const QJsonObject &post, Reply reply);
@@ -52,12 +54,15 @@ private:
     };
     using FetchDone = std::function<void(const Fetched &)>;
 
-    /// The client of the post's booru; null when it has none.
+    /// The client of the post's booru; null when it has none or can't be asked now (switched off,
+    /// or another booru than Gelbooru in a safe workspace).
     GelbooruClient *clientFor(const QString &postKey) const;
     /// One upstream request per post key at a time; later callers join it. Call only with a
     /// client for the key's booru (Reason::Unavailable otherwise).
     void fetch(const QString &postKey, FetchDone done);
-    void savedNotes(const QString &itemId, std::optional<bool> hasNotes, Reply reply);
+    /// `shownId`: the asked post's id (a post key or item id), which `hasNotes` belongs to.
+    void savedNotes(const QString &itemId, const QString &shownId, std::optional<bool> hasNotes,
+                    Reply reply);
     void store(const QString &itemId, const QJsonArray &notes);
     void capture(const QString &itemId);
 
