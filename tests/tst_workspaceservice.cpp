@@ -199,17 +199,19 @@ private slots:
                        QJsonValue(checkpoint))
                     .ok);
         QStringList left;
-        RemoteMedia::PurgedItem item;
+        RemoteMedia::ItemUrls item;
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
-            RemoteMedia::rememberPurged(db, "item", {"https://a/f.png", "https://a/p.jpg"}, now);
-            RemoteMedia::rememberPurged(db, "other", {"https://a/g.png", "https://a/q.jpg"}, now);
+            RemoteMedia::rememberItem(db, "item", "gelbooru", {"https://a/f.png", "https://a/p.jpg"},
+                                      now);
+            RemoteMedia::rememberItem(db, "other", "gelbooru", {"https://a/g.png", "https://a/q.jpg"},
+                                      now);
             RemoteMedia::prune(db, now + RemoteMedia::kRetentionMs + 60'000);
             QSqlQuery q(db);
             q.exec("select ref from remote_media");
             while (q.next())
                 left << q.value(0).toString();
-            item = RemoteMedia::purged(db, "item");
+            item = RemoteMedia::purged(db, "item").value("gelbooru");
         });
         QCOMPARE(left.size(), 3);
         QVERIFY(left.contains(used));

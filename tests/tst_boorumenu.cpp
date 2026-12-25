@@ -112,7 +112,7 @@ class TstBooruMenu : public QObject
 
     QTemporaryDir m_dir;
     QTemporaryDir m_settingsDir;
-    QString m_appWorkspace; ///< the workspace `app` made last
+    QString m_lastWorkspace; ///< see dropLastWorkspace
     /// What the boorus answer to a post search; no posts unless a test sets some.
     QByteArray m_gelbooruPosts = "[]";
     /// What it answers a search that doesn't leave out `gore`; as `m_gelbooruPosts` when empty.
@@ -530,6 +530,15 @@ class TstBooruMenu : public QObject
                      .toJson(QJsonDocument::Compact));
     }
     /// A fresh workspace with one view.
+    /// Deletes the workspace the last test made with `freshWorkspace` or `app`, now that another is
+    /// open: a library holds only so many.
+    void dropLastWorkspace()
+    {
+        WorkspaceController *workspace = m_context->workspace();
+        if (!m_lastWorkspace.isEmpty())
+            workspace->deleteWorkspace(m_lastWorkspace);
+        m_lastWorkspace = workspace->currentId();
+    }
     WorkspaceController *freshWorkspace(const QString &name)
     {
         WorkspaceController *workspace = m_context->workspace();
@@ -539,6 +548,7 @@ class TstBooruMenu : public QObject
                 return workspace->currentId() != before && workspace->phase() == "ready";
             }))
             qFatal("no workspace");
+        dropLastWorkspace();
         if (workspace->activeId().isEmpty())
             workspace->startSearch();
         return workspace;
@@ -636,10 +646,7 @@ class TstBooruMenu : public QObject
             qFatal("no workspace: phase %s, busy %d, changed %d, error \"%s\"",
                    qPrintable(workspace->phase()), workspace->busy(),
                    workspace->currentId() != before, qPrintable(workspace->error()));
-        // There is a limit to how many a library holds: the one of the last test goes.
-        if (!m_appWorkspace.isEmpty())
-            workspace->deleteWorkspace(m_appWorkspace);
-        m_appWorkspace = workspace->currentId();
+        dropLastWorkspace();
         auto *window = qobject_cast<QQuickWindow *>(
             make("import QtQuick.Controls.Basic\n"
                  "ApplicationWindow { width: 1200; height: 800; visible: true\n"
@@ -3412,13 +3419,14 @@ private slots:
     // G111: a tab left right after scrolling comes back where it was.
     void tabLeftWhileScrollingKeepsItsPlace_data()
     {
-        QTest::addColumn<bool>("toAnotherTab");
-        QTest::newRow("another tab") << true;
-        QTest::newRow("another page") << false;
+        QTest::addColumn<QString>("left");
+        QTest::newRow("another tab") << "tab";
+        QTest::newRow("another page") << "page";
+        QTest::newRow("closed and reopened") << "closed";
     }
     void tabLeftWhileScrollingKeepsItsPlace()
     {
-        QFETCH(bool, toAnotherTab);
+        QFETCH(QString, left);
         m_gelbooruSearch = [](const FakeRequest &r) {
             return searchPage(r, r.target.contains("many_posts") ? 60 : 5);
         };
@@ -3435,7 +3443,12 @@ private slots:
         QTRY_VERIFY(page->property("acceptScroll").toBool());
         flick()->setProperty("contentY", 1500);
 
-        if (toAnotherTab) {
+        if (left == "closed") {
+            workspace->removeView(scrolled);
+            QTRY_COMPARE(postCount(page), 5);
+            QTRY_VERIFY(page->property("acceptScroll").toBool());
+            workspace->reopenClosed();
+        } else if (left == "tab") {
             workspace->chooseView(other);
             QTRY_COMPARE(postCount(page), 5);
             QTRY_VERIFY(page->property("acceptScroll").toBool());

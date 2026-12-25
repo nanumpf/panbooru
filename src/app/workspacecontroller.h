@@ -316,6 +316,8 @@ signals:
     void historyChanged();
     void closedChanged();
     void postsChanged(const QString &viewId);
+    /// `removeView` is about to close the view: the last chance to store something in it.
+    void viewClosing(const QString &viewId);
     /// `setViewBooru` moved the view to another booru.
     void viewBooruChanged(const QString &viewId);
     /// `setViewMulti` or `setViewLeftOut` changed something.

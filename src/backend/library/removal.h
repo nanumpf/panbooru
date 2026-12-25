@@ -52,7 +52,7 @@ struct UndoResult {
 UndoResult undoRemoval(QSqlDatabase &db, const QString &actionId, qint64 now);
 
 /// Purges items that are in no favorite and no album: jobs, snapshot and item rows, and the media
-/// row when nothing else uses it. Their upstream URLs stay known (RemoteMedia::rememberPurged).
+/// row when nothing else uses it. Their upstream URLs stay known (RemoteMedia::rememberItem).
 /// Returns the media files to delete.
 QStringList unretainedPaths(QSqlDatabase &db, const QStringList &itemIds);
 

@@ -925,6 +925,9 @@ void WorkspaceController::moveView(const QString &id, int to)
 
 void WorkspaceController::removeView(const QString &id)
 {
+    if (indexOfView(m_nav, id) < 0)
+        return;
+    emit viewClosing(id);
     const int index = indexOfView(m_nav, id);
     if (index < 0)
         return;

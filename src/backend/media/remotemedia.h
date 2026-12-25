@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QMap>
 #include <QMutex>
 #include <QSqlDatabase>
 #include <QString>
@@ -44,16 +45,19 @@ public:
     /// checkpoint uses: a workspace may stay closed for longer.
     static void prune(QSqlDatabase &db, qint64 now);
 
-    /// The upstream URLs of an item that was purged from the library ("" when unknown).
-    struct PurgedItem {
+    /// The upstream URLs of a library item's file on one booru ("" when unknown).
+    struct ItemUrls {
         QString fileUrl;
         QString previewUrl;
     };
-    /// On the DB thread: keeps the URLs of an item that is being purged, as long as other refs.
-    static void rememberPurged(QSqlDatabase &db, const QString &itemId, const PurgedItem &item,
-                               qint64 now);
-    /// On the DB or reader thread. Empty for an item that is still there.
-    static PurgedItem purged(QSqlDatabase &db, const QString &itemId);
+    /// On the DB thread: keeps the URLs of item `itemId` on `booru` for when it is purged, as long
+    /// as other refs: its own as that happens, another booru's when its post of the same file is
+    /// handed out with the item's ref.
+    static void rememberItem(QSqlDatabase &db, const QString &itemId, const QString &booru,
+                             const ItemUrls &urls, qint64 now);
+    /// On the DB or reader thread: the URLs a purged item is known by, by booru. Empty for an item
+    /// that is still there.
+    static QMap<QString, ItemUrls> purged(QSqlDatabase &db, const QString &itemId);
 
 private:
     store::DbThread &m_db;

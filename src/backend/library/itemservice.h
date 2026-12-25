@@ -39,8 +39,8 @@ QJsonObject withPostMd5(const PostHashes &hashes, QJsonObject body);
 QList<PostRef> postRefs(const PostHashes &hashes, const QStringList &keys);
 
 /// On the DB thread: yields the metadata to save (for item requests, read from the stored
-/// snapshot, or for a purged item from the request and the URLs it left). False when the item is
-/// unknown or its snapshot unusable.
+/// snapshot, or for a purged item from the request and the URLs known of its file on the request's
+/// booru). False when the item is unknown or its snapshot unusable.
 bool resolveSaveRequest(QSqlDatabase &db, const SaveRequest &request, PostMetadata *out);
 
 /// Safe mode (docs/SAFE-MODE-PLAN.md): true when the post a save request names is rated General

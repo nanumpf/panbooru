@@ -157,8 +157,10 @@ bool resolveSaveRequest(QSqlDatabase &db, const SaveRequest &request, PostMetada
     if (metadataFromItem(db, request.itemId, out))
         return true;
     // Purged since the post was shown: saved from the post, as if it had never been in the library.
-    const RemoteMedia::PurgedItem purged = RemoteMedia::purged(db, request.itemId);
+    // The item may have been another booru's post of the same file: only the URLs of this one's.
     PostMetadata metadata = request.metadata;
+    const RemoteMedia::ItemUrls purged =
+        RemoteMedia::purged(db, request.itemId).value(metadata.source);
     metadata.fileUrl = purged.fileUrl;
     if (metadata.previewUrl.isEmpty())
         metadata.previewUrl = purged.previewUrl;
@@ -173,7 +175,7 @@ bool isSafeSaveRequest(QSqlDatabase &db, const QJsonValue &body)
     const SaveRequest request = parseSaveRequest(body);
     if (!request.valid)
         return false;
-    if (!request.itemId.isEmpty() && RemoteMedia::purged(db, request.itemId).fileUrl.isEmpty())
+    if (!request.itemId.isEmpty() && RemoteMedia::purged(db, request.itemId).isEmpty())
         return isSafeItem(db, request.itemId);
     return core::isSafeRating(request.metadata.rating);
 }

@@ -414,6 +414,10 @@ Item {
         target: Workspace
         function onActiveViewChanged() { page.sync(); page.followViewer(); }
         function onPhaseChanged() { page.handledId = ""; page.sync(); }
+        function onViewClosing(id) {
+            if (id === page.handledId)
+                page.storeScroll();
+        }
     }
 
     Component.onCompleted: {

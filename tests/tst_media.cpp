@@ -108,8 +108,8 @@ private slots:
         env.fetcher->files[preview] = encode(gradient(200, 100), "jpg");
         const auto purge = [&](const QString &item) {
             env.backend->db().runBlocking([&](QSqlDatabase &c) {
-                RemoteMedia::rememberPurged(c, item, {url, preview},
-                                            QDateTime::currentMSecsSinceEpoch());
+                RemoteMedia::rememberItem(c, item, "gelbooru", {url, preview},
+                                          QDateTime::currentMSecsSinceEpoch());
             });
         };
         QCOMPARE(derive(env, "i:gone", Recipe::Thumb).code, QString("NOT_FOUND"));
@@ -126,6 +126,24 @@ private slots:
         QCOMPARE(derive(env, "i:gone", Recipe::Display).code, QString("NOT_FOUND"));
         QVERIFY(derive(env, "i:safe", Recipe::Display).ok);
         env.backend->setSafeMode(false);
+    }
+
+    // G107: with the booru an item was saved from removed, its file comes from another booru whose
+    // post of it was shown.
+    void purgedItemIsServedFromAnAddedBooru()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/copy.png";
+        env.fetcher->files[url] = encode(gradient(1000, 500), "png");
+        env.backend->db().runBlocking([&](QSqlDatabase &c) {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            RemoteMedia::rememberItem(c, "x", "a-removed.org", {"https://gone.example/a.png", {}}, now);
+            RemoteMedia::rememberItem(c, "x", "gelbooru", {url, {}}, now);
+            RemoteMedia::rememberItem(c, "xy", "gelbooru", {"https://gone.example/b.png", {}}, now);
+        });
+        const auto shown = derive(env, "i:x", Recipe::Display);
+        QVERIFY2(shown.ok, qPrintable(shown.code + shown.error));
+        QCOMPARE(sizeOf(shown.path), QSize(1000, 500));
     }
 
     void neverUpscales()
