@@ -127,6 +127,26 @@ private slots:
         QCOMPARE(env.fetcher->fetches, 1); // not retryable
     }
 
+    // G36b: a cancel still queued when the backend goes (at quit, right after a tile left) must not
+    // use the backend.
+    void cancelQueuedAtQuitLeavesTheBackendAlone()
+    {
+        Env env(newDir());
+        const QString url = "https://img.example/images/aa/bb/quit.jpg";
+        addThumb(env, url);
+        env.fetcher->stall.insert(url);
+        const QString ref = env.backend->remoteMedia().remember(QUrl(url));
+        MediaImageProvider provider(env.backend.get());
+        QQuickImageResponse *response = nullptr;
+        const auto outcome = request(provider, "media/" + ref, &response);
+        QTRY_COMPARE(env.fetcher->downloads, 1);
+        response->cancel();
+        QVERIFY(!outcome->finished);
+        env.backend.reset();
+        QTRY_VERIFY(outcome->finished);
+        QCOMPARE(outcome->error, QString("cancelled"));
+    }
+
     // G36: Qt cancels an image request from its own reader thread. DerivativeService belongs to
     // the GUI thread and has no lock: a tile that leaves the view must not change it from there,
     // only once the GUI thread gets to it.
