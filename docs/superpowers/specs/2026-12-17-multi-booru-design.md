@@ -118,6 +118,9 @@ credentials, a default choice, and **Add booru**.
 - Each booru has its own position and a buffer of at least one page loaded ahead.
 - **Highest score** and **Random:** the boorus take turns, each in its own order, because scores
   aren't comparable between sites.
+- **A sort typed in the query** orders the feed like the matching Order choice: `sort:id:asc` as
+  Oldest, `sort:id` as Newest, any other in turns. Two different orders at once (typed and Order, or
+  both typed) also take turns, since it isn't known which one a booru follows.
 - **Duplicates** (same md5) show once. The default booru's version wins, then the order in Settings.
   A tile keeps the key it was first shown with for as long as the feed lives, so selection, progress
   and an open viewer are unaffected. It also carries its list of copies. If a preferred copy arrives
