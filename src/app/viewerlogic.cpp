@@ -80,9 +80,17 @@ bool ViewerLogic::wantsMore(int index, int count) const
     return viewerWantsMore(index, count);
 }
 
-QVariantMap ViewerLogic::afterRemoval(const QVariantList &posts, const QString &removedId) const
+QVariantMap ViewerLogic::afterRemoval(const QVariantList &posts, const QString &removedId,
+                                      const QVariantMap &revealed) const
 {
-    const ViewerAfterRemoval r = viewerAfterRemoval(idsOf(posts), removedId);
+    QStringList ids;
+    for (const QVariant &p : posts) {
+        const QVariantMap post = p.toMap();
+        const QString id = post.value(QStringLiteral("id")).toString();
+        if (id == removedId || !isBlurred(post, revealed))
+            ids.append(id);
+    }
+    const ViewerAfterRemoval r = viewerAfterRemoval(ids, removedId);
     return {{QStringLiteral("nextId"), r.nextId}, {QStringLiteral("direction"), r.direction}};
 }
 

@@ -289,6 +289,16 @@ void ensureOriginalJob(QSqlDatabase &db, const QString &itemId, const QString &f
         {newId(), itemId, dedup, canonicalFileUrl(fileUrl)});
 }
 
+/// Whether the item's original is stored.
+bool originalReady(QSqlDatabase &db, const QString &itemId)
+{
+    return exists(db,
+                  QStringLiteral("select 1 from saved_items join media_objects on media_objects.id = "
+                                 "saved_items.media_id where saved_items.id = ? and "
+                                 "media_objects.state = 'ready'"),
+                  {itemId});
+}
+
 QString originalState(QSqlDatabase &db, const QString &mediaId)
 {
     if (mediaId.isEmpty())
@@ -591,10 +601,32 @@ SaveResult saveAlbumMembership(QSqlDatabase &db, const PostMetadata &metadata, c
     return r;
 }
 
+void restartOriginal(QSqlDatabase &db, const QString &itemId, const QString &fileUrl)
+{
+    if (originalReady(db, itemId))
+        return;
+    const QVariant url = nullable(canonicalFileUrl(fileUrl));
+    const QString dedup = QStringLiteral("original:") + itemId;
+    // A queued one may be waiting for a host that is down (and not even have been tried yet).
+    run(db,
+        QStringLiteral("update jobs set state = 'queued', attempts = 0, next_attempt_at = null, "
+                       "lease_until = null, progress = 0, error = null, file_url = coalesce(?, "
+                       "file_url) where dedup_key = ? and (state in ('failed', 'dismissed') or "
+                       "(state = 'queued' and file_url <> ?))"),
+        {url, dedup, url});
+    // The running transfer goes on; if it fails, JobService asks for this copy next.
+    run(db,
+        QStringLiteral("update jobs set file_url = ? where dedup_key = ? and state = 'leased' and "
+                       "file_url <> ?"),
+        {url, dedup, url});
+}
+
 bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removals, qint64 now,
                        QStringList *releasedPaths, QStringList *removedItems)
 {
-    QStringList released = expireRemovals(db, now);
+    const QStringList released = expireRemovals(db, now); // purged, whatever happens below
+    if (releasedPaths)
+        *releasedPaths = released;
     QList<HeldMembership> entries;
     QStringList more;
     {
@@ -634,11 +666,8 @@ bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removal
                 entries.append(held);
             }
         }
-        if (entries.isEmpty()) {
-            if (releasedPaths)
-                *releasedPaths = released;
+        if (entries.isEmpty())
             return false;
-        }
         more = recordHold(db, entries, now);
         if (!tx.commit())
             return false;
@@ -646,9 +675,8 @@ bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removal
     if (removedItems)
         for (const HeldMembership &held : std::as_const(entries))
             removedItems->append(held.itemId);
-    released += more;
     if (releasedPaths)
-        *releasedPaths = released;
+        *releasedPaths += more;
     return true;
 }
 

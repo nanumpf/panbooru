@@ -2,14 +2,18 @@
 #include "apibridge.h"
 #include "appcontext.h"
 #include "backend/jobs/originalstore.h"
+#include "backend/library/albumservice.h"
+#include "backend/library/itemservice.h"
 #include "backend/net/gelboorufetcher.h"
-#include "fakehttpserver.h"
 #include "backend/posthashes.h"
+#include "fakehttpserver.h"
 #include "librarytestutil.h"
 #include "mediaimageprovider.h"
+#include "phonescene.h"
 
 #include <QDir>
 #include <QFile>
+#include <QImage>
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -445,6 +449,171 @@ Window {
         shown(0);
     }
 
+    // G100: a chosen cover image stays on the cover after its post was removed and its original
+    // deleted: its small preview is kept for that (Panbooru-UI-Decisions, albums).
+    void coverOutlivesItsPost()
+    {
+        PhoneScene scene(R"(
+            property bool shown: false
+            Loader { anchors.fill: parent; active: window.shown; sourceComponent: AlbumsPage {} }
+        )", {1280, 800});
+        TestBackend &tb = scene.backend();
+        const QString root = tb.backend->paths().root;
+        QVERIFY(QDir().mkpath(root + "/originals"));
+        const QString album = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "Cats"}})
+                                  .data.toObject().value("id").toString();
+        QStringList items;
+        for (int i = 0; i < 2; ++i) {
+            items << makeItem(tb, QString::number(100 + i), QString("%1.jpg").arg(i));
+            QImage image(200, 200, QImage::Format_RGB32);
+            image.fill(i ? Qt::blue : Qt::red);
+            QVERIFY(image.save(root + "/originals/" + items[i] + ".jpg"));
+            storeOriginal(tb, items[i]);
+            QVERIFY(svc::addAlbumItem(svc::be(tb), album, QJsonObject{{"itemId", items[i]}}).ok);
+        }
+        const QJsonValue none(QJsonValue::Null);
+        QVERIFY(svc::albumCover(svc::be(tb), album,
+                                QJsonObject{{"slots", QJsonArray{items[0], items[1], none, none}}}).ok);
+        QTRY_VERIFY(tb.svc<panbooru::backend::AlbumService>()->covers().idle());
+
+        // How many images the album's cover draws.
+        const auto drawn = [&] {
+            int images = 0;
+            phone::walk(scene.window()->contentItem(), [&](QQuickItem *item) {
+                if (QByteArray(item->metaObject()->className()).startsWith("SquircleImage")
+                    && item->property("ready").toBool())
+                    ++images;
+            });
+            return images;
+        };
+        scene.window()->setProperty("shown", true);
+        QTRY_COMPARE(drawn(), 2);
+        scene.window()->setProperty("shown", false);
+
+        // The post leaves the library, and its 60 seconds are over.
+        AlbumsController albums(tb.backend.get());
+        QVERIFY(tb.run(&panbooru::backend::library::ItemService::removeFavorite, items[0]).ok);
+        QVERIFY(await([&](auto cb) { albums.removeItem(album, items[0], cb); }).ok);
+        const auto sql = [&](const char *statement) {
+            int out = -1;
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                if (q.exec(QLatin1String(statement)) && q.next())
+                    out = q.value(0).toInt();
+            });
+            return out;
+        };
+        sql("update removal_actions set expires_at = 1");
+        QVERIFY(tb.run(&panbooru::backend::library::ItemService::currentRemoval).ok);
+        QCOMPARE(sql("select count(*) from saved_items"), 1);
+
+        scene.window()->setProperty("shown", true);
+        QTRY_VERIFY(drawn() >= 1);
+        QTRY_COMPARE(drawn(), 2);
+    }
+
+    // G101: with posts selected, the favorite key acts on the selection
+    // (docs/features/drag-and-hover-actions.md). The selection's own Escape layer does not block it.
+    void favoriteKeyActsOnTheSelection()
+    {
+        PhoneScene scene(R"(
+            readonly property bool selecting: page.children[0].selecting
+            function open(album) { Router.go("album", { id: album }); }
+            AlbumPage { id: page; anchors.fill: parent; params: Router.params }
+        )", {1280, 800});
+        TestBackend &tb = scene.backend();
+        const QString album = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "Cats"}})
+                                  .data.toObject().value("id").toString();
+        QStringList items;
+        for (int i = 0; i < 3; ++i) {
+            items << makeItem(tb, QString::number(100 + i), QString("%1.jpg").arg(i));
+            storeOriginal(tb, items[i]);
+            QVERIFY(svc::addAlbumItem(svc::be(tb), album, QJsonObject{{"itemId", items[i]}}).ok);
+            QVERIFY(tb.run(&panbooru::backend::library::ItemService::removeFavorite, items[i]).ok);
+        }
+        const auto favorites = [&] {
+            QStringList out;
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q("select item_id from favorites", db);
+                while (q.next())
+                    out << q.value(0).toString();
+            });
+            out.sort();
+            return out;
+        };
+        QCOMPARE(favorites(), QStringList());
+        const auto tile = [&](const QString &id) {
+            QQuickItem *hit = nullptr;
+            phone::walk(scene.window()->contentItem(), [&](QQuickItem *item) {
+                if (item->property("albumAnchor").isValid()
+                    && item->property("post").toMap().value("id").toString() == id)
+                    hit = item;
+            });
+            return hit;
+        };
+        QVERIFY(QMetaObject::invokeMethod(scene.window(), "open", Q_ARG(QVariant, album)));
+        QTRY_VERIFY(tile(items[0]) && tile(items[1]) && tile(items[2]));
+        scene.settle();
+        for (int i : {0, 1}) {
+            const QPoint at = PhoneScene::center(tile(items[i])).toPoint();
+            QTest::mouseMove(scene.window(), at - QPoint(12, 12));
+            QTest::mouseMove(scene.window(), at);
+            QTRY_VERIFY(tile(items[i])->property("hovered").toBool());
+            QTest::mouseClick(scene.window(), Qt::LeftButton, Qt::ControlModifier, at);
+            QTRY_VERIFY(tile(items[i])->property("selected").toBool());
+        }
+        QTRY_VERIFY(scene.window()->property("selecting").toBool());
+        QTest::keyClick(scene.window(), Qt::Key_W);
+        QStringList both = items.first(2);
+        both.sort();
+        QTRY_COMPARE(favorites(), both);
+    }
+
+    // G105: a rating filter that matches nothing says so; nothing is downloading.
+    void filterWithoutMatchesPromisesNoDownload()
+    {
+        PhoneScene scene(R"(
+            function open(rating) { Router.go("favorites", { search: { rating: rating } }); }
+            readonly property var gallery: page.children[0].galleryItem
+            FavoritesPage { id: page; anchors.fill: parent; params: Router.params }
+        )", {1280, 800});
+        storeOriginal(scene.backend(), makeItem(scene.backend(), "100", "a.jpg")); // General
+        const auto gallery = [&] { return scene.window()->property("gallery").value<QQuickItem *>(); };
+        const auto shown = [&] { return gallery()->property("posts").toList().size(); };
+        const auto open = [&](const QStringList &rating) {
+            return QMetaObject::invokeMethod(scene.window(), "open", Q_ARG(QVariant, rating));
+        };
+        QVERIFY(open({"General"}));
+        QTRY_COMPARE(shown(), 1);
+        QVERIFY(open({"Explicit"}));
+        QTRY_COMPARE(shown(), 0);
+        QTRY_VERIFY(!gallery()->property("emptyText").toString().isEmpty());
+        const QString text = gallery()->property("emptyText").toString();
+        QVERIFY2(!text.contains("download"), qPrintable(text));
+        // Nor when the post that is still on its way is one the filter hides.
+        makeItem(scene.backend(), "101", "b.jpg");
+        QTRY_COMPARE(sqlValue(scene.backend(), "select count(*) from favorites").toInt(), 2);
+        QTest::qWait(100);
+        QCOMPARE(gallery()->property("emptyText").toString(), text);
+    }
+
+    // G105: a post the filter shows and that still downloads is announced.
+    void filterAnnouncesTheDownloadItShows()
+    {
+        Scene scene;
+        makeItem(scene.tb, "100", "a.jpg"); // General, queued
+        scene.go("favorites", {});
+        const auto text = [&] {
+            QQuickItem *view = scene.view();
+            return view ? view->property("emptyText").toString() : QString();
+        };
+        QTRY_VERIFY(text().contains("download"));
+        scene.view()->setProperty("ratingFilter", QStringList{"General"});
+        QTRY_VERIFY(text().contains("download"));
+        scene.view()->setProperty("ratingFilter", QStringList{"Explicit"});
+        QTRY_VERIFY(!text().isEmpty() && !text().contains("download"));
+    }
+
     // G70: the heart in the Favorites viewer takes the open post out of the list. Whether the
     // viewer stays on it or moves on, the arrow keys go on to a post that is still a favorite.
     void unfavoritingTheOpenPostLeavesTheKeysWorking()
@@ -475,6 +644,61 @@ Window {
         QTest::keyClick(scene.window(), Qt::Key_Right);
         QTRY_VERIFY2_WITH_TIMEOUT(scene.posts().contains(scene.shownId()),
                                   "still on the removed post", 2000);
+    }
+
+    // G104: the open post's heart leads past blurred posts, and out of the viewer when only those
+    // are left.
+    void unfavoritingSkipsBlurredPosts_data()
+    {
+        QTest::addColumn<QString>("posts"); // as listed; upper case: blacklisted
+        QTest::addColumn<int>("opened");
+        QTest::addColumn<int>("next");
+        QTest::newRow("the next is blurred") << "abCd" << 1 << 3;
+        QTest::newRow("the last, after a blurred one") << "abCd" << 3 << 1;
+        QTest::newRow("only blurred ones after it") << "abCD" << 1 << 0;
+        QTest::newRow("only blurred ones left") << "aBC" << 0 << -1;
+    }
+    void unfavoritingSkipsBlurredPosts()
+    {
+        QFETCH(QString, posts);
+        QFETCH(int, opened);
+        QFETCH(int, next);
+        QTest::failOnWarning(QRegularExpression("TypeError|callback error|Binding loop"));
+        Scene scene;
+        QStringList remote, ids;
+        for (int i = 0; i < posts.size(); ++i) {
+            remote << QString::number(400 + i);
+            ids << svc::addFavorite(svc::be(scene.tb), QJsonObject{
+                {"remoteId", remote.last()}, {"tags", QJsonArray{posts[i].isUpper() ? "gore" : "solo"}},
+                {"width", 800}, {"height", 600}, {"rating", "general"},
+                {"fileUrl", "https://img4.gelbooru.com/images/aa/bb/" + remote.last() + ".jpg"}})
+                       .data.toObject().value("itemId").toString();
+            storeOriginal(scene.tb, ids.last());
+            sqlValue(scene.tb, QString("update favorites set favorited_at = %1 where item_id = '%2' returning 1")
+                                   .arg(1'700'000'000'000LL - i).arg(ids.last()));
+        }
+        scene.tb.backend->setBlacklist("ws", panbooru::core::BlacklistList{{"gore"}, {}});
+        scene.go("favorites", {});
+        QTRY_COMPARE(scene.posts(), ids);
+        QMetaObject::invokeMethod(scene.root.get(), "sync", Q_ARG(QVariant, remote));
+        scene.open(opened);
+        QCOMPARE(scene.shownId(), ids[opened]);
+        const auto favorite = [&] {
+            QVariant on;
+            QMetaObject::invokeMethod(scene.viewer(), "isFavorite", Q_RETURN_ARG(QVariant, on));
+            return on.toBool();
+        };
+        QTRY_VERIFY(favorite());
+        QTest::keyClick(scene.window(), Qt::Key_W);
+        QTRY_COMPARE(scene.posts().size(), posts.size() - 1);
+        if (next < 0) {
+            QTRY_VERIFY(!scene.viewer());
+            return;
+        }
+        QTRY_COMPARE(scene.shownId(), ids[next]);
+        QTest::qWait(50); // what follows the removal
+        QCOMPARE(scene.shownId(), ids[next]);
+        QCOMPARE(scene.view()->property("viewerIndex").toInt(), int(scene.posts().indexOf(ids[next])));
     }
 
     // G70: the last post's heart leads to the one before it, and the only post's back to the empty

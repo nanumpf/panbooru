@@ -18,7 +18,8 @@
 ///                                   viewer can afford it on every move
 ///   isBlurred(post, revealed)       -> bool
 ///   wantsMore(index, count)         -> bool: ask the host to load more posts
-///   afterRemoval(posts, removedId)  -> {nextId, direction}
+///   afterRemoval(posts, removedId, revealed) -> {nextId, direction}: past blurred posts, as
+///                                   `stepUnblurred`; `nextId` is empty when only those are left
 ///   downloadName(post), externalUrl(post)   of the post's acted copy (ViewerSupport.actId)
 ///   externalBooru(post)             -> the id of the booru that externalUrl(post) opens
 ///   shareName(post)                 -> the name a dragged-out file gets: `downloadName` without
@@ -61,7 +62,8 @@ public:
                                        double rightInset = 0) const;
     Q_INVOKABLE bool isBlurred(const QVariantMap &post, const QVariantMap &revealed) const;
     Q_INVOKABLE bool wantsMore(int index, int count) const;
-    Q_INVOKABLE QVariantMap afterRemoval(const QVariantList &posts, const QString &removedId) const;
+    Q_INVOKABLE QVariantMap afterRemoval(const QVariantList &posts, const QString &removedId,
+                                         const QVariantMap &revealed = {}) const;
     Q_INVOKABLE QString downloadName(const QVariantMap &post) const;
     Q_INVOKABLE QString shareName(const QVariantMap &post) const;
     Q_INVOKABLE QString externalUrl(const QVariantMap &post) const;

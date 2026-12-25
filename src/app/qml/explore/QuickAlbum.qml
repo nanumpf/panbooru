@@ -58,6 +58,12 @@ QtObject {
         }
     }
 
+    // An album changed, here or elsewhere (a drop in the sidebar, the album's page, an import).
+    property Connections _albumWatch: Connections {
+        target: AlbumMembershipController
+        function onMembershipChanged() { root.invalidate(); }
+    }
+
     function sync(albumId, ids) {
         const fresh = [];
         for (const id of ids) {
@@ -159,7 +165,8 @@ QtObject {
     function undo(cb) {
         const last = Selection.quickTakeUndo();
         if (!last.albumId) { if (cb) cb(false); return; }
-        AlbumsController.removeItem(last.albumId, last.itemId, function (r) {
+        // Not a removal: one the user made before stays open for its own undo.
+        AlbumsController.takeBackItem(last.albumId, last.itemId, function (r) {
             if (r.ok) {
                 root.invalidate();
                 Library.refreshAlbums();

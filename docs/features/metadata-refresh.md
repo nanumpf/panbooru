@@ -101,7 +101,7 @@ The details card (viewer/DetailsPanel.qml) gains one row under a hairline:
 
 The "Original post" field reads **Deleted on Gelbooru** in `Theme.red` instead of the Gelbooru
 link, and the metadata line says when it was last seen. The local original shows as always.
-The icon bar's "Open Gelbooru page" button stays (the page may still say why it was deleted).
+The icon bar's "Open booru page" button stays (the page may still say why it was deleted).
 Tag counts that Gelbooru no longer reports show blank, not 0.
 
 ### Change card and history

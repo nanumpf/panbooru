@@ -433,6 +433,23 @@ Result deleteAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, 
     return Result::success(QJsonObject{{"removed", true}});
 }
 
+Result discardAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe)
+{
+    if (!albumExists(db, id, safe))
+        return missing();
+    const QStringList items = albumMemberIds(db, id);
+    db.transaction();
+    exec(db, "delete from album_items where album_id = ?", {id});
+    exec(db, "delete from albums where id = ?", {id});
+    const QStringList released = library::unheldPaths(db, items);
+    if (!db.commit()) {
+        db.rollback();
+        return Result::internal(QStringLiteral("The album could not be deleted"));
+    }
+    library::releaseFiles(paths.root, released);
+    return Result::success(QJsonObject{{"removed", true}});
+}
+
 Result albumMemberships(QSqlDatabase &db, const QString &itemIdIn, const library::PostRef &post,
                         bool safe)
 {

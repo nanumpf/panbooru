@@ -252,6 +252,17 @@ bool OriginalStore::recordOriginal(QSqlDatabase &conn, const QString &itemId, co
     return true;
 }
 
+void OriginalStore::dropUnrecorded(QSqlDatabase &conn, const QString &root, const QString &sha256,
+                                   const QString &relativePath)
+{
+    QSqlQuery q(conn);
+    q.prepare(QStringLiteral("select 1 from media_objects where content_hash = ? or relative_path = ?"));
+    q.addBindValue(sha256);
+    q.addBindValue(relativePath);
+    if (q.exec() && !q.next())
+        QFile::remove(root + QLatin1Char('/') + relativePath);
+}
+
 OriginalInfo OriginalStore::readInfo(QSqlDatabase &conn, const QString &root, const QString &itemId)
 {
     OriginalInfo info;

@@ -42,9 +42,9 @@ inline bool exists(QSqlDatabase &db, const QString &sql, const QVariantList &arg
     return scalar(db, sql, args).isValid();
 }
 
-/// Rolls back unless `commit()` succeeded. Nests: inside an open `Transaction` on the same
-/// connection (and thread) it becomes a SAVEPOINT, so a service can apply several library writes
-/// atomically (collection imports commit a page and its cursor together).
+/// Rolls back unless `commit()` succeeded, also when it failed. Nests: inside an open `Transaction`
+/// on the same connection (and thread) it becomes a SAVEPOINT, so a service can apply several
+/// library writes atomically (collection imports commit a page and its cursor together).
 class Transaction
 {
 public:
@@ -60,10 +60,30 @@ public:
         if (m_open)
             ++depth;
     }
-    ~Transaction()
+    ~Transaction() { rollback(); }
+    /// False when nothing was stored: files the transaction released must stay then.
+    bool commit()
+    {
+        if (!m_open)
+            return false;
+        if (!(m_savepoint.isEmpty()
+                  ? m_db.commit()
+                  : QSqlQuery(m_db).exec(QStringLiteral("release ") + m_savepoint))) {
+            rollback(); // SQLite may have left it open, which would block the next one
+            return false;
+        }
+        m_open = false;
+        --depthOf(m_db);
+        return true;
+    }
+    bool started() const { return m_open; }
+
+private:
+    void rollback()
     {
         if (!m_open)
             return;
+        m_open = false;
         --depthOf(m_db);
         if (m_savepoint.isEmpty()) {
             m_db.rollback();
@@ -72,19 +92,6 @@ public:
             QSqlQuery(m_db).exec(QStringLiteral("release ") + m_savepoint);
         }
     }
-    bool commit()
-    {
-        if (!m_open)
-            return false;
-        m_open = false;
-        --depthOf(m_db);
-        if (m_savepoint.isEmpty())
-            return m_db.commit();
-        return QSqlQuery(m_db).exec(QStringLiteral("release ") + m_savepoint);
-    }
-    bool started() const { return m_open; }
-
-private:
     static int &depthOf(const QSqlDatabase &db)
     {
         thread_local QHash<QString, int> depths;

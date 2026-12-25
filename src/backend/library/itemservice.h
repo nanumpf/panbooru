@@ -19,13 +19,18 @@ namespace panbooru::backend::library
 ///                            ref ("r:...") the source service handed out; or send `fileUrl`
 ///                            explicitly (wins).
 ///   {itemId} or {mediaRef: "i:<id>"}   an item already in the library (e.g. add it to an album).
+///                            With `remoteId` and the other post fields it can still be saved
+///                            when the item was purged meanwhile.
 /// The body is the normalized post snapshot of the source service (SourceService::search);
 /// nothing here talks to the network.
 struct SaveRequest {
     bool valid = false;
     QString error;
     QString itemId;          ///< Set for library-item requests; resolve with `resolveSaveRequest`.
-    PostMetadata metadata;   ///< Set for post requests.
+    PostMetadata metadata;   ///< Set for post requests; without `fileUrl` next to an `itemId`.
+    /// File URL of the post the request names, also when that post is shown by its library item
+    /// (`RemoteMedia::withFileUrl`); "" when unknown.
+    QString copyUrl;
 };
 
 SaveRequest parseSaveRequest(const QJsonValue &body);
@@ -37,12 +42,13 @@ QJsonObject withPostMd5(const PostHashes &hashes, QJsonObject body);
 QList<PostRef> postRefs(const PostHashes &hashes, const QStringList &keys);
 
 /// On the DB thread: yields the metadata to save (for item requests, read from the stored
-/// snapshot). False when the item is unknown or its snapshot unusable.
+/// snapshot, or for a purged item from the request and the URLs known of its file on the request's
+/// booru). False when the item is unknown or its snapshot unusable.
 bool resolveSaveRequest(QSqlDatabase &db, const SaveRequest &request, PostMetadata *out);
 
 /// Safe mode (docs/SAFE-MODE-PLAN.md): true when the post a save request names is rated General
-/// (the stored item for library-item requests, the request's own rating otherwise). False for an
-/// invalid request.
+/// (the stored item for library-item requests, the request's own rating otherwise, also for a
+/// purged item). False for an invalid request.
 bool isSafeSaveRequest(QSqlDatabase &db, const QJsonValue &body);
 
 /// Favorites, favorites lookup/suggestions, undoable removals and the Favorites page.
@@ -78,7 +84,8 @@ public:
     /// Unfavorites several items as one removal, which one undo restores:
     /// `{removed: true, itemIds: [those that were favorites]}`. NOT_FOUND when none was.
     void removeFavorites(const QStringList &itemIds, Reply reply);
-    /// `{removalId: string|null}`: the open removal the global Undo can still restore.
+    /// `{removalId: string|null}`: the open removal the global Undo can still restore. Purges one
+    /// whose hold ended, except while the backend is in maintenance.
     void currentRemoval(Reply reply);
     /// Restores removal `removalId`: `{restored: true, previews: [src]}`. NOT_FOUND when it is
     /// unknown, used or expired.

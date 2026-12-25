@@ -92,12 +92,14 @@ private slots:
         const FetchResult r = run(f, kApi);
         QCOMPARE(r.errorCode, QString("POLICY_REJECTED"));
         QVERIFY(r.error.contains("address"));
+        QVERIFY(!r.hostUnreached); // refused, not unreachable
         QCOMPARE(asked, QStringList{"gelbooru.com"});
 
         f.setTestResolver([](const QString &) { return QList<QHostAddress>{QHostAddress("::1")}; });
         QCOMPARE(run(f, kApi).errorCode, QString("POLICY_REJECTED"));
         f.setTestResolver([](const QString &) { return QList<QHostAddress>{}; });
         QVERIFY(run(f, kApi).error.contains("dns"));
+        QVERIFY(run(f, kApi).hostUnreached);
     }
 
     // G125: a lookup without an answer (no network) is a passing failure, not a destination the
@@ -189,6 +191,21 @@ private slots:
         QCOMPARE(r.errorCode, QString("TIMEOUT"));
         // A timeout is not a rate limit.
         QVERIFY(!f.rateLimit(FetchKind::Api).limited);
+        QVERIFY(!r.hostUnreached); // the request went out
+    }
+
+    /// G97: a host that lets the connection attempt time out was never asked for anything.
+    void connectTimeoutIsUnreached()
+    {
+        QTcpServer silent; // accepts, but its TLS handshake never ends: no request can go out
+        QVERIFY(silent.listen(QHostAddress::LocalHost));
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com",
+                              QUrl(QString("https://127.0.0.1:%1").arg(silent.serverPort())));
+        f.setTransferTimeoutMs(300);
+        const FetchResult r = run(f, kApi);
+        QCOMPARE(r.errorCode, QString("TIMEOUT"));
+        QVERIFY(r.hostUnreached);
     }
 
     void networkError()
@@ -200,7 +217,9 @@ private slots:
         }
         GelbooruFetcher f;
         f.setTestHostOverride("gelbooru.com", QUrl(QString("http://127.0.0.1:%1").arg(port)));
-        QCOMPARE(run(f, kApi).errorCode, QString("NETWORK"));
+        const FetchResult r = run(f, kApi);
+        QCOMPARE(r.errorCode, QString("NETWORK"));
+        QVERIFY(r.hostUnreached);
     }
 
     /// Other boorus' API requests are spaced; Gelbooru's and media are not.

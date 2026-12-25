@@ -55,7 +55,8 @@ public:
 
     bool running() const { return m_running; }
     /// Backs the library up into a new folder inside `destination`. Fails at once when a backup
-    /// is already running or the backend is in maintenance. `done` runs on `context`'s thread.
+    /// is already running or the backend is in maintenance. `done` runs on `context`'s thread and
+    /// is dropped when `context` is deleted first; the backup goes on.
     void backup(const QString &destination, QObject *context, std::function<void(const BackupResult &)> done);
 
     /// Where interface preferences are read from (default: the app's QSettings). Tests point it
@@ -67,10 +68,14 @@ public:
 
     /// (copied, total) originals while a backup runs.
     Q_SIGNAL void progress(int done, int total);
+    /// A backup ended, whoever started it. Not emitted when `backup` refused to start one.
+    Q_SIGNAL void finished(const panbooru::backend::jobs::BackupResult &result);
 
 private:
     std::function<std::unique_ptr<QSettings>()> m_settings = [] { return std::make_unique<QSettings>(); };
     bool m_running = false;
+    QString m_folder;                    ///< The running backup's folder.
+    std::atomic<bool> m_complete{false}; ///< Everything in `m_folder` was written.
     std::atomic<bool> m_cancel{false};
     QThreadPool m_pool;
 };

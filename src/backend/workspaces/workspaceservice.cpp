@@ -75,9 +75,8 @@ void rememberCheckpointRatings(RatingRegistry &ratings, const QJsonValue &checkp
             const QString rating = post.value("rating").toString();
             ratings.rememberPost(post.value("id").toString(), rating);
             for (const char *key : {"mediaRef", "previewRef", "sampleRef"}) {
-                const QString ref = post.value(QLatin1String(key)).toString();
-                if (ref.startsWith(QLatin1String("r:")))
-                    ratings.rememberRef(ref, rating);
+                // Item refs too: they are judged by it once their item is purged.
+                ratings.rememberRef(post.value(QLatin1String(key)).toString(), rating);
             }
         }
     }
@@ -254,7 +253,7 @@ void WorkspaceService::open(const QString &id, Reply reply)
         q.exec();
         q.next();
         const QJsonObject workspace = record(q);
-        // The views' remote thumbnails resolve again (and stay out of the 90-day prune).
+        // The views' remote thumbnails resolve again.
         QStringList refs;
         collectRemoteRefs(workspace.value("checkpoint"), &refs);
         refs.removeDuplicates();

@@ -50,7 +50,7 @@ private slots:
         QVERIFY(m_dir.isValid());
         QVERIFY(QDir(m_dir.path()).mkdir("NavTest"));
         const QString qml = QStringLiteral(VECTORS_DIR "/../../src/app/qml/");
-        write("Router.qml", read(qml + "Router.qml"));
+        write("Router.qml", read(qml + "Router.qml").replace("import Panbooru\n", "import NavTest\n"));
         write("Shell.qml", read(qml + "shell/Shell.qml").replace("import Panbooru\n", "import NavTest\n"));
         write("qmldir", "module NavTest\n"
                         "singleton Router 1.0 Router.qml\n"
@@ -65,6 +65,7 @@ QtObject {
     property var future: []
     readonly property bool canGoBack: past.length > 0
     readonly property bool canGoForward: future.length > 0
+    readonly property int historyLength: past.length
     signal historyChanged()
     function replaceTag(q) { past = past.concat([query]); future = []; query = q; historyChanged(); }
     function back() {
@@ -106,6 +107,73 @@ QtObject {
         Shell.forward(); at();
         Shell.forward(); at();
         Shell.forward(); at();
+        steps.push(Shell.canGoForward);
+        return steps.join(" ");
+    }
+
+    // G109: a page opened after some queries is the first step back once Explore is open again.
+    function backIntoExplore() {
+        start();
+        Workspace.replaceTag("b");
+        Router.go("album", { id: "x" });
+        Router.go("explore");
+        Shell.back(); at();
+        Shell.back(); at();
+        Shell.back(); at();
+        return steps.join(" ");
+    }
+
+    // G109: and forward goes through the same steps again.
+    function forwardIntoExplore() {
+        start();
+        Workspace.replaceTag("b");
+        Router.go("album", { id: "x" });
+        Router.go("explore");
+        Workspace.replaceTag("c");
+        Shell.back(); at();
+        Shell.back(); at();
+        Shell.back(); at();
+        Shell.back(); at();
+        Shell.forward(); at();
+        Shell.forward(); at();
+        Shell.forward(); at();
+        Shell.forward(); at();
+        steps.push(Shell.canGoForward);
+        return steps.join(" ");
+    }
+
+    // G109: another workspace starts without queries: the ones made in it are newer than the
+    // pages opened before.
+    function backInAnotherWorkspace() {
+        start();
+        Workspace.replaceTag("b");
+        Workspace.replaceTag("c");
+        Router.go("album", { id: "x" });
+        Router.go("explore");
+        Workspace.past = []; Workspace.query = "d"; Workspace.historyChanged();
+        Workspace.replaceTag("e");
+        Shell.back(); at();
+        Shell.back(); at();
+        return steps.join(" ");
+    }
+
+    // G114: Forward is off as soon as the only page to go forward to is closed, and on again when
+    // it reopens.
+    function forwardOffWithoutAnotherPage() {
+        start();
+        Router.go("album", { id: "x" });
+        Shell.back();
+        steps.push(Shell.canGoForward);
+        Library.albums = {};
+        steps.push(Shell.canGoForward);
+        Shell.forward(); at();
+        Library.albums = { x: {} };
+        Router.go("album", { id: "x" });
+        Router.go("explore");
+        Shell.back(); Shell.back();
+        Library.albums = {}; // now only the page already shown is behind it
+        steps.push(Shell.canGoForward);
+        Library.albums = { x: {} };
         steps.push(Shell.canGoForward);
         return steps.join(" ");
     }
@@ -288,6 +356,25 @@ QtObject {
     void mixed()
     {
         QCOMPARE(run("mixed"), "explore/:b explore/:a explore/:b album/x:b album/x:b false");
+    }
+    // G109: Back retraces pages and queries in the order they happened (Router.qml).
+    void backRetracesPagesAndQueriesInOrder()
+    {
+        QCOMPARE(run("backIntoExplore"), "album/x:b explore/:b explore/:a");
+    }
+    void forwardIntoExplore()
+    {
+        QCOMPARE(run("forwardIntoExplore"),
+                 "explore/:b album/x:b explore/:b explore/:a "
+                 "explore/:b album/x:b explore/:b explore/:c false");
+    }
+    void backInAnotherWorkspace()
+    {
+        QCOMPARE(run("backInAnotherWorkspace"), "explore/:d album/x:d");
+    }
+    void forwardOffWithoutAnotherPage()
+    {
+        QCOMPARE(run("forwardOffWithoutAnotherPage"), "true false explore/:a false true");
     }
     void newQuery() { QCOMPARE(run("newQuery"), "explore/:a false explore/:c"); }
     void newPage() { QCOMPARE(run("newPage"), "explore/:a settings/:a"); }
