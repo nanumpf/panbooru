@@ -161,7 +161,8 @@ QVariantList failedGroups(const QList<DownloadJob> &failed, const QHash<QString,
             const QVariantMap r = raw.value(j.id);
             posts << QVariantMap{{"jobId", j.id},
                                  {"itemId", j.itemId},
-                                 {"postId", r.value("postId").toString()}};
+                                 {"postId", r.value("postId").toString()},
+                                 {"blacklisted", r.value("blacklisted").toBool()}};
             g.insert("posts", posts);
         }
     }

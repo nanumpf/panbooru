@@ -205,10 +205,13 @@ void AlbumService::createAlbum(const QString &name, Reply reply)
         return;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     runDb(
         std::move(reply),
-        [=](QSqlDatabase &db) { return collection::createAlbum(db, paths, name, at, safe); },
+        [=](QSqlDatabase &db) {
+            return collection::createAlbum(db, paths, name, at, safe, blacklist);
+        },
         {"albums"});
 }
 
@@ -218,10 +221,13 @@ void AlbumService::renameAlbum(const QString &id, const QString &name, Reply rep
         return;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     runDb(
         std::move(reply),
-        [=](QSqlDatabase &db) { return collection::renameAlbum(db, paths, id, name, at, safe); },
+        [=](QSqlDatabase &db) {
+            return collection::renameAlbum(db, paths, id, name, at, safe, blacklist);
+        },
         {"albums"});
 }
 
@@ -232,12 +238,13 @@ void AlbumService::pinAlbum(const QString &id, bool pinned, int position, bool k
         return;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     const std::optional<int> where = position >= 0 ? std::optional<int>(position) : std::nullopt;
     runDb(
         std::move(reply),
         [=](QSqlDatabase &db) {
-            return collection::pinAlbum(db, paths, id, pinned, where, keepOpen, at, safe);
+            return collection::pinAlbum(db, paths, id, pinned, where, keepOpen, at, safe, blacklist);
         },
         {"albums"});
 }
@@ -248,11 +255,12 @@ void AlbumService::setAlbumShownInSafeMode(const QString &id, bool show, Reply r
         return;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     runDb(
         std::move(reply),
         [=](QSqlDatabase &db) {
-            return collection::setAlbumShownInSafeMode(db, paths, id, show, at, safe);
+            return collection::setAlbumShownInSafeMode(db, paths, id, show, at, safe, blacklist);
         },
         {"albums"});
 }
@@ -263,10 +271,13 @@ void AlbumService::openTemporaryAlbum(const QString &id, Reply reply)
         return;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     runDb(
         std::move(reply),
-        [=](QSqlDatabase &db) { return collection::openTemporaryAlbum(db, paths, id, at, safe); },
+        [=](QSqlDatabase &db) {
+            return collection::openTemporaryAlbum(db, paths, id, at, safe, blacklist);
+        },
         {"albums"});
 }
 
@@ -276,9 +287,12 @@ void AlbumService::closeTemporaryAlbum(const QString &id, Reply reply)
         return;
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     runDb(
         std::move(reply),
-        [=](QSqlDatabase &db) { return collection::closeTemporaryAlbum(db, paths, id, safe); },
+        [=](QSqlDatabase &db) {
+            return collection::closeTemporaryAlbum(db, paths, id, safe, blacklist);
+        },
         {"albums"});
 }
 
@@ -293,12 +307,14 @@ void AlbumService::setAlbumCover(const QString &id, const QStringList &slotIds, 
     }
     const DataPaths paths = backend().paths();
     const bool safe = backend().safeMode();
+    const core::BlacklistList blacklist = backend().blacklist();
     const qint64 at = now();
     auto written = std::make_shared<std::array<QString, 4>>(*slotsCopy);
     runDb(
         std::move(reply),
         [=, slotIds = *slotsCopy](QSqlDatabase &db) {
-            return collection::saveAlbumCover(db, paths, id, slotIds, at, safe, written.get());
+            return collection::saveAlbumCover(db, paths, id, slotIds, at, safe, blacklist,
+                                              written.get());
         },
         {"albums"},
         [=, this](const Result &result) {

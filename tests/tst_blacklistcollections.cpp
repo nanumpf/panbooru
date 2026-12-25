@@ -247,7 +247,7 @@ private slots:
         QVERIFY(reload.wait(1000));
     }
 
-    // G166: the album in the reply to opening, pinning or closing it goes straight into the
+    // G166: the album in the reply to a change of it (open, pin, close, rename, cover) goes straight into the
     // sidebar's list, so its cover faces are marked as in that list ("a blurred post used as a
     // cover is drawn blurred on album cards and the sidebar thumbnail").
     void openedPinnedAndClosedAlbumsMarkTheirCover()
@@ -271,6 +271,16 @@ private slots:
         QVERIFY2(replied(svc::closeAlbum(svc::be(tb), album)), "closed");
         QVERIFY2(replied(svc::pinAlbum(svc::be(tb), album, QJsonObject{{"pinned", true}})), "pinned");
         QVERIFY2(replied(svc::pinAlbum(svc::be(tb), album, QJsonObject{{"pinned", false}})), "unpinned");
+        const Result renamed = svc::renameAlbum(svc::be(tb), album, QJsonObject{{"name", "B"}});
+        QVERIFY2(renamed.ok && marked(renamed.data), "renamed");
+        const QString item = svc::album(svc::be(tb), album).data.toObject().value("cover").toObject()
+                                 .value("firstItems").toArray().at(0).toObject().value("itemId").toString();
+        const Result covered = svc::albumCover(
+            svc::be(tb), album,
+            QJsonObject{{"slots", QJsonArray{item, QJsonValue::Null, QJsonValue::Null, QJsonValue::Null}}});
+        QVERIFY2(covered.ok, qPrintable(covered.message));
+        QVERIFY2(covered.data.toObject().value("cover").toObject().value("slots").toArray().at(0)
+                     .toObject().value("blacklisted").toBool(), "cover");
     }
 };
 

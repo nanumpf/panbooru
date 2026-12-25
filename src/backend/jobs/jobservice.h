@@ -26,6 +26,7 @@ struct JobInfo {
     double progress = 0; ///< 0..1
     QString error;
     QString postId; ///< Gelbooru post id of the item; empty for other sources
+    bool blacklisted = false; ///< failed ones: the post matches the held workspace's tag blacklist
 };
 
 struct TransferInfo {
