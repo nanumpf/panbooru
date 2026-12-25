@@ -61,7 +61,7 @@ public:
 
     /// `body` is an applied search plus `{type, name}`: {query, rating[], media[], sort, postedFrom,
     /// postedTo, booru, multi, leftOut[], ...} (no booru: Gelbooru; no multi: off). Code CONFLICT means the same search is already
-    /// saved (`matchId` names it).
+    /// saved (`matchId` names it). Its cover is filled in right away (`loadCover`).
     Q_INVOKABLE void createSaved(const QVariantMap &body, const QJSValue &callback = QJSValue());
     void createSaved(const QVariantMap &body, Done done);
     /// The search of a `Workspace` view map as `createSaved` takes it: its query, applied filters
@@ -89,17 +89,26 @@ public:
     Q_INVOKABLE void loadPage(const QJSValue &callback = QJSValue());
     void loadPage(Done done);
 
+    /// For a search (a row of `savedSearches`) without a stored cover: samples its first results
+    /// (`loadPreview`), answers with them once, and stores the first four with the search. That
+    /// cover never changes by itself, only through `setCover`, so the page shows it from disk and
+    /// asks the booru nothing. A search with posted days has none (`[]`); a sample that failed is
+    /// taken again at the next call. A safe workspace stores nothing.
+    Q_INVOKABLE void loadCover(const QVariantMap &search, const QJSValue &callback);
+    void loadCover(const QVariantMap &search, std::function<void(const QVariantList &)> done);
+    /// `loadCover` for a search that was just saved elsewhere.
+    Q_INVOKABLE void keepCover(const QString &id);
+
     /// Samples the first results of `search` (a row of `savedSearches`) for its cover fan as
-    /// `[{itemId, src, available, mediaRef, tags}]` with the post's fields a file name can show (`id`,
+    /// `[{itemId, src, available, mediaRef, faceRef, tags}]` (`faceRef`: the picture of `src`) with the post's fields a file name can show (`id`,
     /// `mediaType`, `md5`, ...). It asks with the search's rating, media, order and booru, but not
     /// its posted days, which have to be resolved first. Random always samples the same sequence.
     /// `src` is the booru's own small preview when it has one, never the original file.
-    /// The page asks for every saved search at once: the searches go out
+    /// The page may ask for many saved searches at once: the searches go out
     /// `kMaxPreviewRequests` at a time, one the booru turns away as rate limited is asked again
     /// once its wait is over, and the same search asked twice is sent once. A sample is kept for
     /// `kPreviewTtlMs` (until the workspace's safe mode or blacklist changes): asked again, it
-    /// answers at once, so the page shows covers at once when it is opened again, and the search
-    /// is still sent; `callback` is called a second time only if the first results changed. A
+    /// answers at once, and the search is still sent; `callback` is called a second time only if the first results changed. A
     /// failed search answers `[]` (not after a kept sample) and is not kept.
     /// `callback(picks)`.
     Q_INVOKABLE void loadPreview(const QVariantMap &search, const QJSValue &callback);

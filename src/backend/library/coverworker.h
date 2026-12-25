@@ -38,6 +38,17 @@ public:
     void persistManualPreviews(CoverTable table, const QString &id, const QStringList &slotIds,
                                const QHash<QString, QString> &refs = {});
 
+    /// One of a saved search's first results.
+    struct Sample {
+        QString slot; ///< post key
+        QString ref;  ///< media ref of its picture
+        CoverPost post;
+    };
+    /// Stores the pictures of up to four `samples` as the cover of a saved search that has none
+    /// (`wantsSampledCover`). A picture that can't be made is left out; when one could not be
+    /// fetched just now nothing is stored, and a later call may try again.
+    void fillSavedSearch(const QString &id, const QList<Sample> &samples);
+
     bool idle() const { return m_pending == 0; }
 
     /// A cover changed in the database (`kind` is the Backend::changed kind).

@@ -159,14 +159,14 @@ std::optional<Match> matchCoverColors(const Candidate &primary, const QList<Cand
     return selectSupports(*primaryColor, scored);
 }
 
-QImage makePreview(const Candidate &candidate)
+QImage makePreview(const Candidate &candidate, int edge)
 {
     const QImage image = decode(candidate);
     if (image.isNull())
         return {};
-    if (image.width() <= previewEdge && image.height() <= previewEdge)
+    if (image.width() <= edge && image.height() <= edge)
         return image;
-    return image.scaled(previewEdge, previewEdge, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    return image.scaled(edge, edge, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 }
 
 } // namespace panbooru::backend::cover

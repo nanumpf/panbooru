@@ -144,12 +144,13 @@ bool writeManualCover(QSqlDatabase &db, CoverTable table, const QString &id,
         {nullable(slotIds[0]), nullable(slotIds[1]), nullable(slotIds[2]), nullable(slotIds[3]), now, id}));
 }
 
-bool writeCoverPreview(const DataPaths &paths, const QString &itemId, const cover::Candidate &image)
+bool writeCoverPreview(const DataPaths &paths, const QString &itemId, const cover::Candidate &image,
+                       int edge)
 {
     const QString name = coverPreviewName(itemId);
     if (name.isEmpty() || !coverPreviewFile(paths, itemId).isEmpty())
         return false;
-    const QImage preview = cover::makePreview(image);
+    const QImage preview = cover::makePreview(image, edge);
     if (preview.isNull())
         return false;
     QDir().mkpath(paths.coverPreviews());
@@ -160,7 +161,7 @@ bool writeCoverPreview(const DataPaths &paths, const QString &itemId, const cove
                          QUuid::createUuid().toString(QUuid::Id128);
     QImageWriter writer(temp, extension.toLatin1());
     if (webp)
-        writer.setQuality(100); // lossless
+        writer.setQuality(edge > cover::previewEdge ? 90 : 100); // 100: lossless
     if (!writer.write(preview)) {
         QFile::remove(temp);
         return false;

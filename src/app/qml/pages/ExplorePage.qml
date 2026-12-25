@@ -205,6 +205,7 @@ Item {
             page.savedId = id;
             page.savedLabel = label;
             Library.refreshSavedSearches();
+            SavedSearchesController.keepCover(id);
         }
         function onDeleteSavedFinished(id, ok) {
             if (!ok) return;

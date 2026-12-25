@@ -113,6 +113,10 @@ public:
     void setPicturedSavedSearchCover(const QString &id, const QStringList &slotIds,
                                      const QHash<QString, CoverImage> &images, Reply reply);
 
+    /// Fills in the cover of a saved search that has none from its first results; it then stays.
+    /// Does nothing in a safe workspace, whose results leave posts out.
+    void fillSavedSearchCover(const QString &id, const QList<collection::CoverWorker::Sample> &samples);
+
     /// Call after a post was added to an album: recalculates the automatic cover (no-op for manual
     /// or stopped covers).
     void refreshAutomaticCover(const QString &albumId);

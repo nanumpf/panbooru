@@ -190,6 +190,8 @@ changes stored covers.
   same rewrite. Saving a saved-search cover records `saved_searches.cover_unsafe` unless every slot
   is a remote post the registry knows to be General or a General library item. In a safe
   workspace such a cover is shown empty, and saving one is refused.
+  The cover the app stores by itself (the first results' pictures, when the search is saved or first
+  shown) is neither stored in a safe workspace nor shown there: the page samples the search instead.
 
 ## 6. QML
 

@@ -39,6 +39,8 @@ public:
         QByteArray body;
     };
     QList<Pending> pending;
+    /// Overrides the answer to a request (a picture, NETWORK); nullopt goes on to `handler`.
+    std::function<std::optional<panbooru::backend::FetchResult>(const QUrl &)> fetchResult;
     /// The next this many requests are refused as the real fetcher does in its backoff
     /// (RATE_LIMITED, wait `rateLimitWaitMs`).
     int rateLimitedRequests = 0;
@@ -49,6 +51,10 @@ public:
         const QUrlQuery query(url);
         requests.append(query);
         urls.append(url);
+        if (const auto forced = fetchResult ? fetchResult(url) : std::nullopt) {
+            QTimer::singleShot(0, context, [done = std::move(done), r = *forced] { done(r); });
+            return;
+        }
         if (rateLimitedRequests > 0) {
             --rateLimitedRequests;
             panbooru::backend::FetchResult r;

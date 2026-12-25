@@ -74,9 +74,9 @@ bool writeManualCover(QSqlDatabase &db, CoverTable table, const QString &id,
                       const std::array<QString, 4> &slotIds, qint64 now);
 
 /// Writes `preview` for `itemId` atomically (lossless WebP, PNG when no WebP writer is available).
-/// File work only: safe off the DB thread.
+/// One larger than `cover::previewEdge` is lossy. File work only: safe off the DB thread.
 bool writeCoverPreview(const DataPaths &paths, const QString &itemId,
-                       const cover::Candidate &image);
+                       const cover::Candidate &image, int edge = cover::previewEdge);
 
 /// Removes preview files no album or saved search references. The cover of a deleted album that
 /// Undo can still bring back counts for the posts that are gone from the library: their preview is

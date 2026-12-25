@@ -107,6 +107,13 @@ void AlbumService::refreshSavedSearchCover(const QString &id,
     m_covers.refreshSavedSearch(id, results);
 }
 
+void AlbumService::fillSavedSearchCover(const QString &id,
+                                        const QList<collection::CoverWorker::Sample> &samples)
+{
+    if (!backend().safeMode() && !backend().inMaintenance())
+        m_covers.fillSavedSearch(id, samples);
+}
+
 // Free functions of `collection` share names with the methods below, so they are qualified.
 
 // ---- albums ----

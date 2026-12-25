@@ -56,6 +56,15 @@ Result saveSavedSearchCover(QSqlDatabase &db, const DataPaths &paths, const QStr
                             bool safe, const core::BlacklistList &blacklist = {},
                             const QHash<QString, CoverPost> &posts = {});
 
+/// Whether the saved search has no cover yet: none picked by hand, and none filled in from its
+/// first results whose pictures are all there.
+bool wantsSampledCover(QSqlDatabase &db, const DataPaths &paths, const QString &id);
+/// Fills in the cover of a search that `wantsSampledCover`. It stays as it is from then on, and is
+/// not `saved` (picked by hand). `updated_at` stays: the list is ordered by it.
+bool writeSampledCover(QSqlDatabase &db, const DataPaths &paths, const QString &id,
+                       const std::array<QString, 4> &slotIds,
+                       const QHash<QString, CoverPost> &posts);
+
 /// Stored cover columns of a saved search, for the automatic cover worker.
 std::optional<CoverColumns> savedSearchCover(QSqlDatabase &db, const QString &id);
 

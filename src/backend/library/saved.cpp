@@ -7,6 +7,8 @@
 #include <QSqlRecord>
 #include <QUuid>
 
+#include <algorithm>
+
 namespace panbooru::backend::collection
 {
 namespace
@@ -95,8 +97,9 @@ QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q
     const QString type = savedSearchTypes().contains(typeStored) ? typeStored
                                                                  : QStringLiteral("search");
     CoverColumns cover = readCover(q);
-    if (safe && q.value(17).toInt() == 1) {
-        // Saved while it showed a post that isn't General: a safe workspace sees no cover.
+    if (safe && (q.value(17).toInt() == 1 || !cover.saved)) {
+        // Saved while it showed a post that isn't General: a safe workspace sees no cover. One the
+        // app filled in is not judged at all: the page samples the search there instead.
         cover.saved = false;
         cover.slotIds = {};
     }
@@ -322,6 +325,35 @@ Result saveSavedSearchCover(QSqlDatabase &db, const DataPaths &paths, const QStr
     }
     const auto saved = readSavedSearch(db, paths, id, safe, blacklist);
     return saved ? Result::success(*saved) : notFound();
+}
+
+bool wantsSampledCover(QSqlDatabase &db, const DataPaths &paths, const QString &id)
+{
+    const auto cover = savedSearchCover(db, id);
+    if (!cover || cover->saved)
+        return false;
+    QStringList stored;
+    for (const QString &slot : cover->slotIds)
+        if (!slot.isNull())
+            stored.append(slot);
+    const QSet<QString> known = knownItems(db, stored);
+    return stored.isEmpty() || std::any_of(stored.cbegin(), stored.cend(), [&](const QString &slot) {
+               return !known.contains(slot) && coverPreviewFile(paths, slot).isEmpty();
+           });
+}
+
+bool writeSampledCover(QSqlDatabase &db, const DataPaths &paths, const QString &id,
+                       const std::array<QString, 4> &slotIds,
+                       const QHash<QString, CoverPost> &posts)
+{
+    if (!wantsSampledCover(db, paths, id))
+        return false;
+    return !failed(exec(db,
+                        "update saved_searches set cover_primary = ?, cover_support_1 = ?, "
+                        "cover_support_2 = ?, cover_support_3 = ?, cover_auto_stopped = 1, "
+                        "cover_tags = ? where id = ?",
+                        {nullable(slotIds[0]), nullable(slotIds[1]), nullable(slotIds[2]),
+                         nullable(slotIds[3]), coverPostsJson(posts), id}));
 }
 
 } // namespace panbooru::backend::collection

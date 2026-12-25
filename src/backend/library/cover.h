@@ -71,8 +71,10 @@ std::optional<Match> matchCoverColors(const Candidate &primary, const QList<Cand
 
 /// Edge of the stored cover preview (96 px, fit inside, never enlarged).
 constexpr int previewEdge = 96;
+/// Edge of the previews of a saved search's cover: its card shows nothing sharper.
+constexpr int cardPreviewEdge = 320;
 
-/// Decodes `candidate` and returns a preview image (EXIF applied, fit inside 96x96).
-QImage makePreview(const Candidate &candidate);
+/// Decodes `candidate` and returns a preview image (EXIF applied, fit inside `edge` x `edge`).
+QImage makePreview(const Candidate &candidate, int edge = previewEdge);
 
 } // namespace panbooru::backend::cover

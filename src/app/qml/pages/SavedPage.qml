@@ -3,8 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Panbooru
 
-// Saved searches (UI Decisions section 10): grid of fan covers (remote thumbnails sampled through
-// the server), keyword and type filter, open in Explore, rename, cover, type, create album,
+// Saved searches (UI Decisions section 10): grid of fan covers (stored with each search), keyword and type filter, open in Explore, rename, cover, type, create album,
 // delete, multi-select delete.
 Item {
     id: page
@@ -92,23 +91,39 @@ Item {
 
     function searchById(id) { return searches.find(s => s.id === id) || null; }
 
-    // Covers derived from the applied query sample the first results of the saved query.
+    // A cover is stored with its search when that is saved, and drawn from disk. One that is missing
+    // (a search from before that, a booru that did not answer, a safe workspace) is sampled from
+    // the first results of the saved query, and stored.
+    function lacksCover(s) {
+        const slots = (s.cover.slots || []).filter(slot => slot);
+        return slots.length === 0 || slots.some(slot => !slot.src);
+    }
     function loadPreviews() {
-        const key = searches.map(s => s.id + ":" + s.booru + ":" + s.query + ":" + s.updatedAt).join("\n");
+        const missing = searches.filter(s => lacksCover(s));
+        const key = missing.map(s => s.id + ":" + s.booru + ":" + s.query + ":" + s.updatedAt).join("\n");
         if (key === previewKey)
             return;
         previewKey = key;
-        for (const s of searches) {
-            if (s.postedFrom || s.postedTo) // dated searches resolve ids in Explore; no preview here
-                continue;
+        for (const s of missing) {
             const id = s.id;
-            SavedSearchesController.loadPreview(s, function (picks) {
-                if (!page) return; // left before the reply came
-                const next = Object.assign({}, page.previews);
-                next[id] = picks;
-                page.previews = next;
-            });
+            if (!previews[id])
+                SavedSearchesController.loadCover(s, picks => { if (page) page.setPreview(id, picks); });
         }
+    }
+    function setPreview(id, picks) {
+        const next = Object.assign({}, previews);
+        next[id] = picks;
+        previews = next;
+    }
+    // The first results of one search, for the cover editor and the download sheet's file names.
+    function samplePosts(s, done) {
+        if (s.postedFrom || s.postedTo) // resolved in Explore; no sample here
+            return;
+        SavedSearchesController.loadPreview(s, function (picks) {
+            if (!page) return; // left before the reply came
+            page.setPreview(s.id, picks);
+            if (done) done(picks);
+        });
     }
 
     // Previews can arrive while the cover editor is already open: feed them in.
@@ -121,13 +136,13 @@ Item {
             coverEditor.draft = editorSlots(s);
     }
 
-    // A saved cover holds post keys. A post that is not in the library shows the small preview
-    // stored with the cover, or its sharper sample while it is one of the first results. The
+    // A stored cover holds post keys. A post that is not in the library shows the preview stored
+    // with the cover; where that is missing, its sample while it is one of the first results. The
     // sample says nothing about the blacklist, the slot does.
     function slotsFor(s) {
         const remote = previews[s.id] || [];
         return CollectionData.fanSlots(s.cover, remote).map(function (slot) {
-            const hit = slot && !slot.available ? remote.find(c => c.itemId === slot.itemId) : null;
+            const hit = slot && !slot.src ? remote.find(c => c.itemId === slot.itemId) : null;
             return hit ? Object.assign({}, hit, { blacklisted: slot.blacklisted === true }) : slot;
         });
     }
@@ -226,6 +241,10 @@ Item {
                        postedFrom: s.postedFrom, postedTo: s.postedTo,
                        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" };
         downloadSheet.openWith(body, s.name || s.query, page.previews[id] || []);
+        samplePosts(s, function (picks) {
+            if (downloadSheet.opened && downloadSheet.request === body)
+                downloadSheet.setSamples(picks);
+        });
     }
 
     function editCover(id) {
@@ -233,6 +252,7 @@ Item {
         if (!s) return;
         editingId = id;
         coverEditor.openWith(editorSlots(s), previews[id] || []);
+        samplePosts(s);
     }
 
     function showMenu(card, x, y, s) {

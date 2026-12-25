@@ -1,10 +1,13 @@
 #include "librarytestutil.h"
 #include "jobsfakes.h"
+#include "backend/library/albumservice.h"
 #include "backend/media/mediaref.h"
 #include "backend/source/booruregistry.h"
 #include "core/booruprofile.h"
 #include "savedsearchescontroller.h"
 
+#include <QBuffer>
+#include <QImage>
 #include <QSignalSpy>
 
 using panbooru::backend::Result;
@@ -331,6 +334,123 @@ private slots:
                  QStringLiteral("/api/media/") + preview + QStringLiteral("?recipe=thumb"));
         QCOMPARE(first.value("mediaRef").toString(),
                  panbooru::backend::MediaRef::remote(QUrl("https://safebooru.org/images/1/12.jpg")));
+    }
+
+    static QByteArray picture()
+    {
+        QImage image(250, 200, QImage::Format_RGB32);
+        image.fill(Qt::darkCyan);
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        image.save(&buffer, "JPG");
+        return bytes;
+    }
+    static bool isPicture(const QUrl &url) { return url.path().endsWith(QLatin1String(".jpg")); }
+    static std::optional<panbooru::backend::FetchResult> pictureReply(const QUrl &url)
+    {
+        if (!isPicture(url))
+            return std::nullopt;
+        panbooru::backend::FetchResult r;
+        r.status = 200;
+        r.body = picture();
+        return r;
+    }
+    /// The posts of the stored cover whose picture is on disk.
+    static QStringList stored(TestBackend &tb, const QString &id)
+    {
+        QStringList out;
+        const Result r = tb.run(&panbooru::backend::AlbumService::getSavedSearch, id);
+        for (const QJsonValue &slot : r.data.toObject().value("cover").toObject().value("slots").toArray())
+            if (slot.toObject().value("src").toString().startsWith("/api/library/cover-previews/"))
+                out.append(slot.toObject().value("itemId").toString());
+        return out;
+    }
+
+    // Saving a search stores its cover: the pictures of its first results, sharp enough for the
+    // card, which then stay. The list's order does not change with it.
+    void savingStoresTheCover()
+    {
+        TestBackend tb;
+        FakeFetcher *fake = previewBackend(tb);
+        fake->fetchResult = pictureReply;
+        SavedSearchesController saved(tb.backend.get());
+        const Result created = await([&](auto cb) { saved.createSaved(previewSearch(0), cb); });
+        QVERIFY(created.ok);
+        const QJsonObject search = created.data.toObject();
+        const QString id = search.value("id").toString();
+        const QStringList posts{"safebooru.org:12", "safebooru.org:11"};
+        QTRY_COMPARE(stored(tb, id), posts);
+        const QImage file(tb.dir.path() + "/data/cover-previews/safebooru.org@12.webp");
+        QCOMPARE(file.size(), QSize(250, 200));
+        const QJsonObject now =
+            tb.run(&panbooru::backend::AlbumService::getSavedSearch, id).data.toObject();
+        QCOMPARE(now.value("updatedAt"), search.value("updatedAt"));
+        QCOMPARE(now.value("cover").toObject().value("saved").toBool(true), false);
+
+        // Other results later: the cover stays.
+        fake->handler = [](const QUrlQuery &) {
+            return std::optional<QByteArray>(jobstest::booruPostsXml(
+                1, {jobstest::booruPostXml("safebooru.org", 99)}));
+        };
+        SavedSearchesController later(tb.backend.get());
+        bool done = false;
+        later.loadCover(now.toVariantMap(), [&](const QVariantList &) { done = true; });
+        QTRY_VERIFY(done);
+        QTRY_VERIFY(tb.svc<panbooru::backend::AlbumService>()->covers().idle());
+        QCOMPARE(stored(tb, id), posts);
+
+        // A safe workspace is not shown it.
+        tb.backend->setSafeMode(true);
+        QVERIFY(stored(tb, id).isEmpty());
+    }
+
+    // Pictures that could not be fetched: nothing is stored, and the next try stores the cover.
+    void coverIsTriedAgain()
+    {
+        TestBackend tb;
+        FakeFetcher *fake = previewBackend(tb);
+        bool offline = true;
+        int pictures = 0;
+        fake->fetchResult = [&](const QUrl &url) -> std::optional<panbooru::backend::FetchResult> {
+            if (!isPicture(url))
+                return std::nullopt;
+            ++pictures;
+            if (!offline)
+                return pictureReply(url);
+            panbooru::backend::FetchResult r;
+            r.errorCode = QStringLiteral("NETWORK");
+            r.error = QStringLiteral("offline");
+            return r;
+        };
+        SavedSearchesController saved(tb.backend.get());
+        const Result created = await([&](auto cb) { saved.createSaved(previewSearch(0), cb); });
+        const QString id = created.data.toObject().value("id").toString();
+        auto &covers = tb.svc<panbooru::backend::AlbumService>()->covers();
+        QTRY_VERIFY(pictures >= 2 && covers.idle());
+        QVERIFY(stored(tb, id).isEmpty());
+        offline = false;
+        saved.keepCover(id);
+        QTRY_COMPARE(stored(tb, id).size(), 2);
+    }
+
+    // A cover picked by hand is never replaced by the first results.
+    void pickedCoverStays()
+    {
+        TestBackend tb;
+        FakeFetcher *fake = previewBackend(tb);
+        fake->fetchResult = pictureReply;
+        SavedSearchesController saved(tb.backend.get());
+        const Result created = await([&](auto cb) { saved.createSaved(previewSearch(0), cb); });
+        const QString id = created.data.toObject().value("id").toString();
+        QTRY_COMPARE(stored(tb, id).size(), 2);
+        QVERIFY(await([&](auto cb) {
+            saved.setCover(id, {"safebooru.org:11", QVariant(), QVariant(), QVariant()}, {}, cb);
+        }).ok);
+        saved.keepCover(id);
+        QTest::qWait(50);
+        QTRY_VERIFY(tb.svc<panbooru::backend::AlbumService>()->covers().idle());
+        QCOMPARE(stored(tb, id), QStringList("safebooru.org:11"));
     }
 
     void invalidInput()

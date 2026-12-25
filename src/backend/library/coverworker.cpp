@@ -290,11 +290,13 @@ void CoverWorker::persistManualPreviews(CoverTable table, const QString &id,
     const auto job = [this, table, slotIds, refs](std::function<void()> done) {
         auto round = std::make_shared<Round>();
         const DataPaths paths = m_backend.paths();
-        const auto store = [this, table, round, paths, done] {
+        const int edge = table == CoverTable::SavedSearches ? cover::cardPreviewEdge
+                                                            : cover::previewEdge;
+        const auto store = [this, table, round, paths, edge, done] {
             onPool(
-                [round, paths] {
+                [round, paths, edge] {
                     for (const cover::Candidate &candidate : round->wanted)
-                        round->stored |= writeCoverPreview(paths, candidate.id, candidate);
+                        round->stored |= writeCoverPreview(paths, candidate.id, candidate, edge);
                 },
                 [this, table, round, paths, done] {
                     // A cover changed meanwhile no longer names some of them.
@@ -341,6 +343,92 @@ void CoverWorker::persistManualPreviews(CoverTable table, const QString &id,
             });
     };
     enqueue(QStringLiteral("manual:") + QLatin1String(tableName(table)) + QLatin1Char(':') + id, job);
+}
+
+void CoverWorker::fillSavedSearch(const QString &id, const QList<Sample> &samples)
+{
+    struct Fill {
+        bool wanted = false;
+        bool retry = false; ///< a picture could not be fetched now
+        qsizetype pending = 0;
+        QHash<QString, QString> files; ///< by slot
+        QList<cover::Candidate> images;
+    };
+    QList<Sample> faces;
+    for (const Sample &sample : samples)
+        if (faces.size() < 4 && !sample.ref.isEmpty() && !coverPreviewName(sample.slot).isEmpty())
+            faces.append(sample);
+    if (faces.isEmpty())
+        return;
+    // The chain of the manual cover: one saved meanwhile comes after this one and replaces it.
+    const QString key = QStringLiteral("manual:") +
+                        QLatin1String(tableName(CoverTable::SavedSearches)) + QLatin1Char(':') + id;
+    enqueue(key, [this, id, faces](std::function<void()> done) {
+        auto fill = std::make_shared<Fill>();
+        const DataPaths paths = m_backend.paths();
+        const auto release = [this, paths, done] {
+            m_backend.db().run(
+                [paths](QSqlDatabase &db) { releaseUnreferencedCoverPreviews(db, paths); }, this,
+                done);
+        };
+        // The slots first: a preview no cover names is released.
+        const auto store = [this, id, faces, fill, paths, release, done] {
+            if (fill->retry || fill->files.isEmpty()) {
+                done();
+                return;
+            }
+            m_backend.db().run(
+                [id, faces, fill, paths](QSqlDatabase &db) {
+                    std::array<QString, 4> slotIds;
+                    QHash<QString, CoverPost> posts;
+                    size_t n = 0;
+                    for (const Sample &face : faces) {
+                        if (!fill->files.contains(face.slot))
+                            continue;
+                        slotIds[n++] = face.slot;
+                        posts.insert(face.slot, face.post);
+                        fill->images.push_back({face.slot, fill->files.value(face.slot), {}});
+                    }
+                    fill->wanted = writeSampledCover(db, paths, id, slotIds, posts);
+                },
+                this, [this, fill, paths, release, done] {
+                    if (!fill->wanted) {
+                        done();
+                        return;
+                    }
+                    onPool(
+                        [fill, paths] {
+                            for (const cover::Candidate &image : fill->images)
+                                writeCoverPreview(paths, image.id, image, cover::cardPreviewEdge);
+                        },
+                        release);
+                });
+        };
+        m_backend.db().run(
+            [id, fill, paths](QSqlDatabase &db) { fill->wanted = wantsSampledCover(db, paths, id); },
+            this, [this, faces, fill, store, done] {
+                auto *media = m_backend.service<DerivativeService>();
+                if (!fill->wanted || !media) {
+                    done();
+                    return;
+                }
+                fill->pending = faces.size();
+                for (const Sample &face : faces) {
+                    DerivativeService::Request request;
+                    request.ref = face.ref;
+                    request.recipe = Recipe::Thumb;
+                    media->request(request, this,
+                                   [fill, store, slot = face.slot](const DerivativeService::Result &r) {
+                                       if (r.ok)
+                                           fill->files.insert(slot, r.path);
+                                       else if (r.retryable || r.code == QLatin1String("RATE_LIMITED"))
+                                           fill->retry = true;
+                                       if (--fill->pending == 0)
+                                           store();
+                                   });
+                }
+            });
+    });
 }
 
 } // namespace panbooru::backend::collection

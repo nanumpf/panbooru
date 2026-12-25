@@ -58,6 +58,12 @@ PbDialog {
         open();
     }
 
+    /// Sample posts that came after the sheet was opened.
+    function setSamples(posts) {
+        samplePosts = (posts || []).slice(0, 3);
+        refreshNames();
+    }
+
     function requestBody() {
         const b = Object.assign({}, request);
         b.videos = videosBox.checked;

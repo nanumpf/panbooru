@@ -13,6 +13,7 @@
 #include <QRandomGenerator>
 
 #include <algorithm>
+#include <utility>
 
 using namespace panbooru::app;
 namespace backend = panbooru::backend;
@@ -102,7 +103,12 @@ void SavedSearchesController::createSaved(const QVariantMap &body, Done done)
 {
     albumService()->createSavedSearch(QJsonObject::fromVariantMap(body),
                                       optionalField(body, "type"), optionalField(body, "name"),
-                                      replyOn(this, std::move(done)));
+                                      replyOn(this, [this, done = std::move(done)](const Result &r) {
+                                          if (r.ok)
+                                              loadCover(r.data.toObject().toVariantMap(),
+                                                        [](const QVariantList &) {});
+                                          done(r);
+                                      }));
 }
 
 void SavedSearchesController::createSaved(const QVariantMap &body, const QJSValue &callback)
@@ -160,7 +166,7 @@ void SavedSearchesController::setCover(const QString &id, const QVariantList &co
         const QVariantMap pick = v.toMap();
         const QString slot = pick.value("itemId").toString();
         if (slotIds.contains(slot))
-            images.insert(slot, {pick.value("mediaRef").toString(),
+            images.insert(slot, {pick.value("faceRef").toString(),
                                  {pick.value("tags").toStringList(),
                                   pick.value("rating").toString()}});
     }
@@ -201,6 +207,46 @@ void SavedSearchesController::loadPage(Done done)
 void SavedSearchesController::loadPage(const QJSValue &callback)
 {
     loadPage(library::jsDone(this, callback));
+}
+
+void SavedSearchesController::loadCover(const QVariantMap &search, PreviewDone done)
+{
+    if (!search.value("postedFrom").toString().isEmpty() ||
+        !search.value("postedTo").toString().isEmpty()) {
+        QMetaObject::invokeMethod(this, [done = std::move(done)] { done({}); }, Qt::QueuedConnection);
+        return;
+    }
+    // A kept sample may be followed by a newer one: the cover is the one that was shown.
+    auto answered = std::make_shared<bool>(false);
+    loadPreview(search, [this, id = search.value("id").toString(), answered,
+                         done = std::move(done)](const QVariantList &picks) {
+        if (std::exchange(*answered, true))
+            return;
+        QList<backend::collection::CoverWorker::Sample> samples;
+        for (const QVariant &v : picks) {
+            const QVariantMap pick = v.toMap();
+            samples.append({pick.value("itemId").toString(), pick.value("faceRef").toString(),
+                            {pick.value("tags").toStringList(), pick.value("rating").toString()}});
+        }
+        if (auto *albums = albumService(); albums && !samples.isEmpty())
+            albums->fillSavedSearchCover(id, samples);
+        done(picks);
+    });
+}
+
+void SavedSearchesController::loadCover(const QVariantMap &search, const QJSValue &callback)
+{
+    loadCover(search, [this, callback](const QVariantList &picks) {
+        library::callJs(this, callback, {QVariant(picks)});
+    });
+}
+
+void SavedSearchesController::keepCover(const QString &id)
+{
+    albumService()->getSavedSearch(id, replyOn(this, [this](const Result &r) {
+        if (r.ok)
+            loadCover(r.data.toObject().toVariantMap(), [](const QVariantList &) {});
+    }));
 }
 
 void SavedSearchesController::loadPreview(const QVariantMap &search, PreviewDone done)
@@ -294,6 +340,7 @@ void SavedSearchesController::sendPreviews()
                                                           + QStringLiteral("?recipe=thumb"))},
                         {"available", !ref.isEmpty()},
                         {"mediaRef", ref},
+                        {"faceRef", face},
                         {"tags", p.value("tags").toArray().toVariantList()}};
                     // What the download sheet's example file names are made of.
                     for (const char *key :

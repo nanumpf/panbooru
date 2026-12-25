@@ -4169,12 +4169,47 @@ private slots:
         QMetaObject::invokeMethod(window, "go", Q_ARG(QVariant, "favorites"));
         page = savedPage(window, id);
         QVERIFY(page);
+        QTRY_COMPARE(images(), 4);
+        // The editor offers the current results.
+        QVERIFY(QMetaObject::invokeMethod(page, "editCover", Q_ARG(QVariant, id)));
         const auto sampled = [&] {
             const QVariantList picks = page->property("previews").toMap().value(id).toList();
             return picks.isEmpty() ? QString() : picks.first().toMap().value("itemId").toString();
         };
         QTRY_COMPARE(sampled(), "601");
         QCOMPARE(images(), 4);
+    }
+
+    // The first results' pictures are stored with a search and stay its cover: the page opens
+    // with them from disk and asks the booru nothing.
+    void savedSearchKeepsItsFirstCover()
+    {
+        m_gelbooruPosts = gelbooruPage({501, 502, 503, 504});
+        m_pictures = true;
+        const auto noPictures = qScopeGuard([&] { m_pictures = false; });
+        const QString id = savedSearch({{"query", "kept_cat"}});
+        QQuickWindow *window = app("Kept cover");
+        QVERIFY(savedPage(window, id));
+        const auto storedPosts = [&] {
+            QStringList out;
+            const auto r = runOn(*m_backend, &panbooru::backend::AlbumService::getSavedSearch, id);
+            for (const auto &slot : r.data.toObject().value("cover").toObject().value("slots").toArray())
+                if (slot.toObject().value("src").toString().startsWith("/api/library/cover-previews/"))
+                    out.append(slot.toObject().value("itemId").toString());
+            return out;
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(storedPosts(), QStringList({"501", "502", "503", "504"}), 10000);
+        const auto asked = askedTags("kept_cat").size();
+        QCOMPARE(asked, 1);
+
+        m_gelbooruPosts = gelbooruPage({601, 602, 603, 604});
+        QMetaObject::invokeMethod(window, "go", Q_ARG(QVariant, "favorites"));
+        QQuickItem *page = savedPage(window, id);
+        QVERIFY(page);
+        QTest::qWait(100);
+        QCOMPARE(askedTags("kept_cat").size(), asked);
+        QCOMPARE(storedPosts(), QStringList({"501", "502", "503", "504"}));
+        QVERIFY(!page->property("previews").toMap().contains(id));
     }
 };
 
