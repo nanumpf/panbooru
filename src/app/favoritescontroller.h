@@ -17,6 +17,8 @@
 ///   add(post, cb)           post: {remoteId|id, tags, width, height, mediaRef, rating, score,
 ///                           fileSize, postedAt}; cb({ok, data: {itemId}})
 ///   remove(itemId, cb)      unfavorite by library item id
+///   removeAll(itemIds, cb)  unfavorite several as one removal (one undo restores them all);
+///                           cb({ok, data: {itemIds}}) with those that were favorites
 ///   favoritesChanged()      debounced `Backend::changed("favorites")`
 class FavoritesController : public QObject, public panbooru::app::BackendClient
 {
@@ -39,6 +41,8 @@ public:
     void add(const QVariantMap &post, Done done);
     Q_INVOKABLE void remove(const QString &itemId, const QJSValue &callback = QJSValue());
     void remove(const QString &itemId, Done done);
+    Q_INVOKABLE void removeAll(const QStringList &itemIds, const QJSValue &callback = QJSValue());
+    void removeAll(const QStringList &itemIds, Done done);
 
 signals:
     /// Favorites changed in bulk (an import, an undo): cached favorite flags are stale.

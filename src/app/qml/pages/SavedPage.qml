@@ -49,7 +49,10 @@ Item {
                 return;
             }
             page.errorText = "";
+            const y = grid.contentY; // a new model starts at the top
             page.searches = (r.data || {}).savedSearches || [];
+            grid.forceLayout();
+            grid.contentY = Math.max(0, Math.min(y, grid.contentHeight - grid.height));
             page.loaded = true;
             const next = {};
             for (const s of page.searches)

@@ -903,7 +903,19 @@ Item {
         validator: IntValidator { bottom: nf.lo; top: nf.hi }
         text: String(Prefs.get(prefKey, fallback))
         Accessible.name: prefKey
-        onEditingFinished: {
+        /// Typed into since the last save. Leaving the section or the page saves that too: an item
+        /// that is hidden or destroyed does not finish editing.
+        property bool typed: false
+        onTextEdited: typed = true
+        onEditingFinished: save()
+        onVisibleChanged: if (!visible) saveTyped()
+        Component.onDestruction: saveTyped()
+        function saveTyped() {
+            if (typed && acceptableInput)
+                save();
+        }
+        function save() {
+            typed = false;
             const v = Math.max(lo, Math.min(hi, Math.round(Number(text))));
             const n = isNaN(v) ? fallback : v;
             text = String(n);

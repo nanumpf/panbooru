@@ -59,7 +59,9 @@ void CollectionController::onDelta(const backend::LibraryDelta &change)
     case Kind::AlbumItemRemoved:
         if (!mine || (isAlbum() != (change.kind == Kind::AlbumItemRemoved)))
             return; // another collection; its own `changed` may still reload this one
-        emit postsRemoved({change.itemId});
+        if (m_removed.isEmpty())
+            QTimer::singleShot(0, this, [this] { emit postsRemoved(std::exchange(m_removed, {})); });
+        m_removed.append(change.itemId);
         break;
     case Kind::ItemUpdated:
         if (auto *items = service<backend::library::ItemService>())
@@ -195,18 +197,18 @@ void CollectionController::tagCategories(const QStringList &names, const QJSValu
     tagCategories(names, library::jsDone(this, callback));
 }
 
-void CollectionController::removeItem(const QString &itemId, Done done)
+void CollectionController::removeItems(const QStringList &itemIds, Done done)
 {
     if (isAlbum()) {
-        service<backend::AlbumService>()->removeAlbumItem(m_albumId, itemId,
-                                                          replyOn(this, std::move(done)));
+        service<backend::AlbumService>()->removeAlbumItems(m_albumId, itemIds,
+                                                           replyOn(this, std::move(done)));
         return;
     }
     if (auto *items = service<backend::library::ItemService>())
-        items->removeFavorite(itemId, replyOn(this, std::move(done)));
+        items->removeFavorites(itemIds, replyOn(this, std::move(done)));
 }
 
-void CollectionController::removeItem(const QString &itemId, const QJSValue &callback)
+void CollectionController::removeItems(const QStringList &itemIds, const QJSValue &callback)
 {
-    removeItem(itemId, library::jsDone(this, callback));
+    removeItems(itemIds, library::jsDone(this, callback));
 }

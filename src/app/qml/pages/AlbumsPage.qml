@@ -48,7 +48,10 @@ Item {
             }
             page.errorText = "";
             const p = r.data || {};
+            const y = grid.contentY; // a new model starts at the top
             page.albums = p.albums || [];
+            grid.forceLayout();
+            grid.contentY = Math.max(0, Math.min(y, grid.contentHeight - grid.height));
             page.albumPosts = p.albumPosts || {};
             page.loaded = true;
             page.devSection();

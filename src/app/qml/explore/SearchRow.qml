@@ -1326,7 +1326,8 @@ Item {
             anchors.right: parent.right
             anchors.leftMargin: 4
             anchors.rightMargin: 4
-            spacing: 8
+            // The touch targets of the phone layout hold their own space, and leave none to spare.
+            spacing: Shell.compact ? 0 : 8
 
             SelectionButton {
                 objectName: "exitSelection"
@@ -1337,7 +1338,7 @@ Item {
             }
             PbCheckBox {
                 objectName: "selectAll"
-                visible: !root.multi
+                visible: !root.multi && !Shell.compact   // in the ⋮ menu on phones
                 tristate: true
                 checkState: root.allQuery ? Qt.Checked : (root.selectedCount > 0 ? Qt.PartiallyChecked : Qt.Unchecked)
                 nextCheckState: function () { return checkState; }
