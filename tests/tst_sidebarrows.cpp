@@ -3,6 +3,7 @@
 #include "appcontext.h"
 #include "backend/backend.h"
 #include "backend/jobs/jobservice.h"
+#include "backend/jobs/originalstore.h"
 #include "backend/library/albumservice.h"
 #include "fakehttpserver.h"
 #include "phonescene.h"
@@ -12,6 +13,7 @@
 
 #include <QDir>
 #include <QFontMetricsF>
+#include <QImage>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
@@ -65,6 +67,7 @@ class TstSidebarRows : public QObject
 
     /// The whole sidebar next to an empty page, with 20 pinned albums: more than its list shows.
     struct AlbumSidebar {
+        FakeHttpServer media{[](const FakeRequest &) { return FakeResponse::json(404, "{}"); }}; ///< no image loads
         PhoneScene scene{R"(
             property bool shown: false
             onShownChanged: Library.refresh()
@@ -75,6 +78,9 @@ class TstSidebarRows : public QObject
 
         AlbumSidebar()
         {
+            auto *fetcher = qobject_cast<panbooru::backend::GelbooruFetcher *>(backend().backend->fetcher());
+            fetcher->setTestResolver([](const QString &) { return QList<QHostAddress>(); });
+            fetcher->setTestHostOverride("img4.gelbooru.com", QUrl(media.baseUrl()));
             for (int a = 0; a < 20; ++a) {
                 const QString name = QString("Album %1").arg(a);
                 ids[name] = svc::createAlbum(svc::be(scene.backend()), QJsonObject{{"name", name}})
@@ -542,6 +548,66 @@ private slots:
         QCOMPARE(focused(), name);
         QVERIFY(s.changeAnother());
         QCOMPARE(focused(), name);
+    }
+
+    // G151: a row outlives the changes, but a cover that failed to load is requested again with the
+    // next one, as when the rows were rebuilt.
+    void failedCoverLoadsAfterAChange()
+    {
+        AlbumSidebar s;
+        QVERIFY(s.backend().run(&panbooru::backend::JobService::pauseAll).ok);
+        QTRY_VERIFY(s.list() && s.rowAt(1));
+        const QPointer<QQuickItem> row = s.rowAt(1);
+        const QString item = makeItem(s.backend(), "100", "a.jpg");
+        QVERIFY(svc::addAlbumItem(svc::be(s.backend()), s.ids[row->property("label").toString()],
+                                  QJsonObject{{"itemId", item}}).ok);
+        QTRY_VERIFY_WITH_TIMEOUT(row && row->property("coverFailed").toBool(), 10000);
+
+        // The original arrives.
+        const QString file = "originals/" + item + ".jpg";
+        const QString root = s.backend().backend->paths().root;
+        QVERIFY(QDir().mkpath(root + "/originals"));
+        QImage image(200, 200, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(root + "/" + file));
+        bool ok = false;
+        s.backend().backend->db().runBlocking([&](QSqlDatabase &db) {
+            ok = panbooru::backend::OriginalStore::recordOriginal(db, item, "hash", file, "image/jpeg", 1);
+        });
+        QVERIFY(ok);
+        QVERIFY(s.changeAnother());
+        QCOMPARE(s.rowAt(1), row.data());
+        QTRY_VERIFY(row->property("showsCover").toBool());
+    }
+
+    void coverRetriesOnlyAFailedLoad_data()
+    {
+        QTest::addColumn<bool>("blurred");
+        QTest::newRow("sharp") << false;
+        QTest::newRow("blurred") << true;
+    }
+
+    void coverRetriesOnlyAFailedLoad()
+    {
+        QFETCH(bool, blurred);
+        const QString file = m_dir.filePath(blurred ? "late-blurred.png" : "late-sharp.png");
+        auto *cover = make("import Panbooru\nAlbumCover { width: 25; height: 25; blurred: "
+                           + QByteArray(blurred ? "true" : "false") + "; source: \""
+                           + QUrl::fromLocalFile(file).toEncoded() + "\" }");
+        auto *image = cover->findChild<QQuickItem *>(blurred ? "blurredCover" : "sharpCover");
+        QVERIFY(image);
+        const auto status = [image] { return image->property("status").toInt(); };
+        QTRY_COMPARE(status(), 3); // Image.Error
+        QImage png(50, 50, QImage::Format_RGB32);
+        png.fill(Qt::red);
+        QVERIFY(png.save(file));
+        QVERIFY(QMetaObject::invokeMethod(cover, "retry"));
+        QTRY_COMPARE(status(), 1); // Image.Ready
+        QSignalSpy changes(image, SIGNAL(statusChanged()));
+        QVERIFY(changes.isValid());
+        QVERIFY(QMetaObject::invokeMethod(cover, "retry"));
+        QCOMPARE(changes.count(), 0);
+        QCOMPARE(status(), 1);
     }
 
     // G151: an album pinned while the list is at its top shows there.

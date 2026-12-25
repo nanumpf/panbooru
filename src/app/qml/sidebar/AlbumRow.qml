@@ -34,6 +34,9 @@ FocusScope {
     signal middleClicked()
     signal contextRequested(real x, real y)
 
+    /// Requests a cover that failed to load once more.
+    function retryCover() { coverSlot.retry(); }
+
     height: Math.max(33, Theme.touchTarget)
     width: parent ? parent.width : 200
     activeFocusOnTab: true
