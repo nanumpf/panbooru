@@ -25,9 +25,19 @@ using namespace panbooru;
 
 namespace
 {
+/// Turns a migrated database back into a version-14 one.
+void undoVersion15(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    QVERIFY(q.exec("drop index saved_items_media"));
+    QVERIFY(q.exec("alter table collection_imports drop column safe"));
+    QVERIFY(q.exec("delete from schema_migrations where version = 15"));
+}
+
 /// Turns a migrated database back into a version-13 one.
 void undoVersion14(QSqlDatabase &db)
 {
+    undoVersion15(db);
     QSqlQuery q(db);
     QVERIFY(q.exec("drop index saved_searches_applied"));
     for (const char *table : {"tag_matches", "tag_evidence", "tag_evidence_posts"})
@@ -208,7 +218,7 @@ private slots:
             // A new library has nothing to keep.
             QVERIFY2(store::migrate(db, &err, dir.path()), qPrintable(err));
             QVERIFY(QDir(dir.path()).entryList({"*backup*"}).isEmpty());
-            undoVersion14(db);
+            undoVersion15(db);
 
             // Without room for the copy, nothing is migrated.
             QVERIFY(!store::migrate(db, &err, dir.filePath("missing")));
@@ -368,7 +378,7 @@ private slots:
     void tagSafetyTables()
     {
         TestBackend tb;
-        QCOMPARE(store::latestVersion(), 14);
+        QCOMPARE(store::latestVersion(), 15);
         tb.backend->db().runBlocking([&](QSqlDatabase &db) {
             QSqlQuery q(db);
             QVERIFY(q.exec("insert into tag_safety values ('gelbooru', 'hat', 10, 100, 1)"));
