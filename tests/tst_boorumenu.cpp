@@ -1403,8 +1403,10 @@ private slots:
         auto *page = root->findChild<QQuickItem *>("page");
         QVERIFY(page);
         const QVariantList sections = page->property("sections").toList();
-        QCOMPARE(sections.last().toMap().value("id").toString(), QString("boorus"));
-        QCOMPARE(sections.last().toMap().value("label").toString(), QString("Boorus"));
+        // The last but Image lookup.
+        const QVariantMap section = sections.at(sections.size() - 2).toMap();
+        QCOMPARE(section.value("id").toString(), QString("boorus"));
+        QCOMPARE(section.value("label").toString(), QString("Boorus"));
         // The old keywords still find it; an unrelated word doesn't.
         const auto shown = [page](const QString &query) {
             page->setProperty("query", query);

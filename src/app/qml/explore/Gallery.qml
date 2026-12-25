@@ -511,6 +511,8 @@ Item {
             items.push({ id: "copy-link", label: qsTr("Copy booru link"), icon: "link",
                          shortcut: Shortcuts.label("copy-link") });
         }
+        if (ImageLookup.offers(post))
+            items.push({ id: "find", label: qsTr("Find on Gelbooru"), icon: "search" });
         if (Prefs.developerMode && post.md5)
             items.push({ id: "copy-md5", label: qsTr("Copy MD5"), icon: "hash" });
         if (removable)
@@ -525,7 +527,7 @@ Item {
     function selectionMenu(anchor) {
         const posts = selectedPosts();
         const one = !Selection.selectionQuery(selectionKey) && posts.length === 1 ? posts[0] : null;
-        const items = one ? _menuItems(one).filter(it => ["progress", "source", "copy-link", "copy-md5"].includes(it.id)) : [];
+        const items = one ? _menuItems(one).filter(it => ["progress", "source", "copy-link", "find", "copy-md5"].includes(it.id)) : [];
         items.push({ id: "deselect", label: qsTr("Deselect all"), icon: "x", separator: items.length > 0 });
         _menuPost = one;
         _menuAnchor = anchor;
@@ -578,6 +580,7 @@ Item {
             case "download": root.downloadPost(post); break;
             case "source": root.openSource(post, false); break;
             case "copy-link": root.copyLink(post); break;
+            case "find": ImageLookup.findPost(post); break;
             case "copy-md5": root.copyMd5(post); break;
             case "remove": root.removeRequested([post.id]); break;
             }

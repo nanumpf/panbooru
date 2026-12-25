@@ -22,7 +22,7 @@ constexpr const char *kPage = R"(
 )";
 
 const QStringList kSections{"appearance", "gallery",    "viewer", "playback",  "downloads", "blacklist",
-                            "workspaces", "backup",     "developer", "boorus", "shortcuts"};
+                            "workspaces", "backup",     "developer", "boorus", "image-lookup", "shortcuts"};
 
 class SettingsScene : public PhoneScene
 {

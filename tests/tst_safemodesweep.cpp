@@ -83,6 +83,8 @@ const QHash<QString, QString> kNotSwept{
     {"BooruRegistry::setDefault", "write; replies the booru id"},
     {"BooruSetup::add", "write; replies the booru id"},
     {"BooruSetup::refreshIcon", "write; replies the booru id"},
+    {"ImageLookupService::saveKey", "write; hidden matches are covered by tst_imagelookup"},
+    {"ImageLookupService::removeKey", "write"},
     {"BooruRegistry::setIcon", "write; replies the booru id"},
     {"BlacklistService::lists", "the lists' text (tag names) only, no posts"},
     {"BlacklistService::saveList", "write; replies the list's text"},

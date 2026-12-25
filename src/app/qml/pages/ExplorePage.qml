@@ -599,7 +599,19 @@ Item {
         if (t.id && posts.length > 0)
             QuickAlbum.sync(t.id, ViewerSupport.actIds(posts));
     }
-    onPostsChanged: syncTargetMembers()
+    onPostsChanged: { syncTargetMembers(); showAwaited(); }
+    /// The post an image lookup found opens in the viewer once its view has it.
+    function showAwaited() {
+        const awaited = Shell.awaitedPost;
+        if (!awaited)
+            return;
+        if (awaited.view !== viewId) {
+            Shell.awaitedPost = null; // another view meanwhile
+        } else if (results.indexOf(awaited.id) >= 0) {
+            Shell.awaitedPost = null;
+            Workspace.showPost(awaited.id);
+        }
+    }
     Connections {
         target: QuickAlbum
         function onEpochChanged() { page.syncTargetMembers(); }

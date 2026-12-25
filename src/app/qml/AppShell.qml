@@ -84,7 +84,10 @@ FocusScope {
         else if (Shortcuts.matches(event, "reopen")) Shell.reopenClosed();
         else if (Shortcuts.matches(event, "close")) Shell.closeActive();
         else if (Shortcuts.matches(event, "undo") && Library.removalId) Library.undoRemoval();
-        else if (!(Shell.keyGallery && Shell.keyGallery.actionKey(event))) return;
+        else if (event.matches(StandardKey.Paste) && !Shortcuts.isTextFocused()) {
+            if (!ImageLookup.paste())
+                return;
+        } else if (!(Shell.keyGallery && Shell.keyGallery.actionKey(event))) return;
         event.accepted = true;
     }
 
@@ -192,6 +195,11 @@ FocusScope {
                 anchors.centerIn: parent
                 visible: Workspace.phase === "booting"
             }
+
+            LookupDropZone {
+                anchors.fill: parent
+                enabled: shell.ready && !Shell.viewerCovers
+            }
         }
     }
 
@@ -284,6 +292,8 @@ FocusScope {
         Component.onCompleted: Shell.viewerHost = viewerHost
         Component.onDestruction: if (Shell.viewerHost === viewerHost) Shell.viewerHost = null
     }
+
+    LookupDialog {}
 
     WorkspacePicker {}
 }

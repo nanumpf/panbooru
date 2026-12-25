@@ -22,7 +22,8 @@ Item {
         { id: "backup", label: qsTr("Backup") },
         { id: "shortcuts", label: qsTr("Keyboard shortcuts") },
         { id: "developer", label: qsTr("Developer") },
-        { id: "boorus", label: qsTr("Boorus") }
+        { id: "boorus", label: qsTr("Boorus") },
+        { id: "image-lookup", label: qsTr("Image lookup") }
     ]
     property string activeSection: "appearance"
 
@@ -793,6 +794,17 @@ Item {
                 BoorusSection {
                     readonly property bool sectionHit: parent && parent.parent ? parent.parent.titleHit === true : false
                     visible: sectionHit || page.matches(searchText)
+                }
+            }
+
+            Section {
+                sectionId: "image-lookup"
+                title: qsTr("Image lookup")
+                keywords: "saucenao find on gelbooru reverse image search source api key"
+                ImageLookupSection {
+                    readonly property bool sectionHit: parent && parent.parent ? parent.parent.titleHit === true : false
+                    visible: sectionHit || page.matches(searchText)
+                    onSaved: page.flashSaved()
                 }
             }
         }

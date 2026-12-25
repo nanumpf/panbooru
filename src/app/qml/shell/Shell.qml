@@ -55,6 +55,14 @@ QtObject {
     /** The gallery whose tile is under the pointer (null when none): AppShell sends it the
         favorite / album / download keys, so they reach the hovered tile wherever focus is. */
     property Item keyGallery: null
+    /** A post that opens in the viewer as soon as its new view has loaded it ({view, id}, or null). */
+    property var awaitedPost: null
+    function openFoundPost(id) {
+        const view = Workspace.newPostView(id, false);
+        awaitedPost = view !== "" ? { view: view, id: id } : null;
+        go("explore");
+    }
+
     /** Set by Main.qml to the window; used by the View menu. */
     property var window: null
 
