@@ -191,12 +191,12 @@ private slots:
         body.remove("excludedIds");
         const QString removal = create(*backend, body);
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, removal), QString("succeeded"), 10000);
-        // 1003 was never added; the other 24 are removed (items with no home are purged).
+        // 1003 was never added; the other 24 are removed.
         QCOMPARE(scalar(*backend, "select count(*) from album_items").toInt(), 0);
         QCOMPARE(scalar(*backend, "select added_count from collection_imports where id = '" + removal + "'").toInt(), 24);
-        // The last removal stays held for the global Undo, so exactly one item is still stored.
-        QCOMPARE(scalar(*backend, "select count(*) from saved_items").toInt(), 1);
-        QCOMPARE(scalar(*backend, "select count(*) from removal_memberships").toInt(), 1);
+        // The whole import is one removal, held for the global Undo: every item is still stored.
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items").toInt(), 24);
+        QCOMPARE(scalar(*backend, "select count(*) from removal_memberships").toInt(), 24);
     }
 
     void localSourcesUseTheLibrary()
@@ -1056,6 +1056,52 @@ private slots:
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 0);
     }
 
+    // G116: the same for what else a pass writes: a favorites import's post details and an import's
+    // failure.
+    void otherWritesWaitForTheBackup_data()
+    {
+        QTest::addColumn<bool>("favorites");
+        QTest::newRow("post details") << true;
+        QTest::newRow("failure") << false;
+    }
+    void otherWritesWaitForTheBackup()
+    {
+        QFETCH(bool, favorites);
+        DataDir data;
+        auto backend = data.open();
+        backend->service<CollectionImportService>()->setRequestGapMs(0);
+        QVERIFY(svc::saveSettings(*backend, QJsonObject{{"userId", "42"}, {"apiKey", "SECRETKEY"}}).ok);
+        FakeFetcher *fake = install(*backend, [favorites](const QUrlQuery &q) -> std::optional<QByteArray> {
+            if (!favorites)
+                return QByteArray("no JSON");
+            if (q.queryItemValue("s") != "favorite")
+                return QJsonDocument(QJsonObject{{"post", QJsonArray{gelbooruPost(5000)}}}).toJson();
+            QJsonObject page{{"@attributes", QJsonObject{{"count", 1}}}};
+            if (q.queryItemValue("pid") == "0")
+                page.insert("favorite", QJsonArray{QJsonObject{{"favorite", "5000"}}});
+            return QJsonDocument(page).toJson();
+        });
+        fake->holdIf = [](const QUrlQuery &q) { return q.queryItemValue("s") == "post"; };
+        const QString id = favorites
+            ? svc::importFavorites(*backend, QJsonObject{{"userId", "42"}})
+                  .data.toObject().value("import").toObject().value("id").toString()
+            : create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE(fake->pending.size(), 1);
+        const auto written = [&] {
+            return scalar(*backend, "select (select count(*) from favorite_import_entries where metadata "
+                                    "is not null) + (select count(*) from collection_imports where "
+                                    "state <> 'leased')")
+                .toInt();
+        };
+        backend->setMaintenance(true);
+        fake->flush();
+        QTest::qWait(100);
+        QCOMPARE(written(), 0);
+        backend->setMaintenance(false);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString(favorites ? "succeeded" : "failed"), 10000);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), favorites ? 1 : 0);
+    }
+
     // G119: an import whose claim cannot be stored (the disk is full) leaves the database thread
     // free for everything else.
     void claimThatCannotBeStoredDoesNotBlockTheDatabase()
@@ -1084,6 +1130,8 @@ private slots:
         QSqlDatabase::removeDatabase("g119");
         QTRY_VERIFY_WITH_TIMEOUT(answered, 10000);
         QVERIFY2(inTime, "The database thread did not answer while the claim could not be stored");
+        // The import goes on by itself.
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
     }
 
     // G92: deleting an album is undoable. A page that arrives while the album is gone is not

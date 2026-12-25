@@ -45,18 +45,29 @@ QStringList expireRemovals(QSqlDatabase &db, qint64 now)
 }
 
 QStringList recordHold(QSqlDatabase &db, const QList<HeldMembership> &entries, qint64 now,
-                       const QJsonObject &album)
+                       const QJsonObject &album, const QString &actionId)
 {
-    const QStringList previous = itemIdsOf(db, QStringLiteral("select item_id from removal_memberships"));
-    run(db, QStringLiteral("delete from removal_actions"));
+    const bool extends =
+        !actionId.isEmpty() &&
+        exists(db, QStringLiteral("select 1 from removal_actions where id = ?"), {actionId});
+    QStringList previous;
+    if (!extends) {
+        previous = itemIdsOf(db, QStringLiteral("select item_id from removal_memberships"));
+        run(db, QStringLiteral("delete from removal_actions"));
+    }
     if (!entries.isEmpty() || !album.isEmpty()) {
-        const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        run(db,
-            QStringLiteral("insert into removal_actions (id, removed_at, expires_at, album) "
-                           "values (?, ?, ?, ?)"),
-            {id, now, now + kRemovalHoldMs,
-             album.isEmpty() ? QVariant()
-                             : QVariant(QString::fromUtf8(QJsonDocument(album).toJson(QJsonDocument::Compact)))});
+        const QString id =
+            actionId.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : actionId;
+        if (extends)
+            run(db, QStringLiteral("update removal_actions set expires_at = ? where id = ?"),
+                {now + kRemovalHoldMs, id});
+        else
+            run(db,
+                QStringLiteral("insert into removal_actions (id, removed_at, expires_at, album) "
+                               "values (?, ?, ?, ?)"),
+                {id, now, now + kRemovalHoldMs,
+                 album.isEmpty() ? QVariant()
+                                 : QVariant(QString::fromUtf8(QJsonDocument(album).toJson(QJsonDocument::Compact)))});
         for (const HeldMembership &e : entries) {
             run(db,
                 QStringLiteral("insert or ignore into removal_memberships "
