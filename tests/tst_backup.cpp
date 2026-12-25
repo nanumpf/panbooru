@@ -187,6 +187,35 @@ private slots:
         QCOMPARE(after.value("local/only").toString(), QString("kept"));
     }
 
+#ifdef Q_OS_MACOS
+    // G144: a backup holds the app's own preferences, not those macOS keeps for every app
+    // (languages, text replacements). Only read here: this app never stored any.
+    void backupLeavesOutTheSystemsPreferences()
+    {
+        const QString organization = QCoreApplication::organizationName();
+        const QString name = QCoreApplication::applicationName();
+        const auto restore = qScopeGuard([&] {
+            QCoreApplication::setOrganizationName(organization);
+            QCoreApplication::setApplicationName(name);
+        });
+        QCoreApplication::setOrganizationName("Panbooru-test");
+        QCoreApplication::setApplicationName("Backup-without-preferences");
+        QVERIFY(QSettings().contains("AppleLocale")); // what must not come along is there
+        DataDir source;
+        auto backend = source.open();
+        QTemporaryDir target;
+        const BackupResult r = runBackup(*backend, target.path());
+        QVERIFY2(r.ok, qPrintable(r.error));
+        const QStringList keys =
+            QJsonDocument::fromJson(readFile(r.folder + "/settings.json")).object().keys();
+        QVERIFY2(keys.isEmpty(),
+                 qPrintable(QString("%1 keys of the system's, AppleLocale %2, text replacements %3")
+                                .arg(keys.size())
+                                .arg(keys.contains("AppleLocale"))
+                                .arg(keys.contains("NSUserDictionaryReplacementItems"))));
+    }
+#endif
+
     void restoreRefusesANonEmptyLibrary()
     {
         DataDir source;

@@ -289,11 +289,12 @@ Window {
     };
 
     /// Favorite number `n` with a stored original, favorited and posted later than those before it.
-    static QString storeFavorite(TestBackend &tb, int n, int score = 5)
+    static QString storeFavorite(TestBackend &tb, int n, int score = 5,
+                                 const QString &tag = "solo")
     {
         const QString remoteId = QString::number(100 + n);
         const QString id = svc::addFavorite(svc::be(tb), QJsonObject{
-            {"remoteId", remoteId}, {"tags", QJsonArray{"solo"}}, {"width", 800}, {"height", 600},
+            {"remoteId", remoteId}, {"tags", QJsonArray{tag}}, {"width", 800}, {"height", 600},
             {"rating", "general"}, {"score", score}, {"postedAt", 1.6e12 + n * 60000.0},
             {"fileUrl", "https://img4.gelbooru.com/images/aa/bb/" + remoteId + ".jpg"}})
                                .data.toObject().value("itemId").toString();
@@ -448,6 +449,33 @@ Window {
         QTRY_VERIFY(scene.posts().isEmpty());
         QTRY_VERIFY(!scene.viewer());
         QCOMPARE(scene.view()->property("viewerIndex").toInt(), -1);
+    }
+
+    // G137: the post the heart leads to is one that is shown: moving on skips blurred posts
+    // (docs/features/tag-blacklist.md, "Viewer").
+    void unfavoritingSkipsBlurredPosts()
+    {
+        Scene scene;
+        QStringList ids; // newest first, as the page lists them
+        for (int n = 0; n < 3; ++n)
+            ids.prepend(storeFavorite(scene.tb, n, 5, n == 1 ? "gore" : "solo"));
+        scene.tb.backend->setBlacklist("ws", {{"gore"}, {}});
+        scene.go("favorites", {});
+        QTRY_COMPARE(scene.posts(), ids);
+        QVERIFY(scene.view()->property("posts").toList().at(1).toMap().value("blacklisted").toBool());
+        scene.open(0);
+        QCOMPARE(scene.shownId(), ids[0]);
+        const auto favorite = [&] {
+            QVariant on;
+            QMetaObject::invokeMethod(scene.viewer(), "isFavorite", Q_RETURN_ARG(QVariant, on));
+            return on.toBool();
+        };
+        QTRY_VERIFY(favorite());
+        QTest::keyClick(scene.window(), Qt::Key_W);
+        QTRY_COMPARE(scene.posts(), ids.mid(1));
+        QTRY_VERIFY(scene.viewer() && scene.shownId() != ids[0]);
+        QCOMPARE(scene.shownId(), ids[2]);
+        QVERIFY(!scene.viewer()->property("blurred").toBool());
     }
 
     // G70: the album picker takes the open post out of the album it is viewed in. The viewer stays
@@ -778,6 +806,46 @@ Window {
             QTest::keyClick(scene.window(), Qt::Key_Escape);
             QTRY_VERIFY(!nameField());
         }
+    }
+
+    // G135: a name being typed survives a change of another album (an import filling it, say).
+    void renameSurvivesAnotherAlbumsChange()
+    {
+        TestBackend tb;
+        QStringList ids;
+        for (const char *name : {"Cats", "Dogs"})
+            ids << svc::createAlbum(svc::be(tb), QJsonObject{{"name", name}})
+                       .data.toObject().value("id").toString();
+        const QString item = storeFavorite(tb, 0);
+        PagesScene scene(tb, "albums");
+        QTRY_COMPARE(scene.page()->property("albums").toList().size(), 2);
+        scene.window()->grabWindow(); // the cards are in place
+        const auto field = [&] {
+            return scene.find([](QQuickItem *i) {
+                return i->inherits("QQuickTextField") && i->property("maximumLength").toInt() == 80;
+            });
+        };
+        scene.page()->setProperty("renameId", ids[0]); // what Rename in the card's menu does
+        QTRY_VERIFY(field() && field()->hasActiveFocus());
+        for (const char key : {'l', 'i', 'o', 'n', 's'})
+            QTest::keyClick(scene.window(), key);
+        QCOMPARE(field()->property("text").toString(), "lions");
+
+        auto *albums = qmlEngine(scene.page())
+                           ->singletonInstance<AlbumsController *>("Panbooru", "AlbumsController");
+        QVERIFY(albums);
+        QSignalSpy changed(albums, &AlbumsController::contentChanged);
+        QVERIFY(svc::addAlbumItem(svc::be(tb), ids[1], QJsonObject{{"itemId", item}}).ok);
+        QTRY_VERIFY(!changed.isEmpty());
+        // The page asked for the albums before this does: it has them by now.
+        QVERIFY(await([&](auto cb) { albums->loadPage(cb); }).ok);
+        QCoreApplication::processEvents();
+        QVERIFY2(field(), "the rename was closed");
+        QCOMPARE(field()->property("text").toString(), "lions");
+        QVERIFY(field()->hasActiveFocus());
+        QTest::keyClick(scene.window(), Qt::Key_Return);
+        QTRY_COMPARE(sqlValue(tb, "select name from albums where id = '" + ids[0] + "'").toString(),
+                     "lions");
     }
 
     // G86: a new saved search leaves the Saved searches grid where it was scrolled to.
