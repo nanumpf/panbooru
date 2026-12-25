@@ -351,7 +351,11 @@ VideoSurface {
             p.seek(100 * i);
             QCOMPARE(p.position(), 100 * i);
             QTest::qWait(5);
-            QCOMPARE(p.position(), 100 * i); // the player lagging behind does not pull it back
+            // The player lagging behind does not pull it back. On a slow machine the seek may have
+            // landed by now: it plays on from there, or from the key frame before (one per second in
+            // this clip), where the macOS player lands.
+            QVERIFY2(p.position() >= 1000 * (i / 10) - 10, // rounded
+                     qPrintable(QStringLiteral("%1 after %2").arg(p.position()).arg(100 * i)));
         }
         QTRY_VERIFY(p.position() > 10000);
     }

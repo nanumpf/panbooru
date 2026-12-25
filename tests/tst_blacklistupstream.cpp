@@ -9,6 +9,7 @@
 #include "exploresearch.h"
 #include "fakehttpserver.h"
 #include "jobsfakes.h"
+#include "selectioncontroller.h"
 #include "sourcecontroller.h"
 #include "svccall.h"
 #include "workspacecontroller.h"
@@ -575,6 +576,82 @@ private slots:
         });
         QVERIFY(stored.isNull());
     }
+
+    // G98: "All 45 matching posts selected" in a view whose blacklist is off means those 45: the
+    // whole search is added as the view shows it, not as the current list would leave it.
+    void wholeSearchOfABlacklistOffViewIsTakenAsShown()
+    {
+        Fixture fx;
+        QVERIFY(fx.openWorkspace());
+        fx.setBlacklist(list({"gore"}));
+        fx.run("cat");
+        QVERIFY(fx.waitIdle());
+        fx.search.toggleBlacklist(fx.workspace.activeId());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.lastTags(), QString("cat"));
+        QCOMPARE(int(fx.search.total()), 45);
+
+        QVERIFY(svc::pauseJobs(*fx.tb.backend).ok); // no media host here: originals stay queued
+        // Select all, then Favorite, as Gallery.qml does.
+        SelectionController selection;
+        QStringList loaded;
+        for (const QVariant &post : fx.search.posts())
+            loaded << post.toMap().value("id").toString();
+        const QString key = fx.workspace.activeId();
+        selection.selectLoaded(key, loaded, fx.search.scopeOf(fx.workspace.activeViewMap()));
+        const QVariantMap body =
+            selection.importRequest(key, {{"operation", "add"}, {"destination", "favorite"}}).toMap();
+        const Result created =
+            svc::createImport(*fx.tb.backend, QJsonObject::fromVariantMap(body));
+        QVERIFY2(created.ok, qPrintable(created.message));
+        const QString id = created.data.toObject().value("import").toObject().value("id").toString();
+        QTRY_COMPARE_WITH_TIMEOUT(svc::getImport(*fx.tb.backend, id).data.toObject()
+                                      .value("import").toObject().value("state").toString(),
+                                  QString("succeeded"), 10000);
+        QCOMPARE(fx.lastTags(), QString("cat"));
+        QCOMPARE(jobstest::scalar(*fx.tb.backend, "select count(*) from favorites").toInt(), 45);
+    }
+
+    // G165: "Open post N" asks for that one post, so the blacklist does not leave it out
+    // (docs/features/tag-blacklist.md, "Viewer": a post opened by id is one the blacklist can match).
+    // It is marked, so the page blurs it, when the blacklist does match it.
+    void aPostOpenedByIdIsNotLeftOut_data()
+    {
+        QTest::addColumn<bool>("marked");
+        QTest::newRow("matched") << true;
+        QTest::newRow("not matched") << false;
+    }
+    void aPostOpenedByIdIsNotLeftOut()
+    {
+        QFETCH(bool, marked);
+        const QString tag = marked ? samplePost().value("tags").toString().split(' ').first()
+                                   : QStringLiteral("gore");
+        QVERIFY(!tag.isEmpty());
+        Fixture fx;
+        FakeHttpServer server([tag](const FakeRequest &r) {
+            const QStringList tags = tagsOf(r).split(' ');
+            const bool found = tags.contains("id:1000001") && !tags.contains("-" + tag);
+            return FakeResponse::json(200, gelbooruPage(0, found ? 1 : 0));
+        });
+        auto *f = qobject_cast<GelbooruFetcher *>(fx.tb.backend->fetcher());
+        f->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        QVERIFY(fx.openWorkspace());
+        fx.setBlacklist(list({tag}));
+
+        const QString id = fx.workspace.newPostView("1000001");
+        const QVariantMap view = fx.workspace.viewById(id);
+        fx.search.load(id, view.value("query").toString(), fx.search.filtersOf(view));
+        QVERIFY(fx.waitIdle());
+        QVERIFY(!server.requests().isEmpty());
+        QVERIFY2(fx.search.posts().size() == 1,
+                 qPrintable("no post for " + tagsOf(server.requests().last())));
+        QCOMPARE(fx.search.posts().first().toMap().value("id").toString(), QString("1000001"));
+        QCOMPARE(fx.search.posts().first().toMap().value("blacklisted").toBool(), marked);
+        // The same when the view is shown again from its stored posts.
+        QVERIFY(fx.search.adopt(id));
+        QCOMPARE(fx.search.posts().first().toMap().value("blacklisted").toBool(), marked);
+    }
+
 };
 
 QTEST_MAIN(TstBlacklistUpstream)

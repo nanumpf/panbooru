@@ -148,8 +148,12 @@ Popup {
         close();
     }
 
-    // Android Back closes it (Escape already does through Keys).
-    onOpened: if (Shell.touch) Layers.push(root, () => root.closeExplicit())
+    // Android Back and the mouse's Back button close it (Escape already does through Keys).
+    onOpened: if (layer) Layers.push(root, () => root.closeExplicit())
+    /** Off for one that is not opened by the user, such as a card shown on hover. */
+    property bool layer: true
+    // A page that goes away with it open sends no `closed`.
+    Component.onDestruction: Layers.remove(root)
 
     onClosed: {
         _leaving = false;

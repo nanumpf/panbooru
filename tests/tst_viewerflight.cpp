@@ -303,8 +303,12 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(phase() == QLatin1String("enter") && t() > 0, 2000);
         QElapsedTimer timer;
         timer.start();
-        QTRY_COMPARE_WITH_TIMEOUT(t(), 1.0, 3000);
-        QVERIFY2(timer.elapsed() <= 470, qPrintable(QString::number(timer.elapsed())));
+        // Looks after every event: QTRY_* looks only every so often, which adds up to 50 ms.
+        while (t() != 1.0 && timer.elapsed() < 3000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 100);
+        const qint64 took = timer.elapsed();
+        QCOMPARE(t(), 1.0);
+        QVERIFY2(took <= 470, qPrintable(QString::number(took)));
     }
 
     void closeDuringOpenTurnsAround()
@@ -430,8 +434,11 @@ private slots:
         timer.start();
         letGo(-450, 1, velocity);
         QVERIFY(m_host->property("sliding").toBool());
-        QTRY_COMPARE_WITH_TIMEOUT(m_host->property("moved").toInt(), 3, 3000);
+        // Looks after every event: QTRY_* looks only every so often, which adds up to 50 ms.
+        while (m_host->property("moved").toInt() != 3 && timer.elapsed() < 3000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 100);
         const qint64 took = timer.elapsed();
+        QCOMPARE(m_host->property("moved").toInt(), 3);
         QVERIFY2(took >= least && took <= most, qPrintable(QString::number(took)));
     }
     void swipeLandingFollowsTheFingers_data()
@@ -607,16 +614,34 @@ private slots:
     void quickSwipesAllCount()
     {
         QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
+        // By hand, frame by frame and with the times of the events given: by the clock, the slide has
+        // landed or the swipe is no flick any more on a slow machine.
+        QObject *slide = nullptr;
+        QObject *tracker = nullptr;
         letGo(-450, 1, -0.2);
-        QTRY_VERIFY_WITH_TIMEOUT(where(3) < 600, 1000);
-        wheel(Qt::ScrollBegin, 0);
-        QTest::qWait(10);
-        wheel(Qt::ScrollUpdate, -40);
-        QTest::qWait(10);
-        wheel(Qt::ScrollUpdate, -40);
+        for (QObject *o : m_host->findChildren<QObject *>()) {
+            if (o->inherits("SpringValue") && o->property("running").toBool()
+                && o->property("value").toDouble() == -450)
+                slide = o;
+            else if (o->inherits("SwipeTracker"))
+                tracker = o;
+        }
+        QVERIFY(slide && tracker);
+        for (int i = 0; i < 60 && where(3) >= 600; ++i)
+            QMetaObject::invokeMethod(slide, "advance", Q_ARG(double, 0.016));
+        QVERIFY(where(3) < 600);
+        double time = double(QDateTime::currentMSecsSinceEpoch());
+        const auto fingers = [&](Qt::ScrollPhase phase, double dx) {
+            QMetaObject::invokeMethod(tracker, "feed", Q_ARG(int, int(phase)), Q_ARG(double, dx),
+                                      Q_ARG(double, 0.0), Q_ARG(bool, true), Q_ARG(double, time));
+            time += 10;
+        };
+        fingers(Qt::ScrollBegin, 0);
+        fingers(Qt::ScrollUpdate, -40);
+        fingers(Qt::ScrollUpdate, -40);
         const double at = where(3);
         QVERIFY(at > 0); // the first post is still on screen, left of the second
-        wheel(Qt::ScrollEnd, 0);
+        fingers(Qt::ScrollEnd, 0);
         QCOMPARE(where(3), at);
         QCOMPARE(previewed("swipePrevious"), QStringLiteral("g2"));
         QTRY_COMPARE_WITH_TIMEOUT(m_host->property("moved").toInt(), 4, 3000);

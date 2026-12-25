@@ -2,15 +2,23 @@
 
 #include <QtGlobal>
 
-// macOS: reducedmotion_mac.mm.
-#ifndef Q_OS_MACOS
 namespace panbooru::app
 {
 
-bool systemReducedMotion()
+#ifdef Q_OS_MACOS
+bool platformReducedMotion(); // reducedmotion_mac.mm
+#else
+static bool platformReducedMotion()
 {
     return false;
 }
+#endif
+
+bool systemReducedMotion()
+{
+    bool set = false;
+    const int value = qEnvironmentVariableIntValue("PANBOORU_REDUCED_MOTION", &set);
+    return set ? value != 0 : platformReducedMotion();
+}
 
 } // namespace panbooru::app
-#endif

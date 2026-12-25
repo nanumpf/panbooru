@@ -273,10 +273,13 @@ void BlacklistController::lookupCategories(const QString &text)
                          m_inFlight.remove(n);
                      if (!r.ok)
                          return; // offline or limited: tags keep the general color
+                     const QJsonObject data = r.data.toObject();
+                     // Those whose request failed are asked again with the next edit.
+                     const QJsonArray unanswered = data.value(QStringLiteral("unanswered")).toArray();
                      for (const QString &n : names)
-                         m_looked.insert(n);
-                     for (const QJsonValue &v :
-                          r.data.toObject().value(QStringLiteral("tags")).toArray()) {
+                         if (!unanswered.contains(n))
+                             m_looked.insert(n);
+                     for (const QJsonValue &v : data.value(QStringLiteral("tags")).toArray()) {
                          const QJsonObject t = v.toObject();
                          m_categories.insert(t.value(QStringLiteral("name")).toString().toLower(),
                                              t.value(QStringLiteral("category")).toString());

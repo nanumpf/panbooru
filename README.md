@@ -33,9 +33,11 @@ cmake --build --preset dev
 ctest --preset dev
 ```
 
+`tools/dev/check` runs all three and shows the progress at http://localhost:8766.
+
 ```bash
-./build/dev/src/app/panbooru        # Linux
-open build/dev/src/app/panbooru.app # macOS
+./build/dev/src/app/panbooru                       # Linux
+open build/dev/src/app/bundle.noindex/panbooru.app # macOS
 ```
 
 Those are debug builds. For daily use, `tools/dev/release` makes an optimized build and, on macOS,

@@ -236,6 +236,13 @@ void AlbumsController::removeItem(const QString &albumId, const QString &itemId,
     removeItem(albumId, itemId, library::jsDone(this, callback));
 }
 
+void AlbumsController::takeBackItem(const QString &albumId, const QString &itemId,
+                                    const QJSValue &callback)
+{
+    albumService()->takeBackAlbumItem(albumId, itemId,
+                                      replyOn(this, library::jsDone(this, callback)));
+}
+
 void AlbumsController::addPosts(const QString &target, const QVariantList &posts,
                                 std::function<void(int, int)> done)
 {
@@ -310,7 +317,8 @@ void AlbumsController::importIntoNewAlbum(const QString &name, const QVariantMap
                                 done(r);
                                 return;
                             }
-                            remove(albumId, [done, r](const Result &) { done(r); });
+                            albumService()->discardAlbum(
+                                albumId, replyOn(this, [done, r](const Result &) { done(r); }));
                         }));
     });
 }

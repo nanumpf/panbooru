@@ -33,7 +33,7 @@ QString malformedGroupExplanation();
 /// The explanation shown instead of results for a meta-tag whose value local search cannot read
 /// (`score:abc`, `rating:x`, `md5:zz`).
 QString malformedValueExplanation(const QString &term);
-/// True when the query contains parentheses, `or`, or a meta-tag local search has no data for
+/// True when the query contains grouping parentheses (core::isGroupingTerm), `or`, or a meta-tag local search has no data for
 /// (`date:`, `user:`, `sort:` ...; see core::isLocalQueryMetaKey).
 bool unsupportedQuery(const QString &query);
 

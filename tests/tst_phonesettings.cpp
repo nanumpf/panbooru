@@ -21,6 +21,9 @@ constexpr const char *kPage = R"(
     function closeTop() { return Layers.closeTop(); }
     function open(id) { page.params = { section: id }; }
     function pref(key) { return String(Prefs.get(key, "")); }
+    function bind(id, key) { Shortcuts.set(id, { key: key }); }
+    function unbind(id) { Shortcuts.clear(id); }
+    function rebind(id) { Shortcuts.reset(id); }
     function name(text) { Workspace.createWorkspace(text, false); }
     SettingsPage { id: page; anchors.fill: parent }
 )";
@@ -56,6 +59,28 @@ public:
                 item->setProperty("text", text);
         });
         settle();
+    }
+    /// `bind`, `unbind` or `rebind` (Settings' Clear and Reset) for the shortcut `id`.
+    void shortcut(const char *function, const QString &id, const QString &key = {})
+    {
+        if (key.isEmpty())
+            QMetaObject::invokeMethod(window(), function, Q_ARG(QVariant, id));
+        else
+            QMetaObject::invokeMethod(window(), function, Q_ARG(QVariant, id), Q_ARG(QVariant, key));
+    }
+    /// The shown texts of the row of the shortcut `id`, its buttons included.
+    QStringList shortcutTexts(const QString &id) const
+    {
+        QStringList out;
+        walk(page(), [&](QQuickItem *row) {
+            if (row->property("shortcutId").toString() != id)
+                return;
+            walk(row, [&](QQuickItem *item) {
+                if (item->inherits("QQuickText"))
+                    out << item->property("text").toString();
+            });
+        });
+        return out;
     }
     /// The visible sections' ids.
     QStringList shown() const
@@ -190,6 +215,11 @@ private slots:
         scene.open("viewer");
         QVERIFY(field());
         QCOMPARE(field()->property("text").toString(), "1920");
+        QTRY_VERIFY([&] { // the section has slid in
+            const QPointF at = PhoneScene::center(field());
+            QTest::qWait(60);
+            return PhoneScene::center(field()) == at;
+        }());
         scene.tap(field());
         QTRY_VERIFY(field()->hasActiveFocus());
         QVERIFY(QMetaObject::invokeMethod(field(), "selectAll"));
@@ -253,6 +283,44 @@ private slots:
             return out.toString();
         };
         QTRY_COMPARE(saved(), "1440");
+    }
+
+    // G132: a row under Keyboard shortcuts shows the keys the action has now, on the compiled-in
+    // QML too (as a release build runs it).
+    void shortcutRowFollowsAChange()
+    {
+        SettingsScene scene;
+        const auto restore = qScopeGuard([&] { scene.shortcut("rebind", "favorite"); });
+        scene.open("shortcuts");
+        QVERIFY(scene.shortcutTexts("favorite").contains("W"));
+        QVERIFY(scene.shortcutTexts("favorite").contains("Clear"));
+        scene.shortcut("bind", "favorite", "g");
+        QTRY_VERIFY2_WITH_TIMEOUT(scene.shortcutTexts("favorite").contains("G"),
+                                  qPrintable(scene.shortcutTexts("favorite").join(" | ")), 2000);
+        QVERIFY(!scene.shortcutTexts("favorite").contains("W"));
+        scene.shortcut("unbind", "favorite");
+        QTRY_VERIFY2_WITH_TIMEOUT(scene.shortcutTexts("favorite").contains("Unassigned"),
+                                  qPrintable(scene.shortcutTexts("favorite").join(" | ")), 2000);
+        QVERIFY(!scene.shortcutTexts("favorite").contains("Clear"));
+    }
+
+    // G141: Reset shows as soon as a shortcut is no longer the default one, and goes with it.
+    void resetShowsForAChangedShortcut()
+    {
+        SettingsScene scene;
+        const auto restore = qScopeGuard([&] { scene.shortcut("rebind", "favorite"); });
+        scene.open("shortcuts");
+        const auto reset = [&] { return scene.shortcutTexts("favorite").contains("Reset"); };
+        QVERIFY(!scene.shortcutTexts("favorite").isEmpty());
+        QVERIFY(!reset());
+        for (int round = 0; round < 2; ++round) {
+            scene.shortcut("bind", "favorite", "g");
+            QTRY_VERIFY2_WITH_TIMEOUT(reset(), "no Reset after a change", 2000);
+            scene.shortcut("rebind", "favorite");
+            QTRY_VERIFY_WITH_TIMEOUT(!reset(), 2000);
+        }
+        scene.shortcut("unbind", "favorite");
+        QTRY_VERIFY2_WITH_TIMEOUT(reset(), "no Reset after Clear", 2000);
     }
 
     void paramsOpenSection()

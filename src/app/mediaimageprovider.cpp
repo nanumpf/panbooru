@@ -92,6 +92,9 @@ Parsed parse(const QString &id)
     } else if (path.startsWith(QLatin1String("library/originals/"))) {
         p.ref = MediaRef::item(path.mid(18));
         p.ok = path.size() > 18;
+    } else if (path.startsWith(QLatin1String("library/cover-previews/"))) {
+        p.ref = MediaRef::cover(path.mid(23));
+        p.ok = path.size() > 23;
     }
     for (const QString &part : query.split(QLatin1Char('&'), Qt::SkipEmptyParts))
         if (part.startsWith(QLatin1String("recipe=")))

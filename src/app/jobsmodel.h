@@ -61,6 +61,9 @@ public:
     Q_INVOKABLE void dismiss(const QString &id) { act(id, QStringLiteral("dismiss")); }
     /// Also tells the task logic that the disappearance is not a completion.
     Q_INVOKABLE void cancel(const QString &id);
+    /// Tells the task logic that import `id` is ended by something else than its Cancel (undoing
+    /// its removal), so its disappearance is not a completion either.
+    Q_INVOKABLE void noteImportEnded(const QString &id) { m_logic.noteCancelled(id); }
     /// `action` is "retry" or "dismiss"; applies to every failed original download.
     Q_INVOKABLE void actOnFailed(const QString &action);
     /// `action` ("retry" | "dismiss") on each of `ids` (a group of failed originals).

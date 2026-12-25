@@ -105,6 +105,14 @@ SaveResult saveFavorite(QSqlDatabase &db, const PostMetadata &metadata, qint64 n
 SaveResult saveAlbumMembership(QSqlDatabase &db, const PostMetadata &metadata, const QString &albumId,
                                qint64 now);
 
+/// The user saved an item again whose original download was cancelled, dismissed or failed: queues
+/// it afresh, from `fileUrl`, the file of the copy being saved (the same file can come from another
+/// booru; empty: from where it was asked for last). A download still waiting for another copy takes
+/// this one instead, a running one only if it fails. No change when the original is stored. The
+/// saves above leave an ended download alone: only call this for a save
+/// the user asked for.
+void restartOriginal(QSqlDatabase &db, const QString &itemId, const QString &fileUrl);
+
 /// Ensures the item row and the original job without adding any membership (importers).
 SaveResult ensureSavedItem(QSqlDatabase &db, const PostMetadata &metadata, qint64 now);
 
@@ -118,8 +126,10 @@ struct MembershipRemoval {
 /// one). Items left in no favorite/album are purged and their now-unreferenced media rows deleted;
 /// the relative paths of the files to delete are returned in `releasedPaths` (relative to
 /// DataPaths::root; pass them to `releaseFiles`), the items that had their membership in
-/// `removedItems`. Returns false when nothing matched.
+/// `removedItems`. Calls with the same `actionId` are one removal (recordHold). Returns false when
+/// nothing matched or nothing could be stored (the memberships are still there then).
 bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removals, qint64 now,
-                       QStringList *releasedPaths, QStringList *removedItems = nullptr);
+                       QStringList *releasedPaths, QStringList *removedItems = nullptr,
+                       const QString &actionId = {});
 
 } // namespace panbooru::backend::library

@@ -198,7 +198,7 @@ ALTER TABLE saved_searches ADD COLUMN cover_unsafe integer not null default 0;
 
 // Version 3: remote media refs. QML holds opaque "r:<hash>" refs for unsaved posts; the backend
 // keeps the upstream URL behind each one here so refs in stored checkpoints resolve after a
-// restart. Rows not seen for 90 days are pruned at startup.
+// restart. Rows not seen for 90 days are pruned at startup, except those a stored checkpoint uses.
 const char *const kV3 = R"SQL(
 CREATE TABLE remote_media (
 	ref text primary key,
@@ -407,6 +407,22 @@ WHERE source_kind IN ('gelbooru', 'saved-search')
 	AND media LIKE '%"Animated images"%' AND media LIKE '%"Videos"%' AND media NOT LIKE '%"Images"%';
 )SQL";
 
+// v17: a remove import whose undo a newer removal replaced keeps none: what it still removes can't
+// be undone, also once the newer removal is over.
+const char *const kV17 = R"SQL(
+ALTER TABLE collection_imports ADD COLUMN undo_lost integer not null default 0;
+)SQL";
+
+// v18: what the posts on a saved search's cover are tagged with, so that their stored previews can be
+// checked against the blacklist: {"<post key>": {"tags": [...], "rating": "..."}}. Imports that add
+// posts keep adding everything, as when they were queued: one queued in a safe workspace now only
+// adds General posts, whose pages are others. The ended ones too: they tell which failures a newer
+// import replaced.
+const char *const kV18 = R"SQL(
+ALTER TABLE saved_searches ADD COLUMN cover_tags text;
+UPDATE collection_imports SET safe = 0 WHERE operation = 'add';
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -426,6 +442,8 @@ const QList<Migration> &all()
         {14, QString::fromUtf8(kV14)},
         {15, QString::fromUtf8(kV15)},
         {16, QString::fromUtf8(kV16)},
+        {17, QString::fromUtf8(kV17)},
+        {18, QString::fromUtf8(kV18)},
     };
     return list;
 }

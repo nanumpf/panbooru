@@ -1,6 +1,7 @@
 #include "backend/library/saved.h"
 
 #include "backend/library/collectionsql.h"
+#include "backend/library/sqlutil.h"
 
 #include <QJsonDocument>
 #include <QSqlRecord>
@@ -14,7 +15,7 @@ namespace
 const char *const kSelect =
     "select id, name, type, query, rating, media, sort, posted_from, posted_to, created_at, "
     "updated_at, cover_saved, cover_primary, cover_support_1, cover_support_2, cover_support_3, "
-    "cover_auto_stopped, cover_unsafe, booru, multi, left_out from saved_searches";
+    "cover_auto_stopped, cover_unsafe, booru, multi, left_out, cover_tags from saved_searches";
 
 /// Empty strings must bind as '' (a null QString binds as SQL NULL).
 QString text(const QString &value)
@@ -58,7 +59,33 @@ QString leftOutColumn(const AppliedSearch &applied)
     return text(left.join(QLatin1Char(',')));
 }
 
-QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q, bool safe)
+/// The `cover_tags` column (null in rows from before it).
+QHash<QString, CoverPost> coverPosts(const QString &stored)
+{
+    QHash<QString, CoverPost> posts;
+    const QJsonObject object = QJsonDocument::fromJson(stored.toUtf8()).object();
+    for (auto it = object.begin(); it != object.end(); ++it) {
+        const QJsonObject post = it->toObject();
+        CoverPost entry;
+        for (const QJsonValue &tag : post.value("tags").toArray())
+            entry.tags.append(tag.toString());
+        entry.rating = post.value("rating").toString();
+        posts.insert(it.key(), entry);
+    }
+    return posts;
+}
+
+QString coverPostsJson(const QHash<QString, CoverPost> &posts)
+{
+    QJsonObject object;
+    for (auto it = posts.begin(); it != posts.end(); ++it)
+        object.insert(it.key(),
+                      QJsonObject{{"tags", toArray(it->tags)}, {"rating", it->rating}});
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
+
+QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q, bool safe,
+                    const core::BlacklistList &blacklist)
 {
     const QStringList rating = readStoredList(q.value(4).toString(), ratingChoices());
     const QStringList media = readStoredList(q.value(5).toString(), mediaChoices());
@@ -77,7 +104,10 @@ QJsonObject present(QSqlDatabase &db, const DataPaths &paths, const QSqlQuery &q
     for (const QString &slot : cover.slotIds)
         if (!slot.isNull())
             stored.append(slot);
-    const CoverContext context = buildCoverContext(db, paths, stored, {});
+    CoverContext context = buildCoverContext(db, paths, stored, {}, blacklist,
+                                             coverPosts(q.value(21).toString()));
+    if (safe)
+        context.previews.clear(); // a gone post's rating is gone too
     const QString postedFrom = q.value(7).toString();
     const QString postedTo = q.value(8).toString();
     const QString booru = core::booruOrGelbooru(q.value(18).toString());
@@ -146,7 +176,8 @@ Result notFound()
 } // namespace
 
 QJsonArray listSavedSearches(QSqlDatabase &db, const DataPaths &paths, const QString &q,
-                             const QString &type, bool safe)
+                             const QString &type, bool safe,
+                             const core::BlacklistList &blacklist)
 {
     releaseUnreferencedCoverPreviews(db, paths);
     QSqlQuery rows = exec(db, QString::fromLatin1(kSelect) +
@@ -158,18 +189,19 @@ QJsonArray listSavedSearches(QSqlDatabase &db, const DataPaths &paths, const QSt
             continue;
         if (!needle.isEmpty() && !rows.value(1).toString().toLower().contains(needle))
             continue;
-        out.append(present(db, paths, rows, safe));
+        out.append(present(db, paths, rows, safe, blacklist));
     }
     return out;
 }
 
 std::optional<QJsonObject> readSavedSearch(QSqlDatabase &db, const DataPaths &paths,
-                                           const QString &id, bool safe)
+                                           const QString &id, bool safe,
+                                           const core::BlacklistList &blacklist)
 {
     QSqlQuery q = exec(db, QString::fromLatin1(kSelect) + " where id = ?", {id});
     if (!q.next())
         return std::nullopt;
-    return present(db, paths, q, safe);
+    return present(db, paths, q, safe, blacklist);
 }
 
 std::optional<CoverColumns> savedSearchCover(QSqlDatabase &db, const QString &id)
@@ -181,16 +213,17 @@ std::optional<CoverColumns> savedSearchCover(QSqlDatabase &db, const QString &id
 }
 
 Result matchSavedSearch(QSqlDatabase &db, const DataPaths &paths, const AppliedSearch &applied,
-                        bool safe)
+                        bool safe, const core::BlacklistList &blacklist)
 {
     QSqlQuery q = findApplied(db, applied);
     if (!q.next())
         return Result::success(QJsonValue(QJsonValue::Null));
-    return Result::success(present(db, paths, q, safe));
+    return Result::success(present(db, paths, q, safe, blacklist));
 }
 
 Result createSavedSearch(QSqlDatabase &db, const DataPaths &paths, const AppliedSearch &applied,
-                         const QString &type, const QString &nameIn, qint64 now, bool safe)
+                         const QString &type, const QString &nameIn, qint64 now, bool safe,
+                         const core::BlacklistList &blacklist)
 {
     QString name = nameIn;
     if (name.isNull())
@@ -218,16 +251,17 @@ Result createSavedSearch(QSqlDatabase &db, const DataPaths &paths, const Applied
         QSqlQuery match = findApplied(db, applied);
         if (match.next())
             return conflict(match.value(0).toString());
-        return Result::internal("Saved search was not stored");
+        return Result::notStored();
     }
-    const auto saved = readSavedSearch(db, paths, id, safe);
+    const auto saved = readSavedSearch(db, paths, id, safe, blacklist);
     if (!saved)
-        return Result::internal("Saved search was not stored");
+        return Result::notStored();
     return Result::success(*saved);
 }
 
 Result updateSavedSearch(QSqlDatabase &db, const DataPaths &paths, const QString &id,
-                         const QString &nameIn, const QString &typeIn, qint64 now, bool safe)
+                         const QString &nameIn, const QString &typeIn, qint64 now, bool safe,
+                         const core::BlacklistList &blacklist)
 {
     QSqlQuery current = exec(db, "select name, type from saved_searches where id = ?", {id});
     if (!current.next())
@@ -242,15 +276,18 @@ Result updateSavedSearch(QSqlDatabase &db, const DataPaths &paths, const QString
         name = trimmed;
     }
     const QString type = typeIn.isEmpty() ? current.value(1).toString() : typeIn;
-    exec(db, "update saved_searches set name = ?, type = ?, updated_at = ? where id = ?",
-         {name, type, now, id});
-    const auto saved = readSavedSearch(db, paths, id, safe);
+    if (failed(exec(db, "update saved_searches set name = ?, type = ?, updated_at = ? where id = ?",
+                    {name, type, now, id})))
+        return Result::notStored();
+    const auto saved = readSavedSearch(db, paths, id, safe, blacklist);
     return saved ? Result::success(*saved) : notFound();
 }
 
 Result deleteSavedSearch(QSqlDatabase &db, const DataPaths &paths, const QString &id)
 {
     QSqlQuery q = exec(db, "delete from saved_searches where id = ?", {id});
+    if (failed(q))
+        return Result::notStored();
     if (q.numRowsAffected() <= 0)
         return notFound();
     releaseUnreferencedCoverPreviews(db, paths);
@@ -259,13 +296,31 @@ Result deleteSavedSearch(QSqlDatabase &db, const DataPaths &paths, const QString
 
 Result saveSavedSearchCover(QSqlDatabase &db, const DataPaths &paths, const QString &id,
                             const std::array<QString, 4> &slotIds, qint64 now, bool coverUnsafe,
-                            bool safe)
+                            bool safe, const core::BlacklistList &blacklist,
+                            const QHash<QString, CoverPost> &posts)
 {
-    if (!exec(db, "select 1 from saved_searches where id = ?", {id}).next())
+    QSqlQuery current = exec(db, "select cover_tags from saved_searches where id = ?", {id});
+    if (!current.next())
         return notFound();
-    writeManualCover(db, CoverTable::SavedSearches, id, slotIds, now);
-    exec(db, "update saved_searches set cover_unsafe = ? where id = ?", {coverUnsafe ? 1 : 0, id});
-    const auto saved = readSavedSearch(db, paths, id, safe);
+    // A slot kept from before has no post here: what was stored for it stays.
+    const QHash<QString, CoverPost> before = coverPosts(current.value(0).toString());
+    current.finish();
+    QHash<QString, CoverPost> kept;
+    for (const QString &slot : slotIds) {
+        if (posts.contains(slot))
+            kept.insert(slot, posts.value(slot));
+        else if (before.contains(slot))
+            kept.insert(slot, before.value(slot));
+    }
+    {
+        library::Transaction tx(db);
+        if (!writeManualCover(db, CoverTable::SavedSearches, id, slotIds, now) ||
+            failed(exec(db, "update saved_searches set cover_unsafe = ?, cover_tags = ? where id = ?",
+                        {coverUnsafe ? 1 : 0, coverPostsJson(kept), id})) ||
+            !tx.commit())
+            return Result::notStored();
+    }
+    const auto saved = readSavedSearch(db, paths, id, safe, blacklist);
     return saved ? Result::success(*saved) : notFound();
 }
 

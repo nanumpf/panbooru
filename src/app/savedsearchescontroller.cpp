@@ -57,7 +57,8 @@ void SavedSearchesController::backendChanged()
 {
     if (backend::Backend *be = appBackend())
         connect(be, &backend::Backend::changed, this, [this](const QString &kind) {
-            if (kind == QLatin1String("saved"))
+            // "blacklist": covers mark blacklisted faces with the current list.
+            if (kind == QLatin1String("saved") || kind == QLatin1String("blacklist"))
                 m_debounce.start();
         });
 }
@@ -139,18 +140,29 @@ void SavedSearchesController::open(const QString &id, const QJSValue &callback)
     open(id, library::jsDone(this, callback));
 }
 
-void SavedSearchesController::setCover(const QString &id, const QVariantList &coverIds, Done done)
+void SavedSearchesController::setCover(const QString &id, const QVariantList &coverIds,
+                                       const QVariantList &picks, Done done)
 {
     QStringList slotIds;
     for (const QVariant &slot : coverIds)
         slotIds.append(slot.toString());
-    albumService()->setSavedSearchCover(id, slotIds, replyOn(this, std::move(done)));
+    QHash<QString, backend::AlbumService::CoverImage> images;
+    for (const QVariant &v : picks) {
+        const QVariantMap pick = v.toMap();
+        const QString slot = pick.value("itemId").toString();
+        if (slotIds.contains(slot))
+            images.insert(slot, {pick.value("mediaRef").toString(),
+                                 {pick.value("tags").toStringList(),
+                                  pick.value("rating").toString()}});
+    }
+    albumService()->setPicturedSavedSearchCover(id, slotIds, images,
+                                                replyOn(this, std::move(done)));
 }
 
 void SavedSearchesController::setCover(const QString &id, const QVariantList &coverIds,
-                                       const QJSValue &callback)
+                                       const QVariantList &picks, const QJSValue &callback)
 {
-    setCover(id, coverIds, library::jsDone(this, callback));
+    setCover(id, coverIds, picks, library::jsDone(this, callback));
 }
 
 void SavedSearchesController::match(const QVariantMap &appliedSearch, Done done)
@@ -212,6 +224,7 @@ void SavedSearchesController::loadPreview(const QVariantMap &search,
                                                    : QVariant(QStringLiteral("/api/media/") + ref
                                                               + QStringLiteral("?recipe=thumb"))},
                              {"available", !ref.isEmpty()},
+                             {"mediaRef", ref},
                              {"tags", p.value("tags").toArray().toVariantList()}};
                          // What the download sheet's example file names are made of.
                          for (const char *key :

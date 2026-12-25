@@ -38,9 +38,12 @@ namespace panbooru::backend
 /// boorus): every batch, tag lookup, file record, sidecar and manifest entry is its. On another
 /// booru the query goes through core::translateQuery as interactive search sends it, each reply
 /// is checked against its ratings and blacklist (`options.check`), and tag categories are asked
-/// per post (SourceService::lookupTagsOn; tags over its caps stay uncategorized). When the booru
-/// can't be asked any more (switched off, removed, key missing) the download fails with a
-/// message naming it; `retry` continues where it stopped.
+/// per post (SourceService::lookupTagsOn; tags over its caps, and those whose lookup keeps
+/// failing, stay uncategorized). When the booru can't be asked any more (switched off, removed,
+/// key missing or rejected) the download fails with a message naming it; `retry` continues where
+/// it stopped. So does one whose files or progress the library can't store (a full disk). A row's end
+/// that can't be stored either is stored as soon as that works again: no row stays `running` without
+/// a run.
 ///
 /// Replies carry `{download}` (the row's view, see `downloads::downloadView`) unless noted.
 /// Every visible change emits `Backend::changed("downloads")`.
@@ -116,6 +119,10 @@ private:
     void release(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot);
     /// Another booru: asks for the post's tag categories not known yet, then `preparePost`.
     void startPost(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot);
+    /// Another booru's tag lookup failed: asks again a few times, then `preparePost` with the
+    /// categories known; the row fails when the booru can't be asked or refused its key.
+    void tagsFailed(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot,
+                    const UpstreamResult &upstream);
     /// Names the post and looks for a saved original to copy.
     void preparePost(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot);
     void pickName(std::shared_ptr<Run> run, std::shared_ptr<Slot> slot, const QString &base,
@@ -141,6 +148,19 @@ private:
     void endWaits();
     void stopRun(std::shared_ptr<Run> run);
     void endRun(std::shared_ptr<Run> run);
+    /// How a run's row ended (`removed`: it was cancelled).
+    struct Ending {
+        QString state;
+        QString error;
+        bool removed = false;
+    };
+    /// The library refused to store it (a full disk): `storeEndings` tries again after a while.
+    void storeLater(const QString &id, const Ending &ending);
+    void startStoreTimer();
+    /// Stores the endings that could not be, then goes on with the queued rows.
+    void storeEndings();
+    /// Deletes the cancelled row and answers `replies`.
+    void removeRow(const QString &id, const QList<Reply> &replies);
     void withRow(const QString &id,
                  std::function<void(std::optional<downloads::DownloadRow>)> then);
     bool running(const QString &id) const;
@@ -162,6 +182,8 @@ private:
     QList<QTimer *> m_waits; ///< The run's running waits (rate limits, retries).
     QList<Reply> m_cancelReplies; ///< Cancels of the running row, answered when it stopped.
     QSet<QString> m_removing; ///< Rows a cancel is removing, which no claim may take.
+    QHash<QString, Ending> m_endings; ///< Rows that ended, but could not be stored so.
+    QTimer *m_storeTimer = nullptr;   ///< Until the library is tried again.
     bool m_busy = false;
     bool m_stopped = false;
     int m_retryMs = 1000;

@@ -59,9 +59,12 @@ SearchedPosts searchAlbumPosts(QSqlDatabase &db, const QString &albumId, const Q
     return {library::presentItems(found.rows), found.explanation};
 }
 
-QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId, bool safe)
+QJsonArray albumPostsJson(QSqlDatabase &db, const QString &albumId, bool safe,
+                          const core::BlacklistList &blacklist)
 {
-    return searchAlbumPosts(db, albumId, {}, QStringLiteral("Date added"), safe).posts;
+    return searchAlbumPosts(db, albumId, {}, QStringLiteral("Date added"), safe,
+                            {library::SearchBlacklist::Mode::Blur, blacklist})
+        .posts;
 }
 
 QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QString &pattern,
@@ -72,6 +75,13 @@ QJsonArray suggestAlbumTags(QSqlDatabase &db, const QString &albumId, const QStr
          library::suggestTags(db, library::SearchSpec::Scope::Album, albumId, pattern, safe))
         out.append(QJsonObject{{"name", tag.name}, {"count", tag.count}, {"category", tag.category}});
     return out;
+}
+
+bool inAlbum(QSqlDatabase &db, const QString &albumId, const QString &itemId)
+{
+    return exec(db, "select 1 from album_items where album_id = ? and item_id = ?",
+                {albumId, itemId})
+        .next();
 }
 
 QStringList removeAlbumMemberships(QSqlDatabase &db, const DataPaths &paths, const QString &albumId,
@@ -85,6 +95,27 @@ QStringList removeAlbumMemberships(QSqlDatabase &db, const DataPaths &paths, con
     library::removeMemberships(db, removals, now, &released, &removed);
     library::releaseFiles(paths.root, released);
     return removed;
+}
+
+bool takeBackAlbumMembership(QSqlDatabase &db, const DataPaths &paths, const QString &albumId,
+                             const QString &itemId, qint64 now)
+{
+    QStringList released = library::expireRemovals(db, now);
+    bool taken = false;
+    {
+        library::Transaction tx(db);
+        taken = exec(db, "delete from album_items where album_id = ? and item_id = ?",
+                     {albumId, itemId})
+                    .numRowsAffected() > 0;
+        if (taken) {
+            exec(db, "update albums set updated_at = ? where id = ?", {now, albumId});
+            released += library::unheldPaths(db, {itemId});
+        }
+        if (!tx.commit())
+            return false;
+    }
+    library::releaseFiles(paths.root, released);
+    return taken;
 }
 
 int releaseUnretainedItems(QSqlDatabase &db, const DataPaths &paths, const QStringList &itemIds)
@@ -102,7 +133,8 @@ int releaseUnretainedItems(QSqlDatabase &db, const DataPaths &paths, const QStri
     {
         library::Transaction tx(db);
         released = library::unretainedPaths(db, itemIds);
-        tx.commit();
+        if (!tx.commit())
+            return 0;
     }
     library::releaseFiles(paths.root, released);
     return before - present();
@@ -168,27 +200,32 @@ AlbumSave saveAlbumItem(QSqlDatabase &db, const QJsonObject &body, const QString
                               "media_objects on media_objects.id = saved_items.media_id where "
                               "saved_items.id = ?",
                               {request.itemId});
-        if (!item.next())
-            return {Result::badRequest(QStringLiteral("Post metadata is invalid")), false};
-        const bool ready = item.value(0).toString() == QLatin1String("ready");
-        QSqlQuery inserted = exec(db,
-                                  "insert into album_items (album_id, item_id, added_at) values "
-                                  "(?, ?, ?) on conflict (album_id, item_id) do nothing",
-                                  {albumId, request.itemId, now});
-        const bool added = inserted.numRowsAffected() > 0;
-        if (added)
-            exec(db, "update albums set updated_at = ? where id = ?", {now, albumId});
-        return {Result::success(QJsonObject{{"itemId", request.itemId},
-                                            {"membership", "album"},
-                                            {"original", ready ? "ready" : "queued"}}),
-                added};
+        if (item.next()) {
+            const bool ready = item.value(0).toString() == QLatin1String("ready");
+            QSqlQuery inserted = exec(db,
+                                      "insert into album_items (album_id, item_id, added_at) values "
+                                      "(?, ?, ?) on conflict (album_id, item_id) do nothing",
+                                      {albumId, request.itemId, now});
+            if (failed(inserted))
+                return {Result::notStored(), false};
+            const bool added = inserted.numRowsAffected() > 0;
+            if (added)
+                exec(db, "update albums set updated_at = ? where id = ?", {now, albumId});
+            library::restartOriginal(db, request.itemId, request.copyUrl);
+            return {Result::success(QJsonObject{{"itemId", request.itemId},
+                                                {"membership", "album"},
+                                                {"original", ready ? "ready" : "queued"}}),
+                    added};
+        }
+        // Purged since the post was shown: saved again below.
     }
     library::PostMetadata metadata;
-    if (!library::resolveSaveRequest(db, request, &metadata))
+    if (!library::resolveSaveRequest(db, request, &metadata) || !library::validMetadata(metadata))
         return {Result::badRequest(QStringLiteral("Post metadata is invalid")), false};
     const library::SaveResult saved = library::saveAlbumMembership(db, metadata, albumId, now);
     if (!saved.ok)
-        return {Result::badRequest(QStringLiteral("Post metadata is invalid")), false};
+        return {Result::notStored(), false};
+    library::restartOriginal(db, saved.itemId, request.copyUrl);
     return {Result::success(QJsonObject{{"itemId", saved.itemId},
                                         {"membership", saved.membership},
                                         {"original", saved.original}}),

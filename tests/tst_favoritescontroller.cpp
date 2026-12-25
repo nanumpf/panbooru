@@ -77,6 +77,88 @@ private slots:
         QCOMPARE(await([&](auto cb) { removals.undo("", cb); }).code, QString("NOT_FOUND"));
     }
 
+    // G160: an undo refused while a backup runs has undone nothing: the removal can still be
+    // undone once the backup is done, for as long as it is held.
+    void undoRefusedByABackupCanBeRepeated()
+    {
+        TestBackend tb;
+        FavoritesController favorites(tb.backend.get());
+        const QString item = makeItem(tb, "7", "g.gif");
+        QVERIFY(await([&](auto cb) { favorites.remove(item, cb); }).ok);
+        // Made after the removal, so that no change of it asks for the id again below.
+        RemovalsController removals(tb.backend.get());
+        QTRY_VERIFY(!removals.removalId().isEmpty());
+        const QString id = removals.removalId();
+
+        tb.backend->setMaintenance(true);
+        QCOMPARE(await([&](auto cb) { removals.undo(id, cb); }).code, QString("UNAVAILABLE"));
+        tb.backend->setMaintenance(false);
+        QCOMPARE(svc::currentRemoval(*tb.backend), id); // still held
+
+        QTRY_COMPARE(removals.removalId(), id);
+        QVERIFY(await([&](auto cb) { removals.undo(id, cb); }).ok);
+        QCOMPARE(await([&](auto cb) { favorites.lookup({"7"}, cb); })
+                     .data.toObject().value("favorites").toArray().size(), 1);
+    }
+
+    // G169: Undo is there again after a backup during which its minute seemed over.
+    void undoIsBackAfterABackup()
+    {
+        TestBackend tb;
+        FavoritesController favorites(tb.backend.get());
+        const QString item = makeItem(tb, "7", "g.gif");
+        QVERIFY(await([&](auto cb) { favorites.remove(item, cb); }).ok);
+        RemovalsController removals(tb.backend.get());
+        QTRY_VERIFY(!removals.removalId().isEmpty());
+        const QString id = removals.removalId();
+        const qint64 end = QDateTime::currentMSecsSinceEpoch() + 1000;
+        tb.backend->db().runBlocking([end](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec(QString("update removal_actions set expires_at = %1").arg(end)));
+        });
+
+        tb.backend->setMaintenance(true);
+        QTRY_VERIFY(QDateTime::currentMSecsSinceEpoch() > end);
+        emit tb.backend->changed("items"); // asks for the removal
+        QTRY_VERIFY(removals.removalId().isEmpty());
+        tb.backend->setMaintenance(false);
+        QTRY_COMPARE(removals.removalId(), id);
+        QVERIFY(await([&](auto cb) { removals.undo(id, cb); }).ok);
+    }
+
+    // G149: an undo the library could not store (a full disk) can be tried again.
+    void unstoredUndoCanBeTriedAgain()
+    {
+        TestBackend tb;
+        FavoritesController favorites(tb.backend.get());
+        RemovalsController removals(tb.backend.get());
+        const QString item = makeItem(tb, "7", "g.gif");
+        QVERIFY(await([&](auto cb) { favorites.remove(item, cb); }).ok);
+        QTRY_VERIFY(!removals.removalId().isEmpty());
+        const QString id = removals.removalId();
+        const auto sql = [&tb](const QString &statement) {
+            tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                QVERIFY(q.exec(statement));
+            });
+        };
+        // Refused at the commit.
+        sql("create table t_parent (id integer primary key)");
+        sql("create table t_child (ref integer references t_parent (id) deferrable initially deferred)");
+        sql("create trigger disk_full before delete on removal_actions begin insert into t_child "
+            "values (42); end");
+        QCOMPARE(await([&](auto cb) { removals.undo(id, cb); }).code, QString("INTERNAL"));
+        QCOMPARE(removals.removalId(), id);
+        sql("drop trigger disk_full");
+        QVERIFY(await([&](auto cb) { removals.undo(id, cb); }).ok);
+        QVERIFY(removals.removalId().isEmpty());
+
+        // One that is gone is forgotten.
+        removals.note("gone");
+        QCOMPARE(await([&](auto cb) { removals.undo("gone", cb); }).code, QString("NOT_FOUND"));
+        QVERIFY(removals.removalId().isEmpty());
+    }
+
 };
 
 QTEST_MAIN(TstFavoritesController)

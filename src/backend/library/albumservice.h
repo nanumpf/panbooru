@@ -31,7 +31,7 @@ public:
     /// The album map. NOT_FOUND.
     void getAlbum(const QString &id, Reply reply);
     /// `{albums, albumSidebar, albumPosts}`; `albumPosts` maps album id -> library posts in
-    /// "Date added" order (cover editor candidates). The albums grid.
+    /// "Date added" order (cover editor candidates), blacklisted ones marked. The albums grid.
     void albumsPage(Reply reply);
     /// `{album, posts, query, searched, explanation, sort}`: one album's posts matching the tag
     /// `query`, ordered by `sort` (a `core::collectionSort` name). `searched` is true when `query`
@@ -65,6 +65,9 @@ public:
     void setAlbumCover(const QString &id, const QStringList &slotIds, Reply reply);
     /// Deletes the album and releases items nothing else retains.
     void deleteAlbum(const QString &id, Reply reply);
+    /// Takes back an album that was only just created: as `takeBackAlbumItem`, it opens no removal
+    /// and leaves an open one alone.
+    void discardAlbum(const QString &id, Reply reply);
     /// Saves `post` (post metadata, any shape the item service's save accepts) and adds it to the
     /// album; queues the original download. NOT_FOUND for a missing album, or for a post that is
     /// not General in a safe workspace.
@@ -74,6 +77,10 @@ public:
     /// Removes several items as one removal, which one undo restores (the removal id of the item
     /// service): `{removed: true, itemIds: [those that were in the album]}`. NOT_FOUND when none was.
     void removeAlbumItems(const QString &albumId, const QStringList &itemIds, Reply reply);
+    /// Takes back an add (the quick undo): no removal of its own, so an open one keeps its hold and
+    /// its undo, and the post is released at once when nothing else keeps it. `{removed: true}`.
+    /// NOT_FOUND when it is not in the album.
+    void takeBackAlbumItem(const QString &albumId, const QString &itemId, Reply reply);
 
     // ---- saved searches ----
     /// `{savedSearches: [savedSearch]}`, newest first; `q` filters by name, `type` by kind (empty:
@@ -97,10 +104,21 @@ public:
     /// Manual cover: four remote post (or item) ids, empty for an unset slot. In a safe workspace
     /// a slot that is not known to be General is refused.
     void setSavedSearchCover(const QString &id, const QStringList &slotIds, Reply reply);
+    /// The same with `images` (by slot), the pictures of posts that are not in the library: a small
+    /// preview of each is stored with the cover.
+    struct CoverImage {
+        QString mediaRef;
+        collection::CoverPost post;
+    };
+    void setPicturedSavedSearchCover(const QString &id, const QStringList &slotIds,
+                                     const QHash<QString, CoverImage> &images, Reply reply);
 
     /// Call after a post was added to an album: recalculates the automatic cover (no-op for manual
     /// or stopped covers).
     void refreshAutomaticCover(const QString &albumId);
+    /// Call after a deleted album came back: gives the posts on its cover their small previews
+    /// again, which outlive the posts.
+    void keepCoverPreviews(const QString &albumId, const QStringList &slotIds);
     /// Call when a saved search was opened with fetched results (id + image file or bytes).
     void refreshSavedSearchCover(const QString &id, const QList<cover::Candidate> &results);
 

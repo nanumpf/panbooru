@@ -473,8 +473,8 @@ private slots:
         QVERIFY(held->property("source").toString().isEmpty());
     }
 
-    // The picture that drifts off after a removal is sharp.
-    void removingABlurredPostShowsNothingOfIt()
+    // Also the picture of it that drifts off.
+    void removingABlurredPostKeepsItBlurred()
     {
         for (const char *kinds : {"sbs", "sss"}) {
             ShowScene s(kinds, "favorites", 1);
@@ -482,7 +482,7 @@ private slots:
             QVERIFY(departure);
             s.run("removeCurrent");
             QTRY_COMPARE(s.window()->property("posts").toList().size(), 2);
-            QCOMPARE(departure->property("src").toString().isEmpty(), kinds[1] == 'b');
+            QCOMPARE(departure->property("blurred").toBool(), kinds[1] == 'b');
         }
     }
 
@@ -494,6 +494,20 @@ private slots:
         QCOMPARE(s.index(), 0);
         QVERIFY(s.viewer()->property("blurred").toBool());
         QVERIFY(!s.running());
+    }
+
+    // The view's open post stays open while its list hides it: on to the first of the list.
+    void startedOnAPostTheListHides()
+    {
+        ShowScene s("ssss", "gelbooru", 3);
+        s.window()->setProperty("start", -1);
+        s.window()->setProperty("posts", s.window()->property("posts").toList().mid(0, 3));
+        PhoneScene::settle();
+        QCOMPARE(s.viewer()->property("current").toMap()["id"].toString(), s.items()[3]);
+        s.start();
+        s.interval();
+        QCOMPARE(s.viewer()->property("current").toMap()["id"].toString(), s.items()[0]);
+        QVERIFY(s.running());
     }
 
     // --- steps ----------------------------------------------------------------------------------

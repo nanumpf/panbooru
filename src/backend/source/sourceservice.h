@@ -111,7 +111,7 @@ public:
     /// `{post}` for a post key. BAD_REQUEST for a non-numeric id, NOT_FOUND (also for a hidden
     /// post in safe mode).
     void postById(const QString &id, Reply reply);
-    /// `{tags: [{name, category, count}]}`.
+    /// `{tags: [{name, category, count}], unanswered: [name]}`; `unanswered`: see TagsResult.
     void tags(const QStringList &names, Reply reply);
     /// `tags` on `booru`. Another booru is asked one `name=` per tag (at most 4 at once per
     /// booru), each reply filtered to the tag asked for. A tag whose category Gelbooru's cache
@@ -161,6 +161,9 @@ public:
     struct TagsResult {
         bool ok = false;
         QList<gelbooru::Tag> tags; ///< `count` -1: unknown (see `tagsOn`)
+        /// Names that are in neither `tags` nor known to be missing: their request failed (also
+        /// with `ok`, when others were answered). They must not pass for tags the booru lacks.
+        QStringList unanswered;
         UpstreamResult upstream;
         /// The booru isn't usable: nothing was asked or stored, `tags` are what the cache holds
         /// (stale rows too; Gelbooru's category for another booru), the rest category "unknown"
@@ -173,8 +176,11 @@ public:
     /// names per call and 400 waiting per booru are asked; the others come back with category
     /// "unknown" and an unknown count, and nothing is stored for them. A booru that isn't usable
     /// is not asked: see TagsResult::unavailable.
+    /// `asker` Background: work that goes on whatever workspace is held (a running search download);
+    /// it is asked in a safe workspace too, as its posts and files are.
+    enum class TagAsker { Workspace, Background };
     void lookupTagsOn(const QString &booru, const QStringList &names, QObject *context,
-                      std::function<void(TagsResult)> done);
+                      std::function<void(TagsResult)> done, TagAsker asker = TagAsker::Workspace);
     /// The tag as `booru` itself knows it: always from a row of that booru with a known count (at
     /// most 24 h old) or a `name=` request; never Gelbooru's category for another booru. nullopt:
     /// the booru has no such tag. `ok` false: it could not be asked (nothing is stored). A request
@@ -184,13 +190,13 @@ public:
                InBackground background = {});
     /// Whether `booru` can be asked and its posts tell their tags in one request
     /// (`BooruProfile::postTagInfo`).
-    bool hasPostTagInfo(const QString &booru);
+    bool hasPostTagInfo(const QString &booru, TagAsker asker = TagAsker::Workspace);
     /// For a `postTagInfo` booru: asks the post query `params` (`s=post`) once more for its posts'
     /// tags (`GelbooruClient::requestTagInfo`) and stores them in the tag cache, so that lookups of
     /// those names need no request of their own. `done(ok)` on `context`'s thread; false when it
     /// could not be asked or failed (nothing stored).
     void storePostTags(const QString &booru, const Params &params, QObject *context,
-                       std::function<void(bool ok)> done);
+                       std::function<void(bool ok)> done, TagAsker asker = TagAsker::Workspace);
     /// Brings the tags `names` of the post `postKey` on a `postTagInfo` booru into the tag cache:
     /// one request for the whole post, unless every name is cached and fresh. One such request
     /// per booru is out at once; of those waiting, the newest goes first, those asked `ahead` (the
@@ -304,6 +310,7 @@ private:
     /// Drops the boorus that are gone or switched off.
     void boorusChanged();
     bool usable(const QString &booru) const;
+    bool usableFor(TagAsker asker, const QString &booru) const;
     /// BOORU_UNAVAILABLE: "<name> isn't available"; in a safe workspace, for any booru but
     /// Gelbooru, "Safe workspaces search Gelbooru only".
     Result unavailable(const QString &booru) const;

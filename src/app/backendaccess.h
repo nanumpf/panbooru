@@ -5,6 +5,7 @@
 #include <QJsonValue>
 #include <QObject>
 #include <functional>
+#include <memory>
 
 namespace panbooru::app
 {
@@ -40,6 +41,19 @@ private:
 /// hold a QJSValue, and the QML engine's value storage is not thread-safe: copying or freeing one
 /// on a DB or network thread corrupts it and crashes the GUI thread later.
 backend::Reply replyOn(QObject *context, std::function<void(const backend::Result &)> done);
+
+/// The same for a callback that takes a `T` and is called at most once.
+template <class T>
+std::function<void(const T &)> callbackOn(QObject *context, std::function<void(const T &)> done)
+{
+    auto value = std::make_shared<T>();
+    const backend::Reply reply = replyOn(
+        context, [value, done = std::move(done)](const backend::Result &) { done(*value); });
+    return [value, reply](const T &v) {
+        *value = v;
+        reply({});
+    };
+}
 
 /// Percent-encodes one path segment (encodeURIComponent).
 QString encodeSegment(const QString &value);

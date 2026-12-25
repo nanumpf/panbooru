@@ -92,12 +92,25 @@ private slots:
         const FetchResult r = run(f, kApi);
         QCOMPARE(r.errorCode, QString("POLICY_REJECTED"));
         QVERIFY(r.error.contains("address"));
+        QVERIFY(!r.hostUnreached); // refused, not unreachable
         QCOMPARE(asked, QStringList{"gelbooru.com"});
 
         f.setTestResolver([](const QString &) { return QList<QHostAddress>{QHostAddress("::1")}; });
         QCOMPARE(run(f, kApi).errorCode, QString("POLICY_REJECTED"));
         f.setTestResolver([](const QString &) { return QList<QHostAddress>{}; });
         QVERIFY(run(f, kApi).error.contains("dns"));
+        QVERIFY(run(f, kApi).hostUnreached);
+    }
+
+    // G125: a lookup without an answer (no network) is a passing failure, not a destination the
+    // policy refuses; callers give up for good on the latter.
+    void failedLookupIsNoPolicyRejection()
+    {
+        GelbooruFetcher f;
+        f.setTestResolver([](const QString &) { return QList<QHostAddress>{}; });
+        const FetchResult r = run(f, kApi);
+        QVERIFY(!r.ok());
+        QVERIFY2(r.errorCode != "POLICY_REJECTED", qPrintable(r.error));
     }
 
     void okRequestHasNoOriginOrCookies()
@@ -178,6 +191,21 @@ private slots:
         QCOMPARE(r.errorCode, QString("TIMEOUT"));
         // A timeout is not a rate limit.
         QVERIFY(!f.rateLimit(FetchKind::Api).limited);
+        QVERIFY(!r.hostUnreached); // the request went out
+    }
+
+    /// G97: a host that lets the connection attempt time out was never asked for anything.
+    void connectTimeoutIsUnreached()
+    {
+        QTcpServer silent; // accepts, but its TLS handshake never ends: no request can go out
+        QVERIFY(silent.listen(QHostAddress::LocalHost));
+        GelbooruFetcher f;
+        f.setTestHostOverride("gelbooru.com",
+                              QUrl(QString("https://127.0.0.1:%1").arg(silent.serverPort())));
+        f.setTransferTimeoutMs(300);
+        const FetchResult r = run(f, kApi);
+        QCOMPARE(r.errorCode, QString("TIMEOUT"));
+        QVERIFY(r.hostUnreached);
     }
 
     void networkError()
@@ -189,7 +217,9 @@ private slots:
         }
         GelbooruFetcher f;
         f.setTestHostOverride("gelbooru.com", QUrl(QString("http://127.0.0.1:%1").arg(port)));
-        QCOMPARE(run(f, kApi).errorCode, QString("NETWORK"));
+        const FetchResult r = run(f, kApi);
+        QCOMPARE(r.errorCode, QString("NETWORK"));
+        QVERIFY(r.hostUnreached);
     }
 
     /// Other boorus' API requests are spaced; Gelbooru's and media are not.
@@ -200,7 +230,7 @@ private slots:
         f.setDestinations(twoBoorus());
         f.setTestHostOverride("tbib.org", QUrl(server.baseUrl()));
         f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
-        f.setTestApiPacing(100, 2, 50); // two at once, then one every 100 ms
+        f.setTestApiPacing(400, 2, 50); // two at once, then one every 400 ms
         const auto timeFor = [&](const QUrl &url, FetchKind kind, int count) {
             QElapsedTimer timer;
             timer.start();
@@ -211,13 +241,13 @@ private slots:
                 return qint64(-1);
             return timer.elapsed();
         };
-        // The third to fifth wait 100, 200 and 300 ms.
+        // The third to fifth wait 400, 800 and 1200 ms.
         const qint64 paced = timeFor(kTbibApi, FetchKind::Api, 5);
-        QVERIFY2(paced >= 280 && paced < 2000, qPrintable(QString::number(paced)));
+        QVERIFY2(paced >= 1180 && paced < 4000, qPrintable(QString::number(paced)));
         const qint64 gelbooru = timeFor(kApi, FetchKind::Api, 5);
-        QVERIFY2(gelbooru >= 0 && gelbooru < 250, qPrintable(QString::number(gelbooru)));
+        QVERIFY2(gelbooru >= 0 && gelbooru < 1000, qPrintable(QString::number(gelbooru)));
         const qint64 media = timeFor(kTbibMedia, FetchKind::Media, 5);
-        QVERIFY2(media >= 0 && media < 250, qPrintable(QString::number(media)));
+        QVERIFY2(media >= 0 && media < 1000, qPrintable(QString::number(media)));
     }
 
     void searchesGoBeforeWaitingTagLookups()

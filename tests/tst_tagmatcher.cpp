@@ -151,7 +151,7 @@ class TstTagMatcher : public QObject
         matcher(tb).resolve(booru, names, nullptr, [&](bool ok, const TagMatcher::Matches &m) {
             out = Answer{ok, m};
         });
-        if (!QTest::qWaitFor([&] { return out.has_value(); }, 5000))
+        if (!QTest::qWaitFor([&] { return out.has_value(); }, 30'000)) // hundreds of names in one test
             qFatal("resolve never answered");
         return *out;
     }
@@ -839,11 +839,11 @@ private slots:
         ask(tb, numbered("t", 4));
         QTRY_COMPARE(site.server.held(), 4);
         matcher(tb).resolveInBackground(kBooru, {"bg"});
-        QTest::qWait(50); // it waits in the queue
+        waitForReads(*tb.backend); // it waits in the queue
         if (joined)
             ask(tb, {"bg"});
         ask(tb, numbered("t", 8).mid(4));
-        QTest::qWait(50);
+        waitForReads(*tb.backend);
         site.server.release();
         QTRY_COMPARE(site.server.held(), 4);
         QCOMPARE(site.asked().contains("bg"), joined);

@@ -85,12 +85,13 @@ Item {
 
     // --- the next post ----------------------------------------------------------------------
     property var _next: null
-    /// The open post is not in the list (any more): the viewer is about to leave it.
+    /// The open post is not in the list any more: the viewer is about to leave it. Without an index it
+    /// stays open though the list hides it (_leaveGonePost), and the first of the list is next.
     property bool _lost: false
     /// Picks the post after index `from` (default: the open one).
     function _pick(from) {
         const here = viewer.current ? viewer.posts.findIndex(p => p && p.id === viewer.current.id) : -1;
-        _lost = here < 0;
+        _lost = here < 0 && viewer.index >= 0;
         kept.sourceSize = ahead.sourceSize;
         kept.source = ahead.source;
         _next = _lost || !active ? null
@@ -221,6 +222,7 @@ Item {
         target: root.viewer
         function onClosingChanged() { if (root.viewer.closing) root.stop(); }
         function onPostsChanged() { root.viewer.posts.length === 0 ? root.stop() : root._repick(); }
+        function onIndexChanged() { root._repick(); }
         function onRevealedChanged() { root._repick(); }
         // Fullscreen entered meanwhile is a layer of its own: Escape still stops this first.
         function onFullscreenChanged() { Qt.callLater(root._layer); }

@@ -288,6 +288,7 @@ int SourceController::tagCategories(const QStringList &names, const QJSValue &ca
                                   {"code", r.code},
                                   {"categories", categories},
                                   {"tags", tags},
+                                  {"unanswered", r.data.toObject().value("unanswered").toArray().toVariantList()},
                                   {"data", QVariantMap{{"tags", tags}}}};
             const QJSValue result = cb.call({engine->toScriptValue(out)});
             if (result.isError())
@@ -370,8 +371,10 @@ void SourceController::saveSearch(const QVariantMap &payload)
         QJsonObject::fromVariantMap(payload), field("type"), field("name"),
         panbooru::app::replyOn(this, [this](const Result &r) {
             const QJsonObject d = r.data.toObject();
-            emit saveSearchFinished(r.ok, r.code, r.code == QLatin1String("CONFLICT"),
-                                    d.value("id").toString(), d.value("bookmarkLabel").toString());
+            const bool conflict = r.code == QLatin1String("CONFLICT");
+            emit saveSearchFinished(r.ok, r.code, conflict,
+                                    (conflict ? r.extra.value("matchId") : d.value("id")).toString(),
+                                    d.value("bookmarkLabel").toString());
         }));
 }
 

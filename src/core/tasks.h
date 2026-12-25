@@ -77,6 +77,8 @@ QString importShort(const ImportTask &task);
 QString importState(const ImportTask &task);
 QString importFailure(const QString &error);
 QString downloadFailure(const QString &error);
+/// A failed-originals card (one per downloadFailure text) shows this many of its posts, the first.
+constexpr int kFailedGroupPosts = 6;
 
 /// Imports the owner cancelled from this client. When one leaves the task list it ended because
 /// of that cancel, so the sidebar does not announce it as completed.

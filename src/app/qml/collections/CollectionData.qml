@@ -57,9 +57,10 @@ QtObject {
         return !!face && face.blacklisted === true && Prefs.blacklistCollectionsMode !== "show";
     }
 
-    // `image://api/...` URL of a cover face, bounded to thumbnail size on the server side.
+    // `image://api/...` URL of a cover face, bounded to thumbnail size on the server side. A post
+    // that left the library (`available` false) can still have its small cover preview as `src`.
     function faceSource(face) {
-        if (!face || !face.src || face.available === false)
+        if (!face || !face.src)
             return "";
         return Api.image(face.src.indexOf("?") >= 0 ? face.src : face.src + "?recipe=thumb");
     }

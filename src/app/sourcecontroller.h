@@ -62,7 +62,9 @@
 ///   lookupTags(names, booru)            -> token; tagsFinished(token, ok, tags)
 ///       ({name, category, count})
 ///   tagCategories(names, callback, booru) callback({ok, code, categories: {name: category}, tags,
-///                                       data: {tags}}) on the GUI thread; returns the token.
+///                                       unanswered: [name], data: {tags}}) on the GUI thread;
+///                                       returns the token. `unanswered`: names whose request
+///                                       failed. Don't remember those as unknown: ask again.
 ///   post(id)                            -> token; postFinished(token, ok, code, post)
 ///   cancel(token)
 ///
@@ -72,7 +74,8 @@
 ///
 /// Saved-search probe of the applied query (the Library controllers own the full CRUD):
 ///   matchSaved(payload) -> token; savedMatchFinished(token, ok, matched, id, bookmarkLabel)
-///   saveSearch(payload) -> saveSearchFinished(ok, code, conflict, id, bookmarkLabel)
+///   saveSearch(payload) -> saveSearchFinished(ok, code, conflict, id, bookmarkLabel); on a
+///       conflict `id` is the search already saved
 ///   deleteSavedSearch(id) -> deleteSavedFinished(id, ok)
 class SourceController : public QObject, public panbooru::app::BackendClient
 {

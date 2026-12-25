@@ -694,21 +694,26 @@ void TagMatcher::store(const LookupPtr &lookup, const TagMatch &match)
         lookup->guard, [this, lookup, stored] { finish(lookup, true, *stored); });
 }
 
-void TagMatcher::finishUnstored(const LookupPtr &lookup, bool ok, const TagMatch &match)
+void TagMatcher::finishUnstored(const LookupPtr &lookup, bool answered, const TagMatch &answer)
 {
     auto rows = std::make_shared<QHash<QString, StoredMatch>>();
     m_backend.db().read(
         [lookup, rows](QSqlDatabase &db) {
             *rows = readMatches(db, lookup->booru, {lookup->name});
         },
-        lookup->guard, [this, lookup, rows, ok, match] {
+        lookup->guard, [this, lookup, rows, answered, answer] {
             const auto it = rows->constFind(lookup->name);
             if (it != rows->constEnd() && it->fresh(QDateTime::currentMSecsSinceEpoch())) {
                 finish(lookup, true, it->match);
                 return;
             }
+            // What was found before stays in use until a lookup succeeds. The row keeps its age, so
+            // the name is asked again after the pause.
+            const bool keep = it != rows->constEnd() && it->match.how != How::Missing;
+            const bool ok = answered || keep;
+            const TagMatch match = keep ? it->match : answer;
             // A booru switched off meanwhile did not fail: it is asked again once it is back.
-            if (ok || m_source.unusableReason(lookup->booru, m_backend.safeMode()).isEmpty()) {
+            if (answered || m_source.unusableReason(lookup->booru, m_backend.safeMode()).isEmpty()) {
                 m_pauses.removeIf([](const auto &p) { return p.value().until.hasExpired(); });
                 m_pauses.insert({lookup->booru, lookup->name},
                                 {QDeadlineTimer(m_pauseMs), ok, match});

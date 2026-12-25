@@ -130,7 +130,7 @@ Item {
         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.backClicked() }
     }
 
-    // Icon bar, top-right: album picker, favorite, download, Gelbooru page, fullscreen, notes (when
+    // Icon bar, top-right: album picker, favorite, download, booru page, fullscreen, notes (when
     // the post has some), panel.
     Rectangle {
         id: bar
@@ -186,8 +186,8 @@ Item {
             }
             BarButton { iconName: root.favorite ? "heart-fill" : "heart"; label: qsTr("Favorite"); tint: root.favorite ? "#ff899c" : "white"; onClicked: root.favoriteClicked() }
             BarButton { iconName: "download"; label: qsTr("Download original"); onClicked: root.downloadClicked() }
-            BarButton { iconName: "external"; label: qsTr("Open Gelbooru page"); visible: !Shell.compact; onClicked: root.externalClicked() }
-            BarButton { iconName: "link"; label: qsTr("Copy Gelbooru link"); visible: !Shell.compact; onClicked: root.copyLinkClicked() }
+            BarButton { iconName: "external"; label: qsTr("Open booru page"); visible: !Shell.compact; onClicked: root.externalClicked() }
+            BarButton { iconName: "link"; label: qsTr("Copy booru link"); visible: !Shell.compact; onClicked: root.copyLinkClicked() }
             BarButton { iconName: "hash"; label: qsTr("Copy MD5"); visible: root.canCopyMd5 && !Shell.compact; onClicked: root.copyMd5Clicked() }
             BarButton {
                 iconName: "full"

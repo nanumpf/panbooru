@@ -97,13 +97,14 @@ posts. There is no mid-session flip to clean up.
   suggested.
 - Every display caller sets `safeOnly = backend.safeMode()`: the Favorites page, album pages,
   saved-search content and collection-view search.
-- Collection imports and jobs that add posts don't set it. They write to the library rather than
-  show it, so a safe workspace can still run an import, and its results show according to these
-  rules.
-- Collection imports that remove posts (Explore's select all, then the heart) do: queued in a safe
-  workspace, they search for General posts only, and drop every reply and saved item that is not
-  General. The import row keeps the flag (`collection_imports.safe`), so one resumed under another
-  workspace still removes only what was visible.
+- Collection imports set it too, whether they add or remove posts (Explore's select all, then the
+  heart or an album): queued in a safe workspace, they search for General posts only, and drop every
+  reply and saved item that is not General. The import row keeps the flag
+  (`collection_imports.safe`), so one resumed under another workspace still takes only what was
+  visible.
+- The import of the account's Gelbooru favorites is the exception: it is not a search, and it adds
+  them all. Its results show according to these rules.
+- Imports queued before schema 18 that were still adding keep adding everything, as they started.
 
 ### Albums (`library/album.cpp`, `albumservice.cpp`)
 
@@ -115,10 +116,11 @@ In a safe workspace:
 | `readAlbum`, `PAGEDATA /albums/:id` | Unmarked album → `404 NOT_FOUND`, like a deleted album |
 | `itemCount` | Safe members only |
 | Fallback cover (`firstItems`) | First four **safe** members |
-| Stored cover slots | A slot that points at an unsafe item shows as `null`. If no stored slot survives, fall back to safe first items |
+| Stored cover slots | A slot that points at an unsafe item shows as `null`. If no stored slot survives, fall back to safe first items. A slot whose post left the library counts as unsafe: its kept preview is never served in a safe workspace |
 | `albumLookup`, `albumMemberships`, album picker, QuickAlbum choices | Unmarked albums left out; unsafe items have no memberships |
+| Quick add album | An unmarked album armed elsewhere (Favorites and albums share theirs across workspaces) counts as none: it is not named, and it stays armed for the other workspaces |
 | Pin order | Worked out over the visible albums. Hidden albums keep their stored `pin_order` |
-| Create album | Created with `show_in_safe_mode = 1`: an album made in a safe workspace is meant to be seen there, also one made by importing a download folder. Created anywhere else it gets `0` |
+| Create album | Created with `show_in_safe_mode = 1`: an album made in a safe workspace is meant to be seen there, also one made by importing a download folder (a hidden album of the same name is left alone). Created anywhere else it gets `0` |
 | Delete album | Only visible albums can be deleted. Deleting releases hidden members too, so in a safe workspace the confirm dialog says so in one generic sentence (no count of hidden posts) |
 | Marking | Not possible in a safe workspace (that would be a way to reveal albums) |
 
@@ -144,7 +146,8 @@ changes stored covers.
 
 - `i:<itemId>`: in a safe workspace the media service checks the item's rating (cached per item id,
   cleared on `changed("items")`) and refuses unsafe items. This is the backstop for anything missed
-  above.
+  above. An item purged from the library, still named by a post in Explore, is judged like an `r:`
+  ref: by the rating its post was handed out with.
 - `r:` refs: see §5.
 
 ### Exports and bulk actions (`jobs/exportservice.cpp`, `selection`)

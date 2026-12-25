@@ -102,8 +102,10 @@ bool safeFilterEmpty(const SearchFilters &filters, bool safeMode);
 QVariantMap savedSearchPayload(const QString &query, const SearchFilters &filters,
                                bool multi = false, const QStringList &leftOut = {});
 /// The gallery's selection scope for the view's results; `source` is the selection's kind
-/// ("gelbooru": a remote search), `booru` the booru it runs on. `multi` adds `multi: true`.
-QVariantMap searchScope(const QString &query, const SearchFilters &filters, bool multi = false);
+/// ("gelbooru": a remote search), `booru` the booru it runs on. `multi` adds `multi: true`, and
+/// `blacklistOff` (a view searched without the blacklist) `blacklistOff: true`.
+QVariantMap searchScope(const QString &query, const SearchFilters &filters, bool multi = false,
+                        bool blacklistOff = false);
 /// Ratings to restrict the search to; empty when every rating is selected.
 QStringList ratingRestriction(const SearchFilters &filters);
 

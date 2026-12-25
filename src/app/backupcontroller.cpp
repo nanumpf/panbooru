@@ -51,8 +51,11 @@ void BackupController::backendChanged()
             m_total = total;
             emit stateChanged();
         });
-        if (svc->running())
-            m_phase = QStringLiteral("backup"); // started from another page instance
+        if (svc->running()) { // started from another page instance, whose callback went with it
+            m_phase = QStringLiteral("backup");
+            connect(svc, &BackupService::finished, this, &BackupController::ended,
+                    Qt::SingleShotConnection);
+        }
     }
 }
 
@@ -93,16 +96,19 @@ void BackupController::backup(const QUrl &folder)
     m_copied = 0;
     m_total = 0;
     setPhase(QStringLiteral("backup"));
-    svc->backup(path, this, [this](const BackupResult &r) {
-        setPhase({});
-        if (!r.ok) {
-            emit failed(r.error);
-            return;
-        }
-        m_lastBackup = r.folder;
-        emit stateChanged();
-        emit backedUp(r.folder, r.originals, double(r.bytes));
-    });
+    svc->backup(path, this, [this](const BackupResult &r) { ended(r); });
+}
+
+void BackupController::ended(const BackupResult &r)
+{
+    setPhase({});
+    if (!r.ok) {
+        emit failed(r.error);
+        return;
+    }
+    m_lastBackup = r.folder;
+    emit stateChanged();
+    emit backedUp(r.folder, r.originals, double(r.bytes));
 }
 
 void BackupController::inspect(const QUrl &folder)

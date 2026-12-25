@@ -76,8 +76,18 @@ std::function<void()> SafeFetcher::fetchRange(const QUrl &, FetchKind, qint64, q
     return [] {};
 }
 
+namespace
+{
+std::function<QList<QHostAddress>(const QString &)> &testDefaultResolver()
+{
+    static std::function<QList<QHostAddress>(const QString &)> resolver;
+    return resolver;
+}
+} // namespace
+
 GelbooruFetcher::GelbooruFetcher(QObject *parent) : SafeFetcher(), m_nam(this)
 {
+    m_resolver = testDefaultResolver();
     setParent(parent);
     m_nam.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy);
     // No cookies, ever (docs/NATIVE-PLAN.md N3).
@@ -203,6 +213,12 @@ void GelbooruFetcher::setTestHostOverride(const QString &host, const QUrl &targe
 {
     m_overrides.insert(host.toLower(), target);
     qWarning() << "GelbooruFetcher: test host override active for" << host;
+}
+
+void GelbooruFetcher::setTestDefaultResolver(
+    std::function<QList<QHostAddress>(const QString &)> resolver)
+{
+    testDefaultResolver() = std::move(resolver);
 }
 
 void GelbooruFetcher::setTestResolver(std::function<QList<QHostAddress>(const QString &)> resolver)
@@ -458,8 +474,15 @@ void GelbooruFetcher::begin(std::shared_ptr<Job> job)
         const Verdict dns = checkAddresses(answers);
         if (!dns.ok) {
             qCDebug(lcApi) << "fetch rejected by DNS check:" << dns.reason;
-            fail(job, QStringLiteral("POLICY_REJECTED"),
-                 QStringLiteral("Destination rejected (%1)").arg(dns.reason));
+            FetchResult r;
+            // No answer is a passing failure (offline); callers give up on a refused address.
+            r.hostUnreached = answers.isEmpty();
+            r.errorCode = r.hostUnreached ? QStringLiteral("NETWORK")
+                                          : QStringLiteral("POLICY_REJECTED");
+            r.error = r.hostUnreached
+                          ? QStringLiteral("Host lookup failed (%1)").arg(dns.reason)
+                          : QStringLiteral("Destination rejected (%1)").arg(dns.reason);
+            finish(job, r);
             return;
         }
         // Connect to the address that was checked, not whatever a second lookup returns.
@@ -534,6 +557,8 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
     auto body = std::make_shared<QByteArray>();
     auto received = std::make_shared<qint64>(0);
     auto aborted = std::make_shared<QString>(); // error code when we aborted on purpose
+    auto sent = std::make_shared<bool>(false);
+    connect(reply, &QNetworkReply::requestSent, this, [sent] { *sent = true; });
 
     auto drain = [=, this] {
         if (!reply->isOpen())
@@ -674,6 +699,12 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
             r.errorCode = timeout ? QStringLiteral("TIMEOUT") : QStringLiteral("NETWORK");
             r.error = timeout ? QStringLiteral("Request timed out")
                               : QStringLiteral("Network error");
+            const QNetworkReply::NetworkError error = reply->error();
+            r.hostUnreached = (timeout && !*sent) || // no connection in all that time
+                              error == QNetworkReply::ConnectionRefusedError ||
+                              error == QNetworkReply::HostNotFoundError ||
+                              error == QNetworkReply::TemporaryNetworkFailureError ||
+                              error == QNetworkReply::UnknownNetworkError; // network or host unreachable
             finish(job, r);
             return;
         }

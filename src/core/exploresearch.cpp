@@ -262,7 +262,7 @@ QVariantMap savedSearchPayload(const QString &query, const SearchFilters &f, boo
     return out;
 }
 
-QVariantMap searchScope(const QString &query, const SearchFilters &f, bool multi)
+QVariantMap searchScope(const QString &query, const SearchFilters &f, bool multi, bool blacklistOff)
 {
     QVariantMap scope{{"source", QStringLiteral("gelbooru")},
                       {"sourceAlbumId", QString()},
@@ -278,6 +278,8 @@ QVariantMap searchScope(const QString &query, const SearchFilters &f, bool multi
         scope.insert("postedTo", f.postedTo);
     if (multi)
         scope.insert("multi", true);
+    if (blacklistOff)
+        scope.insert("blacklistOff", true);
     return scope;
 }
 

@@ -69,6 +69,10 @@ QString normalizeRating(QStringView rating);
 BlacklistList effectiveList(const BlacklistList &global, bool useGlobal,
                             const BlacklistList &workspace);
 
+/// Whether every post of `query` is the one it names (`id:123`): the blacklist doesn't leave it out;
+/// Explore shows it blurred.
+bool asksForOnePost(const QString &query);
+
 struct UpstreamTerms {
     /// The terms to append to a Gelbooru search, each with its leading `-`: `-gore`,
     /// `-rating:explicit`.
@@ -85,6 +89,8 @@ struct UpstreamTerms {
 ///   skipped and listed in `skipped`. A tag the query already excludes (`-gore`) is not sent
 ///   twice and not listed; as one alternative of an OR group (`{cat ~ -gore}`) it excludes
 ///   nothing, so the tag is sent. Tags are compared by name only (aliases are not resolved).
+///   A query for one post (`asksForOnePost`) asks for it whatever its tags and rating: every term
+///   is skipped.
 /// - `selectedRatings` is the view's rating restriction (any case, full names), empty when the
 ///   view does not restrict ratings. With a restriction no rating term is sent: a rating it
 ///   selects is skipped (listed in `skipped` as `rating:x`), and the others are already left out

@@ -243,7 +243,8 @@ finds a different name, that booru is searched again and the first answer is dro
 booru simply counts as late. Unknown blacklist terms don't hold anything: they are sent as typed,
 checked against the returned posts, and looked up in the background for next time, with at most one
 request a second per booru, so that they leave its request turns to the searches. A blacklist term
-whose stored match went stale keeps that match until this lookup replaces it. Learning from
+whose stored match went stale keeps that match until this lookup replaces it. When the lookup of a
+stale match fails, searches keep using that match too, and it is tried again after the usual pause. Learning from
 duplicates never sends a request of its own.
 
 **Suggestions** while typing come from the view's booru, or from the default booru when Multi-Booru

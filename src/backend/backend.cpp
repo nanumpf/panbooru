@@ -1,5 +1,7 @@
 #include "backend.h"
 
+#include "backend/library/removal.h"
+
 #include <QDateTime>
 
 namespace panbooru::backend
@@ -43,6 +45,21 @@ bool Backend::open(QString *error)
     for (Service *s : m_services)
         s->start();
     return true;
+}
+
+void Backend::setMaintenance(bool on)
+{
+    if (m_maintenance == on)
+        return;
+    m_maintenance = on;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (on)
+        m_maintenanceSince = now;
+    else
+        m_db.run([since = m_maintenanceSince, now](QSqlDatabase &db) {
+            library::extendRemovals(db, since, now);
+        });
+    emit maintenanceChanged(on);
 }
 
 void Backend::setSafeMode(bool on)

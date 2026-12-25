@@ -101,6 +101,9 @@ public:
     Q_INVOKABLE void removeItem(const QString &albumId, const QString &itemId,
                                 const QJSValue &callback = QJSValue());
     void removeItem(const QString &albumId, const QString &itemId, Done done);
+    /// Takes back an add: unlike `removeItem` it opens no removal and leaves an open one alone.
+    Q_INVOKABLE void takeBackItem(const QString &albumId, const QString &itemId,
+                                  const QJSValue &callback = QJSValue());
 
     /// Adds dropped posts to "favorites" or an album id. `callback(okCount, total)`.
     Q_INVOKABLE void addPosts(const QString &target, const QVariantList &posts,
@@ -114,8 +117,8 @@ public:
     void importInto(const QVariantMap &body, Done done);
     /// Creates the album `name` and imports `body` (an import request without `albumId`) into
     /// it. A request the import service refuses up front (`CollectionImportService::refusal`)
-    /// creates no album; when the import is refused once the album exists, the album is removed
-    /// again. The reply is the import's (or the album's, when it could not be created).
+    /// creates no album; when the import is refused once the album exists, the album is taken back
+    /// (it opens no removal). The reply is the import's (or the album's, when it could not be created).
     Q_INVOKABLE void importIntoNewAlbum(const QString &name, const QVariantMap &body,
                                         const QJSValue &callback = QJSValue());
     void importIntoNewAlbum(const QString &name, const QVariantMap &body, Done done);

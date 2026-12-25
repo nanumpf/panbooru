@@ -66,9 +66,10 @@ struct ImportRow {
     {
         return sourceKind == QLatin1String("gelbooru") || sourceKind == QLatin1String("saved-search");
     }
-    /// A removal queued in a safe workspace only takes General posts, the ones shown there
-    /// (docs/SAFE-MODE-PLAN.md section 4). What an import adds is not limited.
-    bool generalOnly() const { return safe && operation == QLatin1String("remove"); }
+    /// Queued in a safe workspace, an import of a search only adds or removes General posts, the
+    /// ones shown there (docs/SAFE-MODE-PLAN.md section 4). The Gelbooru favorites import takes
+    /// everything.
+    bool generalOnly() const { return safe && !gelbooruFavorites(); }
     bool gelbooruFavorites() const { return sourceKind == QLatin1String("gelbooru-favorites"); }
 };
 
@@ -82,8 +83,8 @@ struct CreateResult {
 
 /// Draft fields come from the request; `fromId`/`toId` are resolved by the service from the
 /// posted dates (never read from a request body). With `safe` (a safe workspace), an album not
-/// marked "Show in safe mode" reads as not found, as source or destination, and a removal only takes
-/// General posts (ImportRow::generalOnly). `blacklist` is stored with a Gelbooru or
+/// marked "Show in safe mode" reads as not found, as source or destination, and only General posts are
+/// added or removed (ImportRow::generalOnly). `blacklist` is stored with a Gelbooru or
 /// saved-search import and sent with each of its pages; other sources ignore it. A remote source
 /// stores the draft's `booru` (absent or empty: Gelbooru; BAD_REQUEST when it is not a booru id)
 /// and of its `excludedIds` (post keys) only the ids of that booru (core::idsOnBooru); whether
@@ -124,12 +125,24 @@ int recoverLeased(QSqlDatabase &db);
 /// so the results it has yet to read moved to earlier pages. Returns how many started over.
 int restartChangedWalks(QSqlDatabase &db);
 
+/// Whether the row's destination or source album is gone (its deletion may still be undone).
+bool albumMissing(QSqlDatabase &db, const ImportRow &row);
+/// The error of an import that failed for it (core::importFailure words it).
+inline const QString kAlbumMissing = QStringLiteral("album was not found");
+/// `error` when it is a message the import service wrote for the owner: one that names the import's
+/// booru and says why it can't be asked. Empty for the codes core::importFailure words and for any
+/// other text (a legacy library's), which is never shown.
+QString ownerMessage(const QString &error);
+
 /// Claims the oldest queued import (leased, lease persisted). Rows whose album vanished are
-/// failed on the way. Nullopt when nothing is queued.
-std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now);
+/// failed on the way (`failed` is set when one was). Nullopt when nothing is queued or the claim
+/// could not be stored (then `hasQueued` still says so).
+std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now, bool &failed);
 bool hasQueued(QSqlDatabase &db);
 
 QString importState(QSqlDatabase &db, const QString &id);
+/// Fails the claimed import `id`. False when that could not be stored (a full disk): it is still
+/// claimed then. One that was paused, cancelled or removed meanwhile stays as it is.
 bool markFailed(QSqlDatabase &db, const QString &id, const QString &error, qint64 now);
 
 /// The applied search stored on a row (nullopt when unreadable).
@@ -161,7 +174,8 @@ struct PageEffects {
 
 /// Adds or removes one post for the import's destination. Returns 1 when something changed.
 /// `itemId` is set for local sources. A remote post is removed as its heart shows it: matched by
-/// `(source, remoteId)`, else the same file from another booru in the destination.
+/// `(source, remoteId)`, else the same file from another booru in the destination. All removals of
+/// one import share one hold, with the import's id.
 int applyPost(QSqlDatabase &db, const ImportRow &row, const library::PostMetadata &metadata,
               const QString &itemId, qint64 now, std::optional<qint64> favoritedAt,
               PageEffects *effects);

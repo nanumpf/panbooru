@@ -23,8 +23,8 @@ namespace panbooru::backend::collection
 /// first items and memberships only see General members.
 
 /// `{albums: [...], albumSidebar: {temporary: [...], pinned: [...]}}`.
-/// `blacklist` (the current effective tag blacklist) marks cover faces `blacklisted`; leave it
-/// empty where covers are not shown.
+/// `blacklist` (the current effective tag blacklist) marks cover faces `blacklisted`, here and in
+/// the album maps the writes below reply with; leave it empty where covers are not shown.
 QJsonObject listAlbumCollection(QSqlDatabase &db, const DataPaths &paths, bool safe,
                                 const core::BlacklistList &blacklist = {});
 std::optional<QJsonObject> readAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id,
@@ -34,27 +34,35 @@ bool albumExists(QSqlDatabase &db, const QString &id, bool safe);
 
 /// An album made in a safe workspace is marked "Show in safe mode".
 Result createAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &name, qint64 now,
-                   bool safe);
+                   bool safe, const core::BlacklistList &blacklist);
 Result renameAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id,
-                   const QString &name, qint64 now, bool safe);
+                   const QString &name, qint64 now, bool safe,
+                   const core::BlacklistList &blacklist);
 /// Replies `{album, albumSidebar}`. With `safe`, `position` counts only the pinned albums a safe
 /// workspace sees; none pins first.
 Result pinAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool pinned,
-                std::optional<int> position, bool keepOpen, qint64 now, bool safe);
+                std::optional<int> position, bool keepOpen, qint64 now, bool safe,
+                const core::BlacklistList &blacklist);
 Result openTemporaryAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, qint64 now,
-                          bool safe);
-Result closeTemporaryAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe);
-/// Manual cover; every set slot must be a member (with `safe`, a General member). With `safe`, a
-/// cleared slot that holds a hidden member keeps it. `written` receives the slots stored.
+                          bool safe, const core::BlacklistList &blacklist);
+Result closeTemporaryAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe,
+                           const core::BlacklistList &blacklist);
+/// Manual cover; every set slot must be a member or already on the cover, which keeps a picture whose
+/// post left the album (with `safe`, a General post either way). With `safe`, a cleared slot that
+/// holds a hidden picture keeps it. `written` receives the slots stored.
 Result saveAlbumCover(QSqlDatabase &db, const DataPaths &paths, const QString &id,
                       const std::array<QString, 4> &slotIds, qint64 now, bool safe,
+                      const core::BlacklistList &blacklist,
                       std::array<QString, 4> *written = nullptr);
 /// Refused (SAFE_MODE) in a safe workspace.
 Result setAlbumShownInSafeMode(QSqlDatabase &db, const DataPaths &paths, const QString &id,
-                               bool show, qint64 now, bool safe);
+                               bool show, qint64 now, bool safe,
+                               const core::BlacklistList &blacklist);
 /// Deletes the album and its memberships, then releases items nothing else retains. Not undoable
 /// (the legacy server did not hold album deletes either).
 Result deleteAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe);
+/// Takes back an album that was only just created: no removal of its own, and the open one stays.
+Result discardAlbum(QSqlDatabase &db, const DataPaths &paths, const QString &id, bool safe);
 
 /// `?remoteId=` or `?itemId=` -> `{memberships: [{albumId, itemId}]}`. A post's memberships are
 /// those of its item in an album (library::itemsForPosts: that post's, else the same file's).

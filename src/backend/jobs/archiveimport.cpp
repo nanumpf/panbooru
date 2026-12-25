@@ -127,7 +127,13 @@ bool conflicts(QSqlDatabase &db, const ArchiveItem &item)
 
 QString ensureAlbum(QSqlDatabase &db, const QString &name, qint64 now, bool safe, bool *created)
 {
-    const QString existing = scalar(db, QStringLiteral("select id from albums where name = ?"), {name}).toString();
+    // A hidden album does not exist for a safe workspace (docs/SAFE-MODE-PLAN.md).
+    const QString existing =
+        scalar(db,
+               safe ? QStringLiteral("select id from albums where name = ? and show_in_safe_mode = 1")
+                    : QStringLiteral("select id from albums where name = ?"),
+               {name})
+            .toString();
     if (!existing.isEmpty())
         return existing;
     const QString id = newId();
@@ -328,19 +334,22 @@ void ArchiveImportService::importArchive(const QString &zipPath, bool dryRun, QO
                                          std::function<void(const ArchiveImportResult &)> done)
 {
     m_cancel = false;
-    m_pool.start([this, zipPath, dryRun, context = QPointer<QObject>(context), done = std::move(done)] {
-        finish(std::make_shared<ArchiveImportResult>(run(zipPath, dryRun)), context, done);
+    const bool hasContext = context;
+    m_pool.start([this, zipPath, dryRun, hasContext, context = QPointer<QObject>(context),
+                  done = std::move(done)] {
+        finish(std::make_shared<ArchiveImportResult>(run(zipPath, dryRun)), hasContext, context, done);
     });
 }
 
-void ArchiveImportService::finish(std::shared_ptr<ArchiveImportResult> result, QObject *context,
+void ArchiveImportService::finish(std::shared_ptr<ArchiveImportResult> result, bool hasContext,
+                                  const QPointer<QObject> &context,
                                   std::function<void(const ArchiveImportResult &)> done)
 {
-    QPointer<QObject> guard(context);
-    QObject *target = guard ? guard.data() : static_cast<QObject *>(this);
+    // Posted to this service, which stop() joins the worker to outlive; `context` is only looked at
+    // on its thread. The import is announced also when the caller is gone.
     QMetaObject::invokeMethod(
-        target,
-        [this, result, done] {
+        this,
+        [this, result, hasContext, context, done] {
             if (result->imported + result->existing > 0) {
                 for (const char *kind : {"favorites", "albums", "items", "jobs"})
                     emit backend().changed(QLatin1String(kind));
@@ -348,7 +357,8 @@ void ArchiveImportService::finish(std::shared_ptr<ArchiveImportResult> result, Q
             if (auto *albums = backend().service<AlbumService>())
                 for (const QString &id : result->touchedAlbums)
                     albums->refreshAutomaticCover(id);
-            done(*result);
+            if (!hasContext || context)
+                done(*result);
         },
         Qt::QueuedConnection);
 }
@@ -406,7 +416,9 @@ QString existingItem(QSqlDatabase &db, const core::DownloadedPost &post)
 void ArchiveImportService::previewDownloadFolder(const QString &folder, QObject *context,
                                                  std::function<void(const DownloadFolderPreview &)> done)
 {
-    m_pool.start([this, folder, context = QPointer<QObject>(context), done = std::move(done)] {
+    const bool hasContext = context;
+    m_pool.start([this, folder, hasContext, context = QPointer<QObject>(context),
+                  done = std::move(done)] {
         auto preview = std::make_shared<DownloadFolderPreview>();
         if (const auto manifest = readDownloadManifest(folder)) {
             preview->ok = true;
@@ -425,8 +437,13 @@ void ArchiveImportService::previewDownloadFolder(const QString &folder, QObject 
         } else {
             preview->error = kNotADownload;
         }
-        QObject *target = context ? context.data() : static_cast<QObject *>(this);
-        QMetaObject::invokeMethod(target, [preview, done] { done(*preview); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(
+            this,
+            [preview, hasContext, context, done] {
+                if (!hasContext || context)
+                    done(*preview);
+            },
+            Qt::QueuedConnection);
     });
 }
 
@@ -436,10 +453,11 @@ void ArchiveImportService::importDownloadFolder(const QString &folder, const QSt
 {
     m_cancel = false;
     const bool safe = backend().safeMode();
-    m_pool.start([this, folder, destination, albumName, safe, context = QPointer<QObject>(context),
-                  done = std::move(done)] {
-        finish(std::make_shared<ArchiveImportResult>(runFolder(folder, destination, albumName, safe)), context,
-               done);
+    const bool hasContext = context;
+    m_pool.start([this, folder, destination, albumName, safe, hasContext,
+                  context = QPointer<QObject>(context), done = std::move(done)] {
+        finish(std::make_shared<ArchiveImportResult>(runFolder(folder, destination, albumName, safe)),
+               hasContext, context, done);
     });
 }
 
@@ -542,6 +560,8 @@ ArchiveImportResult ArchiveImportService::runFolder(const QString &folder, const
             library::PostMetadata metadata;
             const bool known = !itemId.isEmpty() && library::metadataFromItem(db, itemId, &metadata);
             applied = applyArchiveItem(db, item, true, known ? &metadata : nullptr, safe);
+            OriginalStore::dropUnrecorded(db, backend().paths().root, item.originalSha256,
+                                          item.relativePath);
         });
         if (!applied.ok) {
             ++result.skipped;
@@ -659,7 +679,12 @@ ArchiveImportResult ArchiveImportService::run(const QString &zipPath, bool dryRu
             ++result.originals;
         }
         ArchiveApplied applied;
-        backend().db().runBlocking([&](QSqlDatabase &db) { applied = applyArchiveItem(db, stored, true); });
+        backend().db().runBlocking([&](QSqlDatabase &db) {
+            applied = applyArchiveItem(db, stored, true);
+            if (!stored.relativePath.isEmpty())
+                OriginalStore::dropUnrecorded(db, backend().paths().root, stored.originalSha256,
+                                              stored.relativePath);
+        });
         if (!applied.ok) {
             result.conflicts.push_back({item.source, item.remoteId, {}});
             continue;

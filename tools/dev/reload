@@ -26,7 +26,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 build="$root/build/dev"
 state="$build/dev-reload"
 if [[ "$(uname)" == Darwin ]]; then
-	app="$build/src/app/panbooru.app/Contents/MacOS/panbooru"
+	app="$build/src/app/bundle.noindex/panbooru.app/Contents/MacOS/panbooru"
 else
 	app="$build/src/app/panbooru"
 fi
@@ -159,8 +159,15 @@ if [[ -z "${PANBOORU_DATA_DIR:-}" ]] &&
 	"$root/tools/dev/worktree-data" "$PANBOORU_DATA_DIR"
 fi
 
-[[ -f "$build/build.ninja" ]] || cmake --preset dev >/dev/null
-if ! build_log="$(cmake --build --preset dev --target panbooru 2>&1)"; then
+# tools/dev/check configures a new build folder, waits for other builds in it and shows the progress
+# on its page.
+if command -v python3 >/dev/null; then
+	build_app=("$root/tools/dev/check" --app)
+else
+	[[ -f "$build/build.ninja" ]] || cmake --preset dev >/dev/null
+	build_app=(cmake --build --preset dev --target panbooru)
+fi
+if ! build_log="$("${build_app[@]}" 2>&1)"; then
 	echo "$build_log" | grep -v '^\[' | tail -n 60 >&2
 	echo "reload: build failed; the running app was left alone" >&2
 	exit 1

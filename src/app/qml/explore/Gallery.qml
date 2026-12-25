@@ -82,7 +82,7 @@ Item {
     readonly property int rowCount: rowsModel.count
     readonly property var selection: Selection.revision >= 0 ? Selection.snapshot(selectionKey) : ({})
     readonly property bool selecting: selection.active
-    readonly property int selectedCount: (Selection.revision, selectedPosts().length)
+    readonly property int selectedCount: Selection.revision >= 0 ? selectedPosts().length : 0
     property alias picker: albumPicker
 
     signal openPost(int index)
@@ -169,14 +169,16 @@ Item {
     function _syncPosts() {
         const list = posts || [];
         const n = list.length;
+        let fresh = list;       // the posts that are new here
         _laidOut = true;
         if (n === 0) {
             if (_appliedCount > 0)
                 rowsModel.clear();
             _resizeAnchor = null;
         } else if (_continues(list)) {
-            if (n > _appliedCount)
-                rowsModel.appendPosts(list.slice(_appliedCount));
+            fresh = list.slice(_appliedCount);
+            if (fresh.length > 0)
+                rowsModel.appendPosts(fresh);
         } else {
             const anchor = _appliedCount > 0 ? captureAnchor() : null;
             // New posts take the current geometry, not one a relayout has yet to apply.
@@ -194,10 +196,9 @@ Item {
         _appliedIds = library ? orderedIds() : [];
         if (n > 0 && selection.allQuery)
             Selection.adoptLoaded(selectionKey, orderedIds());
-        // A feed grows by pages; a collection comes whole.
+        // A feed grows by pages, but a restored one comes whole, as a collection does.
         if (n > 0)
-            Favorites.sync(library ? list.map(p => Favorites.keyOf(p))
-                                   : ViewerSupport.actIds(list.slice(Math.max(0, n - 200))));
+            Favorites.sync(library ? list.map(p => Favorites.keyOf(p)) : ViewerSupport.actIds(fresh));
         _checkPreload();
     }
 
@@ -741,7 +742,7 @@ Item {
                 blurred: root._blacklistedIds[post.id] === true
                          && root.revealed[post.id] !== true
                 selecting: root.selecting
-                selected: (Selection.revision, Selection.isSelected(root.selectionKey, post.id))
+                selected: Selection.revision >= 0 && Selection.isSelected(root.selectionKey, post.id)
                 favorite: !root.favoritesScope && isFavorite
                 heartFilled: root.favoritesScope || isFavorite
                 boorus: root.showBoorus ? root._boorusOf(post) : []
@@ -925,8 +926,10 @@ Item {
     /// Handles a favorite / album / download / open-source key for this gallery; false when it is
     /// not one or there is nothing to act on.
     function actionKey(event) {
-        // Not under the viewer or a menu; this gallery's own picker may be open (S closes it).
-        if (Shell.compact || !visible || Layers.depth > (Layers.has(picker) ? 1 : 0))
+        // Not under the viewer or a menu; this gallery's own picker may be open (S closes it), and
+        // its selection is a layer too (the page's, for Escape).
+        const ownLayers = (selecting ? 1 : 0) + (Layers.has(picker) ? 1 : 0);
+        if (Shell.compact || !visible || Layers.depth > ownLayers)
             return false;
         const plainShiftS = event.key === Qt.Key_S && (event.modifiers & Qt.ShiftModifier)
             && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))

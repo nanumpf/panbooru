@@ -10,7 +10,8 @@
 #include "libraryutil.h"
 
 /// Undo of the last favorite/album removal (the backend keeps one open removal recoverable for
-/// 60 s; ItemService::currentRemoval reports it). Singleton `RemovalsController`.
+/// 60 s, a backup's time not counted; ItemService::currentRemoval reports it). Singleton
+/// `RemovalsController`.
 ///
 ///   RemovalsController.removalId           id of the open removal, "" when none (bindable)
 ///   RemovalsController.note(id)            remember an id (e.g. from a removal response)

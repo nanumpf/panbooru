@@ -358,6 +358,29 @@ private slots:
         QVERIFY2(album.ok, qPrintable(album.code + ": " + album.message));
     }
 
+    // G118: a hidden album of the same name does not exist for a safe workspace
+    // (docs/SAFE-MODE-PLAN.md): the import makes one that shows there and leaves the hidden one.
+    void downloadFolderDoesNotFillAHiddenAlbum()
+    {
+        DataDir data;
+        auto backend = data.open();
+        Backend &b = *backend;
+        const QString hidden = svc::createAlbum(b, QJsonObject{{"name", "cats"}})
+                                   .data.toObject().value("id").toString();
+        QVERIFY(!hidden.isEmpty());
+        b.setSafeMode(true);
+        QCOMPARE(svc::album(b, hidden).code, QString("NOT_FOUND"));
+        const ArchiveImportResult r =
+            importFolder(b, downloadFolder(data.dir.path() + "/cats", {1, 2}, "cats"), "album", "cats");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.imported, 2);
+        QCOMPARE(scalar(b, "select count(*) from album_items where album_id = '" + hidden + "'").toInt(), 0);
+        QCOMPARE(scalar(b, "select count(*) from album_items join albums on albums.id = album_id "
+                           "where name = 'cats' and show_in_safe_mode = 1")
+                     .toInt(),
+                 2);
+    }
+
     void downloadFolderSafeWorkspaceSkipsNonGeneral()
     {
         DataDir data;
@@ -385,6 +408,32 @@ private slots:
         QVERIFY(!r.ok);
         QCOMPARE(r.error, QStringLiteral("This folder is not a Panbooru download"));
         QCOMPARE(scalar(b, "select count(*) from saved_items").toInt(), 0);
+    }
+
+    // G95: the reply goes with the page that asked for it; the import is announced all the same.
+    void replyIsDroppedWithItsContext()
+    {
+        DataDir data;
+        auto backend = data.open();
+        auto *service = backend->service<ArchiveImportService>();
+        QTemporaryDir tmp;
+        const QString folder = downloadFolder(tmp.path() + "/d", {1});
+        QSignalSpy changed(backend.get(), &Backend::changed);
+        bool called = false;
+        auto page = std::make_unique<QObject>();
+        service->previewDownloadFolder(folder, page.get(), [&](const DownloadFolderPreview &) { called = true; });
+        service->importDownloadFolder(folder, "favorites", {}, page.get(),
+                                      [&](const ArchiveImportResult &) { called = true; });
+        page.reset();
+        const auto announced = [&] {
+            for (const auto &args : changed)
+                if (args.at(0).toString() == "favorites")
+                    return true;
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(announced(), 15000);
+        QTest::qWait(0);
+        QVERIFY(!called);
     }
 
     void downloadFolderPreview()

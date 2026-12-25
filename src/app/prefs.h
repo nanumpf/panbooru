@@ -87,6 +87,8 @@ public:
     void setSlideshowLongestVideo(int seconds);
 
     Q_INVOKABLE QVariant get(const QString &key, const QVariant &fallback = {}) const;
+    /// Start a new key with "panbooru-": a backup holds only keys with a known prefix (isOwnSetting
+    /// in backup.cpp).
     Q_INVOKABLE void set(const QString &key, const QVariant &value);
 
 signals:

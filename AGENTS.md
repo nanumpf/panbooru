@@ -35,6 +35,17 @@ Build and test need no server and no network:
 cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 ```
 
+`tools/dev/check` (or `tools/dev/check asan`) runs the same three steps and shows their progress, time
+left and failures on a live page, http://localhost:8766, for the main checkout and every worktree.
+Agents: use it for every full build or test run, so the owner can follow along. Run it in the
+background, and at the start open the page in the thread's browser tab if it is not open yet (T3 Code:
+`preview_open` with port 8766). Leave the tab open. The time left comes from earlier runs, so it is off
+while several agents build at once. Runs started with `cmake` or `ctest` directly don't appear.
+`check` and `tools/dev/reload` wait for each other's builds in the same folder. `cmake --build` does not:
+don't run it next to them, two builds at once damage Ninja's records and it rebuilds too much from then on.
+Arguments after `--` go to ctest: `tools/dev/check dev -- -R '^albums$'`. The page's code is in
+`tools/dev/progress/`.
+
 The dev preset builds with `-Wall -Wextra -Wpedantic -Werror`. The `asan` preset (AddressSanitizer
 and UBSan) builds into `build/asan`: `cmake --preset asan && cmake --build --preset asan && ctest
 --preset asan`. ThreadSanitizer needs a TSan-built Qt (Qt's own synchronization is invisible to it
@@ -44,7 +55,8 @@ Performance budgets (docs/NATIVE-PLAN.md section 14) are measured on synthetic d
 `tests/bench_*.cpp`, which the dev preset skips: `ctest --preset bench` prints each measurement
 next to its budget and warns when one is over.
 
-Run the app: `./build/dev/src/app/panbooru` (Linux) or `open build/dev/src/app/panbooru.app` (macOS).
+Run the app: `./build/dev/src/app/panbooru` (Linux) or `open build/dev/src/app/bundle.noindex/panbooru.app`
+(macOS; Spotlight skips `*.noindex` folders, so it lists only the installed app).
 `PANBOORU_DATA_DIR` points it at another data directory.
 Before an upgrade migrates a library, the app copies it to `library.v<N>-backup.sqlite` next to
 it (N: the schema version it had). To undo an upgrade, quit the app, delete `library.sqlite-wal`

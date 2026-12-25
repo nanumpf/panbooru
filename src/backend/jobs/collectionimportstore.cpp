@@ -224,6 +224,15 @@ std::optional<ImportRow> readImport(QSqlDatabase &db, const QString &id)
     return rowFrom(q);
 }
 
+QString ownerMessage(const QString &error)
+{
+    // SourceService::unusableReason, and CollectionImportService's own.
+    static const QRegularExpression own(QStringLiteral(
+        "^[^/]+ (is switched off|was removed|needs its user id and API key|can't run this search|"
+        "rejected the request(\\. Check the API key\\.)?)\\z"));
+    return own.match(error).hasMatch() ? error : QString();
+}
+
 QJsonObject importView(QSqlDatabase &db, const ImportRow &row)
 {
     QJsonObject o;
@@ -253,6 +262,7 @@ QJsonObject importView(QSqlDatabase &db, const ImportRow &row)
                                               : (row.phase == QLatin1String("info") ? QStringLiteral("details")
                                                                                     : QStringLiteral("listing")));
     o.insert(QStringLiteral("error"), row.error.isEmpty() ? QJsonValue::Null : QJsonValue(row.error));
+    o.insert(QStringLiteral("message"), ownerMessage(row.error));
     return o;
 }
 
@@ -597,10 +607,17 @@ bool markFailed(QSqlDatabase &db, const QString &id, const QString &error, qint6
     return update(db,
                   QStringLiteral("update collection_imports set state = 'failed', error = ?, lease_until "
                                  "= null, updated_at = ? where id = ? and state = 'leased'"),
-                  {error, now, id}) > 0;
+                  {error, now, id}) > 0 ||
+           importState(db, id) != QLatin1String("leased");
 }
 
-std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now)
+bool albumMissing(QSqlDatabase &db, const ImportRow &row)
+{
+    return (row.destinationKind == QLatin1String("album") && !albumExists(db, row.destinationAlbumId)) ||
+           (row.sourceKind == QLatin1String("album") && !albumExists(db, row.sourceAlbumId));
+}
+
+std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now, bool &failed)
 {
     for (;;) {
         const QString id = scalar(db,
@@ -609,20 +626,19 @@ std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now)
                                .toString();
         if (id.isEmpty())
             return std::nullopt;
+        Transaction tx(db); // one whose album is gone is not left claimed
         if (update(db,
                    QStringLiteral("update collection_imports set state = 'leased', lease_until = ?, "
                                   "updated_at = ? where id = ? and state = 'queued'"),
                    {now + kImportLeaseMs, now, id}) != 1)
-            continue;
+            return std::nullopt; // could not be stored (a full disk): the same row would come again
         auto row = readImport(db, id);
-        if (!row)
-            continue;
-        if ((row->destinationKind == QLatin1String("album") && !albumExists(db, row->destinationAlbumId)) ||
-            (row->sourceKind == QLatin1String("album") && !albumExists(db, row->sourceAlbumId))) {
-            markFailed(db, id, QStringLiteral("album was not found"), now);
-            continue;
-        }
-        return row;
+        const bool missing = row && albumMissing(db, *row);
+        if ((missing && !markFailed(db, id, kAlbumMissing, now)) || !tx.commit())
+            return std::nullopt;
+        if (row && !missing)
+            return row;
+        failed |= missing;
     }
 }
 
@@ -750,7 +766,8 @@ int applyPost(QSqlDatabase &db, const ImportRow &row, const library::PostMetadat
                 id, row.destinationKind == QLatin1String("favorite") ? QStringLiteral("favorite")
                                                                      : QStringLiteral("album"),
                 row.destinationAlbumId};
-            if (library::removeMemberships(db, {removal}, now, &paths))
+            // The whole import is one removal, which one undo restores.
+            if (library::removeMemberships(db, {removal}, now, &paths, nullptr, row.id))
                 ++removed;
             effects->releasedPaths += paths;
         }
@@ -764,6 +781,9 @@ int applyPost(QSqlDatabase &db, const ImportRow &row, const library::PostMetadat
     else
         saved = library::saveAlbumMembership(db, metadata, row.destinationAlbumId, now);
     const int n = (!existed && saved.ok) ? 1 : 0;
+    // A post that was there already may only be met again: its cancelled download stays cancelled.
+    if (n)
+        library::restartOriginal(db, saved.itemId, itemId.isEmpty() ? metadata.fileUrl : QString());
     effects->added += n;
     return n;
 }

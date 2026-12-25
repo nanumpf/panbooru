@@ -133,7 +133,7 @@ private:
     void answeredInTurn(const LookupPtr &lookup, const QString &booru);
     void store(const LookupPtr &lookup, const core::TagMatch &match);
     /// Ends a lookup that stores nothing and starts the name's pause. A row stored meanwhile (a
-    /// correction) is the answer.
+    /// correction) is the answer, and so is an old match the lookup could not refresh.
     void finishUnstored(const LookupPtr &lookup, bool ok, const core::TagMatch &match = {});
     void finish(const LookupPtr &lookup, bool ok, const core::TagMatch &match = {});
     /// The name's pause; null without one.

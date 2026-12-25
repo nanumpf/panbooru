@@ -40,9 +40,30 @@ Item {
     // Stable value for the filter (labels are translated).
     function typeKey(t) { return t === "artist" ? "Artist" : t === "character" ? "Character" : "Search"; }
 
+    /// Opens the name field on the card. The page may have changed under the menu: the card is
+    /// brought into view, and one that is gone is not renamed (nothing would end that).
+    function startRename(id) {
+        const index = visibleSearches.findIndex(item => item.id === id);
+        if (index < 0) return;
+        grid.positionViewAtIndex(index, GridView.Contain);
+        grid.forceLayout();
+        renameId = id;
+    }
+    /// A change came in while a name was being typed: loaded once that ends.
+    property bool reloadHeld: false
+    onRenameIdChanged: {
+        if (renameId === "" && reloadHeld) {
+            reloadHeld = false;
+            load();
+        }
+    }
     function load() {
         SavedSearchesController.loadPage(function (r) {
             if (!page) return; // left before the reply came
+            if (page.renameId !== "") { // new cards would end the rename
+                page.reloadHeld = true;
+                return;
+            }
             if (!r.ok) {
                 page.errorText = r.message || qsTr("Saved searches could not be loaded");
                 page.loaded = true;
@@ -100,12 +121,14 @@ Item {
             coverEditor.draft = editorSlots(s);
     }
 
-    // A saved cover holds post keys. A post that is not in the library gets its picture from the
-    // sampled results while it is one of them.
+    // A saved cover holds post keys. A post that is not in the library shows the small preview
+    // stored with the cover, or its sharper sample while it is one of the first results. The
+    // sample says nothing about the blacklist, the slot does.
     function slotsFor(s) {
         const remote = previews[s.id] || [];
         return CollectionData.fanSlots(s.cover, remote).map(function (slot) {
-            return slot && !slot.available ? remote.find(c => c.itemId === slot.itemId) || slot : slot;
+            const hit = slot && !slot.available ? remote.find(c => c.itemId === slot.itemId) : null;
+            return hit ? Object.assign({}, hit, { blacklisted: slot.blacklisted === true }) : slot;
         });
     }
 
@@ -113,7 +136,8 @@ Item {
         const remote = previews[s.id] || [];
         return slotsFor(s).map(function (slot) {
             if (!slot) return null;
-            return remote.find(c => c.itemId === slot.itemId) || Object.assign({ tags: [] }, slot);
+            const hit = remote.find(c => c.itemId === slot.itemId);
+            return Object.assign({ tags: [] }, hit || slot, { blacklisted: slot.blacklisted === true });
         });
     }
 
@@ -227,7 +251,7 @@ Item {
          (action) {
             if (action === "open") page.openSearch(s.id);
             else if (action === "select") page.clickCard(s.id, Qt.ControlModifier);
-            else if (action === "rename") page.renameId = s.id;
+            else if (action === "rename") page.startRename(s.id);
             else if (action === "cover") page.editCover(s.id);
             else if (action === "type") { page.typeId = s.id; typeBox.currentIndex = ["search", "artist", "character"].indexOf(s.type); typeDialog.open(); }
             else if (action === "album") { page.albumSourceId = s.id; albumDialog.ask(qsTr("Create album"), ""); }
@@ -432,7 +456,7 @@ Item {
         searchPlaceholder: qsTr("Find images by tag…")
         onSaveRequested: ids => {
             beginSave();
-            SavedSearchesController.setCover(page.editingId, ids, function (r) {
+            SavedSearchesController.setCover(page.editingId, ids, page.previews[page.editingId] || [], function (r) {
                 coverEditor.finish(r.ok ? "" : (r.message || qsTr("Cover could not be saved")));
                 if (r.ok) page.changed();
             });

@@ -41,6 +41,9 @@ struct SelectionQuery {
     /// Native: a Multi-Booru search. It has no whole-search actions, so `selectLoaded` selects the
     /// loaded posts for it and never keeps the query.
     bool multi = false;
+    /// Native: the view was searched without the tag blacklist, so its whole-search actions take
+    /// the blacklisted posts too. In request bodies only when set.
+    bool blacklistOff = false;
 
     bool operator==(const SelectionQuery &) const = default;
 };
