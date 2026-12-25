@@ -6,6 +6,7 @@
 #include "core/booruquery.h"
 #include "core/postedwindow.h"
 #include "core/postkey.h"
+#include "core/safemode.h"
 
 #include <QJsonDocument>
 #include <QRandomGenerator>
@@ -25,7 +26,7 @@ namespace
 const char *const kSelect =
     "select id, operation, destination_kind, destination_album_id, source_kind, source_album_id, "
     "query, rating, media, sort, posted_from, posted_to, from_id, to_id, random_seed, excluded_ids, "
-    "page_cursor, added_count, examined_count, total, state, phase, error, blacklist, booru "
+    "page_cursor, added_count, examined_count, total, state, phase, error, blacklist, booru, safe "
     "from collection_imports";
 
 ImportRow rowFrom(QSqlQuery &q)
@@ -63,6 +64,7 @@ ImportRow rowFrom(QSqlQuery &q)
     r.error = q.value(i++).toString();
     r.blacklist = q.value(i++).toString();
     r.booru = core::booruOrGelbooru(q.value(i++).toString());
+    r.safe = q.value(i++).toBool();
     return r;
 }
 
@@ -163,18 +165,18 @@ bool memberExists(QSqlDatabase &db, const library::PostMetadata &metadata, const
                            {row.destinationAlbumId, item});
 }
 
-void dropSuperseded(QSqlDatabase &db)
+/// SQL: a failed import that a newer attempt replaced.
+QString supersededSql()
 {
-    dropEntries(db);
-    run(db, QStringLiteral("delete from collection_imports where state = 'failed' and exists ("
-                           "select 1 from collection_imports as newer "
-                           "where newer.source_kind = collection_imports.source_kind "
-                           "and newer.query = collection_imports.query "
-                           "and newer.booru = collection_imports.booru "
-                           "and newer.destination_kind = collection_imports.destination_kind "
-                           "and ifnull(newer.destination_album_id, '') = ifnull(collection_imports.destination_album_id, '') "
-                           "and newer.created_at > collection_imports.created_at "
-                           "and newer.state in ('queued', 'leased', 'paused', 'succeeded'))"));
+    return QStringLiteral("(state = 'failed' and exists ("
+                          "select 1 from collection_imports as newer "
+                          "where newer.source_kind = collection_imports.source_kind "
+                          "and newer.query = collection_imports.query "
+                          "and newer.booru = collection_imports.booru "
+                          "and newer.destination_kind = collection_imports.destination_kind "
+                          "and ifnull(newer.destination_album_id, '') = ifnull(collection_imports.destination_album_id, '') "
+                          "and newer.created_at > collection_imports.created_at "
+                          "and newer.state in ('queued', 'leased', 'paused', 'succeeded')))");
 }
 
 int changes(QSqlQuery &q)
@@ -272,12 +274,12 @@ std::optional<QJsonObject> readImportView(QSqlDatabase &db, const QString &id, b
 
 QJsonArray listImports(QSqlDatabase &db, bool safe)
 {
-    dropSuperseded(db);
     QSqlQuery q(db);
     QList<ImportRow> rows;
     if (run(db,
             QString::fromLatin1(kSelect) +
-                QStringLiteral(" where state in ('queued', 'leased', 'paused', 'failed') order by created_at, id"),
+                QStringLiteral(" where state in ('queued', 'leased', 'paused', 'failed') and not ") +
+                supersededSql() + QStringLiteral(" order by created_at, id"),
             {}, &q))
         while (q.next())
             rows.append(rowFrom(q));
@@ -403,17 +405,18 @@ CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optio
             "insert into collection_imports (id, operation, destination_kind, destination_album_id, "
             "source_kind, source_album_id, query, rating, media, sort, posted_from, posted_to, from_id, "
             "to_id, random_seed, excluded_ids, page_cursor, added_count, total, state, error, lease_until, "
-            "created_at, updated_at, blacklist, booru) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "?, ?, 0, 0, null, 'queued', null, null, ?, ?, ?, ?)"),
+            "created_at, updated_at, blacklist, booru, safe) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+            "?, ?, ?, ?, 0, 0, null, 'queued', null, null, ?, ?, ?, ?, ?)"),
         {id, operation, destination, nullable(albumId), source, nullable(sourceAlbumId),
          applied.applied.query, jsonText(applied.applied.rating), jsonText(applied.applied.media),
          dateAdded ? QStringLiteral("Date added") : applied.applied.sort, nonNull(applied.applied.postedFrom),
          nonNull(applied.applied.postedTo), fromId ? QVariant(*fromId) : QVariant(QMetaType(QMetaType::LongLong)),
          toId ? QVariant(*toId) : QVariant(QMetaType(QMetaType::LongLong)), seed, jsonText(excluded), now,
-         now, storedBlacklist, booru},
+         now, storedBlacklist, booru, safe ? 1 : 0},
         &insertQuery);
     if (!ok)
         return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Import could not be stored ") + insertQuery.lastError().text());
+    dropSuperseded(db);
     CreateResult r;
     r.ok = true;
     r.id = id;
@@ -444,6 +447,7 @@ CreateResult createGelbooruFavoriteImport(QSqlDatabase &db, const QString &userV
                  "null, 'queued', null, null, ?, ?)"),
              {id, userId, now, now}))
         return reject(QStringLiteral("BAD_REQUEST"), QStringLiteral("Import could not be stored"));
+    dropSuperseded(db);
     CreateResult r;
     r.ok = true;
     r.id = id;
@@ -529,6 +533,12 @@ int recoverLeased(QSqlDatabase &db)
                   {});
 }
 
+void dropSuperseded(QSqlDatabase &db)
+{
+    run(db, QStringLiteral("delete from collection_imports where ") + supersededSql());
+    dropEntries(db);
+}
+
 bool hasQueued(QSqlDatabase &db)
 {
     return library::exists(db, QStringLiteral("select 1 from collection_imports where state = 'queued' limit 1"));
@@ -608,10 +618,15 @@ QString upstreamTags(const ImportRow &row, const collection::AppliedSearch &appl
     QStringList lower;
     for (const QString &r : applied.rating)
         lower.append(r.toLower());
+    QString query = applied.query;
+    if (row.generalOnly()) {
+        query = core::stripRatingTerms(query);
+        lower = core::safeRatings(lower);
+    }
     core::PostedWindow window;
     window.fromId = row.fromId;
     window.toId = row.toId;
-    QStringList parts{applied.query, gelbooru::compileRatingTags(lower)};
+    QStringList parts{query, gelbooru::compileRatingTags(lower)};
     parts += core::postedWindowTags(window);
     parts << sortTag(applied.sort, row.randomSeed) << mediaTag(applied.media);
     if (!row.blacklist.isEmpty()) {
@@ -620,7 +635,7 @@ QString upstreamTags(const ImportRow &row, const collection::AppliedSearch &appl
         // The rating filter restricts only when it leaves some rating out (as compiled above).
         const QStringList restriction =
             gelbooru::compileRatingTags(lower).isEmpty() ? QStringList() : lower;
-        parts += core::upstreamTerms(list, applied.query, restriction, false).terms;
+        parts += core::upstreamTerms(list, query, restriction, row.generalOnly()).terms;
     }
     parts.removeAll(QString());
     return parts.join(u' ').trimmed();
@@ -635,7 +650,7 @@ boorusearch::BooruSearch booruUpstream(const ImportRow &row,
             ? core::BlacklistList()
             : core::blacklistFromJson(QJsonDocument::fromJson(row.blacklist.toUtf8()).object());
     boorusearch::BooruSearch plan =
-        boorusearch::booruSearch(applied.query, applied.rating, list, false, profile);
+        boorusearch::booruSearch(applied.query, applied.rating, list, row.generalOnly(), profile);
     if (plan.kind != boorusearch::BooruSearch::Kind::Search)
         return plan;
     core::PostedWindow window;
@@ -667,9 +682,26 @@ int applyPost(QSqlDatabase &db, const ImportRow &row, const library::PostMetadat
                 {metadata.source, metadata.remoteId}, &q);
             while (q.next())
                 ids << q.value(0).toString();
+            q.finish();
+            // The item the post's heart stands for can be the same file saved from another booru.
+            const bool favorite = row.destinationKind == QLatin1String("favorite");
+            const QString key = core::PostKey{metadata.source, metadata.remoteId}.toString();
+            const QString shown =
+                library::itemsForPosts(
+                    db, {{key, metadata.md5}},
+                    favorite ? QStringLiteral("saved_items.id in (select item_id from favorites)")
+                             : QStringLiteral("saved_items.id in (select item_id from album_items "
+                                              "where album_id = ?)"),
+                    favorite ? QVariantList() : QVariantList{row.destinationAlbumId})
+                    .value(key);
+            if (!shown.isEmpty() && !ids.contains(shown))
+                ids << shown;
         }
         int removed = 0;
         for (const QString &id : ids) {
+            // The stored rating can differ from the one the search gave.
+            if (row.generalOnly() && !library::isSafeItem(db, id))
+                continue;
             QStringList paths;
             const library::MembershipRemoval removal{
                 id, row.destinationKind == QLatin1String("favorite") ? QStringLiteral("favorite")

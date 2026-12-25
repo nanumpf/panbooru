@@ -272,10 +272,19 @@ private slots:
         QCOMPARE(scalar(*backend, "select added_count from collection_imports where id = '" + add + "'").toInt(), 0);
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 5);
 
+        // One post is also saved itself, but only in an album: its heart still stands for the
+        // Gelbooru item.
+        exec(*backend, "insert into saved_items (id, metadata_hash, hash_version, saved_at, snapshot_id, source, "
+                       "remote_id, retention_state) values ('own', 'h', 1, 1, 's', 'safebooru.org', '8000', "
+                       "'retained')");
+        exec(*backend, "insert into albums (id, name, created_at) values ('a', 'A', 1)");
+        exec(*backend, "insert into album_items values ('a', 'own', 1)");
+
         body.insert("operation", "remove");
         const QString removal = create(*backend, body);
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, removal), QString("succeeded"), 10000);
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 0);
+        QCOMPARE(scalar(*backend, "select count(*) from album_items").toInt(), 1);
     }
 
     // Excluded posts arrive as keys: only those of the import's booru count, as bare ids.
