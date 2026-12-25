@@ -192,6 +192,11 @@ private slots:
         scene.open("viewer");
         QVERIFY(field());
         QCOMPARE(field()->property("text").toString(), "1920");
+        QTRY_VERIFY([&] { // the section has slid in
+            const QPointF at = PhoneScene::center(field());
+            QTest::qWait(60);
+            return PhoneScene::center(field()) == at;
+        }());
         scene.tap(field());
         QTRY_VERIFY(field()->hasActiveFocus());
         QVERIFY(QMetaObject::invokeMethod(field(), "selectAll"));

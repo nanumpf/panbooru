@@ -230,7 +230,7 @@ private slots:
         f.setDestinations(twoBoorus());
         f.setTestHostOverride("tbib.org", QUrl(server.baseUrl()));
         f.setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
-        f.setTestApiPacing(100, 2, 50); // two at once, then one every 100 ms
+        f.setTestApiPacing(400, 2, 50); // two at once, then one every 400 ms
         const auto timeFor = [&](const QUrl &url, FetchKind kind, int count) {
             QElapsedTimer timer;
             timer.start();
@@ -241,13 +241,13 @@ private slots:
                 return qint64(-1);
             return timer.elapsed();
         };
-        // The third to fifth wait 100, 200 and 300 ms.
+        // The third to fifth wait 400, 800 and 1200 ms.
         const qint64 paced = timeFor(kTbibApi, FetchKind::Api, 5);
-        QVERIFY2(paced >= 280 && paced < 2000, qPrintable(QString::number(paced)));
+        QVERIFY2(paced >= 1180 && paced < 4000, qPrintable(QString::number(paced)));
         const qint64 gelbooru = timeFor(kApi, FetchKind::Api, 5);
-        QVERIFY2(gelbooru >= 0 && gelbooru < 250, qPrintable(QString::number(gelbooru)));
+        QVERIFY2(gelbooru >= 0 && gelbooru < 1000, qPrintable(QString::number(gelbooru)));
         const qint64 media = timeFor(kTbibMedia, FetchKind::Media, 5);
-        QVERIFY2(media >= 0 && media < 250, qPrintable(QString::number(media)));
+        QVERIFY2(media >= 0 && media < 1000, qPrintable(QString::number(media)));
     }
 
     void searchesGoBeforeWaitingTagLookups()
