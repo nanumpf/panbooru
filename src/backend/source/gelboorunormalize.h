@@ -36,7 +36,8 @@ std::optional<qint64> postedAtMs(const QString &value);
 
 /// Decodes the HTML entities Gelbooru leaves in tag names (see core/htmlentities.h).
 using core::decodeEntities;
-/// `@attributes.count` when it is a positive integer.
+/// `@attributes.count` when it is a whole number, 0 included. nullopt when the total is unknown: no
+/// count, an invalid one, or a count of 0 in a reply that has posts (or favorites).
 std::optional<qint64> totalCount(const QJsonValue &json);
 /// Gelbooru tag `type` code to category name ("unknown" for anything else).
 QString tagCategory(const QString &type);

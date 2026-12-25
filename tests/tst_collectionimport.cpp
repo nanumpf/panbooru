@@ -995,6 +995,64 @@ private slots:
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 0);
     }
 
+    void searchWithoutPostsHasATotalOfZero()
+    {
+        DataDir data;
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, searchHandler(0));
+        const QString id = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
+        QCOMPARE(fake->pids(), QList<int>{0});
+        QCOMPARE(scalar(*backend, "select total from collection_imports"), QVariant(0));
+    }
+
+    // A booru that claims a count of 0 next to its posts: every page is read, the total is unknown.
+    void searchWithPostsIgnoresACountOfZero_data()
+    {
+        QTest::addColumn<QString>("booru");
+        QTest::newRow("Gelbooru") << "gelbooru";
+        QTest::newRow("another booru") << "safebooru.org";
+    }
+    void searchWithPostsIgnoresACountOfZero()
+    {
+        QFETCH(QString, booru);
+        DataDir data;
+        auto backend = data.open();
+        const bool other = booru != "gelbooru";
+        if (other)
+            addBooru(*backend, booru);
+        FakeFetcher *fake =
+            install(*backend, [other, booru](const QUrlQuery &q) -> std::optional<QByteArray> {
+                const int pid = q.queryItemValue("pid").toInt();
+                return other ? jobstest::booruPostsPage(booru, pid, 45)
+                                   .replace("<posts count=\"45\"", "<posts count=\"0\"")
+                             : postsPage(pid, 45).replace("\"count\":45", "\"count\":0");
+            });
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("booru", booru);
+        const QString id = create(*backend, body);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
+        QCOMPARE(fake->pids(), (QList<int>{0, 1, 2}));
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 45);
+        QVERIFY(scalar(*backend, "select total from collection_imports").isNull());
+    }
+
+    // An empty page after others says that the list ended, not that the search has no posts.
+    void countOfZeroPastTheEndKeepsTheTotal()
+    {
+        DataDir data;
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, [](const QUrlQuery &q) -> std::optional<QByteArray> {
+            const int pid = q.queryItemValue("pid").toInt();
+            return pid < 2 ? postsPage(pid, 45) : postsPage(0, 0);
+        });
+        const QString id = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
+        QCOMPARE(fake->pids(), (QList<int>{0, 1, 2}));
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 40);
+        QCOMPARE(scalar(*backend, "select total from collection_imports").toInt(), 45);
+    }
+
     void maintenanceBlocksWritesAndPausesTheQueue()
     {
         DataDir data;

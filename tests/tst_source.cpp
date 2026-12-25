@@ -450,7 +450,7 @@ private slots:
         auto r = svc::search(svc::be(tb), QJsonObject{{"query", "zzz"}});
         QVERIFY(r.ok);
         QCOMPARE(r.data.toObject().value("posts").toArray().size(), 0);
-        QVERIFY(!r.data.toObject().contains("total"));
+        QCOMPARE(r.data.toObject().value("total").toInteger(-1), 0);
         mode = 1;
         r = svc::search(svc::be(tb), QJsonObject{});
         QCOMPARE(r.code, QString("UPSTREAM_INVALID"));

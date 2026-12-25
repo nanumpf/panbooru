@@ -123,9 +123,14 @@ std::optional<qint64> totalCount(const QJsonValue &json)
     if (!attrs.isObject())
         return std::nullopt;
     const auto n = num(attrs.toObject().value(QStringLiteral("count")));
-    if (n && *n == double(qint64(*n)) && *n > 0)
-        return qint64(*n);
-    return std::nullopt;
+    // The upper bound also keeps the cast defined; NaN fails both comparisons.
+    if (!n || !(*n >= 0 && *n < 9.0e18) || *n != double(qint64(*n)))
+        return std::nullopt;
+    if (*n == 0)
+        for (const QLatin1String list : {QLatin1String("post"), QLatin1String("favorite")})
+            if (!records(json.toObject().value(list)).isEmpty())
+                return std::nullopt;
+    return qint64(*n);
 }
 
 QString tagCategory(const QString &type)
