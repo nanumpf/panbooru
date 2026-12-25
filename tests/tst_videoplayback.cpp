@@ -171,6 +171,41 @@ private slots:
         }
     }
 
+    // The player sends no picture for a skip to where it already stands, so nothing may wait for one.
+    void aSkipToWhereItStandsPlaysOn_data()
+    {
+        QTest::addColumn<qint64>("at");
+        QTest::addColumn<bool>("fromPause"); // else the second of two skips
+        for (const qint64 at : {0, 5000}) {
+            QTest::addRow("second skip to %lld", at) << at << false;
+            QTest::addRow("started at %lld", at) << at << true;
+        }
+    }
+    void aSkipToWhereItStandsPlaysOn()
+    {
+        QFETCH(qint64, at);
+        QFETCH(bool, fromPause);
+        Output output;
+        VideoPlayback p;
+        p.setMuted(true);
+        p.setVideoOutput(&output);
+        for (const int wait : {0, 60, 120, 180, 240, 300}) {
+            p.load(QUrl::fromLocalFile(kClip), fromPause ? at : 0, !fromPause);
+            if (fromPause) {
+                QTRY_VERIFY(p.ready() && p.hasFrame());
+                p.play();
+            } else {
+                QTRY_VERIFY(p.position() > 300);
+                p.seek(at);
+            }
+            QTest::qWait(wait);
+            p.seek(at);
+            QVERIFY2(QTest::qWaitFor([&] { return p.position() > at + 300; }, 5000),
+                     qPrintable(QStringLiteral("after %1 ms: at %2 ms, stalled %3")
+                                    .arg(wait).arg(p.position()).arg(p.stalled())));
+        }
+    }
+
     void scrubbingEndsWhereItStopped()
     {
         VideoPlayback p;

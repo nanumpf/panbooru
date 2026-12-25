@@ -224,6 +224,12 @@ void VideoPlayback::applySeek()
         release();
         return;
     }
+    // The same when it stands there already (a second skip to one place, or to the start of a video
+    // that was just started): held for a picture that never comes, it would freeze.
+    if (m_heldFor < 0 && m_player->position() == m_seekTo) {
+        m_seekTo = -1;
+        return;
+    }
     // Until the seek lands the player would carry on where it was, picture and sound. With a
     // video output its picture tells when it has landed; without one there is nothing to wait for.
     if (m_playing && m_sink) {
