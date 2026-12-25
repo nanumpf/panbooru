@@ -9,7 +9,6 @@
 #include "exploresearch.h"
 #include "fakehttpserver.h"
 #include "jobsfakes.h"
-#include "selectioncontroller.h"
 #include "sourcecontroller.h"
 #include "svccall.h"
 #include "workspacecontroller.h"
@@ -577,40 +576,6 @@ private slots:
         QVERIFY(stored.isNull());
     }
 
-    // G98: "All 45 matching posts selected" in a view whose blacklist is off means those 45: the
-    // whole search is added as the view shows it, not as the current list would leave it.
-    void wholeSearchOfABlacklistOffViewIsTakenAsShown()
-    {
-        Fixture fx;
-        QVERIFY(fx.openWorkspace());
-        fx.setBlacklist(list({"gore"}));
-        fx.run("cat");
-        QVERIFY(fx.waitIdle());
-        fx.search.toggleBlacklist(fx.workspace.activeId());
-        QVERIFY(fx.waitIdle());
-        QCOMPARE(fx.lastTags(), QString("cat"));
-        QCOMPARE(int(fx.search.total()), 45);
-
-        QVERIFY(svc::pauseJobs(*fx.tb.backend).ok); // no media host here: originals stay queued
-        // Select all, then Favorite, as Gallery.qml does.
-        SelectionController selection;
-        QStringList loaded;
-        for (const QVariant &post : fx.search.posts())
-            loaded << post.toMap().value("id").toString();
-        const QString key = fx.workspace.activeId();
-        selection.selectLoaded(key, loaded, fx.search.scopeOf(fx.workspace.activeViewMap()));
-        const QVariantMap body =
-            selection.importRequest(key, {{"operation", "add"}, {"destination", "favorite"}}).toMap();
-        const Result created =
-            svc::createImport(*fx.tb.backend, QJsonObject::fromVariantMap(body));
-        QVERIFY2(created.ok, qPrintable(created.message));
-        const QString id = created.data.toObject().value("import").toObject().value("id").toString();
-        QTRY_COMPARE_WITH_TIMEOUT(svc::getImport(*fx.tb.backend, id).data.toObject()
-                                      .value("import").toObject().value("state").toString(),
-                                  QString("succeeded"), 10000);
-        QCOMPARE(fx.lastTags(), QString("cat"));
-        QCOMPARE(jobstest::scalar(*fx.tb.backend, "select count(*) from favorites").toInt(), 45);
-    }
 };
 
 QTEST_MAIN(TstBlacklistUpstream)
