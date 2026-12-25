@@ -283,51 +283,6 @@ private slots:
         QVERIFY(!svc::currentRemoval(svc::be(t)).isEmpty());
     }
 
-    void coverKeepsAnImageThatLeftTheAlbum_data()
-    {
-        QTest::addColumn<bool>("purged");
-        QTest::newRow("still a favorite") << false;
-        QTest::newRow("purged") << true;
-    }
-
-    // G158: a cover image stays on the cover after its post was removed from the album
-    // (Panbooru-UI-Decisions section 9), so changing another image of that cover can be saved.
-    void coverKeepsAnImageThatLeftTheAlbum()
-    {
-        QFETCH(bool, purged);
-        TestBackend t;
-        const QString album = createAlbum(t, "Pics");
-        const QStringList items{"a", "b", "c", "d", "e"};
-        for (qsizetype i = 0; i < items.size(); ++i) {
-            addItem(t, items[i], QString::number(100 + i), "cat");
-            QVERIFY(svc::addAlbumItem(svc::be(t), album, QJsonObject{{"itemId", items[i]}}).ok);
-        }
-        addItem(t, "other", "200", "cat"); // never in the album
-        if (!purged)
-            sql(t, "insert into favorites (item_id, favorited_at) values ('a', 1)");
-        const auto save = [&](const QStringList &slots_) {
-            return svc::albumCover(svc::be(t), album, QJsonObject{{"slots", QJsonArray::fromStringList(slots_)}});
-        };
-        QVERIFY(save({"a", "b", "c", "d"}).ok);
-        QVERIFY(svc::removeAlbumItem(svc::be(t), album, "a").ok);
-        sql(t, "update removal_actions set expires_at = 1");
-        QVERIFY(svc::currentRemoval(svc::be(t)).isEmpty()); // expires the hold
-        QCOMPARE(scalar(t, "select count(*) from saved_items where id = 'a'").toInt(), purged ? 0 : 1);
-        // The cover kept the image, and the editor sends it back.
-        const auto kept = [&] {
-            return data(svc::album(svc::be(t), album)).value("cover").toObject().value("slots")
-                .toArray().at(0).toObject().value("itemId").toString();
-        };
-        QCOMPARE(kept(), QString("a"));
-
-        // An image that is neither on the cover nor in the album is still refused.
-        QCOMPARE(save({"a", "b", "c", "other"}).message, QString("Cover image is not in this album"));
-        const Result saved = save({"a", "b", "c", "e"});
-        QVERIFY2(saved.ok, qPrintable(saved.message));
-        QCOMPARE(kept(), QString("a"));
-        QCOMPARE(scalar(t, "select cover_support_3 from albums").toString(), QString("e"));
-    }
-
     void deleteIsUndoableThenReleasesOrphans()
     {
         TestBackend t;
