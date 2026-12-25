@@ -88,7 +88,7 @@ public:
     /// whose hold ended, except while the backend is in maintenance.
     void currentRemoval(Reply reply);
     /// Restores removal `removalId`: `{restored: true, previews: [src]}`. NOT_FOUND when it is
-    /// unknown, used or expired.
+    /// unknown, used or expired. A remove import that made it and is not done ends with it.
     void undoRemoval(const QString &removalId, Reply reply);
     /// The Favorites page: `{favorites, query, searched, explanation, sort}`. `searched` is true
     /// for a non-empty query; `sort` is normalized (core::collectionSort).

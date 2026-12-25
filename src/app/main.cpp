@@ -3,6 +3,7 @@
 #include "backupcontroller.h"
 #include "devreload.h"
 #include "mediaimageprovider.h"
+#include "startupnotice.h"
 
 #include "backend/backend.h"
 #include "backend/jobs/backup.h"
@@ -114,21 +115,6 @@ QIcon devLabelIcon(const QString &label)
     p.drawText(area, Qt::AlignCenter, lines.join(QLatin1Char('\n')));
     return QIcon(pixmap);
 }
-/// Shows a message in a native dialog before there is a library or a window, until the user
-/// dismisses it.
-void showNotice(const QString &text, const QString &details)
-{
-    QQmlApplicationEngine notice;
-    notice.setInitialProperties({{"text", text}, {"informativeText", details}});
-    notice.loadData(QByteArrayLiteral(
-        "import Qt.labs.platform\n"
-        "MessageDialog { buttons: MessageDialog.Ok; onAccepted: Qt.quit(); onRejected: Qt.quit() }"));
-    if (notice.rootObjects().isEmpty())
-        return;
-    // Opened once the text is set and the event loop runs.
-    QMetaObject::invokeMethod(notice.rootObjects().first(), "open", Qt::QueuedConnection);
-    QCoreApplication::exec();
-}
 } // namespace
 
 int main(int argc, char *argv[])
@@ -172,8 +158,9 @@ int main(int argc, char *argv[])
     if (!instanceLock.tryLock(restoring ? 30000 : 0)) {
         qCritical().noquote() << "Panbooru is already running with this library. Close the other "
                                  "window first.";
-        showNotice(QStringLiteral("Panbooru is already running"),
-                   QStringLiteral("Another Panbooru is using this library. Close it first."));
+        panbooru::app::showStartupNotice(
+            QStringLiteral("Panbooru is already running"),
+            QStringLiteral("Another Panbooru is using this library. Close it first."));
         return 1;
     }
 
@@ -204,7 +191,8 @@ int main(int argc, char *argv[])
     QString backendError;
     if (!backend.open(&backendError)) {
         qCritical().noquote() << "Cannot open library:" << backendError;
-        showNotice(QStringLiteral("Panbooru can't open its library"), backendError + restoreOutcome);
+        panbooru::app::showStartupNotice(QStringLiteral("Panbooru can't open its library"),
+                                         backendError + restoreOutcome);
         return 1;
     }
 

@@ -164,9 +164,22 @@ UndoResult undoRemoval(QSqlDatabase &db, const QString &actionId, qint64 now)
         restored.insert(row.itemId);
     }
     run(db, QStringLiteral("delete from removal_actions where id = ?"), {actionId});
+    // A page of the import that is on its way is dropped then (jobs::canApply).
+    QSqlQuery cancel(db);
+    const bool ended =
+        run(db,
+            QStringLiteral("update collection_imports set state = 'cancelled', lease_until = null, "
+                           "updated_at = ? where id = ? and operation = 'remove' and state in "
+                           "('queued', 'leased', 'paused', 'failed')"),
+            {now, actionId}, &cancel) &&
+        cancel.numRowsAffected() > 0;
+    cancel.finish();
+    if (ended)
+        run(db, QStringLiteral("delete from favorite_import_entries where import_id = ?"), {actionId});
     if (!tx.commit())
         return result;
     result.restored = true;
+    result.importEnded = ended;
     result.itemIds = QStringList(restored.cbegin(), restored.cend());
     result.itemIds.sort();
     return result;

@@ -998,6 +998,75 @@ private slots:
         QCOMPARE(filesOnDisk(backend->paths().root, originals), 25);
     }
 
+    // G115: Undo while the removal is still going restores what is removed so far and ends it: the
+    // rest stays too.
+    void undoEndsARunningRemoval_data()
+    {
+        QTest::addColumn<bool>("paused");
+        QTest::newRow("a page is on its way") << false;
+        QTest::newRow("paused") << true;
+    }
+    void undoEndsARunningRemoval()
+    {
+        QFETCH(bool, paused);
+        DataDir data;
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, searchHandler(65)); // four pages
+        fake->holdMedia = true;
+        const QString add = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, add), QString("succeeded"), 10000);
+        const QStringList originals = storeOriginals(*backend);
+
+        fake->holdIf = [](const QUrlQuery &q) { return q.queryItemValue("pid") == "2"; };
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("operation", "remove");
+        const QString removal = create(*backend, body);
+        QTRY_COMPARE_WITH_TIMEOUT(fake->pending.size(), 1, 10000);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 25);
+        if (paused)
+            QVERIFY(svc::importAction(*backend, removal, "pause").ok);
+
+        const QString undo = svc::currentRemoval(*backend);
+        QVERIFY(!undo.isEmpty());
+        QSignalSpy changed(backend.get(), &Backend::changed);
+        QVERIFY(svc::undoRemoval(*backend, undo).ok);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 65);
+        QVERIFY(changed.contains(QVariantList{QString("imports")}));
+
+        QSignalSpy idle(backend->service<CollectionImportService>(), &CollectionImportService::idle);
+        fake->holdIf = {};
+        fake->flush();
+        QTRY_VERIFY_WITH_TIMEOUT(!idle.isEmpty(), 10000);
+        QCOMPARE(stateOf(*backend, removal), QString("cancelled"));
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 65);
+        QVERIFY(svc::currentRemoval(*backend).isEmpty());
+        QCOMPARE(filesOnDisk(backend->paths().root, originals), 65);
+    }
+
+    // G115: the originals of a large removal go on the database thread, not on this one.
+    void expiredRemovalDeletesFilesOffTheGuiThread()
+    {
+        DataDir data;
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, searchHandler(25));
+        fake->holdMedia = true;
+        const QString add = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, add), QString("succeeded"), 10000);
+        const QStringList originals = storeOriginals(*backend);
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("operation", "remove");
+        const QString removal = create(*backend, body);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, removal), QString("succeeded"), 10000);
+        backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery(db).exec("update removal_actions set expires_at = 1");
+        });
+        QCOMPARE(filesOnDisk(backend->paths().root, originals), 25);
+        backend->service<panbooru::backend::library::ItemService>()->currentRemoval([](const Result &) {});
+        // This thread runs no events here, so nothing of it can have deleted them.
+        backend->db().runBlocking([](QSqlDatabase &) {});
+        QCOMPARE(filesOnDisk(backend->paths().root, originals), 0);
+    }
+
     // G116: writes are blocked while a backup runs (docs/NATIVE-PLAN.md section 9), also the page
     // of an import that was asked for before it started: the backup has every original its
     // database names, and the page is applied afterwards.

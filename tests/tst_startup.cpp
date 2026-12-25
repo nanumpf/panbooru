@@ -58,13 +58,21 @@ private slots:
                 return log.contains("newer Panbooru");
             },
             60000);
-        // It either ends right after that line or waits for the user.
-        const bool ended = app.state() == QProcess::NotRunning || app.waitForFinished(3000);
+        // It either ends right after that line or shows the message (startupnotice.cpp says so once
+        // it is up) and waits for the user.
+        const bool shown = refused && QTest::qWaitFor(
+            [&] {
+                log += app.readAll();
+                return log.contains("Showing the message: Panbooru can't open its library");
+            },
+            10000);
+        const bool ended = app.state() == QProcess::NotRunning || app.waitForFinished(1000);
         const int code = app.exitCode();
         app.kill();
         app.waitForFinished();
         QVERIFY2(refused, log.constData());
         QVERIFY2(!ended, qPrintable(QString("The app ended by itself with code %1").arg(code)));
+        QVERIFY2(shown, log.constData());
     }
 };
 

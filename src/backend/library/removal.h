@@ -19,7 +19,8 @@ namespace panbooru::backend::library
 /// `recordHold` and `unretainedPaths` open no transaction: wrap the calls in one (`Transaction`)
 /// where atomicity matters. Paths returned are `media_objects.relative_path` values (relative to
 /// DataPaths::root); hand them to `releaseFiles` only once the outermost transaction committed: after
-/// a failed commit the rows still name the files.
+/// a failed commit the rows still name the files. Do so on the database thread: a removal can hold
+/// thousands of files.
 
 constexpr qint64 kRemovalHoldMs = 60'000;
 
@@ -50,10 +51,13 @@ struct UndoResult {
     QStringList itemIds;    ///< Items whose memberships were put back.
     QString albumId;        ///< A deleted album that was put back.
     QStringList releasedPaths; ///< Files freed while expiring other removals.
+    bool importEnded = false;  ///< The remove import that made the removal was still going.
 };
 
 /// Puts the memberships of removal `actionId` back. Fails (restored=false) when the removal is
 /// unknown or expired. Memberships whose item was purged or whose album is gone are skipped.
+/// A remove import's removal has the import's id: one that is not done is cancelled with it, or it
+/// would go on and remove the rest.
 UndoResult undoRemoval(QSqlDatabase &db, const QString &actionId, qint64 now);
 
 /// Purges items that are in no favorite and no album: jobs, snapshot and item rows, and the media
