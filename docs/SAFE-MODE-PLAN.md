@@ -96,8 +96,13 @@ posts. There is no mid-session flip to clean up.
   suggested.
 - Every display caller sets `safeOnly = backend.safeMode()`: the Favorites page, album pages,
   saved-search content and collection-view search.
-- Collection imports and jobs don't set it. They write to the library rather than show it, so a
-  safe workspace can still run an import, and its results show according to these rules.
+- Collection imports and jobs that add posts don't set it. They write to the library rather than
+  show it, so a safe workspace can still run an import, and its results show according to these
+  rules.
+- Collection imports that remove posts (Explore's select all, then the heart) do: queued in a safe
+  workspace, they search for General posts only, and drop every reply and saved item that is not
+  General. The import row keeps the flag (`collection_imports.safe`), so one resumed under another
+  workspace still removes only what was visible.
 
 ### Albums (`library/album.cpp`, `albumservice.cpp`)
 
@@ -112,7 +117,7 @@ In a safe workspace:
 | Stored cover slots | A slot that points at an unsafe item shows as `null`. If no stored slot survives, fall back to safe first items |
 | `albumLookup`, `albumMemberships`, album picker, QuickAlbum choices | Unmarked albums left out; unsafe items have no memberships |
 | Pin order | Worked out over the visible albums. Hidden albums keep their stored `pin_order` |
-| Create album | Created with `show_in_safe_mode = 1`: an album made in a safe workspace is meant to be seen there. Created anywhere else it gets `0` |
+| Create album | Created with `show_in_safe_mode = 1`: an album made in a safe workspace is meant to be seen there, also one made by importing a download folder. Created anywhere else it gets `0` |
 | Delete album | Only visible albums can be deleted. Deleting releases hidden members too, so in a safe workspace the confirm dialog says so in one generic sentence (no count of hidden posts) |
 | Marking | Not possible in a safe workspace (that would be a way to reveal albums) |
 
@@ -240,5 +245,5 @@ Phases 2 and 3 are independent and can run in parallel after phase 1.
 - Fail-closed before the first claim is done by the app at boot, not by the `Backend` default.
 - The delete-album dialog doesn't show a count of hidden members (that would hint at hidden
   content); it carries one generic sentence instead.
-- The legacy importer accepts a legacy database without the three new columns; copied rows take
-  the defaults.
+- The legacy importer accepts a legacy database without the columns added since the legacy schema
+  (migration 1); copied rows take the defaults.

@@ -861,6 +861,7 @@ Item {
     readonly property string restoreNotice: restoreNoticeFor(backups.lastRestore)
     function restoreNoticeFor(r) {
         if (!r || r.ok === undefined) return "";
+        if (!r.ok && r.replaced) return qsTr("The restore did not finish: %1 Part of the previous library is still in %2.").arg(r.error).arg(r.replaced);
         if (!r.ok) return qsTr("The restore did not finish: %1 The library was left as it was.").arg(r.error);
         return r.replaced ? qsTr("Restored %1 originals from %2. The previous library is in %3.").arg(r.originals).arg(r.folder).arg(r.replaced)
                           : qsTr("Restored %1 originals from %2.").arg(r.originals).arg(r.folder);

@@ -125,14 +125,17 @@ bool conflicts(QSqlDatabase &db, const ArchiveItem &item)
     return any;
 }
 
-QString ensureAlbum(QSqlDatabase &db, const QString &name, qint64 now, bool *created)
+QString ensureAlbum(QSqlDatabase &db, const QString &name, qint64 now, bool safe, bool *created)
 {
     const QString existing = scalar(db, QStringLiteral("select id from albums where name = ?"), {name}).toString();
     if (!existing.isEmpty())
         return existing;
     const QString id = newId();
-    run(db, QStringLiteral("insert into albums (id, name, created_at, updated_at) values (?, ?, ?, ?)"),
-        {id, name, now, now});
+    // Made in a safe workspace, the album is meant to be seen there.
+    run(db,
+        QStringLiteral("insert into albums (id, name, created_at, updated_at, show_in_safe_mode) "
+                       "values (?, ?, ?, ?, ?)"),
+        {id, name, now, now, safe ? 1 : 0});
     *created = true;
     return id;
 }
@@ -157,6 +160,7 @@ library::PostMetadata archiveMetadata(const ArchiveItem &item)
     m.height = item.height;
     m.fileUrl = importFileUrl(item.source, item.remoteId);
     m.rating = item.rating;
+    m.md5 = item.md5;
     return m;
 }
 
@@ -233,7 +237,7 @@ ArchiveReport previewArchive(QSqlDatabase &db, const ArchiveManifest &manifest, 
 }
 
 ArchiveApplied applyArchiveItem(QSqlDatabase &db, const ArchiveItem &item, bool attachOriginal,
-                                const library::PostMetadata *existing)
+                                const library::PostMetadata *existing, bool safe)
 {
     ArchiveApplied out;
     if (!existing && conflicts(db, item))
@@ -252,7 +256,7 @@ ArchiveApplied applyArchiveItem(QSqlDatabase &db, const ArchiveItem &item, bool 
     }
     for (const QString &name : item.albums) {
         bool created = false;
-        const QString albumId = ensureAlbum(db, name, savedAt, &created);
+        const QString albumId = ensureAlbum(db, name, savedAt, safe, &created);
         const library::SaveResult r = library::saveAlbumMembership(db, metadata, albumId, savedAt);
         if (!r.ok)
             return out;
@@ -381,11 +385,21 @@ QString sha256Of(const QString &path)
     return QString::fromLatin1(hash.result().toHex());
 }
 
-QString existingItem(QSqlDatabase &db, const QString &source, const QString &remoteId)
+/// The saved item of a downloaded post: the post itself, whatever its metadata, else the same file
+/// saved from another booru. Empty when there is none.
+QString existingItem(QSqlDatabase &db, const core::DownloadedPost &post)
 {
-    return scalar(db, QStringLiteral("select id from saved_items where source = ? and remote_id = ? limit 1"),
-                  {source, remoteId})
-        .toString();
+    const QString id =
+        scalar(db, QStringLiteral("select id from saved_items where source = ? and remote_id = ? limit 1"),
+               {post.source, post.id})
+            .toString();
+    if (!id.isEmpty())
+        return id;
+    library::PostMetadata metadata;
+    metadata.source = post.source;
+    metadata.remoteId = post.id;
+    metadata.md5 = post.md5;
+    return library::existingItem(db, metadata);
 }
 } // namespace
 
@@ -405,7 +419,7 @@ void ArchiveImportService::previewDownloadFolder(const QString &folder, QObject 
             }
             backend().db().runBlocking([&](QSqlDatabase &db) {
                 for (const core::DownloadedPost &p : manifest->posts)
-                    if (!existingItem(db, p.source, p.id).isEmpty())
+                    if (!existingItem(db, p).isEmpty())
                         ++preview->existing;
             });
         } else {
@@ -483,6 +497,7 @@ ArchiveImportResult ArchiveImportService::runFolder(const QString &folder, const
         if (!favorite)
             item.albums = {album};
         item.originalSha256 = post.sha256.toLower();
+        item.md5 = post.md5;
 
         // Bytes first, as for archives: an original already stored is reused.
         bool stored = false;
@@ -523,10 +538,10 @@ ArchiveImportResult ArchiveImportService::runFolder(const QString &folder, const
         ArchiveApplied applied;
         backend().db().runBlocking([&](QSqlDatabase &db) {
             // A post already in the library joins the collection under its own metadata.
-            const QString itemId = existingItem(db, item.source, item.remoteId);
+            const QString itemId = existingItem(db, post);
             library::PostMetadata metadata;
             const bool known = !itemId.isEmpty() && library::metadataFromItem(db, itemId, &metadata);
-            applied = applyArchiveItem(db, item, true, known ? &metadata : nullptr);
+            applied = applyArchiveItem(db, item, true, known ? &metadata : nullptr, safe);
         });
         if (!applied.ok) {
             ++result.skipped;
