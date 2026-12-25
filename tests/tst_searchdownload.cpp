@@ -87,7 +87,20 @@ struct Upstream {
                                               ? QList<std::pair<QString, int>>{{"cat", 4}}
                                               : QList<std::pair<QString, int>>{});
         }
-        const auto post = [this](int id) {
+        const bool tagInfo = q.queryItemValue("fields") == QLatin1String("tag_info");
+        const auto post = [this, tagInfo](int id) {
+            if (tagInfo) // rule34.xxx: each post's tags with their categories, as JSON
+                return QJsonDocument(
+                           QJsonObject{{"id", id},
+                                       {"tags", QStringLiteral("cat tag%1").arg(id)},
+                                       {"tag_info",
+                                        QJsonArray{QJsonObject{{"tag", "cat"},
+                                                               {"type", "character"},
+                                                               {"count", 5}},
+                                                   QJsonObject{{"tag", QStringLiteral("tag%1").arg(id)},
+                                                               {"type", "tag"},
+                                                               {"count", 1}}}}})
+                    .toJson(QJsonDocument::Compact);
             return jobstest::booruPostXml(host, id, questionable.contains(id) ? "q" : "g");
         };
         QList<QByteArray> posts;
@@ -111,6 +124,8 @@ struct Upstream {
             for (int id = base; id < upper; ++id)
                 matching += gone.contains(id) ? 0 : 1;
         }
+        if (tagInfo)
+            return posts.isEmpty() ? QByteArray() : "[" + posts.join(',') + "]";
         return jobstest::booruPostsXml(matching, posts);
     }
 };
@@ -887,6 +902,37 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
         QCOMPARE(mediaFiles(folder).size(), 30);
         QCOMPARE(fake->requests.first().queryItemValue("api_key"), QStringLiteral("k"));
+    }
+
+    // Rule34.xxx tells a batch's tags in one request: no post looks up its tags one by one.
+    void batchTagsInOneRequest()
+    {
+        jobstest::DataDir data;
+        auto b = data.open();
+        addBooru(*b, "rule34.xxx");
+        const backend::BooruSecretKeys keys = backend::secretKeys("rule34.xxx");
+        QVERIFY(b->secrets().set(keys.userId, "7"));
+        QVERIFY(b->secrets().set(keys.apiKey, "k"));
+        Upstream up;
+        up.host = "rule34.xxx";
+        up.total = 30;
+        FakeFetcher *fake = install(*b, up);
+        const QString folder = m_out.path() + "/rule34-tags";
+        const QString id = create(*b, request(folder, {{"booru", "rule34.xxx"},
+                                                      {"template", "{character}_{id}.{ext}"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(mediaFiles(folder).size(), 30);
+        QVERIFY(mediaFiles(folder).contains("cat_1007.jpg"));
+        int tagInfo = 0;
+        for (const QUrlQuery &q : fake->requests) {
+            QVERIFY(q.queryItemValue("s") != QLatin1String("tag"));
+            if (q.queryItemValue("fields") == QLatin1String("tag_info")) {
+                ++tagInfo;
+                QCOMPARE(q.queryItemValue("json"), QStringLiteral("1"));
+                QCOMPARE(q.queryItemValue("api_key"), QStringLiteral("k"));
+            }
+        }
+        QCOMPARE(tagInfo, 1);
     }
 
     // A booru removed while its posts download fails the download as soon as a post fails,

@@ -41,6 +41,11 @@ private slots:
         QCOMPARE(r34.orStyle, OrStyle::Parens);
         QVERIFY(!r34.hasGeneral);
         QVERIFY(r34.needsKey);
+        QVERIFY(r34.postTagInfo);
+        QCOMPARE(r34.apiPerMinute, 60);
+        for (const BooruProfile &p : list)
+            if (p.id != "rule34.xxx")
+                QVERIFY(!p.postTagInfo && p.apiPerMinute == 0);
         for (const BooruProfile &p : list)
             QVERIFY(!p.id.isEmpty() && p.xml);
 
@@ -69,6 +74,20 @@ private slots:
         QCOMPARE(parsed->apiHost, QString("x.org"));
         QVERIFY(parsed->xml);
         QVERIFY(!parsed->hasGeneral && !parsed->needsKey);
+        QVERIFY(!parsed->postTagInfo);
+        QCOMPARE(parsed->apiPerMinute, 0);
+
+        // Rule34.xxx stored before the fields existed gets the site's values; stored ones win.
+        QJsonObject r34{{"name", "Rule34.xxx"}, {"siteHost", "rule34.xxx"},
+                        {"apiHost", "api.rule34.xxx"}, {"orStyle", "parens"}};
+        const auto old = profileFromJson("rule34.xxx", r34);
+        QVERIFY(old && old->postTagInfo);
+        QCOMPARE(old->apiPerMinute, 60);
+        r34.insert("postTagInfo", false);
+        r34.insert("apiPerMinute", 30);
+        const auto stored = profileFromJson("rule34.xxx", r34);
+        QVERIFY(stored && !stored->postTagInfo);
+        QCOMPARE(stored->apiPerMinute, 30);
 
         const QJsonObject good{{"name", "X"}, {"siteHost", "x.org"}, {"orStyle", "parens"}};
         QVERIFY(profileFromJson("x.org", good));

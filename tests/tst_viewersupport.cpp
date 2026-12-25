@@ -2,6 +2,7 @@
 
 #include "backend/net/gelboorufetcher.h"
 #include "backend/source/booruregistry.h"
+#include "backend/source/gelbooruclient.h"
 #include "backendtestutil.h"
 #include "core/booruprofile.h"
 #include "fakehttpserver.h"
@@ -126,6 +127,33 @@ private slots:
         QCOMPARE(other.value("category").toString(), QString("artist"));
         QVERIFY(other.contains("count"));
         QVERIFY(other.value("count").isNull());
+    }
+
+    /// Rule34.xxx tells a post's tags in one request: the panel asks no name on its own.
+    void postTagsInOneRequest()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &r) {
+            if (queryOf(r).queryItemValue("fields") != "tag_info")
+                return FakeResponse::json(500, "");
+            const QJsonArray info{QJsonObject{{"tag", "sky"}, {"type", "tag"}, {"count", 70}},
+                                  QJsonObject{{"tag", "ann"}, {"type", "artist"}, {"count", 3}}};
+            return FakeResponse::json(
+                200, QJsonDocument(QJsonArray{QJsonObject{{"id", 9}, {"tag_info", info}}})
+                         .toJson(QJsonDocument::Compact));
+        });
+        QVERIFY(addBooru(tb, server, "rule34.xxx"));
+        QVERIFY(tb.backend->secrets().set(secretKeys("rule34.xxx").userId, "7"));
+        QVERIFY(tb.backend->secrets().set(secretKeys("rule34.xxx").apiKey, "k"));
+        ViewerSupport viewer(tb.backend.get());
+        QSignalSpy changed(&viewer, &ViewerSupport::tagsChanged);
+        viewer.ensureTags({"sky", "ann"}, "rule34.xxx:9");
+        QVERIFY(changed.wait(5000));
+        QCOMPARE(meta(viewer, "sky", "rule34.xxx:9").value("category").toString(),
+                 QString("general"));
+        QCOMPARE(meta(viewer, "ann", "rule34.xxx:9").value("count").toDouble(), 3.0);
+        QCOMPARE(server.requests().size(), 1);
+        QCOMPARE(queryOf(server.requests().at(0)).queryItemValue("id"), QString("9"));
     }
 
     void actsOnTheActedCopy()

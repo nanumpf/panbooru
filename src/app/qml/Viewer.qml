@@ -476,7 +476,8 @@ FocusScope {
         const dpr = root.Window.window ? root.Window.window.devicePixelRatio : Screen.devicePixelRatio;
         for (const entry of plan) {
             const at = posts.findIndex(p => p && p.id === entry.postId);
-            ViewerSupport.ensureTags(entry.tags, at < 0 ? entry.postId : tagKey(posts[at]));
+            ViewerSupport.ensureTags(entry.tags, at < 0 ? entry.postId : tagKey(posts[at]),
+                                     entry.postId !== current.id);
             if (at < 0)
                 continue;
             const post = posts[at];

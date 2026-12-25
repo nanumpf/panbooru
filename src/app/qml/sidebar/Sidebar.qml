@@ -296,7 +296,7 @@ Item {
             objectName: "newSearch"
             Layout.fillWidth: true
             Layout.preferredHeight: height
-            Layout.bottomMargin: 11
+            Layout.bottomMargin: 6
             onActivated: Shell.newSearch()
         }
 
@@ -310,6 +310,9 @@ Item {
             Layout.fillHeight: true
             Layout.minimumHeight: 85
             clip: true
+            // Part of the gap below New search is inside the list, so a scrolled list ends at its
+            // separator line, not somewhere in the gap.
+            topMargin: 5
             model: Workspace.views
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
@@ -336,7 +339,7 @@ Item {
                 onTriggered: {
                     // Up to 900 px/s, reached 40 px past the edge zone's inner border.
                     const speed = Math.max(-1, Math.min(1, viewList.edgeDepth / (viewList.edgeZone + 40))) * 900;
-                    const top = viewList.originY;
+                    const top = viewList.originY - viewList.topMargin;
                     const bottom = top + Math.max(0, viewList.contentHeight - viewList.height);
                     const next = Math.max(top, Math.min(bottom, viewList.contentY + speed * frameTime));
                     if (next !== viewList.contentY) {
@@ -421,19 +424,6 @@ Item {
                     else if (action === "branch") root.duplicateView(viewRow.id);
                     else if (action === "close") Shell.closeView(viewRow.id);
                 })
-            }
-            // More rows below: the last visible rows fade into the sidebar, so the list does not
-            // end in a cut-off row right above the albums.
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: 28
-                visible: !viewList.atYEnd && viewList.dragRow === null
-                gradient: Gradient {
-                    GradientStop { position: 0; color: "#00101115" }
-                    GradientStop { position: 1; color: "#101115" }
-                }
             }
             // Bring a new view into sight; a closed one leaves the list where it is.
             Connections {
@@ -657,6 +647,24 @@ Item {
                 }
             }
         }
+    }
+
+    // A scrolled view list ends in a line across the sidebar on each side that has more rows.
+    Rectangle {
+        objectName: "viewsTopLine"
+        y: viewList.y
+        width: root.width - 1
+        height: 1
+        color: "#22242b"
+        visible: !viewList.atYBeginning
+    }
+    Rectangle {
+        objectName: "viewsBottomLine"
+        y: viewList.y + viewList.height - 1
+        width: root.width - 1
+        height: 1
+        color: "#22242b"
+        visible: !viewList.atYEnd
     }
 
     // Width resize handle on the right edge (not in the compact drawer, which has a fixed width)

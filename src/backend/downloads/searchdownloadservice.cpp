@@ -738,13 +738,14 @@ void SearchDownloadService::fetchBatch(std::shared_ptr<Run> run)
     GelbooruClient *client = clientOf(run);
     if (!client)
         return;
+    const Params params{
+        {"s", "post"},
+        {"q", "index"},
+        {"tags", core::batchTags(run->row.tags, run->row.fromId, run->row.toId, run->row.cursor)},
+        {"limit", QString::number(core::kDownloadBatch)},
+        {"pid", "0"}};
     client->request(
-        {{"s", "post"},
-         {"q", "index"},
-         {"tags", core::batchTags(run->row.tags, run->row.fromId, run->row.toId, run->row.cursor)},
-         {"limit", QString::number(core::kDownloadBatch)},
-         {"pid", "0"}},
-        this, [this, run](UpstreamResult u) {
+        params, this, [this, run, params](UpstreamResult u) {
             if (!current(run))
                 return;
             if (!u.ok) {
@@ -769,7 +770,18 @@ void SearchDownloadService::fetchBatch(std::shared_ptr<Run> run)
             for (const DownloadPost &p : usable)
                 if (!run->row.excluded.contains(QString::number(p.id)))
                     posts.append(p);
-            takeBatch(run, posts);
+            auto *source = backend().service<SourceService>();
+            if (posts.isEmpty() || run->booru == core::kGelbooru || !source ||
+                !source->hasPostTagInfo(run->booru)) {
+                takeBatch(run, posts);
+                return;
+            }
+            // The batch's tags in one request (the walk pages by id, so the same query names the
+            // same posts): the posts' own lookups find them cached. Without it they ask per name.
+            source->storePostTags(run->booru, params, this, [this, run, posts](bool) {
+                if (current(run))
+                    takeBatch(run, posts);
+            });
         });
 }
 

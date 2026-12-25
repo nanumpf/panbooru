@@ -256,6 +256,76 @@ private slots:
         QCOMPARE(server.requests().size(), 2);
     }
 
+    /// A booru with a known budget never gets more in a window than its share of it.
+    void budgetBooruStaysWithinItsBudget()
+    {
+        FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(200, "{}"); });
+        GelbooruFetcher f;
+        f.setDestinations({DestinationOptions::forProfile(panbooru::core::gelbooruProfile()),
+                           DestinationOptions::forProfile(profile("rule34.xxx"))});
+        f.setTestHostOverride("api.rule34.xxx", QUrl(server.baseUrl()));
+        // 60 per 1.2 s: 54 of them, 4 at once and then one every 24 ms.
+        f.setTestBudgetWindowMs(1200);
+        const QUrl api("https://api.rule34.xxx/index.php?page=dapi&s=post&q=index");
+        QList<qint64> sentAt;
+        QElapsedTimer timer;
+        timer.start();
+        int done = 0;
+        for (int i = 0; i < 70; ++i)
+            f.fetch(api, FetchKind::Api, this, [&](const FetchResult &r) {
+                done += r.ok() ? 1 : 0;
+                sentAt.append(timer.elapsed());
+            });
+        QTRY_COMPARE_WITH_TIMEOUT(done, 70, 10000);
+        // Answers come back in order: the 55th answer is at least a window after the first.
+        std::sort(sentAt.begin(), sentAt.end());
+        for (qsizetype i = 54; i < sentAt.size(); ++i)
+            QVERIFY2(sentAt.at(i) - sentAt.at(i - 54) >= 1150,
+                     qPrintable(QString("%1: %2 ms").arg(i).arg(sentAt.at(i) - sentAt.at(i - 54))));
+    }
+
+    /// Its 429 has no Retry-After: everything waits out the minute, lookups and searches alike.
+    void budgetBooru429WaitsTheWindowForEverything()
+    {
+        FakeHttpServer server([](const FakeRequest &) {
+            FakeResponse refused;
+            refused.status = 429;
+            return refused;
+        });
+        GelbooruFetcher f;
+        f.setDestinations({DestinationOptions::forProfile(profile("rule34.xxx"))});
+        f.setTestHostOverride("api.rule34.xxx", QUrl(server.baseUrl()));
+        f.setTestApiPacing(1, 8, 20);
+        const QUrl tag("https://api.rule34.xxx/index.php?page=dapi&s=tag&q=index&name=cat");
+        const QUrl search("https://api.rule34.xxx/index.php?page=dapi&s=post&q=index");
+        const FetchResult r = run(f, tag);
+        QCOMPARE(r.errorCode, QString("RATE_LIMITED"));
+        QVERIFY2(r.retryAfterMs > 55000, qPrintable(QString::number(r.retryAfterMs)));
+        QVERIFY(f.rateLimit(FetchKind::Api, "rule34.xxx").limited);
+        QCOMPARE(run(f, search).errorCode, QString("RATE_LIMITED"));
+        QCOMPARE(server.requests().size(), 1);
+    }
+
+    /// A post request for tag info only is a tag lookup: searches go first.
+    void tagInfoRequestsAreTagLookups()
+    {
+        FakeHttpServer server([](const FakeRequest &) { return FakeResponse::json(200, "{}"); });
+        GelbooruFetcher f;
+        f.setDestinations(twoBoorus());
+        f.setTestHostOverride("tbib.org", QUrl(server.baseUrl()));
+        f.setTestApiPacing(100, 1, 50);
+        int done = 0;
+        const auto count = [&](const FetchResult &r) { done += r.ok() ? 1 : 0; };
+        const QUrl info("https://tbib.org/index.php?page=dapi&s=post&q=index&id=1&json=1"
+                        "&fields=tag_info");
+        for (int i = 0; i < 3; ++i)
+            f.fetch(info, FetchKind::Api, this, count);
+        f.fetch(kTbibApi, FetchKind::Api, this, count);
+        QTRY_COMPARE(done, 4);
+        QVERIFY(server.requests().at(0).target.contains("tag_info"));
+        QVERIFY(!server.requests().at(1).target.contains("tag_info"));
+    }
+
     void refusedSearchesHoldUpTagLookups()
     {
         FakeHttpServer server([](const FakeRequest &) {

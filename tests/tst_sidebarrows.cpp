@@ -131,7 +131,13 @@ private slots:
         QTRY_COMPARE(albums->height(), 33.0);
         QTRY_COMPARE(top(dock) - (bottom(albums) - 1), 12.0);
         QCOMPARE(top(child("newSearch")), 48.0);   // the 24 px logo is centred in the 48 above
-        QCOMPARE(top(views) + 1 - bottom(child("newSearch")), 12.0);
+        // A scrolled list ends in a line 6 px under New search and one at its bottom; an empty
+        // list has neither.
+        QCOMPARE(top(child("viewsTopLine")), bottom(child("newSearch")) + 6);
+        QCOMPARE(bottom(child("viewsBottomLine")), bottom(views));
+        QVERIFY(!child("viewsTopLine")->isVisible());
+        QVERIFY(!child("viewsBottomLine")->isVisible());
+        QCOMPARE(top(views) + views->property("topMargin").toReal() + 1 - bottom(child("newSearch")), 12.0);
         const qreal label = top(child("albumsLabel")) - (bottom(views) - 1);
         QVERIFY2(qAbs(label - 12.0) <= 1.5, qPrintable(QString::number(label)));
         // 8 px to the left, right (inside the 1 px border) and bottom edges, for rows too.

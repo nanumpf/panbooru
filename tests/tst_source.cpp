@@ -1951,6 +1951,111 @@ private slots:
         QVERIFY(posts.at(1).toObject().value("mediaRef").toString().startsWith("r:"));
     }
 
+    /// Rule34.xxx: one request with `fields=tag_info` fills the cache with all of a post's tags.
+    void postTagsFillTheCache()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &req) {
+            const QUrlQuery q = queryOf(req);
+            if (q.queryItemValue("fields") != "tag_info" || q.queryItemValue("id") == "404")
+                return FakeResponse::json(200, ""); // no such post: an empty body
+            const QJsonArray info{
+                QJsonObject{{"tag", "sky"}, {"type", "tag"}, {"count", 70}},
+                QJsonObject{{"tag", "ann"}, {"type", "artist"}, {"count", 3}},
+                QJsonObject{{"tag", "bo&#039;s"}, {"type", "character"}, {"count", 2}},
+                QJsonObject{{"tag", "odd"}, {"type", "ambiguous"}, {"count", 1}}};
+            return FakeResponse::json(
+                200, QJsonDocument(QJsonArray{QJsonObject{{"id", 5}, {"tag_info", info}}})
+                         .toJson(QJsonDocument::Compact));
+        });
+        addBooru(tb, server, "rule34.xxx");
+        QVERIFY(tb.backend->secrets().set(secretKeys("rule34.xxx").userId, "7"));
+        QVERIFY(tb.backend->secrets().set(secretKeys("rule34.xxx").apiKey, "KEY7"));
+        auto *source = tb.svc<SourceService>();
+        QVERIFY(source->hasPostTagInfo("rule34.xxx"));
+        QVERIFY(!source->hasPostTagInfo("gelbooru"));
+        const auto cache = [&](const QString &key, const QStringList &names) {
+            std::optional<bool> out;
+            source->cachePostTags(key, names, false, this, [&](bool ok) { out = ok; });
+            if (!QTest::qWaitFor([&] { return out.has_value(); }, 5000))
+                return false;
+            return *out;
+        };
+        QVERIFY(cache("rule34.xxx:5", {"sky", "ann", "bo's"}));
+        QCOMPARE(server.requests().size(), 1);
+        const QUrlQuery asked = queryOf(server.requests().at(0));
+        QCOMPARE(asked.queryItemValue("s"), QString("post"));
+        QCOMPARE(asked.queryItemValue("id"), QString("5"));
+        QCOMPARE(asked.queryItemValue("json"), QString("1"));
+        QCOMPARE(asked.queryItemValue("api_key"), QString("KEY7"));
+
+        QHash<QString, QPair<QString, qint64>> rows;
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("select name, category, count from source_tags where source = "
+                           "'rule34.xxx'"));
+            while (q.next())
+                rows.insert(q.value(0).toString(), {q.value(1).toString(), q.value(2).toLongLong()});
+        });
+        QCOMPARE(rows.value("sky"), (QPair<QString, qint64>("general", 70)));
+        QCOMPARE(rows.value("ann"), (QPair<QString, qint64>("artist", 3)));
+        QCOMPARE(rows.value("bo's"), (QPair<QString, qint64>("character", 2)));
+        QCOMPARE(rows.value("odd"), (QPair<QString, qint64>("unknown", 1)));
+
+        // Cached: neither the post nor the names are asked again.
+        QVERIFY(cache("rule34.xxx:5", {"sky", "ann"}));
+        const Result r = tb.run(&SourceService::tagsOn, QString("rule34.xxx"),
+                                QStringList{"sky", "ann", "bo's"});
+        QCOMPARE(r.data.toObject().value("tags").toArray().size(), 3);
+        QCOMPARE(server.requests().size(), 1);
+
+        // A post that is gone answers ok with nothing stored; a booru without tag info is no
+        // such booru.
+        QVERIFY(cache("rule34.xxx:404", {"new"}));
+        QCOMPARE(server.requests().size(), 2);
+        QVERIFY(!cache("safebooru.org:5", {"x"}));
+        QVERIFY(!cache("5", {"x"}));
+    }
+
+    /// One post's tags are out at once; then the newest asked for itself, then the newest
+    /// neighbour; beyond six waiting the oldest neighbour is dropped.
+    void postTagsNewestFirst()
+    {
+        TestBackend tb;
+        FakeHttpServer server([](const FakeRequest &req) {
+            if (queryOf(req).queryItemValue("id") == "1") {
+                FakeResponse r;
+                r.hang = true; // out until the timeout: the rest queue behind it
+                return r;
+            }
+            return FakeResponse::json(200, "[]");
+        });
+        addBooru(tb, server, "rule34.xxx");
+        QVERIFY(tb.backend->secrets().set(secretKeys("rule34.xxx").userId, "7"));
+        QVERIFY(tb.backend->secrets().set(secretKeys("rule34.xxx").apiKey, "KEY7"));
+        qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())->setTransferTimeoutMs(1500);
+        auto *source = tb.svc<SourceService>();
+        QHash<QString, bool> answers;
+        const auto ask = [&](const QString &id, bool ahead) {
+            source->cachePostTags("rule34.xxx:" + id, {"t" + id}, ahead, this,
+                                  [&answers, id](bool ok) { answers.insert(id, ok); });
+        };
+        ask("1", false);
+        QTRY_COMPARE(server.requests().size(), 1);
+        for (const char *id : {"2", "3", "4", "5", "6", "7"})
+            ask(id, true);
+        ask("8", false);
+        QTRY_COMPARE_WITH_TIMEOUT(answers.size(), 8, 10000);
+        QCOMPARE(answers.value("1"), false); // timed out
+        QCOMPARE(answers.value("2"), false); // dropped
+        QStringList order;
+        for (const FakeRequest &req : server.requests())
+            order << queryOf(req).queryItemValue("id");
+        QCOMPARE(order, (QStringList{"1", "8", "7", "6", "5", "4", "3"}));
+        for (const char *id : {"3", "4", "5", "6", "7", "8"})
+            QVERIFY(answers.value(id));
+    }
+
     void tagsAskOneByOne()
     {
         TestBackend tb;

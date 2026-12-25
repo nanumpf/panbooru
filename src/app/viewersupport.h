@@ -24,8 +24,11 @@ class ApiBridge;
 ///                                     anchors) stays `post.id`
 ///   ViewerSupport.actIds(posts)       `actId` of each, without copying the posts
 ///   ViewerSupport.tagMeta(names, postKey)    -> {name: {category, count}} for cached names
-///   ViewerSupport.ensureTags(names, postKey) fetches missing names; `tagsChanged()` fires when
-///                                            rows land
+///   ViewerSupport.ensureTags(names, postKey[, ahead]) fetches missing names; `tagsChanged()`
+///                                            fires when rows land. On a booru whose posts tell
+///                                            their tags (rule34.xxx) one request asks for the
+///                                            post's; `ahead` (a neighbour warmed) waits behind
+///                                            the posts asked for without it
 ///       `postKey`: the post's key (`remoteId` of a library post, else its `id`); its booru is
 ///       asked. Without one, or for a source that is no booru (a foreign archive's), Gelbooru.
 ///       `count` is null when the booru doesn't know it.
@@ -53,7 +56,8 @@ public:
     Q_INVOKABLE QString actId(const QVariantMap &post) const;
     Q_INVOKABLE QStringList actIds(const QJSValue &posts) const;
     Q_INVOKABLE QVariantMap tagMeta(const QStringList &names, const QString &postKey = {}) const;
-    Q_INVOKABLE void ensureTags(const QStringList &names, const QString &postKey = {});
+    Q_INVOKABLE void ensureTags(const QStringList &names, const QString &postKey = {},
+                                bool ahead = false);
     /// The system asks for reduced motion (reducedmotion.h): the open/close flight is skipped.
     Q_INVOKABLE bool reducedMotion() const;
     Q_INVOKABLE bool panelOpen(const QString &viewKey) const;
@@ -82,6 +86,8 @@ protected:
     void backendChanged() override;
 
 private:
+    /// Looks up `batches` of names on `booru` (planned by its cache) and writes the answers.
+    void fetchTags(const QString &booru, const QList<QStringList> &batches);
     /// The booru whose tags a post shows (see `ensureTags`).
     static QString tagBooru(const QString &postKey);
     QHash<QString, panbooru::core::TagMetaCache> m_caches; ///< by booru

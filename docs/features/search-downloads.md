@@ -124,7 +124,8 @@ whole life. It never falls back to another booru.
 - On another booru the query is translated to its syntax, as in interactive search. Each reply is
   checked locally against the ratings and the blacklist, since the site may not apply them.
 - Other boorus' tag categories are asked per post, one tag at a time with caps. Tags over the caps
-  stay uncategorized in the sidecars and the manifest.
+  stay uncategorized in the sidecars and the manifest. On rule34.xxx one request with
+  `fields=tag_info` brings a whole batch's tags, so its posts ask none one by one.
 - A post whose file is already in the library, from any booru with the same md5, is copied from the
   original store instead of fetched.
 - If the booru is switched off, removed, or its key is missing or rejected while the task runs, the

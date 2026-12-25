@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QLocale>
 #include <QRegularExpression>
+#include <QSet>
 #include <QTimeZone>
 
 namespace panbooru::backend::gelbooru
@@ -218,6 +219,31 @@ QList<Tag> normalizeTags(const QJsonValue &json)
         tag.category = tagCategory(str(t.value(QStringLiteral("type"))));
         tag.count = qint64(num(t.value(QStringLiteral("count"))).value_or(0));
         out.append(tag);
+    }
+    return out;
+}
+
+QList<Tag> postTagInfo(const QJsonValue &json)
+{
+    static const QSet<QString> named{QStringLiteral("artist"), QStringLiteral("copyright"),
+                                     QStringLiteral("character"), QStringLiteral("metadata")};
+    QList<Tag> out;
+    QSet<QString> seen;
+    for (const QJsonValue &post : json.toArray()) {
+        for (const QJsonValue &v : post.toObject().value(QStringLiteral("tag_info")).toArray()) {
+            const QJsonObject t = v.toObject();
+            Tag tag;
+            tag.name = decodeEntities(str(t.value(QStringLiteral("tag"))));
+            if (tag.name.isEmpty() || seen.contains(tag.name))
+                continue;
+            const QString type = str(t.value(QStringLiteral("type")));
+            tag.category = type == u"tag" || type == u"general" ? QStringLiteral("general")
+                           : named.contains(type)               ? type
+                                                                : tagCategory(type);
+            tag.count = qint64(num(t.value(QStringLiteral("count"))).value_or(0));
+            seen.insert(tag.name);
+            out.append(tag);
+        }
     }
     return out;
 }
