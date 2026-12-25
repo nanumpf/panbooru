@@ -197,16 +197,18 @@ QtObject {
         }
     }
 
-    // Back and forward walk two histories: the pages (Router, which includes each album and
-    // Favorites search) and, on Explore, the active views' queries (Workspace). Each back step records which one it used ("page" or "view"), so
-    // forward retraces them in reverse order. Any new navigation (Router.go, a new query) clears
-    // that history's forward entries, and with them this record, as a browser does.
+    // Back and forward walk two histories in the order their steps happened: the pages (Router,
+    // which includes each album and Favorites search) and, on Explore, the active views' queries
+    // (Workspace). Router's entries say how many queries there were when their page was left, so
+    // back() knows which step is newer. Each back step records which history it used ("page" or
+    // "view"), so forward retraces them in reverse order. Any new navigation (Router.go, a new
+    // query) clears that history's forward entries, and with them this record, as a browser does.
     property var _forwardSteps: []
     property bool _stepping: false
 
     readonly property bool canGoBack: (Router.page === "explore" && Workspace.canGoBack)
                                       || openHistoryLength() > 0
-    readonly property bool canGoForward: _forwardSteps.length > 0
+    readonly property bool canGoForward: openForward().steps > 0
 
     /** Whether a history entry is the page already shown, with the same search. */
     function samePage(entry) {
@@ -230,20 +232,39 @@ QtObject {
         return length;
     }
 
-    /** Drops the history entries that openHistoryLength() leaves out. */
-    function skipClosedPages() {
-        const length = openHistoryLength();
-        while (Router.history.length > length)
-            Router.dropBack();
+    /** The same going forward: how many forward steps and pages (Router.future) are left without
+        the next ones that lead nowhere. */
+    function openForward() {
+        const future = Router.future;
+        let skipped = false;
+        let pages = future.length;
+        let steps = _forwardSteps.length;
+        for (; steps > 0; --steps) {
+            if (_forwardSteps[steps - 1] === "view") {
+                if (Router.page === "explore" && Workspace.canGoForward)
+                    break;
+            } else if (pages > 0) {
+                const next = future[pages - 1];
+                if (!pageOpen(next.page, next.params))
+                    skipped = true;
+                else if (!skipped || !samePage(next))
+                    break;
+                --pages;
+            }
+        }
+        return { steps: steps, pages: pages };
     }
 
     function back() {
         _stepping = true;
-        if (Router.page === "explore" && Workspace.canGoBack) {
+        const length = openHistoryLength();
+        const queries = length > 0 ? Router.history[length - 1].queries : 0;
+        if (Router.page === "explore" && Workspace.historyLength > queries) {
             Workspace.back();
             _forwardSteps = _forwardSteps.concat(["view"]);
         } else {
-            skipClosedPages();
+            while (Router.history.length > length)
+                Router.dropBack();
             if (Router.back())
                 _forwardSteps = _forwardSteps.concat(["page"]);
         }
@@ -252,29 +273,16 @@ QtObject {
 
     function forward() {
         _stepping = true;
-        let steps = _forwardSteps;
-        let skipped = false;
-        while (steps.length > 0) {
-            const step = steps[steps.length - 1];
-            steps = steps.slice(0, steps.length - 1);
-            if (step === "view") {
-                if (Router.page === "explore" && Workspace.canGoForward) {
-                    Workspace.forward();
-                    break;
-                }
-            } else if (Router.future.length > 0) {
-                const next = Router.future[Router.future.length - 1];
-                // As in skipClosedPages().
-                if (!pageOpen(next.page, next.params))
-                    skipped = true;
-                else if (!skipped || !samePage(next)) {
-                    Router.forward();
-                    break;
-                }
-                Router.dropForward();
-            }
+        const left = openForward();
+        while (Router.future.length > left.pages)
+            Router.dropForward();
+        if (left.steps > 0) {
+            if (_forwardSteps[left.steps - 1] === "view")
+                Workspace.forward();
+            else
+                Router.forward();
         }
-        _forwardSteps = steps;
+        _forwardSteps = _forwardSteps.slice(0, Math.max(0, left.steps - 1));
         _stepping = false;
     }
 

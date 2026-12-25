@@ -7,6 +7,7 @@
 #include "backend/notes/notesservice.h"
 #include "backend/library/itemstore.h"
 #include "backend/library/safesql.h"
+#include "backend/library/sqlutil.h"
 #include "backend/posthashes.h"
 #include "backend/source/booruregistry.h"
 #include "backend/source/boorusearch.h"
@@ -289,10 +290,11 @@ void SourceService::annotate(const QString &booru, const QList<gelbooru::Post> &
     RatingRegistry *ratings = &backend().ratings();
     RemoteMedia *remote = &backend().remoteMedia();
     NotesService *notes = backend().service<NotesService>(); // Thread-safe; lives with Backend.
-    auto finish = [posts, keys, saved, noPreview, ownItem, unsafeCopy, safe, ratings, remote,
+    auto finish = [booru, posts, keys, saved, noPreview, ownItem, unsafeCopy, safe, ratings, remote,
                    notes, be, done = std::move(done)] {
         QJsonArray out;
         QList<std::pair<QString, QString>> backfill; // item id, preview URL
+        QList<std::pair<QString, RemoteMedia::ItemUrls>> copies; // item id, this post's URLs
         for (qsizetype i = 0; i < posts.size(); ++i) {
             const gelbooru::Post &p = posts.at(i);
             const QString &key = keys.at(i);
@@ -316,9 +318,14 @@ void SourceService::annotate(const QString &booru, const QList<gelbooru::Post> &
             const auto it = saved->constFind(key);
             if (it != saved->constEnd()) {
                 ref = MediaRef::item(*it);
+                ratings->rememberRef(ref, rating); // counts once the item is purged
                 o.insert(QStringLiteral("mediaRef"), ref);
                 o.insert(QStringLiteral("previewRef"), ref);
                 o.insert(QStringLiteral("sampleRef"), ref);
+                // Once the item is purged, the post is shown and saved from its own booru.
+                if (!ownItem->contains(key))
+                    copies.append({*it, {QString::fromLatin1(p.fileUrl.toEncoded()),
+                                         QString::fromLatin1(p.previewUrl.toEncoded())}});
                 if (noPreview->contains(*it) && !p.previewUrl.isEmpty() &&
                     p.previewUrl != p.fileUrl) {
                     // The item can't make a video poster without it: use this page's preview and,
@@ -338,10 +345,15 @@ void SourceService::annotate(const QString &booru, const QList<gelbooru::Post> &
             }
             out.append(o);
         }
-        if (!backfill.isEmpty() && !be->inMaintenance())
-            be->db().run([backfill](QSqlDatabase &conn) {
+        if ((!backfill.isEmpty() || !copies.isEmpty()) && !be->inMaintenance())
+            be->db().run([backfill, copies, booru](QSqlDatabase &conn) {
+                library::Transaction tx(conn);
                 for (const auto &[itemId, previewUrl] : backfill)
                     library::addMissingPreviewUrl(conn, itemId, previewUrl);
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                for (const auto &[itemId, urls] : copies)
+                    RemoteMedia::rememberItem(conn, itemId, booru, urls, now);
+                tx.commit();
             });
         done(out);
     };

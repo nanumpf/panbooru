@@ -144,7 +144,8 @@ changes stored covers.
 
 - `i:<itemId>`: in a safe workspace the media service checks the item's rating (cached per item id,
   cleared on `changed("items")`) and refuses unsafe items. This is the backstop for anything missed
-  above.
+  above. An item purged from the library, still named by a post in Explore, is judged like an `r:`
+  ref: by the rating its post was handed out with.
 - `r:` refs: see §5.
 
 ### Exports and bulk actions (`jobs/exportservice.cpp`, `selection`)

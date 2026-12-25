@@ -514,17 +514,24 @@ bool ExploreSearch::adopt(const QString &viewId)
     m_ids.clear();
     for (const QVariant &post : stored)
         m_ids.insert(post.toMap().value("id").toString());
-    setPosts(stored);
+    m_posts = stored;
     m_exhausted = !stored.isEmpty() && m_workspace && m_workspace->resultsFilled(viewId);
     const double known = m_workspace ? m_workspace->viewById(viewId).value("total").toDouble() : 0;
     m_total = stored.isEmpty() ? -1 : known > 0 ? known : -1;
-    changed();
-    emit booruStatesChanged();
-    if (const MultiFeed *feed = feedOf(viewId); feed && !(stored.isEmpty() && feed->allFailed())) {
-        showFeed(); // still at work on the first posts, or there are none: nothing to search again
-        return true;
+    // With a feed still at work on the first posts, or without any, there is nothing to search
+    // again.
+    const MultiFeed *feed = feedOf(viewId);
+    const bool fed = feed && !(stored.isEmpty() && feed->allFailed());
+    // The state goes before the posts: the gallery decides about more of them as it gets them, and
+    // must not go by the end or the error of the view shown before.
+    if (fed) {
+        showFeed();
+    } else {
+        changed();
+        emit booruStatesChanged();
     }
-    return !stored.isEmpty();
+    emit postsChanged();
+    return fed || !stored.isEmpty();
 }
 
 void ExploreSearch::loadMore()

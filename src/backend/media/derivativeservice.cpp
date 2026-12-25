@@ -6,6 +6,7 @@
 #include "backend/jobs/originalstore.h"
 #include "backend/log.h"
 #include "backend/net/safefetcher.h"
+#include "backend/source/booruregistry.h"
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -90,6 +91,45 @@ void lookupDerivative(QSqlDatabase &conn, const QString &root, DerivativeService
 
 namespace
 {
+/// The media of item `itemId`; not found when a `safe` workspace must not see it. A purged item,
+/// which open views and checkpoints may still name, is served from upstream like one without an
+/// original, from the first of `boorus` (those that may be contacted) known to have the file.
+/// `shownSafe`: its ref was handed out with a General post, all that is known then.
+OriginalInfo itemInfo(QSqlDatabase &conn, const QString &root, const QString &itemId, bool safe,
+                      bool shownSafe, const QStringList &boorus)
+{
+    OriginalInfo info;
+    if (!safe || library::isSafeItem(conn, itemId))
+        info = OriginalStore::readInfo(conn, root, itemId);
+    if (info.found || (safe && !shownSafe))
+        return info;
+    const QMap<QString, RemoteMedia::ItemUrls> purged = RemoteMedia::purged(conn, itemId);
+    if (purged.isEmpty())
+        return info;
+    RemoteMedia::ItemUrls urls = purged.first(); // of a removed booru: may still be in the cache
+    for (const QString &booru : boorus) {
+        if (const auto it = purged.constFind(booru); it != purged.cend()) {
+            urls = *it;
+            break;
+        }
+    }
+    info.found = !urls.fileUrl.isEmpty();
+    info.itemId = itemId;
+    info.fileUrl = urls.fileUrl;
+    info.previewUrl = urls.previewUrl;
+    return info;
+}
+
+/// The boorus whose files may be fetched, switched-off ones included.
+QStringList addedBoorus(Backend &backend)
+{
+    QStringList ids;
+    if (const auto *registry = backend.service<BooruRegistry>())
+        for (const BooruRegistry::Entry &e : registry->entries())
+            ids << e.profile.id;
+    return ids;
+}
+
 void fillPlan(DerivativeService::Plan &plan, const OriginalInfo &info, Recipe recipe)
 {
     plan.recipe = recipe;
@@ -277,13 +317,13 @@ void DerivativeService::localFile(const QString &refString, QObject *context,
         return;
     }
     const QString root = backend().paths().root;
+    const bool shownSafe = safe && backend().ratings().isSafeRef(refString);
+    const QStringList boorus = addedBoorus(backend());
     auto path = std::make_shared<QString>();
     auto fileUrl = std::make_shared<QString>();
     backend().db().read(
         [=](QSqlDatabase &conn) {
-            if (safe && !library::isSafeItem(conn, ref.itemId))
-                return;
-            const OriginalInfo info = OriginalStore::readInfo(conn, root, ref.itemId);
+            const OriginalInfo info = itemInfo(conn, root, ref.itemId, safe, shownSafe, boorus);
             if (!info.found)
                 return;
             if (info.ready)
@@ -447,19 +487,15 @@ void DerivativeService::begin(quint64 id, const Request &req)
     plan->ref = req.ref;
     plan->recipe = req.recipe;
     const QString root = backend().paths().root;
+    const bool shownSafe = safe && backend().ratings().isSafeRef(req.ref);
+    const QStringList boorus = addedBoorus(backend());
     const Recipe recipe = req.recipe;
     // Reader connection: a thumbnail lookup must not wait behind imports and downloads. Missing a
     // derivative written a moment ago only costs a re-render; its insert is an upsert.
     backend().db().read(
         [=](QSqlDatabase &conn) {
-            if (ref.kind == MediaRef::Kind::Item && safe && !library::isSafeItem(conn, ref.itemId)) {
-                plan->failed = true;
-                plan->code = QStringLiteral("NOT_FOUND");
-                plan->error = QStringLiteral("Media was not found");
-                return;
-            }
             if (ref.kind == MediaRef::Kind::Item) {
-                fillPlan(*plan, OriginalStore::readInfo(conn, root, ref.itemId), recipe);
+                fillPlan(*plan, itemInfo(conn, root, ref.itemId, safe, shownSafe, boorus), recipe);
             } else {
                 plan->recipe = recipe;
                 if (recipe != Recipe::None && OriginalStore::isVideoPath(remoteUrl.path())) {

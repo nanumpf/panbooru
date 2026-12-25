@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QMap>
 #include <QMutex>
 #include <QSqlDatabase>
 #include <QString>
@@ -20,7 +21,8 @@ namespace panbooru::backend
 /// `r:<hash>` (MediaRef::remote); this registry maps it back for the media, download and save
 /// paths. Refs are remembered when the source service hands them out and when a workspace is
 /// opened (its checkpoint's refs are loaded from the `remote_media` table), so every ref QML holds
-/// resolves synchronously. Thread-safe.
+/// resolves synchronously. The table also keeps the URLs of items purged from the library, which
+/// open views and checkpoints may still name by their item ref. Thread-safe.
 class RemoteMedia
 {
 public:
@@ -43,8 +45,23 @@ public:
 
     /// On the DB thread: loads the URLs of `refs` into memory and marks them as seen now.
     void load(QSqlDatabase &db, const QStringList &refs, qint64 now);
-    /// On the DB thread: forgets refs not seen since `now - kRetentionMs`.
+    /// On the DB thread: forgets refs not seen since `now - kRetentionMs`, except those a stored
+    /// checkpoint uses: a workspace may stay closed for longer.
     static void prune(QSqlDatabase &db, qint64 now);
+
+    /// The upstream URLs of a library item's file on one booru ("" when unknown).
+    struct ItemUrls {
+        QString fileUrl;
+        QString previewUrl;
+    };
+    /// On the DB thread: keeps the URLs of item `itemId` on `booru` for when it is purged, as long
+    /// as other refs: its own as that happens, another booru's when its post of the same file is
+    /// handed out with the item's ref.
+    static void rememberItem(QSqlDatabase &db, const QString &itemId, const QString &booru,
+                             const ItemUrls &urls, qint64 now);
+    /// On the DB or reader thread: the URLs a purged item is known by, by booru. Empty for an item
+    /// that is still there.
+    static QMap<QString, ItemUrls> purged(QSqlDatabase &db, const QString &itemId);
 
 private:
     store::DbThread &m_db;
