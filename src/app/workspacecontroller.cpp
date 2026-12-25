@@ -474,6 +474,7 @@ void WorkspaceController::enter(const QJsonObject &workspace)
     m_safeMode = workspace.value("safeMode").toBool();
     setNotice({});
     setError({});
+    setSaveFailed(false); // of the workspace held before
     rememberLast(m_currentId);
     emit workspaceChanged();
     showWorkspace(m_memory);
@@ -616,6 +617,9 @@ void WorkspaceController::written(const panbooru::backend::Result &reply, qint64
                 scheduleWrite();
         } else if (reply.code == QLatin1String("PAYLOAD_TOO_LARGE")) {
             // Retrying the same body cannot succeed. The next change tries again.
+            if (!m_saveFailed)
+                emit notice(QStringLiteral("This workspace has too many posts loaded to be saved. "
+                                           "Search again in its longest views to make room."));
             setSaveFailed(true);
         } else if (reply.code == QLatin1String("NOT_FOUND")) {
             lose();

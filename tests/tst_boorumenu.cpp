@@ -3255,6 +3255,10 @@ private slots:
         const QString page = window->property("pageName").toString();
         QCOMPARE(page, "explore");
         QCOMPARE(left, 0);
+        // The view kept its selection: it is a layer again.
+        QTRY_VERIFY(shownOf(window, "Gallery"));
+        QTRY_VERIFY(shownOf(window, "Gallery")->property("selecting").toBool());
+        QTRY_COMPARE(layers->property("depth").toInt(), 1);
     }
 
     // G66: a cover saved for a saved search shows the chosen images on its card.

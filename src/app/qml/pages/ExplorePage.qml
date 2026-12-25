@@ -407,6 +407,7 @@ Item {
             Workspace.start();
         syncTracking();
         sync();
+        syncSelectionLayer();
         forceActiveFocus();
         takeSearchFocus();
         const q = Qt.application.arguments.indexOf("--explore-query");
@@ -873,16 +874,19 @@ Item {
         onBlacklistToggleRequested: page.toggleBlacklist()
     }
 
-    // Selection mode is a layer: Escape leaves it after any open popover.
+    // Selection mode is a layer: Escape leaves it after any open popover. A view keeps its
+    // selection while another page is shown, so the page can also start in it.
+    function syncSelectionLayer() {
+        if (gallery.selecting)
+            Layers.push(gallery, function () { gallery.exitSelection(); });
+        else
+            Layers.remove(gallery);
+    }
     Connections {
         target: gallery
-        function onSelectingChanged() {
-            if (gallery.selecting)
-                Layers.push(gallery, function () { gallery.exitSelection(); });
-            else
-                Layers.remove(gallery);
-        }
+        function onSelectingChanged() { page.syncSelectionLayer(); }
     }
+    Component.onDestruction: Layers.remove(gallery)
 
     // Floating pill: search progress and the armed album.
     Rectangle {

@@ -78,7 +78,8 @@ private:
 ///   Fixed when the workspace is created, never writable. While true, the post lists below also
 ///   drop every post whose `rating` isn't General (a backstop; the backend already filters)
 /// - `pickerNotice`: why the picker shows (for example after the open workspace disappeared)
-/// - `error`: last failed picker action; `saveFailed`: checkpoint too large to store; `busy`
+/// - `error`: last failed picker action; `saveFailed`: checkpoint too large to store (`notice` says
+///   so once, when it starts); `busy`
 /// - `views`: QAbstractListModel for the sidebar, one row per open view, in sidebar order.
 ///   Roles: `id, query, title, sort, active, mode ("gallery"|"viewer"), postId, total, furthest,
 ///   postCount, progressPercent (-1 = none), progressKnown, progressTitle, scroll, booru, multi`
