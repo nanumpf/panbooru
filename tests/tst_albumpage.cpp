@@ -62,6 +62,8 @@ Window {
     function follow(on) { if (on) Library.start(); else Library.stop(); }
     function go(page, id) { Router.go(page, id ? { id: id } : {}); }
     function undo() { Library.undoRemoval(ok => window.undone = ok ? "yes" : "no"); }
+    readonly property string toast: Toasts.count > 0 ? Toasts.floating.get(Toasts.floating.count - 1).message : ""
+    function pressToast(id) { Toasts.runAction(id); }
     function pin(id) { AlbumsController.pin(id, true, -1, false, () => {}); }
     function lookUp(keys) { Favorites.sync(keys); }
     function isFavorite(key) { return Favorites.isFavorite({ id: key }); }
@@ -140,6 +142,9 @@ Window {
     void undo() { QMetaObject::invokeMethod(m_root.get(), "undo"); }
     QString undone() const { return m_root->property("undone").toString(); }
     int toasts() const { return m_root->property("toasts").toInt(); }
+    /// The message of the newest toast.
+    QString toast() const { return m_root->property("toast").toString(); }
+    QString route() const { return m_root->property("route").toString(); }
     QString removal() const { return m_root->property("removal").toString(); }
     /// The background tasks as the task bar has them.
     QString tasks() const
@@ -250,6 +255,8 @@ Window {
     readonly property bool safe: Workspace.safeMode
     function createWorkspace(name, safe) { Workspace.createWorkspace(name, safe); }
     function openWorkspace(id) { Workspace.openWorkspace(id); }
+    function reopen(id) { Workspace.closeTemporaryAlbum(id); Shell.reopenClosed(); }
+    readonly property string route: Router.page + " " + (Router.params.id || "")
     readonly property string removal: Library.removalId || ""
     Loader {
         objectName: "loader"
@@ -467,6 +474,78 @@ Window {
         // From one album straight to another: the same page stays loaded.
         QVERIFY(go("album", ids[0]));
         shown(0);
+    }
+
+    // G167: opening an album from the Albums page only reads it. That its row in the sidebar can't
+    // be stored does not keep it closed.
+    void albumOpensWhenItsSidebarRowCannotBeStored_data()
+    {
+        QTest::addColumn<bool>("backup");
+        QTest::addRow("full disk") << false;
+        QTest::addRow("backup") << true; // writes are refused while it runs
+    }
+    void albumOpensWhenItsSidebarRowCannotBeStored()
+    {
+        QFETCH(bool, backup);
+        TestBackend tb;
+        const QString album = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "Cats"}})
+                                  .data.toObject().value("id").toString();
+        QVERIFY(svc::addAlbumItem(svc::be(tb), album, QJsonObject{{"itemId", storeFavorite(tb, 0)}}).ok);
+        if (backup)
+            tb.backend->setMaintenance(true);
+        else
+            tb.backend->db().runBlocking([](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                QVERIFY(q.exec("create trigger disk_full before update of temporary_open on albums "
+                               "begin select raise(abort, 'database or disk is full'); end"));
+            });
+        PagesScene scene(tb, "albums");
+        QTRY_VERIFY(scene.page() && scene.page()->property("albums").toList().size() == 1);
+        QVERIFY(QMetaObject::invokeMethod(scene.page(), "clickCard", Q_ARG(QVariant, album),
+                                          Q_ARG(QVariant, 0)));
+        QTRY_VERIFY(scene.route() == "album" || scene.toasts() > 0);
+        QVERIFY2(scene.route() == "album", qPrintable("still on " + scene.route() + ": " + scene.toast()));
+        QTRY_COMPARE(scene.tiles(), "100");
+        tb.backend->setMaintenance(false);
+    }
+
+    // G167: nor does Cmd+Shift+T leave a closed album closed for that, unless it was deleted.
+    void closedAlbumReopensWithoutItsSidebarRow()
+    {
+        Scene scene;
+        scene.createWorkspace("Main", false);
+        const QString album = svc::createAlbum(svc::be(scene.tb), QJsonObject{{"name", "Cats"}})
+                                  .data.toObject().value("id").toString();
+        const auto reopen = [&](const QString &id) {
+            scene.go("favorites", {});
+            QMetaObject::invokeMethod(scene.root.get(), "reopen", Q_ARG(QVariant, id));
+        };
+        const auto route = [&] { return scene.root->property("route").toString(); };
+        scene.tb.backend->setMaintenance(true);
+        reopen(album);
+        QTRY_COMPARE(route(), "album " + album);
+        scene.tb.backend->setMaintenance(false);
+        reopen("deleted");
+        QTest::qWait(200);
+        QCOMPARE(route(), "favorites ");
+    }
+
+    // G167: an album that is gone is not opened.
+    void deletedAlbumDoesNotOpen()
+    {
+        TestBackend tb;
+        const QString album = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "Cats"}})
+                                  .data.toObject().value("id").toString();
+        PagesScene scene(tb, "albums");
+        QTRY_VERIFY(scene.page() && scene.page()->property("albums").toList().size() == 1);
+        tb.backend->db().runBlocking([](QSqlDatabase &db) { // the page does not hear of it
+            QSqlQuery q(db);
+            QVERIFY(q.exec("delete from albums"));
+        });
+        QVERIFY(QMetaObject::invokeMethod(scene.page(), "clickCard", Q_ARG(QVariant, album),
+                                          Q_ARG(QVariant, 0)));
+        QTRY_COMPARE(scene.toast(), "Album could not be opened");
+        QCOMPARE(scene.route(), "albums");
     }
 
     // G100: a chosen cover image stays on the cover after its post was removed and its original
@@ -1017,6 +1096,41 @@ Window {
         QCOMPARE(scene.tasks(), "0 running, 0 finished, running");
         QCOMPARE(sqlValue(tb, "select count(*) from favorites").toInt(), 1);
         scene.call("follow", false);
+    }
+
+    // G170: Undo on "Album deleted" is about that album: it never undoes a newer removal instead,
+    // such as a heart taken off in Explore, which shows no message of its own.
+    void undoOnAMessageIsForTheRemovalItNames()
+    {
+        TestBackend tb;
+        const QString album = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "Cats"}})
+                                  .data.toObject().value("id").toString();
+        storeFavorite(tb, 0);
+        const auto favorites = [&] { return sqlValue(tb, "select count(*) from favorites").toInt(); };
+        PagesScene scene(tb, "albums");
+        QTRY_VERIFY(scene.page() && scene.page()->property("albums").toList().size() == 1);
+        QVERIFY(QMetaObject::invokeMethod(scene.page(), "deleteAlbums",
+                                          Q_ARG(QVariant, QStringList{album})));
+        QTRY_COMPARE(scene.toast(), "Album deleted");
+        const QString deletion = scene.removal();
+        QVERIFY(!deletion.isEmpty());
+
+        const QStringList keys{"100"};
+        scene.call("lookUp", keys);
+        QTRY_VERIFY(scene.call("isFavorite", "100").toBool());
+        scene.call("toggleAll", keys);
+        QTRY_COMPARE(favorites(), 0);
+        QTRY_VERIFY(!scene.removal().isEmpty() && scene.removal() != deletion);
+
+        if (scene.toast() != "Album deleted")
+            return; // gone with the removal it was about
+        scene.call("pressToast", "removal");
+        QTRY_VERIFY(scene.toasts() > 0); // what became of it
+        QVERIFY2(scene.toast() != "Restored",
+                 qPrintable(QString("Undo of \"Album deleted\" says Restored: %1 albums, %2 favorites")
+                                .arg(sqlValue(tb, "select count(*) from albums").toInt())
+                                .arg(favorites())));
+        QCOMPARE(favorites(), 0);
     }
 
     // G79: so is unfavoriting a selection in Explore.

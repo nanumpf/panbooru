@@ -40,7 +40,7 @@ public:
     /// Gap between post detail requests of a favorites import (rate limit), default 110 ms.
     void setRequestGapMs(int ms) { m_gapMs = ms; }
     /// First wait before retrying a failed favorites request; doubles each time. Also the
-    /// wait after a claim that could not be stored. Default 1000 ms.
+    /// wait after a claim or a failure that could not be stored. Default 1000 ms.
     void setRetryDelayMs(int ms) { m_retryMs = ms; }
     bool busy() const { return m_busy; }
     /// Looks for work now (after a create/resume, or once maintenance ended).
@@ -109,6 +109,8 @@ private:
     void applyPage(const jobs::ImportRow &row,
                    std::function<void(QSqlDatabase &, jobs::PageEffects &, jobs::PageCommit &)> work,
                    Done done);
+    /// Marks the import failed. While the library can't store that (a full disk) the pass goes on
+    /// and tries again after `m_retryMs`, unless the import is paused, cancelled or removed.
     void fail(const jobs::ImportRow &row, const QString &error, Done done);
     void document(const Params &params, int attempt, int delay, DocumentDone done);
     /// What to store for a request to `booru` that failed: why it can't be asked, or a code.

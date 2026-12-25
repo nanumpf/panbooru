@@ -101,6 +101,31 @@ private slots:
                      .data.toObject().value("favorites").toArray().size(), 1);
     }
 
+    // G169: Undo is there again after a backup during which its minute seemed over.
+    void undoIsBackAfterABackup()
+    {
+        TestBackend tb;
+        FavoritesController favorites(tb.backend.get());
+        const QString item = makeItem(tb, "7", "g.gif");
+        QVERIFY(await([&](auto cb) { favorites.remove(item, cb); }).ok);
+        RemovalsController removals(tb.backend.get());
+        QTRY_VERIFY(!removals.removalId().isEmpty());
+        const QString id = removals.removalId();
+        const qint64 end = QDateTime::currentMSecsSinceEpoch() + 1000;
+        tb.backend->db().runBlocking([end](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec(QString("update removal_actions set expires_at = %1").arg(end)));
+        });
+
+        tb.backend->setMaintenance(true);
+        QTRY_VERIFY(QDateTime::currentMSecsSinceEpoch() > end);
+        emit tb.backend->changed("items"); // asks for the removal
+        QTRY_VERIFY(removals.removalId().isEmpty());
+        tb.backend->setMaintenance(false);
+        QTRY_COMPARE(removals.removalId(), id);
+        QVERIFY(await([&](auto cb) { removals.undo(id, cb); }).ok);
+    }
+
     // G149: an undo the library could not store (a full disk) can be tried again.
     void unstoredUndoCanBeTriedAgain()
     {

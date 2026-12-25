@@ -10,6 +10,7 @@
 #include "fakehttpserver.h"
 
 #include <QSignalSpy>
+#include <QSqlQuery>
 #include <QtTest>
 
 using namespace panbooru::backend;
@@ -137,6 +138,37 @@ private slots:
         c.lookupCategories("gore\ntentcles");
         QTest::qWait(200);
         QCOMPARE(requests, 1);
+    }
+
+    // G168: a tag whose lookup failed is asked again after the next edit, also when other tags of
+    // the list were known already.
+    void categoriesAskAgainForTagsWhoseLookupFailed()
+    {
+        TestBackend tb;
+        createWorkspace(tb, "Main");
+        int status = 403; // a 5xx would also hold back the second request
+        FakeHttpServer server([&status](const FakeRequest &) {
+            return FakeResponse::json(
+                status, status == 200 ? R"({"tag": [{"id": 1, "name": "ann", "count": 3, "type": 1}]})" : "");
+        });
+        qobject_cast<GelbooruFetcher *>(tb.backend->fetcher())
+            ->setTestHostOverride("gelbooru.com", QUrl(server.baseUrl()));
+        tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("insert into source_tags (source, name, category, count, fetched_at) values "
+                      "('gelbooru', 'gore', 'general', 100, ?)");
+            q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+            QVERIFY(q.exec());
+        });
+        BlacklistController c(tb.backend.get());
+        QSignalSpy changed(&c, &BlacklistController::tagCategoriesChanged);
+
+        c.lookupCategories("gore ann");
+        QTRY_COMPARE_WITH_TIMEOUT(changed.size(), 1, 10000);
+        QCOMPARE(c.tagCategories(), (QVariantMap{{"gore", "general"}}));
+        status = 200;
+        c.lookupCategories("gore ann"); // the next edit
+        QTRY_COMPARE(c.tagCategories(), (QVariantMap{{"gore", "general"}, {"ann", "artist"}}));
     }
 
     void categoriesOffline()

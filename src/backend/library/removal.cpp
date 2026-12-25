@@ -44,6 +44,15 @@ QStringList expireRemovals(QSqlDatabase &db, qint64 now)
     return tx.commit() ? paths : QStringList(); // not purged: the files are still in use
 }
 
+void extendRemovals(QSqlDatabase &db, qint64 since, qint64 now)
+{
+    if (now > since)
+        run(db,
+            QStringLiteral("update removal_actions set expires_at = expires_at + ? "
+                           "where expires_at > ?"),
+            {now - since, since});
+}
+
 /// Whether a newer removal took the undo of the import `importId` before.
 static bool undoLost(QSqlDatabase &db, const QString &importId)
 {

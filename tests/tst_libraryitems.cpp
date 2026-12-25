@@ -181,6 +181,41 @@ private slots:
         QCOMPARE(scalar(tb, "select count(*) from saved_items").toInt(), 0);
     }
 
+    // G169: Undo is refused while a backup runs, so that time does not use up the minute a removal
+    // can be undone for ("You can undo this for a minute").
+    void backupDoesNotUseUpTheUndoTime()
+    {
+        TestBackend tb;
+        const QString id = svc::addFavorite(svc::be(tb), post("9", "i.png"))
+                               .data.toObject().value("itemId").toString();
+        const QString file = tb.backend->paths().root + "/originals/9.png";
+        QDir().mkpath(tb.backend->paths().originals());
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly) && f.write("x") == 1);
+        f.close();
+        const qint64 end = QDateTime::currentMSecsSinceEpoch() + 3000; // 57 s of the minute are over
+        QVERIFY(svc::removeFavorite(svc::be(tb), id).ok);
+        const QString removal = svc::currentRemoval(svc::be(tb));
+        QVERIFY(!removal.isEmpty());
+        tb.backend->db().runBlocking([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec("insert into media_objects (id, content_hash, relative_path, state) values "
+                           "('m', 'h', 'originals/9.png', 'ready')"));
+            QVERIFY(q.exec("update saved_items set media_id = 'm'"));
+            QVERIFY(q.exec(QString("update removal_actions set expires_at = %1").arg(end)));
+        });
+
+        tb.backend->setMaintenance(true);
+        QVERIFY(QDateTime::currentMSecsSinceEpoch() < end);
+        const bool undone = svc::undoRemoval(svc::be(tb), removal).ok; // refused today
+        QTRY_VERIFY_WITH_TIMEOUT(QDateTime::currentMSecsSinceEpoch() > end, 10000);
+        tb.backend->setMaintenance(false);
+        const Result undo = svc::undoRemoval(svc::be(tb), removal);
+        QVERIFY2(undone || undo.ok, qPrintable(undo.code + ": " + undo.message));
+        QCOMPARE(scalar(tb, "select count(*) from favorites").toInt(), 1);
+        QVERIFY(QFileInfo::exists(file));
+    }
+
     // G96b: an expired removal whose purge can't be stored (a full disk) is still in the library,
     // so its files stay.
     void failedPurgeKeepsTheFiles()
