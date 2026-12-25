@@ -208,8 +208,8 @@ Deliberate divergence from the web client's progress (`progress.ts`): review pro
 
 - **Export:** `ExportService` writes a ZIP (stored or deflate) of originals through zlib, with a manifest. Streams to the Downloads folder; progress as a job.
 - **Archive import:** keep the `panbooru-archive-1` manifest reader so existing archives keep working.
-- **Backup:** a "Back up library" action copies `library.sqlite` (using the SQLite backup API) plus `originals/` into a chosen folder. Restore is the reverse into an empty data dir. This replaces the server's maintenance mode; writes are blocked while it runs. Leaving Settings does not stop it; quitting does, and removes the unfinished folder.
-- Schema versions newer than the build are refused with a message.
+- **Backup:** a "Back up library" action copies `library.sqlite` (using the SQLite backup API) plus `originals/` and `cover-previews/` into a chosen folder. The previews are part of it because the cover of a removed post can't be made again; backups without them still restore. Restore is the reverse into an empty data dir. This replaces the server's maintenance mode; writes are blocked while it runs, and a page of a collection import that arrives meanwhile is applied afterwards. Leaving Settings does not stop it; quitting does, and removes the unfinished folder.
+- Schema versions newer than the build are refused with a message, in a dialog before the app closes; so is any other library that can't be opened or upgraded.
 
 ---
 

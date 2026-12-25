@@ -114,6 +114,21 @@ QIcon devLabelIcon(const QString &label)
     p.drawText(area, Qt::AlignCenter, lines.join(QLatin1Char('\n')));
     return QIcon(pixmap);
 }
+/// Shows a message in a native dialog before there is a library or a window, until the user
+/// dismisses it.
+void showNotice(const QString &text, const QString &details)
+{
+    QQmlApplicationEngine notice;
+    notice.setInitialProperties({{"text", text}, {"informativeText", details}});
+    notice.loadData(QByteArrayLiteral(
+        "import Qt.labs.platform\n"
+        "MessageDialog { buttons: MessageDialog.Ok; onAccepted: Qt.quit(); onRejected: Qt.quit() }"));
+    if (notice.rootObjects().isEmpty())
+        return;
+    // Opened once the text is set and the event loop runs.
+    QMetaObject::invokeMethod(notice.rootObjects().first(), "open", Qt::QueuedConnection);
+    QCoreApplication::exec();
+}
 } // namespace
 
 int main(int argc, char *argv[])
@@ -155,21 +170,15 @@ int main(int argc, char *argv[])
     const bool restoring = panbooru::backend::jobs::restorePending(paths);
     QLockFile instanceLock(paths.root + "/panbooru.lock");
     if (!instanceLock.tryLock(restoring ? 30000 : 0)) {
-        const QString message = QStringLiteral(
-            "Panbooru is already running with this library. Close the other window first.");
-        qCritical().noquote() << message;
-        QQmlApplicationEngine notice;
-        notice.loadData(QByteArrayLiteral(
-            "import Qt.labs.platform\n"
-            "MessageDialog { visible: true; text: \"Panbooru is already running\"\n"
-            "  informativeText: \"Another Panbooru is using this library. Close it first.\"\n"
-            "  buttons: MessageDialog.Ok; onAccepted: Qt.quit(); onRejected: Qt.quit() }"));
-        if (!notice.rootObjects().isEmpty())
-            app.exec(); // until the dialog is dismissed
+        qCritical().noquote() << "Panbooru is already running with this library. Close the other "
+                                 "window first.";
+        showNotice(QStringLiteral("Panbooru is already running"),
+                   QStringLiteral("Another Panbooru is using this library. Close it first."));
         return 1;
     }
 
     // A restore scheduled from Settings replaces the library before anything opens it.
+    QString restoreOutcome; // for the message when the library then can't be opened
     if (restoring) {
         panbooru::backend::jobs::BackupResult restored;
         QSettings settings; // the backup's interface preferences come back too
@@ -180,6 +189,14 @@ int main(int argc, char *argv[])
             else
                 qWarning().noquote() << "Restore failed:" << restored.error;
             BackupController::setStartupRestore(restored);
+            restoreOutcome =
+                restored.ok ? QStringLiteral("\n\nIt was just restored from %1.").arg(restored.folder)
+                            : QStringLiteral("\n\nThe restore did not finish: %1").arg(restored.error);
+            if (!restored.replaced.isEmpty())
+                restoreOutcome += (restored.ok ? QStringLiteral(" The previous library is in %1.")
+                                               : QStringLiteral(" Part of the previous library is "
+                                                                "still in %1."))
+                                      .arg(restored.replaced);
         }
     }
 
@@ -187,6 +204,7 @@ int main(int argc, char *argv[])
     QString backendError;
     if (!backend.open(&backendError)) {
         qCritical().noquote() << "Cannot open library:" << backendError;
+        showNotice(QStringLiteral("Panbooru can't open its library"), backendError + restoreOutcome);
         return 1;
     }
 

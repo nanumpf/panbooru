@@ -540,7 +540,8 @@ private slots:
         };
         DataDir source;
         const QString backupFolder = source.dir.path() + "/kept";
-        QString album, item, before;
+        QString album, item, before, preview;
+        QByteArray pixels;
         {
             auto backend = source.open();
             auto fake = std::make_unique<FakeFetcher>();
@@ -576,11 +577,16 @@ private slots:
             QCOMPARE(scalar(*backend, "select count(*) from saved_items").toInt(), 0);
             QCOMPARE(previews().size(), 1);
             before = cover(*backend, album);
-            QVERIFY(before.startsWith("data:image/"));
+            QCOMPARE(before, "/api/library/cover-previews/" + item);
+            preview = previews().constFirst();
+            pixels = readFile(backend->paths().coverPreviews() + "/" + preview);
+            QVERIFY(!pixels.isEmpty());
 
             QTemporaryDir target;
             const BackupResult r = runBackup(*backend, target.path());
             QVERIFY2(r.ok, qPrintable(r.error));
+            QCOMPARE(r.originals, 0); // the previews are counted on their own
+            QCOMPARE(r.coverPreviews, 1);
             QVERIFY(QDir().rename(r.folder, backupFolder));
         }
         DataDir fresh;
@@ -591,6 +597,24 @@ private slots:
         const QString after = cover(*backend, album);
         QVERIFY2(!after.isEmpty(), "The restored album has no picture for its cover");
         QVERIFY(after == before);
+        QCOMPARE(readFile(backend->paths().coverPreviews() + "/" + preview), pixels);
+
+        // A preview the backup's description counts must be there, and must be a file of its own.
+        const QString stored = backupFolder + "/cover-previews/" + preview;
+        const QString outside = source.dir.path() + "/outside";
+        QVERIFY(QFile::rename(stored, outside) && QFile::link(outside, stored));
+        DataDir partial;
+        QVERIFY(!restoreBackup(backupFolder, partial.paths()).ok);
+
+        // A backup made before previews were part of it still restores.
+        QVERIFY(QDir(backupFolder + "/cover-previews").removeRecursively());
+        QJsonObject manifest =
+            QJsonDocument::fromJson(readFile(backupFolder + "/backup.json")).object();
+        manifest.remove("coverPreviews");
+        writeFile(backupFolder + "/backup.json", QJsonDocument(manifest).toJson());
+        DataDir older;
+        const BackupResult old = restoreBackup(backupFolder, older.paths());
+        QVERIFY2(old.ok, qPrintable(old.error));
     }
 
     void failedBackupLeavesNothingBehindAndReleasesTheLock()
