@@ -43,8 +43,10 @@ Credentials GelbooruClient::storedCredentials() const
 {
     const BooruSecretKeys keys = secretKeys(m_profile.id);
     Credentials c;
-    c.userId = m_backend.secrets().get(keys.userId);
-    c.apiKey = m_backend.secrets().get(keys.apiKey);
+    do { // again when new credentials came in between the two reads
+        c.userId = m_backend.secrets().get(keys.userId);
+        c.apiKey = m_backend.secrets().get(keys.apiKey);
+    } while (c.isComplete() && m_backend.secrets().get(keys.userId) != c.userId);
     return c;
 }
 

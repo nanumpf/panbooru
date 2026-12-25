@@ -87,15 +87,24 @@ private slots:
         QVERIFY2(!removed || left.isEmpty(), "remove() said the key is gone, but it is not");
     }
 
-    // G19: a new key the keychain would not take is either reported as not saved, or it is the
-    // one in use after the next start. It never gives way to the old one unsaid.
+    // G19: a new key the keychain would not take goes into the file and is the one in use after
+    // the next start. It never gives way to the old one unsaid.
     void savedKeyIsTheOneReadAtTheNextStart()
     {
         QTemporaryDir dir;
         auto store = storeAtStart(dir);
         QVERIFY(store->set("k", "old"));
         const bool saved = store->set("k", "new");
-        QCOMPARE(storeAtStart(dir)->get("k"), saved ? QString("new") : QString("old"));
+        QVERIFY(saved);
+        QCOMPARE(storeAtStart(dir)->get("k"), QString("new"));
+        QCOMPARE(storeAtStart(dir)->read("k").value_or(""), QString("new"));
+
+        // Once the keychain takes a value again, that one counts and the file has none.
+        FallbackSecretStore open(std::make_unique<FileSecretStore>(dir.path() + "/keychain.json"),
+                                 std::make_unique<FileSecretStore>(dir.path() + "/secrets.json"));
+        QVERIFY(open.set("k", "newest"));
+        QCOMPARE(storeAtStart(dir)->get("k"), QString("newest"));
+        QCOMPARE(FileSecretStore(dir.path() + "/secrets.json").get("k"), QString());
     }
 
     // G25: an account is saved, and at the next start the keychain stays locked. Its keys are
@@ -155,6 +164,21 @@ private slots:
         const QJsonObject settings = settingsAtStart(false);
         QVERIFY2(settings.value("configured").toBool() || settings.value("unavailable").toBool(),
                  "the saved account is shown as never set");
+
+        // Unlocked later: the next look at the settings finds the account again.
+        auto store = makeDefaultSecretStore(paths.root);
+        QTRY_VERIFY(!store->pending(gelbooru_keys::apiKey));
+        QVERIFY(!store->readable(gelbooru_keys::apiKey));
+        QVERIFY(locked.remove());
+        store->retryUnreadable();
+        QTRY_VERIFY(store->readable(gelbooru_keys::apiKey));
+        QCOMPARE(store->get(gelbooru_keys::apiKey), QString("KEYFALLBACK1"));
+        store.reset();
+
+        // No `secret-tool` at all is "no keychain", whatever was there before.
+        QVERIFY(script.remove());
+        store = makeDefaultSecretStore(paths.root);
+        QTRY_VERIFY(store->readable(gelbooru_keys::apiKey));
     }
 };
 
