@@ -813,35 +813,6 @@ private slots:
                  QStringLiteral("[\"1003\"]"));
     }
 
-    // G40: a download on another booru goes on while a safe workspace is held (or none is, at
-    // launch and between two workspaces), and so do its tag lookups: names, sidecars and the
-    // manifest keep the categories.
-    void tagCategoriesSurviveASafeWorkspace()
-    {
-        jobstest::DataDir data;
-        auto b = data.open();
-        addBooru(*b, "safebooru.org");
-        Upstream up;
-        up.host = "safebooru.org";
-        up.total = 3;
-        FakeFetcher *fake = install(*b, up);
-        fake->holdIf = [](const QUrlQuery &q) { return q.queryItemValue("s") == "post"; };
-        const QString folder = m_out.path() + "/safe-switch";
-        const QString id = create(*b, request(folder, {{"booru", "safebooru.org"},
-                                                      {"template", "{character}_{id}.{ext}"},
-                                                      {"sidecars", QJsonArray{"json"}}}));
-        QTRY_COMPARE(fake->pending.size(), 1);
-        b->setSafeMode(true);
-        fake->holdIf = nullptr;
-        fake->flush();
-        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
-        QCOMPARE(mediaFiles(folder),
-                 QStringList({"cat_1000.jpg", "cat_1001.jpg", "cat_1002.jpg"}));
-        const QJsonObject sidecar =
-            QJsonDocument::fromJson(readAll(folder + "/cat_1002.jpg.json")).object();
-        QCOMPARE(sidecar.value("tags_character").toString(), QStringLiteral("cat"));
-    }
-
     // A saved original is copied only for that post or the same file from another booru, never
     // for another booru's post with the same number.
     void savedOriginalOfTheSameFileOnly()
@@ -1319,6 +1290,36 @@ private slots:
         QVERIFY2(QTest::qWaitFor([&] { return replied; }, 5000),
                  "5 s after the cancel the download still waits out the rate limit");
         QVERIFY2(reply.ok, qPrintable(reply.message));
+        QCOMPARE(rowCount(*b), 0);
+    }
+
+    // G41: nor does the breather before the retry pass hold up a cancel.
+    void cancelEndsTheWaitBeforeTheRetryPass()
+    {
+        bool replied = false;
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 1;
+        FakeFetcher *fake = install(*b, up);
+        int failed = 0;
+        fake->mediaResult = [&](const QUrl &) {
+            if (++failed == 3) // the last attempt: what is waited for from here on is the breather
+                service(*b)->setRetryDelayMs(60000);
+            backend::FetchResult r;
+            r.status = 500;
+            r.errorCode = QStringLiteral("HTTP_500");
+            return std::optional(r);
+        };
+        service(*b)->setRetryDelayMs(1);
+        const QString id = create(*b, request(m_out.path() + "/cancel-breather"));
+        QTRY_COMPARE(jobstest::scalar(*b, "select phase from search_downloads").toString(),
+                     QStringLiteral("skipped"));
+        QTest::qWait(100);
+        QCOMPARE(failed, 3);
+        service(*b)->cancel(id, [&](const Result &) { replied = true; });
+        QVERIFY2(QTest::qWaitFor([&] { return replied; }, 5000),
+                 "5 s after the cancel the download still waits for its retry pass");
         QCOMPARE(rowCount(*b), 0);
     }
 

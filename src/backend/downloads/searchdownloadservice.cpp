@@ -25,6 +25,7 @@
 #include <QStorageInfo>
 #include <QTimer>
 #include <algorithm>
+#include <chrono>
 #include <utility>
 
 namespace panbooru::backend
@@ -512,8 +513,10 @@ void SearchDownloadService::pause(const QString &id, Reply reply)
             reply(Result::notFound());
             return;
         }
-        if (running(id) && m_pending == Pending::None)
+        if (running(id) && m_pending == Pending::None) {
             m_pending = Pending::Pause;
+            endWaits();
+        }
         act(id, QStringLiteral("queued|running"), QStringLiteral("paused"), reply, false);
     });
 }
@@ -548,6 +551,7 @@ void SearchDownloadService::cancel(const QString &id, Reply reply)
             m_pending = Pending::Cancel;
             m_run->abort->store(true);
             m_cancelReplies.append(reply);
+            endWaits();
             return;
         }
         // No claim is in flight (that would have deferred this cancel): from here on, none takes
@@ -1344,7 +1348,7 @@ void SearchDownloadService::postFailed(std::shared_ptr<Run> run, std::shared_ptr
     if (!chargeAttempt || slot->attempts < kMaxAttempts) {
         const qint64 wait =
             waitMs >= 0 ? waitMs : qint64(m_retryMs) * (slot->attempts <= 1 ? 1 : 2);
-        QTimer::singleShot(wait, this, [this, run, slot] { startPost(run, slot); });
+        waitThen(wait, [this, run, slot] { startPost(run, slot); });
         return;
     }
     const DownloadPost post = run->posts.at(slot->index);
@@ -1410,7 +1414,7 @@ void SearchDownloadService::finishBatch(std::shared_ptr<Run> run)
                     changed();
                     // A short breather first: what failed three times in a row may have been a
                     // passing outage.
-                    QTimer::singleShot(qint64(m_retryMs) * 5, this, [this, run] { fetchBatch(run); });
+                    waitThen(qint64(m_retryMs) * 5, [this, run] { fetchBatch(run); });
                     return;
                 }
                 if (last)
@@ -1486,7 +1490,7 @@ void SearchDownloadService::apiFailed(std::shared_ptr<Run> run, const UpstreamRe
         return;
     }
     const qint64 wait = qMax<qint64>(u.retryAfterMs, qint64(m_retryMs) << (run->apiAttempts - 1));
-    QTimer::singleShot(wait, this, std::move(again));
+    waitThen(wait, std::move(again));
 }
 
 void SearchDownloadService::failRow(std::shared_ptr<Run> run, const QString &message)
@@ -1515,6 +1519,25 @@ void SearchDownloadService::failRow(std::shared_ptr<Run> run, const QString &mes
     });
 }
 
+void SearchDownloadService::waitThen(qint64 ms, std::function<void()> then)
+{
+    auto *timer = new QTimer(this);
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, this, [this, timer, then = std::move(then)] {
+        m_waits.removeOne(timer);
+        timer->deleteLater();
+        then();
+    });
+    m_waits.append(timer);
+    timer->start(std::chrono::milliseconds(m_pending == Pending::None ? ms : 0));
+}
+
+void SearchDownloadService::endWaits()
+{
+    for (QTimer *timer : std::as_const(m_waits))
+        timer->start(0);
+}
+
 void SearchDownloadService::stopRun(std::shared_ptr<Run> run)
 {
     const bool cancel = m_pending == Pending::Cancel;
@@ -1540,6 +1563,7 @@ void SearchDownloadService::endRun(std::shared_ptr<Run> run)
     m_run.reset();
     m_pending = Pending::None;
     m_busy = false;
+    qDeleteAll(std::exchange(m_waits, {})); // a failed download's other posts may still wait
     const QList<Reply> replies = std::exchange(m_cancelReplies, {});
     if (cancelled) {
         const QString id = run->row.id;
