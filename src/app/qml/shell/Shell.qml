@@ -201,7 +201,7 @@ QtObject {
     property bool _stepping: false
 
     readonly property bool canGoBack: (Router.page === "explore" && Workspace.canGoBack)
-                                      || Router.history.length > 0
+                                      || openHistoryLength() > 0
     readonly property bool canGoForward: _forwardSteps.length > 0
 
     /** Whether a history entry is the page already shown, with the same search. */
@@ -210,18 +210,27 @@ QtObject {
             && JSON.stringify(entry.params.search) === JSON.stringify(Router.params.search);
     }
 
-    /** Drops the newest history entries whose page was closed meanwhile (a deleted or closed
-        album), and with them the ones that would then lead to the page already shown. */
-    function skipClosedPages() {
+    /** How many history entries are left without the newest ones whose page was closed meanwhile (a
+        deleted or closed album), and the ones that would then lead to the page already shown. */
+    function openHistoryLength() {
+        const history = Router.history;
         let skipped = false;
-        while (Router.history.length > 0) {
-            const last = Router.history[Router.history.length - 1];
+        let length = history.length;
+        for (; length > 0; --length) {
+            const last = history[length - 1];
             if (!pageOpen(last.page, last.params))
                 skipped = true;
             else if (!skipped || !samePage(last))
-                return;
-            Router.dropBack();
+                break;
         }
+        return length;
+    }
+
+    /** Drops the history entries that openHistoryLength() leaves out. */
+    function skipClosedPages() {
+        const length = openHistoryLength();
+        while (Router.history.length > length)
+            Router.dropBack();
     }
 
     function back() {
