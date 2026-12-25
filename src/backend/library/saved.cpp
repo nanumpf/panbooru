@@ -1,6 +1,7 @@
 #include "backend/library/saved.h"
 
 #include "backend/library/collectionsql.h"
+#include "backend/library/sqlutil.h"
 
 #include <QJsonDocument>
 #include <QSqlRecord>
@@ -220,11 +221,11 @@ Result createSavedSearch(QSqlDatabase &db, const DataPaths &paths, const Applied
         QSqlQuery match = findApplied(db, applied);
         if (match.next())
             return conflict(match.value(0).toString());
-        return Result::internal("Saved search was not stored");
+        return Result::notStored();
     }
     const auto saved = readSavedSearch(db, paths, id, safe);
     if (!saved)
-        return Result::internal("Saved search was not stored");
+        return Result::notStored();
     return Result::success(*saved);
 }
 
@@ -244,8 +245,9 @@ Result updateSavedSearch(QSqlDatabase &db, const DataPaths &paths, const QString
         name = trimmed;
     }
     const QString type = typeIn.isEmpty() ? current.value(1).toString() : typeIn;
-    exec(db, "update saved_searches set name = ?, type = ?, updated_at = ? where id = ?",
-         {name, type, now, id});
+    if (failed(exec(db, "update saved_searches set name = ?, type = ?, updated_at = ? where id = ?",
+                    {name, type, now, id})))
+        return Result::notStored();
     const auto saved = readSavedSearch(db, paths, id, safe);
     return saved ? Result::success(*saved) : notFound();
 }
@@ -253,6 +255,8 @@ Result updateSavedSearch(QSqlDatabase &db, const DataPaths &paths, const QString
 Result deleteSavedSearch(QSqlDatabase &db, const DataPaths &paths, const QString &id)
 {
     QSqlQuery q = exec(db, "delete from saved_searches where id = ?", {id});
+    if (failed(q))
+        return Result::notStored();
     if (q.numRowsAffected() <= 0)
         return notFound();
     releaseUnreferencedCoverPreviews(db, paths);
@@ -265,8 +269,14 @@ Result saveSavedSearchCover(QSqlDatabase &db, const DataPaths &paths, const QStr
 {
     if (!exec(db, "select 1 from saved_searches where id = ?", {id}).next())
         return notFound();
-    writeManualCover(db, CoverTable::SavedSearches, id, slotIds, now);
-    exec(db, "update saved_searches set cover_unsafe = ? where id = ?", {coverUnsafe ? 1 : 0, id});
+    {
+        library::Transaction tx(db);
+        if (!writeManualCover(db, CoverTable::SavedSearches, id, slotIds, now) ||
+            failed(exec(db, "update saved_searches set cover_unsafe = ? where id = ?",
+                        {coverUnsafe ? 1 : 0, id})) ||
+            !tx.commit())
+            return Result::notStored();
+    }
     const auto saved = readSavedSearch(db, paths, id, safe);
     return saved ? Result::success(*saved) : notFound();
 }

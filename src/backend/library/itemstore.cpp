@@ -556,10 +556,11 @@ SaveResult saveFavorite(QSqlDatabase &db, const PostMetadata &metadata, qint64 n
     ItemRef item;
     if (!ensureItem(db, metadata, now, &item))
         return failure(QStringLiteral("saved item was not stored"));
-    run(db,
-        QStringLiteral("insert into favorites (item_id, favorited_at, imported) values (?, ?, ?) "
-                       "on conflict do nothing"),
-        {item.id, favoritedAt.value_or(now), imported ? 1 : 0});
+    if (!run(db,
+             QStringLiteral("insert into favorites (item_id, favorited_at, imported) values (?, ?, ?) "
+                            "on conflict do nothing"),
+             {item.id, favoritedAt.value_or(now), imported ? 1 : 0}))
+        return failure(QStringLiteral("favorite was not stored"));
     ensureOriginalJob(db, item.id, metadata.fileUrl);
     SaveResult r;
     r.itemId = item.id;
@@ -582,10 +583,11 @@ SaveResult saveAlbumMembership(QSqlDatabase &db, const PostMetadata &metadata, c
     if (!ensureItem(db, metadata, now, &item))
         return failure(QStringLiteral("saved item was not stored"));
     QSqlQuery q(db);
-    run(db,
-        QStringLiteral("insert into album_items (album_id, item_id, added_at) values (?, ?, ?) "
-                       "on conflict do nothing"),
-        {albumId, item.id, now}, &q);
+    if (!run(db,
+             QStringLiteral("insert into album_items (album_id, item_id, added_at) values (?, ?, ?) "
+                            "on conflict do nothing"),
+             {albumId, item.id, now}, &q))
+        return failure(QStringLiteral("album post was not stored"));
     const bool added = q.numRowsAffected() > 0;
     q.finish();
     if (added)
@@ -645,7 +647,8 @@ bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removal
                 held.addedAt = q.value(0).toLongLong();
                 held.imported = q.value(1).toInt();
                 q.finish();
-                run(db, QStringLiteral("delete from favorites where item_id = ?"), {removal.itemId});
+                if (!run(db, QStringLiteral("delete from favorites where item_id = ?"), {removal.itemId}))
+                    return false;
                 entries.append(held);
             } else if (!removal.albumId.isEmpty()) {
                 QSqlQuery q(db);
@@ -660,8 +663,9 @@ bool removeMemberships(QSqlDatabase &db, const QList<MembershipRemoval> &removal
                 held.albumId = removal.albumId;
                 held.addedAt = q.value(0).toLongLong();
                 q.finish();
-                run(db, QStringLiteral("delete from album_items where album_id = ? and item_id = ?"),
-                    {removal.albumId, removal.itemId});
+                if (!run(db, QStringLiteral("delete from album_items where album_id = ? and item_id = ?"),
+                         {removal.albumId, removal.itemId}))
+                    return false;
                 run(db, QStringLiteral("update albums set updated_at = ? where id = ?"),
                     {now, removal.albumId});
                 entries.append(held);

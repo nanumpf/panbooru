@@ -733,6 +733,22 @@ private slots:
         QTest::newRow("create album") << "insert on albums" + refuse << "create";
         QTest::newRow("favorite")
             << "insert on favorites begin insert into t_child values (42); end" << "favorite";
+        QTest::newRow("favorite, one statement") << "insert on favorites" + refuse << "favorite";
+        QTest::newRow("add an unknown post") << "insert on album_items" + refuse << "add post";
+        QTest::newRow("remove favorite") << "delete on favorites" + refuse << "unfavorite";
+        QTest::newRow("remove from album") << "delete on album_items" + refuse << "remove";
+        QTest::newRow("pin album") << "update on albums" + refuse << "pin";
+        QTest::newRow("open album") << "update on albums" + refuse << "open";
+        QTest::newRow("close album") << "update on albums" + refuse << "close";
+        QTest::newRow("show in safe mode") << "update on albums" + refuse << "show";
+        QTest::newRow("album cover") << "update on albums" + refuse << "cover";
+        QTest::newRow("delete album") << "delete on albums" + refuse << "delete";
+        QTest::newRow("undo") << "delete on removal_actions begin insert into t_child values (42); end"
+                              << "undo";
+        QTest::newRow("rename saved search") << "update on saved_searches" + refuse << "rename saved";
+        QTest::newRow("saved search cover")
+            << "update of cover_unsafe on saved_searches" + refuse << "saved cover";
+        QTest::newRow("delete saved search") << "delete on saved_searches" + refuse << "delete saved";
     }
 
     void unstoredLibraryChangesAreErrors()
@@ -742,7 +758,53 @@ private slots:
         TestBackend t;
         const QString album = createAlbum(t, "Before");
         addItem(t, "k1", "1", "x");
+        addItem(t, "k2", "2", "x");
+        const QString filled = createAlbum(t, "Filled");
+        QVERIFY(svc::addAlbumItem(svc::be(t), filled, QJsonObject{{"itemId", "k2"}}).ok);
+        const QString favorite =
+            data(svc::addFavorite(svc::be(t), QJsonObject{{"itemId", "k2"}})).value("itemId").toString();
+        QVERIFY(!favorite.isEmpty());
+        const QString search =
+            data(svc::createSaved(svc::be(t), QJsonObject{{"query", "cat"}})).value("id").toString();
+        QVERIFY(!search.isEmpty());
+        QString removal;
+        if (action == "undo") {
+            QVERIFY(svc::removeFavorite(svc::be(t), favorite).ok);
+            removal = svc::currentRemoval(svc::be(t));
+        }
         const auto act = [&] {
+            if (action == "add post")
+                return svc::addAlbumItem(svc::be(t), album,
+                                         QJsonObject{{"remoteId", "77"},
+                                                     {"tags", QJsonArray{"x"}},
+                                                     {"width", 10},
+                                                     {"height", 20},
+                                                     {"fileUrl", "https://img.example/a/77.jpg"},
+                                                     {"rating", "general"}});
+            if (action == "unfavorite")
+                return svc::removeFavorite(svc::be(t), favorite);
+            if (action == "remove")
+                return svc::removeAlbumItem(svc::be(t), filled, "k2");
+            if (action == "pin")
+                return svc::pinAlbum(svc::be(t), album, QJsonObject{{"pinned", true}});
+            if (action == "open")
+                return svc::openAlbum(svc::be(t), album);
+            if (action == "close")
+                return svc::closeAlbum(svc::be(t), album);
+            if (action == "show")
+                return svc::showInSafeMode(svc::be(t), album, QJsonObject{{"showInSafeMode", true}});
+            if (action == "cover")
+                return svc::albumCover(svc::be(t), filled, slotsBody({"k2"}));
+            if (action == "delete")
+                return svc::deleteAlbum(svc::be(t), filled);
+            if (action == "undo")
+                return svc::undoRemoval(svc::be(t), removal);
+            if (action == "rename saved")
+                return svc::updateSaved(svc::be(t), search, QJsonObject{{"name", "Cats"}});
+            if (action == "saved cover")
+                return svc::savedCover(svc::be(t), search, slotsBody({"k2"}));
+            if (action == "delete saved")
+                return svc::deleteSaved(svc::be(t), search);
             if (action == "add")
                 return svc::addAlbumItem(svc::be(t), album, QJsonObject{{"itemId", "k1"}});
             if (action == "rename")

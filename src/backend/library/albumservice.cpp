@@ -96,6 +96,11 @@ void AlbumService::refreshAutomaticCover(const QString &albumId)
     m_covers.refreshAlbum(albumId);
 }
 
+void AlbumService::keepCoverPreviews(const QString &albumId, const QStringList &slotIds)
+{
+    m_covers.persistManualPreviews(CoverTable::Albums, albumId, slotIds);
+}
+
 void AlbumService::refreshSavedSearchCover(const QString &id,
                                            const QList<cover::Candidate> &results)
 {
@@ -382,8 +387,12 @@ void AlbumService::removeAlbumItems(const QString &albumId, const QStringList &i
             const QStringList removed =
                 visible.isEmpty() ? visible
                                   : collection::removeAlbumMemberships(db, paths, albumId, visible, at);
-            if (removed.isEmpty())
+            if (removed.isEmpty()) {
+                for (const QString &itemId : std::as_const(visible))
+                    if (collection::inAlbum(db, albumId, itemId)) // still
+                        return Result::notStored();
                 return Result::notFound(QStringLiteral("Album post was not found"));
+            }
             return Result::success(
                 QJsonObject{{"removed", true}, {"itemIds", QJsonArray::fromStringList(removed)}});
         },
@@ -410,7 +419,9 @@ void AlbumService::takeBackAlbumItem(const QString &albumId, const QString &item
             const bool visible = !safe || (collection::albumExists(db, albumId, true)
                                            && library::isSafeItem(db, itemId));
             if (!visible || !collection::takeBackAlbumMembership(db, paths, albumId, itemId, at))
-                return Result::notFound(QStringLiteral("Album post was not found"));
+                return visible && collection::inAlbum(db, albumId, itemId) // still
+                           ? Result::notStored()
+                           : Result::notFound(QStringLiteral("Album post was not found"));
             return Result::success(QJsonObject{{"removed", true}});
         },
         {"albums", "items"},

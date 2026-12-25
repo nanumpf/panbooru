@@ -209,7 +209,8 @@ void ItemService::addFavorite(const QJsonObject &body, Reply reply)
         [save, out, safe, post](QSqlDatabase &db) {
             PostMetadata meta;
             // A safe workspace can only favorite what it can see.
-            if ((safe && !isSafeSaveRequest(db, post)) || !resolveSaveRequest(db, save, &meta)) {
+            if ((safe && !isSafeSaveRequest(db, post)) || !resolveSaveRequest(db, save, &meta) ||
+                !validMetadata(meta)) {
                 out->resolved = false;
                 return;
             }
@@ -221,7 +222,7 @@ void ItemService::addFavorite(const QJsonObject &body, Reply reply)
         this,
         [this, out, reply] {
             if (!out->resolved || !out->saved.ok) {
-                reply(invalidPost());
+                reply(out->resolved ? Result::notStored() : invalidPost());
                 return;
             }
             emit backend().delta({LibraryDelta::Kind::FavoriteAdded, out->saved.itemId, out->remoteId, {}});
@@ -297,6 +298,7 @@ void ItemService::removeFavorites(const QStringList &itemIds, Reply reply)
     struct Out {
         QStringList itemIds;
         QStringList remoteIds; ///< Post key of each of `itemIds`.
+        bool unstored = false; ///< Nothing was removed though there was something to remove.
     };
     auto out = std::make_shared<Out>();
     const bool safe = backend().safeMode();
@@ -310,8 +312,13 @@ void ItemService::removeFavorites(const QStringList &itemIds, Reply reply)
             if (removals.isEmpty())
                 return;
             QStringList released;
-            removeMemberships(db, removals, QDateTime::currentMSecsSinceEpoch(), &released,
-                              &out->itemIds);
+            if (!removeMemberships(db, removals, QDateTime::currentMSecsSinceEpoch(), &released,
+                                   &out->itemIds))
+                for (const MembershipRemoval &r : std::as_const(removals))
+                    out->unstored =
+                        out->unstored ||
+                        exists(db, QStringLiteral("select 1 from favorites where item_id = ?"),
+                               {r.itemId});
             releaseFiles(root, released);
             for (const QString &id : std::as_const(out->itemIds)) {
                 QSqlQuery q(db);
@@ -326,7 +333,8 @@ void ItemService::removeFavorites(const QStringList &itemIds, Reply reply)
         this,
         [this, out, reply] {
             if (out->itemIds.isEmpty()) {
-                reply(Result::notFound(QStringLiteral("Favorite was not found")));
+                reply(out->unstored ? Result::notStored()
+                                    : Result::notFound(QStringLiteral("Favorite was not found")));
                 return;
             }
             for (qsizetype i = 0; i < out->itemIds.size(); ++i)
@@ -368,6 +376,8 @@ void ItemService::undoRemoval(const QString &actionId, Reply reply)
         return;
     struct Out {
         UndoResult undo;
+        bool unstored = false; ///< The removal is still there to be undone.
+        QStringList coverSlots; ///< Of a deleted album that came back.
         QJsonArray previews;
         bool albums = false;
         QStringList albumIds; ///< Albums that got memberships back.
@@ -394,7 +404,10 @@ void ItemService::undoRemoval(const QString &actionId, Reply reply)
                     albumIds.append(q.value(0).toString());
                 q.finish();
             }
-            out->undo = library::undoRemoval(db, actionId, QDateTime::currentMSecsSinceEpoch());
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            out->undo = library::undoRemoval(db, actionId, now);
+            out->unstored =
+                !out->undo.restored && !actionId.isEmpty() && openRemoval(db, now) == actionId;
             releaseFiles(root, out->undo.releasedPaths);
             if (out->undo.restored)
                 out->albumIds = albumIds;
@@ -402,6 +415,15 @@ void ItemService::undoRemoval(const QString &actionId, Reply reply)
                 out->albums = true;
                 if (!out->albumIds.contains(out->undo.albumId))
                     out->albumIds.append(out->undo.albumId);
+                run(db,
+                    QStringLiteral("select cover_primary, cover_support_1, cover_support_2, "
+                                   "cover_support_3 from albums where id = ?"),
+                    {out->undo.albumId}, &q);
+                if (q.next())
+                    for (int i = 0; i < 4; ++i)
+                        out->coverSlots.append(q.value(i).isNull() ? QString()
+                                                                   : q.value(i).toString());
+                q.finish();
             }
             for (const QString &id : out->undo.itemIds) {
                 if (safe && !isSafeItem(db, id))
@@ -414,16 +436,22 @@ void ItemService::undoRemoval(const QString &actionId, Reply reply)
         this,
         [this, out, reply] {
             if (!out->undo.restored) {
-                reply(Result::notFound(QStringLiteral("Removal can no longer be undone")));
+                reply(out->unstored
+                          ? Result::notStored()
+                          : Result::notFound(QStringLiteral("Removal can no longer be undone")));
                 return;
             }
             emit backend().changed(QStringLiteral("favorites"));
             if (out->albums) {
                 emit backend().changed(QStringLiteral("albums"));
                 // Restored members can change an automatic cover (no-op otherwise).
-                if (auto *albums = backend().service<AlbumService>())
+                if (auto *albums = backend().service<AlbumService>()) {
                     for (const QString &id : out->albumIds)
                         albums->refreshAutomaticCover(id);
+                    // Deleting the album released the previews of posts still in the library.
+                    if (!out->coverSlots.isEmpty())
+                        albums->keepCoverPreviews(out->undo.albumId, out->coverSlots);
+                }
             }
             emit backend().changed(QStringLiteral("items"));
             if (out->undo.importEnded)
