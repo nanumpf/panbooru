@@ -347,6 +347,25 @@ private slots:
     }
 #endif
 
+    // G150: an empty thumbnail an older version left behind is made again.
+    void emptyStoredThumbIsMadeAgain()
+    {
+        const QString dir = newDir();
+        const QString url = "https://img.example/images/aa/bb/small.png";
+        {
+            Env env(dir);
+            env.fetcher->files[url] = encode(gradient(40, 20), "png");
+            const auto r = derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Thumb);
+            QVERIFY2(r.ok, qPrintable(r.code));
+            QVERIFY(QFile::resize(r.path, 0));
+        }
+        Env env(dir);
+        env.fetcher->files[url] = encode(gradient(40, 20), "png");
+        const auto r = derive(env, env.backend->remoteMedia().remember(QUrl(url)), Recipe::Thumb);
+        QVERIFY2(r.ok, qPrintable(r.code));
+        QCOMPARE(sizeOf(r.path), QSize(40, 20));
+    }
+
     void remoteRawIsCachedOnDisk()
     {
         Env env(newDir());
