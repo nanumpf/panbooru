@@ -13,7 +13,10 @@ namespace panbooru::backend
 enum class FetchKind {
     Api,   ///< A booru's API (host allow-list: api hosts; fixed paths).
     Media, ///< Media files (host allow-list: media hosts; path pattern; no query).
-    Icon   ///< A booru's icon: `https://<siteHost>/favicon.ico` only.
+    Icon,  ///< A booru's icon: `https://<siteHost>/favicon.ico` only.
+    /// Image lookup: a POST to `https://saucenao.com/search.php` and nothing else (`post`). The
+    /// address is fixed in the destination policy; the boorus' destinations have no say in it.
+    ImageLookup
 };
 
 struct DestinationOptions;
@@ -70,6 +73,11 @@ public:
     virtual std::function<void()> fetchRange(const QUrl &url, FetchKind kind, qint64 offset,
                                              qint64 length, int stallMs, QObject *context,
                                              OnChunk onChunk, Done done);
+    /// POST of `body`, for `FetchKind::ImageLookup` only; the GETs above refuse that kind. The
+    /// reply of a 429 keeps its body. The returned function aborts (as `fetchRange`'s).
+    virtual std::function<void()> post(const QUrl &url, FetchKind kind, const QByteArray &contentType,
+                                       const QByteArray &body, QObject *context, Done done,
+                                       qint64 maxBytes);
 };
 
 } // namespace panbooru::backend

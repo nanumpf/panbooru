@@ -64,7 +64,9 @@ struct Verdict {
 /// Syntactic checks on the URL itself: HTTPS only; no userinfo, fragment, explicit port or IP
 /// literal; host on the allow-list for `kind`; for `Media` a media path pattern, no `..` and no
 /// query; for `Api` the fixed API paths; for `Icon` `/favicon.ico` without a query. With
-/// `mediaOnly`, `Api` and `Icon` are refused (`media-only`).
+/// `mediaOnly`, `Api` and `Icon` are refused (`media-only`). `ImageLookup` accepts exactly
+/// `kImageLookupUrl`, whatever `options` say, and no other kind accepts that site's hosts.
+inline const QString kImageLookupUrl = QStringLiteral("https://saucenao.com/search.php");
 Verdict checkUrl(const QUrl &url, FetchKind kind, const DestinationOptions &options);
 
 struct Routed {

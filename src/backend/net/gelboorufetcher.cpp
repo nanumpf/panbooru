@@ -73,6 +73,18 @@ std::function<void()> SafeFetcher::fetchRange(const QUrl &, FetchKind, qint64, q
     return [] {};
 }
 
+std::function<void()> SafeFetcher::post(const QUrl &, FetchKind, const QByteArray &,
+                                        const QByteArray &, QObject *context, Done done, qint64)
+{
+    deliver(context, context != nullptr, [done = std::move(done)] {
+        FetchResult r;
+        r.errorCode = QStringLiteral("NETWORK");
+        r.error = QStringLiteral("Posting is not supported");
+        done(r);
+    });
+    return [] {};
+}
+
 GelbooruFetcher::GelbooruFetcher(QObject *parent) : SafeFetcher(), m_nam(this)
 {
     setParent(parent);
@@ -366,6 +378,28 @@ std::function<void()> GelbooruFetcher::fetchRange(const QUrl &url, FetchKind kin
     job->rangeLength = length;
     job->timeoutMs = stallMs;
     job->maxBytes = kMaxDownloadBytes;
+    return beginAbortable(job);
+}
+
+std::function<void()> GelbooruFetcher::post(const QUrl &url, FetchKind kind,
+                                            const QByteArray &contentType, const QByteArray &body,
+                                            QObject *context, Done done, qint64 maxBytes)
+{
+    auto job = std::make_shared<Job>();
+    job->url = url;
+    job->kind = kind;
+    job->context = context;
+    job->hasContext = context != nullptr;
+    job->done = std::move(done);
+    job->isPost = true;
+    job->contentType = contentType;
+    job->postBody = body;
+    job->maxBytes = maxBytes;
+    return beginAbortable(job);
+}
+
+std::function<void()> GelbooruFetcher::beginAbortable(const std::shared_ptr<Job> &job)
+{
     job->shouldCancel = [raw = job.get()] { return raw->aborted.load(); };
     QMetaObject::invokeMethod(this, [this, job] { begin(job); }, Qt::QueuedConnection);
     return [self = QPointer<GelbooruFetcher>(this), weak = std::weak_ptr<Job>(job)] {
@@ -406,7 +440,9 @@ void GelbooruFetcher::begin(std::shared_ptr<Job> job)
         fail(job, QStringLiteral("ABORTED"), QStringLiteral("Cancelled"));
         return;
     }
-    const Routed routed = route(job->url, job->kind, m_destinations);
+    Routed routed = route(job->url, job->kind, m_destinations);
+    if (job->isPost != (job->kind == FetchKind::ImageLookup))
+        routed.verdict = Verdict::reject(QStringLiteral("method"));
     if (!routed.verdict.ok) {
         qCDebug(lcApi) << "fetch rejected by policy:" << routed.verdict.reason;
         fail(job, QStringLiteral("POLICY_REJECTED"),
@@ -499,7 +535,7 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
             request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     }
     request.setRawHeader("User-Agent", "Panbooru/0.1");
-    request.setRawHeader("Accept", job->kind == FetchKind::Api ? "application/json, */*;q=0.1"
+    request.setRawHeader("Accept", job->kind == FetchKind::Api || job->isPost ? "application/json, */*;q=0.1"
                                                                 : "*/*");
     // Gelbooru's image hosts refuse requests without a gelbooru.com referrer. A fixed Referer is
     // sent for Gelbooru's media only; the URL itself is never echoed. Other boorus get none.
@@ -517,7 +553,9 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
     if (media)
         m_mediaLast = request;
     QNetworkAccessManager *nam = media ? mediaManager(ranged) : &m_nam;
-    QNetworkReply *reply = nam->get(request);
+    if (job->isPost)
+        request.setHeader(QNetworkRequest::ContentTypeHeader, job->contentType);
+    QNetworkReply *reply = job->isPost ? nam->post(request, job->postBody) : nam->get(request);
     job->reply = reply;
     if (media) {
         ++m_mediaUse[nam].replies;
@@ -656,6 +694,8 @@ void GelbooruFetcher::send(std::shared_ptr<Job> job, const QUrl &target, const Q
             r.retryAfterMs = rateLimit(*job).retryAfterMs;
             r.errorCode = QStringLiteral("RATE_LIMITED");
             r.error = QStringLiteral("Upstream busy (HTTP %1)").arg(status);
+            if (job->isPost)
+                r.body = *body; // which limit was reached
             finish(job, r);
             return;
         }

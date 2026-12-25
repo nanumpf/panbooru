@@ -55,6 +55,10 @@ public:
                                      int stallMs, QObject *context, OnChunk onChunk,
                                      Done done) override;
 
+    std::function<void()> post(const QUrl &url, FetchKind kind, const QByteArray &contentType,
+                               const QByteArray &body, QObject *context, Done done,
+                               qint64 maxBytes) override;
+
     /// Takes effect at once on the fetcher's thread, else for every request made after the call.
     void setDestinations(const QList<DestinationOptions> &destinations) override;
     /// For `FetchKind::Api`, the wait of everything but tag lookups.
@@ -142,6 +146,9 @@ private:
         qint64 rangeOffset = 0;
         qint64 rangeLength = 0;
         int timeoutMs = 0;      ///< 0: the fetcher's own
+        bool isPost = false;
+        QByteArray contentType; ///< of `postBody`
+        QByteArray postBody;
         QPointer<QNetworkReply> reply;
         std::atomic_bool aborted = false;
         qint64 sentAtMs = 0; ///< When the request passed the rate-limit check.
@@ -158,6 +165,8 @@ private:
     };
 
     void begin(std::shared_ptr<Job> job);
+    /// Begins `job` on the fetcher's thread; the returned function aborts it from any thread.
+    std::function<void()> beginAbortable(const std::shared_ptr<Job> &job);
     /// `pinnedHost`: the real host when `target` names its checked IP address (Host header and
     /// TLS peer name); empty when `target` is used as is (test overrides).
     void send(std::shared_ptr<Job> job, const QUrl &target, const QString &pinnedHost = {});

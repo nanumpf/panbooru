@@ -95,6 +95,10 @@ bool blockedV4(quint32 a)
 
 Verdict checkUrl(const QUrl &url, FetchKind kind, const DestinationOptions &options)
 {
+    if (kind == FetchKind::ImageLookup)
+        return url.toString(QUrl::FullyEncoded) == kImageLookupUrl
+                   ? Verdict::accept()
+                   : Verdict::reject(QStringLiteral("image-lookup"));
     if (!url.isValid() || url.isRelative() || url.host().isEmpty())
         return Verdict::reject(QStringLiteral("invalid-url"));
     if (url.scheme() != QLatin1String("https"))
@@ -108,6 +112,8 @@ Verdict checkUrl(const QUrl &url, FetchKind kind, const DestinationOptions &opti
     const QString host = url.host(QUrl::FullyEncoded);
     if (looksLikeIpLiteral(host) || !QHostAddress(host).isNull())
         return Verdict::reject(QStringLiteral("ip-literal"));
+    if (inDomain(host, QStringLiteral("saucenao.com"))) // also when it was added as a booru
+        return Verdict::reject(QStringLiteral("host"));
     switch (kind) {
     case FetchKind::Media: {
         if (url.hasQuery())
@@ -141,6 +147,8 @@ Verdict checkUrl(const QUrl &url, FetchKind kind, const DestinationOptions &opti
         if (url.path(QUrl::FullyEncoded) != QLatin1String("/favicon.ico"))
             return Verdict::reject(QStringLiteral("path"));
         return Verdict::accept();
+    case FetchKind::ImageLookup:
+        break; // decided above
     }
     return Verdict::reject(QStringLiteral("invalid-url"));
 }
@@ -168,6 +176,8 @@ DestinationOptions DestinationOptions::forProfile(const core::BooruProfile &prof
 
 Routed route(const QUrl &url, FetchKind kind, const QList<DestinationOptions> &all)
 {
+    if (kind == FetchKind::ImageLookup)
+        return {checkUrl(url, kind, {}), QStringLiteral("saucenao.com")};
     // The first destination that gets past the host check decides, accepting or refusing: a
     // later one never accepts what the host's owner refuses (wrong path, media only).
     for (const DestinationOptions &options : all) {
