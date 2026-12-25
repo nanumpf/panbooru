@@ -46,6 +46,11 @@ don't run it next to them, two builds at once damage Ninja's records and it rebu
 Arguments after `--` go to ctest: `tools/dev/check dev -- -R '^albums$'`. The page's code is in
 `tools/dev/progress/`.
 
+GitHub CI (`.github/workflows/ci.yml`): the owner's pushes to `native` and `ci/**` build Linux on the owner's
+own runner, in a fresh container that refuses every other job; macOS and all pull requests run on GitHub's
+machines. If the Linux job stays queued, that runner is off: `gh workflow run ci.yml --ref <branch> -f
+github_runners=true` uses GitHub's instead.
+
 The dev preset builds with `-Wall -Wextra -Wpedantic -Werror`. The `asan` preset (AddressSanitizer
 and UBSan) builds into `build/asan`: `cmake --preset asan && cmake --build --preset asan && ctest
 --preset asan`. ThreadSanitizer needs a TSan-built Qt (Qt's own synchronization is invisible to it
