@@ -430,8 +430,11 @@ private slots:
         timer.start();
         letGo(-450, 1, velocity);
         QVERIFY(m_host->property("sliding").toBool());
-        QTRY_COMPARE_WITH_TIMEOUT(m_host->property("moved").toInt(), 3, 3000);
+        // Looks after every event: QTRY_* looks only every so often, which adds up to 50 ms.
+        while (m_host->property("moved").toInt() != 3 && timer.elapsed() < 3000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 100);
         const qint64 took = timer.elapsed();
+        QCOMPARE(m_host->property("moved").toInt(), 3);
         QVERIFY2(took >= least && took <= most, qPrintable(QString::number(took)));
     }
     void swipeLandingFollowsTheFingers_data()
