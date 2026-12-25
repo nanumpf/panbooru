@@ -137,8 +137,7 @@ QString originalsTitle(qsizetype count)
 
 /// Failed original downloads, one group per message shown (errors that read the same share a
 /// group), in order of first appearance. Each group
-/// names up to kGroupPosts posts (thumbnail and Gelbooru id) and acts on all of its job ids.
-constexpr int kGroupPosts = 6;
+/// names up to kFailedGroupPosts posts (thumbnail and Gelbooru id) and acts on all of its job ids.
 QVariantList failedGroups(const QList<DownloadJob> &failed, const QHash<QString, QVariantMap> &raw)
 {
     QStringList order;
@@ -157,7 +156,7 @@ QVariantList failedGroups(const QList<DownloadJob> &failed, const QHash<QString,
         ids << j.id;
         g.insert("ids", ids);
         QVariantList posts = g.value("posts").toList();
-        if (posts.size() < kGroupPosts) {
+        if (posts.size() < kFailedGroupPosts) {
             const QVariantMap r = raw.value(j.id);
             posts << QVariantMap{{"jobId", j.id},
                                  {"itemId", j.itemId},

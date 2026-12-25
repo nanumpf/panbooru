@@ -7,6 +7,7 @@
 #include "backend/library/safesql.h"
 #include "backend/net/safefetcher.h"
 #include "core/postkey.h"
+#include "core/tasks.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -712,12 +713,15 @@ void JobService::snapshot(std::function<void(const QList<JobInfo> &, const Trans
                 for (const JobInfo &j : std::as_const(*rows))
                     if (!library::isSafeItem(conn, j.itemId))
                         hidden->insert(j.id);
-            // Only failed downloads are shown with their posts.
-            QSet<QString> failed;
+            // Only the posts the cards of failed downloads show: there can be thousands of others,
+            // and running downloads ask several times a second.
+            QSet<QString> shown;
+            QHash<QString, int> perCard;
             for (const JobInfo &j : std::as_const(*rows))
-                if (j.state == QLatin1String("failed"))
-                    failed.insert(j.itemId);
-            const QSet<QString> blacklisted = library::blacklistedItems(conn, failed, blacklist);
+                if (j.state == QLatin1String("failed") && !hidden->contains(j.id) &&
+                    perCard[core::downloadFailure(j.error)]++ < core::kFailedGroupPosts)
+                    shown.insert(j.itemId);
+            const QSet<QString> blacklisted = library::blacklistedItems(conn, shown, blacklist);
             for (JobInfo &j : *rows)
                 j.blacklisted = blacklisted.contains(j.itemId);
         },

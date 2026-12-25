@@ -282,6 +282,49 @@ private slots:
         QVERIFY(!posts().value("1").value("blacklisted").toBool());
     }
 
+    // G164: every post a card shows is marked: the first ones of each message, not of all failed
+    // downloads. In a safe workspace those are the first ones it does not hide.
+    void everyShownFailedOriginalIsMarked_data()
+    {
+        QTest::addColumn<bool>("safe");
+        QTest::newRow("all posts") << false;
+        QTest::newRow("safe workspace") << true;
+    }
+    void everyShownFailedOriginalIsMarked()
+    {
+        QFETCH(bool, safe);
+        jobstest::DataDir data;
+        auto backend = data.open();
+        backend->setFetcher(std::make_unique<FakeFetcher>()); // every download answers 404
+        for (int id = 1; id <= 24; ++id) {
+            const QString url = QString("https://img3.gelbooru.com/images/ab/cd/%1.jpg").arg(id);
+            const QJsonObject post{{"remoteId", QString::number(id)}, {"tags", QJsonArray{"gore"}},
+                                   {"width", 10}, {"height", 10},
+                                   {"rating", id <= 8 ? "explicit" : "general"}, {"fileUrl", url}};
+            QVERIFY(svc::addFavorite(*backend, post).ok);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            jobstest::scalar(*backend, "select count(*) from jobs where state = 'failed'").toInt(), 24, 10000);
+        // The last ones failed for another reason, which has a card of its own.
+        jobstest::exec(*backend, "update jobs set error = case when item_id in (select id from saved_items "
+                                 "where cast(remote_id as integer) > 16) then 'verification failed' "
+                                 "else 'unavailable' end");
+        backend->setBlacklist("ws", {{"gore"}, {}});
+        backend->setSafeMode(safe);
+        JobsModel jobs(backend.get());
+        jobs.setActive(true);
+        QTRY_COMPARE(jobs.tasks().value("failedGroups").toList().size(), 2);
+        QStringList ids;
+        for (const QVariant &group : jobs.tasks().value("failedGroups").toList())
+            for (const QVariant &v : group.toMap().value("posts").toList()) {
+                const QVariantMap post = v.toMap();
+                ids << post.value("postId").toString();
+                QVERIFY2(post.value("blacklisted").toBool(), qPrintable(ids.last()));
+            }
+        const QString first = safe ? "9 10 11 12 13 14" : "1 2 3 4 5 6";
+        QCOMPARE(ids.join(' '), first + " 17 18 19 20 21 22");
+    }
+
     // G162: the card shows what the import service wrote for the owner, never other text.
     void onlyOwnMessagesReachTheImportCard()
     {

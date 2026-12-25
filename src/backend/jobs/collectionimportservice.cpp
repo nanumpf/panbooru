@@ -713,6 +713,8 @@ void CollectionImportService::create(const QJsonObject &draft, Reply reply)
 {
     if (refuseWrite(reply))
         return;
+    // Its start, also when its dates are looked up first: a removal made meanwhile is the newer one.
+    const qint64 startedAt = nowMs();
     if (auto refused = refusal(draft)) {
         reply(*refused);
         return;
@@ -721,12 +723,13 @@ void CollectionImportService::create(const QJsonObject &draft, Reply reply)
     // Gelbooru searches leave the blacklist out upstream; the list is fixed as the import is
     // queued (docs/features/tag-blacklist.md).
     const core::BlacklistList blacklist = backend().blacklist();
-    const auto store = [this, draft, safe, blacklist](std::optional<qint64> fromId,
-                                                      std::optional<qint64> toId, Reply reply) {
+    const auto store = [this, draft, startedAt, safe, blacklist](std::optional<qint64> fromId,
+                                                                 std::optional<qint64> toId,
+                                                                 Reply reply) {
         runDb(std::move(reply),
-              [draft, fromId, toId, safe, blacklist](QSqlDatabase &db) {
+              [draft, fromId, toId, startedAt, safe, blacklist](QSqlDatabase &db) {
                   const CreateResult r =
-                      createImport(db, draft, fromId, toId, nowMs(), safe, blacklist);
+                      createImport(db, draft, fromId, toId, startedAt, safe, blacklist);
                   if (!r.ok)
                       return Result::error(r.code, r.message);
                   return Result::success(QJsonObject{{"import", r.view}});

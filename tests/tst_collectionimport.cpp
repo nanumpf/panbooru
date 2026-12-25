@@ -1324,6 +1324,7 @@ private slots:
         QTest::newRow("another favorite is removed") << false << "2";
         QTest::newRow("an album is deleted") << true << "2";
         QTest::newRow("before the import's first page") << false << "0";
+        QTest::newRow("while its posted dates are looked up") << false << "dates";
     }
     void runningRemovalKeepsANewerUndo()
     {
@@ -1331,7 +1332,25 @@ private slots:
         QFETCH(QString, page);
         DataDir data;
         auto backend = data.open();
-        FakeFetcher *fake = install(*backend, searchHandler(65)); // four pages
+        const auto forDates = [](const QUrlQuery &q) {
+            return !q.queryItemValue("tags", QUrl::FullyDecoded).contains("cat");
+        };
+        FakeFetcher *fake = install(*backend, [forDates](const QUrlQuery &q) -> std::optional<QByteArray> {
+            if (!forDates(q))
+                return postsPage(q.queryItemValue("pid").toInt(), 65); // four pages
+            // The walk to the first post of a day: the search's posts are the ones of 2024.
+            static const QRegularExpression from("id:>=(\\d+)");
+            const auto m = from.match(q.queryItemValue("tags", QUrl::FullyDecoded));
+            const int first = m.hasMatch() ? m.captured(1).toInt() : 1100;
+            QJsonArray posts;
+            for (int id = first; id < first + q.queryItemValue("limit").toInt(); ++id) {
+                QJsonObject post = gelbooruPost(id);
+                if (id < 1000)
+                    post.insert("created_at", "Thu Dec 14 04:00:44 -0600 2023");
+                posts.append(post);
+            }
+            return QJsonDocument(QJsonObject{{"post", posts}}).toJson();
+        });
         fake->holdMedia = true;
         const QString add = create(*backend, importBody("favorite", "gelbooru", "cat"));
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, add), QString("succeeded"), 10000);
@@ -1351,11 +1370,21 @@ private slots:
         const QStringList original{"originals/" + item + ".jpg"};
         QCOMPARE(filesOnDisk(backend->paths().root, original), 1);
 
-        fake->holdIf = [page](const QUrlQuery &q) { return q.queryItemValue("pid") == page; };
+        const bool dates = page == "dates";
+        fake->holdIf = [=](const QUrlQuery &q) {
+            return dates ? forDates(q) : q.queryItemValue("pid") == page;
+        };
         QJsonObject body = importBody("favorite", "gelbooru", "cat");
         body.insert("operation", "remove");
-        const QString import = create(*backend, body);
+        if (dates)
+            body.insert("postedFrom", "2024-01-01");
+        QString import; // set once it is stored, after the dates are known
+        backend->service<CollectionImportService>()->create(body, [&import](const Result &r) {
+            import = r.data.toObject().value("import").toObject().value("id").toString();
+        });
         QTRY_COMPARE_WITH_TIMEOUT(fake->pending.size(), 1, 10000);
+        QCOMPARE(import.isEmpty(), dates);
+        QTest::qWait(2); // another millisecond
 
         if (album)
             QVERIFY(svc::deleteAlbum(*backend, albumId).ok);
@@ -1368,6 +1397,7 @@ private slots:
 
         fake->holdIf = {};
         fake->flush();
+        QTRY_VERIFY_WITH_TIMEOUT(!import.isEmpty(), 10000);
         QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, import), QString("succeeded"), 10000);
 
         QCOMPARE(scalar(*backend, "select count(*) from saved_items where remote_id = '9000'").toInt(), 1);
@@ -1382,6 +1412,61 @@ private slots:
         // What the import removed after that is gone for good, with its files.
         QCOMPARE(scalar(*backend, "select count(*) from saved_items").toInt(), 1);
         QCOMPARE(scalar(*backend, "select count(*) from media_objects").toInt(), 1);
+    }
+
+    // G159: a replaced import's posts can't be undone, also once the newer removal is no longer
+    // open: an undo that brings back only the import's last pages would look like all of it.
+    void replacedRemovalStaysWithoutUndo_data()
+    {
+        QTest::addColumn<bool>("undone");
+        QTest::addColumn<bool>("restarted");
+        QTest::newRow("the newer one is undone") << true << false;
+        QTest::newRow("the newer one expired") << false << false;
+        QTest::newRow("the app restarted since") << true << true;
+    }
+    void replacedRemovalStaysWithoutUndo()
+    {
+        QFETCH(bool, undone);
+        QFETCH(bool, restarted);
+        DataDir data;
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, searchHandler(65)); // four pages
+        fake->holdMedia = true;
+        const QString add = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, add), QString("succeeded"), 10000);
+        QVERIFY(svc::addFavorite(svc::be(backend), postBody(9000)).ok);
+        const QString item =
+            scalar(*backend, "select id from saved_items where remote_id = '9000'").toString();
+
+        fake->holdIf = [](const QUrlQuery &q) { return q.queryItemValue("pid") == "2"; };
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("operation", "remove");
+        const QString import = create(*backend, body);
+        QTRY_COMPARE_WITH_TIMEOUT(fake->pending.size(), 1, 10000);
+        QCOMPARE(svc::currentRemoval(*backend), import);
+        QTest::qWait(2); // another millisecond
+        QVERIFY(svc::removeFavorites(*backend, {item}).ok);
+        const QString newer = svc::currentRemoval(*backend);
+        QVERIFY(newer != import);
+        if (undone)
+            QVERIFY(svc::undoRemoval(*backend, newer).ok);
+        else
+            exec(*backend, "update removal_actions set expires_at = 1");
+        QVERIFY(svc::currentRemoval(*backend).isEmpty());
+
+        if (restarted) {
+            backend.reset();
+            backend = data.open();
+            install(*backend, searchHandler(65))->holdMedia = true;
+            backend->service<CollectionImportService>()->kick();
+        } else {
+            fake->holdIf = {};
+            fake->flush();
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, import), QString("succeeded"), 10000);
+        QVERIFY(svc::currentRemoval(*backend).isEmpty());
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items").toInt(), undone ? 1 : 0);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), undone ? 1 : 0);
     }
 
     // G159: of two remove imports, the one started later has the undo, although the first one's
