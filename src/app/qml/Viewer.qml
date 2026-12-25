@@ -166,7 +166,8 @@ FocusScope {
         if (!_alive || !current || removing || closing || _pickerHolds || indexOfId(current.id) >= 0)
             return;
         const clear = p => !p.blacklisted || revealed[p.id] === true;
-        let i = posts.findIndex((p, at) => at >= index && clear(p));
+        // No index: the view's open post is not in its list (safe mode hides it). It stays stored.
+        let i = index < 0 ? -1 : posts.findIndex((p, at) => at >= index && clear(p));
         for (let at = Math.min(index, posts.length) - 1; i < 0 && at >= 0; --at)
             if (clear(posts[at]))
                 i = at;

@@ -44,7 +44,8 @@ struct TransferInfo {
 /// Failures retry with exponential backoff (1 s, 2 s, ... capped at 60 s) up to `kMaxAttempts`.
 /// Bytes come only from `Backend::fetcher()`; they land in `tmp/`, are verified (announced size,
 /// SHA-256 against `expected_hash` when set) and then promoted atomically into `originals/`
-/// through `OriginalStore`.
+/// through `OriginalStore`. A job whose item leaves the library meanwhile is aborted and keeps
+/// no file.
 ///
 /// Signals instead of polling: every visible change emits `Backend::changed("jobs")`; a job that
 /// finishes also emits `changed("items")` so grids can flip `original` to ready. The queue wakes
@@ -119,7 +120,7 @@ private:
         qint64 loaded = 0;
         qint64 total = -1;
         int attempts = 0;
-        bool userCancelled = false;
+        bool userCancelled = false; ///< Cancelled, or its item left the library.
         double progress = 0;
         std::shared_ptr<std::atomic_bool> abort = std::make_shared<std::atomic_bool>(false);
     };
@@ -138,6 +139,8 @@ private:
     /// Ends a job the user cancelled: the row is dismissed, a partial file removed.
     void dismissCancelled(Active *job);
     void release(const QString &id, bool completed);
+    /// Aborts running jobs whose item left the library (a quick add taken back, say).
+    void abortReleased();
     void emitChanged(bool throttled = false);
     void noteBytes(qint64 delta);
     TransferInfo transfer(bool queueActive) const;
@@ -151,7 +154,7 @@ private:
     void maybeFinishGracefulStop();
 
     QHash<QString, Active *> m_active;
-    QThreadPool m_pool; ///< Transfer verification and promotion work.
+    QThreadPool m_pool; ///< Transfer verification work.
     std::function<void()> m_stopDone; ///< Pending stopGracefully.
     QTimer m_graceTimer;
     bool m_paused = false;

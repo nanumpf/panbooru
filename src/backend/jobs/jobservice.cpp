@@ -48,7 +48,6 @@ struct JobService::Verified {
     QString sha256;
     QString mime;
     qint64 size = 0;
-    QString relativePath;
 };
 
 JobService::JobService(Backend &backend) : Service(backend)
@@ -57,8 +56,10 @@ JobService::JobService(Backend &backend) : Service(backend)
     connect(&m_wake, &QTimer::timeout, this, &JobService::pump);
     connect(&backend, &Backend::changed, this, [this](const QString &kind) {
         if (kind == QLatin1String("favorites") || kind == QLatin1String("albums") ||
-            kind == QLatin1String("saved") || kind == QLatin1String("items"))
+            kind == QLatin1String("saved") || kind == QLatin1String("items")) {
+            abortReleased();
             kick();
+        }
     });
     // Backup/restore holds a write lock: no new downloads until it is released.
     connect(&backend, &Backend::maintenanceChanged, this, [this](bool on) {
@@ -70,7 +71,7 @@ JobService::JobService(Backend &backend) : Service(backend)
 JobService::~JobService()
 {
     // stop() waits for verification only briefly. A task still running past it touches nothing
-    // but its own captures and this object (it checks the abort flag and skips the promote).
+    // but its own captures and this object.
     m_pool.waitForDone();
     qDeleteAll(m_active);
 }
@@ -182,6 +183,34 @@ void JobService::kick()
 {
     if (!m_stopping)
         pump();
+}
+
+void JobService::abortReleased()
+{
+    if (m_stopping || m_active.isEmpty())
+        return;
+    QHash<QString, QString> items; // job id -> item id
+    for (const Active *job : std::as_const(m_active))
+        items.insert(job->id, job->itemId);
+    auto gone = std::make_shared<QStringList>();
+    backend().db().run(
+        [items, gone](QSqlDatabase &conn) {
+            for (auto it = items.cbegin(); it != items.cend(); ++it) {
+                QSqlQuery q(conn);
+                q.prepare(QStringLiteral("select 1 from saved_items where id = ?"));
+                q.addBindValue(it.value());
+                if (q.exec() && !q.next())
+                    gone->append(it.key());
+            }
+        },
+        this, [this, gone] {
+            for (const QString &id : std::as_const(*gone)) {
+                if (Active *job = m_active.value(id)) {
+                    job->userCancelled = true;
+                    job->abort->store(true);
+                }
+            }
+        });
 }
 
 void JobService::emitChanged(bool throttled)
@@ -345,12 +374,10 @@ void JobService::verify(Active *job)
 {
     // The task must not reach any service: at shutdown it can outlive stop()'s wait, and the
     // other services (OriginalStore among them) are deleted before this one.
-    const QString root = backend().paths().root;
     const auto abort = job->abort;
     const QString id = job->id;
     const QString tmp = job->tmpPath;
     const QString expected = job->expectedHash;
-    const QString fileUrl = job->fileUrl;
     const qint64 announced = job->total;
     auto out = std::make_shared<Verified>();
 
@@ -375,12 +402,7 @@ void JobService::verify(Active *job)
             } else if ((out->mime = OriginalStore::sniffMediaMime(tmp)).isEmpty()) {
                 out->error = QStringLiteral("not a media file");
             } else {
-                QString err;
-                out->relativePath = OriginalStore::promoteFile(
-                    root, tmp, out->sha256, OriginalStore::extensionFor(fileUrl, out->mime), &err);
-                out->ok = !out->relativePath.isEmpty();
-                if (!out->ok)
-                    out->error = err;
+                out->ok = true;
             }
         }
         QMetaObject::invokeMethod(
@@ -389,36 +411,61 @@ void JobService::verify(Active *job)
                 Active *job = m_active.value(id);
                 if (!job)
                     return;
-                if (!out->ok) {
-                    QFile::remove(job->tmpPath);
-                    if (job->userCancelled)
-                        dismissCancelled(job);
-                    else
-                        scheduleRetry(job, out->error);
+                if (job->userCancelled) {
+                    dismissCancelled(job);
                     return;
                 }
-                // Promoted before the cancel arrived: the original is kept and recorded, the
-                // job still ends dismissed (below).
-                auto recorded = std::make_shared<bool>(false);
-                auto err = std::make_shared<QString>();
+                if (!out->ok) {
+                    QFile::remove(job->tmpPath);
+                    scheduleRetry(job, out->error);
+                    return;
+                }
+                // Promoted and recorded in one step on the DB thread, where a released item's
+                // file is deleted too: an item released during the download leaves no file.
+                struct Stored {
+                    bool promoted = true;
+                    bool recorded = false;
+                    QString error;
+                };
+                auto stored = std::make_shared<Stored>();
                 const QString itemId = job->itemId;
+                const QString root = backend().paths().root;
+                const QString extension = OriginalStore::extensionFor(job->fileUrl, out->mime);
                 backend().db().run(
-                    [=](QSqlDatabase &conn) {
-                        *recorded = OriginalStore::recordOriginal(conn, itemId, out->sha256,
-                                                                  out->relativePath, out->mime,
-                                                                  out->size, err.get());
+                    [=, tmp = job->tmpPath](QSqlDatabase &conn) {
+                        QSqlQuery q(conn);
+                        q.prepare(QStringLiteral("select 1 from saved_items where id = ?"));
+                        q.addBindValue(itemId);
+                        if (!q.exec() || !q.next()) {
+                            stored->error = QStringLiteral("saved item was not found");
+                            return;
+                        }
+                        q.finish();
+                        const QString relative = OriginalStore::promoteFile(
+                            root, tmp, out->sha256, extension, &stored->error);
+                        stored->promoted = !relative.isEmpty();
+                        if (stored->promoted)
+                            stored->recorded = OriginalStore::recordOriginal(
+                                conn, itemId, out->sha256, relative, out->mime, out->size,
+                                &stored->error);
                     },
-                    this, [this, id, recorded, err, out] {
+                    this, [this, id, stored] {
                         Active *job = m_active.value(id);
                         if (!job)
                             return;
+                        // Recorded before the cancel arrived: the original is kept, the job
+                        // still ends dismissed.
                         if (job->userCancelled) {
+                            QFile::remove(job->tmpPath);
                             settle(id, QStringLiteral("dismissed"), {}, 0);
-                            release(id, *recorded);
-                        } else if (*recorded) {
+                            release(id, stored->recorded);
+                        } else if (stored->recorded) {
                             finishJob(job);
+                        } else if (!stored->promoted) {
+                            QFile::remove(job->tmpPath);
+                            scheduleRetry(job, stored->error);
                         } else {
-                            fail(job, *err);
+                            fail(job, stored->error);
                         }
                     });
             },
