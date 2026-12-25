@@ -14,7 +14,6 @@ class AlbumService;
 #include <QVariantList>
 #include <QVariantMap>
 
-#include "core/postkey.h"
 #include "libraryutil.h"
 
 /// Rows of the saved-search list; roles mirror `AlbumService::listSavedSearches`.
@@ -61,6 +60,9 @@ public:
     /// saved (`matchId` names it).
     Q_INVOKABLE void createSaved(const QVariantMap &body, const QJSValue &callback = QJSValue());
     void createSaved(const QVariantMap &body, Done done);
+    /// The search of a `Workspace` view map as `createSaved` takes it: its query, applied filters
+    /// and order, posted days, booru and Multi-Booru state.
+    Q_INVOKABLE QVariantMap viewBody(const QVariantMap &view) const;
     /// `body`: {name, type}.
     Q_INVOKABLE void update(const QString &id, const QVariantMap &body,
                             const QJSValue &callback = QJSValue());
@@ -81,15 +83,13 @@ public:
     Q_INVOKABLE void loadPage(const QJSValue &callback = QJSValue());
     void loadPage(Done done);
 
-    /// Samples the first results of a saved query for its cover fan (`posts` of a source search
-    /// on `booru`) as `[{itemId, src, available, tags}]`, with the post's fields
-    /// a file name can show (`id`, `mediaType`, `md5`, ...). `callback(picks)`.
-    Q_INVOKABLE void loadPreview(const QString &query, const QStringList &ratings,
-                                 const QJSValue &callback,
-                                 const QString &booru = panbooru::core::kGelbooru);
-    void loadPreview(const QString &query, const QStringList &ratings,
-                     std::function<void(const QVariantList &)> done,
-                     const QString &booru = panbooru::core::kGelbooru);
+    /// Samples the first results of `search` (a row of `savedSearches`) for its cover fan as
+    /// `[{itemId, src, available, tags}]` with the post's fields a file name can show (`id`,
+    /// `mediaType`, `md5`, ...). It asks with the search's rating, media, order and booru, but not
+    /// its posted days, which have to be resolved first. Random always samples the same sequence.
+    /// `callback(picks)`.
+    Q_INVOKABLE void loadPreview(const QVariantMap &search, const QJSValue &callback);
+    void loadPreview(const QVariantMap &search, std::function<void(const QVariantList &)> done);
 
 signals:
     void savedSearchesChanged();

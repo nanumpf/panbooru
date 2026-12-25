@@ -162,6 +162,50 @@ private slots:
         QVERIFY(state.recent.isEmpty());
     }
 
+    // Native: back and forward bring the applied search back with its query, without the post ids
+    // its posted days were resolved to. The blacklist switch stays as it is in the view.
+    void historyKeepsTheAppliedSearch()
+    {
+        resetIds();
+        const auto search = [](NavigationState state, const QString &query, const AppliedView &a) {
+            state = replaceTag(state, query);
+            state.views[0].applied = a;
+            return state;
+        };
+        AppliedView first{"a", {"General"}, {"Videos"}, "Random", 7, "2024-01-02", {}, 10, 20,
+                          BlacklistList{{"gore"}, {}}, false};
+        const AppliedView oldest{"a", {"General"}, {"Images"}, "Oldest", {}, {}, {}, {}, {}, {}, false};
+        AppliedView off{"b", {}, {}, "Newest", {}, {}, {}, {}, {}, {}, true};
+        NavigationState state = search(createNavigation(), "a", first);
+        state = search(state, "a", oldest); // the same query, other filters: a step of its own
+        state = search(state, "b", off);
+        first.fromId.reset();
+        first.toId.reset();
+
+        state = back(state);
+        QCOMPARE(activeView(state).query, "a");
+        AppliedView expected = oldest;
+        expected.blacklistOff = true;
+        QCOMPARE(activeView(state).applied, expected);
+        state = back(state);
+        QCOMPARE(activeView(state).query, "a");
+        expected = first;
+        expected.blacklistOff = true;
+        QCOMPARE(activeView(state).applied, expected);
+        state = back(state);
+        QCOMPARE(activeView(state).query, "");
+        state = forward(forward(forward(state)));
+        QCOMPARE(activeView(state).query, "b");
+        QCOMPARE(activeView(state).applied, off);
+
+        // Only an applied search of the entry's own query counts.
+        state = replaceTag(state, "c");
+        state = replaceTag(state, "d");
+        QCOMPARE(state.past.last().query, "c");
+        QVERIFY(!state.past.last().applied);
+        QVERIFY(state.past.first().query.isEmpty() && !state.past.first().applied);
+    }
+
     void closeActiveFallsBackToNextThenPrevious()
     {
         resetIds();

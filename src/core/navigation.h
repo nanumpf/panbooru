@@ -88,6 +88,11 @@ struct ExplorationView {
 struct HistoryEntry {
     QString id;
     QString query;
+    /// Native (not in navigation.ts): the search as it was applied, so that back and forward bring
+    /// its filters, order and blacklist back; nothing for a query that was never searched. Without
+    /// resolved post ids (`fromId`, `toId`): the view may be on another booru by then. History is
+    /// never saved, and not in `navigationToJson`.
+    std::optional<AppliedView> applied = std::nullopt;
 
     bool operator==(const HistoryEntry &) const = default;
 };
@@ -124,6 +129,8 @@ NavigationState closeView(const NavigationState &state, const QString &id);
 NavigationState chooseView(const NavigationState &state, const QString &id);
 NavigationState replaceTag(const NavigationState &state, const QString &tag);
 NavigationState appendTag(const NavigationState &state, const QString &tag);
+/// Native: both also restore the entry's `applied` search. Whether the blacklist is switched off
+/// stays as it is in the view (docs/features/tag-blacklist.md: the switch belongs to the tab).
 NavigationState back(const NavigationState &state);
 NavigationState forward(const NavigationState &state);
 NavigationState openPost(const NavigationState &state, const QString &postId);

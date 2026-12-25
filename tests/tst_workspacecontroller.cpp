@@ -289,6 +289,61 @@ private slots:
         QCOMPARE(workspace.closedCount(), 0);
     }
 
+    // Shell drops its forward steps on historyChanged, so scrolling or opening a post must not
+    // announce a history that stayed the same.
+    void historyIsAnnouncedOnlyWhenItChanged()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        workspace.replaceTag("cat");
+        workspace.storePosts(posts(0, 5));
+        QSignalSpy changed(&workspace, &WorkspaceController::historyChanged);
+        workspace.showPost("1");
+        workspace.hideViewer();
+        workspace.rememberGalleryScroll(100);
+        QCOMPARE(changed.count(), 0);
+        workspace.replaceTag("dog"); // nothing to go forward to, before and after
+        QCOMPARE(changed.count(), 1);
+        workspace.back();
+        QCOMPARE(changed.count(), 2);
+        workspace.forward();
+        QCOMPARE(changed.count(), 3);
+        workspace.switchWorkspace();
+        QTRY_VERIFY(changed.count() > 3);
+    }
+
+    // A saved search opens as it was saved, in a new view.
+    void savedSearchOpensInANewView()
+    {
+        TestBackend tb;
+        WorkspaceController workspace(tb.backend.get());
+        QVERIFY(open(workspace));
+        const QVariantMap exploration{{"query", "cat"},
+                                      {"rating", QStringList{"General"}},
+                                      {"media", QStringList{"Videos"}},
+                                      {"sort", "Oldest"},
+                                      {"postedFrom", "2024-01-02"},
+                                      {"postedTo", ""},
+                                      {"booru", "gelbooru"},
+                                      {"multi", true},
+                                      {"leftOut", QStringList{"rule34.xxx"}}};
+        const QString before = workspace.activeId();
+        const QString id = workspace.openSavedSearch(exploration);
+        QVERIFY(id != before);
+        QCOMPARE(workspace.activeId(), id);
+        const QVariantMap view = workspace.activeViewMap();
+        QCOMPARE(view.value("query").toString(), "cat");
+        QCOMPARE(view.value("multi").toBool(), true);
+        QCOMPARE(view.value("leftOut").toStringList(), QStringList{"rule34.xxx"});
+        QCOMPARE(view.value("applied").toMap(),
+                 (QVariantMap{{"query", "cat"},
+                              {"rating", QVariantList{"General"}},
+                              {"media", QVariantList{"Videos"}},
+                              {"sort", "Oldest"},
+                              {"postedFrom", "2024-01-02"}}));
+    }
+
     void movedViewsKeepTheirRowsAndOrder()
     {
         TestBackend tb;

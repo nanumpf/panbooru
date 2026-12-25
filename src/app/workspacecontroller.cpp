@@ -5,6 +5,7 @@
 #include "apibridge.h"
 #include "backend/source/booruregistry.h"
 #include "backendaccess.h"
+#include "core/exploresearch.h"
 #include "core/numberformat.h"
 #include "core/postkey.h"
 #include "core/progress.h"
@@ -473,6 +474,7 @@ void WorkspaceController::enter(const QJsonObject &workspace)
     m_safeMode = workspace.value("safeMode").toBool();
     setNotice({});
     setError({});
+    setSaveFailed(false); // of the workspace held before
     rememberLast(m_currentId);
     emit workspaceChanged();
     showWorkspace(m_memory);
@@ -615,6 +617,9 @@ void WorkspaceController::written(const panbooru::backend::Result &reply, qint64
                 scheduleWrite();
         } else if (reply.code == QLatin1String("PAYLOAD_TOO_LARGE")) {
             // Retrying the same body cannot succeed. The next change tries again.
+            if (!m_saveFailed)
+                emit notice(QStringLiteral("This workspace has too many posts loaded to be saved. "
+                                           "Search again in its longest views to make room."));
             setSaveFailed(true);
         } else if (reply.code == QLatin1String("NOT_FOUND")) {
             lose();
@@ -650,11 +655,15 @@ void WorkspaceController::closeForQuit()
 
 // --- navigation state --------------------------------------------------------------------------
 
-void WorkspaceController::emitState()
+void WorkspaceController::emitState(bool newHistory)
 {
     m_model.sync(m_nav);
     emit viewsChanged();
-    emit historyChanged();
+    if (newHistory || m_nav.past != m_announcedPast || m_nav.future != m_announcedFuture) {
+        m_announcedPast = m_nav.past;
+        m_announcedFuture = m_nav.future;
+        emit historyChanged();
+    }
     const QVariantMap map = viewMap(activeView(m_nav));
     if (map != m_activeMap) {
         m_activeMap = map;
@@ -705,6 +714,16 @@ void WorkspaceController::apply(const NavigationState &next)
     persist();
 }
 
+void WorkspaceController::applyRestored(const NavigationState &next)
+{
+    // Counted before `activeViewChanged`, which it goes with: the view's map changes then too.
+    const QVariantMap view = viewMap(activeView(next));
+    if (view.value("query") != m_activeMap.value("query") ||
+        view.value("applied") != m_activeMap.value("applied"))
+        ++m_searchesRestored;
+    apply(next);
+}
+
 void WorkspaceController::rememberHashes(const QList<panbooru::core::CheckpointView> &views)
 {
     if (!m_backend)
@@ -745,7 +764,7 @@ void WorkspaceController::showWorkspace(const std::optional<WorkspaceCheckpoint>
         placeNewViews({});
     m_nav.side = side;
     m_applyingShared = false;
-    emitState();
+    emitState(true);
     emit closedChanged();
     // A new workspace starts with one blank view. Keep it so a reload finds it.
     if (empty && checkpoint)
@@ -843,6 +862,23 @@ QString WorkspaceController::newView(const QString &query, bool background, cons
         if (!before.contains(view.id))
             return view.id;
     return {};
+}
+
+QString WorkspaceController::openSavedSearch(const QVariantMap &exploration)
+{
+    const QString query = exploration.value("query").toString();
+    const QString id = newView(query, false, exploration.value("booru").toString());
+    if (id.isEmpty())
+        return {};
+    if (exploration.value("multi").toBool()) {
+        setViewLeftOut(id, exploration.value("leftOut").toStringList());
+        setViewMulti(id, true);
+    }
+    const SearchFilters filters =
+        submittedFilters(exploration, viewFilters(viewById(id)), newRandomSeed());
+    setApplied(id, appliedMap(query, filters,
+                              m_backend ? m_backend->blacklist() : BlacklistList{}));
+    return id;
 }
 
 QString WorkspaceController::newPostView(const QString &postKey, bool background)
@@ -946,12 +982,12 @@ void WorkspaceController::appendTag(const QString &tag)
 
 void WorkspaceController::back()
 {
-    apply(panbooru::core::back(m_nav));
+    applyRestored(panbooru::core::back(m_nav));
 }
 
 void WorkspaceController::forward()
 {
-    apply(panbooru::core::forward(m_nav));
+    applyRestored(panbooru::core::forward(m_nav));
 }
 
 void WorkspaceController::showPost(const QString &postId)

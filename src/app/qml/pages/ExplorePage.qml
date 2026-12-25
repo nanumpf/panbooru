@@ -43,6 +43,7 @@ Item {
 
     property string handledId: ""
     property string handledQuery: ""
+    property int handledRestores: 0
     property bool acceptScroll: false
     property real lastTop: 0
     property var pending: null          // filters for the next query change, consumed by sync()
@@ -204,10 +205,14 @@ Item {
 
     // ---- searching ----
 
+    /// Without filters: the search back or forward brought back, as it was applied.
     function restartSearch(id, query, f) {
         Selection.exit(id);
         suggestions = [];
-        results.restart(id, query, f);
+        if (f)
+            results.restart(id, query, f);
+        else
+            results.restore(id);
         gallery.scrollToTop();
         searchHidden = false;
         syncRow();
@@ -309,13 +314,18 @@ Item {
         if (!v.id)
             return;
         progress = Workspace.progressFor(v.id);
-        if (v.id === handledId && v.query === handledQuery)
+        // Back and forward can change the filters alone.
+        const restored = Workspace.searchesRestored !== handledRestores;
+        if (v.id === handledId && v.query === handledQuery && !restored)
             return;
         const switched = v.id !== handledId;
         handledId = v.id;
         handledQuery = v.query;
+        handledRestores = Workspace.searchesRestored;
         if (switched)
             switchTo(v);
+        else if (restored)
+            restartSearch(v.id, v.query, null);
         else
             queryChanged(v);
     }
@@ -341,7 +351,7 @@ Item {
     }
 
     function queryChanged(v) {
-        // The query of the active view changed (tag action, back/forward, rename).
+        // The query of the active view changed (tag action, rename).
         const f = pending || results.filtersOf(v);
         pending = null;
         restartSearch(v.id, v.query, f);
@@ -400,6 +410,7 @@ Item {
             Workspace.start();
         syncTracking();
         sync();
+        syncSelectionLayer();
         forceActiveFocus();
         takeSearchFocus();
         const q = Qt.application.arguments.indexOf("--explore-query");
@@ -866,16 +877,19 @@ Item {
         onBlacklistToggleRequested: page.toggleBlacklist()
     }
 
-    // Selection mode is a layer: Escape leaves it after any open popover.
+    // Selection mode is a layer: Escape leaves it after any open popover. A view keeps its
+    // selection while another page is shown, so the page can also start in it.
+    function syncSelectionLayer() {
+        if (gallery.selecting)
+            Layers.push(gallery, function () { gallery.exitSelection(); });
+        else
+            Layers.remove(gallery);
+    }
     Connections {
         target: gallery
-        function onSelectingChanged() {
-            if (gallery.selecting)
-                Layers.push(gallery, function () { gallery.exitSelection(); });
-            else
-                Layers.remove(gallery);
-        }
+        function onSelectingChanged() { page.syncSelectionLayer(); }
     }
+    Component.onDestruction: Layers.remove(gallery)
 
     // Floating pill: search progress and the armed album.
     Rectangle {

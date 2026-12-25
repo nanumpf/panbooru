@@ -10,7 +10,6 @@
 #include "workspacecontroller.h"
 
 #include <QDateTime>
-#include <QRandomGenerator>
 
 #include <utility>
 
@@ -330,6 +329,18 @@ void ExploreSearch::restart(const QString &viewId, const QString &query, const Q
     restartWith(viewId, query, filters,
                 appliedMap(query, filtersOnBooru(requested, booruOf(viewId, requested.booru)),
                            currentBlacklist(), off));
+}
+
+void ExploreSearch::restore(const QString &viewId)
+{
+    const QVariantMap view = m_workspace ? m_workspace->viewById(viewId) : QVariantMap();
+    if (view.isEmpty())
+        return;
+    const QString query = view.value("query").toString();
+    if (viewBlacklist(view).applied)
+        restartWith(viewId, query, filtersOf(view), view.value("applied").toMap());
+    else
+        restart(viewId, query, filtersOf(view));
 }
 
 void ExploreSearch::toggleBlacklist(const QString &viewId)
@@ -990,9 +1001,8 @@ QString ExploreSearch::loneTag(const QString &query) const
 QVariantMap ExploreSearch::submittedFilters(const QVariantMap &requested,
                                             const QVariantMap &view) const
 {
-    // Same range as Math.floor(Math.random() * 10001).
-    const double seed = double(QRandomGenerator::global()->bounded(10001));
-    return filtersToMap(panbooru::core::submittedFilters(requested, viewFilters(view), seed));
+    return filtersToMap(
+        panbooru::core::submittedFilters(requested, viewFilters(view), newRandomSeed()));
 }
 
 QVariantMap ExploreSearch::tagActionFilters(const QVariantMap &view, bool keep) const

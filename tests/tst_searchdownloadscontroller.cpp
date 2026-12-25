@@ -158,7 +158,8 @@ private slots:
         b->setFetcher(std::move(fake));
         SavedSearchesController saved(b.get());
         QVariantList picks;
-        saved.loadPreview("cat", {}, [&](const QVariantList &p) { picks = p; }, "safebooru.org");
+        saved.loadPreview({{"query", "cat"}, {"booru", "safebooru.org"}},
+                          [&](const QVariantList &p) { picks = p; });
         QTRY_COMPARE(picks.size(), 2);
         SearchDownloadsController c(b.get());
         const QVariantMap r = c.previewNames("{id}.{ext}", picks);
