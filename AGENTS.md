@@ -55,7 +55,8 @@ Performance budgets (docs/NATIVE-PLAN.md section 14) are measured on synthetic d
 `tests/bench_*.cpp`, which the dev preset skips: `ctest --preset bench` prints each measurement
 next to its budget and warns when one is over.
 
-Run the app: `./build/dev/src/app/panbooru` (Linux) or `open build/dev/src/app/panbooru.app` (macOS).
+Run the app: `./build/dev/src/app/panbooru` (Linux) or `open build/dev/src/app/bundle.noindex/panbooru.app`
+(macOS; Spotlight skips `*.noindex` folders, so it lists only the installed app).
 `PANBOORU_DATA_DIR` points it at another data directory.
 Before an upgrade migrates a library, the app copies it to `library.v<N>-backup.sqlite` next to
 it (N: the schema version it had). To undo an upgrade, quit the app, delete `library.sqlite-wal`

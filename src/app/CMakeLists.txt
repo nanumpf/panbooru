@@ -131,6 +131,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     target_sources(panbooru PRIVATE ${_panbooru_icon_files})
     set_source_files_properties(${_panbooru_icon_files} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     set_target_properties(panbooru PROPERTIES
+        # Spotlight skips folders named *.noindex (and ignores .metadata_never_index), so searching
+        # for Panbooru finds the installed app and not one more copy per build folder.
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/bundle.noindex
         MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in
         MACOSX_BUNDLE_ICON_FILE Panbooru
         # A changed icon relinks, so the signing step below seals the new one.

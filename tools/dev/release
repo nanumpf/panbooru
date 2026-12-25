@@ -39,7 +39,7 @@ if [[ "$(uname)" != Darwin ]]; then
 	echo "release: built $root/build/release/src/app/panbooru"
 	exit 0
 fi
-built="$root/build/release/src/app/panbooru.app"
+built="$root/build/release/src/app/bundle.noindex/panbooru.app"
 if ((!install)); then
 	echo "release: built $built"
 	exit 0
