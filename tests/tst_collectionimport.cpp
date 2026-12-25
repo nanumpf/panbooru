@@ -1125,6 +1125,42 @@ private slots:
         QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 0);
     }
 
+    // G169: a removal that is still going when a backup starts can be undone as a whole after it,
+    // however long the backup took: Undo is refused while it runs.
+    void backupDoesNotUseUpTheUndoTimeOfARunningRemoval()
+    {
+        DataDir data;
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, searchHandler(65)); // four pages
+        fake->holdMedia = true;
+        const QString add = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, add), QString("succeeded"), 10000);
+        const QStringList originals = storeOriginals(*backend);
+
+        fake->holdIf = [](const QUrlQuery &q) { return q.queryItemValue("pid") == "2"; };
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("operation", "remove");
+        const QString removal = create(*backend, body);
+        QTRY_COMPARE_WITH_TIMEOUT(fake->pending.size(), 1, 10000);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 25);
+        const QString undo = svc::currentRemoval(*backend);
+        QVERIFY(!undo.isEmpty());
+
+        const qint64 end = QDateTime::currentMSecsSinceEpoch() + 3000; // 57 s of the minute are over
+        exec(*backend, QString("update removal_actions set expires_at = %1").arg(end));
+        backend->setMaintenance(true);
+        fake->holdIf = {};
+        fake->flush();
+        QTRY_VERIFY_WITH_TIMEOUT(QDateTime::currentMSecsSinceEpoch() > end, 10000);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 25);
+        backend->setMaintenance(false);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, removal), QString("succeeded"), 10000);
+
+        QCOMPARE(filesOnDisk(backend->paths().root, originals), 65);
+        QVERIFY(svc::undoRemoval(*backend, undo).ok);
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 65);
+    }
+
     // G116: the same for what else a pass writes: a favorites import's post details and an import's
     // failure.
     void otherWritesWaitForTheBackup_data()
@@ -1312,6 +1348,48 @@ private slots:
         QCOMPARE(scalar(*backend, "select count(*) from media_objects where state = 'ready'").toInt(), 4);
         for (const QString &file : files)
             QVERIFY2(QFileInfo::exists(file), qPrintable(file));
+    }
+
+    // G171: an import whose failure cannot be stored either (the disk has no room at all) does not
+    // stay "running" with nothing happening: once there is room, it fails or goes on by itself.
+    void failureThatCannotBeStoredIsNotLeftRunning()
+    {
+        DataDir data;
+        auto backend = data.open();
+        install(*backend, [](const QUrlQuery &) -> std::optional<QByteArray> { return std::nullopt; });
+        backend->service<CollectionImportService>()->setRetryDelayMs(20);
+        for (int i = 0; i < 4; ++i)
+            QVERIFY(svc::addFavorite(svc::be(backend), postBody(2000 + i)).ok);
+        // Stands in for the full disk: the page's COMMIT fails (a deferred constraint), and so does
+        // the update that marks the import as failed.
+        exec(*backend, "create table t_parent (id integer primary key)");
+        exec(*backend, "create table t_child (ref integer references t_parent (id) deferrable "
+                       "initially deferred)");
+        exec(*backend, "create trigger t_break after delete on favorites begin insert into t_child "
+                       "values (1); end");
+        exec(*backend, "create trigger t_full before update on collection_imports when new.state = "
+                       "'failed' begin select raise(abort, 'database or disk is full'); end");
+        QJsonObject body = importBody("favorite", "favorites");
+        body.insert("operation", "remove");
+        body.insert("sort", "Date added");
+        const QString id = create(*backend, body);
+        QVERIFY(!id.isEmpty());
+        // The pass that removes the posts has its claim ...
+        QTRY_COMPARE(scalar(*backend, "select phase || ' ' || state from collection_imports").toString(),
+                     QString("save leased"));
+        // ... and has tried its page.
+        QCoreApplication::processEvents();
+        backend->db().runBlocking([](QSqlDatabase &) {});
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 4);
+
+        // There is room again.
+        exec(*backend, "drop trigger t_break");
+        exec(*backend, "drop trigger t_full");
+        const auto ended = [&] {
+            const QString state = stateOf(*backend, id);
+            return state == "failed" || state == "succeeded";
+        };
+        QVERIFY2(QTest::qWaitFor(ended, 5000), qPrintable("The import is still " + stateOf(*backend, id)));
     }
 };
 
