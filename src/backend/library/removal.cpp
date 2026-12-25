@@ -44,12 +44,31 @@ QStringList expireRemovals(QSqlDatabase &db, qint64 now)
     return tx.commit() ? paths : QStringList(); // not purged: the files are still in use
 }
 
+/// Whether the open removal was made after the import `importId` was. A removal that is an import's
+/// too was made when that import was, not when its first post went.
+static bool newerRemovalOpen(QSqlDatabase &db, const QString &importId, qint64 now)
+{
+    return exists(db,
+                  QStringLiteral("select 1 from removal_actions "
+                                 "join collection_imports as this on this.id = ? "
+                                 "left join collection_imports as other on other.id = removal_actions.id "
+                                 "where removal_actions.expires_at > ? and "
+                                 "coalesce(other.created_at, removal_actions.removed_at) > this.created_at"),
+                  {importId, now});
+}
+
 QStringList recordHold(QSqlDatabase &db, const QList<HeldMembership> &entries, qint64 now,
                        const QJsonObject &album, const QString &actionId)
 {
     const bool extends =
         !actionId.isEmpty() &&
         exists(db, QStringLiteral("select 1 from removal_actions where id = ?"), {actionId});
+    if (!extends && !actionId.isEmpty() && newerRemovalOpen(db, actionId, now)) {
+        QStringList items;
+        for (const HeldMembership &e : entries)
+            items.append(e.itemId);
+        return unheldPaths(db, items);
+    }
     QStringList previous;
     if (!extends) {
         previous = itemIdsOf(db, QStringLiteral("select item_id from removal_memberships"));

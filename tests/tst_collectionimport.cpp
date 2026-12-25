@@ -1320,12 +1320,15 @@ private slots:
     void runningRemovalKeepsANewerUndo_data()
     {
         QTest::addColumn<bool>("album");
-        QTest::newRow("another favorite is removed") << false;
-        QTest::newRow("an album is deleted") << true;
+        QTest::addColumn<QString>("page"); // the import's page on its way then
+        QTest::newRow("another favorite is removed") << false << "2";
+        QTest::newRow("an album is deleted") << true << "2";
+        QTest::newRow("before the import's first page") << false << "0";
     }
     void runningRemovalKeepsANewerUndo()
     {
         QFETCH(bool, album);
+        QFETCH(QString, page);
         DataDir data;
         auto backend = data.open();
         FakeFetcher *fake = install(*backend, searchHandler(65)); // four pages
@@ -1348,7 +1351,7 @@ private slots:
         const QStringList original{"originals/" + item + ".jpg"};
         QCOMPARE(filesOnDisk(backend->paths().root, original), 1);
 
-        fake->holdIf = [](const QUrlQuery &q) { return q.queryItemValue("pid") == "2"; };
+        fake->holdIf = [page](const QUrlQuery &q) { return q.queryItemValue("pid") == page; };
         QJsonObject body = importBody("favorite", "gelbooru", "cat");
         body.insert("operation", "remove");
         const QString import = create(*backend, body);
@@ -1376,6 +1379,43 @@ private slots:
                                           "saved_items.id = item_id where remote_id = '9000'")
                      .toInt(),
                  1);
+        // What the import removed after that is gone for good, with its files.
+        QCOMPARE(scalar(*backend, "select count(*) from saved_items").toInt(), 1);
+        QCOMPARE(scalar(*backend, "select count(*) from media_objects").toInt(), 1);
+    }
+
+    // G159: of two remove imports, the one started later has the undo, although the first one's
+    // posts went after it was started.
+    void laterRemoveImportHasTheUndo()
+    {
+        DataDir data;
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, searchHandler(25)); // two pages
+        fake->holdMedia = true;
+        const QString add = create(*backend, importBody("favorite", "gelbooru", "cat"));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, add), QString("succeeded"), 10000);
+        const QString album = svc::createAlbum(svc::be(backend), QJsonObject{{"name", "Mine"}})
+                                  .data.toObject().value("id").toString();
+        QVERIFY(svc::addAlbumItem(*backend, album, postBody(9000)).ok);
+
+        fake->hold = true;
+        QJsonObject body = importBody("favorite", "gelbooru", "cat");
+        body.insert("operation", "remove");
+        const QString first = create(*backend, body);
+        QTRY_COMPARE_WITH_TIMEOUT(fake->pending.size(), 1, 10000);
+        QTest::qWait(2); // another millisecond
+        QJsonObject later = importBody("album", "album");
+        later.insert("albumId", album);
+        later.insert("sourceAlbumId", album);
+        later.insert("operation", "remove");
+        const QString second = create(*backend, later);
+        fake->hold = false;
+        fake->flush();
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, first), QString("succeeded"), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, second), QString("succeeded"), 10000);
+        QCOMPARE(svc::currentRemoval(*backend), second);
+        QVERIFY(svc::undoRemoval(*backend, second).ok);
+        QCOMPARE(scalar(*backend, "select count(*) from album_items").toInt(), 1);
     }
 
     // G163: a booru that is switched off is not asked for its favorites either, and the message
