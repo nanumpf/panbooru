@@ -142,6 +142,22 @@ int recoverRunning(QSqlDatabase &db)
     return q.numRowsAffected();
 }
 
+bool hasQueued(QSqlDatabase &db, const QSet<QString> &skip)
+{
+    QSqlQuery q(db);
+    run(db, QStringLiteral("select id from search_downloads where state = 'queued'"), {}, &q);
+    while (q.next())
+        if (!skip.contains(q.value(0).toString()))
+            return true;
+    return false;
+}
+
+bool isRunning(QSqlDatabase &db, const QString &id)
+{
+    return library::exists(
+        db, QStringLiteral("select 1 from search_downloads where id = ? and state = 'running'"), {id});
+}
+
 std::optional<DownloadRow> claimNextDownload(QSqlDatabase &db, qint64 now, const QSet<QString> &skip)
 {
     QSqlQuery q(db);
@@ -177,10 +193,11 @@ QSet<QString> recordedNames(QSqlDatabase &db, const QString &downloadId)
     return out;
 }
 
-void recordWritten(QSqlDatabase &db, const QString &downloadId, const core::DownloadedPost &post, qint64 now)
+bool recordWritten(QSqlDatabase &db, const QString &downloadId, const core::DownloadedPost &post, qint64 now)
 {
     Q_UNUSED(now);
-    run(db,
+    return run(
+        db,
         QStringLiteral("insert or replace into search_download_files (download_id, post_id, state, file, "
                        "sidecars, size, md5, sha256, mime, post, error) "
                        "values (?, ?, 'written', ?, ?, ?, ?, ?, ?, ?, null)"),
@@ -189,11 +206,12 @@ void recordWritten(QSqlDatabase &db, const QString &downloadId, const core::Down
          post.size, post.md5, post.sha256, post.mime, json(postJson(post))});
 }
 
-void recordSkipped(QSqlDatabase &db, const QString &downloadId, qint64 postId, const QJsonObject &post,
+bool recordSkipped(QSqlDatabase &db, const QString &downloadId, qint64 postId, const QJsonObject &post,
                    const QString &error, qint64 now)
 {
     Q_UNUSED(now);
-    run(db,
+    return run(
+        db,
         QStringLiteral("insert or replace into search_download_files (download_id, post_id, state, post, error) "
                        "values (?, ?, 'skipped', ?, ?)"),
         {downloadId, postId, json(post), error});
@@ -250,19 +268,19 @@ int queueSkipped(QSqlDatabase &db, const QString &id, qint64 now)
 
 int beginRetryPass(QSqlDatabase &db, const QString &id, qint64 now)
 {
-    QSqlQuery state(db);
-    run(db, QStringLiteral("select 1 from search_downloads where id = ? and state = 'running'"), {id}, &state);
-    if (!state.next())
+    if (!isRunning(db, id))
         return 0;
     QSqlQuery q(db);
-    run(db,
-        QStringLiteral("update search_download_files set state = 'retry', error = null where download_id = ? "
-                       "and state = 'skipped'"),
-        {id}, &q);
+    if (!run(db,
+             QStringLiteral("update search_download_files set state = 'retry', error = null where download_id = ? "
+                            "and state = 'skipped'"),
+             {id}, &q))
+        return -1;
     const int count = q.numRowsAffected();
-    if (count > 0)
-        run(db, QStringLiteral("update search_downloads set phase = 'skipped', updated_at = ? where id = ?"),
-            {now, id});
+    if (count > 0 &&
+        !run(db, QStringLiteral("update search_downloads set phase = 'skipped', updated_at = ? where id = ?"),
+             {now, id}))
+        return -1;
     return count;
 }
 
@@ -284,10 +302,11 @@ void endSkippedPhase(QSqlDatabase &db, const QString &id, qint64 now)
     run(db, QStringLiteral("update search_downloads set phase = 'walk', updated_at = ? where id = ?"), {now, id});
 }
 
-void deleteDownload(QSqlDatabase &db, const QString &id)
+bool deleteDownload(QSqlDatabase &db, const QString &id)
 {
-    run(db, QStringLiteral("delete from search_download_files where download_id = ?"), {id});
-    run(db, QStringLiteral("delete from search_downloads where id = ?"), {id});
+    library::Transaction tx(db);
+    return run(db, QStringLiteral("delete from search_download_files where download_id = ?"), {id}) &&
+           run(db, QStringLiteral("delete from search_downloads where id = ?"), {id}) && tx.commit();
 }
 
 QJsonObject downloadView(QSqlDatabase &db, const DownloadRow &row)

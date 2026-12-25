@@ -64,13 +64,17 @@ std::optional<DownloadRow> readDownload(QSqlDatabase &db, const QString &id);
 int recoverRunning(QSqlDatabase &db);
 /// The oldest `queued` row not in `skip`, now `running`.
 std::optional<DownloadRow> claimNextDownload(QSqlDatabase &db, qint64 now, const QSet<QString> &skip = {});
+/// Whether a `queued` row not in `skip` is left (after a claim: it could not be stored).
+bool hasQueued(QSqlDatabase &db, const QSet<QString> &skip);
+bool isRunning(QSqlDatabase &db, const QString &id);
 
 /// A `written` or `skipped` file row exists for the post.
 bool isRecorded(QSqlDatabase &db, const QString &downloadId, qint64 postId);
 /// Case-folded names of the files this download wrote.
 QSet<QString> recordedNames(QSqlDatabase &db, const QString &downloadId);
-void recordWritten(QSqlDatabase &db, const QString &downloadId, const core::DownloadedPost &post, qint64 now);
-void recordSkipped(QSqlDatabase &db, const QString &downloadId, qint64 postId, const QJsonObject &post,
+/// Both false when the row could not be stored (a full disk).
+bool recordWritten(QSqlDatabase &db, const QString &downloadId, const core::DownloadedPost &post, qint64 now);
+bool recordSkipped(QSqlDatabase &db, const QString &downloadId, qint64 postId, const QJsonObject &post,
                    const QString &error, qint64 now);
 
 /// Records a finished batch while the row is `running`; `done` makes it `done`. False otherwise.
@@ -83,12 +87,14 @@ bool setState(QSqlDatabase &db, const QString &id, const QString &from, const QS
 /// `skipped` files become `retry`, the row `queued` in phase `skipped`. Returns how many.
 int queueSkipped(QSqlDatabase &db, const QString &id, qint64 now);
 /// The walk ended: a `running` row's `skipped` files become `retry` and the row stays `running`
-/// in phase `skipped`. Returns how many (0 changes nothing).
+/// in phase `skipped`. Returns how many (0 changes nothing), -1 when it could not be stored: call it
+/// in a transaction.
 int beginRetryPass(QSqlDatabase &db, const QString &id, qint64 now);
 QList<qint64> retryPostIds(QSqlDatabase &db, const QString &id, int limit);
 /// Ends the `skipped` phase: the row goes back to phase `walk`.
 void endSkippedPhase(QSqlDatabase &db, const QString &id, qint64 now);
-void deleteDownload(QSqlDatabase &db, const QString &id);
+/// False when it could not be stored: the row is still there.
+bool deleteDownload(QSqlDatabase &db, const QString &id);
 
 /// `{id, name, folderName, state, phase, error, written, skipped, total, bytes}`. Never the path.
 QJsonObject downloadView(QSqlDatabase &db, const DownloadRow &row);

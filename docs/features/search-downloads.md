@@ -112,8 +112,9 @@ that reveals the folder. The finished card stays in the task popover with `Show`
   before it finishes. What still fails stays skipped; the finished card says `3 posts could not be
   downloaded` and offers `Retry skipped`. `Disk full`, `Folder can't be written
   to` and `Folder is not available` (an unplugged drive) stop the task as a failed card; `Retry`
-  continues from where it stopped. A rate limit is waited out, not counted as an attempt; Pause and
-  Cancel end the wait at once.
+  continues from where it stopped. So does `The library can't be written to`, when the library's own
+  disk is full; that end of the task is stored as soon as the library takes writes again. A rate
+  limit is waited out, not counted as an attempt; Pause and Cancel end the wait at once.
 - **Failed tag lookups** are asked again, so a passing failure does not leave a file's tags
   uncategorized. On Gelbooru, where one request covers the batch, a lookup that keeps failing stops
   the task like a failed batch request. On another booru each post asks up to three times and waits

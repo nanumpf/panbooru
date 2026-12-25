@@ -1389,6 +1389,70 @@ private slots:
         QCOMPARE(mediaFiles(folder).size(), 3);
     }
 
+    // G148: the other ends of a download the library refuses to store: starting it, its failure, a
+    // pause and a cancel. None leaves a row nothing runs once the library takes writes again.
+    void unstoredEndingsAreStoredLater_data()
+    {
+        QTest::addColumn<QString>("refused"); // the trigger
+        QTest::addColumn<QString>("action");
+        QTest::addColumn<QString>("state"); // in the end
+        QTest::newRow("start") << "update on search_downloads when old.state = 'queued'" << "start"
+                               << "done";
+        QTest::newRow("failure") << "update on search_downloads when old.state = 'running'" << "fail"
+                                 << "failed";
+        QTest::newRow("pause") << "update on search_downloads when old.state = 'running'" << "pause"
+                               << "paused";
+        QTest::newRow("cancel") << "delete on search_downloads" << "cancel" << "";
+    }
+
+    void unstoredEndingsAreStoredLater()
+    {
+        QFETCH(QString, refused);
+        QFETCH(QString, action);
+        QFETCH(QString, state);
+        jobstest::DataDir data;
+        auto b = data.open();
+        Upstream up;
+        up.total = 3;
+        FakeFetcher *fake = install(*b, up);
+        const bool waits = action == "pause" || action == "cancel";
+        if (waits) // still at work when it is paused or cancelled
+            fake->mediaResult = [](const QUrl &) { return std::optional(rateLimited(60000)); };
+        service(*b)->setRetryDelayMs(10);
+        execSql(*b, "create table refused (n integer)");
+        execSql(*b, "create trigger disk_full before " + refused +
+                        " begin insert into refused values (1); select raise(fail, 'database or "
+                        "disk is full'); end");
+        const auto refusals = [&] {
+            return jobstest::scalar(*b, "select count(*) from refused").toInt();
+        };
+        const QString folder = m_out.path() + "/ending-" + action;
+        const QString id = create(*b, request(folder));
+        if (action == "fail")
+            QVERIFY(QDir(folder).removeRecursively());
+        if (waits) {
+            QTRY_COMPARE(fake->downloads.size(), 3);
+            runOn(*b, action == "pause" ? &SearchDownloadService::pause
+                                        : &SearchDownloadService::cancel, id);
+        }
+        if (action == "cancel") // deleted in a transaction, which takes the notes back as well
+            QCOMPARE(stateOf(*b, id), QStringLiteral("running"));
+        else
+            QTRY_VERIFY_WITH_TIMEOUT(refusals() > 1, 10000); // refused, and tried again
+        QTRY_VERIFY_WITH_TIMEOUT(!service(*b)->busy(), 10000);
+        execSql(*b, "drop trigger disk_full");
+        if (state.isEmpty())
+            QTRY_COMPARE_WITH_TIMEOUT(rowCount(*b), 0, 10000);
+        else
+            QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), state, 10000);
+        if (action != "pause")
+            return;
+        fake->mediaResult = nullptr;
+        QVERIFY(runOn(*b, &SearchDownloadService::resume, id).ok);
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*b, id), QStringLiteral("done"), 10000);
+        QCOMPARE(mediaFiles(folder).size(), 3);
+    }
+
     void retrySkippedKeepsDeletedPosts()
     {
         jobstest::DataDir data;
