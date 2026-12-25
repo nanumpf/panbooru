@@ -43,6 +43,15 @@ bool replaceCredentials(SecretStore &s, const BooruSecretKeys &keys, const Crede
     return false;
 }
 
+/// Reads keys again whose read was denied or found the keychain locked (it may prompt). The
+/// registry emits `changed` once they are in.
+void retryKeys(Backend &backend)
+{
+    backend.secrets().retryUnreadable();
+    if (auto *registry = backend.service<BooruRegistry>())
+        registry->watchPendingKeys();
+}
+
 Credentials storedIn(SecretStore &s, const BooruSecretKeys &keys)
 {
     return {s.get(keys.userId), s.get(keys.apiKey)};
@@ -68,8 +77,7 @@ void SourceService::settings(Reply reply)
 
 void SourceService::settingsOn(const QString &booru, Reply reply)
 {
-    // Opening Settings retries a keychain read that was denied or cancelled (it may prompt).
-    backend().secrets().retryUnreadable();
+    retryKeys(backend());
     reply(Result::success(settingsJson(booru)));
 }
 
@@ -165,7 +173,7 @@ void SourceService::validateSettingsOn(const QString &booru, const QString &rawU
         }
     } else {
         if (!credentialsReadable(backend().secrets(), keys)) {
-            backend().secrets().retryUnreadable();
+            retryKeys(backend());
             reply(Result::error("SECRET_UNAVAILABLE",
                                   "The saved credentials could not be read from the keychain"));
             return;

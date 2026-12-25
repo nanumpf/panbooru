@@ -5,9 +5,11 @@
 #include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFuture>
 #include <QProcess>
 #include <QPromise>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QUuid>
 #include <QtGlobal>
@@ -257,18 +259,76 @@ private:
 
 #endif
 
+/// The names (never the values) of the keys the OS keychain holds, one per line in
+/// `<dataRoot>/keychain-keys`. With a keychain that does not open, they tell a key that can't be
+/// read from one never stored. Used from the loader and writer threads.
+class HeldKeys
+{
+public:
+    explicit HeldKeys(QString path) : m_path(std::move(path)) {}
+    bool isEmpty() const { return names().isEmpty(); }
+    bool contains(const QString &key) const { return names().contains(key.toUtf8()); }
+    /// The keychain took or deleted `key`.
+    void changed(const QString &key, bool held)
+    {
+        QMutexLocker lock(&m_mutex);
+        ++m_changes;
+        note(key, held);
+    }
+    int changes() const { return m_changes; }
+    /// `key` was read, starting at `changes() == since`. A change made meanwhile knows better.
+    void seen(const QString &key, bool held, int since)
+    {
+        QMutexLocker lock(&m_mutex);
+        if (m_changes == since)
+            note(key, held);
+    }
+
+private:
+    void note(const QString &key, bool held)
+    {
+        QList<QByteArray> all = names();
+        const QByteArray name = key.toUtf8();
+        if (all.contains(name) == held)
+            return;
+        if (held)
+            all.append(name);
+        else
+            all.removeAll(name);
+        QDir().mkpath(QFileInfo(m_path).path());
+        QSaveFile f(m_path);
+        if (!f.open(QIODevice::WriteOnly) || f.write(all.join('\n')) < 0 || !f.commit())
+            qCWarning(lcApi) << "secret store: could not note what the OS keychain holds";
+    }
+    QList<QByteArray> names() const
+    {
+        QFile f(m_path);
+        const QByteArray all = f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        return all.isEmpty() ? QList<QByteArray>() : all.split('\n');
+    }
+
+    QString m_path;
+    QMutex m_mutex;
+    std::atomic<int> m_changes = 0;
+};
+
 /// Stores in `primary`, and in the file only what the primary refuses. A value in the file is
 /// thus newer than the primary's and is the one read, until the primary takes a value again.
+/// `held` keeps track of the keys in the primary. With `onlyHeld` (a primary that did not open and
+/// did not say why) the keys not in there count as not set instead of unreadable.
 class FallbackSecretStore : public SecretStore
 {
 public:
-    FallbackSecretStore(std::unique_ptr<SecretStore> primary, std::unique_ptr<SecretStore> file)
-        : m_primary(std::move(primary)), m_file(std::move(file))
+    FallbackSecretStore(std::unique_ptr<SecretStore> primary, std::unique_ptr<SecretStore> file,
+                        std::unique_ptr<HeldKeys> held, bool onlyHeld = false)
+        : m_primary(std::move(primary)), m_file(std::move(file)), m_held(std::move(held)),
+          m_onlyHeld(onlyHeld)
     {
     }
     bool set(const QString &key, const QString &value) override
     {
         if (m_primary->set(key, value)) {
+            m_held->changed(key, !value.isEmpty());
             m_file->remove(key); // never keep a stale plaintext copy: it would be read
             return m_file->get(key).isEmpty();
         }
@@ -280,19 +340,31 @@ public:
         const QString file = m_file->get(key);
         if (!file.isEmpty())
             return file;
-        return m_primary->read(key); // nothing when the keychain could not be read
+        const int since = m_held->changes();
+        const std::optional<QString> value = m_primary->read(key);
+        if (value)
+            m_held->seen(key, !value->isEmpty(), since);
+        else if (neverStored(key))
+            return QString();
+        return value; // nothing when the keychain could not be read
     }
     bool remove(const QString &key) override
     {
         const bool removed = m_primary->remove(key);
+        if (removed)
+            m_held->changed(key, false);
         m_file->remove(key);
-        return removed && m_file->get(key).isEmpty();
+        return (removed || neverStored(key)) && m_file->get(key).isEmpty();
     }
     void retryUnreadable() override { m_primary->retryUnreadable(); }
 
 private:
+    bool neverStored(const QString &key) const { return m_onlyHeld && !m_held->contains(key); }
+
     std::unique_ptr<SecretStore> m_primary;
     std::unique_ptr<SecretStore> m_file;
+    std::unique_ptr<HeldKeys> m_held;
+    const bool m_onlyHeld;
 };
 
 struct Keychain {
@@ -320,20 +392,6 @@ Keychain findKeychain()
     k.works = k.store && probe(*k.store);
 #endif
     return k;
-}
-
-/// Whether to use `keychain`. One that fails its probe is used all the same when it is known to
-/// be there (it said so, or it worked with this data folder before: `keychain-used`): its keys
-/// are then unreadable, not "not set".
-bool useKeychain(const Keychain &keychain, const QString &dataRoot)
-{
-    QFile used(dataRoot + QStringLiteral("/keychain-used"));
-    if (!keychain.works)
-        return keychain.store && (keychain.refused || used.exists());
-    QDir().mkpath(dataRoot);
-    if (!used.exists() && !used.open(QIODevice::WriteOnly))
-        qCWarning(lcApi) << "secret store: could not note that the OS keychain is in use";
-    return true;
 }
 
 } // namespace
@@ -713,14 +771,18 @@ std::unique_ptr<SecretStore> makeDefaultSecretStore(const QString &dataRoot)
         [dataRoot]() -> std::unique_ptr<SecretStore> {
             Keychain keychain = findKeychain();
             auto fallbackFile = std::make_unique<FileSecretStore>(dataRoot + "/secrets.json");
-            if (!useKeychain(keychain, dataRoot)) {
+            auto held = std::make_unique<HeldKeys>(dataRoot + "/keychain-keys");
+            // One that fails its probe is used all the same when it said that it is locked, or
+            // when it holds a key: that key is then unreadable, not "not set".
+            const bool there = keychain.works || keychain.refused;
+            if (!keychain.store || (!there && held->isEmpty())) {
                 qCInfo(lcApi) << "secret store: no OS keychain, using the data directory file";
                 return fallbackFile;
             }
             qCInfo(lcApi) << (keychain.works ? "secret store: OS keychain"
                                              : "secret store: the OS keychain is locked");
-            return std::make_unique<FallbackSecretStore>(std::move(keychain.store),
-                                                         std::move(fallbackFile));
+            return std::make_unique<FallbackSecretStore>(
+                std::move(keychain.store), std::move(fallbackFile), std::move(held), !there);
         },
         QStringList{QStringLiteral("gelbooru.userId"), QStringLiteral("gelbooru.apiKey"),
                     QStringLiteral("gelbooru.validated")});

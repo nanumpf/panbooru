@@ -20,6 +20,8 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QtTest>
+#include <atomic>
+#include <optional>
 
 using namespace panbooru;
 using namespace panbooru::backend;
@@ -366,6 +368,44 @@ private slots:
         QVERIFY(!byId(c.boorus(), "rule34.xxx").value("enabled").toBool());
         const QMutexLocker lock(&reads->mutex);
         QCOMPARE(reads->onCaller.join(" "), QString());
+    }
+
+    // G25: the keychain was locked at start. Once it is unlocked, asking for the settings once
+    // brings the booru back everywhere, without another change of the boorus.
+    void unlockedKeychainBringsTheBooruBack()
+    {
+        struct Keychain : FileSecretStore {
+            using FileSecretStore::FileSecretStore;
+            std::shared_ptr<std::atomic<bool>> locked;
+            std::optional<QString> read(const QString &k) const override
+            {
+                return *locked ? std::nullopt : FileSecretStore::read(k);
+            }
+        };
+        QTemporaryDir dir;
+        const BooruSecretKeys keys = secretKeys("rule34.xxx");
+        auto keychain = std::make_unique<Keychain>(dir.path() + "/keychain.json");
+        QVERIFY(keychain->set(keys.userId, kUser) && keychain->set(keys.apiKey, kKey));
+        const auto locked = std::make_shared<std::atomic<bool>>(true);
+        keychain->locked = locked;
+        Backend backend({dir.path() + "/data", dir.path() + "/cache"},
+                        makeCachedSecretStore(std::unique_ptr<SecretStore>(std::move(keychain)),
+                                              {gelbooru_keys::userId, gelbooru_keys::apiKey,
+                                               gelbooru_keys::validated}));
+        QString err;
+        QVERIFY2(backend.open(&err), qPrintable(err));
+        waitForBoorus(backend);
+        QVERIFY(runOn(backend, &BooruRegistry::add, knownBooru("rule34.xxx"), QByteArray()).ok);
+        BoorusController c(&backend);
+        QTRY_VERIFY(!ids(c.usable()).contains("rule34.xxx"));
+        QVERIFY(!byId(c.boorus(), "rule34.xxx").value("configured").toBool());
+
+        *locked = false;
+        SettingsController settings(&backend);
+        settings.setBooru("rule34.xxx"); // asks for them, as opening Settings does
+        // `usable` may say so earlier: it counts keys that are being read.
+        QTRY_VERIFY(byId(c.boorus(), "rule34.xxx").value("configured").toBool());
+        QVERIFY(ids(c.usable()).contains("rule34.xxx"));
     }
 };
 

@@ -77,8 +77,8 @@ private:
 /// `secret-tool` when installed and working, Android Keystore (org.panbooru.app.SecretVault), otherwise the 0600 file `<dataRoot>/secrets.json`.
 /// A value the keychain refuses goes into that file too, and is the one used until the keychain
 /// takes a value for its key again. A keychain that is locked at start leaves its keys unreadable;
-/// it is told from "no keychain" by its error (macOS) or by `<dataRoot>/keychain-used`, which is
-/// written once it worked.
+/// it is told from "no keychain" by its error (macOS) or by `<dataRoot>/keychain-keys`, the names
+/// of the keys it holds. A key not named there counts as not set, so its booru is asked without one.
 /// `PANBOORU_SECRET_BACKEND=file` forces the file; data roots under the system temp dir (tests)
 /// always use the file so tests never touch the user's keychain.
 std::unique_ptr<SecretStore> makeDefaultSecretStore(const QString &dataRoot);
