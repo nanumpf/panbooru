@@ -73,7 +73,8 @@ stores the rating it was given.
 - **Rating registry** (`src/backend/ratingregistry.{h,cpp}`, `backend.ratings()`): remote media refs
   are opaque URLs, so the source service remembers the rating of every post and `r:` ref it hands
   out (bounded, thread-safe; unknown = unsafe). Claiming a workspace also seeds it from the posts
-  stored in the checkpoint, so restored thumbnails still load after a restart.
+  stored in the checkpoint, closed views included, so restored thumbnails still load after a
+  restart.
 - **Switching workspaces** already tears down and rebuilds the views. With safe mode the switch also:
   updates `SafeMode`, cancels in-flight source searches and prefetches, clears the QML pixmap cache
   for media URLs (or bumps a generation in `Api.image`), then emits `changed("albums" | "items" |
@@ -161,7 +162,9 @@ changes stored covers.
   without calling Gelbooru. Otherwise `compileRatingTags` adds `rating:general`, so Gelbooru does
   the filtering and pages stay full.
 - **Post-filter.** After normalizing, drop any post that isn't safe. This catches query syntax we
-  didn't think of; a page can come back short, which the gallery already handles.
+  didn't think of; a page can come back short, which the gallery already handles (the reply's
+  `fetched` is the page's size before the drops). A post whose file is saved, from any booru, under
+  a stricter rating than General is dropped too, also when it is General on Gelbooru by now.
 - **Single post** (`GET /api/source/gelbooru/posts/:id`, used for deep links and workspace
   restore): an unsafe post returns `404`.
 - **Remote media refs.** `SourceService` records the rating of every `r:` ref it hands out, in a

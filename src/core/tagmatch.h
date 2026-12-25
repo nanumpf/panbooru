@@ -35,7 +35,7 @@ struct TagMatch {
 /// most posts when there are several (they are spellings of one tag). 4: candidates, other than
 /// the typed name, that add a qualifier to `typed` (`saber` -> `saber_(fate)`), or the bare name when `typed` has
 /// one (`saber_(fate)` -> `saber`; never another qualifier), when exactly one has the typed tag's
-/// known category. Otherwise Missing.
+/// known category; case is ignored here too. Otherwise Missing.
 TagMatch pickTagMatch(const QString &typed, const QString &typedCategory, bool sameExists,
                       const QList<TagCandidate> &candidates);
 
@@ -59,5 +59,8 @@ MatchedQuery applyTagMatches(const QString &query, const QHash<QString, TagMatch
 /// Whether a tag of `names` (lower case) is sure to be on every post `query` finds: a required tag
 /// is one of them, or all the alternatives of an OR group are. False for broken syntax.
 bool everyPostHas(const QString &query, const QSet<QString> &names);
+/// The terms (lower case, without `-`) that no post `query` finds has: those it excludes, but not
+/// one that is only an alternative of an OR group. Empty for broken syntax.
+QSet<QString> excludedTags(const QString &query);
 
 } // namespace panbooru::core

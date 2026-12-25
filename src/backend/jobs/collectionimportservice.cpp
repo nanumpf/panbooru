@@ -169,6 +169,7 @@ void CollectionImportService::start()
     }
     // Rows a crash left leased are ours to take again: nothing else holds them.
     backend().db().runBlocking([](QSqlDatabase &db) {
+        restartChangedWalks(db);
         recoverLeased(db);
         dropSuperseded(db);
     });
@@ -738,7 +739,7 @@ void CollectionImportService::importGelbooruFavorites(const QString &userId, Rep
     if (refuseWrite(reply))
         return;
     GelbooruClient *gelbooru = client();
-    if (!gelbooru || !gelbooru->storedCredentials().isComplete()) {
+    if (!gelbooru || !gelbooru->hasStoredCredentials()) {
         reply(Result::badRequest(QStringLiteral("Gelbooru credentials are not saved")));
         return;
     }

@@ -792,6 +792,38 @@ private slots:
         QCOMPARE(pids, (QList<int>{0, 1, 2}));
     }
 
+    // G26: the same on Gelbooru, where a safe workspace leaves out a post whose file is saved from
+    // another booru under a rating other than General.
+    void postHiddenBySafeModeDoesNotEndTheFeed()
+    {
+        constexpr int total = 45; // Gelbooru's pages: 20, 20, 5
+        Fixture fx([](const FakeRequest &r) {
+            return FakeResponse::json(200, gelbooruPage(pidOf(r), total));
+        });
+        fx.tb.backend->db().runBlocking([](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            const QString md5 = QStringLiteral("%1").arg(1'000'000 + total - 3, 32, 10,
+                                                         QLatin1Char('0'));
+            QVERIFY(q.exec("insert into saved_items (id, metadata_hash, hash_version, saved_at, "
+                           "snapshot_id, source, remote_id, retention_state, md5) values "
+                           "('copy','h1',1,0,'snap','safebooru.org','91','kept','" + md5 + "')"));
+            QVERIFY(q.exec("insert into post_snapshots (id, item_id, snapshot, source, remote_id, "
+                           "fetched_at) values ('snap','copy','{\"rating\":\"questionable\"}',"
+                           "'safebooru.org','91',0)"));
+        });
+        fx.workspace.createWorkspace("Safe", true);
+        QTRY_COMPARE(fx.workspace.phase(), QString("ready"));
+        fx.search.setReady(true);
+        const QString view = fx.workspace.activeId();
+        fx.search.restart(view, "cat", filters());
+        QVERIFY(fx.waitIdle());
+        QCOMPARE(fx.search.error(), QString());
+        QCOMPARE(fx.search.posts().size(), 19);
+        QVERIFY2(!fx.search.exhausted(), "the search ended after its first page");
+        fx.search.loadMore();
+        QTRY_COMPARE(fx.search.posts().size(), 39);
+    }
+
     // A page whose every post the reply check dropped asks for the next one by itself (after the
     // page gap), the first page too; at most ten such pages in a row.
     void pageOfDroppedPostsLoadsTheNext()

@@ -83,6 +83,10 @@ QString newId()
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 
+/// Set in a stored blacklist whose import pages by today's upstreamTerms from its first page on.
+/// Imports queued before OR groups were read as alternatives lack it (restartChangedWalks).
+const QLatin1String kOrGroupsRead("orGroups");
+
 CreateResult reject(const QString &code, const QString &message)
 {
     CreateResult r;
@@ -97,6 +101,11 @@ QString jsonText(const QStringList &list)
     for (const QString &s : list)
         a.append(s);
     return QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact));
+}
+
+QString compactJson(const QJsonObject &object)
+{
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
 }
 
 QStringList parseStringList(const QString &text, bool *ok = nullptr)
@@ -401,11 +410,12 @@ CreateResult createImport(QSqlDatabase &db, const QJsonObject &draft, std::optio
             seed = QRandomGenerator::global()->bounded(10'001);
     }
 
-    const QVariant storedBlacklist =
-        remote && !blacklist.isEmpty()
-            ? QVariant(QString::fromUtf8(
-                  QJsonDocument(core::blacklistToJson(blacklist)).toJson(QJsonDocument::Compact)))
-            : QVariant(QMetaType(QMetaType::QString));
+    QVariant storedBlacklist{QMetaType(QMetaType::QString)};
+    if (remote && !blacklist.isEmpty()) {
+        QJsonObject stored = core::blacklistToJson(blacklist);
+        stored.insert(kOrGroupsRead, true);
+        storedBlacklist = compactJson(stored);
+    }
     const QString id = newId();
     QSqlQuery insertQuery(db);
     const bool ok = run(
@@ -546,6 +556,45 @@ void dropSuperseded(QSqlDatabase &db)
 {
     run(db, QStringLiteral("delete from collection_imports where ") + supersededSql());
     dropEntries(db);
+}
+
+int restartChangedWalks(QSqlDatabase &db)
+{
+    struct Walk {
+        QString id;
+        QString query;
+        QJsonObject blacklist;
+    };
+    QList<Walk> walks;
+    QSqlQuery q(db);
+    if (!run(db,
+             QStringLiteral("select id, query, blacklist from collection_imports where blacklist is not "
+                            "null and state in ('queued', 'leased', 'paused', 'failed')"),
+             {}, &q))
+        return 0;
+    while (q.next())
+        walks.append({q.value(0).toString(), q.value(1).toString(),
+                      QJsonDocument::fromJson(q.value(2).toString().toUtf8()).object()});
+    q.finish();
+
+    // Only an excluded tag or a rating among alternatives was read differently.
+    static const QRegularExpression changed(QStringLiteral("(^|[\\s{~])(-|rating:)"),
+                                            QRegularExpression::CaseInsensitiveOption);
+    int restarted = 0;
+    for (Walk &w : walks) {
+        if (w.blacklist.contains(kOrGroupsRead))
+            continue;
+        w.blacklist.insert(kOrGroupsRead, true);
+        const bool restart = w.query.contains(u'~') && w.query.contains(changed);
+        const int n = update(db,
+                             restart ? QStringLiteral("update collection_imports set blacklist = ?, "
+                                                      "page_cursor = 0, total = null where id = ?")
+                                     : QStringLiteral(
+                                           "update collection_imports set blacklist = ? where id = ?"),
+                             {compactJson(w.blacklist), w.id});
+        restarted += restart ? n : 0;
+    }
+    return restarted;
 }
 
 bool hasQueued(QSqlDatabase &db)

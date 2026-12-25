@@ -48,8 +48,9 @@ public:
     /// Shows the tag warm-up in the task bar (JobService::setTagCheckProvider).
     void start() override;
 
-    /// `{posts: [post], total?}`: one page of 20. In a safe workspace the rating filter is
-    /// intersected with General and the query's own rating terms are dropped.
+    /// `{posts: [post], total?, fetched?}`: one page of 20 (`fetched`: see `searchOn`). In a safe
+    /// workspace the rating filter is intersected with General and the query's own rating terms
+    /// are dropped.
     ///
     /// Tag blacklist (docs/features/tag-blacklist.md): after that rewrite the search appends the
     /// `-term`s of `blacklist` (core::searchBlacklistTerms). Explore passes the list its view was
@@ -64,8 +65,8 @@ public:
     /// write is left out of the request. Since such a site's index can lag, the reply's posts are
     /// then also checked here: a post outside the rating filter (in a safe workspace: not General)
     /// or with a blacklisted tag sent (or left out) is dropped. `total` stays the site's count;
-    /// `fetched` is the number of posts the site's page held before any was dropped (paging ends
-    /// on a page shorter than 20 of those, not of the posts kept). Gelbooru's reply has none.
+    /// `fetched` is the number of posts the site's page held before any was dropped, on Gelbooru by
+    /// safe mode (paging ends on a page shorter than 20 of those, not of the posts kept).
     void searchOn(const QString &booru, const QString &query, const QStringList &ratings,
                   qint64 page, const std::optional<core::BlacklistList> &blacklist, Reply reply);
     /// `searchOn` with the query's tags matched for `booru` first (TagMatcher). Data gains
@@ -78,7 +79,8 @@ public:
     /// query was right (a tag that could not be looked up stays as typed), otherwise the booru is
     /// searched again. Blacklist tags never wait: their stored matches are used (a missing one is
     /// not sent, the reply is checked for both names), unknown ones are sent as typed and looked
-    /// up for later searches (TagMatcher::resolveInBackground).
+    /// up for later searches (TagMatcher::resolveInBackground). One past its age is used too, and
+    /// looked up the same way.
     ///
     /// Data also gains `matched`, an opaque object of what was sent. Given back with the same
     /// search, for another page of the same result, it is used as it is: nothing is read or

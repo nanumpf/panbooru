@@ -9,7 +9,7 @@ namespace panbooru::core
 {
 
 /// A term of a query or an OR group of terms. Internal to src/core: the item parser of
-/// `translateQuery` and `applyTagMatches`.
+/// `translateQuery`, `applyTagMatches` and `upstreamTerms`.
 struct QueryItem {
     bool group = false;
     QStringList terms;

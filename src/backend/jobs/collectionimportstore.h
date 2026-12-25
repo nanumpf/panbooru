@@ -119,6 +119,11 @@ bool dismissImport(QSqlDatabase &db, const QString &id);
 /// Startup recovery: rows a crash left `leased` go back to `queued`. Returns how many.
 int recoverLeased(QSqlDatabase &db);
 
+/// Startup, once per import: an unfinished one that an earlier version queued with a blacklist and
+/// a query like `{cat ~ -gore}` starts at the first page again. Its search now sends more terms,
+/// so the results it has yet to read moved to earlier pages. Returns how many started over.
+int restartChangedWalks(QSqlDatabase &db);
+
 /// Claims the oldest queued import (leased, lease persisted). Rows whose album vanished are
 /// failed on the way. Nullopt when nothing is queued.
 std::optional<ImportRow> claimNext(QSqlDatabase &db, qint64 now);

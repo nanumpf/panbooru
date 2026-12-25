@@ -531,6 +531,115 @@ private slots:
                  4);
     }
 
+    // G30: an import that an earlier version began now sends more blacklist terms when its query
+    // has an OR group with an excluded tag or a rating. Its results moved to earlier pages, so it
+    // reads them from the start, once.
+    void changedBlacklistTermsRestartTheWalk_data()
+    {
+        QTest::addColumn<QString>("query");
+        QTest::addColumn<QString>("blacklist");
+        QTest::addColumn<QString>("state");
+        QTest::addColumn<int>("page"); // the first one read after the upgrade
+        const QString old = R"({"tags":["gore"],"ratings":["explicit"]})";
+        const QString current = R"({"tags":["gore"],"ratings":["explicit"],"orGroups":true})";
+        const int restarted = 0;
+        const int resumed = 2;
+        QTest::newRow("excluded tag") << "{cat ~ -gore}" << old << "leased" << restarted;
+        QTest::newRow("rating") << "{Rating:general ~ cat}" << old << "queued" << restarted;
+        QTest::newRow("loose") << "~cat ~-gore" << old << "queued" << restarted;
+        QTest::newRow("paused") << "{cat ~ -gore}" << old << "paused" << restarted;
+        QTest::newRow("failed") << "{cat ~ -gore}" << old << "failed" << restarted;
+        QTest::newRow("other groups") << "{cat ~ semi-rimless} dog" << old << "queued" << resumed;
+        QTest::newRow("no group") << "cat -gore" << old << "queued" << resumed;
+        QTest::newRow("current version") << "{cat ~ -gore}" << current << "queued" << resumed;
+        QTest::newRow("no blacklist") << "{cat ~ -gore}" << QString() << "queued" << resumed;
+    }
+    void changedBlacklistTermsRestartTheWalk()
+    {
+        QFETCH(QString, query);
+        QFETCH(QString, blacklist);
+        QFETCH(QString, state);
+        QFETCH(int, page);
+        DataDir data;
+        {
+            auto backend = data.open();
+            exec(*backend,
+                 QStringLiteral(
+                     "insert into collection_imports (id, operation, destination_kind, source_kind, "
+                     "query, rating, media, sort, posted_from, posted_to, random_seed, excluded_ids, "
+                     "page_cursor, added_count, total, state, created_at, updated_at, blacklist) "
+                     "values ('old', 'add', 'favorite', 'gelbooru', '%1', '[]', '[]', 'Newest', '', "
+                     "'', 0, '[]', 2, 0, 70, '%2', 1, 1, %3)")
+                     .arg(query, state,
+                          blacklist.isEmpty() ? QStringLiteral("null") : u'\'' + blacklist + u'\''));
+        }
+        {
+            // Restarted once only: this start stops at the first request.
+            auto backend = data.open();
+            FakeFetcher *fake = install(*backend, searchHandler(45));
+            fake->hold = true;
+            if (state == "paused")
+                QVERIFY(svc::importAction(*backend, "old", "resume").ok);
+            if (state == "failed")
+                QVERIFY(svc::importAction(*backend, "old", "retry").ok);
+            QTRY_COMPARE(fake->pids(), QList<int>{page});
+            exec(*backend, "update collection_imports set page_cursor = 2");
+        }
+        {
+            auto backend = data.open();
+            FakeFetcher *fake = install(*backend, searchHandler(45));
+            QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, "old"), QString("succeeded"), 10000);
+            QCOMPARE(fake->pids(), QList<int>{2});
+        }
+    }
+
+    // The same with posts: the blacklisted ones are gone from the front of the list, and no other
+    // post is skipped.
+    void restartedWalkSkipsNoPost()
+    {
+        DataDir data;
+        {
+            auto backend = data.open();
+            exec(*backend,
+                 "insert into collection_imports (id, operation, destination_kind, source_kind, "
+                 "query, rating, media, sort, posted_from, posted_to, random_seed, excluded_ids, "
+                 "page_cursor, added_count, state, created_at, updated_at, blacklist) values ('old', "
+                 "'add', 'favorite', 'gelbooru', '{cat ~ -gore}', '[]', '[]', 'Newest', '', '', 0, "
+                 "'[]', 1, 0, 'queued', 1, 1, '{\"tags\":[\"gore\"],\"ratings\":[]}')");
+        }
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, searchHandler(45));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, "old"), QString("succeeded"), 10000);
+        QCOMPARE(fake->requests.first().queryItemValue("tags", QUrl::FullyDecoded),
+                 QString("{cat ~ -gore} -gore"));
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 45);
+        QCOMPARE(scalar(*backend, "select added_count from collection_imports").toInt(), 45);
+    }
+
+    // An import queued by this version goes on where it stopped.
+    void newWalkWithAnOrGroupResumes()
+    {
+        DataDir data;
+        QString id;
+        {
+            auto backend = data.open();
+            backend->setBlacklist(QStringLiteral("w"), {{"gore"}, {}});
+            FakeFetcher *fake = install(*backend, [](const QUrlQuery &q) -> std::optional<QByteArray> {
+                const int pid = q.queryItemValue("pid").toInt();
+                return pid < 2 ? std::optional<QByteArray>(postsPage(pid, 45)) : std::nullopt;
+            });
+            id = create(*backend, importBody("favorite", "gelbooru", "{cat ~ -gore}"));
+            QTRY_COMPARE_WITH_TIMEOUT(fake->pids(), (QList<int>{0, 1, 2}), 10000);
+            QCOMPARE(fake->requests.first().queryItemValue("tags", QUrl::FullyDecoded),
+                     QString("{cat ~ -gore} -gore"));
+        }
+        auto backend = data.open();
+        FakeFetcher *fake = install(*backend, searchHandler(45));
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(*backend, id), QString("succeeded"), 10000);
+        QCOMPARE(fake->pids(), QList<int>{2});
+        QCOMPARE(scalar(*backend, "select count(*) from favorites").toInt(), 45);
+    }
+
     void validationAndNotFound()
     {
         DataDir data;
